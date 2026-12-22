@@ -183,7 +183,10 @@ pub(super) fn search(context: &SourceContext, sink: &SourceSink) {
     std::thread::scope(|threads| {
         let asked = std::thread::Builder::new()
             .name("search-computer".to_owned())
-            .spawn_scoped(threads, || ask_servers(&targets, &warnings, sink));
+            .spawn_scoped(threads, || {
+                ask_servers(&targets, &warnings, sink);
+                sink.only_listens();
+            });
         if let Err(error) = asked {
             sink.warn(format!("The SSH probes could not start: {error}."));
         }

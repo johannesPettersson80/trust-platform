@@ -14,6 +14,7 @@ use trust_runtime_core::native::image::{type_kind, Header, Image, TypeRecord};
 use trust_runtime_core::sockets::SocketAllowList;
 use trust_runtime_services::events::EnipRecord;
 
+use super::client_link::ClientLink;
 use super::link_subsystem::{LinkReading, LinkState};
 use super::program_access::{Located, ProgramRead, ProgramWrite, Walk};
 use super::socket_subsystem::{buffer_at, buffer_variable, count, read, write, Written};
@@ -202,10 +203,11 @@ impl EnipMessageSubsystem {
     }
 
     /// Each message block has its own link, even while it has no destination yet.
-    pub(super) fn fleet_links(&self) -> impl Iterator<Item = (Option<String>, LinkReading)> + '_ {
+    pub(super) fn fleet_links(&self) -> impl Iterator<Item = ClientLink> + '_ {
         self.blocks.iter().map(|block| {
             let (address, snapshot) = block.machine.fleet_snapshot();
-            (address, block.reading_of(snapshot))
+            let cause = Some((snapshot.cause.name(), snapshot.cause.check()));
+            ClientLink::of_block(address, block.reading_of(snapshot), cause)
         })
     }
 

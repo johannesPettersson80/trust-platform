@@ -248,7 +248,7 @@ fn validate_opcua_client_value(
     point: &OpcUaClientPointConfig,
     value: &Value,
 ) -> Result<(), RuntimeError> {
-    let Some(mapped) = map_iec_value(value) else {
+    let Some(mapped) = map_point_value(point.data_type, value) else {
         return Err(RuntimeError::InvalidConfig(
             format!(
                 "OPC UA client connection '{}': global '{}' has unsupported value {value:?}",

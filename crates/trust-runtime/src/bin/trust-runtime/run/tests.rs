@@ -608,7 +608,7 @@ fn ads_runtime_start_is_disabled_noop_and_missing_config_is_fail_closed() {
     let mut bundle = test_bundle();
     let mut factory_calls = 0;
 
-    super::start_ads_runtime_with_factory(&mut runtime, &bundle, |_connection| {
+    runtime.start_ads_client_with(&bundle, |_connection| {
         factory_calls += 1;
         Ok(trust_runtime::ads::MockAdsTransport::new(Vec::new()))
     })
@@ -616,7 +616,7 @@ fn ads_runtime_start_is_disabled_noop_and_missing_config_is_fail_closed() {
     assert_eq!(factory_calls, 0);
 
     bundle.runtime.ads.enabled = true;
-    let error = super::start_ads_runtime_with_factory(&mut runtime, &bundle, |_connection| {
+    let error = runtime.start_ads_client_with(&bundle, |_connection| {
         factory_calls += 1;
         Ok(trust_runtime::ads::MockAdsTransport::new(Vec::new()))
     })
@@ -735,7 +735,7 @@ type = "REAL"
         .expect("parse ADS config"),
     );
 
-    super::start_ads_runtime_with_factory(&mut runtime, &bundle, |_connection| {
+    runtime.start_ads_client_with(&bundle, |_connection| {
         let mut transport = trust_runtime::ads::MockAdsTransport::new(vec![SymbolDescriptor::new(
             "MAIN.Temperature",
             AdsDataTypeDescriptor::scalar("REAL", IecDataType::Real),
@@ -863,7 +863,7 @@ access = "read"
         .expect("parse OPC UA client config"),
     );
 
-    super::start_opcua_client_runtime_with_factory(&mut runtime, &bundle, |_connection| {
+    runtime.start_opcua_client_with(&bundle, |_connection| {
         Ok(NoopOpcUaTransport)
     })
     .expect("start OPC UA client runtime");
@@ -926,7 +926,7 @@ access = "read"
         .expect("parse OPC UA client config"),
     );
 
-    super::start_opcua_client_runtime(&mut runtime, &bundle).expect("start OPC UA client runtime");
+    runtime.start_project_clients(&bundle).expect("start OPC UA client runtime");
     let in_store = |folder: &std::path::Path| {
         folder
             .join("security")
@@ -972,7 +972,7 @@ fn opcua_runtime_start_is_disabled_noop_and_missing_config_is_fail_closed() {
     let mut bundle = test_bundle();
     let mut factory_calls = 0;
 
-    super::start_opcua_client_runtime_with_factory(&mut runtime, &bundle, |_connection| {
+    runtime.start_opcua_client_with(&bundle, |_connection| {
         factory_calls += 1;
         Ok(NoopOpcUaTransport)
     })
@@ -981,7 +981,7 @@ fn opcua_runtime_start_is_disabled_noop_and_missing_config_is_fail_closed() {
 
     bundle.runtime.opcua_client.enabled = true;
     let error =
-        super::start_opcua_client_runtime_with_factory(&mut runtime, &bundle, |_connection| {
+        runtime.start_opcua_client_with(&bundle, |_connection| {
             factory_calls += 1;
             Ok(NoopOpcUaTransport)
         })

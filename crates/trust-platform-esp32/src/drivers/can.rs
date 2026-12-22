@@ -483,6 +483,11 @@ impl ChipDriver for CanDriver {
         Ok(())
     }
 
+    /// Without a message there is nothing to read or write.
+    fn is_idle(&self) -> bool {
+        self.exchange.is_empty()
+    }
+
     fn health(&self) -> IoDriverHealth {
         worse_health(&self.inputs, &self.outputs)
     }

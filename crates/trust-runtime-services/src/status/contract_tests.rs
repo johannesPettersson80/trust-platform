@@ -16,10 +16,7 @@ use crate::tests::fake_host::FakeHost;
 use crate::tests::runner_ports::Fixture;
 
 fn driver(name: &str, health: IoDriverHealth) -> IoDriverStatus {
-    IoDriverStatus {
-        name: SmolStr::new(name),
-        health,
-    }
+    IoDriverStatus::new(name, health)
 }
 
 fn result(response: ControlResponse) -> Value {

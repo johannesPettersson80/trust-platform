@@ -83,7 +83,7 @@ policy = "halt"
 
 /// `io.toml` as the extension wrote it at HEAD.
 const EXTENSION_IO_TOML: &str = r#"# Simulated I/O so the project runs with no hardware or brokers, on any machine. Devices & Connections
-# ("Set up runtime…" → add a device) writes real drivers here when you wire one up.
+# ("+ Add") writes the real devices here when you add them.
 [io]
 driver = "simulated"
 params = {}

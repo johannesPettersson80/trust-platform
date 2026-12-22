@@ -88,6 +88,7 @@ use io::*;
 mod links;
 use links::*;
 mod protocols;
+pub(in crate::control) use protocols::fleet_client_status;
 pub(crate) use protocols::mesh_peer_matches_target;
 use protocols::*;
 mod runtime;

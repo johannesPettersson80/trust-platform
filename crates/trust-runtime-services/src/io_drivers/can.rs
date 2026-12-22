@@ -338,6 +338,12 @@ impl CanExchange {
         }
     }
 
+    /// Whether no message is received or sent.
+    #[must_use]
+    pub fn is_empty(&self) -> bool {
+        self.params.receive.is_empty() && self.params.transmit.is_empty()
+    }
+
     /// Takes a frame the controller received at `now_ms`: a frame of a receive's identifier becomes
     /// that receive's newest data; any other frame is dropped.
     pub fn received(&mut self, frame: &CanFrame, now_ms: u64) {

@@ -100,7 +100,7 @@ policy = "halt"
 
 /// `io.toml`: simulated I/O, so the project runs with no hardware or brokers.
 const IO_TOML_SOURCE: &str = r#"# Simulated I/O so the project runs with no hardware or brokers, on any machine. Devices & Connections
-# ("Set up runtime…" → add a device) writes real drivers here when you wire one up.
+# ("+ Add") writes the real devices here when you add them.
 [io]
 driver = "simulated"
 params = {}

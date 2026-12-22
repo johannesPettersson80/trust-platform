@@ -1,4 +1,4 @@
-//! The text of the ADS or OPC UA client sidecar that an Apply writes: the stored file with the
+//! The text of a client's sidecar that an Apply writes: the stored file with the
 //! Apply's connections set in place, so that the file keeps its comments, its blank lines and the
 //! order of what it holds (specification 11, communication apply mutation). Without a stored file,
 //! a new one.
@@ -38,7 +38,10 @@ pub(super) fn ads_toml(path: &Path, connections: &[toml::Value]) -> Result<Strin
 }
 
 /// The file at `path`, or a new one where there is none, with `connections` set in place.
-fn with_connections(path: &Path, connections: &[toml::Value]) -> Result<String, CommFieldError> {
+pub(super) fn with_connections(
+    path: &Path,
+    connections: &[toml::Value],
+) -> Result<String, CommFieldError> {
     let stored = match std::fs::read_to_string(path) {
         Ok(text) => text,
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => String::new(),

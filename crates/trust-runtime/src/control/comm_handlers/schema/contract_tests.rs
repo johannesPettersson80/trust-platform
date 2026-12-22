@@ -170,7 +170,13 @@ fn configuration_homes_match_apply_ownership() {
         protocol(&protocols, "opcua_client").config_home,
         "opcua_client.toml"
     );
-    assert_eq!(protocol(&protocols, "ads").config_home, "ads.toml");
+    for (protocol_id, home) in [
+        ("ads", "ads.toml"),
+        ("s7", "s7.toml"),
+        ("enip", "enip.toml"),
+    ] {
+        assert_eq!(protocol(&protocols, protocol_id).config_home, home);
+    }
 }
 
 #[test]
@@ -233,6 +239,8 @@ fn runtime_file_route_registry_is_exact() {
                 | "mesh"
                 | "realtime_t0"
                 | "runtime_cloud"
+                | "s7"
+                | "enip"
         );
         assert_eq!(
             supports_runtime_file_protocol(protocol_id),
@@ -467,14 +475,16 @@ fn serialized_static_schema_contains_no_secret_value() {
 }
 
 #[test]
-fn enum_options_are_unique_nonempty_and_contain_default() {
+fn options_are_unique_nonempty_and_contain_default() {
     for protocol in protocols() {
         for field in protocol.fields {
-            if field.field_type == "enum" {
+            let is_choice = field.field_type == "enum"
+                || field.field_type == "number" && field.options.is_some();
+            if is_choice {
                 let options = field
                     .options
                     .as_ref()
-                    .unwrap_or_else(|| panic!("{}.{} enum has no options", protocol.id, field.id));
+                    .unwrap_or_else(|| panic!("{}.{} has no options", protocol.id, field.id));
                 let unique: BTreeSet<_> = options.iter().copied().collect();
                 assert!(
                     !options.is_empty(),
@@ -489,9 +499,12 @@ fn enum_options_are_unique_nonempty_and_contain_default() {
                     protocol.id,
                     field.id
                 );
-                let default = field.default.as_str().expect("enum default string");
+                let default = field
+                    .default
+                    .as_str()
+                    .map_or_else(|| field.default.to_string(), str::to_owned);
                 assert!(
-                    options.contains(&default),
+                    options.contains(&default.as_str()),
                     "{}.{} default {default} is not an option",
                     protocol.id,
                     field.id
@@ -499,7 +512,7 @@ fn enum_options_are_unique_nonempty_and_contain_default() {
             } else {
                 assert!(
                     field.options.is_none(),
-                    "{}.{} has options but is not an enum",
+                    "{}.{} has options but is neither an enum nor a number",
                     protocol.id,
                     field.id
                 );
@@ -709,12 +722,23 @@ fn multi_instance_metadata_matches_configuration_shape() {
     }
 }
 
+/// The runtime accepts every default as it is, with one exception: an OPC UA server answers nobody
+/// without a login until the user allows it, so its form needs a login or that permission first
+/// (specification 11, communication schema). Wrong behaviour caught: a default that the runtime
+/// refuses, and an OPC UA server that everybody may read because its form proposed so.
 #[test]
 fn directly_applicable_schema_defaults_pass_the_owning_validator() {
     for protocol in protocols().iter().filter(|protocol| {
         IO_PROTOCOL_IDS.contains(&protocol.id) || DIRECT_RUNTIME_PROTOCOL_IDS.contains(&protocol.id)
     }) {
-        let params = defaults_as_toml(protocol);
+        let mut params = defaults_as_toml(protocol);
+        if protocol.id == "opcua" {
+            let refused = validate_defaults(protocol, &params);
+            assert_eq!(refused.len(), 1, "{refused:?}");
+            assert!(errors_contain_field(&refused, "allow_anonymous"));
+            params.insert("username".to_owned(), "operator".into());
+            params.insert("password".to_owned(), "a password".into());
+        }
         let errors = validate_defaults(protocol, &params);
         assert!(
             errors.is_empty(),

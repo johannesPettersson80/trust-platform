@@ -199,6 +199,7 @@ fn now_ns() -> u64 {
 /// runtime cloud's presence of each runtime, and asks the mesh peers for their identity; on the
 /// tool's computer it browses mDNS itself. Either way it listens until the search ends.
 pub(super) fn search(context: &SourceContext, sink: &SourceSink) {
+    sink.only_listens();
     match &context.runtime {
         Some(runtime) => std::thread::scope(|scope| {
             // The mesh peers are asked on a thread of their own, so that a slow peer holds up no

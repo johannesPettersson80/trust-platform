@@ -9,8 +9,10 @@ use crate::scheduler::ResourceCommand;
 use super::{ControlResponse, ControlState};
 
 mod apply;
+pub use apply::{allow_address, restore_project_client_logins, with_declarations, write_project_files};
 mod browse_symbols;
 mod capabilities_discovery;
+mod capabilities_plc;
 mod contract;
 mod discover;
 mod probe;
@@ -26,6 +28,7 @@ mod capability_contract_tests;
 
 const ADS_STATUS_TIMEOUT: Duration = Duration::from_millis(250);
 
+use capabilities_plc::plc_client_capability;
 use contract::{
     action, CommCapabilitiesResponse, CommHealth, CommId, CommNextAction, CommNextActionKind,
     CommPlatform, RuntimeCapabilityStatus, COMM_SCHEMA_VERSION,
@@ -212,6 +215,17 @@ fn build_capabilities_response(state: &ControlState) -> CommCapabilitiesResponse
         .ok()
         .and_then(|guard| guard.clone());
     let opcua_client_status = opcua_client_status_report(state);
+    let clients = super::fleet_handlers::fleet_client_status(state);
+    let plcs = clients.as_ref().map(|clients| clients.industrial.as_slice());
+    let board_io = |id, name| {
+        io_driver_capability(
+            id,
+            name,
+            cfg!(target_os = "linux"),
+            Some(CommPlatform::Linux),
+            &io_health,
+        )
+    };
 
     let capabilities = vec![
         ads_client_capability(ads_status.as_ref()),
@@ -232,15 +246,15 @@ fn build_capabilities_response(state: &ControlState) -> CommCapabilitiesResponse
             Some(CommPlatform::Unix),
             &io_health,
         ),
-        io_driver_capability(
-            CommId::Gpio,
-            "gpio",
-            cfg!(target_os = "linux"),
-            Some(CommPlatform::Linux),
-            &io_health,
-        ),
+        board_io(CommId::Gpio, "gpio"),
+        board_io(CommId::Analog, "analog"),
+        board_io(CommId::Pwm, "pwm"),
+        board_io(CommId::Counter, "counter"),
+        board_io(CommId::Can, "can"),
         io_driver_capability(CommId::Simulated, "simulated", true, None, &io_health),
         io_driver_capability(CommId::Loopback, "loopback", true, None, &io_health),
+        plc_client_capability(CommId::S7, "s7", plcs),
+        plc_client_capability(CommId::Enip, "enip", plcs),
     ];
 
     CommCapabilitiesResponse {

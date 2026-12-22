@@ -1,105 +1,107 @@
-use std::path::Path;
+//! Use the same lossless TOML edits as the Web IDE. The validated instance
+//! list decides what changed, and the original text supplies the layout.
+use serde_json::{json, Value};
+use toml_edit::{value, DocumentMut, InlineTable, Item};
 
-use toml_edit::{value, Array, ArrayOfTables, DocumentMut, InlineTable, Item, Table, Value};
+use super::{field_error, same_params, CommFieldError, LoadedIoConfig};
+use crate::config::{self, IoDriverConfig};
 
-use super::{field_error, CommFieldError};
-use crate::config::IoDriverConfig;
-
-/// The text of the `io.toml` at `path`, or of a new one, with `drivers` written in place of its
-/// drivers. Everything else stays as stored, the safe state among it: no `comm.apply` action owns
-/// the safe state, so a file without one gets none (specification 11, communication apply
-/// mutation).
-pub(super) fn render_io_toml(
-    path: &Path,
-    drivers: &[IoDriverConfig],
+pub(super) fn edited_io(
+    loaded: &LoadedIoConfig,
+    original: &[IoDriverConfig],
+    removed: Option<usize>,
 ) -> Result<String, CommFieldError> {
-    let mut doc = load_io_doc(path)?;
-    let io = ensure_table(doc.as_table_mut(), "io")?;
-    if drivers.is_empty() {
-        io.remove("drivers");
-        io.insert("driver", value("none"));
-        io.insert(
-            "params",
-            Item::Value(Value::InlineTable(InlineTable::new())),
-        );
-    } else {
-        io.remove("driver");
-        io.remove("params");
-        io.insert("drivers", Item::ArrayOfTables(driver_tables(drivers)));
-    }
-    Ok(doc.to_string())
-}
-
-fn load_io_doc(path: &Path) -> Result<DocumentMut, CommFieldError> {
-    match std::fs::read_to_string(path) {
-        Ok(text) => text
+    let source = loaded.source.as_deref().unwrap_or_default();
+    let drivers = &loaded.drivers;
+    let invalid = |e: crate::error::RuntimeError| field_error("io", e.to_string());
+    if drivers.is_empty() || original.is_empty() {
+        // The last removal leaves "none" as required by comm.apply. A first
+        // addition replaces this placeholder rather than adding beside it.
+        let mut doc = source
             .parse::<DocumentMut>()
-            .map_err(|error| field_error("io.toml", format!("invalid TOML: {error}"))),
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(DocumentMut::new()),
-        Err(error) => Err(field_error(
-            "io.toml",
-            format!("failed to read {}: {error}", path.display()),
-        )),
-    }
-}
-
-fn ensure_table<'a>(parent: &'a mut Table, key: &str) -> Result<&'a mut Table, CommFieldError> {
-    if !parent.contains_key(key) {
-        parent.insert(key, Item::Table(Table::new()));
-    }
-    parent
-        .get_mut(key)
-        .and_then(Item::as_table_mut)
-        .ok_or_else(|| field_error(key, "Expected a TOML table."))
-}
-
-fn driver_tables(drivers: &[IoDriverConfig]) -> ArrayOfTables {
-    let mut tables = ArrayOfTables::new();
-    for driver in drivers {
-        let mut table = Table::new();
-        table.insert("name", value(driver.name.as_str()));
-        if !driver.enabled {
-            table.insert("enabled", value(false));
-        }
-        table.insert("params", params_item(&driver.params));
-        tables.push(table);
-    }
-    tables
-}
-
-fn params_item(params: &toml::Value) -> Item {
-    match params {
-        toml::Value::Table(table) => Item::Value(Value::InlineTable(inline_table_from_toml(table))),
-        value => Item::Value(edit_value_from_toml(value)),
-    }
-}
-
-fn inline_table_from_toml(table: &toml::map::Map<String, toml::Value>) -> InlineTable {
-    let mut inline = InlineTable::new();
-    for (key, value) in table {
-        inline.insert(key, edit_value_from_toml(value));
-    }
-    inline
-}
-
-fn edit_value_from_toml(value: &toml::Value) -> Value {
-    match value {
-        toml::Value::String(value) => Value::from(value.as_str()),
-        toml::Value::Integer(value) => Value::from(*value),
-        toml::Value::Float(value) => Value::from(*value),
-        toml::Value::Boolean(value) => Value::from(*value),
-        toml::Value::Datetime(value) => Value::from(value.to_string()),
-        toml::Value::Array(values) => {
-            let mut array = Array::new();
-            for value in values {
-                array.push(edit_value_from_toml(value));
+            .map_err(|_| field_error("io", "Invalid io.toml."))?;
+        if let Some(io) = doc.get_mut("io").and_then(Item::as_table_like_mut) {
+            io.remove("drivers");
+            io.remove("driver");
+            io.remove("params");
+            if drivers.is_empty() {
+                io.insert("driver", value("none"));
+                io.insert(
+                    "params",
+                    Item::Value(toml_edit::Value::InlineTable(InlineTable::new())),
+                );
             }
-            Value::Array(array)
         }
-        toml::Value::Table(table) => Value::InlineTable(inline_table_from_toml(table)),
+        if drivers.is_empty() {
+            return Ok(doc.to_string());
+        }
+        return append_driver(&doc.to_string(), &drivers[0]).map_err(invalid);
     }
+    if drivers.len() > original.len() {
+        return append_driver(source, &drivers[original.len()]).map_err(invalid);
+    }
+    if drivers.len() < original.len() {
+        let index =
+            removed.ok_or_else(|| field_error("instance_id", "Select the driver again."))?;
+        return config::remove_io_driver(source, index).map_err(invalid);
+    }
+    let mut text = source.to_owned();
+    for (index, (before, after)) in original.iter().zip(drivers).enumerate() {
+        if before.enabled != after.enabled {
+            text = config::set_driver_enabled(&text, index, after.enabled).map_err(invalid)?;
+        }
+        let Value::Object(mut changes) = json!(after.params) else {
+            return Err(field_error("params", "Expected driver parameters."));
+        };
+        let old = json!(before.params);
+        changes.retain(|key, value| !same_params(&old[key], value));
+        if let Some(existing) = old.as_object() {
+            for key in existing
+                .keys()
+                .filter(|key| after.params.get(*key).is_none())
+            {
+                changes.insert(key.clone(), Value::Null);
+            }
+        }
+        if !changes.is_empty() {
+            text = config::set_io_driver_params(&text, index, &changes).map_err(invalid)?;
+        }
+    }
+    Ok(if text != source && source.contains("\r\n") {
+        text.replace("\r\n", "\n").replace('\n', "\r\n")
+    } else {
+        text
+    })
 }
 
+fn append_driver(
+    source: &str,
+    driver: &IoDriverConfig,
+) -> Result<String, crate::error::RuntimeError> {
+    let fields = driver
+        .params
+        .as_table()
+        .into_iter()
+        .flatten()
+        .map(|(key, value)| (key.to_owned(), json!(value)))
+        .collect::<Vec<_>>();
+    config::add_io_driver(source, &driver.name, &fields)
+}
+
+pub(super) fn save_io(loaded: &LoadedIoConfig, text: &str) -> Result<(), String> {
+    let current = match std::fs::read_to_string(&loaded.path) {
+        Ok(source) => Some(source),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => None,
+        Err(e) => return Err(format!("Cannot read io.toml: {e}")),
+    };
+    if current != loaded.source {
+        return Err("io.toml changed. Reopen this connection and try again.".to_string());
+    }
+    if current.as_deref() != Some(text) {
+        super::runtime_file::save_text(&loaded.path, text)?;
+    }
+    Ok(())
+}
 #[cfg(test)]
 mod tests {
     use std::fs;
@@ -138,13 +140,13 @@ safe_state = [{ address = "%QX0.0", value = "FALSE" }]
             timeout_ms = 500
             on_error = "warn"
         };
-        let rendered = render_io_toml(
-            &path,
-            &[IoDriverConfig {
+        let rendered = append_driver(
+            &fs::read_to_string(&path).expect("input"),
+            &IoDriverConfig {
                 name: SmolStr::new("modbus-tcp"),
                 params: toml::Value::Table(params),
                 enabled: true,
-            }],
+            },
         )
         .expect("render io.toml");
 

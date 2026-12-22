@@ -194,6 +194,15 @@ pub struct FleetRuntime {
     pub health: String,
     /// The sentence that explains the health.
     pub detail: String,
+    /// What its project's files hold that the runtime refuses, apart from the endpoints whose health
+    /// is `refused`: it would not start with them.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub problems: Vec<FleetProblem>,
+    /// Whether its program runs an I/O driver that its files do not hold any more, because the
+    /// driver was changed, turned off or removed since the program started: a restart takes the
+    /// files over.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub restart_to_apply: bool,
     /// The runtime's connections and services.
     #[serde(default)]
     pub endpoints: Vec<FleetEndpoint>,
@@ -203,6 +212,18 @@ pub struct FleetRuntime {
     /// When the runtime was last seen, in milliseconds since the Unix epoch.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub last_seen_ms: Option<u64>,
+}
+
+/// A mistake in a project's file.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct FleetProblem {
+    /// The file, relative to the project.
+    pub file: String,
+    /// The line at which the reading stopped, for a text that is no TOML.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub line: Option<usize>,
+    /// What the file's reader says, without the value of a credential.
+    pub message: String,
 }
 
 /// One connection or service of a runtime.

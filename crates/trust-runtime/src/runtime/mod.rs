@@ -6,6 +6,7 @@
 mod ads_subsystem;
 mod bound_global;
 mod builder;
+mod client_link;
 mod compiled;
 #[cfg(test)]
 mod critical_section_tests;
@@ -49,7 +50,10 @@ pub use compiled::{
     CompiledDebugger, CompiledRuntime, CompiledState, CompiledVariable, NamedVariable,
 };
 pub(crate) use hmi_methods::InvocationError;
-pub(crate) use link_subsystem::{LinkReading, LinkState};
+pub(crate) use client_link::ClientLink;
+#[cfg(test)]
+pub(crate) use link_subsystem::LinkReading;
+pub(crate) use link_subsystem::LinkState;
 pub use metadata::RuntimeMetadata;
 pub use program_access::{Access, Located, PathError, ProgramRead, ProgramWrite, View, Walk};
 pub use socket_subsystem::{

@@ -78,6 +78,20 @@ pub fn opcua_client_toml_refusal(text: &str) -> Option<ConfigRefusal> {
         .map(ConfigRefusal::from)
 }
 
+/// The runtime's first refusal of `text`, an `s7.toml`; `None` where it takes the text.
+#[must_use]
+pub fn s7_toml_refusal(text: &str) -> Option<ConfigRefusal> {
+    crate::s7::read_s7_toml(text).err().map(ConfigRefusal::from)
+}
+
+/// The runtime's first refusal of `text`, an `enip.toml`; `None` where it takes the text.
+#[must_use]
+pub fn enip_toml_refusal(text: &str) -> Option<ConfigRefusal> {
+    crate::enip::read_enip_toml(text)
+        .err()
+        .map(ConfigRefusal::from)
+}
+
 /// The runtime's first refusal of `text`, a `simulation.toml`, as the simulation reads the file
 /// when it starts; `None` where it takes the text.
 #[must_use]

@@ -3,6 +3,16 @@ pub trait IoDriver: Send {
     /// Read hardware or simulated inputs into the input image.
     fn read_inputs(&mut self, inputs: &mut [u8]) -> Result<(), RuntimeError>;
 
+    /// Samples a driver with the PLC time of this input boundary (§6.5).
+    /// Untimed probes use [`Self::read_inputs`] and never advance the clock.
+    fn read_inputs_at(
+        &mut self,
+        inputs: &mut [u8],
+        _now: crate::value::Duration,
+    ) -> Result<(), RuntimeError> {
+        self.read_inputs(inputs)
+    }
+
     /// Write the output image to hardware or a simulator.
     fn write_outputs(&mut self, outputs: &[u8]) -> Result<(), RuntimeError>;
 
@@ -38,6 +48,12 @@ pub trait IoDriver: Send {
     /// its reported health includes conditions that concern received data alone.
     fn output_health(&self) -> IoDriverHealth {
         self.health()
+    }
+
+    /// Whether the driver has nothing to read or write, so that it has not asked its device and its
+    /// health says nothing about it (specification 11, fleet topology).
+    fn is_idle(&self) -> bool {
+        false
     }
 
     /// The bytes of the input image it fills, from its own configuration, so a value located

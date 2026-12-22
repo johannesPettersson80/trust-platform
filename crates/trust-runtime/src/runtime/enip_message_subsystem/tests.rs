@@ -629,18 +629,18 @@ fn live_industrial_links_message_without_a_link_block() {
     scan(&mut harness);
     let readings = harness.runtime().industrial_links();
     assert_eq!(readings.len(), 1);
-    assert_eq!(readings[0].1.name, "enip_msg:P1.m");
-    assert_eq!(readings[0].1.state, crate::runtime::LinkState::Unknown);
-    assert!(readings[0].0.is_none());
+    assert_eq!(readings[0].reading.name, "enip_msg:P1.m");
+    assert_eq!(readings[0].reading.state, crate::runtime::LinkState::Unknown);
+    assert!(readings[0].address.is_none());
     scan_until(&mut harness, "a message", |harness| {
         holds(harness, "P1.m.Done", true)
     });
     let readings = harness.runtime().industrial_links();
     let address = format!("127.0.0.1:{}", controller.port());
-    assert_eq!(readings[0].0.as_ref(), Some(&address));
-    assert_eq!(readings[0].1.state, crate::runtime::LinkState::Connected);
+    assert_eq!(readings[0].address.as_ref(), Some(&address));
+    assert_eq!(readings[0].reading.state, crate::runtime::LinkState::Connected);
     assert_eq!(
-        readings[0].1.detail,
+        readings[0].reading.detail,
         Some(format!("{address} slot 0, tag Speed"))
     );
 }
@@ -668,11 +668,13 @@ fn live_industrial_links_cyclic_without_a_link_block() {
     let readings = harness.runtime().industrial_links();
     let address = format!("127.0.0.1:{}", controller.port());
     assert_eq!(readings.len(), 1);
-    assert_eq!(readings[0].0.as_ref(), Some(&address));
-    assert_eq!(readings[0].1.name, "enip:line");
-    assert_eq!(readings[0].1.state, crate::runtime::LinkState::Connected);
+    assert_eq!(readings[0].address.as_ref(), Some(&address));
+    assert_eq!(readings[0].reading.name, "enip:line");
+    assert_eq!(readings[0].reading.state, crate::runtime::LinkState::Connected);
+    let speed = &readings[0].points[0];
+    assert_eq!((speed.name.as_str(), speed.value.as_deref()), ("speed", Some("1234")));
     assert!(readings[0]
-        .1
+        .reading
         .detail
         .as_deref()
         .unwrap()

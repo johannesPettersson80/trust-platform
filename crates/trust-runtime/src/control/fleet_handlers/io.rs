@@ -1,5 +1,7 @@
 use super::*;
 
+use crate::value::format_user_value;
+
 pub(super) fn configured_io_drivers(state: &ControlState) -> Vec<IoDriverConfig> {
     let Some(root) = state.project_root.as_ref() else {
         return Vec::new();
@@ -9,15 +11,47 @@ pub(super) fn configured_io_drivers(state: &ControlState) -> Vec<IoDriverConfig>
         .unwrap_or_default()
 }
 
-pub(super) fn driver_health_for_config<'a>(
+/// The running driver of each driver of `drivers`, the saved ones, in their order: the first of its
+/// protocol that no earlier one has taken and that runs with the saved settings. A driver that runs
+/// with other settings, as after a change of the file, says nothing about the saved one, and a
+/// disabled driver runs nowhere.
+pub(super) fn running_drivers<'a>(
     io_health: &'a [IoDriverStatus],
-    index: usize,
-    driver: &str,
-) -> Option<&'a IoDriverStatus> {
-    io_health
+    drivers: &[IoDriverConfig],
+) -> Vec<Option<&'a IoDriverStatus>> {
+    let mut free: Vec<&IoDriverStatus> = io_health.iter().collect();
+    drivers
         .iter()
-        .filter(|status| same_driver_name(status.name.as_str(), driver))
-        .nth(index)
+        .map(|driver| {
+            if !driver.enabled {
+                return None;
+            }
+            let saved = driver.settings_number();
+            let at = free.iter().position(|running| {
+                same_driver_name(running.name.as_str(), driver.name.as_str())
+                    && running.settings.is_none_or(|settings| settings == saved)
+            })?;
+            Some(free.remove(at))
+        })
+        .collect()
+}
+
+/// Whether the program runs a driver that the file does not hold any more: it was removed, turned
+/// off or changed since the program started.
+pub(super) fn runs_an_unsaved_driver(
+    io_health: &[IoDriverStatus],
+    drivers: &[IoDriverConfig],
+) -> bool {
+    let running = io_health
+        .iter()
+        .filter(|driver| driver.settings.is_some())
+        .count();
+    let saved = running_drivers(io_health, drivers)
+        .into_iter()
+        .flatten()
+        .filter(|driver| driver.settings.is_some())
+        .count();
+    running > saved
 }
 
 pub(super) fn same_driver_name(left: &str, right: &str) -> bool {
@@ -64,7 +98,7 @@ pub(super) fn io_snapshot_sample(snapshot: &IoSnapshot) -> Vec<serde_json::Value
 
 pub(super) fn format_io_value(entry: &IoSnapshotEntry) -> serde_json::Value {
     match &entry.value {
-        crate::io::IoSnapshotValue::Value(value) => json!(format!("{value:?}")),
+        crate::io::IoSnapshotValue::Value(value) => json!(format_user_value(value)),
         crate::io::IoSnapshotValue::Error(error) => json!({ "error": error }),
         crate::io::IoSnapshotValue::Unresolved => json!("unresolved"),
     }
@@ -79,13 +113,30 @@ pub(super) fn driver_endpoint_address(params: &toml::Value) -> Option<String> {
         .map(ToOwned::to_owned)
 }
 
-pub(super) fn driver_display_name(protocol: &str, index: usize, params: &toml::Value) -> String {
+/// How many of `drivers` before the one at `index` are of its protocol.
+pub(super) fn earlier_of_its_kind(drivers: &[IoDriverConfig], index: usize) -> usize {
+    let protocol = |driver: &IoDriverConfig| protocol_from_driver_name(driver.name.as_str());
+    let own = drivers.get(index).map(protocol);
+    drivers
+        .iter()
+        .take(index)
+        .filter(|driver| Some(protocol(driver)) == own)
+        .count()
+}
+
+/// The name of a driver, which has none in the file: what it is, with its address, or with a number
+/// when `earlier` others of its protocol come before it.
+pub(super) fn driver_display_name(protocol: &str, earlier: usize, params: &toml::Value) -> String {
     fn protocol_display_name(protocol: &str) -> &str {
         match protocol {
             "modbus_tcp" => "Modbus TCP",
             "mqtt" => "MQTT broker",
             "ethercat" => "EtherCAT",
+            "can" => "CAN bus",
             "gpio" => "GPIO",
+            "analog" => "Analog I/O",
+            "pwm" => "PWM outputs",
+            "counter" => "Counters",
             "simulated" => "Simulated I/O",
             "loopback" => "Loopback I/O",
             _ => protocol,
@@ -96,10 +147,10 @@ pub(super) fn driver_display_name(protocol: &str, index: usize, params: &toml::V
     driver_endpoint_address(params)
         .map(|address| format!("{display} {address}"))
         .unwrap_or_else(|| {
-            if index == 0 {
+            if earlier == 0 {
                 display.to_string()
             } else {
-                format!("{display} {}", index + 1)
+                format!("{display} {}", earlier + 1)
             }
         })
 }

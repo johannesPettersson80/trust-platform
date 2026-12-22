@@ -1,9 +1,11 @@
+use std::collections::BTreeSet;
 use std::fs;
 use std::path::Path;
 
 use serde::{Deserialize, Serialize};
 use trust_ads_core::{PointAccess, SymbolFlag, SymbolSnapshot};
 
+use crate::bundle_builder::device_variables::{settle, ProjectNames};
 use crate::ads::diagnostics::{
     CredentialChannelClassification, LocalIdentity, RoutePlan, TargetIdentity,
 };
@@ -18,8 +20,7 @@ use super::super::{ControlResponse, ControlState};
 mod artifacts;
 
 use artifacts::{
-    display_path, preflight_generated_output, read_optional_project_file, write_project_file,
-    ImportArtifactPaths,
+    display_path, preflight_generated_output, read_optional_project_file, ImportArtifactPaths,
 };
 
 pub(in crate::control) fn handle_ads_import_symbols(
@@ -192,6 +193,9 @@ struct ImportSymbolsApplyReport {
     lifecycle_effect: &'static str,
     connection_name: String,
     selected_count: usize,
+    /// The variables that the import added to the program.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    added_variables: Vec<String>,
     candidate_count: usize,
     ads_toml_path: String,
     snapshot_path: String,
@@ -265,6 +269,15 @@ fn apply_import_to_project(
         name_prefix: params.name_prefix,
     };
     let mut response = build_symbol_import_response(&request, snapshot.symbols.clone());
+    // The interface declares each variable itself, so a new one takes a name that the program has
+    // not.
+    let generated_name = display_path(
+        artifact_paths
+            .generated
+            .strip_prefix(project_root)
+            .unwrap_or(&artifact_paths.generated),
+    );
+    let names = ProjectNames::of(project_root, &generated_name);
     for candidate in response
         .candidates
         .iter_mut()
@@ -273,6 +286,8 @@ fn apply_import_to_project(
         let readable = candidate.descriptor.flags.contains(&SymbolFlag::Read);
         let writable = candidate.descriptor.flags.contains(&SymbolFlag::Write);
         candidate.access = import_access(readable, writable, params.write_acknowledged);
+        candidate.suggested_var =
+            names.free_name(&candidate.suggested_var, None, &BTreeSet::new());
     }
     let candidate_count = response.candidates.len();
     let existing_ads_toml = read_optional_project_file(&artifact_paths.ads_toml)?;
@@ -306,9 +321,19 @@ fn apply_import_to_project(
     let snapshot_json = imported_snapshot
         .to_deterministic_json()
         .map_err(|error| format!("serialize ADS snapshot: {error}"))?;
-    write_project_file(&artifact_paths.ads_toml, artifacts.ads_toml.as_str())?;
-    write_project_file(&artifact_paths.snapshot, snapshot_json.as_str())?;
-    write_project_file(&artifact_paths.generated, artifacts.generated_st.as_str())?;
+    let generated = artifact_paths.generated.clone();
+    let mut files = settle(
+        project_root,
+        &generated_name,
+        Some(artifacts.generated_st.clone()),
+    );
+    files.retain(|(path, _)| *path != generated);
+    files.extend([
+        (generated, Some(artifacts.generated_st)),
+        (artifact_paths.snapshot.clone(), Some(snapshot_json)),
+        (artifact_paths.ads_toml.clone(), Some(artifacts.ads_toml)),
+    ]);
+    super::super::write_project_files(&files)?;
     // The import also enables the ADS client where it writes (spec 25 §5.8).
     let (runtime_toml_changed, runtime_toml_error) =
         match super::super::comm_handlers::ensure_ads_runtime_enabled(project_root, "ads.toml") {
@@ -321,6 +346,7 @@ fn apply_import_to_project(
         lifecycle_effect: "restart_required",
         connection_name: params.connection_name,
         selected_count: artifacts.selected_count,
+        added_variables: artifacts.added_variables,
         candidate_count,
         ads_toml_path: display_path(&artifact_paths.ads_toml),
         snapshot_path: display_path(&artifact_paths.snapshot),
@@ -362,6 +388,7 @@ fn route_missing_apply_report(
         lifecycle_effect: "blocked",
         connection_name,
         selected_count,
+        added_variables: Vec::new(),
         candidate_count: 0,
         ads_toml_path: display_path(&paths.ads_toml),
         snapshot_path: display_path(&paths.snapshot),

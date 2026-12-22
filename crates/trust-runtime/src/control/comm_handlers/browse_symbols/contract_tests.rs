@@ -248,6 +248,7 @@ fn tree_node_serialization_omits_absent_protocol_specific_metadata() {
         data_type: None,
         size: None,
         writable: None,
+        unread: false,
         children: Vec::new(),
     })
     .expect("serialize tree node");
@@ -735,6 +736,7 @@ fn opcua_node_projection_recurses_without_losing_raw_identity() {
         data_type_id: "i=22".to_string(),
         data_type: "structure".to_string(),
         writable: false,
+        unread: false,
         children: vec![crate::opcua::OpcUaBrowseNode {
             id: "ns=2;s=Root.Value".to_string(),
             name: "Value".to_string(),
@@ -742,6 +744,7 @@ fn opcua_node_projection_recurses_without_losing_raw_identity() {
             data_type_id: "i=11".to_string(),
             data_type: "double".to_string(),
             writable: true,
+            unread: false,
             children: Vec::new(),
         }],
     };

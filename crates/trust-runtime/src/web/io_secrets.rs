@@ -19,13 +19,21 @@ fn parse(text: &str) -> Result<DocumentMut, RuntimeError> {
     text.parse().map_err(|_| invalid_io_config())
 }
 
-pub(super) fn redact(text: &str) -> Result<String, RuntimeError> {
+/// Mask credentials in a draft before sending it to the editor.
+///
+/// # Errors
+/// Refuses malformed input without returning source text.
+pub fn redact(text: &str) -> Result<String, RuntimeError> {
     let mut document = parse(text)?;
     transform_io(document.as_item_mut(), None, false)?;
     Ok(document.to_string())
 }
 
-pub(super) fn restore(text: &str, stored: &str) -> Result<String, RuntimeError> {
+/// Resolve unchanged secrets only for their original destinations.
+///
+/// # Errors
+/// Refuses invalid input, stale markers and changed authentication contexts.
+pub fn restore(text: &str, stored: &str) -> Result<String, RuntimeError> {
     let mut document = parse(text)?;
     let stored = parse(stored).ok();
     transform_io(

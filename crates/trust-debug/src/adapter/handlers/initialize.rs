@@ -171,12 +171,7 @@ impl DebugAdapter {
             self.launch_state.is_configured()
         ))];
         let Some(program) = program else {
-            self.attach_breakpoints.clear();
-            return DispatchOutcome {
-                responses: vec![self.error_response(&request, "the launch names no program")],
-                events,
-                ..DispatchOutcome::default()
-            };
+            return self.launch_failed(&request, events, "the launch names no program");
         };
         self.session.set_program_path(program.clone());
         // The program runs compiled for this computer (specification 44 NX-16).

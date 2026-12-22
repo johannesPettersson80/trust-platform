@@ -8,7 +8,7 @@ use trust_s7::Cause;
 
 use super::super::blocks::Order;
 use super::super::config::parse_s7_toml;
-use super::super::fake::{Behaviour, FakeCpu, DATA_BLOCK};
+use super::super::fake::{Behaviour, FakeCpu, Seen, DATA_BLOCK, FLAGS};
 use super::super::shared::{LinkKind, Quality, State};
 use super::*;
 
@@ -29,6 +29,16 @@ fn connection(port: u16, retry_ms: u64) -> Arc<S7Connection> {
             .connections
             .remove(0),
     )
+}
+
+/// The connection to `127.0.0.1:port` as it is right after somebody added the PLC.
+fn without_points(port: u16) -> Arc<S7Connection> {
+    let text = format!(
+        "[[connections]]\nname = \"press1\"\nhost = \"127.0.0.1\"\nport = {port}\nslot = 1\n\
+         timeout_ms = 500\nretry_ms = 60000\npoints = []\n"
+    );
+    let mut file = parse_s7_toml(&text).expect("the file is valid");
+    Arc::new(file.connections.remove(0))
 }
 
 /// `[runtime.sockets] connect` allowing `127.0.0.1:port`.
@@ -122,6 +132,39 @@ fn a_change_of_the_list_applies_from_the_next_attempt() {
         1,
         "the worker did not reach the CPU again after the list took it away"
     );
+}
+
+/// Specification 51 §5 item 2: a connection without read points asks the CPU for one byte of its
+/// flags every second, so that a CPU that is gone shows there too, and an answer that refuses the
+/// read keeps the connection. Catches a PLC that was added without variables, or whose variables
+/// are only written, and that stays `Connected` after it was switched off.
+#[test]
+fn a_connection_without_read_points_sees_that_the_cpu_is_gone() {
+    let cpu = FakeCpu::start(Behaviour {
+        header_error: Some((0x81, 0x04)),
+        ..Behaviour::default()
+    });
+    let port = cpu.port();
+    let connection = without_points(port);
+    let shared = Arc::new(Shared::new(&connection));
+    let allow = Arc::new(AllowList::default());
+    allow.set(allowing(port));
+    let worker =
+        spawn(Arc::clone(&connection), Arc::clone(&shared), allow).expect("a thread starts");
+    let asked = || {
+        let flags = Seen::Read(vec![(FLAGS, 0, 0, 1)]);
+        cpu.seen().into_iter().filter(|seen| *seen == flags).count()
+    };
+    wait_until(&shared, |_| asked() == 2);
+    assert!(shared.lock().opened.is_some(), "a refusal is an answer");
+    assert_eq!(cpu.connections(), 1);
+
+    let lost = Instant::now();
+    cpu.drop_connections();
+    wait_until(&shared, |state| state.opened.is_none());
+    assert!(lost.elapsed() < Duration::from_secs(3));
+    shared.close();
+    worker.join().expect("the worker ends");
 }
 
 /// Specification 51 §7 item 6 at the host, worked by hand. The CPU holds data block 10, and the

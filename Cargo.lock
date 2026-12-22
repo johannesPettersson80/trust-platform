@@ -8586,6 +8586,7 @@ name = "trust-runtime-services"
 version = "0.47.1"
 dependencies = [
  "base64 0.23.1",
+ "schemars 1.2.2",
  "serde",
  "serde_json",
  "smol_str",
@@ -9804,6 +9805,7 @@ name = "xtask"
 version = "0.47.1"
 dependencies = [
  "anyhow",
+ "espflash",
  "hex",
  "object 0.40.0",
  "proc-macro2",

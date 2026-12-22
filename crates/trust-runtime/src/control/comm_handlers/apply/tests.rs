@@ -111,7 +111,7 @@ fn save_returns_the_written_instance_id() {
 fn a_modbus_driver_keeps_the_expected_identity_it_states_and_writes_no_blank_one() {
     // Specification 11, "Compare with the project" (the project's devices): a `modbus-tcp` driver states the
     // `vendor_name`, `product_code` and `revision` it expects, and a blank one states nothing. A wrong
-    // implementation drops the stated keys (the Discover pane then compares against nothing), writes the blank
+    // implementation drops the stated keys (the search then compares against nothing), writes the blank
     // `revision = ""` into the file, or accepts a number where text is required.
     let root = project("expected-identity");
     let mut params = modbus_params("127.0.0.1:1502", 2);

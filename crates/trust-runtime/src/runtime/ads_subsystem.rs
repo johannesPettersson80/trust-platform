@@ -162,6 +162,12 @@ fn connection_status(connection: &AdsRuntimeConnection) -> AdsConnectionStatus {
         .filter_map(|status| status.quality.last_update_ms)
         .max();
     let state = connection_state(connection.bridge.state());
+    let points = connection.bridge.reports();
+    // Why a point has no good value says more than how many have none.
+    let summary = points
+        .iter()
+        .find_map(|point| point.problem.clone())
+        .unwrap_or_else(|| format!("{point_count} point(s), {degraded_points} degraded"));
 
     AdsConnectionStatus {
         name: connection.name.to_string(),
@@ -171,10 +177,8 @@ fn connection_status(connection: &AdsRuntimeConnection) -> AdsConnectionStatus {
         degraded_points,
         last_good_value_ms,
         symbol_version: None,
-        summary: format!(
-            "{} point(s), {} degraded, state {:?}",
-            point_count, degraded_points, state
-        ),
+        points,
+        summary,
     }
 }
 
@@ -297,6 +301,7 @@ mod tests {
             degraded_points: 0,
             last_good_value_ms: None,
             symbol_version: None,
+            points: Vec::new(),
             summary: "Faulted.".to_string(),
         };
 
@@ -313,6 +318,7 @@ mod tests {
             degraded_points: 0,
             last_good_value_ms: None,
             symbol_version: None,
+            points: Vec::new(),
             summary: "Stale.".to_string(),
         };
         let degraded = AdsConnectionStatus {

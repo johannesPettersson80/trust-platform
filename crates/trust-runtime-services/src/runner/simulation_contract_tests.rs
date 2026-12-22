@@ -307,10 +307,10 @@ fn status_reports_the_speed_the_achieved_speed_and_the_target_kind() {
 
     // Item 5: a driver that touches real I/O makes the target physical; the program stays on
     // simulation time.
-    fixture.io.state.borrow_mut().health = vec![IoDriverStatus {
-        name: SmolStr::new_static("modbus-tcp"),
-        health: IoDriverHealth::Ok,
-    }];
+    fixture.io.state.borrow_mut().health = vec![IoDriverStatus::new(
+        SmolStr::new_static("modbus-tcp"),
+        IoDriverHealth::Ok,
+    )];
     let status = fixture.call(&mut runner, &request(3, "status"));
     assert_eq!(status["result"]["simulated"], json!(false));
     assert_eq!(status["result"]["simulation_only_io"], json!(false));

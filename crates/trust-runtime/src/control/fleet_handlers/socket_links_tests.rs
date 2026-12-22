@@ -3,10 +3,12 @@
 //! its address, its health and detail by its link's state, its link's counters (specification 49
 //! §8 item 7), and its latest error with its cause and what to check (§7).
 
+use std::net::SocketAddrV4;
+
 use serde_json::{json, Value};
 use trust_runtime_core::sockets::cause::Cause;
 use trust_runtime_core::sockets::client::{BlockKind, LinkState};
-use trust_runtime_core::sockets::history::Counts;
+use trust_runtime_core::sockets::history::{Counts, LastUse};
 
 use super::*;
 
@@ -58,7 +60,9 @@ fn view(
         link: format!("{}:{path}", kind.link_kind()).into(),
         path: path.into(),
         kind,
+        of_layer: false,
         target: target.map(|(host, port)| (host.to_string(), port)),
+        last_use: None,
         remote: None,
         answers: false,
         state,
@@ -350,5 +354,186 @@ fn a_time_shows_once_bytes_went_that_way() {
             "bytes_out": 0,
             "last_in_us": LAST_IN_US
         }))
+    );
+}
+
+/// `view` as a block of the SysSocket layer.
+fn of_layer(view: LinkView) -> LinkView {
+    LinkView {
+        of_layer: true,
+        ..view
+    }
+}
+
+/// A block of the layer that is switched off, after a socket at `address` when the program had one,
+/// whose last attempt failed when `failed`.
+fn switched_off(serves: bool, path: &str, address: Option<(&str, u16)>, failed: bool) -> LinkView {
+    let error = failed.then_some((LAST_ERROR, Cause::Refused));
+    LinkView {
+        last_use: address.map(|(host, port)| LastUse {
+            target: (host.to_string(), port),
+            failed,
+        }),
+        ..of_layer(view(
+            serves,
+            path,
+            None,
+            Some(LinkState::Disabled),
+            error,
+            "",
+        ))
+    }
+}
+
+/// A block of the layer that listens on `port` of every interface, with the client `peer` when it
+/// serves one.
+fn listens(path: &str, port: u16, peer: Option<&str>) -> LinkView {
+    let peer: Option<SocketAddrV4> = peer.map(|peer| peer.parse().expect("an address"));
+    let (state, detail) = match peer {
+        Some(peer) => (LinkState::Connected, format!("{peer}, open 5 s")),
+        None => (
+            LinkState::Connecting,
+            format!("listening on every interface, port {port}"),
+        ),
+    };
+    let shown = view(true, path, Some(("", port)), Some(state), None, &detail);
+    LinkView {
+        open: peer.map(|peer| (peer, LAST_IN_US)),
+        ..of_layer(shown)
+    }
+}
+
+/// The name, address, health and detail of each endpoint of `views`.
+fn summary(views: Vec<LinkView>) -> Vec<[String; 4]> {
+    endpoints_of(RUNTIME, views)
+        .into_iter()
+        .map(|endpoint| {
+            let address = endpoint.address.unwrap_or_default();
+            [endpoint.name, address, endpoint.health, endpoint.detail]
+        })
+        .collect()
+}
+
+/// Specification 11 §6.8.1a: of the blocks that the SysSocket layer holds ready, those that the
+/// program has used are listed, also after it closed its socket, with the address it had. A CODESYS
+/// program closes a socket whose connection failed at once and tries again later: its connection
+/// has failed all that time. Catches the 48 blocks of a program with one socket, a refused address
+/// that is gone before anybody reads why, a closed connection in error, and a block that the
+/// program itself declares left out while it is switched off.
+#[test]
+fn a_codesys_program_shows_the_sockets_that_it_used() {
+    let views = vec![
+        view(false, "Main.Scale.Client", None, Some(LinkState::Disabled), None, ""),
+        of_layer(view(
+            false,
+            "SysSocket.Tcp[1]",
+            Some(("10.0.0.5", 44818)),
+            Some(LinkState::Connected),
+            None,
+            "10.0.0.5:44818, open 5 s",
+        )),
+        switched_off(false, "SysSocket.Tcp[2]", Some(("10.0.0.6", 44818)), true),
+        switched_off(false, "SysSocket.Tcp[3]", Some(("10.0.0.7", 44818)), false),
+        switched_off(false, "SysSocket.Tcp[4]", None, false),
+        switched_off(true, "SysSocket.Srv[1]", None, false),
+    ];
+    assert_eq!(
+        summary(views.clone()),
+        [
+            ["Main.Scale.Client", "", "disabled", "switched off"],
+            [
+                "SysSocket.Tcp[1]",
+                "10.0.0.5:44818",
+                "connected",
+                "10.0.0.5:44818, open 5 s"
+            ],
+            [
+                "SysSocket.Tcp[2]",
+                "10.0.0.6:44818",
+                "error",
+                "closed by the program after a failed attempt"
+            ],
+            [
+                "SysSocket.Tcp[3]",
+                "10.0.0.7:44818",
+                "closed",
+                "closed by the program"
+            ],
+        ]
+    );
+    let endpoints = answer(&endpoints_of(RUNTIME, views));
+    assert_eq!(
+        endpoints[0]["params"],
+        json!({ "link": "tcp:Main.Scale.Client" })
+    );
+    assert_eq!(
+        endpoints[2]["params"],
+        json!({ "link": "tcp:SysSocket.Tcp[2]", "library": "SysSocket" })
+    );
+    assert_eq!(endpoints[2]["live"]["last_error"], json!(LAST_ERROR));
+}
+
+/// Specification 11 §6.8.1a: the sockets of the layer that listen on one address are one endpoint,
+/// however many blocks wait for clients there, and its clients are listed in it. Its ID holds its
+/// address, so that it stays the same while clients come and go through other blocks. Catches a
+/// listener that shows five times, a client that hides that others are connected too, counters
+/// that shrink when a client leaves, and an endpoint that changes with every client.
+#[test]
+fn a_listener_of_a_codesys_program_is_one_endpoint_with_its_clients() {
+    let counts = |connections| Counts {
+        connections,
+        bytes_in: 100,
+        ..Counts::default()
+    };
+    let waiting = vec![
+        listens("SysSocket.Srv[2]", 2000, None),
+        listens("SysSocket.Srv[3]", 2000, None),
+        listens("SysSocket.Srv[5]", 3000, None),
+    ];
+    assert_eq!(
+        summary(waiting.clone()),
+        [
+            [
+                "SysSocket.Srv[2]",
+                "0.0.0.0:2000",
+                "connecting",
+                "listening on every interface, port 2000"
+            ],
+            [
+                "SysSocket.Srv[5]",
+                "0.0.0.0:3000",
+                "connecting",
+                "listening on every interface, port 3000"
+            ],
+        ]
+    );
+    let served = vec![
+        counting(counts(1), switched_off(true, "SysSocket.Srv[1]", Some(("", 2000)), false)),
+        counting(counts(1), listens("SysSocket.Srv[2]", 2000, Some("10.0.0.9:51234"))),
+        listens("SysSocket.Srv[3]", 2000, None),
+        counting(counts(1), listens("SysSocket.Srv[4]", 2000, Some("10.0.0.8:40022"))),
+    ];
+    let waiting = answer(&endpoints_of(RUNTIME, waiting));
+    let served = answer(&endpoints_of(RUNTIME, served));
+    assert_eq!(served.as_array().map(Vec::len), Some(1));
+    assert_eq!(
+        served[0]["id"],
+        json!("endpoint:plc:tcp_server:SysSocket:0.0.0.0:2000")
+    );
+    assert_eq!(served[0]["id"], waiting[0]["id"]);
+    assert_eq!(served[0]["health"], json!("connected"));
+    assert_eq!(served[0]["detail"], json!("2 clients"));
+    assert_eq!(
+        served[0]["live"],
+        json!({
+            "connections": 3,
+            "failures": 0,
+            "bytes_in": 300,
+            "bytes_out": 0,
+            "clients": [
+                { "address": "10.0.0.9:51234", "link": "tcp_server:SysSocket.Srv[2]" },
+                { "address": "10.0.0.8:40022", "link": "tcp_server:SysSocket.Srv[4]" }
+            ]
+        })
     );
 }

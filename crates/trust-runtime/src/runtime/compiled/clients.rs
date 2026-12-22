@@ -7,21 +7,27 @@
 use smol_str::SmolStr;
 use trust_runtime_core::native::variables::CompiledVariables;
 
+use super::super::client_link::ClientLink;
 use super::super::opcua_client_subsystem::OpcUaClientSubsystem;
 use super::named::{self, NamedVariable};
 use super::CompiledRuntime;
 use crate::config::OpenOtTelemetryConfig;
 use crate::debug::RuntimeEvent;
 use crate::error::RuntimeError;
-use crate::value::Value;
+use crate::value::{format_user_value, Value};
 
 impl CompiledRuntime {
     /// Read the clients and message blocks directly, including when a program declares no
     /// `Comm.Link`. A status read never starts an exchange (specification 11 §6.8.1a).
-    pub(crate) fn industrial_links(&self) -> Vec<(Option<String>, crate::runtime::LinkReading)> {
+    pub(crate) fn industrial_links(&self) -> Vec<ClientLink> {
+        let value = |name: &str| {
+            self.read_global(name)
+                .ok()
+                .map(|value| format_user_value(&value))
+        };
         self.s7
-            .fleet_links()
-            .chain(self.enip.fleet_links())
+            .fleet_links(&value)
+            .chain(self.enip.fleet_links(&value))
             .chain(self.enip_messages.fleet_links())
             .collect()
     }

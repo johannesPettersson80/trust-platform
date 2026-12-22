@@ -24,7 +24,7 @@ pub(crate) mod report;
 pub(crate) mod scope;
 mod serial;
 pub(crate) mod trust_runtimes;
-mod usb;
+pub(super) mod usb;
 
 use std::path::PathBuf;
 use std::sync::Arc;

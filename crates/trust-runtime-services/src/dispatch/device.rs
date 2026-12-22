@@ -36,13 +36,23 @@ pub(super) fn get<H: ControlHost>(id: u64, host: &H) -> ControlResponse {
     }
 }
 
+/// Whether `settings` keep a credential that the device has stored. Only then the flash is read.
+fn keeps_a_credential(settings: &Value) -> bool {
+    ["/network/wifi/password_set", "/control/token_set"]
+        .iter()
+        .any(|mark| settings.pointer(mark) == Some(&Value::Bool(true)))
+}
+
 /// `device.set {settings}` (Admin): checks the settings against the device's interfaces and stores
 /// them while the resource is Stopped. They apply at the device's next boot.
+///
+/// `password_set` and `token_set`, as `device.get` reports them, keep the stored credential.
 ///
 /// The first failing check is the reply, in this order: a runtime without device settings
 /// (`unsupported request`); the params (`missing params`, then `settings` not an object, then the
 /// settings' own reading); a hung resource; a resource that is not Stopped, as
-/// `resource_not_running`; the check against the interfaces; and the flash.
+/// `resource_not_running`; the check against the interfaces; and the flash. A credential to keep
+/// that cannot be read is a refusal of the settings' own reading.
 pub(super) fn set<H: ControlHost>(id: u64, params: Option<&Value>, host: &H) -> ControlResponse {
     let Some(interfaces) = host.device_interfaces() else {
         return unsupported(id);
@@ -53,7 +63,14 @@ pub(super) fn set<H: ControlHost>(id: u64, params: Option<&Value>, host: &H) -> 
     let Some(value) = params.get("settings").filter(|value| value.is_object()) else {
         return invalid_params(id, "settings must be an object");
     };
-    let settings = match DeviceSettings::from_value(value) {
+    let kept = keeps_a_credential(value)
+        .then(|| host.device_settings())
+        .transpose();
+    let settings = kept.and_then(|stored| {
+        let stored = stored.flatten().map(|(_, settings)| settings);
+        DeviceSettings::from_request(value, stored.as_ref())
+    });
+    let settings = match settings {
         Ok(settings) => settings,
         Err(error) => return invalid_params(id, &error),
     };

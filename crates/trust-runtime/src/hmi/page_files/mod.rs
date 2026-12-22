@@ -66,7 +66,7 @@ pub use faceplates::{parse_faceplate, write_faceplate, HmiFaceplate, HmiField};
 pub use inline_faceplates::PLACED_FACEPLATE;
 pub use lines::{click_line, object_key_line, problem_line};
 pub(crate) use load::{error_at, line_at};
-pub use load::{parse_page, parse_screen, PageFileError, SUPPORTED_FORMAT};
+pub use load::{parse_page, parse_screen, screen_settings_schema, PageFileError, SUPPORTED_FORMAT};
 pub use pairs::{
     beside_instance, is_pair_member, pair_member_path, parse_pair, write_pair, HmiCallPosition,
     HmiChoice, HmiDependency, HmiPair, HmiPairProgram, HmiPairTracking, HmiSetting, HmiTerminal,

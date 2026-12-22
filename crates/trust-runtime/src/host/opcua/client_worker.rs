@@ -542,9 +542,9 @@ impl OpcUaClientTransport for OpcUaWireClientTransport {
             session_guard.set_connection_status_callback(
                 ::opcua::client::prelude::ConnectionStatusCallback::new(move |connected| {
                     let detail = if connected {
-                        "OPC UA client session connected."
+                        "Connected."
                     } else {
-                        "OPC UA client session disconnected."
+                        "The connection to the server was lost."
                     };
                     let _ = status_sink.publish_connection_status(
                         connected,
@@ -556,10 +556,11 @@ impl OpcUaClientTransport for OpcUaWireClientTransport {
             let closed_sink = sink;
             session_guard.set_session_closed_callback(
                 ::opcua::client::prelude::SessionClosedCallback::new(move |status| {
-                    let _ = closed_sink.publish_session_closed(
-                        opcua_client_now_ms(),
-                        format!("OPC UA client session closed: {status}"),
-                    );
+                    let mut reason = String::from("The server closed the connection");
+                    if !status.is_good() {
+                        reason = format!("{reason}: {status}");
+                    }
+                    let _ = closed_sink.publish_session_closed(opcua_client_now_ms(), reason);
                 }),
             );
         }
@@ -677,7 +678,7 @@ impl OpcUaClientTransport for OpcUaWireClientTransport {
         let write_values = values
             .iter()
             .map(|(point, value)| {
-                let mapped = map_iec_value(value).ok_or_else(|| {
+                let mapped = map_point_value(point.data_type, value).ok_or_else(|| {
                     OpcUaClientBridgeError::validation(format!(
                         "OPC UA point '{}' has unsupported value {value:?}",
                         point.var

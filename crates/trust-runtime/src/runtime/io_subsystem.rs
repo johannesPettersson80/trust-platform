@@ -15,6 +15,8 @@ pub(super) struct IoDriverEntry {
     /// The name of its link, for a driver of `io.toml` (specification 42, §2).
     pub(super) link: Option<SmolStr>,
     pub(super) driver: Box<dyn IoDriver>,
+    /// The number of its settings in `io.toml` (`IoDriverConfig::settings_number`).
+    pub(super) settings: Option<u64>,
     /// Switched off from the program (specification 42, §4 item 6): neither read nor written.
     pub(super) enabled: bool,
     /// How long its last read and its last write took (§4).
@@ -30,9 +32,20 @@ impl IoDriverEntry {
             name,
             link,
             driver,
+            settings: None,
             enabled: true,
             read_time: std::time::Duration::ZERO,
             write_time: std::time::Duration::ZERO,
+        }
+    }
+
+    /// What the driver reports about itself.
+    pub(super) fn status(&self) -> IoDriverStatus {
+        IoDriverStatus {
+            name: self.name.clone(),
+            health: self.driver.health(),
+            idle: self.driver.is_idle(),
+            settings: self.settings,
         }
     }
 }
@@ -57,10 +70,11 @@ pub(crate) struct LinkIo<'a> {
 pub(super) fn read_inputs(
     drivers: &mut [IoDriverEntry],
     inputs: &mut [u8],
+    now: crate::value::Duration,
 ) -> Result<(), RuntimeError> {
     for entry in drivers.iter_mut().filter(|entry| entry.enabled) {
         let started = std::time::Instant::now();
-        entry.driver.read_inputs(inputs)?;
+        entry.driver.read_inputs_at(inputs, now)?;
         entry.read_time = started.elapsed();
     }
     Ok(())
@@ -166,12 +180,7 @@ pub(super) fn publish_health(
         return;
     };
     guard.clear();
-    for entry in drivers {
-        guard.push(IoDriverStatus {
-            name: entry.name.clone(),
-            health: entry.driver.health(),
-        });
-    }
+    guard.extend(drivers.iter().map(IoDriverEntry::status));
 }
 
 /// Drives every driver's outputs from `outputs`, the safe output image, attempting all of them and
@@ -255,12 +264,12 @@ mod tests {
 
     #[test]
     fn io_subsystem_health_snapshot_replaces_stale_entries_in_driver_order() {
-        let sink = Arc::new(Mutex::new(vec![IoDriverStatus {
-            name: "Stale".into(),
-            health: IoDriverHealth::Faulted {
+        let sink = Arc::new(Mutex::new(vec![IoDriverStatus::new(
+            "Stale",
+            IoDriverHealth::Faulted {
                 error: "old".into(),
             },
-        }]));
+        )]));
         let drivers = vec![
             entry(
                 "First",
@@ -467,7 +476,7 @@ mod tests {
         ];
         let mut inputs = [0u8; 2];
         set_link_enabled(&mut drivers, "modbus_tcp:0", false);
-        read_inputs(&mut drivers, &mut inputs).unwrap();
+        read_inputs(&mut drivers, &mut inputs, crate::value::Duration::ZERO).unwrap();
         write_outputs(&mut drivers, &[0]).unwrap();
         assert_eq!(field.counts(), (0, 0), "the switched-off driver rests");
         assert_eq!(
@@ -486,7 +495,7 @@ mod tests {
             ]
         );
         set_link_enabled(&mut drivers, "modbus_tcp:0", true);
-        read_inputs(&mut drivers, &mut inputs).unwrap();
+        read_inputs(&mut drivers, &mut inputs, crate::value::Duration::ZERO).unwrap();
         write_outputs(&mut drivers, &[0]).unwrap();
         assert_eq!(field.counts(), (1, 1), "switched on again");
     }

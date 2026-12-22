@@ -30,6 +30,31 @@ enum Form {
     Empty,
 }
 
+/// Only a driver in a list can be disabled. Preserve the existing single
+/// driver's parameters and comments when it first needs an enabled flag.
+pub(crate) fn set_driver_enabled(
+    text: &str,
+    place: usize,
+    enabled: bool,
+) -> Result<String, RuntimeError> {
+    let mut document = parse(text)?;
+    let io = io_table(&mut document)?;
+    if matches!(form(io)?, Form::Single) {
+        let entry = single_driver_entry(io);
+        put_driver_tables(io, vec![entry]);
+    }
+    let driver = io
+        .get_mut("drivers")
+        .and_then(|list| list.get_mut(place))
+        .and_then(Item::as_table_like_mut)
+        .ok_or_else(|| no_driver(place))?;
+    let mut fields = serde_json::Map::new();
+    fields.insert("enabled".to_owned(), Json::Bool(enabled));
+    super::table_set::set_fields(driver, &fields, false, super::table_set::Layout::BY_PLACE)
+        .map_err(invalid)?;
+    Ok(document.to_string())
+}
+
 /// `text`, an `io.toml`, with a driver `name` that has the parameters `params` added after its last
 /// driver, enabled. A file of the `driver` and `params` form then holds its driver and the new one
 /// as `[[io.drivers]]` entries, the first with the stored driver's name, the comment before it and
@@ -55,7 +80,7 @@ pub(crate) fn add_io_driver(
             put_driver_tables(io, vec![stored, driver_table(name, params)?]);
         }
         Form::Tables => tables(io)?.push(driver_table(name, params)?),
-        Form::List => push_entry(list(io)?, driver_inline(name, params)?),
+        Form::List => push_list_entry(list(io)?, driver_inline(name, params)?),
         Form::Empty => put_driver_tables(io, vec![driver_table(name, params)?]),
     }
     Ok(document.to_string())
@@ -336,7 +361,7 @@ fn set_list_end(list: &mut Array, end: String) {
 /// comment at the end of the last entry's line stays on that line, after its comma, and the lines
 /// before the closing bracket stay after the new entry. toml_edit keeps the comment at the end of a
 /// line with the value after it, so it is moved by hand.
-fn push_entry(list: &mut Array, mut value: Value) {
+pub(crate) fn push_list_entry(list: &mut Array, mut value: Value) {
     let last = list.len() - 1;
     let prefix = text_of(list.get(last).and_then(|entry| entry.decor().prefix()));
     let end = list_end(list);
@@ -369,7 +394,7 @@ fn push_entry(list: &mut Array, mut value: Value) {
 /// Removes the entry at `place` of `list`, which has another, with what is its own: the comment
 /// lines above it and the comment at the end of its line. The comment at the end of the line before
 /// it stays on that line, and the lines before the closing bracket stay.
-fn remove_list_entry(list: &mut Array, place: usize) {
+pub(crate) fn remove_list_entry(list: &mut Array, place: usize) {
     let last = list.len() - 1;
     let end = list_end(list);
     let removed = list.remove(place);

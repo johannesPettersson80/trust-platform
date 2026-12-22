@@ -1,8 +1,8 @@
 //! The simulator of a project compiled for this computer (specification 44 §8.9, NX-16): the
 //! adapter builds the project's image from the launch's sources, runs it in its own process as
-//! trust-runtime runs a compiled program (the resource's scheduler, the `io.toml` drivers and a
-//! control server at the launch's endpoint), and debugs it through the control protocol as an
-//! attach does.
+//! trust-runtime runs a compiled program (the resource's scheduler, the `io.toml` drivers, the
+//! clients that `runtime.toml` turns on and a control server at the launch's endpoint), and debugs
+//! it through the control protocol as an attach does.
 
 use std::path::{Path, PathBuf};
 use std::sync::atomic::Ordering;
@@ -11,7 +11,7 @@ use std::sync::Arc;
 use serde_json::Value;
 use smol_str::SmolStr;
 use trust_hir::Dialect;
-use trust_runtime::config::{IoConfig, RuntimeConfig};
+use trust_runtime::config::{IoConfig, RuntimeBundle, RuntimeConfig};
 use trust_runtime::control::ControlEndpoint;
 use trust_runtime::harness::SourceFile;
 use trust_runtime::native::{
@@ -158,9 +158,10 @@ pub(super) struct Simulator {
 impl Simulator {
     /// Starts `image` as trust-runtime starts a compiled program (specification 44 §8.8): the
     /// resource and its cycle of `runtime.toml` when the project has one, else the 10 ms cycle
-    /// (specification 13), the drivers of `io.toml`, the simulation of `simulation.toml`
-    /// (specification 46), a cold start, and the control server at `endpoint`, which reports the
-    /// tasks and serves the sources of `session` and whose `restart` requests the scheduler takes.
+    /// (specification 13), the drivers of `io.toml`, the clients that `runtime.toml` turns on, the
+    /// simulation of `simulation.toml` (specification 46), a cold start, and the control server at
+    /// `endpoint`, which reports the tasks and serves the sources of `session` and whose `restart`
+    /// requests the scheduler takes.
     ///
     /// # Errors
     ///
@@ -199,13 +200,25 @@ impl Simulator {
             program.set_fault_policy(config.fault_policy);
         }
         let io_toml = root.join("io.toml");
-        let mut physical_io = false;
+        let mut io = IoConfig::default();
         if io_toml.is_file() {
-            let io = IoConfig::load(&io_toml).map_err(|error| error.to_string())?;
-            physical_io = attaches_physical_io(&io);
+            io = IoConfig::load(&io_toml).map_err(|error| error.to_string())?;
             program
                 .add_io_config(&io)
                 .map_err(|error| format!("io.toml: {error}"))?;
+        }
+        let physical_io = attaches_physical_io(&io);
+        // What the program reads and writes of other controllers, servers and devices, as
+        // trust-runtime connects it. A project without a `runtime.toml` turns no client on.
+        let project = config
+            .clone()
+            .map(|config| RuntimeBundle::without_program(root, config, io))
+            .transpose()
+            .map_err(|error| error.to_string())?;
+        if let Some(project) = &project {
+            program
+                .start_project_clients(project)
+                .map_err(|error| error.to_string())?;
         }
         // The project's `simulation.toml`: its speed, and its plants when they are enabled, which
         // the scheduler runs around each scan with the revision of the file, for which
@@ -238,6 +251,7 @@ impl Simulator {
             watchdog: program.watchdog_policy(),
             fault_policy: program.fault_policy(),
             simulation: facts,
+            project: project.as_ref(),
         };
         let gate = Arc::new(StartGate::new());
         // The scheduler takes the `restart` requests the control server queues (specification 11
@@ -417,16 +431,24 @@ impl DebugAdapter {
         }
     }
 
-    /// The failed answer of a launch, which keeps none of the breakpoints that waited for it.
-    fn launch_failed(
+    /// The answer of a launch that did not happen, and why; none of the breakpoints that waited for
+    /// it is kept. A start of the Simulator that names itself (`simulatorLaunchId`) shows the reason
+    /// with the Simulator, so VS Code shows no dialog for it (specification 25 §5.10).
+    pub(super) fn launch_failed(
         &mut self,
         request: &Request<Value>,
         events: Vec<Value>,
         message: &str,
     ) -> DispatchOutcome {
         self.attach_breakpoints.clear();
+        let mut response = self.error_response(request, message);
+        let named = |arguments: &Value| arguments.get("simulatorLaunchId").is_some();
+        if request.arguments.as_ref().is_some_and(named) {
+            response["body"] =
+                serde_json::json!({ "error": { "id": 1, "format": message, "showUser": false } });
+        }
         DispatchOutcome {
-            responses: vec![self.error_response(request, message)],
+            responses: vec![response],
             events,
             ..DispatchOutcome::default()
         }

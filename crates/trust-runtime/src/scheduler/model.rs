@@ -7,7 +7,7 @@ pub use trust_runtime_services::resource::commands::SchedulerPolicies;
 pub struct FleetClientStatus {
     pub(crate) ads: crate::ads::diagnostics::AdsStatusReport,
     pub(crate) opcua: crate::opcua::OpcUaClientStatusReport,
-    pub(crate) industrial: Vec<(Option<String>, crate::runtime::LinkReading)>,
+    pub(crate) industrial: Vec<crate::runtime::ClientLink>,
 }
 
 /// Commands applied to a running resource.

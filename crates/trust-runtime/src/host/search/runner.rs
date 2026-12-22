@@ -49,6 +49,8 @@ struct Slot {
     id: SourceId,
     skipped: Option<String>,
     finished_at: Option<Instant>,
+    /// Whether it has asked everything that it asks, and only listens until the search ends.
+    listening: bool,
     count: u32,
     warnings: Vec<String>,
 }
@@ -76,6 +78,7 @@ impl Search {
                 id: source,
                 skipped: None,
                 finished_at: None,
+                listening: false,
                 count: 0,
                 warnings: Vec::new(),
             };
@@ -267,6 +270,15 @@ impl SourceSink {
         }
     }
 
+    /// Says that the source has asked everything that it asks and only listens from now on: the end of
+    /// the search cuts nothing off.
+    pub(crate) fn only_listens(&self) {
+        let mut progress = self.shared.lock();
+        if Instant::now() < self.shared.end(&progress).at {
+            progress.sources[self.index].listening = true;
+        }
+    }
+
     fn finish(&self) {
         let mut progress = self.shared.lock();
         progress.sources[self.index]
@@ -291,6 +303,7 @@ fn slot_progress(slot: &Slot, end: End, now: Instant) -> SourceProgress {
         (None, Some(finished_at)) if finished_at <= end.at => SourceState::Found,
         _ if now < end.at => SourceState::Searching,
         _ if end.cancelled => SourceState::Cancelled,
+        _ if slot.listening => SourceState::Found,
         _ => SourceState::TimedOut,
     };
     SourceProgress {

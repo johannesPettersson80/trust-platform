@@ -75,6 +75,7 @@ fn ads_connection_status(
         degraded_points,
         last_good_value_ms: last_seen_ms,
         symbol_version: None,
+        points: Vec::new(),
         summary: format!("{state:?}"),
     }
 }

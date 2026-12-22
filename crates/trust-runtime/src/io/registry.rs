@@ -15,10 +15,7 @@ use crate::error::RuntimeError;
 
 #[cfg(target_os = "linux")]
 use super::{analog::AnalogDriver, can::CanDriver, counter::CounterDriver, pwm::PwmDriver};
-use super::{
-    EthercatIoDriver, GpioDriver, IoDriver, LoopbackIoDriver, ModbusTcpDriver, MqttIoDriver,
-    SimulatedIoDriver,
-};
+use super::{sampled, EthercatIoDriver, GpioDriver, IoDriver, ModbusTcpDriver, MqttIoDriver};
 
 pub struct IoDriverRegistry {
     entries: HashMap<SmolStr, IoDriverRegistryEntry>,
@@ -61,17 +58,17 @@ impl IoDriverRegistry {
         let mut registry = Self::new();
         registry.register(
             "simulated",
-            create_simulated,
-            validate_simulated,
-            no_input_bytes,
+            sampled::create_simulated,
+            sampled::validate_simulated,
+            sampled::simulated_input_bytes,
         );
         registry.register_alias("sim", "simulated");
         registry.register_alias("noop", "simulated");
         registry.register(
             "loopback",
-            create_loopback,
-            validate_simulated,
-            loopback_input_bytes,
+            sampled::create_loopback,
+            sampled::validate_loopback,
+            sampled::loopback_input_bytes,
         );
 
         registry.register("gpio", create_gpio, validate_gpio, gpio_input_bytes);
@@ -262,24 +259,12 @@ fn is_none_driver(name: &str) -> bool {
     name.trim().eq_ignore_ascii_case("none")
 }
 
-fn validate_simulated(_params: &toml::Value) -> Result<(), RuntimeError> {
-    Ok(())
-}
-
-/// A driver that fills no input byte: the simulated driver and PWM, which has outputs alone.
+/// A driver with only outputs, such as PWM, fills no input bytes.
 fn no_input_bytes(
     _params: &toml::Value,
     _outputs: usize,
 ) -> Result<Vec<std::ops::Range<usize>>, RuntimeError> {
     Ok(Vec::new())
-}
-
-/// The loopback's: the input image as far as the output image reaches.
-fn loopback_input_bytes(
-    _params: &toml::Value,
-    outputs: usize,
-) -> Result<Vec<std::ops::Range<usize>>, RuntimeError> {
-    Ok(super::declared_inputs::loopback(outputs))
 }
 
 fn gpio_input_bytes(
@@ -332,14 +317,6 @@ fn counter_input_bytes(
 ) -> Result<Vec<std::ops::Range<usize>>, RuntimeError> {
     let params = shared_params("counter", params, CounterParams::from_json)?;
     Ok(super::declared_inputs::counter(&params))
-}
-
-fn create_simulated(_params: &toml::Value) -> Result<Box<dyn IoDriver>, RuntimeError> {
-    Ok(Box::new(SimulatedIoDriver))
-}
-
-fn create_loopback(_params: &toml::Value) -> Result<Box<dyn IoDriver>, RuntimeError> {
-    Ok(Box::new(LoopbackIoDriver::default()))
 }
 
 fn validate_gpio(params: &toml::Value) -> Result<(), RuntimeError> {

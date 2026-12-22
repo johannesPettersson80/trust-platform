@@ -8,6 +8,7 @@ use std::time::Duration;
 use trust_enip::path;
 use trust_enip::Writer;
 
+use crate::config::Refused;
 use crate::error::RuntimeError;
 
 /// The TCP port of EtherNet/IP's explicit messages, the default of `port`.
@@ -37,7 +38,40 @@ const CONNECTION_KEYS: [&str; 8] = [
     "retry_ms",
     "points",
 ];
-const POINT_KEYS: [&str; 3] = ["var", "tag", "access"];
+const POINT_KEYS: [&str; 4] = ["var", "tag", "type", "access"];
+/// The types that a point's `type` names: those of a global that takes one value of a tag (§4 item
+/// 2).
+pub(crate) const POINT_TYPES: [&str; 16] = [
+    "BOOL", "SINT", "INT", "DINT", "LINT", "USINT", "UINT", "UDINT", "ULINT", "REAL", "LREAL",
+    "BYTE", "WORD", "DWORD", "LWORD", "STRING",
+];
+
+/// Inspector fields from the two key lists checked by the EtherNet/IP reader.
+#[must_use]
+pub fn enip_toml_schema() -> serde_json::Value {
+    use serde_json::{json, Map};
+    let points = POINT_KEYS
+        .map(|key| {
+            (
+                key.to_owned(),
+                match key {
+                    "access" => json!({"type":"string","enum":["read","write","read_write"]}),
+                    "type" => json!({"type":"string","enum":POINT_TYPES}),
+                    _ => json!({"type":"string"}),
+                },
+            )
+        })
+        .into_iter()
+        .collect::<Map<_, _>>();
+    let connection = CONNECTION_KEYS.map(|key| (key.to_owned(), match key {
+        "name" | "host" => json!({"type":"string"}),
+        "points" => json!({"type":"array","items":{"type":"object","properties":points,"required":["var","tag"]}}),
+        _ => json!({"type":"integer"}),
+    })).into_iter().collect::<Map<_,_>>();
+    json!({"type":"object","properties":{"connections":{"type":"array","items":{
+        "type":"object","properties":connection,"required":["name","host","points"]
+    }}}})
+}
 
 /// Which way a point's value goes (`access`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -71,6 +105,9 @@ pub struct EnipPoint {
     pub var: String,
     /// The tag's name, which §4 item 1 checked.
     pub tag: String,
+    /// The type that truST declares the global with; `None` for one that the program declares
+    /// itself.
+    pub ty: Option<&'static str>,
     /// Which way the value goes.
     pub access: Access,
 }
@@ -111,11 +148,22 @@ pub struct EnipConfig {
 /// missing or duplicate name or `var`, a malformed tag and a value out of range, each naming the
 /// connection, the point and the key.
 pub fn parse_enip_toml(text: &str) -> Result<EnipConfig, RuntimeError> {
-    parse(text).map_err(|reason| RuntimeError::InvalidConfig(format!("enip.toml: {reason}").into()))
+    read_enip_toml(text).map_err(|refused| match refused {
+        Refused::Toml(error) => RuntimeError::InvalidConfig(format!("enip.toml: {error}").into()),
+        Refused::Settings(RuntimeError::InvalidConfig(reason)) => {
+            RuntimeError::InvalidConfig(format!("enip.toml: {reason}").into())
+        }
+        Refused::Settings(other) => other,
+    })
 }
 
-fn parse(text: &str) -> Result<EnipConfig, String> {
-    let root: toml::Table = text.parse().map_err(|error| format!("{error}"))?;
+/// `enip.toml`'s text as the runtime reads it, or how the reading failed.
+pub(crate) fn read_enip_toml(text: &str) -> Result<EnipConfig, Refused> {
+    let root: toml::Table = text.parse().map_err(Refused::Toml)?;
+    config_of(&root).map_err(|reason| Refused::Settings(RuntimeError::InvalidConfig(reason.into())))
+}
+
+fn config_of(root: &toml::Table) -> Result<EnipConfig, String> {
     if let Some(key) = root.keys().find(|key| *key != "connections") {
         return Err(format!(
             "unknown key '{key}': the file holds [[connections]] only"
@@ -258,6 +306,18 @@ fn parse_point(
     if let Err(error) = check_tag(&tag) {
         return Err(fail(format!("tag '{tag}' is not a tag name: {error}")));
     }
+    let ty = match table.get("type") {
+        None => None,
+        Some(toml::Value::String(text)) => Some(
+            POINT_TYPES
+                .into_iter()
+                .find(|name| name.eq_ignore_ascii_case(text.trim()))
+                .ok_or_else(|| {
+                    fail(format!("type '{text}': write one of {}", POINT_TYPES.join(", ")))
+                })?,
+        ),
+        Some(_) => return Err(fail("type: expected a text".into())),
+    };
     let access = match table.get("access") {
         None => Access::Read,
         Some(toml::Value::String(text)) => match text.as_str() {
@@ -272,7 +332,12 @@ fn parse_point(
         },
         Some(_) => return Err(fail("access: expected a text".into())),
     };
-    Ok(EnipPoint { var, tag, access })
+    Ok(EnipPoint {
+        var,
+        tag,
+        ty,
+        access,
+    })
 }
 
 /// Checks `tag` against the rules of §4 item 1, as the controller's path is built from it.

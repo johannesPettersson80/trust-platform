@@ -99,7 +99,7 @@ pub(super) fn apply_text(text: &str, stored: &str) -> Result<String, RuntimeErro
 ///
 /// A text that is not an I/O configuration, refused without its source, which may hold
 /// credentials; and the first refusal of a driver's parameters.
-pub(super) fn check_text(text: &str) -> Result<(), RuntimeError> {
+pub fn check_text(text: &str) -> Result<(), RuntimeError> {
     let config = crate::config::io_config_from_text(text)
         .map_err(|_| super::io_secrets::invalid_io_config())?;
     check_drivers(&config.drivers)

@@ -2,8 +2,10 @@
 //! state and `Detail`, its latest error, its counters and its points' qualities.
 
 use smol_str::SmolStr;
+use trust_s7::Cause;
 
 use super::config::S7Connection;
+use super::failure::Failure;
 use super::history::Counts;
 use super::shared::{LinkKind, Quality, Shared};
 
@@ -32,6 +34,8 @@ pub struct S7LinkStatus {
     /// The latest error of the connection or of a point, kept after the connection recovers (§7
     /// item 5).
     pub last_error: Option<String>,
+    /// The cause of the latest error (§7).
+    pub cause: Cause,
     /// The counters, from the program's start (§8 item 7).
     pub counts: Counts,
     /// The points, in the connection's order.
@@ -48,6 +52,7 @@ impl S7LinkStatus {
             state: LinkKind::Connecting,
             detail: format!("{}:{}", connection.host, connection.port),
             last_error: None,
+            cause: Cause::None,
             counts: Counts::default(),
             points: connection
                 .points
@@ -76,6 +81,10 @@ impl S7LinkStatus {
                 .last_error
                 .as_ref()
                 .map(|error| error.text().to_string()),
+            cause: state
+                .last_error
+                .as_ref()
+                .map_or(Cause::None, Failure::cause),
             counts: state.counts(),
             points: connection
                 .points

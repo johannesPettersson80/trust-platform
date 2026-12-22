@@ -2,6 +2,7 @@
 //! checks a search passes before any source runs (specification 11, "One search", "Requests").
 
 use std::fmt;
+use std::net::Ipv6Addr;
 use std::time::Duration;
 
 use serde::de::DeserializeOwned;
@@ -9,7 +10,7 @@ use serde::Deserialize;
 use serde_json::Value;
 
 use super::model::{SearchOrigin, SearchState, SourceId};
-use super::sources::scope::ipv4_targets_for_cidr;
+use super::sources::scope::{authority_host_and_port, ipv4_targets_for_cidr};
 
 /// The deadline of a search that names none.
 pub const DEFAULT_DEADLINE_MS: u64 = 10_000;
@@ -69,6 +70,32 @@ pub struct SearchTargets {
     /// One IPv4 subnet of at most `/24`.
     #[serde(default)]
     pub cidr: Option<String>,
+}
+
+impl SearchTargets {
+    /// Checks the known addresses.
+    ///
+    /// # Errors
+    /// There are more than [`MAX_HOSTS`], or one is not a host name or IP address with an optional port.
+    pub fn check_hosts(&self) -> Result<(), SearchError> {
+        known_addresses(self.hosts.clone()).map(|_| ())
+    }
+
+    /// Checks the subnet.
+    ///
+    /// # Errors
+    /// It is not an IPv4 subnet, or it holds more than 256 addresses.
+    pub fn check_subnet(&self) -> Result<(), SearchError> {
+        self.subnet().map(|_| ())
+    }
+
+    fn subnet(&self) -> Result<Option<String>, SearchError> {
+        let Some(cidr) = self.cidr.as_deref().map(str::trim) else {
+            return Ok(None);
+        };
+        ipv4_targets_for_cidr(cidr).map_err(SearchError::Invalid)?;
+        Ok(Some(cidr.to_string()))
+    }
 }
 
 /// One bus of a confirmed fieldbus scan.
@@ -240,14 +267,8 @@ impl SearchRequest {
                 "deadline_ms must be between 1 and {MAX_DEADLINE_MS}, not {deadline_ms}"
             )));
         }
-        let hosts = known_addresses(self.targets.hosts)?;
-        let cidr = match self.targets.cidr.as_deref().map(str::trim) {
-            None => None,
-            Some(cidr) => {
-                ipv4_targets_for_cidr(cidr).map_err(SearchError::Invalid)?;
-                Some(cidr.to_string())
-            }
-        };
+        let hosts = known_addresses(self.targets.hosts.clone())?;
+        let cidr = self.targets.subnet()?;
         Ok(ValidSearch {
             sources,
             hosts,
@@ -315,12 +336,10 @@ fn known_addresses(hosts: Vec<String>) -> Result<Vec<String>, SearchError> {
     let mut checked: Vec<String> = Vec::with_capacity(hosts.len());
     for host in hosts {
         let host = host.trim();
-        let plain = !host.is_empty()
-            && !host.contains("://")
-            && !host
-                .chars()
-                .any(|ch| ch.is_whitespace() || matches!(ch, '/' | '?' | '#' | '@'));
-        if !plain {
+        // An IPv6 address without a port needs no brackets.
+        let known = host.parse::<Ipv6Addr>().is_ok()
+            || authority_host_and_port(host, "search").is_ok();
+        if !known {
             return Err(SearchError::Invalid(format!(
                 "targets.hosts: '{host}' is not a host name or IP address with an optional port"
             )));

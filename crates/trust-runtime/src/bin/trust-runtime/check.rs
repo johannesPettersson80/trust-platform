@@ -344,6 +344,16 @@ impl CheckIssue {
         self.severity == "error"
     }
 
+    /// What is wrong.
+    pub(crate) fn message(&self) -> &str {
+        &self.message
+    }
+
+    /// The file and the line of the issue.
+    pub(crate) fn place(&self) -> Option<(&str, u32)> {
+        Some((self.file.as_deref()?, self.line?))
+    }
+
     /// Where the issue is, as a person reads it before its message: `file:line:column: `, or
     /// `file: ` without a position, or nothing.
     pub(crate) fn location(&self) -> String {

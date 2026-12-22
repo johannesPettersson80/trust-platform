@@ -16,6 +16,7 @@ mod named;
 mod observer;
 mod placeholder;
 mod process_io;
+mod project_clients;
 mod replay;
 mod services;
 mod state;

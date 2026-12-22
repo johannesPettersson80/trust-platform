@@ -358,7 +358,7 @@ impl<'i, C: MonotonicClock, I: ProcessIo, K: ModuleCode, H: CompiledHold, R: Cyc
                 let shared = inputs.len().min(self.program.inputs.len());
                 self.program.inputs[..shared].copy_from_slice(&inputs[..shared]);
             }
-            None => self.io.read_inputs(&mut self.program.inputs)?,
+            None => self.io.read_inputs_at(&mut self.program.inputs, now)?,
         }
         observer.on_compiled_access(CompiledAccessPoint::AfterInputs, now, &mut self.program)?;
         let mut phases = TaskPhases {

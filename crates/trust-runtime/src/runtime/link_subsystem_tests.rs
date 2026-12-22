@@ -31,6 +31,7 @@ fn ads(state: AdsConnectionStatusState, degraded_points: usize) -> AdsConnection
         degraded_points,
         last_good_value_ms: None,
         symbol_version: None,
+        points: Vec::new(),
         summary: "route refused".to_string(),
     }
 }

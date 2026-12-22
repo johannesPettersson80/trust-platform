@@ -1,4 +1,4 @@
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[derive(schemars::JsonSchema, Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
 #[serde(rename_all = "snake_case")]
 pub enum RegistryVisibility {
     #[default]
@@ -81,15 +81,17 @@ impl Default for RegistryIndex {
     }
 }
 
-#[derive(Debug, Clone, Deserialize, Serialize)]
+#[derive(schemars::JsonSchema, Debug, Clone, Deserialize, Serialize)]
 struct RegistryTomlFile {
     registry: RegistryTomlSection,
 }
 
-#[derive(Debug, Clone, Deserialize, Serialize)]
+#[derive(schemars::JsonSchema, Debug, Clone, Deserialize, Serialize)]
 struct RegistryTomlSection {
     version: u32,
+    /// Private registries require a token to read or publish packages.
     visibility: RegistryVisibility,
+    /// The access token for this registry. Leave unchanged to keep the saved token.
     auth_token: Option<String>,
 }
 

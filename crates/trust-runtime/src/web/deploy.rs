@@ -87,12 +87,12 @@ struct RuntimeDeployPolicy {
     keyring_path: Option<String>,
 }
 
-#[derive(Debug, Default, Deserialize)]
+#[derive(Debug, Default, Deserialize, schemars::JsonSchema)]
 struct DeployKeyringFile {
     keys: Vec<DeployKeyEntry>,
 }
 
-#[derive(Debug, Clone, Deserialize)]
+#[derive(Debug, Clone, Deserialize, schemars::JsonSchema)]
 struct DeployKeyEntry {
     id: String,
     secret: String,
@@ -100,6 +100,22 @@ struct DeployKeyEntry {
     not_after_unix: Option<u64>,
     #[serde(alias = "not_after")]
     not_after: Option<u64>,
+}
+
+/// Fields of the deployment keyring, without any configured values.
+#[must_use]
+pub fn deploy_keys_schema() -> serde_json::Value {
+    schemars::schema_for!(DeployKeyringFile).into()
+}
+
+/// Check the project's keyring draft with the same reader as deployment.
+///
+/// # Errors
+/// An invalid key entry. Do not copy TOML diagnostics containing secrets.
+pub fn validate_deploy_keys(text: &str) -> Result<(), String> {
+    let _: DeployKeyringFile =
+        toml::from_str(text).map_err(|_| "Check each key's ID, secret and expiry.".to_owned())?;
+    Ok(())
 }
 
 /// The reply to a deployment that arrives while the resource is not Stopped, or `None` when it is

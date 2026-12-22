@@ -7,6 +7,7 @@
 mod bridge;
 mod config;
 mod cyclic;
+mod declarations;
 mod failure;
 #[cfg(test)]
 pub(crate) mod fake;
@@ -14,6 +15,7 @@ mod layout;
 mod message;
 mod record;
 mod session;
+mod settings;
 mod tags;
 #[cfg(test)]
 mod tests;
@@ -23,7 +25,14 @@ use std::io;
 use std::sync::Arc;
 
 pub use bridge::{resolve, Binding, Bridge, Link, Standing};
+pub use config::enip_toml_schema;
 pub use config::{parse_enip_toml, Access, EnipConfig, EnipConnection, EnipPoint};
+pub(crate) use config::{
+    read_enip_toml, DEFAULT_CYCLE_MS, DEFAULT_PORT, DEFAULT_RETRY_MS, DEFAULT_TIMEOUT_MS,
+    MIN_CYCLE_MS, MIN_RETRY_MS, MIN_TIMEOUT_MS, POINT_TYPES,
+};
+pub use declarations::{enip_declarations, ENIP_DECLARATIONS};
+pub(crate) use cyclic::Quality;
 pub use failure::Failure;
 pub use message::{BlockState, Done, Machine, Message, Outcome, Service, Snapshot, IDLE};
 pub use session::Allow;

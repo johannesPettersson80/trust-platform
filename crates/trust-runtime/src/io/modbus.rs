@@ -202,6 +202,10 @@ impl IoDriver for ModbusTcpDriver {
         self.shared.lock().exchange.output_health()
     }
 
+    fn is_idle(&self) -> bool {
+        self.shared.lock().exchange.is_idle()
+    }
+
     /// The bytes of the input image its configuration fills (specification 42, §5 item 4): each
     /// input point its own, and a block the image from its start.
     fn input_bytes(&self) -> Vec<std::ops::Range<usize>> {

@@ -1,5 +1,7 @@
 use std::path::Path;
 
+mod inspector;
+
 use smol_str::SmolStr;
 use toml_edit::{value, Array, DocumentMut, InlineTable, Item, Table, Value as EditValue};
 
@@ -20,8 +22,24 @@ mod expose;
 #[path = "runtime_file/kept_login.rs"]
 mod kept_login;
 
+#[path = "runtime_file/declared.rs"]
+mod declared;
+pub use declared::with_declarations;
+
+#[path = "runtime_file/reach.rs"]
+mod reach;
+pub use reach::allow_address;
+
 #[path = "runtime_file/client_connections.rs"]
 mod client_connections;
+pub use client_connections::restore_project_client_logins;
+pub(in crate::control::comm_handlers) use client_connections::with_stored_login;
+
+#[path = "runtime_file/one_server.rs"]
+mod one_server;
+
+#[path = "runtime_file/plc_client.rs"]
+mod plc_client;
 
 #[path = "runtime_file/sidecar_text.rs"]
 mod sidecar_text;
@@ -29,9 +47,14 @@ mod sidecar_text;
 #[path = "runtime_file/publish.rs"]
 mod publish;
 
+pub use publish::write_project_files;
 use publish::{publish, Change, PublishFailure};
 
 pub(super) use expose::{exposes_globals, not_a_server};
+
+pub(super) fn save_text(path: &Path, text: &str) -> Result<(), String> {
+    publish(&[Change::Write { path, text }]).map_err(|failure| failure.message)
+}
 
 pub(super) fn apply_runtime_protocol(
     project_root: Option<&Path>,
@@ -69,6 +92,9 @@ pub(super) fn apply_runtime_protocol(
             None,
         );
     };
+    if matches!(protocol.as_str(), "s7" | "enip") {
+        return plc_client::apply(project_root, protocol, request);
+    }
     let runtime_path = project_root.join("runtime.toml");
     if request.action == CommApplyAction::Expose {
         return expose::apply(&runtime_path, protocol, &request);
@@ -113,7 +139,9 @@ pub(super) fn apply_runtime_protocol(
         );
     }
 
-    if let Err(error) = patch_runtime_doc(&mut doc, protocol.as_str(), &params, request.action) {
+    if let Err(error) = inspector::patch(&mut doc, &protocol, &request, &params, |doc| {
+        patch_runtime_doc(doc, &protocol, &params, request.action)
+    }) {
         return blocked_response(
             protocol,
             String::new(),
@@ -147,20 +175,7 @@ fn write_checked(
     }
 
     if request.dry_run || request.action == CommApplyAction::Validate {
-        return CommApplyResponse {
-            schema_version: COMM_SCHEMA_VERSION,
-            protocol,
-            driver: String::new(),
-            action: request.action,
-            applied: false,
-            lifecycle_effect: "validate_only",
-            message: "Configuration validated. No files were changed.".to_string(),
-            config_path: Some(runtime_path.display().to_string()),
-            instance_id: None,
-            params: None,
-            field_errors: Vec::new(),
-            snippet: None,
-        };
+        return validated(protocol, &request, &runtime_path);
     }
 
     let runtime = Change::Write {
@@ -171,21 +186,12 @@ fn write_checked(
         return publish_refusal(protocol, request.action, failure);
     }
 
-    CommApplyResponse {
-        schema_version: COMM_SCHEMA_VERSION,
+    saved(
         protocol,
-        driver: String::new(),
-        action: request.action,
-        applied: true,
-        lifecycle_effect: "restart_required",
-        message: "Runtime communication configuration saved. Restart the runtime to apply it."
-            .to_string(),
-        config_path: Some(runtime_path.display().to_string()),
-        instance_id: None,
-        params: None,
-        field_errors: Vec::new(),
-        snippet: None,
-    }
+        &request,
+        &runtime_path,
+        "Runtime communication configuration saved. Restart the runtime to apply it.",
+    )
 }
 
 fn apply_opcua_client_protocol(
@@ -217,6 +223,9 @@ fn apply_opcua_client_protocol(
             None,
         );
     };
+    if let Some(response) = one_server::apply(project_root, &protocol, &request) {
+        return response;
+    }
     let runtime_path = project_root.join("runtime.toml");
     let mut doc = match load_runtime_doc(&runtime_path, &protocol, request.action) {
         Ok(doc) => doc,
@@ -330,7 +339,9 @@ fn apply_opcua_client_protocol(
         );
     }
 
-    match patch_opcua_client_runtime_doc(&mut doc, &params, request.action) {
+    match inspector::patch(&mut doc, &protocol, &request, &params, |doc| {
+        patch_opcua_client_runtime_doc(doc, &params, request.action)
+    }) {
         Ok(()) => {}
         Err(error) => {
             return blocked_response(
@@ -361,46 +372,34 @@ fn apply_opcua_client_protocol(
         });
 
     if request.dry_run || request.action == CommApplyAction::Validate {
-        return CommApplyResponse {
-            schema_version: COMM_SCHEMA_VERSION,
-            protocol,
-            driver: String::new(),
-            action: request.action,
-            applied: false,
-            lifecycle_effect: "validate_only",
-            message: "Configuration validated. No files were changed.".to_string(),
-            config_path: Some(opcua_client_path.display().to_string()),
-            instance_id: None,
-            params: None,
-            field_errors: Vec::new(),
-            snippet: None,
-        };
+        return validated(protocol, &request, &opcua_client_path);
     }
-    let changes = sidecar_changes(
+    let declarations = declared::of_request(
+        project_root,
+        &protocol,
+        request.action,
+        &opcua_client_path,
+        opcua_client_text.as_deref(),
+    );
+    // The variables stand in the program before the client names them.
+    let mut changes = declared::steps(&declarations);
+    changes.extend(sidecar_changes(
         request.action,
         &runtime_path,
         &runtime_text,
         &opcua_client_path,
         opcua_client_text.as_deref(),
-    );
+    ));
     if let Err(failure) = publish(&changes) {
         return publish_refusal(protocol, request.action, failure);
     }
 
-    CommApplyResponse {
-        schema_version: COMM_SCHEMA_VERSION,
+    saved(
         protocol,
-        driver: String::new(),
-        action: request.action,
-        applied: true,
-        lifecycle_effect: "restart_required",
-        message: "OPC UA client configuration saved. Restart the runtime to apply it.".to_string(),
-        config_path: Some(opcua_client_path.display().to_string()),
-        instance_id: None,
-        params: None,
-        field_errors: Vec::new(),
-        snippet: None,
-    }
+        &request,
+        &opcua_client_path,
+        "OPC UA client configuration saved. Restart the runtime to apply it.",
+    )
 }
 
 fn apply_ads_protocol(
@@ -432,6 +431,9 @@ fn apply_ads_protocol(
             None,
         );
     };
+    if let Some(response) = one_server::apply(project_root, &protocol, &request) {
+        return response;
+    }
     let runtime_path = project_root.join("runtime.toml");
     let mut doc = match load_runtime_doc(&runtime_path, &protocol, request.action) {
         Ok(doc) => doc,
@@ -478,6 +480,9 @@ fn apply_ads_protocol(
         "config_path".to_string(),
         toml::Value::String(normalized_config_path),
     );
+    if let Err(error) = inspector::ads_connections(&request, &mut params, &ads_path) {
+        field_errors.push(error);
+    }
     let requested_connections = connections_array(params.get("connections"));
     let effective_connections = match requested_connections {
         Some(connections) if request.action == CommApplyAction::Add => {
@@ -534,7 +539,9 @@ fn apply_ads_protocol(
         );
     }
 
-    match patch_ads_runtime_doc(&mut doc, &params, request.action) {
+    match inspector::patch(&mut doc, &protocol, &request, &params, |doc| {
+        patch_ads_runtime_doc(doc, &params, request.action)
+    }) {
         Ok(()) => {}
         Err(error) => {
             return blocked_response(
@@ -563,46 +570,33 @@ fn apply_ads_protocol(
         .and_then(|connections| sidecar_text::ads_toml(&ads_path, connections).ok());
 
     if request.dry_run || request.action == CommApplyAction::Validate {
-        return CommApplyResponse {
-            schema_version: COMM_SCHEMA_VERSION,
-            protocol,
-            driver: String::new(),
-            action: request.action,
-            applied: false,
-            lifecycle_effect: "validate_only",
-            message: "Configuration validated. No files were changed.".to_string(),
-            config_path: Some(ads_path.display().to_string()),
-            instance_id: None,
-            params: None,
-            field_errors: Vec::new(),
-            snippet: None,
-        };
+        return validated(protocol, &request, &ads_path);
     }
-    let changes = sidecar_changes(
+    let declarations = declared::of_request(
+        project_root,
+        &protocol,
+        request.action,
+        &ads_path,
+        ads_text.as_deref(),
+    );
+    let mut changes = declared::steps(&declarations);
+    changes.extend(sidecar_changes(
         request.action,
         &runtime_path,
         &runtime_text,
         &ads_path,
         ads_text.as_deref(),
-    );
+    ));
     if let Err(failure) = publish(&changes) {
         return publish_refusal(protocol, request.action, failure);
     }
 
-    CommApplyResponse {
-        schema_version: COMM_SCHEMA_VERSION,
+    saved(
         protocol,
-        driver: String::new(),
-        action: request.action,
-        applied: true,
-        lifecycle_effect: "restart_required",
-        message: "ADS configuration saved. Restart the runtime to apply it.".to_string(),
-        config_path: Some(ads_path.display().to_string()),
-        instance_id: None,
-        params: None,
-        field_errors: Vec::new(),
-        snippet: None,
-    }
+        &request,
+        &ads_path,
+        "ADS configuration saved. Restart the runtime to apply it.",
+    )
 }
 
 fn load_runtime_doc(
@@ -702,6 +696,43 @@ fn sidecar_changes<'a>(
     }
 }
 
+/// The answer of a request that only checks what it would write to `path`.
+fn validated(protocol: String, request: &CommApplyRequest, path: &Path) -> CommApplyResponse {
+    CommApplyResponse {
+        applied: false,
+        lifecycle_effect: "validate_only",
+        ..saved(
+            protocol,
+            request,
+            path,
+            "Configuration validated. No files were changed.",
+        )
+    }
+}
+
+/// The answer of a request that wrote `path`.
+fn saved(
+    protocol: String,
+    request: &CommApplyRequest,
+    path: &Path,
+    message: &str,
+) -> CommApplyResponse {
+    CommApplyResponse {
+        schema_version: COMM_SCHEMA_VERSION,
+        protocol,
+        driver: String::new(),
+        action: request.action,
+        applied: true,
+        lifecycle_effect: "restart_required",
+        message: message.to_owned(),
+        config_path: Some(path.display().to_string()),
+        instance_id: None,
+        params: None,
+        field_errors: Vec::new(),
+        snippet: None,
+    }
+}
+
 /// The refusal of an apply whose files could not be published: every file is as it was.
 fn publish_refusal(
     protocol: String,
@@ -727,6 +758,11 @@ fn normalized_params(
         _ => return Err(vec![field_error("params", "Parameters must be an object.")]),
     };
     let mut params_toml = json_to_toml(&params);
+    if inspector::untouched_connections(request)
+        && let Some(table) = params_toml.as_table_mut()
+    {
+        table.remove("connections");
+    }
     strip_empty_optional_values(&mut params_toml, None);
     params_toml
         .as_table()

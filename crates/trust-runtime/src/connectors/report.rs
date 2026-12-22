@@ -1,5 +1,7 @@
 //! Helpers for assembling connector status reports.
 
+use serde::{Deserialize, Serialize};
+
 use super::contract::{
     ConnectorHealth, ConnectorKind, ConnectorPointCounts, ConnectorPointStatus, ConnectorProtocol,
     ConnectorState, ConnectorStatusReport, DiscoveryConfidence, ReconnectPolicy,
@@ -159,4 +161,37 @@ fn point_counts(points: &[ConnectorPointStatus]) -> ConnectorPointCounts {
         }
     }
     counts
+}
+
+/// A variable that a connection reads or writes, in a status report.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PointReport {
+    /// The program's variable.
+    pub name: String,
+    /// The latest value as the user reads it, once there is one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub value: Option<String>,
+    /// Why the value is not current.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub problem: Option<String>,
+}
+
+/// How many points of a connection a report carries at least, when the connection has them.
+const FIRST_POINTS: usize = 64;
+/// How many points of a connection a report carries at most.
+const MOST_POINTS: usize = 256;
+
+/// The points of a connection that a report carries: the first ones and all that are in trouble. A
+/// device can have thousands of them, and a whole report has to fit into one answer.
+pub(crate) fn reported_points<T>(
+    points: impl IntoIterator<Item = T>,
+    in_trouble: impl Fn(&T) -> bool,
+) -> Vec<T> {
+    points
+        .into_iter()
+        .enumerate()
+        .filter(|(place, point)| *place < FIRST_POINTS || in_trouble(point))
+        .map(|(_, point)| point)
+        .take(MOST_POINTS)
+        .collect()
 }

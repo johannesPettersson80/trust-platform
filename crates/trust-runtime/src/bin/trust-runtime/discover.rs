@@ -56,7 +56,7 @@ pub fn run_discover(args: DiscoverArgs) -> anyhow::Result<()> {
 
 /// What the arguments and the project decide before the search starts.
 struct Plan {
-    /// What the project remembers of the Discover pane.
+    /// What the project remembers for its searches.
     memory: Memory,
     /// The devices of the project that `--compare` compares with; none without `--compare`.
     configured: Vec<ConfiguredDevice>,
@@ -682,7 +682,7 @@ fn computer_text(find: &Value) -> Option<String> {
     ))
 }
 
-/// How a computer was found, in the words of the Discover pane's note for Computers.
+/// How a computer was found, in the words of the search in Devices & Connections.
 fn via_text(via: &str) -> &str {
     match via {
         "usb_network" => "USB network",

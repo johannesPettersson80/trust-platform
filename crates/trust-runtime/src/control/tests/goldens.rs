@@ -137,22 +137,13 @@ END_PROGRAM
 "#,
     );
     state.io_health.lock().expect("io health").extend([
-        crate::io::IoDriverStatus {
-            name: SmolStr::new("modbus-tcp"),
-            health: crate::io::IoDriverHealth::Ok,
-        },
-        crate::io::IoDriverStatus {
-            name: SmolStr::new("mqtt"),
-            health: crate::io::IoDriverHealth::Degraded {
+        crate::io::IoDriverStatus::new(SmolStr::new("modbus-tcp"), crate::io::IoDriverHealth::Ok),
+        crate::io::IoDriverStatus::new(SmolStr::new("mqtt"), crate::io::IoDriverHealth::Degraded {
                 error: SmolStr::new("broker reconnecting"),
-            },
-        },
-        crate::io::IoDriverStatus {
-            name: SmolStr::new("ethercat"),
-            health: crate::io::IoDriverHealth::Faulted {
+            }),
+        crate::io::IoDriverStatus::new(SmolStr::new("ethercat"), crate::io::IoDriverHealth::Faulted {
                 error: SmolStr::new("bus lost"),
-            },
-        },
+            }),
     ]);
 
     let response = handle_request_value(json!({"id": 9203, "type": "status"}), &state, None);
@@ -253,12 +244,9 @@ END_PROGRAM
         .io_health
         .lock()
         .expect("io health")
-        .push(crate::io::IoDriverStatus {
-            name: SmolStr::new("modbus-tcp"),
-            health: crate::io::IoDriverHealth::Faulted {
+        .push(crate::io::IoDriverStatus::new(SmolStr::new("modbus-tcp"), crate::io::IoDriverHealth::Faulted {
                 error: SmolStr::new("socket closed"),
-            },
-        });
+            }));
     let legacy = handle_request_value(json!({"id": 9207, "type": "status"}), &state, None);
     assert!(legacy.ok, "status failed: {:?}", legacy.error);
     assert_eq!(

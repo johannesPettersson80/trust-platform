@@ -153,6 +153,26 @@ fn build(project: &TestProject) -> FleetTopology {
     build_project_fleet_topology(project.path()).expect("offline topology")
 }
 
+/// The mistakes that belong to a file, as the project's runtime names them.
+fn problems(project: &TestProject) -> Vec<(String, Option<usize>, String)> {
+    build(project).hosts[0].runtimes[0]
+        .problems
+        .iter()
+        .map(|problem| (problem.file.clone(), problem.line, problem.message.clone()))
+        .collect()
+}
+
+/// The connection `name` of the project's runtime: its health and its detail.
+fn connection(project: &TestProject, name: &str) -> (String, String) {
+    let topology = build(project);
+    let endpoint = topology.hosts[0].runtimes[0]
+        .endpoints
+        .iter()
+        .find(|endpoint| endpoint.name == name)
+        .unwrap_or_else(|| panic!("{name} is drawn"));
+    (endpoint.health.clone(), endpoint.detail.clone())
+}
+
 fn serialized(project: &TestProject) -> Value {
     serde_json::to_value(build(project)).expect("serialize offline topology")
 }
@@ -165,13 +185,84 @@ fn fleet_offline_contract_missing_runtime_file_is_an_error() {
     assert!(error.contains("failed to load runtime.toml"), "{error}");
 }
 
+/// Specification 11 §6.8.1a, "A project with a mistake". Catches a canvas that loses every device
+/// because of one line in `runtime.toml`.
 #[test]
-fn fleet_offline_contract_malformed_runtime_file_is_an_error() {
+fn a_runtime_file_that_is_no_toml_keeps_the_runtime_and_its_devices() {
     let project = TestProject::new("malformed-runtime");
-    project.write("runtime.toml", "[resource\nname = 1");
-    let error =
-        build_project_fleet_topology(project.path()).expect_err("malformed runtime must fail");
-    assert!(error.contains("failed to load runtime.toml"), "{error}");
+    project.write("runtime.toml", "[resource]\nname = \"Mixer\n");
+    project.write(
+        "io.toml",
+        "[[io.drivers]]\nname = \"modbus-tcp\"\nparams = { address = \"192.0.2.7:502\" }\n",
+    );
+    let topology = build(&project);
+    let runtime = &topology.hosts[0].runtimes[0];
+    assert_eq!(
+        runtime.name,
+        project
+            .path()
+            .file_name()
+            .and_then(|name| name.to_str())
+            .expect("a name"),
+        "the folder names a runtime whose own name cannot be read"
+    );
+    assert_eq!(
+        runtime
+            .endpoints
+            .iter()
+            .filter(|endpoint| endpoint.kind == "field")
+            .map(|e| e.address.as_deref())
+            .collect::<Vec<_>>(),
+        [Some("192.0.2.7:502")]
+    );
+    let problems = problems(&project);
+    assert_eq!(problems.len(), 1, "{problems:?}");
+    assert_eq!(
+        (problems[0].0.as_str(), problems[0].1),
+        ("runtime.toml", Some(2))
+    );
+}
+
+/// Specification 11 §6.8.1a. Catches a wrong cycle time that also hides the server beside it, and a
+/// mistake that is reported for the wrong section.
+#[test]
+fn a_mistake_in_a_section_hides_no_other_section() {
+    let project = TestProject::new("section-mistakes");
+    let text = runtime_toml(
+        "[runtime.opcua]\nenabled = true\nlisten = \"127.0.0.1:4840\"\nallow_anonymous = true\n",
+    )
+    .replacen("cycle_interval_ms = 100", "cycle_interval_ms = 0", 1)
+    .replacen("advertise = true", "advertise = 7", 1);
+    assert!(
+        text.contains("cycle_interval_ms = 0\n") && text.contains("advertise = 7"),
+        "the fixture has both mistakes"
+    );
+    project.write("runtime.toml", &text);
+    let topology = build(&project);
+    let runtime = &topology.hosts[0].runtimes[0];
+    assert!(
+        runtime
+            .endpoints
+            .iter()
+            .any(|endpoint| endpoint.protocol == "opcua"),
+        "{:?}",
+        runtime.problems
+    );
+    let mut messages: Vec<String> = problems(&project)
+        .into_iter()
+        .map(|(file, line, message)| {
+            assert_eq!((file.as_str(), line), ("runtime.toml", None));
+            message
+        })
+        .collect();
+    messages.sort();
+    assert_eq!(messages.len(), 2, "each mistake is named: {messages:?}");
+    assert!(
+        messages
+            .iter()
+            .any(|message| message.contains("cycle_interval_ms")),
+        "{messages:?}"
+    );
 }
 
 #[test]
@@ -186,14 +277,53 @@ fn fleet_offline_contract_missing_optional_io_file_is_empty_driver_set() {
         .all(|endpoint| endpoint.kind != "field"));
 }
 
+/// Specification 11 §6.8.1a. Catches one wrong device that hides the others, and a device whose own
+/// check fails only when the runtime starts.
 #[test]
-fn fleet_offline_contract_malformed_present_io_file_is_an_error() {
+fn a_device_with_a_mistake_stays_beside_the_others_and_says_what_is_wrong() {
+    let project = TestProject::new("io-mistakes");
+    project.write("runtime.toml", runtime_toml(""));
+    project.write(
+        "io.toml",
+        "[[io.drivers]]\nname = \"modbus-tcp\"\nparams = { address = \"192.0.2.7:502\" }\n\n\
+         [[io.drivers]]\nname = \"mqtt\"\nparams = { broker = \"192.0.2.8:1883\" }\n\
+         enabled = \"often\"\n\n\
+         [[io.drivers]]\nname = \"modbus-tcp\"\nparams = { unit_id = 3 }\n",
+    );
+    let topology = build(&project);
+    let endpoints: Vec<_> = topology.hosts[0].runtimes[0]
+        .endpoints
+        .iter()
+        .filter(|endpoint| endpoint.kind == "field")
+        .collect();
+    assert_eq!(
+        endpoints
+            .iter()
+            .map(|e| (e.protocol.as_str(), e.health.as_str()))
+            .collect::<Vec<_>>(),
+        [
+            ("modbus_tcp", "configured_policy"),
+            ("mqtt", "refused"),
+            ("modbus_tcp", "refused")
+        ]
+    );
+    assert!(
+        endpoints[2].detail.contains("address"),
+        "{}",
+        endpoints[2].detail
+    );
+    assert_eq!(problems(&project), [], "each mistake belongs to its device");
+}
+
+/// Specification 11 §6.8.1a. Catches a mistake outside the devices that nobody is told of.
+#[test]
+fn a_mistake_in_io_toml_outside_the_devices_is_the_files() {
     let project = TestProject::new("malformed-io");
     project.write("runtime.toml", runtime_toml(""));
     project.write("io.toml", "[io]\ndrivers = 42");
-    let error =
-        build_project_fleet_topology(project.path()).expect_err("malformed io.toml must fail");
-    assert!(error.contains("failed to load io.toml"), "{error}");
+    let problems = problems(&project);
+    assert_eq!(problems.len(), 1, "{problems:?}");
+    assert_eq!(problems[0].0, "io.toml");
 }
 
 #[test]
@@ -254,8 +384,8 @@ fn fleet_offline_contract_configured_io_order_and_policy_are_preserved() {
         r#"
 [io]
 drivers = [
-  { name = "mqtt", params = { broker = "broker:1883" } },
-  { name = "modbus-tcp", params = { address = "plc:502" } },
+  { name = "mqtt", params = { broker = "broker:1883", allow_insecure_remote = true } },
+  { name = "modbus-tcp", params = { address = "192.0.2.8:502" } },
   { name = "gpio", enabled = false, params = {} },
 ]
 "#,
@@ -273,8 +403,8 @@ drivers = [
             .collect::<Vec<_>>(),
         ["mqtt", "modbus_tcp", "gpio"]
     );
-    assert_eq!(field[0].health, "configured_policy");
-    assert_eq!(field[1].health, "configured_policy");
+    assert_eq!(field[0].health, "configured_policy", "{}", field[0].detail);
+    assert_eq!(field[1].health, "configured_policy", "{}", field[1].detail);
     assert_eq!(field[2].health, "disabled");
     assert!(field.iter().all(|endpoint| endpoint.live.is_none()));
     let broker = topology
@@ -365,22 +495,23 @@ producer_instances = ["Main.Telemetry"]
 }
 
 #[test]
-fn fleet_offline_contract_enabled_ads_requires_sidecar() {
-    let project = TestProject::new("ads-missing");
-    project.write(
-        "runtime.toml",
-        runtime_toml(
-            r#"
-[runtime.ads]
-enabled = true
-config_path = "ads.toml"
-"#,
-        ),
-    );
-    let error =
-        build_project_fleet_topology(project.path()).expect_err("missing ADS sidecar must fail");
-    assert!(error.contains("runtime.ads.enabled=true"), "{error}");
-    assert!(error.contains("ads.toml"), "{error}");
+fn an_enabled_client_without_its_file_says_which_file_is_missing() {
+    for (section, file) in [
+        ("ads", "ads.toml"),
+        ("opcua_client", "opcua_client.toml"),
+        ("s7", "s7.toml"),
+        ("enip", "enip.toml"),
+    ] {
+        let project = TestProject::new("sidecar-missing");
+        project.write(
+            "runtime.toml",
+            runtime_toml(&format!("[runtime.{section}]\nenabled = true\n")),
+        );
+        assert_eq!(
+            problems(&project),
+            [(file.to_owned(), None, "the file is missing".to_owned())]
+        );
+    }
 }
 
 #[test]
@@ -438,28 +569,6 @@ config_path = "config/ads.toml"
 }
 
 #[test]
-fn fleet_offline_contract_enabled_opcua_client_requires_sidecar() {
-    let project = TestProject::new("opcua-missing");
-    project.write(
-        "runtime.toml",
-        runtime_toml(
-            r#"
-[runtime.opcua_client]
-enabled = true
-config_path = "opcua_client.toml"
-"#,
-        ),
-    );
-    let error =
-        build_project_fleet_topology(project.path()).expect_err("missing OPC UA sidecar must fail");
-    assert!(
-        error.contains("runtime.opcua_client.enabled=true"),
-        "{error}"
-    );
-    assert!(error.contains("opcua_client.toml"), "{error}");
-}
-
-#[test]
 fn fleet_offline_contract_disabled_opcua_client_does_not_read_sidecar() {
     let project = TestProject::new("opcua-disabled");
     project.write(
@@ -478,6 +587,44 @@ config_path = "opcua_client.toml"
         .endpoints
         .iter()
         .all(|endpoint| endpoint.protocol != "opcua_client"));
+}
+
+/// Specification 11 §6.8.1a. Catches a client that is turned off and vanishes, so that nobody can turn
+/// it on again, and a mistake in a file that the runtime does not read.
+#[test]
+fn a_client_that_is_turned_off_keeps_its_connections_in_the_picture() {
+    let project = TestProject::new("clients-off");
+    project.write(
+        "runtime.toml",
+        runtime_toml(
+            "[runtime.ads]\nenabled = false\n[runtime.opcua_client]\nenabled = false\n\
+             [runtime.s7]\nenabled = false\n[runtime.enip]\nenabled = false\n",
+        ),
+    );
+    project.write("ads.toml", ads_toml());
+    project.write("opcua_client.toml", opcua_client_toml("secret"));
+    project.write(
+        "s7.toml",
+        "[[connections]]\nname = \"press\"\nhost = \"192.0.2.20\"\nrack = 0\nslot = 1\n",
+    );
+    project.write("enip.toml", "[[connections]]\nname = \"scale\"\n");
+    let topology = build(&project);
+    let runtime = &topology.hosts[0].runtimes[0];
+    let mut off: Vec<&str> = runtime
+        .endpoints
+        .iter()
+        .filter(|endpoint| endpoint.health == "disabled")
+        .map(|endpoint| endpoint.protocol.as_str())
+        .collect();
+    off.sort_unstable();
+    assert_eq!(off, ["ads", "enip", "opcua_client", "s7"]);
+    assert_eq!(runtime.problems, []);
+    let links: Vec<(&str, &str)> = topology
+        .links
+        .iter()
+        .map(|link| (link.protocol.as_str(), link.status.as_str()))
+        .collect();
+    assert_eq!(links, [("ads", "disabled"), ("opcua_client", "disabled")]);
 }
 
 #[test]
@@ -512,38 +659,52 @@ config_path = "config/opcua_client.toml"
     assert!(endpoint.get("live").is_none());
 }
 
+/// Specification 11 §6.8.1a. Catches a password in the reason of a refusal, a refused connection that
+/// hides the good one, and a refused one that a form would write back without its points.
 #[test]
-fn fleet_offline_contract_malformed_sidecar_error_does_not_echo_secret() {
+fn a_refused_client_connection_stands_beside_the_good_one_without_its_login() {
     let secret = "malformed-sidecar-secret";
     let project = TestProject::new("sidecar-secret-error");
     project.write(
         "runtime.toml",
-        runtime_toml(
-            r#"
-[runtime.opcua_client]
-enabled = true
-config_path = "opcua_client.toml"
-"#,
-        ),
+        runtime_toml("[runtime.opcua_client]\nenabled = true\n"),
     );
     project.write(
         "opcua_client.toml",
         format!(
-            r#"
-[[connections]]
-name = "line"
-endpoint_url = "opc.tcp://192.0.2.10:4840"
-auth = "username"
-username = "operator"
-password = "{secret}"
-unknown_field = true
-"#
+            "{}\n[[connections]]\nname = \"press\"\nendpoint_url = \"opc.tcp://192.0.2.11:4840\"\n\
+             auth = \"username\"\nusername = \"operator\"\npassword = [\"{secret}\"]\n",
+            opcua_client_toml(secret)
         ),
     );
-    let error =
-        build_project_fleet_topology(project.path()).expect_err("malformed sidecar must fail");
-    assert!(error.contains("failed to parse"), "{error}");
-    assert!(!error.contains(secret), "{error}");
+    let topology = build(&project);
+    let endpoint = topology.hosts[0].runtimes[0]
+        .endpoints
+        .iter()
+        .find(|endpoint| endpoint.protocol == "opcua_client")
+        .expect("the client is drawn");
+    assert_eq!(endpoint.health, "refused");
+    let params = endpoint.params.as_ref().expect("params");
+    let names = |key: &str| {
+        params[key]
+            .as_array()
+            .expect("a list")
+            .iter()
+            .map(|entry| entry["name"].as_str().expect("a name").to_owned())
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(names("connections").len(), 1);
+    assert_eq!(names("refused_connections"), ["press"]);
+    assert_eq!(params["refused_connections"][0]["index"], 1);
+    assert_eq!(
+        params["refused_connections"][0]["address"],
+        "opc.tcp://192.0.2.11:4840"
+    );
+    let told = serialized(&project).to_string();
+    assert!(
+        !told.contains(secret) && !told.contains("operator"),
+        "{told}"
+    );
 }
 
 #[test]
@@ -572,11 +733,16 @@ config_path = {escaped_path}
             .as_str(),
         ),
     );
-    let error = build_project_fleet_topology(project.path())
-        .expect_err("absolute sidecar must fail closed");
+    let problems = problems(&project);
+    assert_eq!(problems.len(), 1, "{problems:?}");
+    assert_eq!(problems[0].0, "runtime.toml");
+    assert!(problems[0].2.contains("confined"), "{problems:?}");
     assert!(
-        error.contains("project") || error.contains("relative") || error.contains("confined"),
-        "{error}"
+        !build(&project).hosts[0].runtimes[0]
+            .endpoints
+            .iter()
+            .any(|endpoint| endpoint.protocol == "ads"),
+        "the file outside the project was read"
     );
 }
 
@@ -610,14 +776,6 @@ drivers = [
         .map(|link| link.id.as_deref())
         .collect::<Vec<_>>();
     assert!(ids.windows(2).all(|pair| pair[0] < pair[1]), "{ids:?}");
-}
-
-#[test]
-fn fleet_offline_contract_error_does_not_publish_partial_topology() {
-    let project = TestProject::new("no-partial");
-    project.write("runtime.toml", runtime_toml(""));
-    project.write("io.toml", "[io]\ndriver = 42");
-    assert!(build_project_fleet_topology(project.path()).is_err());
 }
 
 #[test]
@@ -664,7 +822,25 @@ tag = "Line_Speed"
     );
     let topology = build(&project);
     let endpoints = &topology.hosts[0].runtimes[0].endpoints;
-    for (protocol, address) in [("s7", "press.local:102"), ("enip", "192.0.2.2:44820")] {
+    // The settings are complete: specification 51 §4 and specification 50 §5 give the values that
+    // the files leave out.
+    let press = json!({
+        "link": "s7:line", "name": "line", "host": "press.local", "port": 102, "rack": 0, "slot": 1,
+        "connection_type": "pg", "pdu_size": 960, "cycle_ms": 100, "timeout_ms": 5000,
+        "retry_ms": 5000,
+        "points": [
+            {"var": "speed", "address": "DB10.DBD4", "type": "REAL", "access": "read"},
+        ],
+    });
+    let line = json!({
+        "link": "enip:line", "name": "line", "host": "192.0.2.2", "port": 44820, "slot": 0,
+        "cycle_ms": 100, "timeout_ms": 1000, "retry_ms": 5000,
+        "points": [{"var": "speed", "tag": "Line_Speed", "access": "read"}],
+    });
+    for (protocol, address, settings) in [
+        ("s7", "press.local:102", press),
+        ("enip", "192.0.2.2:44820", line),
+    ] {
         let client = endpoints
             .iter()
             .find(|e| e.protocol == protocol)
@@ -677,21 +853,25 @@ tag = "Line_Speed"
         assert_eq!(client.kind, "client");
         assert_eq!(client.role.as_deref(), Some("client"));
         assert_eq!(client.address.as_deref(), Some(address));
-        assert_eq!(client.health, "configured_policy");
+        assert_eq!(client.health, "configured_policy", "{}", client.detail);
         assert_eq!(client.source.as_deref(), Some("config"));
-        assert_eq!(
-            client.params,
-            Some(json!({"link":format!("{protocol}:line")}))
-        );
+        assert_eq!(client.params, Some(settings));
         assert!(!client.supports_test && !client.owned && client.live.is_none());
     }
     assert!(topology.links.is_empty() && topology.external.is_empty());
     assert!(!endpoints.iter().any(|e| e.protocol == "enip_msg"));
-    project.write("runtime.toml", runtime_toml(""));
-    assert!(!build(&project).hosts[0].runtimes[0]
+    project.write(
+        "runtime.toml",
+        runtime_toml("\n[runtime.s7]\nenabled = false\nconfig_path = \"machines/press.toml\"\n"),
+    );
+    let off = build(&project);
+    let clients: Vec<&str> = off.hosts[0].runtimes[0]
         .endpoints
         .iter()
-        .any(|e| matches!(e.protocol.as_str(), "s7" | "enip")));
+        .filter(|e| matches!(e.protocol.as_str(), "s7" | "enip"))
+        .map(|e| e.health.as_str())
+        .collect();
+    assert_eq!(clients, ["disabled", "disabled"], "a client that is off stays drawn");
 }
 
 #[test]
@@ -705,9 +885,8 @@ fn offline_industrial_links_refuse_paths_and_do_not_echo_credentials() {
                 "[runtime.{protocol}]\nenabled = true\nconfig_path = \"../outside.toml\""
             )),
         );
-        let refused =
-            build_project_fleet_topology(project.path()).expect_err("outside the project");
-        assert!(refused.contains("confined"), "{refused}");
+        let refused = problems(&project);
+        assert!(refused[0].2.contains("confined"), "{refused:?}");
         project.write(
             "runtime.toml",
             runtime_toml(&format!("[runtime.{protocol}]\nenabled = true")),
@@ -718,8 +897,32 @@ fn offline_industrial_links_refuse_paths_and_do_not_echo_credentials() {
             "[[connections]]\nname = \"line\"\nhost = \"private-fixture@plc\"\n[[connections.points]]\nvar = \"speed\"\ntag = \"Speed\"",
         ] {
             project.write(&path, text);
-            let error = build_project_fleet_topology(project.path()).expect_err("unsafe sidecar");
-            assert!(!error.contains("private-fixture"));
+            let told = serialized(&project).to_string();
+            assert!(!told.contains("private-fixture"), "{told}");
         }
     }
+}
+
+/// Specification 11 §6.8.1a. Catches an S7 connection that vanishes from the canvas because one of its
+/// settings is missing.
+#[test]
+fn an_unfinished_industrial_connection_is_drawn_with_what_it_needs() {
+    let project = TestProject::new("industrial-unfinished");
+    project.write(
+        "runtime.toml",
+        runtime_toml("[runtime.s7]\nenabled = true\n"),
+    );
+    project.write(
+        "s7.toml",
+        "[[connections]]\nname = \"press\"\nhost = \"192.0.2.5\"\nrack = 0\nslot = 1\n\n\
+         [[connections]]\nname = \"mixer\"\nhost = \"192.0.2.6\"\n",
+    );
+    let (health, detail) = connection(&project, "press");
+    assert_eq!(health, "configured_policy", "{detail}");
+    let (health, detail) = connection(&project, "mixer");
+    assert_eq!(health, "refused");
+    assert!(
+        !detail.is_empty() && !detail.contains("connection 'mixer'"),
+        "{detail}"
+    );
 }

@@ -2641,7 +2641,7 @@ END_PROGRAM
         .get("capabilities")
         .and_then(serde_json::Value::as_array)
         .expect("capabilities array");
-    assert_eq!(capabilities.len(), 15);
+    assert_eq!(capabilities.len(), 21);
 
     let by_id = |id: &str| {
         capabilities
@@ -2843,6 +2843,7 @@ fn connected_ads_status() -> crate::ads::diagnostics::AdsStatusReport {
             degraded_points: 0,
             last_good_value_ms: Some(1234),
             symbol_version: Some(7),
+            points: Vec::new(),
             summary: "connected".to_string(),
         }],
         summary: "ADS connections healthy.".to_string(),
@@ -2965,20 +2966,11 @@ END_PROGRAM
             last_seen_ns: now_ns,
         }]);
     state.io_health.lock().expect("io health lock").extend([
-        crate::io::IoDriverStatus {
-            name: SmolStr::new("modbus-tcp"),
-            health: crate::io::IoDriverHealth::Ok,
-        },
-        crate::io::IoDriverStatus {
-            name: SmolStr::new("ethercat"),
-            health: crate::io::IoDriverHealth::Ok,
-        },
-        crate::io::IoDriverStatus {
-            name: SmolStr::new("mqtt"),
-            health: crate::io::IoDriverHealth::Degraded {
+        crate::io::IoDriverStatus::new(SmolStr::new("modbus-tcp"), crate::io::IoDriverHealth::Ok),
+        crate::io::IoDriverStatus::new(SmolStr::new("ethercat"), crate::io::IoDriverHealth::Ok),
+        crate::io::IoDriverStatus::new(SmolStr::new("mqtt"), crate::io::IoDriverHealth::Degraded {
                 error: SmolStr::new("broker slow"),
-            },
-        },
+            }),
     ]);
     *state.io_snapshot.lock().expect("io snapshot lock") = Some(crate::io::IoSnapshot {
         safe_state: false,
@@ -4800,16 +4792,10 @@ END_PROGRAM
         realtime.errors = vec![SmolStr::new("rt error")];
     }
     state.io_health.lock().expect("io health lock").extend([
-        crate::io::IoDriverStatus {
-            name: SmolStr::new("fieldbus"),
-            health: crate::io::IoDriverHealth::Ok,
-        },
-        crate::io::IoDriverStatus {
-            name: SmolStr::new("simulated"),
-            health: crate::io::IoDriverHealth::Degraded {
+        crate::io::IoDriverStatus::new(SmolStr::new("fieldbus"), crate::io::IoDriverHealth::Ok),
+        crate::io::IoDriverStatus::new(SmolStr::new("simulated"), crate::io::IoDriverHealth::Degraded {
                 error: SmolStr::new("slow cycle"),
-            },
-        },
+            }),
     ]);
     // The scan cycle reports the runtime's I/O as not simulation-only: its fieldbus driver is physical. A mix of simulated and physical
     // I/O is physical, so the target stays physical with the simulation enabled (specification 35, A2.4).
@@ -5017,12 +5003,9 @@ END_PROGRAM
         .io_health
         .lock()
         .expect("io health lock")
-        .push(crate::io::IoDriverStatus {
-            name: SmolStr::new("fieldbus"),
-            health: crate::io::IoDriverHealth::Faulted {
+        .push(crate::io::IoDriverStatus::new(SmolStr::new("fieldbus"), crate::io::IoDriverHealth::Faulted {
                 error: SmolStr::new("wire break"),
-            },
-        });
+            }));
 
     let health = handle_request_value(json!({"id": 34, "type": "health"}), &state, None);
     assert!(health.ok, "health should succeed: {:?}", health.error);

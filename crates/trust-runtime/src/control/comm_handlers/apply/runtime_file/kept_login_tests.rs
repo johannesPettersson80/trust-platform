@@ -21,7 +21,7 @@ const STORED: (&str, &str) = ("operator", "s3cret");
 /// The refusal of a server without anonymous access and without a login.
 const NO_LOGIN: (&str, &str) = (
     "allow_anonymous",
-    "Enable anonymous access for testing or set username/password.",
+    "Set a user name and a password, or allow clients without a login.",
 );
 
 /// A project folder whose `runtime.toml` is the product's template with its OPC UA server
@@ -155,7 +155,7 @@ fn gives_no_stored_login(answer: &Value) -> bool {
 /// with anonymous access off and on; a dry run and a validation of that form pass and write
 /// nothing; no answer gives a value of the login (specification 11, communication apply
 /// mutation). Wrong behaviour caught: the login deleted where anonymous access is on, and the Save
-/// refused with `Enable anonymous access for testing or set username/password.` where it is off
+/// refused with `Set a user name and a password, or allow clients without a login.` where it is off
 /// (until checklist G570).
 #[test]
 fn a_save_of_the_opcua_servers_form_keeps_its_stored_login() {

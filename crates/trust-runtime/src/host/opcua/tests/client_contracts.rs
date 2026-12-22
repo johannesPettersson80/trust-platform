@@ -140,6 +140,12 @@ fn client_config_scalar_type_and_access_aliases_are_stable() {
     for (text, expected) in [
         ("bool", OpcUaDataType::Boolean),
         ("boolean", OpcUaDataType::Boolean),
+        ("sint", OpcUaDataType::SByte),
+        ("sbyte", OpcUaDataType::SByte),
+        ("int8", OpcUaDataType::SByte),
+        ("usint", OpcUaDataType::Byte),
+        ("byte", OpcUaDataType::Byte),
+        ("uint8", OpcUaDataType::Byte),
         ("int", OpcUaDataType::Int16),
         ("int16", OpcUaDataType::Int16),
         ("dint", OpcUaDataType::Int32),
@@ -354,6 +360,12 @@ fn client_error_classification_is_stable() {
             "BadCertificateUntrusted",
             OpcUaClientErrorCode::CertUntrusted,
         ),
+        // Whose certificate it is decides who has to act: the user here, or the server's
+        // administrator.
+        (
+            "the server does not accept truST's certificate yet (BadSecurityChecksFailed)",
+            OpcUaClientErrorCode::ClientCertRefused,
+        ),
         (
             "BadIdentityTokenRejected",
             OpcUaClientErrorCode::AuthRequired,
@@ -405,6 +417,8 @@ fn read_connection(
 fn each_value_that_a_hover_lists_is_one_that_the_file_takes() {
     let _ = |data_type: OpcUaDataType| match data_type {
         OpcUaDataType::Boolean
+        | OpcUaDataType::SByte
+        | OpcUaDataType::Byte
         | OpcUaDataType::Int16
         | OpcUaDataType::Int32
         | OpcUaDataType::Int64
@@ -430,9 +444,11 @@ fn each_value_that_a_hover_lists_is_one_that_the_file_takes() {
     ];
     let types = [
         OpcUaDataType::Boolean,
+        OpcUaDataType::SByte,
         OpcUaDataType::Int16,
         OpcUaDataType::Int32,
         OpcUaDataType::Int64,
+        OpcUaDataType::Byte,
         OpcUaDataType::UInt16,
         OpcUaDataType::UInt32,
         OpcUaDataType::UInt64,

@@ -11,6 +11,9 @@ use trust_s7::cotp::{ConnectionType, Tsaps};
 use trust_s7::point::PointType;
 use trust_s7::{Address, Width};
 
+use crate::config::Refused;
+use crate::error::RuntimeError;
+
 /// The TCP port of ISO-on-TCP, which a connection uses unless it names another (§4 item 1).
 pub const DEFAULT_PORT: u16 = 102;
 /// The PDU size the runtime asks for unless the connection names another (§4 item 1).
@@ -64,6 +67,8 @@ pub enum Route {
         rack: u8,
         /// The slot, 0 to 31.
         slot: u8,
+        /// The kind of connection that the CPU counts it as.
+        kind: ConnectionType,
     },
     /// Both TSAPs, for a device that takes them from its own configuration.
     Tsaps,
@@ -118,7 +123,7 @@ impl S7Connection {
     #[must_use]
     pub fn route_text(&self) -> String {
         match self.route {
-            Route::RackSlot { rack, slot } => format!("rack {rack}, slot {slot}"),
+            Route::RackSlot { rack, slot, .. } => format!("rack {rack}, slot {slot}"),
             Route::Tsaps => format!(
                 "TSAP 0x{:04X}/0x{:04X}",
                 self.tsaps.local, self.tsaps.remote
@@ -146,14 +151,20 @@ impl std::fmt::Display for S7ConfigError {
 
 impl std::error::Error for S7ConfigError {}
 
-#[derive(Debug, Deserialize)]
+/// The project inspector reads the same keys that the S7 client accepts.
+#[must_use]
+pub fn s7_toml_schema() -> serde_json::Value {
+    schemars::schema_for!(RawFile).into()
+}
+
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 struct RawFile {
     #[serde(default)]
     connections: Vec<RawConnection>,
 }
 
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 struct RawConnection {
     name: Option<String>,
@@ -172,7 +183,7 @@ struct RawConnection {
     points: Vec<RawPoint>,
 }
 
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 struct RawPoint {
     var: Option<String>,
@@ -190,8 +201,25 @@ struct RawPoint {
 /// breaks a rule of specification 51 §4; the text names the connection, the point and what to
 /// write.
 pub fn parse_s7_toml(text: &str) -> Result<S7Config, S7ConfigError> {
-    let raw: RawFile =
-        toml::from_str(text).map_err(|error| S7ConfigError(format!("s7.toml: {error}")))?;
+    read_s7_toml(text).map_err(|refused| {
+        S7ConfigError(match refused {
+            Refused::Toml(error) => format!("s7.toml: {error}"),
+            Refused::Settings(RuntimeError::InvalidConfig(message)) => {
+                format!("s7.toml: {message}")
+            }
+            Refused::Settings(other) => other.to_string(),
+        })
+    })
+}
+
+/// `s7.toml`'s text as the runtime reads it, or how the reading failed.
+pub(crate) fn read_s7_toml(text: &str) -> Result<S7Config, Refused> {
+    let raw: RawFile = toml::from_str(text).map_err(Refused::Toml)?;
+    config_of(raw).map_err(|error| Refused::Settings(RuntimeError::InvalidConfig(error.0.into())))
+}
+
+/// The configuration of the file, checked; a refusal names the connection.
+fn config_of(raw: RawFile) -> Result<S7Config, S7ConfigError> {
     let mut names = HashSet::new();
     let mut variables = HashSet::new();
     let mut connections = Vec::with_capacity(raw.connections.len());
@@ -200,7 +228,7 @@ pub fn parse_s7_toml(text: &str) -> Result<S7Config, S7ConfigError> {
             || format!("connection {}", index + 1),
             |name| format!("connection '{name}'"),
         );
-        let refuse = |message: String| S7ConfigError(format!("s7.toml: {label}: {message}"));
+        let refuse = |message: String| S7ConfigError(format!("{label}: {message}"));
         let connection = connection_of(connection, &refuse, &mut variables)?;
         if !names.insert(connection.name.to_ascii_lowercase()) {
             return Err(refuse(
@@ -396,7 +424,7 @@ fn route_of(
             let slot = u8::try_from(slot).unwrap_or(0);
             let tsaps = Tsaps::of_rack_and_slot(kind, rack, slot)
                 .ok_or_else(|| refuse("rack or slot out of range".to_string()))?;
-            Ok((Route::RackSlot { rack, slot }, tsaps))
+            Ok((Route::RackSlot { rack, slot, kind }, tsaps))
         }
     }
 }

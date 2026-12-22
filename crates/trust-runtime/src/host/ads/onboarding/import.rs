@@ -98,6 +98,9 @@ pub struct SymbolImportArtifacts {
     pub generated_st: String,
     /// Number of selected points in the imported connection.
     pub selected_count: usize,
+    /// The variables of the points that the import added.
+    #[serde(default)]
+    pub added_variables: Vec<String>,
 }
 
 /// Failure while applying symbol import selections.
@@ -195,7 +198,20 @@ pub fn apply_symbol_import(
         .unwrap_or_default();
     let connection_name = request.response.connection_name.clone();
     let mut used_names = used_point_names_except(document.connections.as_slice(), &connection_name);
-    let connection = imported_connection(&request, &mut used_names)?;
+    let before = document
+        .connections
+        .iter()
+        .find(|stored| stored.name == connection_name);
+    let connection = imported_connection(&request, before, &mut used_names)?;
+    let had = |var: &str| {
+        before.is_some_and(|before| before.points.iter().any(|point| point.var == var))
+    };
+    let added_variables = connection
+        .points
+        .iter()
+        .filter(|point| !had(&point.var))
+        .map(|point| point.var.clone())
+        .collect();
     let ads_toml = with_imported_connection(stored.unwrap_or_default(), &connection)?;
     match document
         .connections
@@ -229,6 +245,7 @@ pub fn apply_symbol_import(
         snapshots,
         generated_st: generated.source,
         selected_count,
+        added_variables,
     })
 }
 
@@ -345,8 +362,12 @@ fn used_point_names_except(
     used
 }
 
+/// The connection with the selected symbols (specification 11, ADS symbol-import apply and merge).
+/// `before`, the connection as the project has it, keeps its settings and each point that stays
+/// selected or that names no symbol; only a new symbol gets a new point.
 fn imported_connection(
     request: &SymbolImportApplyRequest,
+    before: Option<&ConnectionToml>,
     used_names: &mut BTreeSet<String>,
 ) -> Result<ConnectionToml, SymbolImportApplyError> {
     let selected = request
@@ -361,8 +382,34 @@ fn imported_connection(
         });
     }
 
-    let mut points = Vec::with_capacity(selected.len());
+    let reads = |point: &PointToml, symbol: &str| {
+        point
+            .symbol
+            .as_deref()
+            .is_some_and(|stored| stored.trim().eq_ignore_ascii_case(symbol))
+    };
+    let mut points: Vec<PointToml> = before
+        .into_iter()
+        .flat_map(|connection| &connection.points)
+        .filter(|point| {
+            point.symbol.is_none()
+                || selected
+                    .iter()
+                    .any(|candidate| reads(point, &candidate.descriptor.name))
+        })
+        .cloned()
+        .collect();
+    for point in &points {
+        used_names.insert(point.var.clone());
+        used_names.insert(quality_name(point.var.as_str()));
+    }
     for candidate in selected {
+        if points
+            .iter()
+            .any(|point| reads(point, &candidate.descriptor.name))
+        {
+            continue;
+        }
         if writes_to_plc(candidate.access) && !request.write_acknowledged {
             return Err(
                 SymbolImportApplyError::WriteBindingRequiresAcknowledgement {
@@ -387,18 +434,36 @@ fn imported_connection(
         });
     }
 
-    Ok(ConnectionToml {
+    let port = request.target.ams_port;
+    let new = ConnectionToml {
         name: request.response.connection_name.clone(),
         target_net_id: request.target.ams_net_id.clone(),
         host: request.target.ip.clone(),
-        ams_port: Some(request.target.ams_port),
+        ams_port: Some(port),
         local_net_id: Some(request.local.ams_net_id.clone()),
         transport: Some("plain".to_string()),
         insecure_transport: Some(true),
         auto_add_route: None,
         points,
+    };
+    Ok(match before {
+        None => new,
+        Some(before) => ConnectionToml {
+            ams_port: before
+                .ams_port
+                .filter(|stored| *stored == port)
+                .or((port != DEFAULT_ADS_PORT).then_some(port)),
+            local_net_id: before.local_net_id.clone().or(new.local_net_id),
+            transport: before.transport.clone(),
+            insecure_transport: before.insecure_transport,
+            auto_add_route: before.auto_add_route,
+            ..new
+        },
     })
 }
+
+/// The ADS port of a connection that names none: the first PLC runtime of a `TwinCAT` system.
+const DEFAULT_ADS_PORT: u16 = 851;
 
 fn unique_imported_name(base: &str, used_names: &mut BTreeSet<String>) -> String {
     let base = sanitize_var_name(base);

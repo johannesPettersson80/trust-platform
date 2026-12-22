@@ -82,6 +82,9 @@ struct BrowseTarget {
     name: Option<String>,
     #[serde(default)]
     tc_version: Option<String>,
+    /// The node of an OPC UA server to browse from; its Objects folder without one.
+    #[serde(default)]
+    start_node_id: Option<String>,
 }
 
 pub(super) fn handle_comm_browse_symbols(
@@ -112,6 +115,12 @@ pub(super) fn browse_symbols_value(
             "invalid comm.browse_symbols payload: expected an object request and object target"
                 .to_string(),
         );
+    }
+    let mut params = params;
+    if canonical_protocol(params["protocol"].as_str().unwrap_or_default()) == "opcua_client"
+        && params["target"].is_object()
+    {
+        params["target"] = super::apply::with_stored_login(project_root, &params["target"]);
     }
     let mut request: BrowseSymbolsRequest = serde_json::from_value(params)
         .map_err(|error| format!("invalid comm.browse_symbols payload: {error}"))?;
@@ -154,23 +163,31 @@ fn browse_opcua_client_nodes(
     let security = target.opcua_security_profile()?;
     let auth = target.opcua_auth()?;
     let trust_server_certificate = target.trust_server_certificate.unwrap_or(false);
+    let pki_dir = crate::opcua::opcua_client_pki_dir(project_root);
     let result = match crate::opcua::browse_opcua_client_nodes(
-        &crate::opcua::opcua_client_pki_dir(project_root),
+        &pki_dir,
         endpoint_url.as_str(),
         security,
         auth,
         trust_server_certificate,
-        4,
-        512,
+        target.start_node_id.as_deref(),
     ) {
         Ok(result) => result,
         Err(error) => {
-            return response_tree_error_value(
+            let code = crate::opcua::classify_opcua_client_browse_error(&error);
+            let mut answer = response_tree_error_value(
                 request.protocol,
                 request.kind,
-                crate::opcua::classify_opcua_client_browse_error(&error).as_str(),
+                code.as_str(),
                 format!("OPC UA node browse failed: {error}"),
-            )
+            )?;
+            #[cfg(feature = "opcua-wire")]
+            if code == crate::opcua::OpcUaClientErrorCode::ClientCertRefused {
+                // The user takes it to the server, whoever asked.
+                answer["error"]["client_certificate"] =
+                    serde_json::json!(crate::opcua::own_client_certificate(&pki_dir));
+            }
+            return Ok(answer);
         }
     };
     let tree = result.nodes.into_iter().map(opcua_node_to_symbol).collect();
@@ -289,6 +306,7 @@ fn browse_local_project_symbols(
             data_type: None,
             size: None,
             writable: None,
+            unread: false,
             children: Vec::new(),
         })
         .collect::<Vec<_>>();
@@ -305,6 +323,7 @@ fn browse_local_project_symbols(
             data_type: None,
             size: None,
             writable: None,
+            unread: false,
             children,
         }],
         Vec::new(),
@@ -385,6 +404,7 @@ fn ethercat_module_channel_node(module: &crate::io::EthercatModuleInfo) -> Symbo
                 data_type: None,
                 size: Some(1),
                 writable: None,
+                unread: false,
                 children: Vec::new(),
             }
         })
@@ -398,6 +418,7 @@ fn ethercat_module_channel_node(module: &crate::io::EthercatModuleInfo) -> Symbo
         data_type: None,
         size: Some(u32::from(module.channels)),
         writable: None,
+        unread: false,
         children,
     }
 }
@@ -626,6 +647,7 @@ fn opcua_node_to_symbol(node: crate::opcua::OpcUaBrowseNode) -> SymbolTreeNode {
         data_type: Some(node.data_type),
         size: None,
         writable: Some(node.writable),
+        unread: node.unread,
         children: node
             .children
             .into_iter()

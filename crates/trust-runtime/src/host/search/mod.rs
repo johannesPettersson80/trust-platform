@@ -11,14 +11,16 @@
 //! one protocol's source at a time. `project_choices` reads and writes the choices that a project
 //! remembers for the search (specification 25 §2). `compare` compares a search with the devices
 //! that a project configures (specification 11, "Compare with the project"): `configured` names
-//! those devices and `project_devices` reads them from the project's files. The model, merge,
-//! presence, `configured` and `compare` do no I/O.
+//! those devices and `project_devices` reads them from the project's files. `join` makes one list of
+//! the devices of several searches. The model, merge, join, presence, `configured` and `compare` do no
+//! I/O.
 
 pub mod compare;
 pub mod configured;
 pub mod project_choices;
 pub mod project_devices;
 
+mod join;
 mod merge;
 mod model;
 mod presence;
@@ -31,6 +33,7 @@ use std::fmt;
 use std::sync::{Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 
+pub use join::joined;
 pub use model::{
     AdsIdentity, ComputerIdentity, ComputerVia, EthercatIdentity, FoundDevice, GpioIdentity,
     Identity, MergedDevice, ModbusIdentity, MqttIdentity, OpcuaIdentity, PortUsbDevice,
@@ -42,6 +45,7 @@ pub use request::{
     CancelRequest, CompareRequest, FieldbusBus, FieldbusTarget, SearchError, SearchRequest,
     SearchTargets, StatusRequest, DEFAULT_DEADLINE_MS, MAX_DEADLINE_MS, MAX_HOSTS,
 };
+pub use sources::usb::connected as connected_usb;
 pub use sources::{RuntimeFacts, SearchHost};
 
 use runner::{Search, SourcePlan};
@@ -51,7 +55,7 @@ pub const KEPT_SEARCHES: usize = 8;
 /// How long a registry keeps a search after it ended.
 pub const KEPT_AFTER_END: Duration = Duration::from_secs(5 * 60);
 /// Why the Bluetooth source does not run in this version of truST: the search skips it from every
-/// origin (specification 11, "Sources"). The Discover pane shows this reason (specification 25 §2).
+/// origin (specification 11, "Sources"). Devices & Connections shows this reason (specification 25 §2).
 pub const BLUETOOTH_UNAVAILABLE: &str =
     "Bluetooth search is not available in this truST version yet.";
 

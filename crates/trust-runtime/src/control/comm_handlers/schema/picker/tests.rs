@@ -5,8 +5,10 @@ use std::collections::BTreeSet;
 
 use serde_json::{json, Value};
 
+use super::super::super::apply::validate_schema_fields_for_contract;
 use super::super::{communication_protocol_schemas, static_comm_schema_value};
-use super::{CONNECTIONS_EMPTY, EXPOSE_EMPTY, LINK_TRANSPORTS, OPCUA_EXPOSE_EMPTY, PICKER_GROUPS};
+use super::items::{LINK_TRANSPORTS, S7_TYPES};
+use super::{CONNECTIONS_EMPTY, EXPOSE_EMPTY, OPCUA_EXPOSE_EMPTY, PICKER_GROUPS, POINTS_EMPTY};
 use crate::config::RuntimeCloudPreferredTransport;
 
 #[test]
@@ -69,43 +71,85 @@ fn option_labels_and_list_texts_cover_every_enum_and_list_field() {
 
 /// Every list of the catalog: its protocol and field, and its noun, empty text and template.
 fn lists() -> Vec<(&'static str, &'static str, &'static str, String, Value)> {
-    let empty = |label: &str| format!("No {label} yet. Add an item below.");
+    let empty = |noun: &str| format!("No {noun} yet.");
     vec![
         ("mqtt", "tls_alpn", "TLS ALPN", empty("TLS ALPN"), json!("")),
         (
             "ethercat",
             "modules",
             "module",
-            empty("modules"),
+            empty("module"),
             json!({ "model": "EK1100", "slot": 0 }),
         ),
         (
             "ethercat",
             "mock_inputs",
             "mock frame",
-            empty("mock input frames"),
+            empty("mock frame"),
             json!(""),
         ),
         (
             "ethercat",
             "selected_channels",
             "channel",
-            empty("selected channels"),
+            empty("channel"),
             json!(""),
         ),
         (
             "gpio",
             "inputs",
             "input",
-            empty("inputs"),
+            empty("input"),
             json!({ "address": "%IX0.0", "line": 17 }),
         ),
         (
             "gpio",
             "outputs",
             "output",
-            empty("outputs"),
+            empty("output"),
             json!({ "address": "%QX0.0", "line": 27 }),
+        ),
+        (
+            "analog",
+            "inputs",
+            "input",
+            empty("input"),
+            json!({ "address": "", "line": "" }),
+        ),
+        (
+            "analog",
+            "outputs",
+            "output",
+            empty("output"),
+            json!({ "address": "", "line": "", "initial": "" }),
+        ),
+        (
+            "pwm",
+            "outputs",
+            "output",
+            empty("output"),
+            json!({ "address": "", "line": "", "frequency_hz": "1000", "initial": "" }),
+        ),
+        (
+            "counter",
+            "inputs",
+            "input",
+            empty("input"),
+            json!({ "address": "", "line": "", "mode": "pulse", "edge": "", "line_b": "" }),
+        ),
+        (
+            "can",
+            "receive",
+            "message",
+            empty("message"),
+            json!({ "id": "", "address": "", "length": "8", "timeout_ms": "", "extended": "" }),
+        ),
+        (
+            "can",
+            "transmit",
+            "message",
+            empty("message"),
+            json!({ "id": "", "address": "", "length": "8", "period_ms": "100", "extended": "" }),
         ),
         (
             "opcua",
@@ -125,49 +169,49 @@ fn lists() -> Vec<(&'static str, &'static str, &'static str, String, Value)> {
             "openot",
             "producer_instances",
             "ST producer block",
-            empty("ST producer blocks"),
+            empty("ST producer block"),
             json!(""),
         ),
         (
             "discovery",
             "interfaces",
             "interface",
-            empty("interfaces"),
+            empty("interface"),
             json!(""),
         ),
         (
             "mesh",
             "connect",
             "peer address",
-            empty("peer addresses"),
+            empty("peer address"),
             json!(""),
         ),
         (
             "mesh",
             "publish",
             "published variable",
-            empty("published variables"),
+            empty("published variable"),
             json!(""),
         ),
         (
             "realtime_t0",
             "cpu_affinity",
             "CPU index",
-            empty("CPU affinity"),
+            empty("CPU index"),
             json!(""),
         ),
         (
             "runtime_cloud",
             "wan_allow_write",
             "WAN write rule",
-            empty("allowed WAN writes"),
+            empty("WAN write rule"),
             json!({ "action": "", "target": "" }),
         ),
         (
             "runtime_cloud",
             "link_transports",
             "link transport",
-            empty("preferred link transports"),
+            empty("link transport"),
             json!({ "source": "", "target": "", "transport": "" }),
         ),
         (
@@ -181,14 +225,14 @@ fn lists() -> Vec<(&'static str, &'static str, &'static str, String, Value)> {
             "ads_server",
             "writable",
             "writable global",
-            empty("writable globals"),
+            empty("writable global"),
             json!(""),
         ),
         (
             "ads_server",
             "clients",
             "allowed client",
-            empty("allowed clients"),
+            empty("allowed client"),
             json!({ "ams_net_id": "", "source_ip": "" }),
         ),
         (
@@ -197,6 +241,20 @@ fn lists() -> Vec<(&'static str, &'static str, &'static str, String, Value)> {
             "connection",
             CONNECTIONS_EMPTY.to_owned(),
             Value::Null,
+        ),
+        (
+            "s7",
+            "points",
+            "variable",
+            POINTS_EMPTY.to_owned(),
+            json!({ "var": "", "address": "", "type": "", "access": "read" }),
+        ),
+        (
+            "enip",
+            "points",
+            "variable",
+            POINTS_EMPTY.to_owned(),
+            json!({ "var": "", "tag": "", "type": "", "access": "read" }),
         ),
     ]
 }
@@ -208,9 +266,10 @@ fn schema_reply_carries_the_picker_and_form_words() {
         schema["picker_groups"],
         json!([
             { "id": "devices_io", "label": "Devices and I/O", "advanced": false,
-              "protocols": ["modbus_tcp", "ethercat", "gpio", "simulated", "loopback"] },
+              "protocols": ["modbus_tcp", "ethercat", "gpio", "analog", "pwm", "counter", "can",
+                            "simulated", "loopback"] },
             { "id": "read_tags", "label": "Read tags from another PLC or server", "advanced": false,
-              "protocols": ["opcua_client", "ads"] },
+              "protocols": ["opcua_client", "ads", "s7", "enip"] },
             { "id": "share_values", "label": "Share truST values", "advanced": false,
               "protocols": ["opcua", "ads_server"] },
             { "id": "messages", "label": "Send and receive messages", "advanced": false,
@@ -236,17 +295,17 @@ fn schema_reply_carries_the_picker_and_form_words() {
     assert_eq!(
         protocol("modbus_tcp")["picker"],
         json!({ "title": "Modbus", "badge": "MB",
-                "purpose": "Connect PLCs, drives, meters, and remote I/O." })
+                "purpose": "Drives, meters, remote I/O and other PLCs." })
     );
     assert_eq!(
         protocol("modbus_tcp")["purpose"],
-        "Read and write register-oriented devices or PLC endpoints.",
+        "Read and write the registers of a Modbus TCP device.",
         "the form keeps its own words"
     );
     assert_eq!(protocol("discovery").get("picker"), None);
     assert_eq!(
         field("modbus_tcp", "on_error")["option_labels"],
-        json!({ "fault": "Stop with fault", "warn": "Warn and continue", "ignore": "Ignore" })
+        json!({ "fault": "Stop with a fault", "warn": "Go on and warn", "ignore": "Go on" })
     );
     assert_eq!(
         field("realtime_t0", "scheduler")["option_labels"],
@@ -313,9 +372,12 @@ fn described_list_items_follow_the_runtime_parser() {
     assert_eq!(
         clients["item_fields"],
         json!([
-            { "id": "ams_net_id", "label": "AMS Net ID", "type": "string", "required": true },
-            { "id": "source_ip", "label": "Source IP", "type": "string", "required": false },
-            { "id": "source_cidr", "label": "Source CIDR", "type": "string", "required": false },
+            { "id": "ams_net_id", "label": "AMS Net ID", "type": "string", "required": true,
+              "example": "192.168.0.20.1.1" },
+            { "id": "source_ip", "label": "IP address", "type": "string", "required": false,
+              "example": "192.168.0.20" },
+            { "id": "source_cidr", "label": "Network", "type": "string", "required": false,
+              "example": "192.168.0.0/24" },
         ])
     );
     assert_eq!(
@@ -363,12 +425,107 @@ fn described_list_items_follow_the_runtime_parser() {
     assert_eq!(
         described,
         [
+            ("analog", "inputs"),
+            ("analog", "outputs"),
+            ("pwm", "outputs"),
+            ("counter", "inputs"),
+            ("can", "receive"),
+            ("can", "transmit"),
             ("realtime_t0", "cpu_affinity"),
             ("runtime_cloud", "wan_allow_write"),
             ("runtime_cloud", "link_transports"),
             ("ads_server", "clients"),
+            ("s7", "points"),
+            ("enip", "points"),
         ]
     );
+}
+
+/// A new item with its examples filled in is one that the driver or the client takes. Catches an
+/// example that misleads, a property that the reader does not know, one that the form calls optional
+/// and the reader needs, and a list that no item can satisfy.
+#[test]
+fn a_described_item_is_taken_as_its_examples_fill_it_in() {
+    let whole = |text: &str| match text.strip_prefix("0x") {
+        Some(digits) => i64::from_str_radix(digits, 16).expect("a hexadecimal number"),
+        None => text.parse().expect("a number"),
+    };
+    let schema = static_comm_schema_value(None).expect("the static catalog");
+    for (protocol, field) in [
+        ("analog", "inputs"),
+        ("analog", "outputs"),
+        ("pwm", "outputs"),
+        ("counter", "inputs"),
+        ("can", "receive"),
+        ("can", "transmit"),
+        ("s7", "points"),
+        ("enip", "points"),
+    ] {
+        let list = list_of(&schema, protocol, field);
+        for with_optional in [false, true] {
+            let mut item = toml::Table::new();
+            for property in list["item_fields"].as_array().expect("its properties") {
+                let id = property["id"].as_str().expect("an id");
+                // Only an encoder has a second line, and only pulses have an edge.
+                if id == "line_b" || property["required"] == false && !with_optional {
+                    continue;
+                }
+                let start = list["item_template"][id].as_str().unwrap_or_default();
+                let text = match (start, property["example"].as_str()) {
+                    ("", Some(example)) => example,
+                    ("", None) if id == "type" => "REAL",
+                    ("", None) => property["options"][0].as_str().unwrap_or_default(),
+                    (start, _) => start,
+                };
+                let value = match property["type"].as_str() {
+                    Some("number") => toml::Value::Integer(whole(text)),
+                    Some("boolean") => toml::Value::Boolean(true),
+                    _ => toml::Value::String(text.to_owned()),
+                };
+                item.insert(id.to_owned(), value);
+            }
+            let items = toml::Value::Array(vec![toml::Value::Table(item.clone())]);
+            let refused = if matches!(protocol, "s7" | "enip") {
+                let mut plc = toml::Table::new();
+                plc.insert("name".into(), "press".into());
+                plc.insert("host".into(), "192.0.2.20".into());
+                plc.insert("slot".into(), 1.into());
+                plc.insert(field.to_owned(), items);
+                let file = toml::Table::from_iter([(
+                    "connections".to_owned(),
+                    toml::Value::Array(vec![plc.into()]),
+                )])
+                .to_string();
+                match protocol {
+                    "s7" => crate::config::s7_toml_refusal(&file),
+                    _ => crate::config::enip_toml_refusal(&file),
+                }
+                .map(|refused| refused.message)
+            } else {
+                let mut params = toml::Table::new();
+                if protocol == "can" {
+                    params.insert("line".into(), "can0".into());
+                    params.insert("bitrate".into(), 500_000.into());
+                }
+                params.insert(field.to_owned(), items);
+                validate_schema_fields_for_contract(protocol, &params.into())
+                    .into_iter()
+                    .next()
+                    .map(|error| error.message)
+            };
+            assert_eq!(refused, None, "{protocol}.{field}: {item}");
+        }
+    }
+}
+
+/// Every type that the form of an S7 point offers is one that the reader knows. Catches a choice
+/// that the runtime then refuses.
+#[test]
+fn the_types_of_an_s7_point_are_those_that_the_client_reads() {
+    for ty in S7_TYPES {
+        let parsed = trust_s7::point::PointType::parse(ty).expect("a type");
+        assert_eq!(parsed.to_string(), ty);
+    }
 }
 
 /// The OPC UA server form proposes no `expose` pattern, since the server publishes every variable
@@ -398,8 +555,8 @@ fn the_opcua_server_form_proposes_no_expose_pattern() {
     assert_eq!(
         opcua["help"],
         json!(
-            "Patterns over the names the server publishes: globals such as TankLevel and program \
-             variables such as Main.Speed. With none, every variable is published, at most Max nodes."
+            "Names such as TankLevel or Main.Speed, or a pattern such as Main.*. With none, every \
+             variable is published."
         )
     );
     assert_eq!(expose("ads_server")["default"], json!(["global.*"]));

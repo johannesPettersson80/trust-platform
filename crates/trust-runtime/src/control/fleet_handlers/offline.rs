@@ -1,4 +1,3 @@
-use std::fs;
 use std::path::{Component, Path, PathBuf};
 
 use serde_json::json;
@@ -11,46 +10,65 @@ use super::{
     CONFIGURED_RUNTIME_TOML_NOT_RUNNING_DETAIL, FLEET_TOPOLOGY_SCHEMA_VERSION,
     OFFLINE_CONFIGURED_DRIVER_DETAILS,
 };
-use crate::config::{IoConfig, IoDriverConfig, RuntimeConfig};
+use crate::config::{IoDriverConfig, RuntimeConfig};
 use crate::control::endpoint::project_control_endpoint_text;
+use crate::fleet_topology::FleetProblem;
 use crate::settings::RuntimeSettings;
+
+#[path = "offline/readable.rs"]
+mod readable;
 
 #[cfg(test)]
 #[path = "offline/contract_tests.rs"]
 mod contract_tests;
 
+/// What a connection of a client says that is turned off.
+const CLIENT_TURNED_OFF: &str = "Turned off in runtime.toml.";
+
 pub(super) fn build_project_fleet_topology(project_root: &Path) -> Result<FleetTopology, String> {
-    let runtime = RuntimeConfig::load(project_root.join("runtime.toml"))
-        .map_err(|error| format!("failed to load runtime.toml: {error}"))?;
-    let io_drivers = load_project_io_drivers(project_root)?;
-    let ads_client_config = load_project_ads_config(project_root, &runtime)?;
-    let opcua_client_config = load_project_opcua_client_config(project_root, &runtime)?;
+    let mut problems = Vec::new();
+    let runtime = readable::runtime(project_root, &mut problems)?;
+    let checked_drivers = readable::io_drivers(project_root, &mut problems);
+    let ads = of_client(runtime.ads.enabled, &mut problems, |problems| {
+        readable::ads(project_root, &runtime.ads.config_path, problems)
+    });
+    let opcua = of_client(runtime.opcua_client.enabled, &mut problems, |problems| {
+        readable::opcua(project_root, &runtime.opcua_client.config_path, problems)
+    });
+    let ads_client_config = Some(&ads.config);
+    let opcua_client_config = Some(&opcua.config);
+    let io_drivers: Vec<IoDriverConfig> = checked_drivers
+        .iter()
+        .map(|(driver, _)| driver.clone())
+        .collect();
     let settings = RuntimeSettings::from_runtime_config(&runtime, false, 1);
     let runtime_id = runtime.resource_name.to_string();
 
-    let mut endpoints = io_drivers
-        .iter()
+    let mut endpoints = checked_drivers
+        .into_iter()
         .enumerate()
-        .map(|(index, driver)| {
-            endpoint_from_driver_config(
+        .map(|(index, (_, refusal))| {
+            let mut endpoint = endpoint_from_driver_config(
                 &runtime_id,
+                &io_drivers,
                 index,
-                driver,
                 None,
                 None,
                 0,
                 OFFLINE_CONFIGURED_DRIVER_DETAILS,
-            )
+            );
+            refuse(&mut endpoint, refusal);
+            endpoint
         })
         .collect::<Vec<_>>();
     endpoints.extend(offline_service_endpoints(
         &runtime_id,
         &settings,
         &runtime,
-        ads_client_config.as_ref(),
-        opcua_client_config.as_ref(),
+        &ads,
+        &opcua,
     ));
-    add_industrial_endpoints(project_root, &runtime, &mut endpoints)?;
+    add_industrial_endpoints(project_root, &runtime, &mut endpoints, &mut problems);
 
     let mut host = local_host(host_name().as_str(), &settings);
     host.source = Some("config".to_string());
@@ -74,6 +92,8 @@ pub(super) fn build_project_fleet_topology(project_root: &Path) -> Result<FleetT
         load: None,
         health: "configured_policy".to_string(),
         detail: CONFIGURED_PROJECT_RUNTIME_NOT_RUNNING_DETAIL.to_string(),
+        problems,
+        restart_to_apply: false,
         endpoints,
         source: Some("config".to_string()),
         last_seen_ms: None,
@@ -83,11 +103,20 @@ pub(super) fn build_project_fleet_topology(project_root: &Path) -> Result<FleetT
         &runtime_id,
         &settings,
         io_drivers.as_slice(),
-        ads_client_config.as_ref(),
-        opcua_client_config.as_ref(),
+        ads_client_config,
+        opcua_client_config,
     );
     links.sort_by(|left, right| left.id.cmp(&right.id));
     links.dedup_by(|left, right| left.id == right.id);
+    let off = [
+        ("ads", runtime.ads.enabled),
+        ("opcua_client", runtime.opcua_client.enabled),
+    ];
+    for link in &mut links {
+        if off.contains(&(link.protocol.as_str(), false)) {
+            "disabled".clone_into(&mut link.status);
+        }
+    }
 
     Ok(FleetTopology {
         schema_version: FLEET_TOPOLOGY_SCHEMA_VERSION,
@@ -98,110 +127,90 @@ pub(super) fn build_project_fleet_topology(project_root: &Path) -> Result<FleetT
             &runtime_id,
             &settings,
             io_drivers.as_slice(),
-            ads_client_config.as_ref(),
-            opcua_client_config.as_ref(),
+            ads_client_config,
+            opcua_client_config,
             &[],
         ),
         discovered: Vec::new(),
     })
 }
 
-/// Read only enabled, project-local sidecars. Do not copy point tables or quote parser
-/// diagnostics containing the original TOML into a topology answer.
+/// What `read` finds of a client: with the mistakes of its file while the runtime reads it, and
+/// without them for a client that is turned off. Its connections keep their place in the picture,
+/// so that they can be turned on again (specification 11 §6.8.1a).
+fn of_client<T>(
+    enabled: bool,
+    problems: &mut Vec<FleetProblem>,
+    read: impl FnOnce(&mut Vec<FleetProblem>) -> T,
+) -> T {
+    if enabled {
+        read(problems)
+    } else {
+        read(&mut Vec::new())
+    }
+}
+
+/// Marks a connection that the runtime refuses, with the reason (specification 11 §6.8.1a).
+fn refuse(endpoint: &mut FleetEndpoint, refusal: Option<String>) {
+    if let Some(refusal) = refusal {
+        endpoint.health = readable::REFUSED.to_owned();
+        endpoint.detail = refusal;
+    }
+}
+
+/// Marks a connection whose client is turned off.
+fn turned_off(endpoint: &mut FleetEndpoint) {
+    "disabled".clone_into(&mut endpoint.health);
+    CLIENT_TURNED_OFF.clone_into(&mut endpoint.detail);
+}
+
+/// The connections of the S7 and EtherNet/IP clients.
 fn add_industrial_endpoints(
     project: &Path,
     runtime: &RuntimeConfig,
     endpoints: &mut Vec<FleetEndpoint>,
-) -> Result<(), String> {
-    let read = |path: &Path, label: &str| {
-        let path = project_sidecar_path(project, path, label)?;
-        fs::read_to_string(path)
-            .map_err(|error| format!("cannot read {label} configuration: {error}"))
-    };
-    if runtime.s7.enabled {
-        let text = read(&runtime.s7.config_path, "S7")?;
-        let config = crate::s7::parse_s7_toml(&text).map_err(|_| "invalid S7 configuration")?;
-        for connection in config.connections {
-            endpoints.push(super::industrial::configured(
+    problems: &mut Vec<FleetProblem>,
+) {
+    for (protocol, enabled, path, port) in [
+        (
+            "s7",
+            runtime.s7.enabled,
+            &runtime.s7.config_path,
+            crate::s7::DEFAULT_PORT,
+        ),
+        (
+            "enip",
+            runtime.enip.enabled,
+            &runtime.enip.config_path,
+            crate::enip::DEFAULT_PORT,
+        ),
+    ] {
+        let entries = of_client(enabled, problems, |problems| {
+            readable::industrial(project, path, protocol, problems)
+        });
+        for (index, entry) in entries.into_iter().enumerate() {
+            let port = entry
+                .table
+                .get("port")
+                .and_then(toml::Value::as_integer)
+                .and_then(|port| u16::try_from(port).ok())
+                .unwrap_or(port);
+            let mut endpoint = super::industrial::configured(
                 &runtime.resource_name,
-                "s7",
-                &connection.name,
-                &connection.host,
-                connection.port,
-            )?);
+                protocol,
+                &entry.name(&format!("connection {}", index + 1)),
+                entry.text("host"),
+                port,
+                super::industrial::settings(protocol, &entry.table),
+            );
+            if enabled {
+                refuse(&mut endpoint, entry.refusal);
+            } else {
+                turned_off(&mut endpoint);
+            }
+            endpoints.push(endpoint);
         }
     }
-    if runtime.enip.enabled {
-        let text = read(&runtime.enip.config_path, "EtherNet/IP")?;
-        let config =
-            crate::enip::parse_enip_toml(&text).map_err(|_| "invalid EtherNet/IP configuration")?;
-        for connection in config.connections {
-            endpoints.push(super::industrial::configured(
-                &runtime.resource_name,
-                "enip",
-                &connection.name,
-                &connection.host,
-                connection.port,
-            )?);
-        }
-    }
-    Ok(())
-}
-
-fn load_project_io_drivers(project_root: &Path) -> Result<Vec<IoDriverConfig>, String> {
-    let path = project_root.join("io.toml");
-    if !path.is_file() {
-        return Ok(Vec::new());
-    }
-    IoConfig::load(path)
-        .map(|config| config.drivers)
-        .map_err(|error| format!("failed to load io.toml: {error}"))
-}
-
-fn load_project_ads_config(
-    project_root: &Path,
-    runtime: &RuntimeConfig,
-) -> Result<Option<crate::ads::AdsClientConfig>, String> {
-    if !runtime.ads.enabled {
-        return Ok(None);
-    }
-    let path = project_sidecar_path(project_root, &runtime.ads.config_path, "ADS")?;
-    if !path.is_file() {
-        return Err(format!(
-            "runtime.ads.enabled=true but ADS config is missing at {}",
-            path.display()
-        ));
-    }
-    let text = fs::read_to_string(&path)
-        .map_err(|error| format!("failed to read {}: {error}", path.display()))?;
-    crate::ads::parse_ads_toml(text.as_str())
-        .map(Some)
-        .map_err(|error| format!("failed to parse {}: {error}", path.display()))
-}
-
-fn load_project_opcua_client_config(
-    project_root: &Path,
-    runtime: &RuntimeConfig,
-) -> Result<Option<crate::opcua::OpcUaClientConfig>, String> {
-    if !runtime.opcua_client.enabled {
-        return Ok(None);
-    }
-    let path = project_sidecar_path(
-        project_root,
-        &runtime.opcua_client.config_path,
-        "OPC UA client",
-    )?;
-    if !path.is_file() {
-        return Err(format!(
-            "runtime.opcua_client.enabled=true but OPC UA client config is missing at {}",
-            path.display()
-        ));
-    }
-    let text = fs::read_to_string(&path)
-        .map_err(|error| format!("failed to read {}: {error}", path.display()))?;
-    crate::opcua::parse_opcua_client_toml(text.as_str())
-        .map(Some)
-        .map_err(|error| format!("failed to parse {}: {error}", path.display()))
 }
 
 fn project_sidecar_path(
@@ -242,8 +251,8 @@ fn offline_service_endpoints(
     runtime_id: &str,
     settings: &RuntimeSettings,
     runtime: &RuntimeConfig,
-    ads_client_config: Option<&crate::ads::AdsClientConfig>,
-    opcua_client_config: Option<&crate::opcua::OpcUaClientConfig>,
+    ads: &readable::Client<crate::ads::AdsClientConfig>,
+    opcua: &readable::Client<crate::opcua::OpcUaClientConfig>,
 ) -> Vec<FleetEndpoint> {
     let mut endpoints = Vec::new();
     if settings.web.enabled {
@@ -438,8 +447,9 @@ fn offline_service_endpoints(
             source: Some("config".to_string()),
         });
     }
-    if let Some(config) = ads_client_config.filter(|config| !config.connections.is_empty()) {
-        endpoints.push(FleetEndpoint {
+    if !ads.is_empty(ads.config.connections.len()) {
+        let config = &ads.config;
+        let mut endpoint = FleetEndpoint {
             id: endpoint_id(runtime_id, "ads"),
             kind: "peer".to_string(),
             protocol: "ads".to_string(),
@@ -454,10 +464,16 @@ fn offline_service_endpoints(
             owned: true,
             supports_test: true,
             source: Some("config".to_string()),
-        });
+        };
+        ads.refuse(&mut endpoint);
+        if !runtime.ads.enabled {
+            turned_off(&mut endpoint);
+        }
+        endpoints.push(endpoint);
     }
-    if let Some(config) = opcua_client_config.filter(|config| !config.connections.is_empty()) {
-        endpoints.push(FleetEndpoint {
+    if !opcua.is_empty(opcua.config.connections.len()) {
+        let config = &opcua.config;
+        let mut endpoint = FleetEndpoint {
             id: endpoint_id(runtime_id, "opcua_client"),
             kind: "peer".to_string(),
             protocol: "opcua_client".to_string(),
@@ -476,7 +492,12 @@ fn offline_service_endpoints(
             owned: true,
             supports_test: true,
             source: Some("config".to_string()),
-        });
+        };
+        opcua.refuse(&mut endpoint);
+        if !runtime.opcua_client.enabled {
+            turned_off(&mut endpoint);
+        }
+        endpoints.push(endpoint);
     }
     if runtime.ads_server.enabled || !runtime.ads_server.expose.is_empty() {
         endpoints.push(FleetEndpoint {

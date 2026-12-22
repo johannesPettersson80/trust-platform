@@ -56,6 +56,8 @@ fn views(store: &SharedTraffic) -> Vec<LinkView> {
 /// The link of the program's client: `target` as its last order gave it, in `state`.
 fn client(target: Option<u16>, state: LinkState, detail: &str) -> LinkView {
     LinkView {
+        of_layer: false,
+        last_use: None,
         link: "tcp:P1.c".into(),
         path: "P1.c".into(),
         kind: BlockKind::TcpClient,
@@ -75,6 +77,8 @@ fn client(target: Option<u16>, state: LinkState, detail: &str) -> LinkView {
 /// The link of the program's server, which is switched off: no address and an empty `Detail`.
 fn server() -> LinkView {
     LinkView {
+        of_layer: false,
+        last_use: None,
         link: "tcp_server:P1.s".into(),
         path: "P1.s".into(),
         kind: BlockKind::TcpServer,
@@ -227,6 +231,8 @@ END_CONFIGURATION
 /// The link of the server `name` of `switched_off_server`, as a scan shows it.
 fn switched_off(name: &str) -> LinkView {
     LinkView {
+        of_layer: false,
+        last_use: None,
         link: format!("tcp_server:P1.{name}").into(),
         path: format!("P1.{name}").into(),
         ..server()

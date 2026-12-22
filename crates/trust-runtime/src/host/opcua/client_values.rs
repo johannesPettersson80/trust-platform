@@ -21,11 +21,14 @@ pub(super) const AUTH: [Choice; 2] = [
 ];
 
 /// A point's `type`, by the IEC type of the variable that the point's `var` names.
-pub(super) const POINT_TYPE: [Choice; 10] = [
+pub(super) const POINT_TYPE: [Choice; 12] = [
     Choice::new("bool", "Boolean, for a `BOOL` variable.").also(&["boolean"]),
+    Choice::new("sint", "8-bit integer, for a `SINT` variable.").also(&["sbyte", "int8"]),
     Choice::new("int", "16-bit integer, for an `INT` variable.").also(&["int16"]),
     Choice::new("dint", "32-bit integer, for a `DINT` variable.").also(&["int32"]),
     Choice::new("lint", "64-bit integer, for a `LINT` variable.").also(&["int64"]),
+    Choice::new("usint", "Unsigned 8-bit integer, for a `USINT` variable.")
+        .also(&["byte", "uint8"]),
     Choice::new("uint", "Unsigned 16-bit integer, for a `UINT` variable.").also(&["uint16"]),
     Choice::new("udint", "Unsigned 32-bit integer, for a `UDINT` variable.").also(&["uint32"]),
     Choice::new("ulint", "Unsigned 64-bit integer, for a `ULINT` variable.").also(&["uint64"]),

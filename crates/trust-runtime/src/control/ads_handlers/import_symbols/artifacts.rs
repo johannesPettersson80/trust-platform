@@ -214,17 +214,6 @@ pub(super) fn preflight_generated_output(
     }
 }
 
-pub(super) fn write_project_file(path: &Path, text: &str) -> Result<(), String> {
-    if let Some(parent) = path
-        .parent()
-        .filter(|parent| !parent.as_os_str().is_empty())
-    {
-        fs::create_dir_all(parent)
-            .map_err(|error| format!("failed to create {}: {error}", parent.display()))?;
-    }
-    fs::write(path, text).map_err(|error| format!("failed to write {}: {error}", path.display()))
-}
-
 pub(super) fn display_path(path: &Path) -> String {
     path.to_string_lossy().to_string()
 }

@@ -321,3 +321,27 @@ fn a_replaced_or_restored_file_keeps_its_permissions() {
     assert_eq!(folder.read("runtime.toml"), "[runtime]\nnew = true\n");
     assert_eq!(mode(&runtime), 0o600);
 }
+
+#[test]
+fn sending_a_form_cannot_reformat_the_sidecar_or_unrelated_runtime_settings() {
+    // Specification 25 §5.9. A renderer may have printed a normalized TOML
+    // value. Only a genuine edit is allowed to change the operator's files.
+    let folder = Folder::new("canvas-layout");
+    let source = "# installation\r\n[runtime.web]\r\nport = 8000 # display";
+    let sidecar = "[[connections]]\r\nname = 'meter'  # untouched\n";
+    let runtime = folder.write("runtime.toml", source);
+    let client = folder.write("ads.toml", sidecar);
+    publish(&[
+        Change::Write {
+            path: &runtime,
+            text: "[runtime.web]\nport=8001\n",
+        },
+        Change::Write {
+            path: &client,
+            text: "[[connections]]\nname='meter'\n",
+        },
+    ])
+    .unwrap();
+    assert_eq!(folder.read("runtime.toml"), source.replace("8000", "8001"));
+    assert_eq!(folder.read("ads.toml"), sidecar);
+}

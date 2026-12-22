@@ -532,10 +532,12 @@ impl Block {
             link: name,
             path: self.path.clone(),
             kind: self.kind,
+            of_layer: self.members.sock_result.is_some(),
             target: self
                 .history
                 .target()
                 .map(|(host, port)| (host.to_string(), port)),
+            last_use: self.history.last_use().cloned(),
             remote: self.remote.clone(),
             answers: self.answers(),
             state: Some(state),

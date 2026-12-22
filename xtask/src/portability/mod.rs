@@ -7,6 +7,7 @@ mod build_artifacts;
 mod database_runner;
 mod elf;
 mod firmware;
+mod firmware_folder;
 mod pack;
 mod source_identity;
 #[cfg(all(test, unix))]

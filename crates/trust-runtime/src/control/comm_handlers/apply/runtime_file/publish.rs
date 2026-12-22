@@ -71,6 +71,24 @@ pub(super) fn publish(changes: &[Change<'_>]) -> Result<(), PublishFailure> {
     )
 }
 
+/// Writes the configuration files of a project as one change: each file takes its text, or is
+/// removed where the text is `None`. A file keeps its permissions and its layout, and when one step
+/// fails every file is as it was before.
+///
+/// # Errors
+///
+/// The step that failed, with its file.
+pub fn write_project_files(files: &[(PathBuf, Option<String>)]) -> Result<(), String> {
+    let changes: Vec<Change<'_>> = files
+        .iter()
+        .map(|(path, text)| match text {
+            Some(text) => Change::Write { path, text },
+            None => Change::Remove { path },
+        })
+        .collect();
+    publish(&changes).map_err(|failure| failure.message)
+}
+
 /// [`publish`], with `rename` putting a staged file in place and `sync_folder` syncing a folder,
 /// so that a test can fail either step.
 fn publish_with(
@@ -82,6 +100,37 @@ fn publish_with(
         .iter()
         .map(|change| read_earlier(change.path()))
         .collect::<Result<Vec<_>, _>>()?;
+    // A loader may have normalized the source before applying the edit.
+    // Patch scalars against the original bytes, including in client files.
+    let patched: Vec<_> = changes
+        .iter()
+        .zip(&earlier)
+        .map(|(change, old)| {
+            let Change::Write { path, text } = change else {
+                return None;
+            };
+            if !path.extension().is_some_and(|ext| ext == "toml") {
+                return None;
+            }
+            let source = std::str::from_utf8(&old.as_ref()?.bytes).ok()?;
+            crate::config::original_layout(source, text)
+        })
+        .collect();
+    let changes: Vec<_> = changes
+        .iter()
+        .zip(&patched)
+        .map(|(change, patch)| match change {
+            Change::Write { path, text } => Change::Write {
+                path,
+                text: patch.as_deref().unwrap_or(text),
+            },
+            Change::Remove { path } => Change::Remove { path },
+        })
+        .collect();
+    if changes.iter().zip(&earlier).all(|(change, old)| matches!(change,
+        Change::Write { text, .. } if old.as_ref().is_some_and(|file| file.bytes == text.as_bytes()))) {
+        return Ok(());
+    }
     let mut created = Vec::new();
     let mut steps = Vec::with_capacity(changes.len());
     for (change, earlier) in changes.iter().zip(&earlier) {
@@ -120,7 +169,7 @@ fn publish_with(
                 folder,
                 format!("failed to sync {}: {error}", folder.display()),
             );
-            return Err(undo(changes, &earlier, &[], &created, failure));
+            return Err(undo(&changes, &earlier, &[], &created, failure));
         }
     }
     Ok(())

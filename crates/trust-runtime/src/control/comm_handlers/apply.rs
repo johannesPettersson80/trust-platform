@@ -18,6 +18,10 @@ use super::{ControlResponse, ControlState};
 
 mod io_file;
 mod runtime_file;
+pub(super) use runtime_file::with_stored_login;
+pub use runtime_file::{
+    allow_address, restore_project_client_logins, with_declarations, write_project_files,
+};
 mod stored_secrets;
 mod validation;
 
@@ -111,6 +115,7 @@ pub(super) struct CommFieldError {
 /// state among it, stays as stored ([`io_file::render_io_toml`]).
 struct LoadedIoConfig {
     path: PathBuf,
+    source: Option<String>,
     drivers: Vec<IoDriverConfig>,
 }
 
@@ -246,6 +251,7 @@ fn apply_request_with_project_root(
         ));
     }
 
+    let original = loaded.drivers.clone();
     let mut written_index = None;
     match request.action {
         CommApplyAction::Remove => {
@@ -285,7 +291,8 @@ fn apply_request_with_project_root(
         );
     }
 
-    let io_text = match io_file::render_io_toml(&loaded.path, &loaded.drivers) {
+    let removed = parse_instance_id(request.instance_id.as_deref()).map(|(_, index)| index);
+    let io_text = match io_file::edited_io(&loaded, &original, removed) {
         Ok(text) => text,
         Err(error) => {
             return blocked_response(
@@ -326,15 +333,12 @@ fn apply_request_with_project_root(
         };
     }
 
-    if let Err(error) = std::fs::write(&loaded.path, &io_text) {
+    if let Err(error) = io_file::save_io(&loaded, &io_text) {
         return blocked_response(
             protocol,
             driver.to_string(),
             request.action,
-            vec![field_error(
-                "_",
-                format!("failed to write {}: {error}", loaded.path.display()),
-            )],
+            vec![field_error("_", error)],
             Some(loaded.path.display().to_string()),
             request.instance_id,
         );
@@ -345,7 +349,7 @@ fn apply_request_with_project_root(
 
 /// The answer of `request`, an add, edit, upsert, remove or disable that `loaded` holds as written,
 /// `written_index` being the instance that an add, edit or upsert wrote. An add, edit or upsert
-/// answers with the project-local ID of that instance (spec 11 §6.8.1a; design §4.3 B7, I41); a
+/// answers with the project-local ID of that instance (spec 11 §6.8.1a); a
 /// remove or disable keeps answering the caller's `instance_id`. Each but a remove gives the written
 /// instance's parameters as `params`, so that a form that stays open names them in its next request
 /// (specification 11, communication apply mutation).
@@ -454,6 +458,7 @@ fn load_io_config(project_root: &Path) -> Result<LoadedIoConfig, RuntimeError> {
     }
     Ok(LoadedIoConfig {
         path,
+        source: None,
         drivers: Vec::new(),
     })
 }
@@ -471,11 +476,13 @@ fn load_editable_io_config(path: &Path) -> Result<LoadedIoConfig, RuntimeError> 
     let Some(io) = value.get("io").and_then(toml::Value::as_table) else {
         return Ok(LoadedIoConfig {
             path: path.to_path_buf(),
+            source: Some(text),
             drivers: Vec::new(),
         });
     };
     Ok(LoadedIoConfig {
         path: path.to_path_buf(),
+        source: Some(text),
         drivers: io_drivers_from_toml(io)?,
     })
 }
@@ -594,7 +601,7 @@ fn write_driver(
     {
         field_errors.push(error);
     }
-    if !field_errors.is_empty() || request.action == CommApplyAction::Validate {
+    if !field_errors.is_empty() {
         return None;
     }
     Some(upsert_instance(drivers, driver_config, slot))

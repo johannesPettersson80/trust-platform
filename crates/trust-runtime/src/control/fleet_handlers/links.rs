@@ -139,29 +139,22 @@ pub(super) fn link_id(from: &str, to: &str, protocol: &str, role: &str) -> Strin
     )
 }
 
-/// Configuration positions identify the source endpoints. Health rows count only enabled
-/// drivers of this protocol, even when a missing address prevents drawing a broker.
+/// Configuration positions identify the source endpoints.
 pub(super) fn mqtt_links(
     runtime_id: &str,
     io_drivers: &[IoDriverConfig],
     io_health: &[IoDriverStatus],
 ) -> impl Iterator<Item = FleetLink> {
-    let mut enabled = 0;
     io_drivers
         .iter()
+        .zip(running_drivers(io_health, io_drivers))
         .enumerate()
-        .filter_map(move |(index, driver)| {
+        .filter_map(move |(index, (driver, running))| {
             let protocol = protocol_from_driver_name(driver.name.as_str());
             if protocol != "mqtt" {
                 return None;
             }
-            let status = if driver.enabled {
-                let status = driver_link_status(io_health, enabled, driver);
-                enabled += 1;
-                status
-            } else {
-                "disabled".to_string()
-            };
+            let status = driver_link_status(driver, running);
             let broker = driver_endpoint_address(&driver.params)?;
             Some(fleet_link(
                 endpoint_instance_id(runtime_id, protocol.as_str(), index),
@@ -183,18 +176,14 @@ pub(super) fn driver_target_links(
     io_health: &[IoDriverStatus],
 ) -> Vec<FleetLink> {
     let mut links = Vec::new();
-    let mut enabled_protocol_counts = std::collections::HashMap::<String, usize>::new();
-    for (index, driver) in io_drivers.iter().enumerate() {
+    for (index, (driver, running)) in io_drivers
+        .iter()
+        .zip(running_drivers(io_health, io_drivers))
+        .enumerate()
+    {
         let protocol = protocol_from_driver_name(driver.name.as_str());
         let from = endpoint_instance_id(runtime_id, protocol.as_str(), index);
-        let status = if driver.enabled {
-            let protocol_index = enabled_protocol_counts.entry(protocol.clone()).or_default();
-            let status = driver_link_status(io_health, *protocol_index, driver);
-            *protocol_index += 1;
-            status
-        } else {
-            "disabled".to_string()
-        };
+        let status = driver_link_status(driver, running);
         let link = match protocol.as_str() {
             "modbus_tcp" => driver_endpoint_address(&driver.params).map(|address| {
                 fleet_link(
@@ -235,8 +224,7 @@ pub(super) fn driver_target_links(
 pub(super) fn driver_target_externals(io_drivers: &[IoDriverConfig]) -> Vec<FleetExternal> {
     io_drivers
         .iter()
-        .enumerate()
-        .filter_map(|(index, driver)| {
+        .filter_map(|driver| {
             let protocol = protocol_from_driver_name(driver.name.as_str());
             match protocol.as_str() {
                 "modbus_tcp" => {
@@ -244,7 +232,7 @@ pub(super) fn driver_target_externals(io_drivers: &[IoDriverConfig]) -> Vec<Flee
                     Some(FleetExternal {
                         id: modbus_external_id(address.as_str()),
                         kind: "device".to_string(),
-                        name: driver_display_name(protocol.as_str(), index, &driver.params),
+                        name: driver_display_name(protocol.as_str(), 0, &driver.params),
                         via_protocol: vec![protocol],
                         direction: "outbound".to_string(),
                         source: Some("config".to_string()),
@@ -267,12 +255,12 @@ pub(super) fn driver_target_externals(io_drivers: &[IoDriverConfig]) -> Vec<Flee
         .collect()
 }
 
-pub(super) fn driver_link_status(
-    io_health: &[IoDriverStatus],
-    index: usize,
-    driver: &IoDriverConfig,
-) -> String {
-    driver_health_for_config(io_health, index, driver.name.as_str())
+/// The status of the link of the saved `driver`, which runs as `running`.
+fn driver_link_status(driver: &IoDriverConfig, running: Option<&IoDriverStatus>) -> String {
+    if !driver.enabled {
+        return "disabled".to_string();
+    }
+    running
         .map(driver_health)
         .map(|(health, _)| health)
         .unwrap_or_else(|| "configured_policy".to_string())

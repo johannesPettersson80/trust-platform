@@ -65,10 +65,10 @@ fn live_industrial_links() {
     // Specification 11 §6.8.1a and specifications 50–51 §9. The runtime can report all three
     // protocols, even when the program has no Comm.Link blocks. Unavailable evidence cannot
     // become green or acquire the last address of another block.
-    use crate::runtime::{LinkReading, LinkState};
+    use crate::runtime::{ClientLink, LinkReading, LinkState};
 
     let reading = |name: &str, address: Option<&str>, state: LinkState, detail: &str| {
-        (
+        ClientLink::of_block(
             address.map(str::to_owned),
             LinkReading {
                 name: SmolStr::new(name),
@@ -77,6 +77,7 @@ fn live_industrial_links() {
                 response_ms: 0,
                 detail: Some(detail.to_owned()),
             },
+            None,
         )
     };
     let links = [
@@ -147,4 +148,50 @@ fn live_industrial_links() {
     assert!(endpoints[3].address.is_none());
     assert!(!json!(endpoints).to_string().contains("hidden@plc"));
     assert!(super::industrial::live("Main", &[]).is_empty());
+}
+
+/// Specification 11 §6.8.1a and specifications 50 and 51 §7. Catches a running S7 or EtherNet/IP
+/// connection whose settings, variables or latest error do not reach the canvas, a login in a host that does, and a variable in trouble that is
+/// shown with a value.
+#[test]
+fn a_live_client_gives_its_settings_and_its_variables() {
+    use crate::connectors::PointReport;
+    use crate::runtime::{ClientLink, LinkReading, LinkState};
+
+    let point = |name: &str, value: Option<&str>, problem: Option<&str>| PointReport {
+        name: name.to_owned(),
+        value: value.map(str::to_owned),
+        problem: problem.map(str::to_owned),
+    };
+    let link = |address: &str, host: &str| ClientLink {
+        address: Some(address.to_owned()),
+        reading: LinkReading {
+            name: SmolStr::new("s7:press"),
+            state: LinkState::Degraded,
+            error: Some(format!("connection refused by {address}")),
+            response_ms: 0,
+            detail: None,
+        },
+        cause: Some(("Refused", "whether the address is the CPU's")),
+        settings: Some(json!({"name": "press", "host": host, "slot": 1})),
+        points: vec![
+            point("speed", Some("12.5"), None),
+            point("level", None, Some("The address does not exist.")),
+        ],
+    };
+    let endpoints = super::industrial::live("Main", &[link("10.0.0.7:102", "10.0.0.7")]);
+    assert_eq!(
+        endpoints[0].params,
+        Some(json!({"link": "s7:press", "name": "press", "host": "10.0.0.7", "slot": 1}))
+    );
+    assert_eq!(
+        endpoints[0].live,
+        Some(json!({"value": {"connections": [{"points": [
+            {"var": "speed", "value": "12.5", "problem": null},
+            {"var": "level", "value": null, "problem": "The address does not exist."},
+        ]}]}, "last_error": "connection refused by 10.0.0.7:102", "cause": "Refused",
+            "check": "whether the address is the CPU's"}))
+    );
+    let hidden = super::industrial::live("Main", &[link("me:secret@plc:102", "me:secret@plc")]);
+    assert!(!json!(hidden).to_string().contains("secret"), "{hidden:?}");
 }

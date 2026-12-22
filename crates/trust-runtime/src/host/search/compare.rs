@@ -2,7 +2,7 @@
 //! against the devices that the project's configuration names. The result lists each configured
 //! device that the search did not find, each found device that the project does not use, and each
 //! found device whose identity differs from the configuration; it also says what the project makes of
-//! every found device, which is what the Discover pane marks its cards with (specification 25 §2).
+//! every found device, which Devices & Connections lists (specification 25 §2).
 //!
 //! A pure function of the search's devices and the project's devices: it reads no file, looks up no
 //! host name and opens no connection, and the same inputs give the same result in the same order.
@@ -87,7 +87,7 @@ impl Reason {
         }
     }
 
-    /// The reason in words, which the command line and the Discover pane print beside a device that
+    /// The reason in words, which the command line and Devices & Connections show beside a device that
     /// was not compared (specification 11, "Not compared"; specification 25 §2).
     #[must_use]
     pub fn words(self) -> &'static str {
@@ -248,7 +248,7 @@ pub fn searched(status: &SearchStatus) -> Vec<SourceId> {
 
 /// The devices of a `comm.search.status` answer that `compare` reads: the sources that ran, and the
 /// devices with every result this build can read. A source or a result of a protocol this build does
-/// not know is left out, as the Discover pane leaves it out (specification 25 §2).
+/// not know is left out, as Devices & Connections leaves it out (specification 25 §2).
 #[must_use]
 pub fn read_status(status: &Value) -> (Vec<SourceId>, Vec<FoundDevice>) {
     let searched = list(status, "sources")

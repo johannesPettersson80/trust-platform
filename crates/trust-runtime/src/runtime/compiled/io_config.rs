@@ -17,6 +17,8 @@ struct PlannedDriver {
     name: SmolStr,
     /// The link it runs (specification 42, §2).
     link: Option<String>,
+    /// The number of its settings as the file holds them.
+    settings: u64,
     /// Its parameters, an MQTT driver's tag mappings resolved to points (specification 32 §5).
     params: toml::Value,
 }
@@ -34,10 +36,12 @@ impl CompiledRuntime {
         let registry = IoDriverRegistry::default_registry();
         for driver in self.plan_io_drivers(io)? {
             if let Some(spec) = registry.build(driver.name.as_str(), &driver.params)? {
-                match driver.link {
-                    Some(link) => self.add_io_driver_with_link(spec.name, link, spec.driver),
-                    None => self.add_io_driver(spec.name, spec.driver),
-                }
+                self.cycle.process_io_mut().add_configured_driver(
+                    spec.name,
+                    driver.link.map(SmolStr::from),
+                    Some(driver.settings),
+                    spec.driver,
+                );
             }
         }
         Ok(())
@@ -102,6 +106,7 @@ impl CompiledRuntime {
             planned.push(PlannedDriver {
                 name: driver.name.clone(),
                 link,
+                settings: driver.settings_number(),
                 params,
             });
         }

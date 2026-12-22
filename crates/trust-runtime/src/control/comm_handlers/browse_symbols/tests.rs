@@ -186,6 +186,7 @@ fn opcua_client_browse_leaf_exposes_raw_node_id_and_apply_data_type() {
         data_type_id: "i=11".to_string(),
         data_type: "double".to_string(),
         writable: true,
+        unread: false,
         children: Vec::new(),
     });
     let value = serde_json::to_value(symbol).expect("serialize OPC UA browse symbol");

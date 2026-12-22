@@ -1,5 +1,9 @@
+use trust_runtime_services::io_drivers::analog::AnalogParams;
+use trust_runtime_services::io_drivers::can::CanParams;
+use trust_runtime_services::io_drivers::counter::CounterParams;
 use trust_runtime_services::io_drivers::modbus::ModbusTcpParams;
 use trust_runtime_services::io_drivers::mqtt::MqttParams;
+use trust_runtime_services::io_drivers::pwm::PwmParams;
 use trust_runtime_services::io_drivers::ParamsError;
 
 use super::{field_error, CommFieldError};
@@ -35,18 +39,23 @@ pub(super) fn validate_schema_fields(protocol: &str, params: &toml::Value) -> Ve
             validate_array_field(table, "inputs", &mut errors);
             validate_array_field(table, "outputs", &mut errors);
         }
-        "simulated" => {
-            validate_integer_range(table, "input_count", 0, 4096, &mut errors);
-            validate_integer_range(table, "output_count", 0, 4096, &mut errors);
-            validate_integer_range(table, "scan_period_ms", 1, 60000, &mut errors);
-            validate_enum_field(table, "mode", &["static", "counter", "random"], &mut errors);
-        }
-        "loopback" => {
-            validate_integer_range(table, "input_count", 0, 4096, &mut errors);
-            validate_integer_range(table, "output_count", 0, 4096, &mut errors);
-            validate_integer_range(table, "scan_period_ms", 1, 60000, &mut errors);
-            validate_enum_field(table, "mode", &["mirror", "hold_last"], &mut errors);
-        }
+        "analog" => errors.extend(driver_rules(params, |text| {
+            AnalogParams::from_json(text).err().into_iter().collect()
+        })),
+        "pwm" => errors.extend(driver_rules(params, |text| {
+            PwmParams::from_json(text).err().into_iter().collect()
+        })),
+        "counter" => errors.extend(driver_rules(params, |text| {
+            CounterParams::from_json(text).err().into_iter().collect()
+        })),
+        "can" => errors.extend(driver_rules(params, |text| {
+            CanParams::from_json(text).err().into_iter().collect()
+        })),
+        "simulated" | "loopback" => errors.extend(
+            crate::io::sampled::refusals(table, protocol == "loopback")
+                .into_iter()
+                .map(|(key, message)| field_error(key, message)),
+        ),
         _ => errors.push(field_error("protocol", "Unsupported protocol.")),
     }
     errors
@@ -108,7 +117,7 @@ pub(super) fn validate_runtime_file_fields(
             if !allow_anonymous && !username {
                 errors.push(field_error(
                     "allow_anonymous",
-                    "Enable anonymous access for testing or set username/password.",
+                    "Set a user name and a password, or allow clients without a login.",
                 ));
             }
         }
@@ -427,6 +436,31 @@ fn validate_enum_field(
 #[cfg(test)]
 mod tests {
     use super::validate_schema_fields;
+
+    #[test]
+    fn sampled_io_form_reports_each_refusal_and_accepts_the_drivers_limits() {
+        // Specification 11 §6.5. Reporting just the first error would force
+        // four attempts at the same save. Both drivers also accept the limits.
+        for (driver, mode) in [("simulated", " counter "), ("loopback", " hold_last ")] {
+            let bad = toml::from_str(
+                "input_count=-1\noutput_count=4097\nscan_period_ms=0\nmode='missing'",
+            )
+            .unwrap();
+            let errors = validate_schema_fields(driver, &bad);
+            assert_eq!(
+                errors.iter().map(|e| e.field.as_str()).collect::<Vec<_>>(),
+                ["input_count", "output_count", "scan_period_ms", "mode"]
+            );
+            let good = toml::from_str(&format!(
+                "input_count=0\noutput_count=4096\nscan_period_ms=60000\nmode='{mode}'"
+            ))
+            .unwrap();
+            assert!(validate_schema_fields(driver, &good).is_empty());
+            crate::io::IoDriverRegistry::default_registry()
+                .validate(driver, &good)
+                .unwrap();
+        }
+    }
 
     fn mqtt_errors(params: toml::Value) -> Vec<(String, String)> {
         validate_schema_fields("mqtt", &params)

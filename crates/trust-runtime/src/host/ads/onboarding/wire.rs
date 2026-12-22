@@ -601,18 +601,37 @@ impl AdsOnboardingWire for AdsRsOnboardingWire {
             Some(request.credentials.password.as_str()),
             false,
         )
-        .map_err(|error| {
-            OnboardingWireError::new(
-                OnboardingWireErrorKind::CredentialsRejected,
-                format!("TwinCAT UDP AddRoute failed: {error}"),
-            )
-        })
+        .map_err(|error| route_refused(&error))
     }
 
     fn remove_route(&mut self, _request: &RouteRemoveRequest) -> Result<(), OnboardingWireError> {
         Err(unsupported(
             "route removal is implemented in the route slice",
         ))
+    }
+}
+
+/// Why a controller did not create the route: it never answered, or it refused the login.
+#[cfg(feature = "ads-wire")]
+fn route_refused(error: &ads::Error) -> OnboardingWireError {
+    match error {
+        ads::Error::Io(..) => OnboardingWireError::new(
+            OnboardingWireErrorKind::UdpIdentifyBlocked,
+            "The controller did not answer. It creates routes over UDP port 48899, which a \
+             firewall may block.",
+        ),
+        ads::Error::Ads(.., code) if *code != 0 => OnboardingWireError::new(
+            OnboardingWireErrorKind::CredentialsRejected,
+            format!(
+                "The controller did not take this login. Check the name and the password of its \
+                 administrator. (TwinCAT error {code:#x})"
+            ),
+        ),
+        _ => OnboardingWireError::new(
+            OnboardingWireErrorKind::CredentialsRejected,
+            "The controller did not take this login. Check the name and the password of its \
+             administrator.",
+        ),
     }
 }
 

@@ -65,6 +65,7 @@ mod auth_helpers;
 mod aux_routes;
 mod config_ui_routes;
 mod deploy;
+pub use deploy::{deploy_keys_schema, validate_deploy_keys};
 mod deploy_audit;
 mod deploy_here;
 mod hmi_alarms;
@@ -88,7 +89,9 @@ pub mod pairing {
 }
 mod io_config_edit;
 mod io_form_save;
+pub use io_form_save::check_text as check_io_settings;
 mod io_secrets;
+pub use io_secrets::{redact as masked_io_settings, restore as restore_io_settings};
 mod runtime_cloud_dispatch;
 mod runtime_cloud_helpers;
 mod runtime_cloud_routes;

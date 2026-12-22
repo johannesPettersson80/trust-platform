@@ -795,6 +795,7 @@ pub fn build_ads_server_status_report(
             degraded_points: 0,
             last_good_value_ms: None,
             symbol_version: None,
+            points: Vec::new(),
             summary: format!("ADS server exposes {point_count} symbol(s)."),
         }],
         summary: match state {

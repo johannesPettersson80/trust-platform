@@ -67,6 +67,34 @@ fn connected(attempts: Option<u32>, down_ms: Option<u64>) -> Record {
     }
 }
 
+/// Specification 11 §6.8.1a, "Program socket blocks": a CODESYS program closes a socket whose
+/// connection failed at once, and its address and the failure are still to be seen. Catches an
+/// address that is gone with the socket, a socket that the program closed after it worked shown as
+/// failed, and the old address kept while the block is switched on again.
+#[test]
+fn a_switched_off_block_keeps_where_it_was_used_and_whether_that_failed() {
+    let mut history = History::new("tcp:Main.Client".to_string());
+    assert_eq!(history.last_use(), None);
+    let used = |failed| LastUse {
+        target: ("10.0.0.5".to_string(), 2000),
+        failed,
+    };
+    let close = |history: &mut History, at| {
+        history.order(&Order::Close, at, utc(at), Carried::default());
+    };
+
+    history.order(&connect("10.0.0.5"), 0, utc(0), Carried::default());
+    history.note(&refused(), 10, utc(10));
+    assert_eq!(history.last_use(), None);
+    close(&mut history, 20);
+    assert_eq!((history.target(), history.last_use()), (None, Some(&used(true))));
+
+    history.order(&connect("10.0.0.5"), 30, utc(30), Carried::default());
+    history.note(&Event::Connected(ENDS), 40, utc(40));
+    close(&mut history, 50);
+    assert_eq!(history.last_use(), Some(&used(false)));
+}
+
 /// Catches a first connection given `attempts` or `down_ms`, which only follow failures, or one
 /// without its local and remote address and port.
 #[test]

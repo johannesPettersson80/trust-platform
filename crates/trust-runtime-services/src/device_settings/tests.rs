@@ -183,6 +183,61 @@ fn the_report_leaves_the_password_out() {
     );
 }
 
+/// Specification 11, the device settings contract: what `device.get` reported goes back as it is, and the
+/// device keeps the credentials that it never sent. Catches a changed name that costs the chip its
+/// Wi-Fi password, and one that leaves it without the token that guards its network.
+#[test]
+fn reported_settings_go_back_with_the_stored_credentials() {
+    let mut stored = plant();
+    stored["control"] = json!({"token": "a-token-of-twenty-chars"});
+    let stored = DeviceSettings::from_value(&stored).expect("the settings read");
+    let mut changed = stored.reported();
+    changed["device"]["name"] = json!("line-4");
+    let settings =
+        DeviceSettings::from_request(&changed, Some(&stored)).expect("the credentials are kept");
+    let mut expected = stored.clone();
+    expected.device.name = Some("line-4".to_string());
+    assert_eq!(settings, expected);
+
+    // A new credential takes the place of the stored one, and a mark that is false keeps nothing.
+    changed["network"]["wifi"] = json!({"ssid": "Office", "password": "another-pass"});
+    changed["control"] = json!({"token_set": false});
+    let settings = DeviceSettings::from_request(&changed, Some(&stored)).expect("the settings read");
+    let wifi = settings.network.wifi.expect("a network");
+    assert_eq!((wifi.ssid.as_str(), wifi.password.as_str()), ("Office", "another-pass"));
+    assert_eq!(settings.control.token, None);
+}
+
+/// A credential that the device does not have is never taken for one that it has. Catches a chip that
+/// is sent to another network with the password of the first, or that serves its network without the
+/// token that the user believes to be set.
+#[test]
+fn only_a_stored_credential_is_kept() {
+    let stored = DeviceSettings::from_value(&plant()).expect("the settings read");
+    let refused = |value: Value, stored: Option<&DeviceSettings>| {
+        DeviceSettings::from_request(&value, stored).expect_err("refused")
+    };
+    let wifi = |ssid: &str| json!({"network": {"wifi": {"ssid": ssid, "password_set": true}}});
+    assert_eq!(
+        refused(wifi("Plant"), None),
+        "network.wifi.password_set: the device has stored no Wi-Fi password"
+    );
+    assert_eq!(
+        refused(wifi("Office"), Some(&stored)),
+        "network.wifi.password_set: the stored password is the one of the network 'Plant'"
+    );
+    assert_eq!(
+        refused(json!({"control": {"token_set": true}}), Some(&stored)),
+        "control.token_set: the device has stored no control token"
+    );
+    assert_eq!(
+        refused(json!({"control": {"token_set": "yes"}}), Some(&stored)),
+        "control.token_set must be true or false"
+    );
+    // The marks belong to the request alone: a file of settings has no such key.
+    assert!(DeviceSettings::from_value(&json!({"control": {"token_set": true}})).is_err());
+}
+
 /// `device.get` reports the control port and whether a token is set, never the token. Catches the
 /// token that guards the chip's network sent back to any client that reads the settings.
 #[test]

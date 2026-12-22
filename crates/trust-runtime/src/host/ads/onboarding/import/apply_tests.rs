@@ -151,6 +151,93 @@ fn a_new_connection_goes_after_the_last_and_is_not_sorted_in() {
     assert_eq!(added.ads_toml, format!("{stored}\n{}", alone.ads_toml));
 }
 
+/// A connection as an engineer finished it by hand: a name of their own, a value that the program
+/// writes, a point given by its address, encryption, and no port.
+const FINISHED: &str = "[[connections]]\nname = \"line1\"\ntarget_net_id = \"5.23.91.12.1.1\"\n\
+    host = \"192.168.10.5\"\nlocal_net_id = \"10.0.0.9.1.1\"\ntransport = \"secure\"\n\
+    auto_add_route = false\n\n\
+    # The oven's setpoint.\n[[connections.points]]\nvar = \"Oven_Setpoint\"\n\
+    symbol = \"MAIN.Setpoint\"\ntype = \"REAL\"\naccess = \"read_write\"\nmode = \"notify\"\n\
+    allow_retain_read = true\n\n\
+    [[connections.points]]\nvar = \"Counter\"\nindex_group = 16416\nindex_offset = 8\nsize = 4\n\
+    type = \"DINT\"\naccess = \"read\"\n\n\
+    [[connections.points]]\nvar = \"Old\"\nsymbol = \"MAIN.Old\"\ntype = \"REAL\"\n";
+
+/// The import of `symbols` into `line1` of [`FINISHED`], each selected.
+fn into_finished(symbols: &[&str]) -> SymbolImportApplyRequest {
+    SymbolImportApplyRequest {
+        response: build_symbol_import_response(
+            &SymbolImportRequest {
+                connection_name: "line1".to_string(),
+                symbols: Vec::new(),
+                include_patterns: Vec::new(),
+                name_prefix: Some("line1_".to_string()),
+            },
+            symbols
+                .iter()
+                .map(|symbol| real_symbol(symbol).with_flag(SymbolFlag::Write))
+                .collect(),
+        ),
+        target: target("5.23.91.12.1.1", "192.168.10.5"),
+        local: local("192.168.10.20.1.1"),
+        existing_snapshots: Vec::new(),
+        write_acknowledged: false,
+    }
+}
+
+/// One more symbol keeps the points that the project has, whole, and removes the one that is no
+/// longer selected (specification 11, ADS symbol-import apply and merge). Catches the import
+/// building every point anew, which renames the variables that the program uses, sets their access
+/// and mode back, and drops a point given by its address.
+#[test]
+fn one_more_symbol_keeps_the_points_that_the_project_has() {
+    let artifacts = apply_symbol_import(
+        Some(FINISHED),
+        into_finished(&["MAIN.Setpoint", "MAIN.Temperature"]),
+    )
+    .expect("one more symbol");
+    let end_of_kept = FINISHED.find("[[connections.points]]\nvar = \"Old\"").expect("Old");
+    let added = "[[connections.points]]\nvar = \"line1_main_temperature\"\n\
+        symbol = \"MAIN.Temperature\"\ntype = \"REAL\"\naccess = \"read\"\nmode = \"poll\"\n";
+    assert_eq!(
+        artifacts.ads_toml,
+        format!("{}{added}", &FINISHED[..end_of_kept])
+    );
+}
+
+/// The import keeps the connection's settings (specification 11, ADS symbol-import apply and
+/// merge). Catches `transport = "plain"` and `insecure_transport = true` written over a secured
+/// connection.
+#[test]
+fn an_import_never_takes_the_encryption_of_a_connection_away() {
+    let artifacts = apply_symbol_import(Some(FINISHED), into_finished(&["MAIN.Temperature"]))
+        .expect("an import");
+    let settings = |text: &str| text[..text.find("[[connections.points]]").expect("a point")].to_owned();
+    let kept = settings(&artifacts.ads_toml);
+    assert!(kept.contains("transport = \"secure\""), "{kept}");
+    assert!(kept.contains("local_net_id = \"10.0.0.9.1.1\""), "{kept}");
+    assert!(!kept.contains("insecure_transport"), "{kept}");
+    assert!(!kept.contains("ams_port"), "{kept}");
+}
+
+/// A symbol that the project writes already needs no new acknowledgement (specification 11, ADS
+/// symbol-import apply and merge): only a new point asks for it. Catches both an import that is
+/// refused for the points chosen before and one that lets a new write through.
+#[test]
+fn only_a_new_write_asks_for_the_acknowledgement() {
+    let request = |symbol: &str| {
+        let mut request = into_finished(&[symbol]);
+        request.response.candidates[0].access = PointAccess::ReadWrite;
+        request
+    };
+    let kept = apply_symbol_import(Some(FINISHED), request("MAIN.Setpoint")).expect("kept");
+    assert!(kept.ads_toml.contains("var = \"Oven_Setpoint\""));
+    assert!(matches!(
+        apply_symbol_import(Some(FINISHED), request("MAIN.Temperature")),
+        Err(SymbolImportApplyError::WriteBindingRequiresAcknowledgement { .. })
+    ));
+}
+
 /// The import of `MAIN.Temperature` of the PLC at `ip` with the AMS Net ID `net_id` as the
 /// connection `connection`, whose point's name begins with `<connection>_`.
 fn line(

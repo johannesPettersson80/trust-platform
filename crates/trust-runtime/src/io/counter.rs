@@ -91,6 +91,11 @@ impl IoDriver for CounterDriver {
         Ok(())
     }
 
+    /// Without a channel there is nothing to read or write.
+    fn is_idle(&self) -> bool {
+        self.inputs.is_empty()
+    }
+
     fn health(&self) -> IoDriverHealth {
         self.health.clone()
     }

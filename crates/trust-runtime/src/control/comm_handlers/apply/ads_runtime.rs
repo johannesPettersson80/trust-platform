@@ -1,15 +1,12 @@
 //! Enable the ADS client in a project's `runtime.toml` after an ADS tag import.
 //!
-//! This ports `ensureAdsRuntimeEnabled` from the VS Code extension
-//! (`editors/vscode/src/networkCanvas/offlineComm.ts:118-165`); design §4.3 B7,
-//! specification 25 §5.8. The text edit keeps every other line, comment, and
+//! Specification 25 §5.8. The text edit keeps every other line, comment, and
 //! section exactly as it was.
 
 use std::fs;
 use std::path::Path;
 
-/// The refusal text of the ported VS Code function, word for word
-/// (`editors/vscode/src/networkCanvas/offlineComm.ts:134`).
+/// The refusal of an import into a project without a `runtime.toml`.
 const MISSING_RUNTIME_TOML: &str = "ADS tag import wrote the selected tags, but runtime.toml is missing so ADS cannot be enabled automatically.";
 
 /// The exact section header that is searched for and written.

@@ -84,3 +84,17 @@ pub fn map_iec_value(value: &Value) -> Option<OpcUaValue> {
         _ => None,
     }
 }
+
+/// What a client sends to a node of `data_type` for `value`: as [`map_iec_value`], but an 8-bit
+/// integer as the node's own type, since a server refuses a wider one.
+#[must_use]
+pub fn map_point_value(data_type: OpcUaDataType, value: &Value) -> Option<OpcUaValue> {
+    let value = match (data_type, value) {
+        (OpcUaDataType::SByte, Value::SInt(value)) => OpcUaVariant::SByte(*value),
+        (OpcUaDataType::Byte, Value::USInt(value) | Value::Byte(value)) => {
+            OpcUaVariant::Byte(*value)
+        }
+        _ => return map_iec_value(value),
+    };
+    Some(OpcUaValue { data_type, value })
+}

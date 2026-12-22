@@ -8,8 +8,7 @@ use super::{
 
 const SEEN_MS: u64 = 1_760_692_130_112;
 
-/// The report of `legacyMeshSnapshot` in `network-canvas-fleet-identity.test.ts`, with that
-/// test's host, runtime, peer and texts: what a runtime of each schema version sends. Version 3
+/// The report of a runtime with a mesh endpoint and one peer: what a runtime of each schema version sends. Version 3
 /// adds the link's `id` and `role`; version 4 adds `source` everywhere and the endpoint's `role`.
 fn legacy_mesh_report(schema_version: u64, container: Option<&str>) -> Value {
     let mut endpoint = json!({
@@ -84,6 +83,8 @@ fn minimal_runtime() -> FleetRuntime {
         load: None,
         health: "configured_policy".into(),
         detail: "Configured in project files; runtime is not running.".into(),
+        problems: Vec::new(),
+        restart_to_apply: false,
         endpoints: vec![FleetEndpoint {
             id: "endpoint:RESOURCE:ethercat:1".into(),
             kind: "field".into(),
@@ -170,6 +171,8 @@ fn full_topology() -> FleetTopology {
                 load: Some(0.25),
                 health: "connected".into(),
                 detail: "Running.".into(),
+                problems: Vec::new(),
+                restart_to_apply: true,
                 endpoints: vec![FleetEndpoint {
                     id: "endpoint:RESOURCE:ethercat".into(),
                     kind: "field".into(),
@@ -589,7 +592,7 @@ fn topology_wire_output_keeps_field_names_and_omissions() {
                     "runtime_id": "RESOURCE", "name": "RESOURCE",
                     "control_endpoint": "tcp://127.0.0.1:9901", "web_listen": "0.0.0.0:8080",
                     "mode": "online", "cycle_ms": 10, "load": 0.25, "health": "connected",
-                    "detail": "Running.",
+                    "detail": "Running.", "restart_to_apply": true,
                     "endpoints": [{
                         "id": "endpoint:RESOURCE:ethercat", "kind": "field",
                         "protocol": "ethercat", "name": "EtherCAT", "address": "eth0",

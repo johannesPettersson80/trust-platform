@@ -321,11 +321,11 @@ impl<'a> Table<'a> {
         value.ok_or_else(|| self.refuse(key, format!("is required, {what}")))
     }
 
-    /// The value of `key` when the key is given, which must be `what`, a non-empty string.
+    /// The value of `key` when the key is given, which must be `what`, a string that is not blank.
     fn text(&self, key: &str, what: &str) -> Result<Option<SmolStr>, ParamsError> {
         match self.get(key) {
             None => Ok(None),
-            Some(Value::String(text)) if !text.is_empty() => Ok(Some(SmolStr::new(text))),
+            Some(Value::String(text)) if !text.trim().is_empty() => Ok(Some(SmolStr::new(text))),
             Some(other) => Err(self.refuse(key, format!("must be {what}, not {other}"))),
         }
     }

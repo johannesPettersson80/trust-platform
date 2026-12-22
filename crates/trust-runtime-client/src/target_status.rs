@@ -5,7 +5,10 @@ use std::time::Duration;
 
 use serde_json::Value;
 
-use crate::{AuthFailure, ControlClient, ControlEndpoint, RESPONSE_LINE_LIMIT};
+use crate::{
+    known_runtimes, tls, AuthFailure, ControlClient, ControlEndpoint, ControlError,
+    RESPONSE_LINE_LIMIT,
+};
 
 /// How long a probe waits.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -36,8 +39,42 @@ pub enum TargetProbe {
     Unreachable,
     /// A runtime answered and refused the token.
     AuthFailed(AuthFailure),
+    /// A `tls://` runtime answered with a certificate that this computer does not trust (yet).
+    /// Neither a request nor the token was sent.
+    UnknownCertificate(UnknownCertificate),
     /// A runtime answered `status`; this is its result.
     Reachable(Value),
+}
+
+/// A runtime's certificate that this computer does not trust (specification 11, 6.8.0b).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct UnknownCertificate {
+    sum: [u8; 32],
+    /// Whether truST's known runtimes record another certificate for the endpoint: the runtime was
+    /// set up again, or another computer answers in its place.
+    pub changed: bool,
+}
+
+impl UnknownCertificate {
+    /// The certificate of the SHA-256 sum `sum`, 64 hexadecimal digits; `None` for another text.
+    #[must_use]
+    pub fn new(sum: &str, changed: bool) -> Option<Self> {
+        let digits = crate::parse_certificate_sha256(sum)?;
+        let mut bytes = [0; 32];
+        for (index, byte) in bytes.iter_mut().enumerate() {
+            *byte = u8::from_str_radix(&digits[2 * index..2 * index + 2], 16).ok()?;
+        }
+        Some(Self {
+            sum: bytes,
+            changed,
+        })
+    }
+
+    /// Its SHA-256 sum as 64 lowercase hexadecimal digits, as known runtimes record it.
+    #[must_use]
+    pub fn sum(&self) -> String {
+        self.sum.iter().map(|byte| format!("{byte:02x}")).collect()
+    }
 }
 
 impl TargetProbe {
@@ -93,10 +130,32 @@ pub fn probe(
         });
     match status {
         Ok(status) => TargetProbe::Reachable(status),
-        Err(error) => error
-            .auth_failure()
-            .map_or(TargetProbe::Unreachable, TargetProbe::AuthFailed),
+        Err(error) => error.auth_failure().map_or_else(
+            || {
+                unknown_certificate(&endpoint, &error, timeouts.connect)
+                    .map_or(TargetProbe::Unreachable, TargetProbe::UnknownCertificate)
+            },
+            TargetProbe::AuthFailed,
+        ),
     }
+}
+
+/// The certificate that the client refused with `error`, when that is why it did not connect.
+fn unknown_certificate(
+    endpoint: &ControlEndpoint,
+    error: &ControlError,
+    timeout: Duration,
+) -> Option<UnknownCertificate> {
+    let (ControlEndpoint::Tls(address), ControlError::Transport { kind, .. }) = (endpoint, error)
+    else {
+        return None;
+    };
+    if *kind != Some(std::io::ErrorKind::InvalidData) {
+        return None;
+    }
+    let changed = known_runtimes::path()
+        .is_some_and(|file| known_runtimes::recorded_in(&file, &endpoint.to_string()).is_some());
+    UnknownCertificate::new(&tls::presented_certificate(address, timeout)?, changed)
 }
 
 #[cfg(test)]

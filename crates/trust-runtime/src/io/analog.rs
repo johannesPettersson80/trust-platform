@@ -98,6 +98,11 @@ impl IoDriver for AnalogDriver {
         result
     }
 
+    /// Without a channel there is nothing to read or write.
+    fn is_idle(&self) -> bool {
+        self.inputs.is_empty() && self.outputs.is_empty()
+    }
+
     /// The input path's health when it is faulted, otherwise the output path's.
     fn health(&self) -> IoDriverHealth {
         match self.input {

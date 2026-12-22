@@ -17,10 +17,7 @@ fn driver_config(name: &str, enabled: bool, params: toml::Value) -> IoDriverConf
 }
 
 fn driver_status(name: &str, health: IoDriverHealth) -> IoDriverStatus {
-    IoDriverStatus {
-        name: SmolStr::new(name),
-        health,
-    }
+    IoDriverStatus::new(name, health)
 }
 
 fn snapshot_entry(
@@ -131,6 +128,41 @@ fn fleet_io_contract_display_name_appends_one_based_ordinal_after_first() {
     let empty = params("");
     assert_eq!(driver_display_name("mqtt", 1, &empty), "MQTT broker 2");
     assert_eq!(driver_display_name("custom", 4, &empty), "custom 5");
+}
+
+/// Specification 11, "Fleet topology": a device without an address is named by what it is, and
+/// numbered among its own kind. Catches `can 2` for the only CAN bus of a project, because a Modbus
+/// device stands before it in io.toml.
+#[test]
+fn fleet_io_contract_a_driver_is_numbered_among_its_own_kind() {
+    let drivers = ["modbus-tcp", "can", "analog", "can", "pwm", "counter", "gpio"]
+        .map(|name| driver_config(name, true, params("")));
+    let names: Vec<String> = (0..drivers.len())
+        .map(|index| {
+            endpoint_from_driver_config(
+                "runtime",
+                &drivers,
+                index,
+                None,
+                None,
+                0,
+                LIVE_CONFIGURED_DRIVER_DETAILS,
+            )
+            .name
+        })
+        .collect();
+    assert_eq!(
+        names,
+        [
+            "Modbus TCP",
+            "CAN bus",
+            "Analog I/O",
+            "CAN bus 2",
+            "PWM outputs",
+            "Counters",
+            "GPIO",
+        ]
+    );
 }
 
 #[test]
@@ -350,43 +382,177 @@ fn fleet_io_contract_driver_health_retains_fault_detail() {
     assert!(detail.contains("broker lost"));
 }
 
+/// The running driver of `config`, with the settings that its file holds.
+fn running(config: &IoDriverConfig, health: IoDriverHealth) -> IoDriverStatus {
+    IoDriverStatus {
+        settings: Some(config.settings_number()),
+        ..driver_status(config.name.as_str(), health)
+    }
+}
+
+/// The health words of `saved` while `running` run.
+fn healths(saved: &[IoDriverConfig], running: &[IoDriverStatus]) -> Vec<String> {
+    io_endpoints("runtime", running, saved, None, 0)
+        .into_iter()
+        .map(|endpoint| endpoint.health)
+        .collect()
+}
+
 #[test]
 fn fleet_io_contract_health_binding_accepts_protocol_aliases() {
+    let saved = [driver_config(
+        "modbus-tcp",
+        true,
+        params(r#"address = "a:502""#),
+    )];
     let statuses = [driver_status("MODBUS_TCP", IoDriverHealth::Ok)];
-    let bound = driver_health_for_config(&statuses, 0, "modbus-tcp").expect("bound health");
-    assert_eq!(bound.health, IoDriverHealth::Ok);
+    assert_eq!(healths(&saved, &statuses), ["connected"]);
 }
 
 #[test]
 fn fleet_io_contract_health_binding_rejects_unrelated_protocol() {
+    let saved = [driver_config(
+        "modbus-tcp",
+        true,
+        params(r#"address = "a:502""#),
+    )];
     let statuses = [driver_status("mqtt", IoDriverHealth::Ok)];
-    assert!(driver_health_for_config(&statuses, 0, "modbus-tcp").is_none());
+    assert_eq!(healths(&saved, &statuses), ["configured_policy"]);
 }
 
+/// Two devices of one protocol whose settings no runtime reports keep their order.
 #[test]
 fn fleet_io_contract_health_binding_uses_matching_protocol_ordinal() {
+    let saved = [
+        driver_config("modbus-tcp", true, params(r#"address = "a:502""#)),
+        driver_config("modbus-tcp", true, params(r#"address = "b:502""#)),
+    ];
+    let degraded = IoDriverHealth::Degraded {
+        error: SmolStr::new("first"),
+    };
+    let faulted = IoDriverHealth::Faulted {
+        error: SmolStr::new("second"),
+    };
     let statuses = [
         driver_status("mqtt", IoDriverHealth::Ok),
-        driver_status(
-            "modbus-tcp",
-            IoDriverHealth::Degraded {
-                error: SmolStr::new("first"),
-            },
-        ),
-        driver_status(
-            "modbus_tcp",
+        driver_status("modbus-tcp", degraded),
+        driver_status("modbus_tcp", faulted),
+    ];
+    assert_eq!(healths(&saved, &statuses), ["degraded", "error"]);
+}
+
+/// Specification 11, fleet topology: a running driver proves a saved device only while it runs with
+/// the saved settings. Catches the green of a device whose address was changed to a dead one while
+/// the program runs, and a device that takes the health of another because it now stands at that
+/// one's place in the file.
+#[test]
+fn a_changed_moved_or_removed_device_never_takes_the_health_of_another() {
+    let pump = driver_config(
+        "modbus-tcp",
+        true,
+        params(r#"address = "192.168.1.10:502""#),
+    );
+    let fan = driver_config(
+        "modbus-tcp",
+        true,
+        params(r#"address = "192.168.1.11:502""#),
+    );
+    let dead = driver_config(
+        "modbus-tcp",
+        true,
+        params(r#"address = "192.168.1.99:502""#),
+    );
+    let runs = [
+        running(&pump, IoDriverHealth::Ok),
+        running(
+            &fan,
             IoDriverHealth::Faulted {
-                error: SmolStr::new("second"),
+                error: SmolStr::new("no answer"),
             },
         ),
     ];
-    let bound = driver_health_for_config(&statuses, 1, "modbus-tcp").expect("second Modbus health");
+    let both = [pump.clone(), fan.clone()];
+    assert_eq!(healths(&both, &runs), ["connected", "error"]);
+    assert!(!runs_an_unsaved_driver(&runs, &both));
+
+    let changed = [dead, fan.clone()];
+    assert_eq!(healths(&changed, &runs), ["configured_policy", "error"]);
+    assert!(runs_an_unsaved_driver(&runs, &changed));
+
+    let removed = [fan.clone()];
+    assert_eq!(healths(&removed, &runs), ["error"]);
+    assert!(runs_an_unsaved_driver(&runs, &removed));
+
+    let turned_off = [
+        IoDriverConfig {
+            enabled: false,
+            ..pump.clone()
+        },
+        fan.clone(),
+    ];
+    assert_eq!(healths(&turned_off, &runs), ["disabled", "error"]);
+    assert!(runs_an_unsaved_driver(&runs, &turned_off));
+
+    // A device that was added since the start is not used yet, and the others keep theirs.
+    let added = [pump.clone(), pump, fan];
     assert_eq!(
-        bound.health,
-        IoDriverHealth::Faulted {
-            error: SmolStr::new("second")
-        }
+        healths(&added, &runs),
+        ["connected", "configured_policy", "error"]
     );
+    assert!(!runs_an_unsaved_driver(&runs, &added));
+}
+
+/// The order of the settings in the file does not matter to what runs. Catches a restart asked for
+/// after a mere edit of the layout.
+#[test]
+fn the_order_of_the_settings_does_not_make_a_changed_device() {
+    let one = driver_config(
+        "modbus-tcp",
+        true,
+        params("address = \"a:502\"\nunit_id = 1"),
+    );
+    let other = driver_config(
+        "modbus-tcp",
+        true,
+        params("unit_id = 1\naddress = \"a:502\""),
+    );
+    assert_eq!(one.settings_number(), other.settings_number());
+}
+
+/// Specification 11, fleet topology: a driver that has nothing to read or write has not asked its
+/// device, so its ok health proves nothing. Catches the green of a new project's Modbus device with
+/// a wrong address, whose program has no inputs or outputs yet.
+#[test]
+fn a_driver_without_anything_to_exchange_is_idle_and_not_connected() {
+    let mut status = driver_status("modbus-tcp", IoDriverHealth::Ok);
+    status.idle = true;
+    assert_eq!(driver_health(&status).0, "idle");
+    let lost = IoDriverStatus {
+        health: IoDriverHealth::Faulted {
+            error: SmolStr::new("refused"),
+        },
+        ..status.clone()
+    };
+    assert_eq!(driver_health(&lost).0, "error", "a failure still says so");
+
+    // The program's inputs and outputs are no sign of a device that did not fill them: the panel
+    // would show it as seen a moment ago.
+    let config = driver_config("modbus-tcp", true, params("address = \"192.0.2.7:502\""));
+    let seen = |status: &IoDriverStatus| {
+        endpoint_from_driver_config(
+            "runtime",
+            std::slice::from_ref(&config),
+            0,
+            Some(status),
+            Some(&IoSnapshot::default()),
+            123,
+            LIVE_CONFIGURED_DRIVER_DETAILS,
+        )
+        .live
+        .is_some()
+    };
+    let works = driver_status("modbus-tcp", IoDriverHealth::Ok);
+    assert_eq!([&works, &status, &lost].map(seen), [true, false, false]);
 }
 
 #[test]
@@ -394,8 +560,8 @@ fn fleet_io_contract_enabled_config_without_health_is_configured_policy() {
     let config = driver_config("mqtt", true, params(r#"broker = "broker:1883""#));
     let endpoint = endpoint_from_driver_config(
         "runtime",
+        std::slice::from_ref(&config),
         0,
-        &config,
         None,
         None,
         0,
@@ -412,8 +578,8 @@ fn fleet_io_contract_disabled_config_is_not_live_or_testable() {
     let config = driver_config("mqtt", false, params(r#"broker = "broker:1883""#));
     let endpoint = endpoint_from_driver_config(
         "runtime",
+        std::slice::from_ref(&config),
         0,
-        &config,
         Some(&driver_status("mqtt", IoDriverHealth::Ok)),
         Some(&IoSnapshot::default()),
         123,
@@ -430,8 +596,8 @@ fn fleet_io_contract_enabled_modbus_alias_is_testable() {
         let config = driver_config(name, true, params(r#"address = "plc:502""#));
         let endpoint = endpoint_from_driver_config(
             "runtime",
+            std::slice::from_ref(&config),
             0,
-            &config,
             None,
             None,
             0,
@@ -447,8 +613,8 @@ fn fleet_io_contract_enabled_mqtt_alias_is_testable() {
         let config = driver_config(name, true, params(r#"broker = "broker:1883""#));
         let endpoint = endpoint_from_driver_config(
             "runtime",
+            std::slice::from_ref(&config),
             0,
-            &config,
             None,
             None,
             0,
@@ -463,8 +629,8 @@ fn fleet_io_contract_non_testable_driver_does_not_advertise_test() {
     let config = driver_config("ethercat", true, params(""));
     let endpoint = endpoint_from_driver_config(
         "runtime",
+        std::slice::from_ref(&config),
         0,
-        &config,
         None,
         None,
         0,
@@ -478,8 +644,8 @@ fn fleet_io_contract_configured_endpoint_uses_stable_config_index() {
     let config = driver_config("mqtt", true, params(""));
     let endpoint = endpoint_from_driver_config(
         "runtime",
+        &vec![config; 4],
         3,
-        &config,
         None,
         None,
         0,
@@ -504,8 +670,8 @@ password = "do-not-serialize"
     );
     let endpoint = endpoint_from_driver_config(
         "runtime",
+        std::slice::from_ref(&config),
         0,
-        &config,
         None,
         None,
         0,
@@ -637,7 +803,7 @@ fn fleet_io_contract_snapshot_live_reports_counts_timestamp_and_sample() {
                         "direction": "input",
                         "name": "Input0",
                         "address": "%IX0.0",
-                        "value": "Bool(true)",
+                        "value": "TRUE",
                     },
                     {
                         "direction": "output",
@@ -734,7 +900,7 @@ fn fleet_io_contract_format_value_distinguishes_value_error_and_unresolved() {
         crate::io::IoSnapshotValue::Error("bad read".to_string()),
     );
     let unresolved = snapshot_entry(None, "%IB0", crate::io::IoSnapshotValue::Unresolved);
-    assert_eq!(format_io_value(&value), json!("USInt(7)"));
+    assert_eq!(format_io_value(&value), json!("7"));
     assert_eq!(format_io_value(&error), json!({"error": "bad read"}));
     assert_eq!(format_io_value(&unresolved), json!("unresolved"));
 }

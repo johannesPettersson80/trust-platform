@@ -11,7 +11,7 @@ use trust_runtime_client::{ControlClient, ControlError};
 
 use super::{
     lifecycle_paths, read_control_auth_token, runtime_project_path, FleetManifestRuntime,
-    FLEET_MANIFEST_SCHEMA_VERSION,
+    FleetStartFailure, FLEET_MANIFEST_SCHEMA_VERSION,
 };
 
 /// What the fleet commands report about a managed runtime: its status, and after a start or a
@@ -37,7 +37,45 @@ pub struct FleetRuntimeLifecycleResponse {
     /// The runtime's answer to `status`, while it runs.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub control_status: Option<serde_json::Value>,
+    /// Why a start did not reach a running runtime.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub failure: Option<FleetStartFailure>,
 }
+
+/// Another program answers at a managed runtime's endpoint, while the fleet commands have not
+/// started this one: a runtime that refuses this runtime's token, or a program that is no runtime.
+/// The managed runtime's own state is unknown, never `stopped`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AnotherProgram {
+    /// The control endpoint at which the other program answers.
+    pub endpoint: String,
+    /// What it answered.
+    pub answer: String,
+}
+
+impl std::fmt::Display for AnotherProgram {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(
+            formatter,
+            "another program answers at {}: {}",
+            self.endpoint, self.answer
+        )
+    }
+}
+
+impl std::error::Error for AnotherProgram {}
+
+/// A runtime's refusal of the token, in its own words.
+#[derive(Debug)]
+struct TokenRefused(String);
+
+impl std::fmt::Display for TokenRefused {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter.write_str(&self.0)
+    }
+}
+
+impl std::error::Error for TokenRefused {}
 
 /// The status of `runtime`, registered under `fleet_root`: `running` when its control endpoint
 /// answers `status`, and `stopped` when nothing accepts the connection.
@@ -46,7 +84,7 @@ pub struct FleetRuntimeLifecycleResponse {
 ///
 /// The runtime's `runtime.toml` cannot be read or is invalid, or a runtime accepted the
 /// connection and its answer failed, was refused or is malformed: then the status is unknown,
-/// never `stopped`.
+/// never `stopped`. [`AnotherProgram`] is the answer of one that is not this runtime.
 pub fn managed_status(
     fleet_root: &Path,
     runtime: &FleetManifestRuntime,
@@ -56,12 +94,23 @@ pub fn managed_status(
     let pid = read_pid(&paths.pid).ok();
     let log_path = paths.log.display().to_string();
     let auth = read_control_auth_token(&project_path)?;
-    match exchange_control(
+    let answer = exchange_control(
         runtime.control_endpoint.as_str(),
         auth.as_deref(),
         "status",
         None,
-    )? {
+    )
+    .map_err(|error| {
+        if another_program(&error) && !paths.pid.exists() {
+            anyhow::Error::new(AnotherProgram {
+                endpoint: runtime.control_endpoint.clone(),
+                answer: format!("{error:#}"),
+            })
+        } else {
+            error
+        }
+    })?;
+    match answer {
         ControlExchange::Response(result) => Ok(FleetRuntimeLifecycleResponse {
             schema_version: FLEET_MANIFEST_SCHEMA_VERSION,
             name: runtime.name.clone(),
@@ -72,6 +121,7 @@ pub fn managed_status(
             log_path,
             message: "Runtime is reachable.".to_string(),
             control_status: Some(result),
+            failure: None,
         }),
         ControlExchange::Unreachable(error) => Ok(FleetRuntimeLifecycleResponse {
             schema_version: FLEET_MANIFEST_SCHEMA_VERSION,
@@ -83,8 +133,19 @@ pub fn managed_status(
             log_path,
             message: format!("Runtime is not reachable: {error}"),
             control_status: None,
+            failure: None,
         }),
     }
+}
+
+/// Whether a failed status read shows a program that is not the runtime asked for: it refuses the
+/// runtime's own token, or what it says is no control response.
+fn another_program(error: &anyhow::Error) -> bool {
+    error.is::<TokenRefused>()
+        || matches!(
+            error.downcast_ref::<ControlError>(),
+            Some(ControlError::Malformed(_))
+        )
 }
 
 fn read_pid(path: &Path) -> anyhow::Result<u32> {
@@ -209,10 +270,14 @@ fn exchange_control(
                 .unwrap_or_else(|| serde_json::json!({})),
         ));
     }
-    let message = response
-        .get("error")
-        .and_then(serde_json::Value::as_str)
-        .unwrap_or("control request failed");
+    let text = |key: &str| response.get(key).and_then(serde_json::Value::as_str);
+    let message = text("error").unwrap_or("control request failed");
+    if matches!(
+        text("error_code"),
+        Some("missing_auth_token" | "invalid_auth_token")
+    ) {
+        return Err(anyhow::Error::new(TokenRefused(message.to_owned())));
+    }
     anyhow::bail!("{message}");
 }
 
