@@ -6,6 +6,165 @@ The format is based on Keep a Changelog and this project adheres to Semantic Ver
 
 ## [Unreleased]
 
+## [0.48.0] - 2026-12-23
+
+### Added
+
+- Under the CODESYS profile the bit operators and functions take integers, as CODESYS does: `AND`, `OR`, `XOR`, `NOT`,
+  `SHL`, `SHR`, `ROL` and `ROR` work on an integer's two's-complement bits, so `len := SHL(BYTE_TO_UINT(hi), 8) OR
+  BYTE_TO_UINT(lo)` builds. Under the IEC profile an integer operand stays an error.
+- Under the CODESYS profile a value goes into a wider integer or bit string without a conversion function (`UINT :=
+  BYTE`, `DWORD := INT`), in a statement and in a declaration: the check had let it through with a warning, and the
+  build refused it. A literal of the other family, `INT := WORD#16#FFFE`, stopped the build with an error of the Rust
+  compiler; it is -2, as the variable of that value gives.
+- An unsigned integer goes into a wider signed integer, and into a real that holds every value of its type, without a
+  conversion function (`DINT := UINT`, `LREAL := UDINT`), as IEC 61131-3 Figure 11 allows. Both were refused.
+- `ADR`, `REF`, `REF=` and a `VAR_IN_OUT` take a member of a `STRUCT OVERLAP`, and an element of an
+  array in one, so that `SysSockInetAddr(ip, ADR(addr.sin_addr.ulAddr))` builds as CODESYS code
+  writes it. A write through them is read through every member that shares the bytes. The member
+  lies at a multiple of its alignment, as those of an IPv4 address do; the build refuses any other,
+  such as a `BOOL` that is one bit of a byte, and says why.
+- Under a CODESYS profile `ADR` of a structure binds a `POINTER TO BYTE`, as that of an array does,
+  so that `SysSockSend(h, ADR(stTelegram), SIZEOF(stTelegram), 0, ADR(result))` sends the
+  structure's bytes. A pointer to an integer or a bit string binds one of the same size, such as a
+  `POINTER TO DWORD` the address of a `UDINT`. A `POINTER TO POINTER TO UDINT` given where a
+  `POINTER TO UDINT` is wanted gives the pointer behind it, with a warning that names the missing
+  `^`; CODESYS builds that too, and then reads the pointer's own bytes as the number.
+- `SysSocket`, the library for CODESYS socket code, takes its names with their namespace too, as
+  CODESYS programs write them: `SysSocket.SysSockSend`, `SysTypes.RTS_IEC_HANDLE`,
+  `CmpErrors.Errors.ERR_OK`. Before, only the names alone were declared.
+- `SysSockGetHostByName` and `SOCK_HOSTENT`: a program reaches a host by its name. The call never
+  waits for a name server. It answers with an address that stands for the name, and the runtime
+  resolves the name when the program connects or sends to it, under the entries of
+  `[runtime.sockets]` for the name or its address.
+
+### Changed
+
+- A `SysSocket` program may send several times in a scan and in every scan, up to 4,096 bytes a scan,
+  as a CODESYS program does. Before, a send answered 0 bytes while the one before was on its way,
+  which many programs take for a failure and close the connection.
+- What a program sent before `SysSockClose` still goes to the network, for at most 5 s. Before, a
+  close in the scan of the last send lost it.
+- The interface between a compiled program and the runtime is version 10. Build the project again
+  with this release before installing it, as with every release.
+
+### Fixed
+
+- A project whose `[[io.safe_state]]` names an address that no output image holds, such as the
+  hierarchical `%QX1.2.3`, is refused when it is checked or starts. Before, it started, and the next stop
+  or fault failed to write the safe state as a whole: no output took its safe value.
+- A fault leaves every output that the safe state does not name at its last value, wherever in the
+  cycle it happens. Before, an output write that had been queued for a cycle (`io.write`, Live Values)
+  reached its output with the safe state when that cycle failed before the program ran, such as at a
+  link, and a fault in the first cycle after an online change switched every such output off.
+- A restart leaves an output that no variable of the program is located at as its device holds it.
+  Before, such an output that a tool had switched on (`io.write`) came on by itself with the first
+  cycle after the restart, although the safe state had switched it off.
+- A force holds over a link: the program reads the forced value of a variable that the runtime
+  writes from another device, such as an MQTT tag, an ADS, OPC UA, S7 or EtherNet/IP point, or an
+  output of a block of the Comm library. Before, Live Values and every other tool showed the forced
+  value, but the program ran on the value of the link, in every scan. Forces of physical inputs,
+  markers and outputs held before.
+- `ctl events` and the log of `trust-runtime run` and `play` show what the program's start recorded:
+  the retained values that a warm start dropped or migrated, and the `connected` event of an
+  EtherNet/IP connection that opened before the first scan. Before, those events were lost.
+- Under the IEC profile a signed integer converted to a wider bit string fills the other bytes with zeros, as IEC
+  61131-3 Table 25 says: `INT_TO_DWORD(-1)` is `16#0000_FFFF` and was `16#FFFF_FFFF`. A program that needs the sign in
+  the upper bytes widens the integer first, `DINT_TO_DWORD(INT_TO_DINT(i))`. The CODESYS profile keeps the sign.
+- `AND(SHL(16#01, n), w)` with a `WORD` `w` shifted a `BYTE` and gave 0 for `n` from 8 on; it now works in a `WORD`, as
+  `SHL(16#01, n) AND w` does.
+- A shift of an untyped literal beside a `REFERENCE TO` a bit string works in that type: `SHL(1, 8) = r` with a
+  `REFERENCE TO WORD` was FALSE for 256, as it shifted a `BYTE`.
+- A bit operator joins bit strings of two widths in an initial value, `DWORD := WORD#16#F000 OR 16#FFFF_0000`, as in a
+  statement.
+- A pointer or an array of another element type is an error at the check: `POINTER TO DINT := <POINTER TO INT>` built
+  and stopped the PLC at the first use, and an `ARRAY[*] OF DINT` input given an `ARRAY OF INT` failed the build with
+  an internal message.
+- Under the CODESYS profile the timers' `ET` and `TIME()` count whole milliseconds, as CODESYS's `TIME` does. They had
+  counted nanoseconds, so a program that switches at `ET <= T#4999ms` and `ET >= T#5000ms` met a scan now and then in
+  which neither held: a traffic light went dark for that scan.
+- A typed literal keeps its sign where a declaration needs its number: `ARRAY[INT#-2..1]`,
+  `INT (INT#-5..INT#5)` and two constants `INT#-5` and `INT#5` as labels of one `CASE` build. Before,
+  the check read `INT#-5` as 5 and refused them.
+- A `CASE` label is any constant: one with its namespaces in front, `Errors.ERR_OK:`, a `BOOL` one, and
+  one without an initial value. Before, these were refused.
+- A constant without an initial value can be the initial value of a variable. Before, the check called
+  it a mutable dependency.
+- An array in a `STRUCT OVERLAP` can be the variable of a block's output and the argument of an
+  `ARRAY[*]`. Before, the build stopped with an error of the Rust compiler.
+- `ADR` of an array of strings, of unions or of structures whose pack mode or relative addresses
+  move a field no longer binds a `POINTER TO BYTE`. Such a program built, and the pointer read and
+  sent other bytes than `SIZEOF` counts: the texts' lengths, or the padding that
+  `{attribute 'pack_mode' := '1'}` leaves out. To send a packed structure, give the address of an
+  `ARRAY OF BYTE` that lies over it in a `STRUCT OVERLAP`.
+- A `POINTER TO BYTE` given a pointer variable to a `STRING`, `p := ps`, points at the string's first
+  byte, as one given `ADR(s)` does. It pointed at the length that truST keeps in front of the bytes,
+  so that `p[0]` of `'AB'` was 2.
+- A pointer to bytes taken from a row of an array of arrays, `ADR(rows[1])`, reaches the whole array.
+  It ended with the row, so that `p[-1]` stopped the program.
+- `SysSockAccept` gives a program a listener's clients in the order in which they connected. Two that
+  connected at nearly the same moment could come in the opposite order. A listener that the
+  `SysSocket` library made after a refused one could also answer a client that never was.
+- A TCP block's `Received` bytes never show before `Connected`. In rare scans they came one scan
+  early.
+- A `Comm.TcpServer` whose client leaves shows it, with the cause in `ErrorID`, also when the next
+  client connects before the next scan. Before, `Connected` stayed TRUE, and a send that the program
+  asked for the first client could go to the second. A `Comm.TcpClient` that connects again within
+  one scan shows the lost connection in the same way.
+- A connection that `SysSockConnect` made and that ended before the next scan gives the program every
+  byte that it brought. Before, the call answered a failure, and bytes could be lost.
+- A program that sends in every scan and never reads its `SysSocket` socket goes on sending when its
+  peer sends more than the library holds. Before, it stopped.
+- The README and the extension's page said that all CODESYS socket code runs unchanged. It does with
+  non-blocking sockets; the manual lists the limits.
+- A UDP socket, a `Comm.UdpSocket` too, that sends to one host by its name and then to another never
+  sends to the first one's address. When the name server's answer for the first name came late, the
+  second datagram took it and went to the wrong host.
+- A global variable written with its namespace in front, such as `GVL.Level`, is always that
+  variable. Before, a function, block or program that had a variable `Level` of its own read and
+  wrote its own instead, and the build gave no message.
+- A compiled statement reads its variables in the order in which it names them (IEC 61131-3
+  §7.3.2). Before, `x + F(v := x)` took the value that the function `F` wrote to `x` through its
+  `VAR_IN_OUT`, not the value that `x` had before the call: with `x = 2`, an `F` that writes 5 and
+  gives 1 made the sum 6 instead of 3. Comparisons, bit operations, texts, the inputs of standard
+  functions, and arrays and structures given as inputs before such a call were wrong in the same
+  way. A program is affected when one statement names a variable and later calls a function, a
+  method or a property that changes that variable.
+- The variable that takes an output is chosen where the call names it: `Read(first => k,
+  second => a[k])` writes `second` to the element that `k` names before the call. Before, it wrote
+  to the element that the new `k` names.
+- The outputs of a function block or a program are copied in the order in which it declares them,
+  as those of a function are. This matters when a call gives two outputs to one variable, such as
+  `a[0]` and `a[i]` with `i = 0`: the variable keeps the output that is declared last.
+- All outputs of a call are taken before the first of their variables is written. Before, an output
+  whose value did not fit its variable, such as 7 for a range of 0 to 5, stopped the program after
+  other outputs had been written, and an output written to a variable that is itself an output of
+  the called program changed that one before it was copied.
+- An input of a function block or a program keeps the value that the call gives it. Before, a later
+  input whose function wrote to that input of the instance changed it.
+- An output connected to a property is refused by the build, which says what to write instead.
+  Before, the output's value was lost: the property's `SET` never ran.
+- A structure or an array that holds a function block's instance can be given to a function or a
+  method as an input, and a function that returns such a structure can be called wherever the
+  structure goes. Before, the build ended with an error.
+- `ADR`, `REF=`, a `REFERENCE TO` input and the `VAR_IN_OUT` of a function block now take a
+  variable of a function or a method and a `VAR_TEMP`, as IEC 61131-3 §6.6.1.4.1 and CODESYS allow.
+  Before, such a program built, and its first call of this kind stopped the PLC with "reference
+  outlived its activation or instance".
+- Such a reference holds while the call runs, also in the calls it makes. A pointer that the
+  program keeps longer still stops the scan with that error and never reaches other memory.
+- In a release build, a `FOR` loop whose body changes the control variable through `p[i]` or a
+  `REFERENCE TO` now sees the change, as a debug build does.
+- `ADR` of an element of an array of variable length (`ARRAY[*]`) gives a pointer that reaches the
+  caller's whole array through `p[i]`, as for any other array. Before, it reached that one element.
+- A socket block of the `Comm` library that is given a `VAR_TEMP` as its buffer reports `NoBuffer`
+  instead of stopping the program.
+
+### Security
+
+- The VS Code extension's `parse5` HTML parser, which its Blockly library brings in, moves from 8.0.1 to 8.1.1 past
+  advisory GHSA-wp8c-jm64-5g84: a text with two low surrogates in a row made it throw.
+
 ## [0.47.1] - 2026-12-20
 
 ### Fixed
