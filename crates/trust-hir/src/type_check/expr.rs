@@ -1,5 +1,6 @@
 use super::calls::NameResolveOutcome;
 use super::helpers::direct_address_type;
+use super::integer_bits::{is_negative_literal, NEGATIVE_BIT_LITERAL};
 use super::literals::{
     int_literal_info, is_long_date_literal, is_long_dt_literal, is_long_time_literal,
     is_long_tod_literal, is_zero_numeric_literal_expr, smallest_int_type_for_literal,
@@ -356,7 +357,7 @@ impl<'a, 'b> ExprChecker<'a, 'b> {
         } else {
             (lhs_type, rhs_type)
         };
-        let (lhs_type, rhs_type) = if op.is_comparison() || op.is_arithmetic() || op.is_logical() {
+        let (lhs_type, rhs_type) = if op.is_comparison() || op.is_arithmetic() {
             self.contextual_numeric_operand_types(lhs_type, lhs_node, rhs_type, rhs_node)
         } else {
             (lhs_type, rhs_type)
@@ -367,37 +368,7 @@ impl<'a, 'b> ExprChecker<'a, 'b> {
             self.check_comparable(lhs_type, rhs_type, op, node.text_range());
             TypeId::BOOL
         } else if op.is_logical() {
-            // `16#0F AND 16#3C`: two bit string literal (or open) operands leave the operator open;
-            // it takes the type where it goes (specification 05 §5.2.1).
-            if let (Some(lhs_least), Some(rhs_least)) = (
-                self.checker.open_bit_input_type(lhs_node),
-                self.checker.open_bit_input_type(rhs_node),
-            ) {
-                let width = |ty: TypeId| {
-                    self.checker
-                        .resolved_type(ty)
-                        .and_then(Type::bit_size)
-                        .unwrap_or(0)
-                };
-                let least = if width(rhs_least) > width(lhs_least) {
-                    rhs_least
-                } else {
-                    lhs_least
-                };
-                self.checker.record_open_bit_call(
-                    node,
-                    vec![lhs_node.clone(), rhs_node.clone()],
-                    least,
-                );
-                return least;
-            }
-            self.common_bit_string_type(
-                lhs_type,
-                lhs_node.text_range(),
-                rhs_type,
-                rhs_node.text_range(),
-                node.text_range(),
-            )
+            self.bit_operator_type(node, (lhs_node, lhs_type), (rhs_node, rhs_type))
         } else if op.is_arithmetic() {
             self.warn_literal_zero_divisor(op, rhs_node);
             let lhs_base = self.checker.resolve_subrange_base(lhs_type);
@@ -523,7 +494,7 @@ impl<'a, 'b> ExprChecker<'a, 'b> {
         }
     }
 
-    fn contextual_numeric_operand_types(
+    pub(super) fn contextual_numeric_operand_types(
         &mut self,
         lhs_type: TypeId,
         lhs_node: &SyntaxNode,
@@ -531,12 +502,12 @@ impl<'a, 'b> ExprChecker<'a, 'b> {
         rhs_node: &SyntaxNode,
     ) -> (TypeId, TypeId) {
         // A call that untyped bit string literals leave open takes the other operand's bit string
-        // type (specification 05 §5.2.1).
-        if self.checker.contextualize_open_bit(rhs_type, lhs_node) {
-            return (rhs_type, rhs_type);
-        }
-        if self.checker.contextualize_open_bit(lhs_type, rhs_node) {
-            return (lhs_type, lhs_type);
+        // type (specification 05 §5.2.1), or that of the value it refers to (DEV-031).
+        for (named, open) in [(rhs_type, lhs_node), (lhs_type, rhs_node)] {
+            let named = self.checker.deref_reference_type(named);
+            if self.checker.contextualize_open_bit(named, open) {
+                return (named, named);
+            }
         }
         if let Some(common) = self
             .checker
@@ -647,11 +618,18 @@ impl<'a, 'b> ExprChecker<'a, 'b> {
             UnaryOp::Not => {
                 // `NOT 16#00FF`: a bit string literal operand leaves the operator open, and it
                 // takes the type where it goes (specification 05 §5.2.1).
-                if let Some(child) = node.children().next()
-                    && let Some(least) = self.checker.open_bit_input_type(&child)
-                {
-                    self.checker.record_open_bit_call(node, vec![child], least);
-                    return least;
+                if let Some(child) = node.children().next() {
+                    if let Some(least) = self.checker.open_bit_input_type(&child) {
+                        self.checker.record_open_bit_call(node, vec![child], least);
+                        return least;
+                    }
+                    if is_negative_literal(&child) {
+                        return self.checker.legacy_diagnostic_type(
+                            DiagnosticCode::TypeMismatch,
+                            node.text_range(),
+                            NEGATIVE_BIT_LITERAL,
+                        );
+                    }
                 }
                 self.unary_bit_string_type(operand, node.text_range())
             }
@@ -794,79 +772,6 @@ impl<'a, 'b> ExprChecker<'a, 'b> {
             range,
             "types are not comparable",
         );
-    }
-
-    pub(super) fn common_bit_string_type(
-        &mut self,
-        lhs: TypeId,
-        lhs_range: TextRange,
-        rhs: TypeId,
-        rhs_range: TextRange,
-        range: TextRange,
-    ) -> TypeId {
-        let lhs = self.checker.resolve_subrange_base(lhs);
-        let rhs = self.checker.resolve_subrange_base(rhs);
-        if lhs == TypeId::UNKNOWN || rhs == TypeId::UNKNOWN {
-            return self
-                .checker
-                .legacy_suppressed_type(DiagnosticCode::CannotResolve, range);
-        }
-        let lhs_ty = self.checker.resolved_type(lhs);
-        let rhs_ty = self.checker.resolved_type(rhs);
-
-        match (lhs_ty, rhs_ty) {
-            (Some(l), Some(r)) if l.is_bit_string() && r.is_bit_string() => {
-                if matches!(l, Type::Bool) != matches!(r, Type::Bool) {
-                    return self.checker.legacy_diagnostic_type(
-                        DiagnosticCode::TypeMismatch,
-                        range,
-                        "BOOL cannot be mixed with BYTE, WORD, DWORD, or LWORD",
-                    );
-                }
-                let lhs_size = l.bit_size().unwrap_or(0);
-                let rhs_size = r.bit_size().unwrap_or(0);
-                let common = if lhs_size >= rhs_size { lhs } else { rhs };
-
-                if lhs != common {
-                    self.checker
-                        .warn_implicit_conversion(common, lhs, lhs_range);
-                }
-                if rhs != common {
-                    self.checker
-                        .warn_implicit_conversion(common, rhs, rhs_range);
-                }
-
-                common
-            }
-            (None, _) | (_, None) => self
-                .checker
-                .legacy_type_from_outcome(self.checker.unknown_type_outcome(range)),
-            _ => self.checker.legacy_diagnostic_type(
-                DiagnosticCode::TypeMismatch,
-                range,
-                "operands must be BOOL or bit-string types",
-            ),
-        }
-    }
-
-    pub(super) fn unary_bit_string_type(&mut self, operand: TypeId, range: TextRange) -> TypeId {
-        let operand = self.checker.resolve_subrange_base(operand);
-        if operand == TypeId::UNKNOWN {
-            return self
-                .checker
-                .legacy_suppressed_type(DiagnosticCode::CannotResolve, range);
-        }
-        match self.checker.resolved_type(operand) {
-            Some(ty) if ty.is_bit_string() => operand,
-            None => self
-                .checker
-                .legacy_type_from_outcome(self.checker.unknown_type_outcome(range)),
-            _ => self.checker.legacy_diagnostic_type(
-                DiagnosticCode::TypeMismatch,
-                range,
-                "NOT requires BOOL or bit-string type",
-            ),
-        }
     }
 
     fn warn_float_equality(&mut self, lhs: TypeId, rhs: TypeId, op: BinaryOp, range: TextRange) {

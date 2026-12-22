@@ -45,7 +45,7 @@ pub use arith::{
 };
 pub use assertions::{assert_near, assertion_failed, text_assertion_failed, Assertion, Operand};
 pub use bistables::{rs, sr, Rs, Sr};
-pub use bits::{rol, ror, shift_bool, shift_count, shl, shr, Bits};
+pub use bits::{rol, ror, shift_bool, shift_count, shl, shr, shr_signed, Bits, SignedShift};
 pub use convert::{
     bits_to_real32, bits_to_real64, code_to_char, code_to_wchar, duration_count, dword_to_time,
     dword_to_tod, from_bcd, ltod_to_dword, real32_to_real, real64_to_real32, real_ms_to_time,

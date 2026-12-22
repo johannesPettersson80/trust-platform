@@ -56,6 +56,8 @@ mod imported_data_types;
 mod incomplete_standard_calls;
 #[path = "semantic_type_checking/inherited_names.rs"]
 mod inherited_names;
+#[path = "semantic_type_checking/integer_bit_operands.rs"]
+mod integer_bit_operands;
 #[path = "semantic_type_checking/internal_namespace_elements.rs"]
 mod internal_namespace_elements;
 #[path = "semantic_type_checking/member_access_acceptance.rs"]
@@ -100,6 +102,8 @@ mod reference_spellings;
 mod sizeof_semantics;
 #[path = "semantic_type_checking/standard_block_collisions.rs"]
 mod standard_block_collisions;
+#[path = "semantic_type_checking/stored_elements.rs"]
+mod stored_elements;
 #[path = "semantic_type_checking/string_index_contract.rs"]
 mod string_index_contract;
 #[path = "semantic_type_checking/string_length_contract.rs"]

@@ -279,6 +279,20 @@ impl<'a> TypeChecker<'a> {
         }
     }
 
+    /// Whether a variable of type `source` holds a value of type `target` as it lies in memory, as
+    /// an array's elements and what a pointer points at must: nothing converts those (specification
+    /// 09 §2.2 and §4.4).
+    fn stored_alike(&self, target: &Type, source: &Type) -> bool {
+        let is_reference = |ty: &Type| matches!(ty, Type::Reference { .. });
+        // A reference is not the value that it names where nothing reads it.
+        is_reference(target) == is_reference(source)
+            && !is_accuracy_preserving_implicit_conversion(
+                self.normalize_subrange(target),
+                self.normalize_subrange(source),
+            )
+            && self.types_compatible(target, source)
+    }
+
     pub(super) fn types_compatible(&self, target: &Type, source: &Type) -> bool {
         let target = self.normalize_subrange(target);
         let source = self.normalize_subrange(source);
@@ -316,7 +330,7 @@ impl<'a> TypeChecker<'a> {
                 let Some(source_element) = self.symbols.type_by_id(*se) else {
                     return false;
                 };
-                self.types_compatible(target_element, source_element)
+                self.stored_alike(target_element, source_element)
             }
 
             (Type::Pointer { target: tt }, Type::Pointer { target: ts }) => {
@@ -326,7 +340,7 @@ impl<'a> TypeChecker<'a> {
                 let Some(source) = self.symbols.type_by_id(self.resolve_alias_type(*ts)) else {
                     return false;
                 };
-                self.types_compatible(target, source)
+                self.stored_alike(target, source)
             }
 
             (Type::Reference { target: tt, .. }, Type::Reference { target: ts, .. }) => {

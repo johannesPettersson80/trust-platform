@@ -2,6 +2,7 @@ use super::const_utils::*;
 use super::diagnostics::is_pou_kind;
 use super::*;
 use crate::symbols::{constant_part_refusal_by, EnumValueResolution};
+use crate::type_check::{constant_bits, BinaryOp, UnaryOp};
 use crate::types::POINTER_REFERENCE_HANDLE_SIZE_BYTES;
 
 impl SymbolCollector<'_> {
@@ -82,7 +83,7 @@ impl SymbolCollector<'_> {
         let mut guard = FxHashSet::default();
         match self.try_eval_int_expr(node, scopes, &mut guard, false) {
             Ok(value) => Ok(Some(value)),
-            Err(ConstEvalError::NotConstant) => Ok(None),
+            Err(ConstEvalError::NotConstant | ConstEvalError::TypedBits) => Ok(None),
             Err(err) => Err(err),
         }
     }
@@ -99,7 +100,7 @@ impl SymbolCollector<'_> {
         let mut guard = FxHashSet::default();
         match self.try_eval_int_expr(node, scopes, &mut guard, true) {
             Ok(value) => Ok(Some(value)),
-            Err(ConstEvalError::NotConstant) => Ok(None),
+            Err(ConstEvalError::NotConstant | ConstEvalError::TypedBits) => Ok(None),
             Err(err) => Err(err),
         }
     }
@@ -219,10 +220,15 @@ impl SymbolCollector<'_> {
                 .ok_or(ConstEvalError::NotConstant)
                 .and_then(|child| self.try_eval_int_expr(&child, scopes, guard, declared)),
             SyntaxKind::UnaryExpr => {
-                let op = unary_op_from_node(node).ok_or(ConstEvalError::NotConstant)?;
+                let complement =
+                    self.table.dialect().is_codesys() && UnaryOp::from_node(node) == UnaryOp::Not;
+                let op = unary_op_from_node(node);
+                if op.is_none() && !complement {
+                    return Err(ConstEvalError::NotConstant);
+                }
                 let expr = node.children().next().ok_or(ConstEvalError::NotConstant)?;
                 let value = self.try_eval_int_expr(&expr, scopes, guard, declared)?;
-                match op {
+                match op.ok_or(ConstEvalError::TypedBits)? {
                     IntUnaryOp::Plus => Ok(value),
                     IntUnaryOp::Minus => value.checked_neg().ok_or(ConstEvalError::IntegerOverflow),
                 }
@@ -232,9 +238,18 @@ impl SymbolCollector<'_> {
                 if children.len() < 2 {
                     return Err(ConstEvalError::NotConstant);
                 }
-                let lhs = self.try_eval_int_expr(&children[0], scopes, guard, declared)?;
+                let lhs = self.try_eval_int_expr(&children[0], scopes, guard, declared);
+                if !matches!(lhs, Ok(_) | Err(ConstEvalError::TypedBits)) {
+                    return lhs;
+                }
+                // Also behind a left operand that the build works out: a right one that is no
+                // constant is the error to report.
                 let rhs =
                     self.try_eval_int_expr(&children[children.len() - 1], scopes, guard, declared)?;
+                let lhs = lhs?;
+                if self.table.dialect().is_codesys() && BinaryOp::from_node(node).is_logical() {
+                    return constant_bits(node, lhs, rhs).ok_or(ConstEvalError::TypedBits);
+                }
                 match binary_op_from_node(node).ok_or(ConstEvalError::NotConstant)? {
                     IntBinaryOp::Add => lhs.checked_add(rhs).ok_or(ConstEvalError::IntegerOverflow),
                     IntBinaryOp::Sub => lhs.checked_sub(rhs).ok_or(ConstEvalError::IntegerOverflow),
@@ -386,6 +401,9 @@ impl SymbolCollector<'_> {
             self.const_values.insert(key, value);
             return Ok(value);
         }
+        if self.typed_constants.contains(&key) {
+            return Err(ConstEvalError::TypedBits);
+        }
         let expr = self
             .const_exprs
             .get(&key)
@@ -397,9 +415,16 @@ impl SymbolCollector<'_> {
         let scopes = scope_chain_for_node(&expr);
         let value = self.try_eval_int_expr(&expr, &scopes, guard, false);
         guard.remove(&key);
-        let value = value?;
-        self.const_values.insert(key, value);
-        Ok(value)
+        match &value {
+            Ok(value) => {
+                self.const_values.insert(key, *value);
+            }
+            Err(ConstEvalError::TypedBits) => {
+                self.typed_constants.insert(key);
+            }
+            Err(_) => {}
+        }
+        value
     }
 
     /// Resolves a plain variable's declared initial value for
@@ -543,7 +568,7 @@ impl SymbolCollector<'_> {
                 self.diagnostics
                     .error(DiagnosticCode::InvalidOperation, range, refusal);
             }
-            ConstEvalError::NotConstant => {}
+            ConstEvalError::NotConstant | ConstEvalError::TypedBits => {}
         }
     }
 

@@ -569,7 +569,8 @@ This file tracks implementation decisions made where IEC 61131-3 leaves room for
   leaves mixed same-kind input conversion implementer-specific.
 - Decision:
   - Signed integers widen only within `SINT -> INT -> DINT -> LINT`.
-  - Unsigned integers widen only within `USINT -> UINT -> UDINT -> ULINT`.
+  - Unsigned integers widen within `USINT -> UINT -> UDINT -> ULINT` and, since the decision
+    of 2026-12-22 below, to a wider signed integer and to a real that holds their values.
   - Bit strings widen only within `BYTE -> WORD -> DWORD -> LWORD`.
   - Integer-to-real implicit conversion is limited to ranges that are exactly
     representable for every source value: `SINT` and `INT` may widen to
@@ -944,3 +945,21 @@ This file tracks implementation decisions made where IEC 61131-3 leaves room for
     variables of scalar types only, but not for compound types like arrays and structures".
     TwinCAT's arrays of fixed length take scalar `VAR CONSTANT` values as bounds. Neither names
     a member of a structured constant as a bound.
+
+## 2026-12-22 - Unsigned integers widen to wider signed integers and to reals
+
+- Area: Implicit conversion and common types (specification 02 §5; specification 05, Rule 6)
+- IEC context: IEC 61131-3 Ed.3 §6.6.1.6 lets an implicit conversion "keep the value and accuracy
+  of the data types". Figure 11 marks as implicit, besides the conversions within each family,
+  `USINT` to `INT`, `DINT` and `LINT`, `UINT` to `DINT` and `LINT`, `UDINT` to `LINT`, `USINT` and
+  `UINT` to `REAL`, and `USINT`, `UINT` and `UDINT` to `LREAL`; Figure 12 draws the same arrows.
+- Decision:
+  - The matrix of the decision of 2026-07-15 takes these conversions in. `count : LINT :=
+    size : UDINT` needs no conversion function, and an operator or an overloaded function of a
+    `UINT` and a `DINT` works in `DINT`.
+  - Two integers whose types are of one width, or a signed one and a wider unsigned one, still have
+    no common type.
+- Reason:
+  - Every value of the source type is a value of the target type, which is the condition of
+    §6.6.1.6. The matrix had left these pairs out, so that truST refused programs that the
+    standard calls valid.

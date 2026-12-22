@@ -1,11 +1,14 @@
 use std::fmt;
 
+use super::integer_operands::integer_bits_of;
 use super::storage_context::EvaluationTypes;
 use crate::error::RuntimeError;
 use crate::program_model::ops::{apply_binary, apply_unary};
-use crate::program_model::{BinaryOp, Expr};
+use crate::program_model::{BinaryOp, Expr, UnaryOp};
+use crate::stdlib::integer_bits;
 use crate::value::{size_of_type, ArrayValue, DateTimeProfile, SizeOfError, Value};
 use trust_hir::types::TypeRegistry;
+use trust_hir::Dialect;
 
 #[derive(Debug)]
 pub(crate) enum ConstExprError {
@@ -45,16 +48,22 @@ pub(crate) fn eval_const_expr_with_resolver(
     resolve_name: &impl Fn(&str) -> Option<Value>,
 ) -> Result<Value, ConstExprError> {
     let registry = TypeRegistry::new();
-    eval_const_expr_with_resolver_and_registry(expr, profile, &registry, resolve_name)
+    eval_const_expr_with_resolver_and_registry(expr, profile, &registry, Dialect::Iec, resolve_name)
 }
 
+/// The value of the constant expression `expr` in a program of the language `dialect`.
 pub(crate) fn eval_const_expr_with_resolver_and_registry(
     expr: &Expr,
     profile: &DateTimeProfile,
     registry: &TypeRegistry,
+    dialect: Dialect,
     resolve_name: &impl Fn(&str) -> Option<Value>,
 ) -> Result<Value, ConstExprError> {
-    eval_const_expr_with_types(expr, profile, &EvaluationTypes { registry }, resolve_name)
+    let types = EvaluationTypes {
+        registry,
+        integer_bits: dialect.is_codesys(),
+    };
+    eval_const_expr_with_types(expr, profile, &types, resolve_name)
 }
 
 fn eval_const_expr_with_types(
@@ -81,11 +90,23 @@ fn eval_const_expr_with_types(
         }
         Expr::Unary { op, expr } => {
             let value = eval_const_expr_with_types(expr, profile, registry, resolve_name)?;
+            if *op == UnaryOp::Not
+                && let Some(complement) =
+                    integer_bits_of(registry, "NOT", std::slice::from_ref(&value))
+            {
+                return Ok(complement?);
+            }
             Ok(apply_unary(*op, value)?)
         }
         Expr::Binary { op, left, right } => {
             let left = eval_const_expr_with_types(left, profile, registry, resolve_name)?;
             let right = eval_const_expr_with_types(right, profile, registry, resolve_name)?;
+            if let Some(function) = integer_bits::function_of(*op)
+                && let Some(result) =
+                    integer_bits_of(registry, function, &[left.clone(), right.clone()])
+            {
+                return Ok(result?);
+            }
             // CODESYS-parity constant evaluation (IEC_DEVIATIONS DEV-038):
             // mixed-sign integer constants evaluate exactly in i128 —
             // compile-time math is exact, so `SIZEOF(x) - 1` with an

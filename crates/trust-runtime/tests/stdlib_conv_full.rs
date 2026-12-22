@@ -57,6 +57,20 @@ fn conversion_full() {
         lib.call("WORD_TO_SINT", &[Value::Word(0x1234)]).unwrap(),
         Value::SInt(0x34)
     );
+    // Table 25 rows 49, 53 and 57: into the rightmost bytes of the target, "rest = 0", a negative
+    // number too. An extended sign gives 16#FFFF_FFFF.
+    assert_eq!(
+        lib.call("INT_TO_DWORD", &[Value::Int(-1)]).unwrap(),
+        Value::DWord(0x0000_FFFF)
+    );
+    assert_eq!(
+        lib.call("DINT_TO_LWORD", &[Value::DInt(-2)]).unwrap(),
+        Value::LWord(0xFFFF_FFFE)
+    );
+    assert_eq!(
+        lib.call("SINT_TO_WORD", &[Value::SInt(-128)]).unwrap(),
+        Value::Word(0x0080)
+    );
 
     // Bool conversions to integer.
     assert_eq!(

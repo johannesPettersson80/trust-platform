@@ -1,5 +1,6 @@
 use super::diagnostics::is_pou_kind;
 use super::*;
+use crate::type_check::exact_int_literal_value;
 
 pub(super) fn scope_chain_for_node(node: &SyntaxNode) -> Vec<Option<SmolStr>> {
     let mut namespace = Vec::new();
@@ -109,11 +110,9 @@ pub(super) fn const_key(scope: &Option<SmolStr>, name: &str) -> (Option<SmolStr>
     (scope_key, normalize_const_name(name))
 }
 
+/// The value of the integer literal `node`, a typed one's sign (`INT#-5`) included.
 pub(super) fn parse_int_literal_from_node(node: &SyntaxNode) -> Option<i64> {
-    node.descendants_with_tokens()
-        .filter_map(|e| e.into_token())
-        .find(|token| token.kind() == SyntaxKind::IntLiteral)
-        .and_then(|token| parse_int_literal(token.text()))
+    i64::try_from(exact_int_literal_value(node)?).ok()
 }
 
 pub(super) fn parse_int_literal(text: &str) -> Option<i64> {
@@ -138,6 +137,10 @@ pub(super) enum ConstEvalError {
     /// A part of a constant whose type holds members, which has no value at compile time, in the
     /// words that say so (`SymbolTable::constant_part_refusal`).
     ConstantPart(String),
+    /// `NOT`, or a bit operator with a negative operand, of constants under the CODESYS profile: its
+    /// value depends on the operands' types, by which the build works it out (specification 05
+    /// §4.3).
+    TypedBits,
 }
 
 #[derive(Clone, Copy)]

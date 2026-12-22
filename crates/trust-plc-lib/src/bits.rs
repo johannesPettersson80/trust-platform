@@ -1,6 +1,7 @@
 //! The bit-shift functions of IEC §6.6.2.5.7 (Table 26) with the runtime's rules (specification 07
 //! §4): a count at or above the bit string's width shifts every bit out, a rotation counts modulo
-//! the width, and a negative count is a type mismatch.
+//! the width, and a negative count is a type mismatch. A program of the CODESYS profile shifts
+//! integers too, by their bits; [`shr_signed`] is `SHR` of a signed one.
 
 use trust_plc_abi::module::fault;
 use trust_plc_abi::{Cx, Fault, FaultCode};
@@ -53,6 +54,34 @@ pub fn shr<T: Bits>(value: T, count: u64) -> T {
     } else {
         T::from_bits(value.to_bits() >> count)
     }
+}
+
+/// A signed integer that `SHR` fills with its sign.
+pub trait SignedShift: Copy {
+    /// The value shifted right by `count`, its sign shifted in.
+    #[must_use]
+    fn shift_right(self, count: u64) -> Self;
+}
+
+macro_rules! signed_shift {
+    ($($t:ty),*) => {
+        $(
+            impl SignedShift for $t {
+                fn shift_right(self, count: u64) -> Self {
+                    self >> count.min(u64::from(<$t>::BITS - 1))
+                }
+            }
+        )*
+    };
+}
+
+signed_shift!(i8, i16, i32, i64);
+
+/// `SHR(IN, N)` of a signed integer: its sign fills the places that become free, so a count at or
+/// above the width gives 0, or -1 for a negative value.
+#[must_use]
+pub fn shr_signed<T: SignedShift>(value: T, count: u64) -> T {
+    value.shift_right(count)
 }
 
 /// `ROL(IN, N)`.

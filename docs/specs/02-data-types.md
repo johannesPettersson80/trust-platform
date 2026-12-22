@@ -934,23 +934,30 @@ extension boundary. They are product behavior, not IEC reference requirements:
 ### Implicit Conversions
 
 IEC 61131-3 Ed.3 section 6.6.1.6 requires implicit conversion to preserve both
-value and accuracy. truST therefore permits only this closed widening matrix:
+value and accuracy. truST therefore permits only this closed widening matrix,
+the numeric and bit-string part of Figures 11 and 12:
 
 ```
 SINT → INT → DINT → LINT
 USINT → UINT → UDINT → ULINT
+USINT → INT, DINT, LINT
+UINT → DINT, LINT
+UDINT → LINT
 BYTE → WORD → DWORD → LWORD
-SINT, INT → REAL
-SINT, INT, DINT → LREAL
+SINT, INT, USINT, UINT → REAL
+SINT, INT, DINT, USINT, UINT, UDINT → LREAL
 REAL → LREAL
 ```
 
 Typed `DINT -> REAL` and `LINT -> LREAL` are not implicit conversions because
 not every source value is exactly representable by the floating target. They
-require an explicit conversion function, as do signed/unsigned cross-family,
-numeric/`BOOL`, and `STRING`/`WSTRING` cross-family conversions. Contextual
+require an explicit conversion function, as do the conversions of a signed
+integer to an unsigned one, of an unsigned integer to a signed one that is no
+wider, numeric/`BOOL`, and `STRING`/`WSTRING` cross-family conversions. Contextual
 untyped numeric literals remain assignable when the literal is representable by
-the target. No implicit conversion is applied to `VAR_IN_OUT`.
+the target. No implicit conversion is applied to `VAR_IN_OUT`, to an array's
+elements (`ARRAY[0..1] OF DINT := ARRAY[0..1] OF INT`) or to what a pointer points
+at (`POINTER TO DINT := ADR(int_var)`): both are compile-time errors.
 
 The implicit-conversion warning names only these elementary conversions. An
 instance assigned or passed to an interface it implements (section 6.6.6), or a

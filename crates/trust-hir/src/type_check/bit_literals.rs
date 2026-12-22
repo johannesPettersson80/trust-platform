@@ -71,6 +71,28 @@ impl TypeChecker<'_> {
             .map(|call| call.least)
     }
 
+    /// Records `call` as open when each of `inputs` is, and gives the smallest bit string type that
+    /// holds them all; `None` when one of them has a type of its own.
+    pub(super) fn open_bit_call_of(
+        &mut self,
+        call: &SyntaxNode,
+        inputs: Vec<SyntaxNode>,
+    ) -> Option<TypeId> {
+        let least = inputs
+            .iter()
+            .map(|input| self.open_bit_input_type(input))
+            .collect::<Option<Vec<_>>>()?
+            .into_iter()
+            .max_by_key(|ty| self.resolved_type(*ty).and_then(Type::bit_size))?;
+        self.record_open_bit_call(call, inputs, least);
+        Some(least)
+    }
+
+    /// Ends the open call `call`: a typed input joined those that left it open.
+    pub(super) fn close_bit_call(&mut self, call: &SyntaxNode) {
+        self.open_bit_calls.remove(&key(call));
+    }
+
     /// Records `call` as open with the open `inputs`, all of the type `least`, the call's own type
     /// until a context gives it another.
     pub(super) fn record_open_bit_call(

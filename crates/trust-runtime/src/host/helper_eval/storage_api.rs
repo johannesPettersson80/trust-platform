@@ -8,7 +8,7 @@ use crate::{
     error::RuntimeError,
     memory::{InstanceId, VariableStorage},
     program_model::{Expr, LValue},
-    stdlib::StandardLibrary,
+    stdlib::{conversions::ConversionProfile, StandardLibrary},
     value::{DateTimeProfile, Value},
 };
 use trust_hir::types::TypeRegistry;
@@ -33,7 +33,11 @@ pub(crate) fn eval_storage_expr_with_stdlib(
 ) -> Result<Value, RuntimeError> {
     eval_storage_expr_with_types(
         storage,
-        &EvaluationTypes { registry },
+        &EvaluationTypes {
+            registry,
+            integer_bits: stdlib
+                .is_some_and(|library| library.conversion_profile() == ConversionProfile::Codesys),
+        },
         profile,
         instance,
         stdlib,
@@ -49,7 +53,10 @@ pub(crate) fn read_storage_lvalue(
 ) -> Result<Value, RuntimeError> {
     read_storage_lvalue_with_types(
         storage,
-        &EvaluationTypes { registry },
+        &EvaluationTypes {
+            registry,
+            integer_bits: false,
+        },
         profile,
         instance,
         target,
@@ -65,7 +72,10 @@ pub(crate) fn write_storage_lvalue(
 ) -> Result<(), RuntimeError> {
     write_storage_lvalue_with_types(
         storage,
-        &EvaluationTypes { registry },
+        &EvaluationTypes {
+            registry,
+            integer_bits: false,
+        },
         profile,
         instance,
         target,

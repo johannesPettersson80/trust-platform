@@ -12,6 +12,7 @@ pub(crate) mod helpers;
 /// Compatibility exports for the source-backed hosted standard library.
 #[cfg(feature = "hir")]
 pub mod hosted;
+pub mod integer_bits;
 pub(crate) mod numeric;
 mod parameters;
 mod registration;

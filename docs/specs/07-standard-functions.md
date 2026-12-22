@@ -130,6 +130,9 @@ Binary transfer between bit strings and numeric types as listed in Table 25:
   `DWORD_TO_REAL` and `LWORD_TO_LREAL`
 - Numeric to bit: `SINT/INT/DINT/LINT/USINT/UINT/UDINT/ULINT` to `BYTE/WORD/DWORD/LWORD`,
   `REAL_TO_DWORD` and `LREAL_TO_LWORD`
+- A transfer into a wider type fills the bytes that the source does not have with zeros ("rest = 0",
+  Table 25; §6.6.2.5.5), also those of a negative integer: `INT_TO_DWORD(-1)` is `16#0000_FFFF`. The
+  CODESYS profile extends the sign (section 2.10).
 - `BOOL` to `SINT/INT/DINT/LINT/USINT/UINT/UDINT/ULINT` results in 0 or 1
 - Table 25 has no other pair of a bit string and a real (no `DWORD_TO_LREAL`, no `WORD_TO_REAL`),
   so a bit string's numeric value reaches a real through an integer:
@@ -409,6 +412,7 @@ instead of the IEC rules and truST policies above:
 |------------|-----------------|-----------|
 | `REAL`/`LREAL` to an integer or bit string | round to nearest, ties to even | round half away from zero (`.1`-`.4` down, `.5`-`.9` up): `REAL_TO_INT(2.5) = 3`, `REAL_TO_INT(-1.5) = -2` |
 | a value outside the target range (integer narrowing, signed/unsigned change, `REAL` to integer) | `RuntimeError::Overflow` | the low-order bits of the target width, two's complement: `DINT_TO_SINT(128) = -128`, `INT_TO_UINT(-1) = 65535`, `REAL_TO_BYTE(300.0) = 44` |
+| a signed integer to a wider bit string | Table 25: the other bytes are zeros, `INT_TO_DWORD(-1) = 16#0000_FFFF` | the number's low-order bits, its sign extended: `INT_TO_DWORD(-1) = 16#FFFF_FFFF`; the CODESYS help gives no negative example |
 | `REAL_TO_DWORD`, `LREAL_TO_LWORD` | Table 25 binary transfer | the number: `REAL_TO_DWORD(3.7) = 4` |
 | `DWORD_TO_REAL`, `LWORD_TO_LREAL` | Table 25 binary transfer | the number: `DWORD_TO_REAL(5) = 5.0` |
 | `BYTE/WORD/DWORD/LWORD_TO_BOOL` (and `TO_BOOL` of a bit string) | Table 24: the rightmost bit | `TRUE` when the value is not zero: `BYTE_TO_BOOL(16#80) = TRUE` |
@@ -435,13 +439,14 @@ parse rule per profile.
 
 A non-finite `REAL`/`LREAL` source still returns `RuntimeError::Overflow`, and conversions
 whose CODESYS result is "undefined, target system-dependent" keep the low-order bits. The
-profile changes conversion functions only; arithmetic overflow, implicit conversions and
-the set of available conversions are unchanged.
+rules of this section change conversion functions only; arithmetic overflow, implicit conversions
+and the set of available conversions do not depend on them.
 
 The out-of-range results are implementer-specific under IEC 61131-3 Ed.3 6.6.2.5.3 and
-Table 23. Three CODESYS rules conflict with normative IEC requirements and are recorded in
+Table 23. Four CODESYS rules conflict with normative IEC requirements and are recorded in
 `docs/IEC_DEVIATIONS.md`: the rounding of ties (IEC_DEVIATIONS 2026-10-28), the numeric `REAL`/`LREAL` and
-`DWORD`/`LWORD` conversions (IEC_DEVIATIONS 2026-10-28) and the bit string to `BOOL` test (IEC_DEVIATIONS 2026-10-28).
+`DWORD`/`LWORD` conversions (IEC_DEVIATIONS 2026-10-28), the bit string to `BOOL` test (IEC_DEVIATIONS 2026-10-28)
+and the sign of an integer converted to a wider bit string (DEV-066).
 
 The address-width integers `__XINT`, `__UXINT` and `__XWORD` take these rules as the 64-bit types
 do, and on a 32-bit target as `DINT`, `UDINT` and `DWORD` do (section 2.11).
@@ -579,8 +584,13 @@ Y := SHL(X, 2);    // Y = 2#0000_0000 (bits shifted out)
 Z := ROL(X, 2);    // Z = 2#0000_0011 (bits rotated)
 ```
 
-`IN` must be a bit-string value (`ANY_BIT`); an integer, real or other `IN`
-raises `RuntimeError::TypeMismatch`. An untyped based literal, or a decimal one
+`IN` must be a bit-string value (`ANY_BIT`); an integer, real or other `IN` is a
+compile-time error (`RuntimeError::TypeMismatch` in the debugger's evaluator). Under a
+CODESYS `vendor_profile` `IN` may also be an integer (`docs/IEC_DEVIATIONS.md` DEV-065):
+the function shifts or rotates its two's-complement bits within its width, and the result
+has the integer's type, `SHL(BYTE_TO_UINT(b), 8)` a `UINT`. `SHR` of a signed integer
+shifts its sign in, so a count at or above the width gives `0`, or `-1` for a negative
+value. An untyped based literal, or a decimal one
 that is not negative, is a bit-string value there: the call takes the bit-string
 type where it goes, else the smallest that holds the literal (specification 05
 §5.2.1), so `w := SHL(16#0001, n)` for a `WORD` `w` shifts 16 bits.
@@ -594,7 +604,9 @@ type where it goes, else the smallest that holds the literal (specification 05
 | `XOR` | Bitwise XOR | `XOR(IN1, IN2, ...: ANY_BIT) : ANY_BIT` |
 | `NOT` | Bitwise NOT | `NOT(IN: ANY_BIT) : ANY_BIT` |
 
-**Note**: AND, OR, XOR are extensible.
+**Note**: AND, OR, XOR are extensible. Under a CODESYS `vendor_profile` all four take integers
+too, with the types of the operators (specification 05 §4.3): more than two inputs are taken from
+left to right, each step in the common type of its two operands, as the operators are.
 
 Each is called by its name as well as written as its operator: `A := AND(B, C, D)` is
 `A := B AND C AND D`, as IEC 61131-3 Ed.3 Table 31's usage examples write it, and `MOD(A, B)` is

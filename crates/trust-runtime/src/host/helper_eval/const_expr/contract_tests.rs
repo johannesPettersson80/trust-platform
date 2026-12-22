@@ -132,6 +132,7 @@ fn sizeof_known_elementary_type_returns_dint_bytes() {
         &Expr::SizeOf(SizeOfTarget::Type(TypeId::DINT)),
         &DateTimeProfile::default(),
         &registry,
+        Dialect::Iec,
         &|_| None,
     )
     .expect("DINT size is known");
@@ -152,6 +153,7 @@ fn sizeof_unknown_and_unsized_types_map_to_runtime_type_mismatch() {
                 &Expr::SizeOf(SizeOfTarget::Type(type_id)),
                 &DateTimeProfile::default(),
                 &registry,
+                Dialect::Iec,
                 &|_| None,
             ),
             RuntimeError::TypeMismatch,
@@ -163,6 +165,7 @@ fn sizeof_unknown_and_unsized_types_map_to_runtime_type_mismatch() {
                 &Expr::SizeOf(SizeOfTarget::Type(type_id)),
                 &DateTimeProfile::default(),
                 &registry,
+                Dialect::Iec,
                 &|_| None,
             )
             .expect("a STRING without a length has a size"),

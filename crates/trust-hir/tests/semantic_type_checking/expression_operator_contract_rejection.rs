@@ -121,9 +121,16 @@ fn expression_operator_rejects_numeric_chained_comparison() {
 
 #[test]
 fn expression_operator_rejects_out_of_range_contextual_unsigned_literal() {
-    check_has_error(
-        "PROGRAM P\nVAR a : USINT; r : USINT; END_VAR\nr := a + 256;\nEND_PROGRAM",
-        DiagnosticCode::TypeMismatch,
+    // 256 is no USINT, so it keeps its own type INT, which a USINT widens to (specification 05
+    // §5.2.1 and 02 §5): the sum is an INT, which does not go into a USINT.
+    assert_eq!(
+        check_errors("PROGRAM P\nVAR a : USINT; r : USINT; END_VAR\nr := a + 256;\nEND_PROGRAM"),
+        [DiagnosticCode::IncompatibleAssignment],
+    );
+    // A UINT and a negative literal have no common type.
+    assert_eq!(
+        check_errors("PROGRAM P\nVAR a : UINT; r : UINT; END_VAR\nr := a + -1;\nEND_PROGRAM"),
+        [DiagnosticCode::TypeMismatch],
     );
 }
 

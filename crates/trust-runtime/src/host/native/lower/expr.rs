@@ -48,7 +48,11 @@ impl Lowerer<'_, '_> {
         if (node.kind() == SyntaxKind::Literal || signed_literal(node))
             && is_scalar(&self.info(target).kind)
         {
-            return self.literal(node, target);
+            let Some(own) = self.literal_beyond(node, target)? else {
+                return self.literal(node, target);
+            };
+            let value = self.literal(node, own)?;
+            return self.convert(node, &value, own, target);
         }
         // Arithmetic of untyped literals alone is computed in the type of where it goes, as each of
         // its literals would be (specification 05 §5.2.1): `(16 * 45 + 1) / 2` given to an `INT`
@@ -527,11 +531,12 @@ impl Lowerer<'_, '_> {
             format!("{}::from({value})", target.rust())
         } else if ((source.is_bits() && target.is_integer())
             || (source.is_integer() && target.is_bits()))
-            && source.size() == target.size()
+            && source.size() <= target.size()
         {
-            // An integer and a bit string of one width keep their bits when one is stored as the
-            // other, as the explicit conversion does and as CODESYS stores them: `UINT := WORD`,
-            // `WORD := INT` (specification 05; docs/IEC_DEVIATIONS.md DEV-037).
+            // An integer and a bit string keep their bits when one is stored as the other, as the
+            // explicit conversion does and as CODESYS stores them: `UINT := WORD`, `WORD := INT`.
+            // In a wider type a signed integer is extended by its sign and any other value by
+            // zeros, as `as` does (specification 05; docs/IEC_DEVIATIONS.md DEV-037).
             format!("(({value}) as {})", target.rust())
         } else if source.is_duration() && target.is_duration() {
             value.to_string()
@@ -562,7 +567,7 @@ impl Lowerer<'_, '_> {
     /// The type of `node`'s value as an operand: the referenced scalar type of a reference that is
     /// no pointer, which the CODESYS profile reads through (docs/IEC_DEVIATIONS.md DEV-031);
     /// `node`'s own type otherwise.
-    fn value_type(&mut self, node: &SyntaxNode) -> Result<Ty, NativeError> {
+    pub(super) fn value_type(&mut self, node: &SyntaxNode) -> Result<Ty, NativeError> {
         let ty = self.type_of(node)?;
         Ok(match self.info(ty).kind {
             Kind::Ref {
@@ -604,7 +609,8 @@ impl Lowerer<'_, '_> {
         }
     }
 
-    /// The common type two operands of a comparison or a selection take: the wider.
+    /// The common type two operands of a comparison or a selection take: the wider, a real beside an
+    /// integer, and the signed one of a signed and a narrower unsigned integer (specification 02 §5).
     pub(super) fn common(&self, node: &SyntaxNode, a: Ty, b: Ty) -> Result<Ty, NativeError> {
         if a == b {
             return Ok(a);
@@ -619,6 +625,8 @@ impl Lowerer<'_, '_> {
             (Some((fa, sa)), Some((fb, sb))) if fa == fb => Ok(if sa >= sb { a } else { b }),
             (Some((fa, _)), Some((2, _))) if fa <= 1 => Ok(b),
             (Some((2, _)), Some((fb, _))) if fb <= 1 => Ok(a),
+            (Some((0, sa)), Some((1, sb))) if sa > sb => Ok(a),
+            (Some((1, sa)), Some((0, sb))) if sb > sa => Ok(b),
             _ => Err(self.unsupported(
                 node,
                 format!("a comparison of {} with {}", left.name(), right.name()),
@@ -801,7 +809,9 @@ impl Lowerer<'_, '_> {
         };
         match op {
             Some(SyntaxKind::KwNot) => {
-                let class = self.address_width_of(node).filter(|_| elem == Elem::LWord);
+                let class = self
+                    .address_width_of(node)
+                    .filter(|class| class.elem() == elem);
                 Ok(complement(class, &value))
             }
             Some(SyntaxKind::Minus) if elem.is_real() => Ok(format!("(-{value})")),

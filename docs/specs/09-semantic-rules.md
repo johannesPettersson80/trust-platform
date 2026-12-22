@@ -95,11 +95,12 @@ Notes:
 | Same type | Always valid |
 | Integer widening | Valid (SINT→INT→DINT→LINT) |
 | Unsigned widening | Valid (USINT→UINT→UDINT→ULINT) |
+| Unsigned to a wider signed integer | Valid (USINT→INT, UINT→DINT, UDINT→LINT and wider) |
 | Real widening | Valid (REAL→LREAL) |
-| Integer to Real | Valid (implicit) |
+| Integer to Real | Valid when the real holds every value of the integer type (specification 02 §5) |
 | Real to Integer | **Error** (requires explicit conversion) |
 | Different structures | **Error** (must be same type) |
-| Different arrays | **Error** (must be same type and bounds) |
+| Different arrays | **Error** (must be same type and bounds; no implicit conversion of the elements) |
 
 ### 2.3 Error: Modifying Read-Only
 

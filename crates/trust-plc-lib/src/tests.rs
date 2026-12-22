@@ -19,6 +19,20 @@ fn code<T: core::fmt::Debug>(result: Result<T, Fault>) -> u32 {
 
 const OVERFLOW: u32 = FaultCode::Overflow as u32;
 
+/// `SHR` of a signed integer shifts its sign in (specification 07 §4): -2 by 1 is -1, where zeros
+/// shifted in give 32,767, and a count at or above the width gives 0, or -1 for a negative value,
+/// where Rust's own shift panics or takes the count modulo the width.
+#[test]
+fn shr_of_a_signed_integer_fills_with_its_sign() {
+    assert_eq!(shr_signed(-2i16, 1), -1);
+    assert_eq!(shr_signed(-65_536i32, 8), -256);
+    assert_eq!(shr_signed(i8::MIN, 7), -1);
+    assert_eq!(shr_signed(i8::MIN, 8), -1);
+    assert_eq!(shr_signed(i64::MIN, u64::MAX), -1);
+    assert_eq!(shr_signed(1i16, 16), 0);
+    assert_eq!(shr_signed(-5i32, 0), -5);
+}
+
 /// Integers are checked in their own type (specification 05 §3): `INT` 32,767 + 1 overflows, where
 /// a wrapping add would give -32,768; `/` truncates toward zero and `MOD` takes the dividend's
 /// sign; `MIN MOD -1` is 0 where Rust's remainder refuses it; `MIN / -1` overflows.
