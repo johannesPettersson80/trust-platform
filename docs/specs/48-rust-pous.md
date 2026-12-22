@@ -54,6 +54,8 @@
   December 2026: the build finds the members that library code names, and the kernel alone finds a
   misuse (RU-93, RU-95, RU-97); a member's type names its family and whether it is optional, and a
   method receives its records and its context apart (RU-93 to RU-95), under the same delegation.
+  0.25, 22 December 2026: what the attributes of a block family take and refuse, exactly (RU-93 to
+  RU-95), under the same delegation.
 - **Owns:** Rust as a language of truST projects: Rust functions, function blocks and programs that
   run in the scan; projects written in Rust whose Structured Text configuration is generated
   (Rust-first projects); Rust services that run beside a runtime; the SDK crates; how the build
@@ -415,7 +417,8 @@ impl Family for Sockets {
 }
 ```
 
-- **What it declares:**
+- **What it declares**, with the attributes that stand below `#[trust_family]` on a `pub` type
+  without generic parameters:
   - `name`: the family's name, not empty and unique in its library, the second field of
     `FAMILIES`; the first is the library's name in its `trust-lsp.toml`;
   - `version`: the version of its records (specification 52 RC-24), from 1, and with
@@ -432,7 +435,8 @@ impl Family for Sockets {
     image's needs, which the next part of step 2 of specification 52 records and checks (§7);
   - `#[budget]` and `#[stages]` (RU-96).
 - **Its members:** an `impl` with `#[members(kind = ...)]`, one for each kind, names the members of
-  the kind that the exchange uses, each as a constant: `In<F, T>` for a member it reads, `Out<F, T>`
+  the kind that the exchange uses, each once and as a constant, and holds nothing else: `In<F, T>`
+  for a member it reads, `Out<F, T>`
   for an output or an internal variable it also writes (NX-26), with `F` the family and `T` the Rust
   type of the member's IEC type (§6.2), and `Buf<F>` for an in-out member `ARRAY[*] OF BYTE`, such as
   Comm's buffers (specification 49 §2 item 5). `Optional<...>` around one of them names a member that
@@ -460,10 +464,11 @@ impl Family for Sockets {
 
 **RU-94. Its records.** `Family::Shared` and `Family::Instance` derive `State` of `trust-plc`, a
 trait that library code implements only through its derive; `()` is the shared record of a family
-that has none. A `State` type is a `#[repr(C)]` structure whose
-fields are integers, `f32`, `f64`, the SDK's `Handle` (a `#[repr(transparent)]` `u32`), fixed
-arrays of these and other `State` types, with no padding anywhere, which the derive checks field by
-field. So any bytes are a value of the type, and bytes that are all zero are the starting state
+that has none. A `State` type is a structure with `#[repr(C)]` alone, without generic parameters,
+whose fields are integers, `f32`, `f64`, the SDK's `Handle` (a `#[repr(transparent)]` `u32`), fixed
+arrays of these and other `State` types, with no padding between or behind them: its compile fails
+for another field and for a gap, which the author fills with a field of its own. So any bytes are a
+value of the type, and bytes that are all zero are the starting state
 (NX-23). The build takes each record's size as the target compiles it and one alignment for both,
 the larger of theirs, 1, 2, 4 or 8, for `FAMILIES`; the SDK finds each record at NX-23's offsets.
 Only the interface crate (specification 44 §6.9) turns the kernel's bytes into records, and it lends
@@ -509,8 +514,9 @@ gives the instance back, or none for a number that no instance has.
 - **The kinds as constants:** every method is generic over `const KINDS: u64`, whose bit `k` is set
   when the program has an instance of kind `k`. Generated layer 3 instantiates it with the
   program's set, so code under a test of a kind's bit is linked only when the program has that kind
-  (RU-42). The family's type has one constant for each kind that `#[kinds]` names, `Sockets::CLIENT`
-  and the like, which holds that kind's bit.
+  (RU-42). The family's type has one constant for each kind that `#[kinds]` names, which holds that
+  kind's bit: `Sockets::CLIENT`, the kind's name in capitals, with `_` before each capital that
+  follows a small letter or a digit (`TCP_CLIENT` for a kind `TcpClient`).
 - **Handles across an online change:** `convert` keeps in the new shared record every handle of the
   family's own and what `renumber` needs to decide whether a continued instance still uses it, also
   the handles that kinds absent from the new program left, since `convert` cannot stage. `renumber`

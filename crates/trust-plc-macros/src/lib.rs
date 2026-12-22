@@ -19,6 +19,7 @@
 #![forbid(unsafe_code)]
 
 mod expand;
+mod family;
 mod lower;
 mod sequence;
 
@@ -409,6 +410,205 @@ pub fn budget(args: TokenStream, item: TokenStream) -> TokenStream {
 #[proc_macro_attribute]
 pub fn bench_case(args: TokenStream, item: TokenStream) -> TokenStream {
     expand::bench_case(&args.into(), item.into()).into()
+}
+
+/// Declares a type a block family of a library (specification 48 RU-93): code that serves the
+/// library's function blocks beside the program. The lines below the attribute give what the build
+/// and the kernel must know of it:
+///
+/// - `#[kinds(Client = "Comm.TcpClient")]`: the function block types that it serves, each with a name.
+///   The type gains a constant for each, `Sockets::CLIENT`, which holds the kind's bit;
+/// - `#[needs(net = 1)]`: the system families that it calls, each with the oldest version that it can
+///   use, for one kind alone as `#[needs(Client: net = 1)]`;
+/// - `#[budget(exchange = "20us", operation = "200us", lifecycle = "1ms")]`: the longest that one
+///   call of each part may take on the slowest target of the project (RU-96);
+/// - `#[stages(largest = 200, ...)]`: the most bytes that it stages (RU-96).
+///
+/// `version` is the version of its records, and `converts_from` the oldest one that its `convert`
+/// reads, the method of the trait `Converts`; `max_instances` is the most blocks that it serves.
+///
+/// ```
+/// use trust_plc::family::prelude::*;
+///
+/// trust_plc::families!(Counters);
+///
+/// /// Counts the cycles in which each block of the library `Tally` is active.
+/// #[trust_family(name = "counters", version = 1)]
+/// #[kinds(Counter = "Tally.Counter")]
+/// #[budget(exchange = "5us", operation = "1us", lifecycle = "100us")]
+/// #[stages(largest = 4, exchange(Counter = 16))]
+/// pub struct Counters;
+///
+/// /// The members of `Tally.Counter`.
+/// pub struct Counter;
+///
+/// #[members(kind = Counter)]
+/// impl Counter {
+///     pub const ACTIVE: In<Counters, bool> = In::new("Active");
+///     pub const COUNT: Out<Counters, u32> = Out::new("Count");
+/// }
+///
+/// /// What the family keeps of each block.
+/// #[derive(Clone, Copy, State)]
+/// #[repr(C)]
+/// pub struct Seen {
+///     count: u32,
+/// }
+///
+/// impl Family for Counters {
+///     type Shared = ();
+///     type Instance = Seen;
+///
+///     fn exchange<const KINDS: u64>(
+///         records: &mut RecordsMut<'_, Self>,
+///         cx: &mut Exchange<'_, Self>,
+///     ) -> Result<(), Fault> {
+///         for id in cx.instances() {
+///             if cx.read(id, Counter::ACTIVE)? {
+///                 let seen = records.record_mut(id);
+///                 seen.count = seen.count.saturating_add(1);
+///                 cx.stage(Some(id), Form::LinkState, seen.as_bytes())?;
+///                 cx.write(id, Counter::COUNT, seen.count)?;
+///             }
+///         }
+///         Ok(())
+///     }
+///
+///     // It keeps nothing outside its records, so an online change and a stop leave it no work.
+///     fn renumber<const KINDS: u64>(
+///         _records: &mut RecordsMut<'_, Self>,
+///         _cx: &mut Renumber<'_, Self>,
+///     ) -> Result<(), Fault> {
+///         Ok(())
+///     }
+///
+///     fn operation<const KINDS: u64>(
+///         _records: &mut RecordsMut<'_, Self>,
+///         _cx: &mut Operation<'_, Self>,
+///     ) -> Result<(), Fault> {
+///         Ok(())
+///     }
+///
+///     fn stop<const KINDS: u64>(
+///         _records: &Records<'_, Self>,
+///         _cx: &mut Stop<'_, Self>,
+///     ) -> Result<(), Fault> {
+///         Ok(())
+///     }
+///
+///     fn retire<const KINDS: u64>(
+///         _records: &Records<'_, Self>,
+///         _cx: &mut Retire<'_, Self>,
+///     ) -> Result<(), Fault> {
+///         Ok(())
+///     }
+/// }
+///
+/// # fn main() {
+/// assert_eq!(Counters::COUNTER, 1); // The bit of its first kind.
+/// # }
+/// ```
+#[proc_macro_attribute]
+pub fn trust_family(args: TokenStream, item: TokenStream) -> TokenStream {
+    family::block_family(args.into(), item.into()).into()
+}
+
+/// Names the members of a kind's blocks that a block family reads and writes (specification 48
+/// RU-93): `impl` with the constants `In<F, T>`, `Out<F, T>` and `Buf<F>`, or an `Optional` of one
+/// of them for a member that only blocks derived from the kind's have. The build checks each name and
+/// type against the library's Structured Text and finds the member's place, so that no scan looks for a
+/// name.
+///
+/// ```
+/// use trust_plc::family::prelude::*;
+///
+/// #[trust_family(name = "sockets", version = 1)]
+/// #[kinds(Client = "Comm.TcpClient")]
+/// #[budget(exchange = "20us", operation = "200us", lifecycle = "1ms")]
+/// #[stages(largest = 200)]
+/// pub struct Sockets;
+///
+/// pub struct Client;
+///
+/// #[members(kind = Client)]
+/// impl Client {
+///     pub const ENABLE: In<Sockets, bool> = In::new("Enable");
+///     pub const CONNECTED: Out<Sockets, bool> = Out::new("Connected");
+///     pub const TX: Buf<Sockets> = Buf::new("TxBuffer");
+///     pub const RESULT: Optional<Out<Sockets, u32>> = Optional::new("SockResult");
+/// }
+///
+/// /// Shows a block that it has no connection.
+/// fn show_closed(cx: &mut Exchange<'_, Sockets>, id: Id) -> Result<(), Fault> {
+///     cx.write(id, Client::CONNECTED, false)?;
+///     if let Some(result) = cx.member(id, Client::RESULT) {
+///         cx.write(id, result, 0x211)?;
+///     }
+///     Ok(())
+/// }
+/// # fn main() {}
+/// ```
+#[proc_macro_attribute]
+pub fn members(args: TokenStream, item: TokenStream) -> TokenStream {
+    family::member_constants(args.into(), item.into()).into()
+}
+
+/// Makes a structure a value of a block family's records, `State` (specification 48 RU-94): `#[repr(C)]`,
+/// with fields that are each a `State` and no padding between or behind them, so that any bytes are a
+/// value of it. All zero is the starting state.
+///
+/// ```
+/// use trust_plc::family::prelude::*;
+///
+/// #[derive(Clone, Copy, State)]
+/// #[repr(C)]
+/// pub struct Socket {
+///     sent: u64,
+///     handle: Handle,
+///     port: u16,
+///     connected: u8,
+///     _gap: u8,
+/// }
+/// # fn main() {
+/// let socket = Socket { sent: 1, handle: Handle::NONE, port: 0x0203, connected: 4, _gap: 0 };
+/// assert_eq!(socket.as_bytes(), [1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 3, 2, 4, 0]);
+/// # }
+/// ```
+///
+/// A gap that the compiler would fill is an error, as its bytes have no value:
+///
+/// ```compile_fail,E0080
+/// use trust_plc::family::prelude::*;
+///
+/// #[derive(Clone, Copy, State)]
+/// #[repr(C)]
+/// pub struct Socket {
+///     port: u16,
+///     sent: u64,
+/// }
+/// # fn main() {}
+/// ```
+///
+/// Also beside a macro `assert` of the library's own, which another crate may give it:
+///
+/// ```compile_fail,E0080
+/// use trust_plc::family::prelude::*;
+///
+/// macro_rules! assert {
+///     ($($any:tt)*) => {};
+/// }
+///
+/// #[derive(Clone, Copy, State)]
+/// #[repr(C)]
+/// pub struct Socket {
+///     port: u16,
+///     sent: u64,
+/// }
+/// # fn main() {}
+/// ```
+#[proc_macro_derive(State)]
+pub fn state(item: TokenStream) -> TokenStream {
+    family::state(item.into()).into()
 }
 
 #[cfg(test)]

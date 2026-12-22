@@ -36,6 +36,28 @@ macro_rules! state {
 }
 state!(u8, i8, u16, i16, u32, i32, u64, i64, f32, f64, Handle, ());
 
+/// What `#[derive(State)]` writes for the structure `$record` with the fields `$field`, whose padding
+/// `$padding` tells its author about.
+#[doc(hidden)]
+#[macro_export]
+macro_rules! __state {
+    ($record:ident, $padding:literal $(, $field:ty)*) => {
+        const _: () = {
+            // By this crate's paths: a macro or a crate of the library's own could bear a name.
+            const fn size<T: $crate::State>() -> usize {
+                $crate::__core::mem::size_of::<T>()
+            }
+            $crate::__core::assert!(
+                $crate::__core::mem::size_of::<$record>() == 0 $(+ size::<$field>())*,
+                $padding
+            );
+        };
+        // SAFETY: the derive writes this for a `#[repr(C)]` structure, which holds its fields in
+        // their order and padding. Each field is a `State`, and by its size it has no padding.
+        unsafe impl $crate::State for $record {}
+    };
+}
+
 // SAFETY: an array is its elements one after the other, without a gap.
 #[allow(unsafe_code)]
 unsafe impl<T: State, const N: usize> State for [T; N] {}

@@ -15,6 +15,7 @@ pub use members::{Buf, In, Named, Optional, Out};
 pub use trust_plc_abi::library::Handle;
 pub use trust_plc_abi::module::library::{BufferError, Id, Previous};
 pub use trust_plc_abi::State;
+pub use trust_plc_macros::{members, trust_family, State};
 
 use trust_plc_abi::module::library;
 
@@ -33,6 +34,10 @@ pub type RecordsMut<'c, F> =
 /// `KINDS` has a bit for each kind that the program has an instance of, so that code under a test of
 /// a kind's bit is linked only when the program needs it. An error ends the call with its fault,
 /// which is the program's (specification 44 NX-32).
+#[diagnostic::on_unimplemented(
+    message = "`{Self}` is a block family: implement `trust_plc::family::Family` for it",
+    label = "its code is missing"
+)]
 pub trait Family: Sized {
     /// The record that the instances share, such as the servers of one port; `()` for none.
     type Shared: State;
@@ -94,7 +99,104 @@ pub trait Family: Sized {
 }
 
 /// The code of a family that declares `converts_from`, and of no other: an online change from a
-/// version of the library whose records differ calls it (specification 48 RU-93).
+/// version of the library whose records differ calls it (specification 48 RU-93). Here the counts of
+/// version 1 had 32 bits:
+///
+/// ```
+/// # use trust_plc::family::prelude::*;
+/// #[trust_family(name = "counters", version = 2, converts_from = 1)]
+/// # #[kinds(Counter = "Tally.Counter")]
+/// # #[budget(exchange = "5us", operation = "1us", lifecycle = "100us")]
+/// # #[stages(largest = 4)]
+/// pub struct Counters;
+///
+/// impl Family for Counters {
+///     // ...
+/// #   type Shared = ();
+/// #   type Instance = u64;
+/// #   fn exchange<const K: u64>(_: &mut RecordsMut<'_, Self>, _: &mut Exchange<'_, Self>) -> Result<(), Fault> { Ok(()) }
+/// #   fn renumber<const K: u64>(_: &mut RecordsMut<'_, Self>, _: &mut Renumber<'_, Self>) -> Result<(), Fault> { Ok(()) }
+/// #   fn operation<const K: u64>(_: &mut RecordsMut<'_, Self>, _: &mut Operation<'_, Self>) -> Result<(), Fault> { Ok(()) }
+/// #   fn stop<const K: u64>(_: &Records<'_, Self>, _: &mut Stop<'_, Self>) -> Result<(), Fault> { Ok(()) }
+/// #   fn retire<const K: u64>(_: &Records<'_, Self>, _: &mut Retire<'_, Self>) -> Result<(), Fault> { Ok(()) }
+/// }
+///
+/// impl Converts for Counters {
+///     fn convert<const KINDS: u64>(
+///         records: &mut RecordsMut<'_, Self>,
+///         cx: &mut Convert<'_, Self>,
+///     ) -> Result<(), Fault> {
+///         let previous = cx.previous::<(), u32>()?;
+///         for id in cx.instances() {
+///             let running = cx.continues(id)?;
+///             if let Some(count) = running.and_then(|number| previous.record(number)) {
+///                 *records.record_mut(id) = u64::from(*count);
+///             }
+///         }
+///         Ok(())
+///     }
+/// }
+/// ```
+///
+/// The compiler refuses a family that declares the version without the code:
+///
+/// ```compile_fail,E0277
+/// # use trust_plc::family::prelude::*;
+/// #[trust_family(name = "counters", version = 2, converts_from = 1)]
+/// # #[kinds(Counter = "Tally.Counter")]
+/// # #[budget(exchange = "5us", operation = "1us", lifecycle = "100us")]
+/// # #[stages(largest = 4)]
+/// pub struct Counters;
+///
+/// impl Family for Counters {
+///     // ...
+/// #   type Shared = ();
+/// #   type Instance = u64;
+/// #   fn exchange<const K: u64>(_: &mut RecordsMut<'_, Self>, _: &mut Exchange<'_, Self>) -> Result<(), Fault> { Ok(()) }
+/// #   fn renumber<const K: u64>(_: &mut RecordsMut<'_, Self>, _: &mut Renumber<'_, Self>) -> Result<(), Fault> { Ok(()) }
+/// #   fn operation<const K: u64>(_: &mut RecordsMut<'_, Self>, _: &mut Operation<'_, Self>) -> Result<(), Fault> { Ok(()) }
+/// #   fn stop<const K: u64>(_: &Records<'_, Self>, _: &mut Stop<'_, Self>) -> Result<(), Fault> { Ok(()) }
+/// #   fn retire<const K: u64>(_: &Records<'_, Self>, _: &mut Retire<'_, Self>) -> Result<(), Fault> { Ok(()) }
+/// }
+/// ```
+///
+/// and one that has the code without the version, since nothing would call it:
+///
+/// ```compile_fail,E0277
+/// # use trust_plc::family::prelude::*;
+/// #[trust_family(name = "counters", version = 2)]
+/// # #[kinds(Counter = "Tally.Counter")]
+/// # #[budget(exchange = "5us", operation = "1us", lifecycle = "100us")]
+/// # #[stages(largest = 4)]
+/// pub struct Counters;
+///
+/// impl Family for Counters {
+///     // ...
+/// #   type Shared = ();
+/// #   type Instance = u64;
+/// #   fn exchange<const K: u64>(_: &mut RecordsMut<'_, Self>, _: &mut Exchange<'_, Self>) -> Result<(), Fault> { Ok(()) }
+/// #   fn renumber<const K: u64>(_: &mut RecordsMut<'_, Self>, _: &mut Renumber<'_, Self>) -> Result<(), Fault> { Ok(()) }
+/// #   fn operation<const K: u64>(_: &mut RecordsMut<'_, Self>, _: &mut Operation<'_, Self>) -> Result<(), Fault> { Ok(()) }
+/// #   fn stop<const K: u64>(_: &Records<'_, Self>, _: &mut Stop<'_, Self>) -> Result<(), Fault> { Ok(()) }
+/// #   fn retire<const K: u64>(_: &Records<'_, Self>, _: &mut Retire<'_, Self>) -> Result<(), Fault> { Ok(()) }
+/// }
+///
+/// impl Converts for Counters {
+///     fn convert<const KINDS: u64>(
+///         records: &mut RecordsMut<'_, Self>,
+///         cx: &mut Convert<'_, Self>,
+///     ) -> Result<(), Fault> {
+///         let previous = cx.previous::<(), u32>()?;
+///         for id in cx.instances() {
+///             let running = cx.continues(id)?;
+///             if let Some(count) = running.and_then(|number| previous.record(number)) {
+///                 *records.record_mut(id) = u64::from(*count);
+///             }
+///         }
+///         Ok(())
+///     }
+/// }
+/// ```
 #[diagnostic::on_unimplemented(
     message = "`{Self}` declares `converts_from`: implement `trust_plc::family::Converts` for it",
     label = "its `convert` is missing"
@@ -111,6 +213,17 @@ pub trait Converts: Family + calls::ConvertsFrom {
     ) -> Result<(), Fault>;
 }
 
+/// Lists the block families of a library, at the root of its crate, in the order in which the kernel
+/// runs them (specification 48 RU-93).
+#[macro_export]
+macro_rules! families {
+    ($($family:path),+ $(,)?) => {
+        const _: () = {
+            $($crate::__private::listed::<$family>();)+
+        };
+    };
+}
+
 /// The bytes that a staged record of `len` bytes takes in its family's queue (specification 44
 /// NX-28), which the bounds of `#[stages]` count (specification 48 RU-96): its length rounded up to
 /// 8, and 8 more.
@@ -123,9 +236,9 @@ pub const fn queued(len: u32) -> u64 {
 /// What a library's file with a block family imports with `use trust_plc::family::prelude::*;`.
 pub mod prelude {
     pub use super::{
-        queued, Buf, Buffer, BufferError, Convert, Converts, Exchange, Family, Form, Handle, Id,
-        In, Operation, Optional, Out, Previous, Reason, Records, RecordsMut, Renumber, Retire,
-        State, Stop,
+        members, queued, trust_family, Buf, Buffer, BufferError, Convert, Converts, Exchange,
+        Family, Form, Handle, Id, In, Operation, Optional, Out, Previous, Reason, Records,
+        RecordsMut, Renumber, Retire, State, Stop,
     };
     pub use crate::{
         Byte, Char, Date, Dt, Dword, Fault, FaultCode, LDate, LTime, LTod, Ldt, Lword, Str, Time,

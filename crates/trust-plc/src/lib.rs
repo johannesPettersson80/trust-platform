@@ -108,6 +108,13 @@ pub mod __private {
     pub use crate::places::{PlaceOf, PlaceVia};
     pub use crate::refs::{reference, reference_to, reference_value, reference_via};
     pub use crate::types::assert_value;
+    pub use trust_plc_abi::__state as state;
+
+    /// Compiles for a type that `families!` lists because it is a block family.
+    pub const fn listed<F: crate::family::Family>() {}
+
+    /// Compiles for a family that declares `converts_from` because it has a `convert`.
+    pub const fn converting<F: crate::family::Converts>() {}
 }
 
 /// A Rust POU's own fault (specification 48 RU-14): the number the POU chooses and two numbers of
