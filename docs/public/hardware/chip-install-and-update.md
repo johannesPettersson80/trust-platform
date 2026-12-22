@@ -7,7 +7,8 @@ updating the firmware keeps the chip's installed program, its retained values an
 
 | Task | Command | Link |
 | --- | --- | --- |
-| First install on a chip without truST | `trust-runtime firmware install --chip esp32c6 [--port <port>] <folder>` | USB, through the chip's own boot loader |
+| First install on a chip without truST | `trust-runtime firmware install --chip esp32c6 [--port <port>]` | USB, through the chip's own boot loader |
+| The same from VS Code | [Devices & Connections](../connect/communication-panel.md): **Install truST** on the chip | USB |
 | Update a chip that runs truST | `trust-runtime ctl --endpoint <endpoint> firmware <image> [--wait <seconds>]` | the control connection: USB or the network |
 
 The ESP32-C6 is the only chip that these commands install and update today
@@ -24,20 +25,25 @@ writes each where the chip's flash layout places it:
 | `partitions.bin` | `0x8000` | `0xAA 0x50`, a partition table |
 | `firmware.bin` | `0x10000`, the first firmware slot | `0xE9`, an ESP image |
 
-Use the folder of the same truST version as your `trust-runtime`: the chip refuses a program built
-by another release's toolchain and asks for the project to be rebuilt (see Versions below).
+Every truST release carries the folder: it is `firmware/esp32c6` beside `trust-runtime`, in the
+runtime package and in the VS Code extension. Use the one of the same version as your
+`trust-runtime`, which is what the command takes by itself: the chip refuses a program built by
+another release's toolchain and asks for the project to be rebuilt (see Versions below).
 
 ## First Install
 
 ```bash
-trust-runtime firmware install --chip esp32c6 ./trust-firmware-esp32c6
+trust-runtime firmware install --chip esp32c6
 ```
 
 | Option | Meaning |
 | --- | --- |
 | `--chip esp32c6` | the chip; `esp32c6` is the only value the command takes |
 | `--port <port>` | the chip's USB serial port, such as `/dev/ttyACM0`, a stable name under `/dev/serial/by-id/`, or `COM5`; without it, the command uses the one USB serial port with the chip's boot loader USB ID, `303A:1001` |
-| `<folder>` | the firmware folder |
+| `--name <name>` | what the chip is called in its network: up to 32 letters, digits and hyphens |
+| `--wifi <network>` | the Wi-Fi network that the chip joins; the command asks for the password and prints the control token that the chip gets |
+| `--reset-settings` | also erases the device settings and the pairings |
+| `<folder>` | another firmware folder than the one that came with this truST |
 
 The command writes through the chip's ROM download mode over its USB-Serial/JTAG port, with the
 espflash library that `trust-runtime` carries. No other tool is needed. In order, it:

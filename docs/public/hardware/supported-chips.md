@@ -24,8 +24,12 @@ firmware. The board's pins are named in `io.toml`, and the chip's own settings a
 | USB | the USB-Serial/JTAG controller, `303A:1001`: the first install, the control connection and resets, on one cable |
 | Network | Wi-Fi; the chip has no Ethernet |
 
-The chip file also lists the chip's UARTs, CAN (TWAI), SPI, I2C, ADC and PWM, and Bluetooth LE. No
-`io.toml` driver uses them yet.
+The C6 firmware includes GPIO, analog inputs, PWM, counters, CAN (TWAI),
+Modbus TCP and MQTT drivers. It has no analog output converter. Its MQTT
+driver supports process image mappings and refuses TLS and symbolic tag
+mappings. Check the installed firmware and the board's available pins
+before choosing a driver. A setting in the project editor alone gives no
+evidence that a particular board has been tested with your equipment.
 
 ### Memory
 
@@ -129,15 +133,15 @@ The firmware also carries out:
 
 Not available on the ESP32-C6 yet:
 
-- `io.toml` drivers other than `gpio`. A program that uses one does not start, and the chip reports
-  `the installed application uses the <driver> driver, which the C6 does not carry out yet`.
 - The web pages and the HMI.
 - OPC UA, Beckhoff ADS, the mesh and the runtime cloud, the historian and the Prometheus metrics,
   OpenOT telemetry, and `simulation.toml`.
 - Bluetooth: `[bluetooth] enabled = true` is accepted and does nothing yet.
 - Several runtimes on one chip.
-- VS Code: the extension and the debugger do not open a chip's USB link yet. These pages use
-  `trust-runtime` on the command line.
+
+In VS Code, use [Devices & Connections](../connect/communication-panel.md)
+to select a USB control connection. After **Connect**, check the runtime's
+state. Debugging requires separate support and permission on the controller.
 
 ## STM32U5A9
 

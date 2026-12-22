@@ -42,7 +42,9 @@ site = "site-b"
 Because the names are relative to the runtime's own site, a project whose runtimes are given a site
 keeps the names it already uses for its own runtimes. A target is cross-site when its site differs
 from the runtime's own site. The site is read when the runtime starts; `config.get` reports it as
-`runtime_cloud.site`, and changing it takes an edit of `runtime.toml` and a restart.
+`runtime_cloud.site`. In [Devices & Connections](../../connect/communication-panel.md#change-a-setting),
+open the runtime's **Settings** and type `site`. Save and restart the runtime for the change to take
+effect.
 
 ## WAN Allowlist Rules
 

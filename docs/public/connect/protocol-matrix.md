@@ -3,6 +3,12 @@
 This is the first page to open when you want to know what communication
 protocols and transport surfaces truST supports.
 
+Use [Devices & Connections](communication-panel.md#change-a-setting)
+to edit project files. Check the selected runtime's capabilities before
+applying a configuration. Modbus TCP is available. The Modbus RTU driver
+and serial unit scan are still planned. A USB control link lets VS Code
+talk to a PLC and does not provide a Modbus RTU bus.
+
 ```mermaid
 flowchart LR
     A[Need connectivity] --> B[truST runtime on the other side?]
@@ -89,6 +95,7 @@ variables are absent. A skipped gate supplies no hardware proof.
 | --- | --- | --- |
 | EtherCAT | deterministic fieldbus I/O | [EtherCAT](devices-and-fieldbus/ethercat.md) |
 | GPIO | direct edge/local pin mapping | [GPIO](devices-and-fieldbus/gpio.md) |
+| Analog, PWM, counter and CAN | voltages, duty cycles, pulse counts and CAN frames | [Analog, PWM, counters and CAN](devices-and-fieldbus/analog-pwm-counter-can.md) |
 | simulated | fake process inputs without hardware | [Simulated And Loopback](devices-and-fieldbus/simulated-and-loopback.md) |
 | loopback | fast local `%Q -> %I` sanity checks | [Simulated And Loopback](devices-and-fieldbus/simulated-and-loopback.md) |
 | multi-driver | one runtime talking to more than one driver family | [Multi Driver](devices-and-fieldbus/multi-driver.md) |

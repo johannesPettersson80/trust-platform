@@ -10,8 +10,7 @@ skinparam ranksep 40
 title truST Runtime: Beckhoff ADS Client Architecture
 
 package "Onboarding Surfaces" as onboardingSurfaces #Lavender {
-    component "VS Code ADS Panel\n(runtime-child webview)" as vscodeAdsPanel
-    component "Devices & Connections\nAMS Net ID + ADS port chooser" as networkCanvasAds
+    component "Devices & Connections\n(trust-devices: form, route,\nchoose variables)" as devicesAds
     component "Runtime Pane\nsingle selected runtime context" as runtimePane
     component "Setup Web Wizard\n/setup/ads on runtime host" as setupAds
     component "CLI Backend\ntrust-runtime ads ..." as adsCli
@@ -73,11 +72,9 @@ component "OPC UA Gateway" as opcua #Wheat
 component "Control/Debug + Historian" as surfaces #Wheat
 
 runtimePane --> runtimeTarget : owns runtime selection
-vscodeAdsPanel --> runtimeTarget : reads selected runtime\n(no second chooser)
-networkCanvasAds --> runtimeTarget : reads selected runtime
-networkCanvasAds --> commBrowse : comm.browse_symbols\ntarget AMS Net ID + ADS port
-networkCanvasAds --> onboardingEngine : selected symbols + same port\nimport into ads.toml
-vscodeAdsPanel --> runtimeControlClient : calls selected endpoint
+devicesAds --> commBrowse : comm.browse_symbols\ntarget AMS Net ID + ADS port
+devicesAds --> onboardingEngine : ticked variables + same port\nimport into ads.toml
+runtimePane --> runtimeControlClient : calls selected endpoint
 runtimeControlClient --> adsControl : JSON-line commands
 setupAds --> adsWebRoutes : HTTP calls on runtime host
 adsWebRoutes --> adsControl : same command handlers
@@ -163,7 +160,7 @@ note right of scan
     write intents for the worker.
 end note
 
-note right of vscodeAdsPanel
+note right of devicesAds
     Production-ready proof comes from the
     runtime-host Doctor plus deployed
     ADS status. Authoring-only laptop

@@ -26,17 +26,22 @@ No other tool is needed: `trust-runtime` writes the firmware through the chip's 
 
 ## 1. Install truST On The Chip
 
+In VS Code, open [Devices & Connections](../connect/communication-panel.md) and plug the board in. It
+appears under **Found around this computer**. Choose **Install truST**, give the chip a name and, if
+you want, your Wi-Fi network, and wait until its runtime stands on the canvas. The rest of this page
+does the same, and more, on the command line.
+
 Connect the board and run:
 
 ```bash
-trust-runtime firmware install --chip esp32c6 ./trust-firmware-esp32c6
+trust-runtime firmware install --chip esp32c6
 ```
 
 The command finds the board by the USB ID of its USB-Serial/JTAG controller, `303A:1001`. With no
 such port, or two, it stops and asks for the port:
 
 ```bash
-trust-runtime firmware install --chip esp32c6 --port /dev/ttyACM0 ./trust-firmware-esp32c6
+trust-runtime firmware install --chip esp32c6 --port /dev/ttyACM0
 ```
 
 It writes the boot loader, the partition table and the firmware, and resets the chip:
@@ -94,8 +99,8 @@ address = "%QX0.0"
 value = "FALSE"
 ```
 
-`gpio` is the only `io.toml` driver the chip carries out today. [Supported Chips](supported-chips.md)
-lists the pins the firmware keeps.
+See [Supported Chips](supported-chips.md) for the other C6 drivers, their
+limits and the pins the firmware reserves.
 
 Build the program image for the chip:
 

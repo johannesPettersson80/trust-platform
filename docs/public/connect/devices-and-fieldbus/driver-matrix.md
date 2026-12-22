@@ -11,6 +11,8 @@
 | `mqtt` | broker-backed event/message exchange | [MQTT](../external-systems/mqtt.md) |
 | multi-driver | one runtime using more than one driver family | [Multi Driver](multi-driver.md) |
 
+See the [protocol matrix](../protocol-matrix.md) for availability, including Modbus RTU.
+
 ## Selection rule
 
 1. Start with `loopback` or `simulated` when you are still proving logic.

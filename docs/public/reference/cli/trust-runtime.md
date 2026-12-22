@@ -389,7 +389,7 @@ Usage: trust-runtime discover [OPTIONS]
 ```
 
 `discover` searches for devices, truST runtimes, ADS, Modbus TCP, MQTT, OPC UA,
-EtherCAT, GPIO and computers, as the Discover pane of Devices & Connections
+EtherCAT, GPIO and computers, as **Search for devices** in Devices & Connections
 does, and prints what it finds by source.
 
 - `--only`: search only these sources, one or several, comma-separated or
@@ -404,7 +404,7 @@ does, and prints what it finds by source.
 - `--endpoint` and `--token`: run the search inside the runtime at that control
   endpoint, a chip on USB (`serial:///dev/ttyACM0`) too, instead of on this
   computer.
-- `--project`: use the choices that the project's Discover pane remembers
+- `--project`: use the choices that the project keeps for its search
   (`.trust-runtime/devices.toml`); `--show-ignored` shows the devices it
   ignores, and `--compare` compares the search with the project's configured
   devices instead of listing what it found.
@@ -506,22 +506,32 @@ trust-runtime bench t0-shm --samples 2000 --output json
 ### Firmware
 
 ```text
-Usage: trust-runtime firmware install [OPTIONS] --chip <CHIP> <FOLDER>
+Usage: trust-runtime firmware install [OPTIONS] --chip <CHIP> [FOLDER]
 ```
 
 `firmware install` installs truST's firmware on a chip on USB through the chip's
-own boot loader: the first install, which needs no truST on the chip. Its
-folder is the release's firmware folder for the chip, with `bootloader.bin`,
-`partitions.bin` and `firmware.bin`; `--chip` names the chip (`esp32c6`),
-`--port` its USB serial port, found by the chip's USB identity when it is the
-only one, and `--reset-settings` also erases the chip's device settings and
-pairings, so that it boots without a control token, pairing tokens or network.
+own boot loader: the first install, which needs no truST on the chip. It takes
+the firmware that came with this truST, or the folder that you name, with
+`bootloader.bin`, `partitions.bin` and `firmware.bin`.
+
+- `--chip`: the chip, `esp32c6`.
+- `--port`: its USB serial port, found by the chip's USB identity when it is the
+  only one.
+- `--name`: what the chip is called in its network, up to 32 letters, digits and
+  hyphens.
+- `--wifi`: the name of the Wi-Fi network that it joins. The command asks for the
+  password, which stays empty for an open network. The chip then gets a control
+  token, which the command prints once and every later connection needs.
+- `--reset-settings`: also erases the chip's device settings and pairings, so that
+  it boots without a control token, pairing tokens or network.
+- `--json`: reports each step as a line of JSON.
+
 Later updates go over the control connection, `trust-runtime ctl firmware`
 ([Control](#control)); [Install And Update truST On A
 Chip](../../hardware/chip-install-and-update.md) walks through both.
 
 ```text
-trust-runtime firmware install --chip esp32c6 ./trust-firmware-esp32c6
+trust-runtime firmware install --chip esp32c6 --name oven --wifi "Plant network"
 ```
 
 ### TLS
@@ -969,7 +979,7 @@ loader, and the command says so. The first install on a chip that does not run t
 through the chip's own boot loader:
 
 ```text
-trust-runtime firmware install --chip esp32c6 ./trust-firmware-esp32c6
+trust-runtime firmware install --chip esp32c6
 trust-runtime ctl --endpoint serial:///dev/ttyACM0 shutdown
 trust-runtime ctl --endpoint serial:///dev/ttyACM0 firmware ./trust-firmware-esp32c6/firmware.bin
 ```

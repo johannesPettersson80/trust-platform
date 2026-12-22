@@ -1559,6 +1559,9 @@ regions' ownership (§10.3) covers the retained region too.
 
 ### 10.4 The project's equipment design (`plant.toml`)
 
+Devices & Connections uses this design reader for equipment settings
+(specification 25 §5.9). The same instance path identifies an item in each view.
+
 `plant.toml` (format 2) holds the design choices shared by all views of an instance and not yet
 in PLC code:
 
@@ -2741,7 +2744,7 @@ Decided on 2 October 2026 while the user was away, approved by the user on 3 Oct
 - the historian, as the source for trends;
 - the VS Code connection to a running simulator or runtime;
 - the language server's knowledge of program symbols, and `trust-lsp.hmiBindings` (process
-  image and control symbols, used by Control Studio and Network Canvas).
+  image and control symbols, used by Control Studio and Devices & Connections).
 
 ### 17.2 Removed (decision 12)
 
@@ -3232,7 +3235,7 @@ this specification.
 ### 19.7 Source format
 
 The HMI's TypeScript and CSS files keep Prettier's format: the HMI Builder's and display's sources
-(`src/hmiBuilder`), the equipment files of the network canvas and the HMI's VS Code tests, the
+(`src/hmiBuilder`), the equipment files of Devices & Connections and the HMI's VS Code tests, the
 files that `npm run format:hmi` writes. CI's VS Code job checks them with `npm run
 format:hmi:check`, which reads the same files, after `npm ci` installs Prettier. A pull request
 that leaves one of them unformatted fails. (Until 5 December 2026, checklist G453, nothing ran the

@@ -2624,7 +2624,7 @@ firmware finds the newest record: a later firmware adds a setting as a new field
 `control.token` a text.
 `device.get` (Engineer) reports the stored settings with their sequence, the Wi-Fi password
 replaced by `password_set` and the control token by `token_set`; neither leaves the chip. `device.set {settings}` (Admin)
-checks the settings and stores them while the resource is Stopped, because the erase of a sector
+takes those two marks back as "keep the stored one" (specification 11, the device settings contract), checks the settings and stores them while the resource is Stopped, because the erase of a sector
 masks the interrupts (D.2); they apply at the chip's next boot. `device.reset` (Admin) resets the
 chip once its reply is sent, while the resource is Stopped and, while a client holds the deployment
 hold, only when its `hold` member names it (§11.2), and the chip boots with its stored settings,
@@ -2652,8 +2652,8 @@ a passive listing that reads USB descriptors and never resets or writes a board 
 2026). A chip that already runs truST is listed as a truST runtime, reachable over USB and, when it
 has a network, found on the network like any runtime (ARCH-12).
 
-The first install. `trust-runtime firmware install --chip <chip> [--port <port>] <folder>` writes
-the release's firmware folder of the chip (`bootloader.bin`, `partitions.bin`, `firmware.bin`)
+The first install. `trust-runtime firmware install --chip <chip> [--port <port>] [<folder>]` writes
+the firmware folder of the chip (`bootloader.bin`, `partitions.bin`, `firmware.bin`)
 through the chip's own boot loader, each file where the chip file's layout places it: on the
 ESP32-C6 through its ROM's download mode over USB-Serial/JTAG (the library of espflash), the boot
 loader at 0x0, the partition table at 0x8000 and the firmware into the first firmware slot at
@@ -2715,7 +2715,7 @@ updated to the newer. Versions compare as release versions, `major.minor.patch`,
 and the tools that open a device's link (`trust-dev test --device`, `trust-runtime conformance
 --device`) write the update to their error output and then carry out the request, for example
 `warning: the runtime runs truST 0.30.9 and these tools are truST 0.31.0: update the runtime to
-truST 0.31.0`, or `...: update these tools to truST 0.31.1` for a newer runtime. The Devices panel
+truST 0.31.0`, or `...: update these tools to truST 0.31.1` for a newer runtime. The Devices & Connections panel
 names the update in the runtime's inspector and offers `Update truST` only to a runtime that is to
 be updated, never an older truST to a newer runtime (specification 25).
 
@@ -2783,7 +2783,12 @@ example one whose memory the chip lacks, would otherwise reset the chip at every
 
 **TARGET-09 — Releases.** Each truST release includes the firmware for every supported chip, built
 from the same version as trust-runtime, with SHA-256 sums (owner, 16 October 2026:
-"the whole point was to release builds for stm32 and esp32").
+"the whole point was to release builds for stm32 and esp32"). The Release workflow builds the firmware
+of each chip that TARGET-04 can install, once, in a job of its own, and puts it beside `trust-runtime`
+as `firmware/<chip>` in every runtime package and in every VS Code extension, so that nobody has to
+find or download it. `trust-runtime firmware install` and Devices & Connections take it from there. The
+packages' own checks refuse a package without it. Today that is the ESP32-C6: the STM32U5A9 joins with
+its first installation from the tools.
 
 **TARGET-10 — No read-out protection.** The owner wants to see the code on a device: "we dont
 want read out protection, i want to be able to see the code" (16 October 2026). truST does not
@@ -2796,7 +2801,7 @@ computer is set up the way a chip is (TARGET-04), from the tools and without a t
 16 December 2026: "Shall we not fix the installation over ssh thru vscode?"). The computers source of
 the one search finds the computer (specification 11, "Computers"); an address is typed only for a
 computer that the search does not find. Rust performs every step; the panel starts it and shows each
-step's progress and result (specification 25 §5.12).
+step's progress and result (specification 25 §5.2).
 
 - **Computers.** Linux with systemd and an SSH server, on x86-64 (`linux-x64`), 64-bit ARM
   (`linux-arm64`) or 32-bit ARMv7 with the 32 double-precision registers of VFPv3-D32 (`linux-armhf`,
@@ -3959,7 +3964,7 @@ Additional modernization and Rust design sources consulted on 9 October 2026:
 | 0.63 | 25 October 2026 | The device settings on a chip (the portability checklist's T2; the owner's TARGET-02, 16 October 2026, and "do whats professional", 25 October 2026). TARGET-02: `device.toml`'s sections and keys with their checks, a key for hardware the chip lacks refused with the reason (ARCH-13); a chip keeps the file in two sectors with a sequence and a CRC-32, the newer whole record winning; `device.get` (Engineer) without the Wi-Fi password, `device.set` (Admin) while Stopped, applying at the next boot, and `device.reset` (Admin) after its reply; a computer refuses the three. |
 | 0.62 | 25 October 2026 | Installing and updating truST on a chip (the portability checklist's T4; the owner, 25 October 2026, on the five open questions: "do whats professional, compare to twin at and codesys and it must follow iec standard. so you deside"). TARGET-04: the first install, `trust-runtime firmware install`, writes the release's firmware folder through the chip's boot loader where the chip file places each part and erases the boot loader's selection; updates go over the control connection into the firmware slot that does not run, with `transfer.begin {"for": "firmware"}` and `firmware.install`, the image checked where it lies, its first bytes and the selection committed last, the chip reset after the reply, the new firmware on trial until its boot is done and rolled back by the boot loader otherwise, as ESP-IDF and embedded CODESYS and TwinCAT devices update; `capabilities` reports `firmware`, and `ctl firmware` runs the update and waits for the chip to run it. D.2: the ESP32-C6's boot loader is ESP-IDF v5.5.1's with rollback; `otadata`, `device_a`/`device_b`, `ota_0`/`ota_1` of 1,984 KiB, and the program store at 0x3F0000 of 4,128 KiB in two slots of 2,064 KiB, which supersedes decision O7 (a compiled program runs from at most 192 KiB of RAM, so no program loses room). H.2: the layout keys `firmware_b`, `firmware_select`, `device_a` and `device_b`. |
 | 0.61 | 25 October 2026 | Merged from the USB lane of 19 October 2026 (its 0.36). §7.4 (PORT-05): the rules of the client, the host side of the byte-stream link (checklist L1a, USB as a way to reach a runtime). Opening a serial port sets DTR on, then RTS off, and nothing else, so the open does not reset the chip; a request longer than the 8,192-byte frame is refused before it is sent, with the chip's own text; text on the port is skipped, 65,536 bytes of it at most; a wait is 5 seconds, and 120 seconds for the reply to `program.install`; a reply head is read whole with `transfer.get`, checked against its CRC-32 and SHA-256, and aborted with `transfer.abort` on any failure; a port that went away (a reset or a power cycle enumerates it again) is reported plainly. Specification 11 §6.8.1 names the `serial://` endpoint and `ctl install`. |
-| 0.60 | 25 October 2026 | The version rule (the portability checklist's T5; the owner's TARGET-05, 16 October 2026). TARGET-05: the tools and runtimes of one release belong together; the older of the two is to be updated to the newer, by release-version order; `trust-runtime ctl` and the tools that open a device's link say so on their error output and carry on; the Devices panel names the update in the inspector and offers `Update truST` only to an older runtime, never a downgrade. Before, nothing compared the versions, and the panel's tray would have offered `Update truST`, this tool's older firmware, to any runtime whose version differed. |
+| 0.60 | 25 October 2026 | The version rule (the portability checklist's T5; the owner's TARGET-05, 16 October 2026). TARGET-05: the tools and runtimes of one release belong together; the older of the two is to be updated to the newer, by release-version order; `trust-runtime ctl` and the tools that open a device's link say so on their error output and carry on; the Devices & Connections panel names the update in the inspector and offers `Update truST` only to an older runtime, never a downgrade. Before, nothing compared the versions, and the panel's tray would have offered `Update truST`, this tool's older firmware, to any runtime whose version differed. |
 | 0.59 | 25 October 2026 | `config.get` and `config.set` on a chip (the portability checklist's T7; a chip works exactly like trust-runtime, the owner, 16 October 2026). TARGET-07: a chip answers both from its installed program's deployment record with the keys every runtime has, in trust-runtime's spellings, by the same shared rules; it commits before the reply, its program takes the watchdog, the fault policy and the retain save interval at its next boundary, a program that has ended takes none, its hardware watchdog's interval follows a new cycle watchdog timeout, and a control token it is given is required from then on (specification 11, the runtime configuration contract). Before, a chip answered both with `unsupported request`, and the record's log level was read by nothing. Found with it on the computer: `config.set` took any text as `log.level`, and the computer's log kept the level it started with; both now follow the contract. |
 | 0.58 | 25 October 2026 | A program that a reset ended stays faulted after the boot (the portability checklist's T8; a chip works exactly like trust-runtime, the owner, 16 October 2026). TARGET-08: the boot starts the program and, before its first scan, faults it with `WatchdogTimeout` after a reset of the hardware watchdog when `runtime.watchdog.hang_action` is `fault`, as trust-runtime's supervisor faults a scan that did not return, and runs it with `abort`, as trust-runtime's service manager starts its process again; after a panic it faults with `ResourcePanic` and the panic's location, as trust-runtime faults a scan's panic, which no policy restarts. The safe outputs follow the watchdog's action after a hang and `[runtime.fault]` after a panic. Before, the chip ran its program again after either reset, so a hung or panicking program ran into the same fault in a loop of resets without saying so. |
 | 0.57 | 25 October 2026 | A time source for a device without a battery-held clock (the owner, 25 October 2026, "add a time source"; specification 44 checklist N15): TARGET-06 adds the computer at the other end of the control connection as a time source beside the time server of `device.toml`, its tools giving the device their clock with `clock.set` each time they open the connection; a device's clock that nobody set counts from `DT#1970-01-01-00:00:00` at power-up and `CURRENT_DT` reads it, as a computer's clock that nobody set does. Appendix D.2: the ESP32-C6's wall clock, SYSTIMER from the crystal while it runs and, over a reset, the time with the LP timer's ticks in RTC fast memory, whose 128 bytes now take 64 bytes from the heap's LP SRAM region (16,256 bytes); the C6's heap, and its reply capacity, is 180,160 bytes, its main heap's 64 KiB that the deleted engine's RAM code took now counted (the capacity left them out), and its descriptor offers the wall clock. |
@@ -4901,7 +4906,7 @@ every target (ARCH-14):
 | `discovery` | Discovery and the mesh (ARCH-12). |
 | `communication` | The communication services: the `io.toml` drivers, and Bluetooth devices where the chip has Bluetooth. |
 | `web-hmi` | The web pages and the HMI. |
-| `modbus-rtu` | The `modbus-rtu` driver on the chip's UARTs. |
+| `modbus-rtu` | Planned UART driver. See specification 52 §3 for implementation status. |
 | `ethercat` | The `ethercat` driver on a chip with an Ethernet controller. |
 | `opcua` | The OPC UA server and client (SERVICE-03). |
 | `ads` | The Beckhoff ADS client and server. |

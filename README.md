@@ -81,16 +81,14 @@ install the compiler toolchain on the first build, also without a network connec
 
 **On a Linux computer**
 
-Open **truST → Devices & Connections**. Existing runtimes appear automatically.
-Choose **Search for devices** for USB and network equipment and keep the devices
-you want. For a new computer, choose **Add host** on its preview.
+Open **truST → Devices & Connections** and choose **Search for devices**. Choose
+**Add** on the computer that it finds, then **Install truST**. The runtime then
+stands in its computer on the canvas, connected.
 
-To add a runtime manually, choose **Edit** and click **+** in an empty slot
-inside the computer. Choose **This computer** for a local program. On another
-Linux computer, choose **Install a runtime**. Select the program under
-**Target** and use the plug beside it to **Connect**. You can also connect
-from the runtime card in **Devices & Connections**. Both views share one
-connection. **Live Values** works as soon as you connect. Choose **Debug**
+To add something by hand, choose **Edit** and click the plus where it belongs: on
+the canvas, in a computer or at a runtime. Select the runtime under **Target** and
+use the plug beside it to **Connect**, or connect from its card in **Devices &
+Connections**. Both share one connection. **Live Values** works as soon as you connect. Choose **Debug**
 to attach the debugger separately.
 
 If the controller is empty, choose **Download**, then **Start**. On a
@@ -212,7 +210,8 @@ LIC-101's setpoint, and the level follows.</em>
 - The program opens TCP and UDP connections of its own with `Comm.TcpClient`, `Comm.TcpServer` and
   `Comm.UdpSocket`, and Devices & Connections shows each TCP connection's state, traffic and latest
   error with its cause.
-- Devices & Connections in VS Code finds, configures and wires the devices of a project.
+- Devices & Connections in VS Code shows a machine on one canvas: it finds computers, chips and devices, installs truST
+  on them, and changes every setting of a project.
 - OpenOT records values, alarms, messages and the audit trail in SQLite, PostgreSQL, TimescaleDB,
   MySQL, MariaDB, SQL Server or InfluxDB 3, over CA-verified TLS to a database server.
 - Prometheus metrics and historian files for monitoring.

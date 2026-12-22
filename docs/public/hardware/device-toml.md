@@ -11,6 +11,13 @@ stored on the chip, not in the project, so no Wi-Fi password or token reaches th
 | The device itself | `device.toml` | on the device |
 | The chip | `chips/<chip>.toml` | inside truST |
 
+In **Devices & Connections**, connect to the controller and select its runtime.
+Open **Device settings** to read the stored values. **Write to device** replaces
+the whole record, including credentials. It asks for confirmation and requires
+the PLC to be stopped. Check the controller's address before confirming.
+The settings take effect on the next boot. Saving the project leaves the chip
+unchanged.
+
 Pins are not device settings: `io.toml` names them, as on Linux.
 
 ## Example
@@ -109,7 +116,7 @@ Neither supported chip has Ethernet. The ESP32-C6 refuses the section with
 !!! warning "Keep the token"
     The chip asks for the token on every link, and a new `firmware install` keeps the stored
     settings. If the token is lost, install the firmware again with `--reset-settings` over USB:
-    `trust-runtime firmware install --chip esp32c6 --reset-settings <folder>` erases the device
+    `trust-runtime firmware install --chip esp32c6 --reset-settings` erases the device
     settings and the pairings, so the chip boots without a token, without pairing tokens and
     without a network, and its USB link takes every request again. Then write new settings with
     `ctl device-set`.
@@ -239,8 +246,9 @@ Name these values only when the firmware cannot detect them.
 - Stop the program first with `trust-runtime ctl shutdown`: storing the settings erases a flash
   sector, which masks the chip's interrupts, so the chip stores them only while it is Stopped.
 - `device-get` never shows the Wi-Fi password or the control token: in their place it shows
-  `password_set` and `token_set`. Keep your `device.toml` file on the computer, because the
-  password cannot be read back.
+  `password_set = true` and `token_set = true`. `device-set` takes these two back and keeps what the
+  chip has stored, so you can save the output of `device-get` to a file, change the name in it and
+  send it back without the password. The password is kept only for the Wi-Fi network it belongs to.
 - `device-reset` resets the chip 100 ms after its reply. The chip leaves its Wi-Fi network first,
   then boots with its stored settings and starts its installed program, as at any reset.
 

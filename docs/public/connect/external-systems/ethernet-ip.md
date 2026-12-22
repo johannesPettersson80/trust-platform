@@ -20,7 +20,8 @@ tags), Micro800 controllers and a route through more than one chassis are not su
    controller in its chassis (0 on a CompactLogix). A tag the runtime writes needs External Access
    Read/Write.
 
-2. Write `enip.toml` in the project folder:
+2. In **Devices & Connections**, open the runtime’s **Settings** and
+   select **EtherNet/IP**. The resulting `enip.toml` looks like this.
 
     ```toml
     [[connections]]

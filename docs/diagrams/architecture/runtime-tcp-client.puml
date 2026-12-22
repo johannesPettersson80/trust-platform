@@ -60,8 +60,8 @@ package "Control Requests" as requests #Honeydew {
 
 package "Devices & Connections" as devices #AliceBlue {
     component "trust-devices view\nTCP client / TCP server connections,\ntheir Link, Last error and counters\n(spec 25 §5.13)" as devicesView
-    component "Traffic drawer (webview)\nTrafficPanel, useSocketTraffic;\nsocketTraffic.ts: Refresh, Save capture…\n(spec 25 §5.13)" as trafficDrawer
-    component "Diagnosis drawer (webview)\nDiagnosisPanel, useSocketDiagnosis;\nsocketDiagnosis.ts: Diagnose again\n(spec 25 §5.13)" as diagnosisDrawer
+    component "Activity (webview)\nActivityView: Refresh, Save capture…\n(spec 25 §5.13)" as trafficDrawer
+    component "Diagnose (webview)\nthe item's action; its steps and\nthe cause stand in the panel\n(spec 25 §5.13)" as diagnosisDrawer
 }
 
 package "Resource Lifecycle" as lifecycle #MistyRose {
@@ -137,8 +137,8 @@ package "Clients of the traffic and the diagnosis" as trafficClients #Lavender {
     component "trust_runtime_client::traffic\na part as rows (time, cycle, direction,\nlength, hex, text); a capture read\npart by part, CRC-32 and SHA-256 checked" as trafficClient
     component "ctl traffic [--pcapng]\nprints the rows, writes the capture" as ctlTraffic
     component "trust_runtime_client::diagnose\nthe steps as lines in columns;\nctl diagnose prints them and the cause,\nends with 1 when a step failed" as diagnoseClient
-    component "trust-lsp.devicesTraffic\ntrust_devices::canvas::traffic: read,\ncapture written by the server, name\n(spec 25 §5.15)" as devicesTraffic
-    component "trust-lsp.devicesCanvasAct diagnose\ntrust_devices::canvas::diagnose: the steps\nin ctl diagnose's words, and the cause\n(spec 25 §5.15)" as canvasDiagnose
+    component "trust-lsp.devicesTraffic\ntrust_devices::traffic: read,\ncapture written by the server, name\n(spec 25 §5.15)" as devicesTraffic
+    component "trust-lsp.devicesAct\ntrust_devices::traffic: the steps\nin ctl diagnose's words, and the cause\n(spec 25 §5.15)" as canvasDiagnose
 }
 ctlTraffic --> trafficClient
 devicesTraffic --> trafficClient

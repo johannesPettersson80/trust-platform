@@ -21,7 +21,7 @@ Devices & Connections uses:
 
 | Link | Name |
 |---|---|
-| a driver of `io.toml` (Modbus TCP, Modbus RTU, MQTT, EtherCAT, GPIO, analog, PWM, counter, CAN, simulated, loopback) | `<protocol>:<position>`, its position in `io.toml` from 0, for example `modbus_tcp:0`, `mqtt:1` |
+| a driver of `io.toml` (Modbus TCP, MQTT, EtherCAT, GPIO, analog, PWM, counter, CAN, simulated, loopback) | `<protocol>:<position>`, its position in `io.toml` from 0, for example `modbus_tcp:0`, `mqtt:1` |
 | an ADS client connection | `ads:<connection>`, for example `ads:line` |
 | an OPC UA client connection | `opcua_client:<connection>` |
 | a TCP client block of the program (specification 49) | `tcp:<instance path>`, for example `tcp:Main.Logix.Client` |
@@ -31,13 +31,10 @@ Devices & Connections uses:
 | an EtherNet/IP message block of the program (specification 50) | `enip_msg:<instance path>` |
 | an S7 connection of `s7.toml` (specification 51) | `s7:<connection>`, for example `s7:press1` |
 
-Every driver of `io.toml` runs a link (26 October 2026, when the drivers every runtime shares
-joined the registry, specification 11 §6.5). The protocols of `io.toml` drivers are `modbus_tcp`,
-`modbus_rtu`, `mqtt`, `ethercat`, `gpio`, `analog`, `pwm`, `counter`, `can`, `simulated` and
-`loopback`. A driver's canonical name and its aliases (specification 11 §6.5) take its protocol's
-name: `modbus-tcp` and `modbus_tcp` are `modbus_tcp`, `modbus-rtu` and `modbus_rtu` are
-`modbus_rtu`, `mqtt-tcp` is `mqtt`, `ether-cat` and `ecat` are `ethercat`, and `sim` and `noop` are
-`simulated`. The driver name `none` attaches no driver and runs no link.
+Specification 11 §6.5 owns driver names and aliases. Each configured
+driver produces a link under its canonical protocol identifier. The name
+`none` selects no driver. The reserved `modbus_rtu` identifier does not
+indicate driver availability. See specification 52 §3.
 
 ## 3. The state of a link
 
@@ -175,7 +172,10 @@ The Comm library (`libraries/comm`) holds the block:
    first saw it. A Modbus TCP block and a raw MQTT input topic fill the image from its start and
    so declare every byte; the `loopback` driver, which copies the last output image over the
    input image, declares the image from its start as far as the output image the drivers get
-   reaches (27 November 2026: the analog, counter, CAN and loopback drivers declared nothing,
+   reaches, limited by configured input and output point counts. Generated
+   simulated inputs declare their input bytes, including a partial final byte.
+   Static simulation declares none (specification 11 §6.5).
+   (27 November 2026: the analog, counter, CAN and loopback drivers declared nothing,
    so neither a stale value nor an overlap of composed drivers, specification 11 §6.5, named
    them).
 

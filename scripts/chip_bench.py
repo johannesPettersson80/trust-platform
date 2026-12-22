@@ -7,11 +7,11 @@ no bench is configured: the run says so and passes, unless TRUST_CHIP_BENCH_REQU
 control token, when the chip's device settings hold one, comes from TRUST_CHIP_BENCH_TOKEN and is
 never printed.
 
-The install writes the parts where the chip file places them (`bootloader`, `partition_table`,
-`firmware`) and erases the boot loader's selection (`firmware_select`), as `trust-runtime firmware
-install` does, through `espflash`; the device settings and the program store are kept. After the
-boot the chip must answer `capabilities` with the workspace version as its confirmed firmware, and
-`status`.
+The install writes the files that `xtask portability build-firmware` made, the same that a release
+carries, where the chip file places them (`bootloader`, `partition_table`, `firmware`) and erases
+the boot loader's selection (`firmware_select`), as `trust-runtime firmware install` does, through
+`espflash`; the device settings and the program store are kept. After the boot the chip must answer
+`capabilities` with the workspace version as its confirmed firmware, and `status`.
 
 Usage: chip_bench.py <chip> --firmware-dir DIR [--out DIR]
 """
@@ -28,15 +28,8 @@ import tomllib
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
-# The chips the bench installs, with the firmware crate's boot loader and partition table.
-CHIPS = {
-    "esp32c6": {
-        "espflash_chip": "esp32c6",
-        "flash_size": "8mb",
-        "bootloader": ROOT / "firmware/trust-esp32c6/bootloader/bootloader.bin",
-        "partitions": ROOT / "firmware/trust-esp32c6/partitions.csv",
-    },
-}
+# The chips the bench installs, with espflash's name of each.
+CHIPS = {"esp32c6": "esp32c6"}
 BOOT_WAIT_S = 20.0
 REPLY_WAIT_S = 5.0
 
@@ -59,7 +52,7 @@ def install_commands(chip: str, port: str, folder: Path) -> list[list[str]]:
     """The espflash commands of an install of `folder` on `chip` at `port`: the selection erased,
     then each part written at its region's start."""
     regions = layout(chip)
-    espflash = CHIPS[chip]["espflash_chip"]
+    espflash = CHIPS[chip]
     select_start, select_bytes = regions["firmware_select"]
     commands = [
         [
@@ -139,20 +132,9 @@ def main() -> int:
         return 1 if required else 0
     token = os.environ.get("TRUST_CHIP_BENCH_TOKEN", "").strip() or None
 
-    chip = CHIPS[args.chip]
     args.out.mkdir(parents=True, exist_ok=True)
-    folder = args.out / "folder"
-    folder.mkdir(exist_ok=True)
+    folder = args.firmware_dir / "firmware" / args.chip
     with open(args.out / "steps.log", "w") as log:
-        (folder / "bootloader.bin").write_bytes(chip["bootloader"].read_bytes())
-        run(["espflash", "partition-table", "--to-binary", "-o", str(folder / "partitions.bin"), str(chip["partitions"])], log)
-        run(
-            [
-                "espflash", "save-image", "--chip", chip["espflash_chip"], "--flash-size",
-                chip["flash_size"], str(args.firmware_dir / "firmware.elf"), str(folder / "firmware.bin"),
-            ],
-            log,
-        )
         for command in install_commands(args.chip, port, folder):
             run(command, log)
     time.sleep(BOOT_WAIT_S)

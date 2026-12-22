@@ -827,6 +827,16 @@ The debug adapter SHALL preserve the following protocol and session contracts:
   cycle (`cycle_interval_ms`), also after a reload. It executes at least one cycle
   while active, does not hot-loop between deadlines, and remains responsive to
   stop requests.
+- The simulator connects what the project connects, with the code that
+  trust-runtime starts them with: the drivers of `io.toml`, the ADS,
+  EtherNet/IP, OPC UA and S7 clients that `runtime.toml` turns on, and what
+  `[runtime.sockets]` lets the program's socket blocks reach. A client that
+  trust-runtime refuses to start is refused here for the same reason, and
+  `fleet.topology` reports each one as trust-runtime does. The services with
+  which a runtime serves others are not started: the web server with the HMI,
+  the OPC UA and ADS servers, the mesh, discovery, OpenOT, the runtime cloud
+  and the realtime settings. They need a runtime of their own, which may be on
+  the same computer.
 - A `restart` request to the simulator's control server restarts its program as
   trust-runtime restarts one (specification 11 §6.7): cold with the starting
   values, warm with the retained values kept.

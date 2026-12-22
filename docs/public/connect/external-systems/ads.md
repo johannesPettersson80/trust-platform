@@ -26,25 +26,16 @@ Choose the direction first:
 This is the ADS client path. truST imports TwinCAT symbols and turns them into
 reviewed ST globals.
 
-1. Open **truST: Open Devices & Connections** and select the runtime that will
-   run the connection.
-2. Choose **Edit**, then the empty **+** inside that runtime. Choose **ADS client** under **Read tags from another PLC
-   or server**, or open the runtime-host setup page at `/setup/ads`.
-3. Discover the TwinCAT target. Broadcast discovery is easiest when UDP 48899 is
-   allowed; otherwise enter the TwinCAT IP and AMS Net ID manually.
-4. In **Devices & Connections**, choose the logical **ADS port** before browsing
-   symbols. Port `851` is the default PLC runtime; other examples include `301`
-   for an I/O server, `501` for NC/Motion, and `852` or later for additional PLC
-   runtimes. Each port is a separate ADS server with its own symbol namespace;
-   this setting does not search all ports.
-5. Add the route on the TwinCAT side so TwinCAT trusts the truST runtime host.
-   When the route is missing, **Browse tags** offers **Create route** with the
-   exact PowerShell, XML, or manual route values.
-6. Run the ADS Doctor from the runtime host.
-7. Choose the symbols in **Browse tags** and press **Add tags**: they are
-   imported into `ads.toml`, a cached symbol snapshot, and the single generated
-   ST file `src/generated/ads_generated.st`.
-8. Deploy or reload the project bundle, then verify `ads.status` and generated
+1. Open [Devices & Connections](../communication-panel.md) and choose **Search for devices**. When
+   the controller answers, choose **Add** on it. Otherwise choose **Edit**, then the plus at the
+   runtime that will run the connection, then **TwinCAT controller**, and type its address.
+2. When the controller does not know your computer yet, sign in once as its administrator, and truST
+   creates the route. **Create it on the controller instead** shows the steps by hand.
+3. Open **Choose variables** and pick the **ADS port**. Port `851` is the first PLC runtime, `852` the
+   second; `301` is the I/O server and `501` NC/Motion. Each port has variables of its own.
+4. Tick the variables that your program needs and save. They are imported into `ads.toml`, a cached
+   symbol snapshot, and the generated ST file `src/generated/ads_generated.st`.
+5. Deploy or reload the project bundle, then verify `ads.status` and generated
    value/`_quality` globals from the runtime.
 
 The selected server must expose Beckhoff Online Symbolism/Symbol Upload. An I/O
@@ -117,25 +108,9 @@ authoring-only until the runtime-host Doctor passes.
 
 ## VS Code Flow
 
-Everything happens in **Devices & Connections** (**truST: Open Devices &
-Connections**), on the runtime the connection belongs to:
-
-| Action | Use |
-| --- | --- |
-| The ADS node | Shows the connection state of that runtime's ADS client or server. |
-| **Edit → +** inside the runtime → **ADS client** or **ADS server** | Opens the typed form of the connection. |
-| **Browse tags** on an ADS client | Reads the target's symbol table, one ADS port at a time; **Add tags** imports the chosen symbols. |
-| **Create route** in Browse tags | Plans the missing AMS route for that runtime host. |
-
-The ADS Doctor runs on the runtime host, from its setup page (see below). An ADS
-connection always belongs to a runtime of the canvas, so nothing falls back to
-the laptop.
-When the selected runtime uses remote plain TCP control, VS Code does not send
-TwinCAT credentials over that channel. It fetches the runtime host identity with
-`ads.identity`, then runs the local `trust-runtime ads add-route --password-stdin`
-command so the password travels directly from the engineering computer to the
-PLC for that one AddRoute action. The runtime-host Doctor must still pass after
-that route is added before the device can be treated as production-ready.
+Use the [connection workflow](#trust-connects-to-twincat) above.
+After configuring the route, run ADS Doctor on the runtime host to verify
+communication from that host.
 
 ## Setup Web Flow
 

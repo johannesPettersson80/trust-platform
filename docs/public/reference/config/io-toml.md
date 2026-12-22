@@ -57,7 +57,7 @@ drivers = [
 Each entry takes `name`, `params` and, optionally, `enabled`. An entry with
 `enabled = false` stays in the file, but the runtime does not start that
 driver, and neither its start nor `trust-runtime validate` checks the driver's
-parameters. Devices & Connections' **Disable** writes it, and its **Enable**
+parameters. **Turn off** in Devices & Connections writes it, and **Turn on**
 turns the driver back on; an edit from the command line,
 `trust-runtime comm apply --action edit`, keeps it disabled. A save from the Web
 IDE's Settings tab, or of a module's settings or an MQTT, Modbus/TCP or EtherCAT

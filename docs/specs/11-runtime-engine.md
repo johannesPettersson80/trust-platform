@@ -493,6 +493,35 @@ pub trait IoDriver: Send {
 
 Multiple drivers may be composed (e.g., fieldbus + simulated I/O). The resource scheduler owns the driver(s) and invokes them at cycle boundaries.
 
+**Simulated and loopback sampling (truST driver behaviour).** These rules
+apply when the runtime runs the driver. Specification 44 NX-17 covers a
+WebAssembly host that supplies the process image itself.
+
+A point is one
+bit, starting at bit 0 of byte 0. An explicit `input_count` or `output_count`
+limits that side to 0 through 4096 points. Never grow the program image,
+overwrite neighbouring bits or change the program's outputs. A missing
+count leaves that side at the existing image width. With no parameters,
+`simulated` leaves the inputs alone and `loopback` mirrors the previous
+output image every scan, as before.
+
+* `simulated` defaults to `static`. Static leaves the input image available
+  for operator or plant values. `counter` presents the sample number, low
+  bit first, wrapping at the available bit width. `random` supplies a
+  repeatable sequence of pseudo-random samples. Neither mode feeds outputs
+  back into inputs.
+* `loopback` defaults to `mirror`. Mirror copies the last outputs on each
+  input read. `hold_last` samples the last available output when due and
+  keeps presenting that sample until the next update. Copy only the bits
+  present on both sides. A safe output handoff replaces the held sample.
+* For counter, random and hold_last, `scan_period_ms` is 1 through 60000 ms,
+  default 10 ms. Use the PLC time at the input boundary. Sample zero is at
+  the first read. Skip directly to the elapsed period after a time jump,
+  with no catch-up loop or drift. A backward clock starts a new sequence.
+  Time spent paused cannot advance the samples. Replay keeps its recorded
+  input image. The catalog, editor and runtime must agree on valid modes,
+  counts and periods.
+
 An `[[io.drivers]]` entry may set `enabled = false`: the driver stays
 configured, but the runtime does not start it, and neither its start nor
 `trust-runtime validate` checks the driver's parameters. An entry without
@@ -513,8 +542,9 @@ Composed drivers may fill the same bytes of the input image. Each driver fills
 the bytes that it declares (specification 42 §5 item 4): an input point or
 channel fills its own bytes, a Modbus/TCP block or a raw MQTT input topic fills
 the image from its start, and the `loopback` driver, which copies the output
-image over the input image, fills it from its start as far as the output image
-reaches.
+image over the input image, fills it from its start as far as both configured
+sides reach. Counter and random fill the configured input range. Count a
+partly used byte as touched, and preserve its other bits.
 Where the bytes of two enabled drivers overlap, both read into them in their
 order, so the later driver overwrites what the earlier one read there. A
 composition may mean this, so it is not refused. At each program start, the
@@ -532,9 +562,9 @@ lists each event's data under `warnings`, empty when there is none. The project
 still validates.
 
 The built-in driver registry exposes the stable canonical names `analog`, `can`,
-`counter`, `ethercat`, `gpio`, `loopback`, `modbus-rtu`, `modbus-tcp`, `mqtt`, `pwm`,
+`counter`, `ethercat`, `gpio`, `loopback`, `modbus-tcp`, `mqtt`, `pwm`,
 and `simulated` in sorted unique order. Accepted aliases resolve to the canonical name before
-validation or construction; this includes `sim`/`noop`, `modbus_rtu`,
+validation or construction; this includes `sim`/`noop`,
 `modbus_tcp`, `mqtt-tcp`, and `ether-cat`/`ecat`. The explicit driver name `none` selects no driver.
 Driver lookup trims surrounding whitespace and is ASCII-case-insensitive.
 Unknown and empty names are configuration errors. `none` is reserved and
@@ -1204,7 +1234,7 @@ product contracts into IEC language decisions or deviations.
     and write, 0 when absent; and `mock_fail_read` and `mock_fail_write`, which
     fail each read or each write, `false` when absent;
   - `selected_channels`, the channels that Devices & Connections picked
-    (specification 25 §5.2), which the driver does not read.
+    (specification 25 §5.4), which the driver does not read.
 
   Any other key, at the root or in a module, is refused with its place and the
   keys that its table takes, such as `io.params.modules[1].channel: unknown
@@ -1384,10 +1414,13 @@ Errors must not echo password contents.
 
 Client polling is at least 10 ms. Timeout is in the closed interval from 1
 through 60,000 ms. Every point declares one supported scalar type. The accepted
-type spellings are `bool`/`boolean`, `int`/`int16`, `dint`/`int32`,
-`lint`/`int64`, `uint`/`uint16`, `udint`/`uint32`, `ulint`/`uint64`,
-`real`/`float`/`float32`, `lreal`/`double`/`float64`, and `string`,
-matched after trimming and ASCII case folding. `access` and the legacy
+type spellings are `bool`/`boolean`, `sint`/`sbyte`/`int8`, `int`/`int16`,
+`dint`/`int32`, `lint`/`int64`, `usint`/`byte`/`uint8`, `uint`/`uint16`,
+`udint`/`uint32`, `ulint`/`uint64`, `real`/`float`/`float32`,
+`lreal`/`double`/`float64`, and `string`, matched after trimming and ASCII case
+folding. A point is read and written as the server's own type of that size. An
+`int` or `uint` point also reads a node of one byte with the same sign, whose
+every value it holds. `access` and the legacy
 `writable` alias are mutually exclusive rather than order-dependent; omission
 means read access. Access accepts `read`, `write`, and
 `read_write`/`readwrite`/`read-write`, with the same trimming and case-folding
@@ -1459,8 +1492,19 @@ and every position in an exact-length vector must be `Good`. Result order is
 interpreted as request order because the service response carries no separate
 point identity at that boundary.
 
-Client error classification is stable and ordered. Certificate failures map
-to `cert_untrusted`; browse access, readability, and unknown-node failures map
+A session opens in steps, and the client tells apart whose certificate is
+refused (OPC UA Part 4 §5.5.2, §5.6.2 and §6.1.3). The client accepts the
+server's when its store trusts it. The server may refuse the client's while the
+secure channel opens, often by hanging up without an answer, or with a
+certificate status when the session is created. On an endpoint with security,
+such a refusal after the endpoints were read is therefore the server's: `the
+server does not accept truST's certificate yet`. Only the server's
+administrator can lift it, so no login is asked for and no second attempt
+follows by itself; the answer of a browse names the certificate to accept.
+
+Client error classification is stable and ordered. A server that refuses the
+client's certificate maps to `client_cert_refused`; other certificate failures
+map to `cert_untrusted`; browse access, readability, and unknown-node failures map
 to `browse_denied`; identity, credential, and security-policy rejection during
 activation map to `auth_required`; absence of a matching supported endpoint
 maps to `unsupported_security_profile`; and remaining transport failures map
@@ -1603,7 +1647,9 @@ answering port is kept with a warning that no ADS port answered, instead of
 being hidden. Probing starts no new port once the search deadline has passed.
 An identified ADS target keeps its OS version and its fingerprint and the port
 that answered, not always 851. The ADS identify round is bounded by the
-requested timeout, and in a search by the search deadline.
+requested timeout, and in a search by the search deadline. A round asks this
+computer and every subnet at the same time, so an address that does not answer
+takes no time from the others.
 
 Protocol aliases are deterministic: Modbus hyphen/underscore forms select
 `modbus_tcp`; OPC UA server and client aliases remain distinct; MQTT broker
@@ -1666,10 +1712,24 @@ the owning source:
 - OPC UA leaf browsing retains the raw node ID and maps a supported scalar data
   type into the exact apply-facing type name. Browse failure retains the
   classified protocol error instead of returning an empty successful tree.
-- OPC UA browsing follows every `BrowseNext` continuation point until the server
-  has no more references for a node, within the configured depth and node bounds.
-  A depth or node bound that limits the tree adds a warning naming that bound;
-  the tree is never silently truncated.
+- OPC UA browsing starts at the server's `Objects` folder, or at the node that
+  the target's `start_node_id` names, and reads level by level until it has the
+  whole tree. It follows every `BrowseNext` continuation point, and asks a
+  server that takes only a few nodes at once in smaller parts. A node that leads
+  back to an earlier one is listed once with its content.
+- A device can have more than one answer holds. A walk ends after 4,000 nodes,
+  800,000 bytes or 8 seconds, whichever comes first, and each node whose content
+  it has not read then carries `unread: true`; the tree is never cut without a
+  sign. The content of such a node is read by a request whose `start_node_id` is
+  that node, and its paths start there. What the server says about itself (the
+  nodes `Server`, `Aliases` and `Locations` of OPC UA's own namespace) is listed
+  and left unread in the first place. A group with more entries than one answer
+  holds adds a warning that names the group and both numbers.
+- The properties of a variable, such as its engineering range, describe it and
+  are not listed; the variables that it is made of are. The type of a variable is
+  the scalar type that it is or is derived from, so a type of the server's own
+  and an enumeration are read as what they are; an array, a structure and a type
+  without a scalar base answer `unknown` and cannot be used.
 
 `comm.browse_symbols` schema version 1 requires a non-empty string protocol.
 Kind defaults to `symbols`; protocol and kind are trimmed, ASCII-case folded,
@@ -1714,6 +1774,31 @@ agree with the normalized auth mode. Each projected node preserves child
 order, raw NodeId, browse path, OPC UA type NodeId label, apply-facing scalar
 data type, and writable flag recursively; only its UI ID is sanitized.
 
+**The login and the certificate of a Test and a browse.** No answer gives a
+stored login, so a tool that tests or browses a connection of the project
+leaves the login out of the target and names the connection by its `name`. The
+runtime, or `trust-lsp` for a project on its own computer, then uses the login
+that the project's client file stores for the connection of that name, under
+the rules by which an apply keeps one ("Communication apply mutation and
+security" below): only for the same `endpoint_url`, only with the same
+security, and the password only beside its own user name. A target that differs
+in one of them gets no stored login, so a stored password never reaches another
+server and never travels over weaker security than it was saved for.
+`trust_server_certificate = true` in a target records the certificate that the
+server shows at this moment among the trusted ones of the client's store
+("The OPC UA client is one OPC UA application" above); every later session,
+whose target leaves the key out, accepts that certificate and no other. A tool
+on which the user trusts a server therefore sends that one request without a
+login, and the login only with the next one. A server that offers a login only
+is asked without one first, too: its certificate comes before the user types a
+password for it. When a browse fails with `client_cert_refused`, its `error`
+holds `client_certificate` with the `name` and the `thumbprint` (SHA-1, as OPC
+UA servers list it) of the client's own certificate and its bytes in `der`
+(base64), for a server that takes a file. No tool ever stores
+`trust_server_certificate = true` in the client file, which would accept
+whatever certificate the server shows from then on. (22 December 2026: "Trust
+certificate" in the canvas saved that key.)
+
 EtherCAT browsing selects a configured EtherCAT driver by its exact
 protocol-qualified instance identity, retaining the original `io.drivers`
 index when other protocols precede it. Without an instance it selects the
@@ -1740,15 +1825,15 @@ source at the same time and returns a search ID. `comm.search.status` returns
 each source's progress and every result found so far, so that a tool shows
 results while the search runs; `comm.search.cancel` ends the search. A search
 ends when every source has finished or when its deadline passes: 10 seconds by
-default, at most 60 seconds. A source still running at the deadline reports
+default, at most 60 seconds. A source that had more to ask at the deadline reports
 `timed_out` together with the results it already had. A search runs on the
 tool's own computer (`origin = this_host`) or inside a runtime
 (`origin = runtime`), which reaches the networks and buses of that runtime's
 computer. The command line runs the same search as `trust-runtime discover`,
 printing results as they are found (`--json` prints one JSON object per line),
 and `--only <source>,…` limits it to named sources. With `--project <dir>` the
-command reads `<dir>/.trust-runtime/devices.toml`, the choices that the Discover
-pane remembers (specification 25 §2): without `--only` it runs the sources named in
+command reads `<dir>/.trust-runtime/devices.toml`, the choices that the
+project keeps for its searches (specification 25 §2): without `--only` it runs the sources named in
 the remembered `protocols`, or every source when the file remembers none, and it
 leaves out the devices that the project ignores (`ignored`) unless
 `--show-ignored` is given. A remembered name that is not one of the eleven sources is
@@ -1756,7 +1841,9 @@ left out, because the command line runs no protocol that a runtime advertises; w
 no remembered name is left, the command refuses the search and asks for `--only`.
 
 A listening source (mDNS, Bluetooth, an ADS broadcast) listens until the search
-ends, at its deadline or on cancel, and reports each result as it arrives. The
+ends, at its deadline or on cancel, and reports each result as it arrives. Once it
+has asked all it asks and only listens, the deadline cuts nothing off: it has
+finished, and reports `found`. The
 150 ms window above applies only to a single `comm.discover` request.
 `comm.search.status`, `comm.search.cancel`, and a `comm.search.start` without a
 confirmed fieldbus scan need the Viewer role; a `comm.search.start` with
@@ -2103,8 +2190,8 @@ search did not find (`missing`), each found device that the project does not use
 (`unused`), and each found device whose identity differs from the configuration
 (`differs`), for example an EtherCAT SubDevice in another position or a Modbus
 device with another product code. The command line runs it as `trust-runtime
-discover --compare --project <dir>`, and the Discover pane marks each device
-card with the same comparison and, on request, lists it (specification 25 §2). The comparison is a
+discover --compare --project <dir>`, and Devices & Connections lists it under the
+options of its search, `Compare with project` (specification 25 §5.2). The comparison is a
 function of the search's devices and the project's devices alone: it reads no
 file and opens no connection, and the same inputs give the same lists in the
 same order.
@@ -2460,6 +2547,11 @@ proves deterministic software behavior only and is not evidence that physical
 EtherCAT hardware is available or production-ready.
 
 6. **Modbus/RTU**
+
+Implementation status is tracked in specification 52 §3. The following
+requirements describe the planned driver. A serial control link or a known
+link name alone must never advertise an installed RTU driver or unit scan.
+
 - Driver name: `modbus-rtu`, on every target (owner, 16 October 2026): a serial
   port of the operating system on Linux, macOS and Windows, for example
   `/dev/ttyUSB0` or `COM3`, and a UART of the chip on a board, for example
@@ -3876,7 +3968,10 @@ tools reach it as they reach a chip on the network (specification 34 ARCH-12 and
   compared in lower case. The install of a runtime over SSH (specification 34 TARGET-11) records
   its line in place of the lines that name its endpoint, or at the end, and the removal of truST
   from a computer deletes the lines whose endpoint's host is that computer, compared in lower case
-  and without the brackets of an IPv6 address; every other line stays as it is. The file and its
+  and without the brackets of an IPv6 address; every other line stays as it is. Devices & Connections
+  records a runtime there when the user trusts the certificate that it shows (specification 25 §5.2):
+  exactly that certificate is recorded, in place of an earlier one of the endpoint, and no token is
+  sent before. The file and its
   folder are made where they are missing, and the file is written whole, to a temporary file that
   then replaces it (17 December 2026, G747c).
 - **Its certificate.** `trust-runtime tls generate --project <dir>` makes a self-signed certificate
@@ -4057,8 +4152,9 @@ answers: when the chip runs the installed version from the installed slot and `c
 it prints `running version=<v> slot=<s> confirmed`; when `rolled_back` names the installed version it
 fails with `the runtime rolled the update back: truST <v> did not finish its boot, and the runtime
 runs truST <v> from slot <s> again`. `trust-runtime firmware install --chip <chip> [--port <port>]
-<folder>` installs truST on a chip that does not run it yet, through the chip's own boot loader
-(specification 34 TARGET-04).
+[<folder>]` installs truST on a chip that does not run it yet, through the chip's own boot loader, from
+the folder that it is given, else from the firmware that came with this truST (specification 34
+TARGET-04).
 
 `config.set` values trim surrounding whitespace and decode case-insensitive
 `null`, `true`, and `false`, followed by an in-range signed 64-bit decimal
@@ -4990,9 +5086,13 @@ none are stored; a chip that cannot read its newest record, such as one a later 
 refuses with `the stored settings of sequence <n> cannot be read: <reason>`, and one whose flash
 cannot read a sector of its settings with `the flash cannot read sector <n> of the device settings`
 (specification 34 TARGET-02). `device.set
-{settings}` (Admin) refuses, in this order: missing params; `invalid params: settings must be an
-object`; a settings object that does not read as `device.toml` (an unknown section or key, a value
-of the wrong type), as `invalid params: <reason>`; a hung resource; a resource that is not Stopped, as
+{settings}` (Admin) takes the settings as `device.toml` holds them or as `device.get` reported them:
+`password_set: true` in the place of `password`, for the Wi-Fi network of the same `ssid`, and
+`token_set: true` in the place of `token` keep the credential that the chip has stored, so that a
+tool can change one setting without a password that it never saw; `false` keeps none. It refuses, in
+this order: missing params; `invalid params: settings must be an
+object`; a settings object that does not read (an unknown section or key, a value
+of the wrong type, a credential to keep that the chip has not stored), as `invalid params: <reason>`; a hung resource; a resource that is not Stopped, as
 `resource_not_running`; a setting the chip cannot take, with the key and the reason, for example
 `network.ethernet: the ESP32-C6 has no Ethernet`; and a flash failure. It answers `{"status":
 "stored", "sequence": <n>, "applies": "boot"}`. `device.reset` (Admin) refuses a hung resource and
@@ -5550,10 +5650,10 @@ capability, and typed field definitions. Secret fields are marked as secret
 metadata, have no secret default, and never serialize a credential value.
 
 The schema registry is a closed, deterministic product contract. Its protocol
-order is `modbus_tcp`, `mqtt`, `ethercat`, `gpio`, `simulated`, `loopback`,
-`opcua`, `opcua_client`, `openot`, `discovery`, `mesh`, `realtime_t0`,
-`runtime_cloud`, `ads_server`, and `ads`. Protocol IDs and action IDs are
-unique. Filtering trims surrounding whitespace, folds ASCII case, and treats
+order is `modbus_tcp`, `mqtt`, `ethercat`, `gpio`, `analog`, `pwm`, `counter`,
+`can`, `simulated`, `loopback`, `opcua`, `opcua_client`, `openot`, `discovery`,
+`mesh`, `realtime_t0`, `runtime_cloud`, `ads_server`, `ads`, `s7`, and `enip`.
+Protocol IDs and action IDs are unique. Filtering trims surrounding whitespace, folds ASCII case, and treats
 hyphens as underscores; an unknown string selects no protocols, while a
 non-string protocol filter is malformed and must not silently return the
 unfiltered registry.
@@ -5561,8 +5661,8 @@ unfiltered registry.
 Each protocol has non-empty title, purpose, availability, primary category,
 configuration home, apply mode, lifecycle effect, and at least one category
 containing its primary category. The closed configuration homes are
-`io.toml`, `runtime.toml`, `opcua_client.toml`, and `ads.toml`; every protocol
-must route to the apply implementation that owns that home. The closed action
+`io.toml`, `runtime.toml`, `opcua_client.toml`, `ads.toml`, `s7.toml`, and
+`enip.toml`; every protocol must route to the apply implementation that owns that home. The closed action
 vocabulary is `add`, `edit`, `upsert`, `remove`, `disable`, `discover`,
 `browse_symbols`, `test`, `doctor`, and `route_script`. Actions are unique per
 protocol. `supports_test` is true exactly when `test` is advertised; a schema
@@ -5574,13 +5674,25 @@ non-empty. The closed field-type vocabulary is `string`, `secret`, `boolean`,
 default has the matching JSON shape. Required fields have a non-null default.
 Only `secret` fields carry `secret = true`; their default is always null and
 they are never required. Enum options are non-empty, unique strings containing
-the default. Number validation uses a complete integer range with `min <= max`
+the default. A number field may carry `options` too, the only numbers that it
+takes, each written as text, such as the bit rates of a CAN bus; a form offers
+them as choices. Number validation uses a complete integer range with `min <= max`
 and a default within that range. Endpoint validation is either `host_port` or
 `socket_addr`. A visibility predicate references another field in the same
 protocol and its comparison value is valid for that controlling field.
 
+An endpoint field may carry `validation.default_port`, the port that a form adds
+to an address typed without one. A field that only the user can fill, such as a
+device's address, carries `example`, which says what it takes. The form of a new
+connection shows the example in the empty field and never proposes the default,
+since a proposed address of somebody else's device would be saved unseen. The
+defaults of a protocol that `runtime.toml` or `io.toml` configures pass its own
+check, with one exception: `allow_anonymous` of the OPC UA server is false by
+default, so a new server needs a user name and a password, or the user's
+permission for clients without a login.
+
 The schema also carries the words of the add picker and of the setup forms
-(specification 25 §5.4 and §5.9), so that the tools show the words the catalog
+(specification 25 §5.14), so that the tools show the words the catalog
 gives instead of keeping a copy of them. These keys are an additive part of
 version 4: a client ignores a key it does not know, and a runtime that
 predates them omits them. `picker_groups` lists the picker's groups in their
@@ -5589,8 +5701,8 @@ canonical order; each group has a stable `id`, its `label`, whether it is
 
 | `id` | `label` | `advanced` | `protocols` |
 |---|---|---|---|
-| `devices_io` | `Devices and I/O` | false | `modbus_tcp`, `ethercat`, `gpio`, `simulated`, `loopback` |
-| `read_tags` | `Read tags from another PLC or server` | false | `opcua_client`, `ads` |
+| `devices_io` | `Devices and I/O` | false | `modbus_tcp`, `ethercat`, `gpio`, `analog`, `pwm`, `counter`, `can`, `simulated`, `loopback` |
+| `read_tags` | `Read tags from another PLC or server` | false | `opcua_client`, `ads`, `s7`, `enip` |
 | `share_values` | `Share truST values` | false | `opcua`, `ads_server` |
 | `messages` | `Send and receive messages` | false | `mqtt` |
 | `advanced` | `Advanced integrations` | true | `mesh`, `openot`, `realtime_t0`, `runtime_cloud` |
@@ -5601,69 +5713,83 @@ protocol's own `title` and `purpose` remain the words of its form.
 
 | Protocol | `title` | `badge` | `purpose` |
 |---|---|---|---|
-| `modbus_tcp` | `Modbus` | `MB` | `Connect PLCs, drives, meters, and remote I/O.` |
-| `ethercat` | `EtherCAT` | `EC` | `Connect EtherCAT drives, terminals, or remote I/O.` |
-| `gpio` | `GPIO` | `IO` | `Use Raspberry Pi or Linux controller pins.` |
-| `simulated` | `Simulated I/O` | `SIM` | `Practice and test without hardware.` |
-| `loopback` | `Loopback I/O` | `LOOP` | `Echo outputs back into inputs for quick checks.` |
-| `opcua_client` | `OPC UA client` | `UA IN` | `Read selected tags from another OPC UA server.` |
-| `ads` | `ADS client` | `ADS IN` | `Read tags from a TwinCAT or ADS PLC.` |
-| `opcua` | `OPC UA server` | `UA OUT` | `Share truST values with SCADA, HMI, or historians.` |
-| `ads_server` | `ADS server` | `ADS OUT` | `Share truST values with TwinCAT or ADS clients.` |
-| `mqtt` | `MQTT broker` | `MQTT` | `Send and receive process values through MQTT topics.` |
-| `mesh` | `Mesh / Zenoh` | `MESH` | `Configure a peer network; no live link is active until a runtime reports one.` |
-| `openot` | `OpenOT` | `OT` | `Configure OpenOT evidence output; no evidence is published until a runtime reports one.` |
-| `realtime_t0` | `Realtime T0` | `RT` | `Configure deterministic same-host exchange; no live exchange runs until a runtime reports one.` |
-| `runtime_cloud` | `Runtime cloud` | `CLOUD` | `Configure federation policy; no live link is active until a runtime reports one.` |
+| `modbus_tcp` | `Modbus` | `MB` | `Drives, meters, remote I/O and other PLCs.` |
+| `ethercat` | `EtherCAT` | `EC` | `Drives, terminals and remote I/O on EtherCAT.` |
+| `gpio` | `GPIO` | `IO` | `The pins of a Raspberry Pi or another Linux board.` |
+| `analog` | `Analog I/O` | `AN` | `Voltages at the analog lines of a board.` |
+| `pwm` | `PWM outputs` | `PWM` | `Dim, heat or drive a motor by switching fast.` |
+| `counter` | `Counters` | `CNT` | `Count pulses, or follow an encoder.` |
+| `can` | `CAN` | `CAN` | `Messages of drives, sensors and vehicles on a CAN bus.` |
+| `simulated` | `Simulated I/O` | `SIM` | `Practise and test without hardware.` |
+| `loopback` | `Loopback I/O` | `LOOP` | `Copies outputs back to inputs, for a quick check.` |
+| `opcua_client` | `OPC UA client` | `UA IN` | `Read and write tags of another OPC UA server.` |
+| `ads` | `ADS client` | `ADS IN` | `Read and write tags of a TwinCAT PLC.` |
+| `s7` | `Siemens S7` | `S7` | `Read and write values of an S7-300, 400, 1200 or 1500.` |
+| `enip` | `EtherNet/IP` | `EIP` | `Read and write tags of a Rockwell Logix controller.` |
+| `opcua` | `OPC UA server` | `UA OUT` | `Let SCADA, HMI and historians read this runtime.` |
+| `ads_server` | `ADS server` | `ADS OUT` | `Let a TwinCAT PLC read this runtime.` |
+| `mqtt` | `MQTT broker` | `MQTT` | `Send and receive values through an MQTT broker.` |
+| `mesh` | `Mesh` | `MESH` | `Share variables with other truST runtimes.` |
+| `openot` | `OpenOT` | `OT` | `Publish what happens in this runtime for OpenOT.` |
+| `realtime_t0` | `Realtime T0` | `RT` | `Give the cycle real-time priority on its computer.` |
+| `runtime_cloud` | `Runtime cloud` | `CLOUD` | `Decide what other sites may write here.` |
 
 `discovery` belongs to no group and carries no `picker`: the runtime discovery
 settings are edited from the runtime's `Runtime discovery` connection, not
-added as a protocol card (specification 25 §5.9 and §5.13).
+added as a kind of device (specification 25 §5.14).
 
-Every `enum` field carries `option_labels`, an object that gives each of its
-options the label that a form shows. The options of `on_error` read
-`Stop with fault` (`fault`), `Warn and continue` (`warn`), and `Ignore`
+Every field with options carries `option_labels`, an object that gives each of
+its options the label that a form shows. The options of `on_error` read
+`Stop with a fault` (`fault`), `Go on and warn` (`warn`), and `Go on`
 (`ignore`); `scheduler` reads `FIFO` (`fifo`), `Round robin` (`rr`), and
 `Default` (`other`); `source` reads `Heartbeat` (`heartbeat`) and `ST producer`
 (`st-fb`); `fence_mode` reads `Fenced` (`fenced`) and `Unfenced` (`unfenced`);
-and `profile` reads `Development` (`dev`), `Plant` (`plant`), and `WAN`
-(`wan`). Every other option is labelled with its value.
+`profile` reads `Development` (`dev`), `Plant` (`plant`), and `WAN` (`wan`);
+`connection_type` reads `Programming device (PG)` (`pg`), `Operator panel (OP)`
+(`op`), and `Other device (basic)` (`basic`); and `bitrate` gives each rate with
+its unit, such as `500 kbit/s` and `1 Mbit/s`. Every other option is labelled
+with its value.
 
 Every `json_array` field carries `list`, the words and the seed of its list
 editor: the `item_noun` that names one item, the `empty_text` shown while the
 list is empty, and the `item_template` that adding an item appends, whatever
 the list holds, so that a new item never copies another's values. A form shows
 these words, the option labels above and the item properties' labels below,
-and keeps no copy of them. The nouns of `connect`, `producer_instances`,
-`wan_allow_write`, `link_transports`, `cpu_affinity`, `expose`, `modules`,
-`mock_inputs`, and `selected_channels` are `peer address`,
-`ST producer block`, `WAN write rule`, `link transport`, `CPU index`,
-`global`, `module`, `mock frame`, and `channel`. Any other noun is the field's
-label in the singular, with its acronyms kept in capitals and its other words
-in lower case, such as `allowed client` for `Allowed clients` and `TLS ALPN`
-for `TLS ALPN`. The `connections` lists of `opcua_client` and `ads` read
-`No connections yet. Use Discover or Browse to add one instead of typing JSON.`,
+and keeps no copy of them. The nouns of `connect`, `clients`,
+`producer_instances`, `wan_allow_write`, `link_transports`, `cpu_affinity`,
+`expose`, `modules`, `mock_inputs`, `selected_channels`, `points`, `receive`,
+and `transmit` are `peer address`, `allowed client`, `ST producer block`,
+`WAN write rule`, `link transport`, `CPU index`, `global`, `module`,
+`mock frame`, `channel`, `variable`, `message`, and `message`. Any other noun is
+the field's label in the singular, with its acronyms kept in capitals and its
+other words in lower case, such as `published variable` for `Published
+variables` and `TLS ALPN` for `TLS ALPN`. The `connections` lists of `opcua_client` and `ads` read
+`No connection yet. Search finds the servers and their tags.`,
 the `ads_server` `expose` reads
-`No globals selected yet. Use Choose globals to pick project variables, or add a pattern manually.`,
+`Nothing is published yet. Choose variables of your program, or type a pattern such as global.*.`,
 since an empty list publishes no symbol, the `opcua` `expose` reads
-`No patterns: the server publishes every variable, at most Max nodes. Use Choose globals to pick some, or add a pattern manually.`,
-since a server without patterns publishes every variable ("OPC UA server
-surface, security, and cold start"),
-and every other list reads `No <label> yet. Add an item below.`, with the
-label's first letter in lower case unless its first word is an acronym. A list
+`Every variable is published. Choose some to publish only those.`,
+since a server without patterns publishes every variable, at most `max_nodes`
+("OPC UA server surface, security, and cold start"), the `points` of a PLC read
+`No variable yet. Add one for each value that your program needs.`,
+and every other list reads `No <item_noun> yet.`. A list
 whose items the catalog describes (below) starts a new item from that
 description. Any other list's template is the first item of the field's
 default, an empty string when that default is empty, and null for the
-`connections` lists, whose items come only from Discover or Browse.
+`connections` lists, whose items come only from a search or a choice of variables.
 
-The items of four lists are described, so that adding an item gives one that
+The items of twelve lists are described, so that adding an item gives one that
 the runtime's configuration accepts once it is filled in. A list of numbers
 carries `item_type` `unsigned`: each item is a whole number of 0 or more, and a
 new item is an empty string, which is not a number yet. A list of objects
 carries `item_fields`, the properties of an item in their order, each with its
-`id`, `label`, `type` (`string` or `enum`), whether it is `required`, and the
-`options` of an `enum`; none of them has a default, so a new item holds each
-property as an empty string. `item_one_of` names the groups of properties of
+`id`, `label`, `type` (`string`, `number`, `boolean` or `enum`), whether it is
+`required`, the `options` of an `enum`, and an `example` of what it takes where
+only the user knows it. A new item holds each property as text: the value that
+nearly everybody wants, such as the 8 bytes of a CAN message, and else an empty
+string. A form leaves an empty property that is not required out of the item,
+and takes a number also as `0x181`, as the identifiers of messages are
+written. `item_one_of` names the groups of properties of
 which an item sets exactly one, each with its `fields`, of which a new item
 holds only the first, and `unless`, the protocol's boolean field that, while
 on, lets an item set none of them. The descriptions follow the runtime's
@@ -5673,8 +5799,8 @@ configuration parser:
   `unsigned`; the parser reads a list of unsigned integers whose entries are
   unique.
 - `ads_server` `clients` (`[[runtime.ads_server.clients]]`): `ams_net_id`
-  (`AMS Net ID`, required), `source_ip` (`Source IP`), and `source_cidr`
-  (`Source CIDR`), with the group `source_ip`, `source_cidr` unless
+  (`AMS Net ID`, required), `source_ip` (`IP address`), and `source_cidr`
+  (`Network`), with the group `source_ip`, `source_cidr` unless
   `allow_unpinned_clients`; the parser requires one of the two, refuses both,
   and accepts neither only with `allow_unpinned_clients = true`.
 - `runtime_cloud` `wan_allow_write` (`runtime.cloud.wan.allow_write`):
@@ -5685,6 +5811,14 @@ configuration parser:
   (`Transport`), a required `enum` of `realtime`, `zenoh`, `mesh`, `mqtt`,
   `modbus-tcp`, `opcua`, `discovery`, and `web`, the transports the parser
   accepts.
+- `s7` `points` and `enip` `points` (`[[connections.points]]`): `var`
+  (`Variable`), the `address` (`Address in the PLC`) or the `tag`
+  (`Tag in the controller`), and the `type`, all required, and the `access`,
+  which starts as `read`. The form asks the type of a tag too, so that truST can
+  declare the variable (specification 50 §5 item 2).
+- `analog` `inputs` and `outputs`, `pwm` `outputs`, `counter` `inputs`, and
+  `can` `receive` and `transmit`: the keys of the entries of "Analog, PWM,
+  counter and CAN drivers" (§6.5).
 
 Schema defaults and apply validation are one contract, not separate sources of
 truth. Every directly applicable default set is accepted by its owning
@@ -5703,7 +5837,7 @@ presence marker before serialization. Schema filtering and configured-instance
 projection must never cause a persisted credential to appear in a response,
 diagnostic, or display name.
 
-The version-4 capability registry contains exactly the 15 registered
+The version-4 capability registry contains exactly the 21 registered
 communication protocols. Build availability, platform availability,
 configuration state, and operational evidence are distinct. Every protocol
 shown by default on the current platform must have a built backend; an unknown
@@ -5872,15 +6006,19 @@ edit is byte-identical. Disable retains the selected instance with
 For the I/O drivers in `io.toml`, edit changes the selected instance's
 parameters and keeps its `enabled`, so an edit of a disabled instance leaves it
 disabled. Add writes a new instance enabled, and upsert writes the instance
-that it adds or replaces enabled: Devices & Connections' **Enable** of a
-disabled instance is an upsert. Add, edit and upsert leave out a form's empty
+that it adds or replaces enabled: Devices & Connections' **Turn on** of a
+disabled instance is an upsert. When enabling an instance that stores
+`enabled = false`, change that flag in place to `true`, keeping comments,
+the driver's spelling and the rest of the table (specification 25 §5.3).
+Add, edit and upsert leave out a form's empty
 optional values as the I/O configuration routes do (section 6.9.7), with the
 stored values of the instance that the request replaces: the selected instance,
 or, for an upsert that selects none, the first instance of the driver; an add
 replaces none. A stored `client_id = ""` therefore stays where the form's
-client ID is empty (specification 32 §3). A protocol that `runtime.toml`
-configures writes its section from the request's parameters, `enabled` among
-them. (8 December 2026, checklist G533: an edit wrote the instance enabled, so
+client ID is empty (specification 32 §3). For a service in `runtime.toml`,
+an inspector save updates the changed parameters in its section, including
+`enabled` when edited. Preserve settings outside the form and leave
+unmodified implicit defaults absent. (8 December 2026, checklist G533: an edit wrote the instance enabled, so
 an edit of a disabled instance started it at the runtime's next start, and a
 stored `client_id = ""` was left out, which turned the identifier that the
 broker assigns into the runtime's own.)
@@ -5944,8 +6082,8 @@ that shows the server never holds it. The kept values count for the request's
 checks, so a server without anonymous access stays valid, and a new password
 alone changes only the password. Such a request whose `remove_login` is `true`
 keeps neither and writes only the login that it gives: without one, and without
-anonymous access, it is refused with `allow_anonymous` `Enable anonymous access
-for testing or set username/password.`, and nothing is written. `remove_login`
+anonymous access, it is refused with `allow_anonymous` `Set a user name and a
+password, or allow clients without a login.`, and nothing is written. `remove_login`
 is no setting of the server and is never written; in such a request a value
 other than `true` or `false` is refused with `remove_login` `Choose whether to
 remove the saved login.`, beside the request's other field errors, which are
@@ -6000,7 +6138,7 @@ disable, gives that instance's parameters as it stores them, in the same
 projection, as `params`, so that a form that stays open names them in its next
 request; the answer of a remove gives none. Devices & Connections names them in
 each request about a connection that a form showed, as the files or the runtime
-that the request writes reported them (specification 25 §5.9), so that an action
+that the request writes reported them (specification 25 §5.3), so that an action
 from a form made stale by another window, a text editor or the Web IDE never
 changes another connection that took the instance's place. (9 December 2026,
 checklist G549: a Remove of `modbus_tcp:0` from a form shown before another
@@ -6092,16 +6230,68 @@ binds a point where it holds a point of the same `var` and `node_id`. A point
 whose `var` the client binds to another node, and an OPC UA connection whose
 `name` the file holds for another endpoint, are written as given: the client
 file refuses them as a variable bound twice or a name declared twice, and the
-Add changes nothing. The Devices & Connections browse pane saves the nodes
-that it ticks as such an Add of one connection (specification 25 §11.2).
+Add changes nothing. `Choose variables` of Devices & Connections saves the nodes
+that the user ticks as such an Add of one connection (specification 25 §5.4).
 (12 December 2026, checklist G585: an OPC UA client Add wrote the client file
 with only the connection that it gave, so adding a second server's nodes
 removed every stored connection, its points and its login.)
 
+An `add` of `s7` or `enip` gives one PLC, the entry that the client's file gets
+after the ones it holds, and turns the client on. It writes what the user chose:
+a setting that the form keeps under `More settings` and that has its default is
+left out, and the PLC's slot always stands in the file of the S7 client, which
+requires it. A PLC that the client's reader refuses writes nothing, and the
+refusal names the field of the form that is wrong, without the place of the PLC
+in the file. `disable` and an `upsert` with `enabled` alone turn the client with
+all its PLCs off and on. (22 December 2026: neither client had a form, so a PLC
+of Siemens or Rockwell could only be added in a text editor.)
+
+An `edit` or a `remove` acts on one server of the ADS or the OPC UA client when
+its `instance_id` is `ads:<n>` or `opcua_client:<n>`, where `n` is the server's
+zero-based place among the connections of the client's file, and it gives no
+`connections`. A PLC of the S7 or the EtherNet/IP client has its name as
+`instance_id`, `s7:<name>` or `enip:<name>`, as its link has (specifications 50
+§9 and 51); an edit that gives it another name answers with the new
+`instance_id`. The server must still be the one that the caller showed: each of
+`name`, `endpoint_url`, `host`, `target_net_id` and `ams_port` that
+`expected_params` names equals the stored one, where a missing port is 851;
+otherwise the request is refused with `instance_id` `This connection changed
+since it was shown; open it again.` Such an edit writes only the parameters
+that differ from `expected_params`, and an empty one removes its key; a point
+that the request leaves as it was keeps its stored record. Every other server
+stays as it is written, and a mistake in one of them refuses nothing. A saved
+password stays only with its server, its security and its user name: an edit
+that changes one of them and gives no password is refused with `password`
+`The server, its security or its user name changed, so the saved password is not
+used. Enter it again.` The removal of the client's only server removes the
+client. A request without an `instance_id` is about the whole client. (22
+December 2026: the canvas shows each server as a device of its own, and a
+Remove of one server deleted every server of the client.)
+
+Each point of the ADS, the OPC UA, the S7 and the EtherNet/IP client binds a
+global variable of the program by name, and a runtime whose program lacks one of
+them does not start. An operation that changes the file of such a client therefore declares,
+in the same transaction, the variables that the program does not declare
+itself, each with the type of its point: the OPC UA client's in
+`src/generated/opcua_client.st`, the S7 client's in `src/generated/s7.st`, the
+EtherNet/IP client's, for each point that has a `type`, in
+`src/generated/ethernet_ip.st`, and the ADS client's in the interface that the symbol import generates
+(`src/generated/ads_generated.st`). A variable that no point binds any more
+while the program still uses it moves to `src/generated/without_device.st`, so
+that removing a device never breaks the program, and leaves that file when the
+program stops using it or a point binds it again. A file that would declare
+nothing is removed. A folder without `src`, such as the runtime's own copy of a
+project, gets no declarations, and neither does an ADS client whose symbol
+snapshots are not at hand. A save of the client's file in the settings of
+Devices & Connections writes the same declarations. (22 December 2026: a server
+added with its variables gave a project whose runtime refused to start with
+"global does not exist".)
+
 A successful `io.toml` authoring reply for `add`, `upsert`, and `edit` reports
 `instance_id` as the project-local identifier of the connection it wrote,
 `{protocol}:{index}`, where `protocol` is the canonical protocol ID and `index`
-is that driver's zero-based position in the written `io.toml`. Validate, a dry
+is that driver's zero-based position in the written `io.toml`. The reply for a
+PLC of the S7 or the EtherNet/IP client reports `{protocol}:{name}`. Validate, a dry
 run, and a refused request do not recompute the identifier and answer as before.
 
 ###### Offline communication operation and fleet-topology truth
@@ -6114,22 +6304,43 @@ disable, and removes the selected section and sidecar on remove. Configured
 OpenOT appears as configured evidence without a live payload. Offline results
 exclude passwords, tokens, source allowlists, and other secret-bearing fields.
 
-Offline topology requires a readable valid `runtime.toml`. A missing optional
-`io.toml` is an empty configured-driver set; a present malformed or unreadable
-file is an error rather than an empty topology. An enabled ADS or OPC UA client
-pointer requires its readable valid project-confined sidecar. Disabled pointers
-do not read or require their sidecars. Relative sidecars resolve from the
-selected project; absolute paths and normalized or symlink escapes reject
-before a read.
+A missing optional `io.toml` is an empty configured-driver set, and a file with
+a mistake is told as "A project with a mistake" below says. An enabled ADS,
+OPC UA, S7 or EtherNet/IP client needs its project-confined client file. A
+client that is turned off needs none: where its file can be read, each of its
+connections keeps its endpoint, with the health `disabled`, so that it can be
+turned on again, and a mistake in the file is no problem of the project.
+Relative client files resolve from the selected project; absolute paths and
+normalized or symlink escapes are refused before a read.
 
 The offline host and runtime are configuration evidence: source is `config`,
 runtime mode is `stopped`, health is `configured_policy`, and host/runtime live
 timestamps, runtime load, endpoint live payloads, and host temperature, uptime,
 and load are absent. Configured service and enabled-driver endpoints remain in
 configuration order with their offline detail and policy/disabled health.
-Offline links are sorted and deduplicated by stable link ID. A parser or
-sidecar failure reports the owned file and reason but never includes a secret
-value or publishes a partial topology.
+Offline links are sorted and deduplicated by stable link ID.
+
+###### A project with a mistake
+
+A mistake in one of the project's files hides nothing else of the project. The offline topology
+reads each file entry by entry with the reader that the runtime starts with, and each enabled I/O
+driver checks its own settings:
+
+- An I/O driver, S7 or EtherNet/IP connection that the runtime refuses keeps its endpoint, with the
+  health `refused` and the reader's reason as its detail.
+- A client (`ads`, `opcua_client`) with a refused connection has the health `refused`. Its
+  `params.connections` hold the connections that the runtime takes, and its
+  `params.refused_connections` name each other one with its `index`, its place among all
+  connections of the file, its `name`, `address` and `reason`; they stand apart because a form
+  writes `connections` back.
+- A mistake that belongs to no single connection is one of the runtime's `problems`, each with its
+  `file`, `message` and, for a text that is no TOML, the `line` at which the reading stopped. A
+  refused setting of `runtime.toml` leaves every other setting of the file in place. A client file
+  that is missing or outside the project is such a problem too, and nothing outside is read.
+
+The runtime itself still refuses to start with any of them. No reason holds the value of a
+credential, a login within an address, or a line of the file. Without a `runtime.toml` the folder is
+no project, which is an error.
 
 Fleet topology identity and roles come from the selected project and current
 runtime evidence. Configuration determines runtime identity, endpoint roles,
@@ -6169,7 +6380,7 @@ topology lists no service clients, since it has no runtime evidence.
 
 ###### Program socket blocks
 
-A running computer runtime's topology lists each socket block of its program among its endpoints,
+A running computer runtime's topology lists each socket block that its program declares among its endpoints,
 after its service clients, so that Devices & Connections shows the block like any other link
 (specification 49 §9, specification 42 §2): a `TcpClient` with kind `client`, protocol `tcp` and
 role `client`, a `TcpServer` with kind `service`, protocol `tcp_server` and role `server`, and a
@@ -6179,11 +6390,27 @@ role `client`, a `TcpServer` with kind `service`, protocol `tcp_server` and role
 `Comm.Link` block and the `comm.traffic` request take. Its `address` is where the block connects,
 its `Host` and `Port` (`10.0.0.5:44818`), or where it listens, its `LocalHost` and `Port`, with
 `0.0.0.0` for every interface (`0.0.0.0:2000`), or for a `UdpSocket` where it receives, its
-`LocalHost` and `LocalPort` (`0.0.0.0:5005`). Its `live` payload holds its link's counters
+`LocalHost` and `LocalPort` (`0.0.0.0:5005`).
+
+The SysSocket layer (specification 49 §14) holds a table of blocks ready, and each socket that a
+CODESYS program creates takes one of them. The topology lists such a block once the program has used
+it, with `library`, `SysSocket`, in its `params`. It stays listed after the program closed the
+socket, with the address that the socket had: its health is then `closed` and its detail `closed by
+the program`, or `error` and `closed by the program after a failed attempt`, since a CODESYS program
+closes a socket whose connection failed at once and tries again later. The blocks that listen on
+one address are one endpoint, whose ID holds that address
+(`endpoint:plc:tcp_server:SysSocket:0.0.0.0:2000`), since a listener takes several blocks for the
+clients that wait and one for each client that it accepted. It shows the block that tells most: one
+with a client, else one that failed, else one that waits. Its counters are those of all its blocks,
+and its detail names the number of clients when it has more than one. `comm.traffic` and
+`comm.diagnose` take the link of every block, listed or not.
+
+A block's `live` payload holds its link's counters
 (specification 49 §8 item 7): `connections` and `failures`, `bytes_in` and `bytes_out`, for a
 `UdpSocket` also `dropped`, the datagrams it dropped, and, once bytes went that way,
 `last_in_us` and `last_out_us`, when they last went in and out, in microseconds since 1970 (UTC),
-as `comm.traffic` gives a piece's time. While the block has a latest
+as `comm.traffic` gives a piece's time. A server that serves clients gives them in `clients`, each
+with its `address` (`10.0.0.9:51234`) and the `link` of its connection. While the block has a latest
 error, the payload also holds it (specification 49 §7): the block's `LastError` as `last_error`, the
 name its cause has in `Comm.SocketError` as `cause` (`Refused`), and what to check as `check`
 (`nothing listens on that port of the host: …`). For example `{"connections": 3, "failures": 37,
@@ -6253,12 +6480,22 @@ EtherCAT, and `owned_driver` otherwise. Display names use the trimmed `address`
 or `broker` when present; otherwise the first configured instance uses the
 protocol display name and later instances append their one-based ordinal.
 
-An enabled configured I/O endpoint binds to the corresponding enabled runtime
-health row while disabled configured rows consume no live-health ordinal.
-Healthy, degraded, and faulted driver evidence map to `connected`, `degraded`,
-and `error` with the underlying detail retained. Missing health is
+The report reads the drivers from `io.toml` at every request, while the program
+keeps the drivers it started with. An enabled configured I/O endpoint therefore
+binds to a running driver only when that driver has the same protocol and runs
+with exactly the saved parameters, whatever their order in the file; each
+running driver proves one endpoint, in configuration order. A device whose
+address or another parameter was changed after the start has no running driver:
+it is `configured_policy` until a restart, and never takes the health of the
+driver that ran before, nor that of a neighbour in the file. Healthy, degraded,
+and faulted driver evidence map to `connected`, `degraded`, and `error` with the
+underlying detail retained. A driver whose program has no inputs and outputs for
+it, and a hardware driver without a channel or message, has asked nobody: its
+healthy evidence maps to `idle`, not to `connected`. Missing health is
 `configured_policy`; a disabled endpoint is `disabled`, has no live sample,
-and does not advertise Test. Test support is true exactly for an enabled
+and does not advertise Test. While the program runs a driver that the file does
+not hold any more, because it was changed, turned off, or removed, the runtime
+reports `restart_to_apply: true`; the field is absent otherwise. Test support is true exactly for an enabled
 canonical Modbus TCP or MQTT endpoint, regardless of accepted hyphen,
 underscore, or ASCII-case spelling. Health-only endpoints use the same
 canonical protocol, role, health, ID, and Test rules.
@@ -6266,8 +6503,15 @@ canonical protocol, role, health, ID, and Test rules.
 **Siemens S7 and EtherNet/IP connections** (specifications 42 §2, 50 and 51).
 Devices & Connections receives one client endpoint for each configured S7
 and EtherNet/IP cyclic connection, using its link identity, name, protocol
-(`s7` or `enip`) and configured destination. A running program's EtherNet/IP
-messages use `enip_msg` and their own instance paths. These endpoints
+(`s7` or `enip`) and configured destination. Its parameters give every setting
+of the connection, one that the file leaves out with its default, and its
+points, each with its variable, its address or tag, its type where the file
+gives one, and its access, so that a form and the canvas show the PLC as the
+client uses it. While the program runs, its live evidence gives the points as
+those of an ADS or OPC UA client are given ("Fleet endpoint parameters" below):
+each variable with its value as Structured Text writes it, while the client
+holds a good one, and with the reason of its trouble. A running program's
+EtherNet/IP messages use `enip_msg` and their own instance paths. These endpoints
 belong to their reporting runtime. A project can show its configured cyclic
 connections offline. An offline configuration or an unavailable reading
 does not establish a connection. Use only the corresponding link's own
@@ -6279,7 +6523,8 @@ I/O snapshot live evidence exists only when both a snapshot and a nonzero
 observation timestamp exist. It reports exact input, output, and memory counts
 and at most eight deterministic samples in input-then-output-then-memory order.
 Each sample retains direction, optional name, canonical IEC address, and either
-the debug-form scalar value, an error object, or `unresolved`. Bit, byte, word,
+the value as Structured Text writes it, such as `TRUE` or `7`, an error object,
+or `unresolved`. Bit, byte, word,
 double-word, long-word, fixed-byte, and wildcard addresses preserve area and
 size without inventing a bit coordinate for non-bit values.
 
@@ -6340,6 +6585,16 @@ connected with zero degraded points to `connected`, faulted to `error`,
 connected with degraded points and all transitional live states to
 `degraded`, and disabled/configured to `configured_policy`.
 
+Each entry of the live connection array also gives its own `health`, by the
+mapping above, and `detail`, the reason that the client gives for it, so that a
+server that fails is told apart from its neighbours. Its `points` are the
+variables of the connection in the project's order, each with its name (`var`),
+its latest `value` as Structured Text writes it (`TRUE`, `21.5`), and `problem`,
+the reason why that value is not current, else null. Since a device can have
+thousands of variables, the list holds the first 64 and those of the others that
+have a problem, at most 256 in all; `point_count` and `degraded_points` count
+every one. The sample of the I/O image gives its values in the same form.
+
 Live summary counts, connection arrays, and freshness timestamps are computed
 only over the configured connections and their matched status rows. Extra or
 stale status rows from an earlier configuration do not affect `connected`,
@@ -6374,6 +6629,11 @@ route transport, and OPC UA security is false only for policy `none`. ADS
 external identity uses the target AMS Net ID; OPC UA external identity uses the
 sanitized endpoint URL. Their link status follows the matching per-connection
 health contract above and never derives from an unrelated status row.
+
+The runtime's own mesh endpoint is `connected` while its session is ready and at
+least one peer is live, `connecting` while the ready session has found nobody,
+`degraded` while the session is not ready, and `configured_policy` without mesh
+evidence.
 
 Configured mesh targets are `configured_policy` without mesh evidence,
 `connected` only when the exact target or its embedded peer identity is in the
@@ -7206,6 +7466,19 @@ and security" above). It pins the selected runtime-host AMS identity, canonicali
 merged snapshot set, and generates one deterministic ST interface. Local point
 names and their generated quality names are unique across every connection.
 
+An import into a connection that the project has already keeps what is stored.
+A selected symbol that a point of the connection reads keeps that point whole:
+its variable, access, update mode and every other setting. A point that names no
+symbol, but an index group and offset, stays. A symbol that is no longer
+selected loses its point. The connection keeps its `transport`,
+`insecure_transport`, `auto_add_route` and a stored `local_net_id`, and a port
+that the file leaves out stays left out where it is 851. Only a new symbol gets
+a new point, whose variable takes a name that neither the program nor another
+point has, compared without regard to case. The write acknowledgement is asked
+for new points alone. (22 December 2026: choosing one more symbol renamed the
+variables of the symbols chosen before, set their access back, and stored an
+encrypted connection as `transport = "plain"` with `insecure_transport = true`.)
+
 Imported ADS scalar descriptors project to the corresponding supported IEC
 BOOL, signed and unsigned integer, REAL/LREAL, bit-string, and STRING type
 names defined by [Data Types](02-data-types.md). STRING capacity and every
@@ -7214,6 +7487,9 @@ read, write, or read-write access are serialized without silently changing the
 selected capability. Malformed current configuration, missing selection,
 unacknowledged writes, invalid descriptor metadata, or generation mismatch
 fails before an artifact is returned.
+
+The report of an apply names in `added_variables` the variables that the import
+declared for the new points, in the order of the points.
 
 A successful apply then enables the ADS client in the selected project's
 `runtime.toml`: it sets `[runtime.ads]` `enabled = true`, `config_path =
@@ -8553,6 +8829,28 @@ authentication rejection, malformed envelope, oversized response, mismatched
 response ID, or missing Boolean `ok` is a command error and must not be
 flattened to `stopped`. Failure to read or parse the managed project's control
 credential is likewise an error. The PID file is advisory process metadata.
+A refused token, or an answer that is no control response, while the fleet
+commands have not started this runtime, so that its PID file does not exist,
+comes from another program at this one's endpoint, for example a runtime of
+another project on the same computer: the error says so (`another program answers
+at <endpoint>`). A start takes this runtime for one that does not run, whatever
+the program at its endpoint answers, also when it stays silent.
+
+`fleet runtime start` says why a runtime does not start. Before it builds the
+program it checks that the runtime's ports are free: the port of its control
+endpoint and, while its web page is enabled, the port of `[runtime.web] listen`.
+A start that a port of another program, an error of the project's program or the
+runtime's own end stopped answers with the status `stopped` and a `failure`, ends
+with exit status 1 and leaves no PID file. `failure.reason` is a sentence, which
+is also the `message`; `failure.place` names the `file` and `line` of the first
+error that the build reports; `failure.ports` gives for `control` and `web` the
+port that is `taken` and one that is `free`, which no other runtime of the fleet
+uses. A runtime that ends before its control endpoint answers gives the last line
+beginning with `Error: ` that it logged after this start. Devices & Connections
+gives the runtime the free ports in one step (specification 25 §5.10): the endpoint
+and the `web_port` of its entry in `fleet.toml`, and `[runtime.control] endpoint`
+and `[runtime.web] listen` of its `runtime.toml`; every other line of both files
+stays as it is.
 
 `fleet runtime stop` ends the managed process, so it sends `shutdown` with
 `{"exit": true}`; a plain `shutdown` would leave the process running with its
@@ -9476,7 +9774,7 @@ name their driver.)
 A save through the routes that take the configuration as structured drivers
 (`POST /api/io/config`, `POST /api/ide/io/config` and the runtime-cloud I/O
 saves) keeps each driver's `enabled` (section 6.5), so a driver that the user
-disabled, as Devices & Connections' Disable leaves one, stays disabled. A read
+disabled, as Devices & Connections' `Turn off` leaves one, stays disabled. A read
 gives each driver's `enabled`; the runtime-cloud proxy passes on a remote
 runtime's answer as it gives it, so a driver of a runtime that gives no
 `enabled` has none. A driver of a save that names `enabled` is written as it
