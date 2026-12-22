@@ -15,6 +15,8 @@ pub struct ResourceRunner<C: Clock + Clone> {
     simulation: LiveSimulation,
     thread_init_hook: Option<Arc<dyn Fn() -> Result<(), RuntimeError> + Send + Sync>>,
     hang_action: crate::watchdog::HangAction,
+    /// The thread that checks the scan and the operations, while the watchdog is enabled.
+    hang_supervisor: Option<supervisor::HangSupervisor>,
     program_loader: Option<ProgramLoader>,
     /// Whether the next restart loads the installed program instead of restarting the one in the
     /// runtime: the program stopped, or the last load did not end in a started program.
@@ -60,6 +62,7 @@ impl<C: Clock + Clone> ResourceRunner<C> {
             simulation: LiveSimulation::default(),
             thread_init_hook: None,
             hang_action: crate::watchdog::HangAction::default(),
+            hang_supervisor: None,
             program_loader: None,
             reload_required: false,
             missing_program: None,
@@ -288,6 +291,8 @@ impl<C: Clock + Clone> ResourceRunner<C> {
         if !self.reload_required {
             return self.restart(mode);
         }
+        // No program starts beside a call that did not return (specification 44 NX-33).
+        self.runtime.refuse_beside_a_hung_operation()?;
         // A failed load leaves `reload_required` set, so the next restart loads again.
         if !self.load_installed(mode)? {
             self.restart_with_retain_store(mode)?;
@@ -312,10 +317,13 @@ impl<C: Clock + Clone> ResourceRunner<C> {
         // the new program fails to start after the slot changed, so that the next load finds it.
         // Sharing it withdraws the method commands queued for the program that stopped (§21.2).
         let exchange = self.runtime.hmi_exchange();
+        // The resource keeps its communication worker, which its supervisor checks.
+        let worker = self.runtime.communication_worker().clone();
         let loaded = loader(&mut self.runtime, mode);
         if let Some(exchange) = exchange {
             self.runtime.set_hmi_exchange(exchange);
         }
+        self.runtime.set_communication_worker(worker)?;
         let started = loaded?;
         self.cycle_interval = started.cycle_interval;
         self.runtime.set_cycle_interval(self.cycle_interval);
@@ -359,10 +367,10 @@ impl<C: Clock + Clone> ResourceRunner<C> {
         let stop = Arc::new(AtomicBool::new(false));
         let state = Arc::new(Mutex::new(ResourceState::Boot));
         let last_error = Arc::new(Mutex::new(None));
-        let supervision = Arc::new(supervisor::ScanSupervision::new(
-            state.clone(),
-            last_error.clone(),
-        ));
+        let supervision =
+            supervisor::ScanSupervision::new(state.clone(), last_error.clone())
+                .with_worker(self.runtime.communication_worker().clone());
+        let supervision = Arc::new(supervision);
         let clock = self.clock.clone();
         let simulation_speed = self.timing.simulation_speed();
         let (cmd_tx, cmd_rx) = command_channel();

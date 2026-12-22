@@ -65,6 +65,7 @@ mod install;
 mod live;
 mod observer;
 mod online_change;
+mod operations;
 mod process_io;
 mod program;
 mod reload;
@@ -108,6 +109,7 @@ pub use host::RunnerPlatform;
 pub use install::{check_image_retained_values, newest_checkpoint, newest_checkpoint_payload_len};
 pub use live::DeviceLiveValues;
 pub use online_change::{unwired_binding, Candidate, ChangeMemory};
+pub use operations::{OperationWorker, Operations};
 pub use process_io::ProcessIo;
 pub use reload::{Loaded, ProgramLoader};
 pub use retain::CycleRetain;
@@ -540,8 +542,9 @@ where
 
     /// One pass of the loop: it reads the wake token, advances a pending install by one step, serves
     /// the requests that have arrived up to a due boundary, takes the program's boundary when it is
-    /// due, advances a pending retained checkpoint by one step, does the platform's idle work, feeds
-    /// the hardware watchdog and waits until the next boundary or a wake (PORT-03).
+    /// due, advances a pending retained checkpoint by one step, does the platform's idle work and the
+    /// operations of the program's library code that are due, feeds the hardware watchdog and waits
+    /// until the next boundary or a wake (PORT-03).
     ///
     /// The wait never outlasts the watchdog's feed interval, so the loop feeds it in every state,
     /// also while the program is stopped, paused or faulted (TIME-04). A pass that served
@@ -574,6 +577,9 @@ where
         self.step_retain();
         self.step_hash();
         self.shell.idle();
+        if let Some(operations) = self.cycle.operations() {
+            operations.run_due(&self.clock);
+        }
         self.shell.feed();
         self.fault_on_shell_defect();
         if more_frames || self.shell.install_pending() {
@@ -597,6 +603,10 @@ where
         }
         if let Some(due) = self.shell.idle_due(self.clock.now()) {
             // The platform's idle work is due then, a network's timer (specification 34 ARCH-12).
+            deadline = deadline.min(due);
+        }
+        if let Some(due) = self.cycle.operations().and_then(Operations::next_due) {
+            // An operation of the program's library code is due then (specification 44 NX-27).
             deadline = deadline.min(due);
         }
         self.shell.wait_until(deadline, token)

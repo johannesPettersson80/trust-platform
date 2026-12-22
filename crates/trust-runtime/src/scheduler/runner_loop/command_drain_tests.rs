@@ -51,7 +51,15 @@ fn a_boundary_serves_only_the_commands_queued_when_it_begins() {
     };
     started.wait();
     let state = Arc::new(Mutex::new(ResourceState::Running));
-    drain_commands(&mut runner, &state, &mut false);
+    let last_error = Arc::new(Mutex::new(None));
+    let supervision = supervisor::ScanSupervision::new(state.clone(), last_error.clone());
+    let shared = LoopShared {
+        stop: &AtomicBool::new(false),
+        state: &state,
+        last_error: &last_error,
+        supervision: &Arc::new(supervision),
+    };
+    drain_commands(&mut runner, &shared, &mut false);
     ended.store(true, Ordering::Release);
     client.join().expect("the client ends");
     assert_eq!(

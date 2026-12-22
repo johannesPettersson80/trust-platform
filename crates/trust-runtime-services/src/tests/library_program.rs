@@ -1,6 +1,6 @@
 //! A program with library code for the tests of the cycle, of the loop and of a recording's
-//! allocations (specification 44 §8.11): a hand-written image, with stand-ins for its body and for
-//! its block family's exchange.
+//! allocations (specification 44 §8.11): a hand-written debug image, with stand-ins for its body and
+//! for its block family's exchange and operation.
 //!
 //! ```text
 //! PROGRAM Main                                    (* the task Fast of 10 ms *)
@@ -10,6 +10,7 @@
 //!     Client : TcpClient;                         (* 8, its RxBuffer bound to Telegram *)
 //!     Telegram : ARRAY[0..7] OF BYTE;             (* 48 *)
 //! END_VAR
+//! Count := Client.Received; Out := Count.0;       (* one statement, on line 1 of main.st *)
 //!
 //! FUNCTION_BLOCK TcpClient                        (* of the family sockets of Comm *)
 //! VAR_OUTPUT Received : USINT; END_VAR            (* member 0, at 0 *)
@@ -19,11 +20,11 @@
 
 use alloc::vec;
 use alloc::vec::Vec;
-use core::cell::Cell;
+use core::cell::{Cell, RefCell};
 
 use trust_plc_abi::kernel::{Entry, LibEntry, StandIn, LIBRARY_API};
 use trust_plc_abi::library::{form, Buffer, LibCx};
-use trust_plc_abi::module::{run, GENERATION};
+use trust_plc_abi::module::{run, stmt, GENERATION};
 use trust_plc_abi::{Cx, FaultCode, KernelApi, RefValue, AREA_INSTANCES};
 use trust_runtime_core::native::image::{
     type_kind, AreaRecord, CodeImage, EntryKind, EntryRecord, FamilyRecord, FileRecord, Image,
@@ -48,6 +49,7 @@ macro_rules! entry {
 
 entry!(copying, |cx, areas| {
     let view: &[Cell<u8>; 56] = areas.view(cx, AREA_INSTANCES)?;
+    stmt(cx, 0)?;
     view[0].set(view[8].get());
     view[1].set(view[8].get() & 1);
     Ok(())
@@ -55,8 +57,9 @@ entry!(copying, |cx, areas| {
 
 entry!(nothing, |_, _| Ok(()));
 
-/// The module: the body at code offset 0, the exchange at 8 and the initialization at 32.
-pub struct Module(LibEntry);
+/// The module: the body at code offset 0, the exchange at 8, the operation at 12 and the
+/// initialization at 32.
+pub struct Module;
 
 impl ModuleCode for Module {
     fn entry(&self, offset: u32) -> Option<Entry> {
@@ -68,7 +71,11 @@ impl ModuleCode for Module {
     }
 
     fn library_entry(&self, offset: u32) -> Option<LibEntry> {
-        (offset == 8).then_some(self.0)
+        match offset {
+            8 => Some(LibEntry::standing_in::<Counts>()),
+            12 => Some(LibEntry::standing_in::<Operates>()),
+            _ => None,
+        }
     }
 }
 
@@ -101,6 +108,33 @@ impl StandIn for Counts {
     }
 }
 
+std::thread_local! {
+    /// The calls of the operation: the reasons and the monotonic clock of each.
+    pub static OPERATED: RefCell<Vec<(u32, i64)>> = const { RefCell::new(Vec::new()) };
+    /// What the operation asks for: after how many nanoseconds it is to run again, and whether it
+    /// has work left.
+    pub static ASKS: Cell<(Option<i64>, bool)> = const { Cell::new((None, false)) };
+}
+
+/// The operation: it notes its call and asks for what the test sets. No test needs 1,000 calls, so a
+/// loop that never leaves the operation ends its test there and does not fill the memory.
+struct Operates;
+
+impl StandIn for Operates {
+    fn call(cx: &mut LibCx) -> u32 {
+        OPERATED.with_borrow_mut(|calls| {
+            assert!(calls.len() < 1_000, "the loop does not leave the operation");
+            calls.push((cx.call, cx.now_ns));
+        });
+        let (again_after, more) = ASKS.get();
+        if let Some(after) = again_after {
+            cx.deadline_ns = cx.now_ns + after;
+        }
+        cx.more = u32::from(more);
+        0
+    }
+}
+
 /// The program of `bytes`, [`image`]'s, calling the kernel functions `api`. Its tables are checked
 /// as the admission checks them, which still refuses a program with library code (specification 44
 /// §10.2, step 5).
@@ -114,8 +148,7 @@ pub fn program<'i>(bytes: &'i [u8], api: &'static KernelApi) -> NativeProgram<'i
         max_statements: 1_000,
         trusted_keys: &[],
     };
-    let module = Module(LibEntry::standing_in::<Counts>());
-    NativeProgram::new(image, module, &device, api).expect("the program is built")
+    NativeProgram::new(image, Module, &device, api).expect("the program is built")
 }
 
 /// The image of the program above. The types: `USINT` 0, `BOOL` 1, `BYTE` 2, `ARRAY[*] OF BYTE` 3 and
@@ -181,9 +214,9 @@ pub fn image() -> Vec<u8> {
         }],
         &0u32.to_le_bytes(),
     );
-    // `Main.Out`, the fourth symbol, at `%QX0.1`.
+    // `Main.Out`, the fifth symbol, at `%QX0.1`.
     let out = IoBindRecord {
-        symbol: 3,
+        symbol: 4,
         area: 2,
         size: 0,
         byte: 0,
@@ -197,7 +230,8 @@ pub fn image() -> Vec<u8> {
     writer.finish().expect("the image builds")
 }
 
-/// The symbols, the types, the block family and the other tables that every image has.
+/// The symbols, after the one of the POU's sources, the types, the block family, the body's statement
+/// with its file, and the other tables that every image has.
 fn write_names(writer: &mut ImageWriter, strings: &mut StringPool) {
     let mut symbol = |canonical, display, type_index, offset, size| SymbolRecord {
         canonical: strings.add(canonical),
@@ -210,8 +244,14 @@ fn write_names(writer: &mut ImageWriter, strings: &mut StringPool) {
         owner: 0,
         offset,
         size,
-        parent: 0,
+        parent: 1,
         pou: NONE,
+    };
+    let sources = SymbolRecord {
+        area: 0,
+        parent: NONE,
+        pou: 0,
+        ..symbol("@MAIN", "Main", 0, 0, 0)
     };
     let main = SymbolRecord {
         flags: SYMBOL_PROGRAM,
@@ -220,6 +260,7 @@ fn write_names(writer: &mut ImageWriter, strings: &mut StringPool) {
         ..symbol("MAIN", "Main", 7, 0, 56)
     };
     let symbols = [
+        sources,
         main,
         symbol("MAIN.CLIENT", "Main.Client", 5, 8, 40),
         symbol("MAIN.COUNT", "Main.Count", 0, 0, 1),
@@ -261,13 +302,26 @@ fn write_names(writer: &mut ImageWriter, strings: &mut StringPool) {
         type_index: 5,
         area: 6,
         offset: 8,
-        variable: 1,
+        variable: 2,
         reserved: 0,
     };
     writer.table(&[instance], &[]);
-    writer.table::<StmtRecord>(&[], &[]);
+    let statement = StmtRecord {
+        file: 0,
+        pou: 0,
+        start_line: 1,
+        start_column: 1,
+        end_line: 1,
+        end_column: 26,
+    };
+    writer.table(&[statement], &[]);
     writer.table::<RetainRecord>(&[], &[]);
-    writer.table::<FileRecord>(&[], &[]);
+    let file = FileRecord {
+        label: strings.add("main.st"),
+        source_offset: NONE,
+        source_length: 0,
+    };
+    writer.table(&[file], &[]);
     let figure = MemoryFigure {
         areas: 120,
         stack: 64,

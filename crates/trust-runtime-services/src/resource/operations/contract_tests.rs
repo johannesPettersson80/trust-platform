@@ -135,6 +135,23 @@ fn a_hung_scan_refuses_every_resource_request() {
     assert_eq!(*host.pending_restart.borrow(), None);
 }
 
+/// Specification 44 NX-33: a refusal says what did not return, here an operation of library code.
+/// Catches one that blames the scan thread, which runs on.
+#[test]
+fn a_refusal_names_the_operation_that_did_not_return() {
+    let mut host = FakeHost::running();
+    host.hung = true;
+    host.hung_call = "operation of the family 'sockets' of the library 'Comm'";
+    let refused = restart(1, Some(json!({"mode": "warm"})), &host);
+    assert_eq!(
+        refusal(&refused).0,
+        Some(
+            "operation of the family 'sockets' of the library 'Comm' did not return; the runtime \
+             process must be restarted"
+        )
+    );
+}
+
 #[test]
 fn restart_checks_its_parameters_before_the_resource() {
     let mut host = FakeHost::running();

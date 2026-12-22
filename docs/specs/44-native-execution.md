@@ -1,6 +1,6 @@
 # 44 — Native execution: compiled programs and the kernel
 
-- **Status:** 0.95 (0.1 approved by the owner on 22 October 2026, "implement the checklist"; 0.2 to
+- **Status:** 0.96 (0.1 approved by the owner on 22 October 2026, "implement the checklist"; 0.2 to
   0.9 make exact what the implementation of milestones M1 and M2 decided within that design,
   Appendix B; the kernel interface version 2 of 0.7 approved by the owner on 23 October 2026; the
   release images of 0.10 and the M5 request context chosen by the owner on 23 October 2026; the
@@ -2638,7 +2638,9 @@ lifecycle call outside an online change is the program's fault (specification 11
   refuses it (NX-29).
 - **The communication worker:** it publishes a deadline for each call it makes, the call's start plus
   the watchdog's timeout; a debugger's hold does not suspend it, since the operations run through the
-  hold. The same supervisor checks it as it checks the cycle's: a call still running one check
+  hold. A call that runs when the watchdog is enabled has the timeout from then on, and one that runs
+  when it is disabled has no deadline any more. The same supervisor checks it as it checks the
+  cycle's, also while the resource waits faulted: a call still running one check
   interval after its deadline is hung. The resource is then Faulted with `WatchdogTimeout`, whose
   detail names the library, the family and the part that did not return, and `hang_action` applies.
   The declaration ends every wait for that call: a quiescing stops waiting (NX-27), an online change
@@ -2647,8 +2649,11 @@ lifecycle call outside an online change is the program's fault (specification 11
   frees what the call can still reach, its family's state block and staging queue and the handles
   that the family owns, and it keeps the module, the context and the resources that the call can
   still use. The supervisor latches the condition apart from any cycle's deadline: no output image is
-  committed and no automatic restart runs, and the scan thread applies the fault's output policy
-  (specification 11 §6.6) at its first chance, also when no quiescing waits and while the debugger
+  committed (a scan that runs then ends where it checks its output-commit deadline, before its values
+  reach a link, and at the latest before its first driver)
+  and no automatic restart runs, and the scan thread applies the fault's output policy
+  (specification 11 §6.6) at its first chance, without waiting for its next cycle, also when no
+  quiescing waits and while the debugger
   holds the program. A later return of the call clears nothing. The worker serves every family, so
   no operation runs again in that runtime process: with `hang_action` `fault`, the requests that
   would run library code again (`start`, `restart`, an online change) are rejected with the stable
@@ -3546,6 +3551,7 @@ call of library code by a misuse is reported as the runtime error `LibraryMisuse
 | 0.93 | 22 December 2026 | §8.11 NX-25, NX-32: the detail of a misuse names the function, the argument and its value, and the first one is reported, as the runtime error `LibraryMisuse` with the stable code `runtime_library_misuse`. Before, the text said only that the detail names the function and the argument, and the fault would have reached the user as an invalid execution state. NX-26: `buffer` checks the area before the generation, as today's runtime does since interface version 10, so that a buffer in a call's own variable is not reported as another program's; a number of the compiler's own members, such as `__CLASS`, is no member; a `Buffer` names its instance and member instead of a number that the kernel would have to look up, and each use checks the reference again; it takes an in-out `ARRAY[*] OF BYTE` only. A `TIME` that a member's address cannot hold is not written. NX-28, NX-34: a staged record holds at most 28 bits of bytes (`0x0FFF_FFFF`), which leaves its form room beside its length. |
 | 0.94 | 23 December 2026 | §5.8: a subrange's detail names its base type by its kind, as the build always wrote it. The runtime read the number as an index into the type table, so that the I/O view, the simulated plants and the MQTT tags took a subrange's variable for one of another type of the program. §8.8: the variables that a computer's links bind by name through an online change (specification 11 §6.7.1). An MQTT tag's address was fixed at the start, so a change of the process image's size was refused; the change now resolves the mappings again. An MQTT tag's variable keeps its own value until a driver gives it one, and an OPC UA point is checked against its global's type, no longer against the value that the global holds at that moment. No image, record or interface changes. |
 | 0.95 | 23 December 2026 | §8.5: a call through a function pointer counts in the call graph as a call of each function that it can reach by its types, read from the module's LLVM code (§4.5), so that the stack bound and the refusal of recursions cover it. Before, neither did: a Rust POU's recursion through a pointer was built and ended the runtime's process. |
+| 0.96 | 22 December 2026 | §8.11 NX-33: the hang of an operation. A call that runs when the watchdog is enabled has its timeout from then on, and one that runs when it is disabled has no deadline any more; the supervisor checks the operations also while the resource waits faulted, so that a stop and a restart never wait for ever; the scan that runs when a hang is declared gives its values neither to a link nor to a driver; and the scan thread applies the output policy of a hang without waiting for its next cycle. |
 | 0.42 | 6 November 2026 | A recursive call that finds no depth left is reported as the runtime error `CallDepthExceeded`, `call depth exceeded`, with its stable code `vm_call_stack_overflow` (§6.4, Appendix A). Before, the kernel reported it through the bytecode engine's fault type, which the deletion of the engine (0.22) had left with this one fault and a text for the others, `invalid bytecode '<detail>'`, that nothing produced any more. The error's text and stable code are unchanged (checklist G61). |
 | 0.41 | 6 November 2026 | Round 2 of the CODESYS vendor conversions of specification 07 §2.10 (`docs/IEC_DEVIATIONS.md` DEV-045), which the type checker accepts under the CODESYS rules, compiled (§6.8): an integer (its low-order 32 bits) and a real to a `TIME` as a count of milliseconds, a `DWORD` to a time of day, and a text to an integer or a bit string by the vendor's parse. The build refused the first three, and parsed a text by the IEC rules. And a `TIME` or an `LTIME` as text, the vendor's text measured on a PFC200 (`T#1s500ms`), which the build refused (NX-09). |
 | 0.40 | 6 November 2026 | The CODESYS vendor conversions of specification 07 §2.4 and §2.7 (`docs/IEC_DEVIATIONS.md` DEV-036), which the type checker accepted under the CODESYS rules since 31 October 2026, compiled (§6.8): a duration to an integer, a time of day to a `DWORD`, a `BOOL` and an enumerated value as text. The build refused the first three, and spelled an enumerated value as its number. `TO_STRING` of a duration stays refused (NX-09) until the vendor's text is measured. |

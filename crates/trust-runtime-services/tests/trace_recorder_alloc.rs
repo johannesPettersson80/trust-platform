@@ -320,13 +320,14 @@ fn a_recorded_exchange_of_library_code_allocates_nothing() {
     };
     let recorder = Recorder::arm(Goal::Cycles(2), sizes, Budget::COMPUTER).expect("armed");
     let mut recording = Recording(recorder);
+    let mut library = program.take_library();
 
     let meter = Armed::new();
     let mut results = [Ok(()), Ok(())];
     for (cycle, result) in (0..).zip(&mut results) {
         let now = Duration::from_millis(10 * cycle);
         recording.0.begin_cycle(now, 0);
-        *result = program.exchange_point(now.as_nanos(), now, &mut recording);
+        *result = library.exchange_point(&mut program, now.as_nanos(), now, &mut recording);
         recording.0.end_cycle(None);
     }
     let calls = COUNTED.with(Cell::get);

@@ -21,6 +21,7 @@ use trust_runtime_core::watchdog::{FaultPolicy, WatchdogPolicy};
 
 use super::cycle::{ResourceCycle, RetainSource, TaskDescriptor};
 use super::hold::HoldHandle;
+use super::operations::Operations;
 use crate::cycle_step::{StepOutcome, StepRefusal, StepRequest};
 use crate::method_call::MethodCall;
 use crate::metrics::ProgramMemory;
@@ -254,6 +255,13 @@ impl<Y: ResourceCycle> ResourceCycle for Program<Y> {
     fn display_path(&self, path: &str) -> Option<alloc::string::String> {
         match self {
             Self::Installed(cycle) => cycle.display_path(path),
+            Self::Missing(_) => None,
+        }
+    }
+
+    fn operations(&self) -> Option<&Operations> {
+        match self {
+            Self::Installed(cycle) => cycle.operations(),
             Self::Missing(_) => None,
         }
     }

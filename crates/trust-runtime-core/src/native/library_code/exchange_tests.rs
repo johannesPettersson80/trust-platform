@@ -1,24 +1,26 @@
 //! The exchange point and the publication (specification 44 NX-26 and NX-28), on the sample image of
 //! the image tests with two families of `Comm`, each with one block of 8 bytes in the global
 //! `Weigher`: `sockets` with `Weigher.Client` at offset 0, and `Comm` with `Weigher.Logger` at 8.
-//! Their exchanges are stand-ins at the code offsets 8 and 20. Every expected value is worked out
-//! from the specification.
+//! Their exchanges are stand-ins at the code offsets 8 and 20, and their operations at 12 and 28.
+//! Every expected value is worked out from the specification.
 
 use alloc::string::String;
 use alloc::vec;
 use alloc::vec::Vec;
 
-use trust_plc_abi::kernel::{Entry, StandIn, LIBRARY_API};
+use trust_plc_abi::kernel::{Entry, LibEntry, StandIn, LIBRARY_API};
 use trust_plc_abi::library::{form, LibCx, NO_INSTANCE};
 use trust_plc_abi::{FaultCode, AREA_GLOBALS};
 
 use super::*;
+use crate::error::RuntimeError;
 use crate::io_address::IoAddress;
 use crate::native::image::{
-    sample_with_library, type_kind, EntryRecord, KindRecord, Library, LibraryType, NONE,
-    SYMBOL_OUTPUT,
+    sample_with_library, type_kind, EntryRecord, FamilyRecord, Image, KindRecord, Library,
+    LibraryType, NONE, SYMBOL_OUTPUT,
 };
 use crate::native::library_code::tests::Change;
+use crate::native::program::{ModuleCode, Refusal};
 use crate::trace::ChangeRef;
 use crate::value::Value;
 
@@ -28,7 +30,7 @@ const CLIENT: u32 = 3;
 const LOGGER: u32 = 4;
 const STATION: u32 = 5;
 
-fn two_families(library: &mut Library) {
+pub(in crate::native) fn two_families(library: &mut Library) {
     let ty = |name, kind, members, size| LibraryType {
         name,
         kind,
@@ -83,13 +85,13 @@ fn two_families(library: &mut Library) {
 }
 
 /// The program between two scans: its image and its global area of 32 bytes.
-struct Memory {
+pub(in crate::native) struct Memory {
     image: Vec<u8>,
     globals: Vec<u8>,
 }
 
 impl Memory {
-    fn new(change: fn(&mut Library)) -> Self {
+    pub(in crate::native) fn new(change: fn(&mut Library)) -> Self {
         let image = sample_with_library(change, None);
         let read = Image::parse(&image).expect("the image reads");
         assert_eq!(read.check_tables(), Ok(()), "a kernel admits the image");
@@ -100,7 +102,7 @@ impl Memory {
     }
 
     /// The two counts, of `Weigher.Client` and `Weigher.Logger`.
-    fn counts(&self) -> (u8, u8) {
+    pub(in crate::native) fn counts(&self) -> (u8, u8) {
         (self.globals[0], self.globals[8])
     }
 }
@@ -140,7 +142,7 @@ impl ProgramMemory for Memory {
 /// An exchange that writes 1 more than its call's bits into its block's `Count` and stages two
 /// records: the family's event, with the call's bits and the last byte of both times, and then its
 /// block's link state.
-struct Reports;
+pub(in crate::native) struct Reports;
 
 fn report(cx: &mut LibCx) -> u32 {
     let count = [cx.call.to_ne_bytes()[0] + 1, 0];
@@ -161,7 +163,7 @@ impl StandIn for Reports {
 }
 
 /// An exchange that does what [`Reports`] does and gives its operation work.
-struct Wakes;
+pub(in crate::native) struct Wakes;
 
 impl StandIn for Wakes {
     fn call(cx: &mut LibCx) -> u32 {
@@ -181,38 +183,56 @@ impl StandIn for Faults {
     }
 }
 
-/// The module: the exchanges of the two families.
-struct Code(LibEntry, LibEntry);
+/// An operation that finds nothing to do.
+struct Idle;
 
-impl ModuleCode for Code {
+impl StandIn for Idle {
+    fn call(_cx: &mut LibCx) -> u32 {
+        0
+    }
+}
+
+/// The module: each entry of library code with its offset.
+struct Code<'a>(&'a [(u32, LibEntry)]);
+
+impl ModuleCode for Code<'_> {
     fn entry(&self, _offset: u32) -> Option<Entry> {
         None
     }
 
     fn library_entry(&self, offset: u32) -> Option<LibEntry> {
-        match offset {
-            8 => Some(self.0),
-            20 => Some(self.1),
-            _ => None,
-        }
+        self.0
+            .iter()
+            .find(|(at, _)| *at == offset)
+            .map(|(_, entry)| *entry)
     }
 }
 
+/// The library code of the program of `memory` with the two exchanges and the operation of both.
+pub(in crate::native) fn code_with<First: StandIn, Second: StandIn, Operation: StandIn>(
+    memory: &Memory,
+) -> LibraryCode {
+    let operation = LibEntry::standing_in::<Operation>();
+    let code = [
+        (8, LibEntry::standing_in::<First>()),
+        (12, operation),
+        (20, LibEntry::standing_in::<Second>()),
+        (28, operation),
+    ];
+    LibraryCode::new(&memory.image(), &Code(&code)).expect("each entry is found")
+}
+
 fn code<First: StandIn, Second: StandIn>(memory: &Memory) -> LibraryCode {
-    let code = Code(
-        LibEntry::standing_in::<First>(),
-        LibEntry::standing_in::<Second>(),
-    );
-    LibraryCode::new(&memory.image(), &code).expect("each exchange is found")
+    code_with::<First, Second, Idle>(memory)
 }
 
 /// The observer of a cycle that a trace records: what was made visible, a line for each call, and
 /// the paths that were changed.
 #[derive(Default)]
-struct Notes(Vec<String>, Vec<String>);
+pub(in crate::native) struct Notes(Vec<String>, Vec<String>);
 
 impl Notes {
-    fn take(&mut self) -> Vec<String> {
+    pub(in crate::native) fn take(&mut self) -> Vec<String> {
         core::mem::take(&mut self.0)
     }
 }
@@ -224,6 +244,15 @@ impl CycleHooks for Notes {
 
     fn on_library_change(&mut self, change: &ChangeRef<'_>) {
         self.1.push(Change::of(change).path);
+    }
+
+    fn on_later_library_fault(&mut self, fault: &FamilyFault) {
+        self.0.push(alloc::format!(
+            "later: {} {:?} {}",
+            fault.family,
+            fault.part,
+            fault.fault.error
+        ));
     }
 
     fn publication(&mut self) -> Option<&mut dyn Publication> {
@@ -253,7 +282,7 @@ impl Publication for Notes {
 }
 
 /// The exchange point of the cycle at the logical time `time`, 100 ns before the clock's.
-fn point(
+pub(in crate::native) fn point(
     library: &mut LibraryCode,
     memory: &mut Memory,
     time: i64,
@@ -332,7 +361,7 @@ fn a_fault_of_an_exchange_ends_the_point_and_what_was_staged_waits_for_the_drain
     assert!(notes.take().is_empty(), "nothing is published");
     assert_eq!(memory.counts(), (2, 2));
     let drained = Duration::from_nanos(30);
-    assert_eq!(library.drain(&memory.image(), drained, &mut notes), Ok(()));
+    library.drain(drained, &mut notes);
     assert_eq!(
         notes.take(),
         [
@@ -344,7 +373,7 @@ fn a_fault_of_an_exchange_ends_the_point_and_what_was_staged_waits_for_the_drain
             "done",
         ]
     );
-    assert_eq!(library.drain(&memory.image(), drained, &mut notes), Ok(()));
+    library.drain(drained, &mut notes);
     assert_eq!(notes.take(), ["at 30", "done"], "each record once");
 
     let mut memory = Memory::new(two_families);
@@ -356,21 +385,6 @@ fn a_fault_of_an_exchange_ends_the_point_and_what_was_staged_waits_for_the_drain
         (2, 0),
         "the second family did not exchange"
     );
-}
-
-/// NX-27: `wake` gives the family's own operation a reason, which stays until the kernel calls it.
-/// Catches a reason that another family gets, and one that the next exchange point takes back.
-#[test]
-fn a_wake_is_kept_for_the_familys_own_operation() {
-    let mut memory = Memory::new(two_families);
-    let mut library = code::<Reports, Wakes>(&memory);
-    assert_eq!((library.reasons(0), library.reasons(1)), (0, 0));
-
-    for time in [20, 40] {
-        let result = point(&mut library, &mut memory, time, &mut Notes::default());
-        assert_eq!(result, Ok(()));
-        assert_eq!((library.reasons(0), library.reasons(1)), (0, 4));
-    }
 }
 
 /// NX-28: the first exchange point of a program without library code publishes too, so that the
@@ -394,18 +408,14 @@ fn the_first_exchange_point_of_a_program_without_library_code_lets_the_older_lin
 }
 
 /// Specification 44 §10.2, step 6: a kernel refuses a program with an entry that its platform cannot
-/// reach, and names it. Catches a family whose exchange is left out without a word.
+/// reach, and names it: the first family's exchange at 8, and its operation at 12. Catches a family
+/// whose exchange or operation is left out without a word.
 #[test]
-fn an_exchange_that_the_platform_cannot_reach_refuses_the_program() {
-    struct Nowhere;
-    impl ModuleCode for Nowhere {
-        fn entry(&self, _offset: u32) -> Option<Entry> {
-            None
-        }
-    }
+fn an_entry_that_the_platform_cannot_reach_refuses_the_program() {
     let memory = Memory::new(two_families);
+    let refused = |code| LibraryCode::new(&memory.image(), &Code(code)).err();
 
-    let refused = LibraryCode::new(&memory.image(), &Nowhere).err();
-
-    assert_eq!(refused, Some(Refusal::Entry(8)));
+    assert_eq!(refused(&[]), Some(Refusal::Entry(8)));
+    let exchange = (8, LibEntry::standing_in::<Reports>());
+    assert_eq!(refused(&[exchange]), Some(Refusal::Entry(12)));
 }

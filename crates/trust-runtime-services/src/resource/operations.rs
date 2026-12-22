@@ -56,7 +56,7 @@ pub fn coalesce_restart(pending: Option<RestartMode>, requested: RestartMode) ->
 )]
 pub fn pause<H: ResourcePort>(id: u64, host: &H) -> ControlResponse {
     if host.is_hung() {
-        return hung_refusal(id);
+        return hung_refusal(id, host);
     }
     let resource = host.resource_state();
     if !accepts_pause_resume(resource) {
@@ -87,7 +87,7 @@ pub fn pause<H: ResourcePort>(id: u64, host: &H) -> ControlResponse {
 )]
 pub fn resume<H: ResourcePort>(id: u64, host: &H) -> ControlResponse {
     if host.is_hung() {
-        return hung_refusal(id);
+        return hung_refusal(id, host);
     }
     let resource = host.resource_state();
     if !accepts_pause_resume(resource) {
@@ -146,7 +146,7 @@ pub fn restart<H: ResourcePort + RecordsPort>(
         return refusal;
     }
     if host.is_hung() {
-        return hung_refusal(id);
+        return hung_refusal(id, host);
     }
     let resource = host.resource_state();
     if matches!(resource, ResourceState::Stopped) {

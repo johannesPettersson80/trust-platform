@@ -1,20 +1,13 @@
 //! The exchange point of a cycle (specification 44 NX-26): the exchange of each family, in the order
 //! of `FAMILIES`, and then the publication of what they staged (NX-28).
 
-use alloc::vec::Vec;
-
-use trust_plc_abi::kernel::LibEntry;
 use trust_plc_abi::library::{exchange, part, reason};
-use trust_plc_abi::FaultCode;
 
-use super::{Family, Invocation, LibraryArea, LibraryFault, Names, Program, Staged};
+use super::{Invocation, LibraryCode, LibraryFault, Program, Staged};
 use crate::cycle::CycleHooks;
-use crate::error::RuntimeError;
 use crate::fault::LibraryPart;
 use crate::native::fault_place::RaisedFault;
-use crate::native::image::{EntryKind, FamilyRecord, Image, ImageError, SectionId};
 use crate::native::memory::ProgramMemory;
-use crate::native::program::{ModuleCode, Refusal};
 use crate::value::Duration;
 
 /// Where the kernel makes visible what the families staged (NX-28): the link registry and the event
@@ -66,84 +59,26 @@ impl FamilyFault {
     }
 }
 
-/// The library code of an installed program: its memory and its families' entries.
-#[derive(Default)]
-pub struct LibraryCode {
-    area: LibraryArea,
-    families: Vec<FamilyCode>,
-    names: Names,
-    /// Whether the next exchange point is the first since the start or since an online change: the
-    /// exchange's bits 0 and 1 ([`exchange`]).
-    first: u32,
-}
-
-/// The entries of one family, and what the kernel keeps for their calls.
-struct FamilyCode {
-    exchange: LibEntry,
-    /// Why the operation is to run, one bit each ([`reason`]): it stays until the kernel calls the
-    /// operation (NX-27).
-    reasons: u32,
-}
-
 impl LibraryCode {
-    /// The library code of `image`, an admitted one, with its module at `code`, as it is before the
-    /// program's first cycle; without a family for a program that uses none.
-    ///
-    /// # Errors
-    ///
-    /// [`Refusal::Entry`] for an entry that the platform cannot reach; [`Refusal::Image`] for a
-    /// table that does not read.
-    pub fn new(image: &Image<'_>, code: &impl ModuleCode) -> Result<Self, Refusal> {
-        if !image.has_library_code() {
-            return Ok(Self {
-                first: exchange::FIRST_SINCE_START,
-                ..Self::default()
-            });
-        }
-        let unread = |_| Refusal::Image(ImageError::Table(SectionId::Families));
-        let count = image.table::<FamilyRecord>().map_err(Refusal::Image)?.len();
-        let family = |index| {
-            let offset = image
-                .library_entry(index, EntryKind::LibraryExchange)
-                .map_err(Refusal::Image)?;
-            Ok(FamilyCode {
-                exchange: code.library_entry(offset).ok_or(Refusal::Entry(offset))?,
-                reasons: 0,
-            })
-        };
-        Ok(Self {
-            area: LibraryArea::new(image).map_err(unread)?,
-            families: (0..count).map(family).collect::<Result<_, _>>()?,
-            names: Names::new(image).map_err(unread)?,
-            first: exchange::FIRST_SINCE_START,
-        })
-    }
-
     /// Whether the next exchange point has anything to do: a program without a family has only its
     /// first, which lets the links of the program before it go.
     #[must_use]
     pub fn exchanges(&self) -> bool {
-        !self.families.is_empty() || self.first != 0
-    }
-
-    /// Why the operation of the family `family` is to run, one bit each ([`reason`], NX-27).
-    #[must_use]
-    pub fn reasons(&self, family: u32) -> u32 {
-        usize::try_from(family)
-            .ok()
-            .and_then(|index| self.families.get(index))
-            .map_or(0, |family| family.reasons)
+        self.families() > 0 || self.first != 0
     }
 
     /// The exchange point of the cycle with the logical time `time`, at `now_ns` on the runtime's
-    /// monotonic clock (NX-26): every family's exchange on the program of `memory`, and then the
-    /// publication of what the families staged. `hooks` get each change that an exchange makes in the
-    /// program, while a cycle trace records, and give the publication its place.
+    /// monotonic clock (NX-26), while the operations are quiesced: the faults that ended operations
+    /// take effect, then every family exchanges with the program of `memory`, and what the families
+    /// staged is published. `hooks` get each change that an exchange makes in the program, while a
+    /// cycle trace records, and give the publication its place.
     ///
     /// # Errors
     ///
-    /// The fault of the first exchange that ends with one. No later family exchanges then, and what
-    /// was staged waits for the drain.
+    /// The watchdog's fault of an operation whose call did not return (NX-33) or the first fault of
+    /// an operation since the last quiescing, with which no family exchanges, or else the fault of
+    /// the first exchange that ends with one, after which no other does. Nothing is published then,
+    /// and what was staged waits for the drain.
     pub fn exchange_point(
         &mut self,
         memory: &mut dyn ProgramMemory,
@@ -151,6 +86,7 @@ impl LibraryCode {
         time: Duration,
         hooks: &mut dyn CycleHooks,
     ) -> Result<(), FamilyFault> {
+        self.decide_operations(hooks)?;
         if !self.exchanges() {
             return Ok(());
         }
@@ -167,84 +103,55 @@ impl LibraryCode {
                 names: &mut self.names,
                 hooks: &mut *hooks,
             };
-            let returned = opened(&mut self.area, &program.memory.image(), index)?
+            let Some(own) = &mut family.memory else {
+                continue;
+            };
+            let returned = own
+                .family()
                 .call(family.exchange, invocation, Some(program))
-                .map_err(|fault| in_family(index, fault))?;
+                .map_err(|fault| FamilyFault {
+                    family: index,
+                    part: LibraryPart::Exchange,
+                    fault,
+                })?;
             if returned.wake {
                 family.reasons |= reason::WAKE;
+            }
+            if self.first & exchange::FIRST_SINCE_START != 0 {
+                family.reasons |= reason::FIRST;
             }
         }
         let mut nowhere = Nowhere;
         let publication = hooks.publication().unwrap_or(&mut nowhere);
-        self.publish(&memory.image(), self.first != 0, time, publication)?;
+        self.publish(self.first != 0, time, publication);
         self.first = 0;
         Ok(())
     }
 
-    /// The drain of a stop, a restart or a removal of the program of `image`, at the resource's
-    /// logical time `time` then (NX-28): the publication of everything that the families still hold.
-    ///
-    /// # Errors
-    ///
-    /// The fault of a family table that does not read, which an admitted image's does.
-    pub fn drain(
-        &mut self,
-        image: &Image<'_>,
-        time: Duration,
-        publication: &mut dyn Publication,
-    ) -> Result<(), FamilyFault> {
-        self.publish(image, false, time, publication)
+    /// The drain of a stop, a restart or a removal of the program, at the resource's logical time
+    /// `time` then (NX-28): the publication of everything that the families still hold.
+    pub fn drain(&mut self, time: Duration, publication: &mut dyn Publication) {
+        self.publish(false, time, publication);
     }
 
     /// Makes the records of every queue visible, the families in the order of `FAMILIES` and each
     /// one's records in the order they were staged, and empties the queues.
-    fn publish(
-        &mut self,
-        image: &Image<'_>,
-        first: bool,
-        time: Duration,
-        publication: &mut dyn Publication,
-    ) -> Result<(), FamilyFault> {
+    fn publish(&mut self, first: bool, time: Duration, publication: &mut dyn Publication) {
         publication.begin(first, time);
-        for (index, _) in (0..).zip(&self.families) {
-            let mut family = opened(&mut self.area, image, index)?;
+        for (index, family) in (0..).zip(&mut self.families) {
+            let Some(memory) = &mut family.memory else {
+                continue;
+            };
+            let mut family = memory.family();
             for record in family.staged() {
                 publication.record(index, record);
             }
             family.empty_queue();
         }
         publication.end();
-        Ok(())
-    }
-}
-
-/// The family `index` with its memory in `area`.
-fn opened<'a>(
-    area: &'a mut LibraryArea,
-    image: &Image<'_>,
-    index: u32,
-) -> Result<Family<'a>, FamilyFault> {
-    area.family(image, index).map_err(|error: RuntimeError| {
-        in_family(
-            index,
-            LibraryFault {
-                instance: None,
-                code: FaultCode::ModuleInternal as u32,
-                error,
-            },
-        )
-    })
-}
-
-/// `fault` of the exchange of the family `family`.
-fn in_family(family: u32, fault: LibraryFault) -> FamilyFault {
-    FamilyFault {
-        family,
-        part: LibraryPart::Exchange,
-        fault,
     }
 }
 
 #[cfg(test)]
 #[path = "exchange_tests.rs"]
-mod tests;
+pub(super) mod tests;

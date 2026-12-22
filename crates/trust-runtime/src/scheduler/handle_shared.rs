@@ -113,10 +113,11 @@ impl<C: Clock + Clone> ResourceHandle<C> {
         *self.state.lock().expect("resource state poisoned")
     }
 
-    /// Whether hosted hang supervision found the scan thread inside a call that did not return.
+    /// Whether hosted hang supervision found a call that did not return: one of the scan thread's,
+    /// or an operation of library code.
     #[must_use]
     pub fn is_hung(&self) -> bool {
-        self.supervision.is_hung()
+        self.supervision.hung_call().is_some()
     }
 
     /// Thread id for the running resource.
@@ -385,10 +386,17 @@ impl<C: Clock + Clone> ResourceControl<C> {
         *self.state.lock().expect("resource state poisoned")
     }
 
-    /// Whether hosted hang supervision found the scan thread inside a call that did not return.
+    /// Whether hosted hang supervision found a call that did not return: one of the scan thread's,
+    /// or an operation of library code.
     #[must_use]
     pub fn is_hung(&self) -> bool {
-        self.supervision.is_hung()
+        self.supervision.hung_call().is_some()
+    }
+
+    /// What did not return, once hosted hang supervision declared it.
+    #[must_use]
+    pub fn hung_call(&self) -> Option<SmolStr> {
+        self.supervision.hung_call()
     }
 
     /// Retrieve the last error if the resource faulted.

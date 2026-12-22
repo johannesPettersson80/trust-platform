@@ -73,8 +73,19 @@ static HOSTED_FUNCTIONS: KernelApi = with_clock(
     clock::<HostMonotonic>,
 );
 
-/// A module's code in this process's executable memory.
-pub struct HostCode(Executable);
+/// A module's code in this process's executable memory, mapped as long as one of its clones lives.
+#[derive(Clone)]
+pub struct HostCode(Arc<Executable>);
+
+#[cfg(test)]
+impl HostCode {
+    /// The code of an empty module, and what tells whether it is still mapped.
+    pub(crate) fn empty() -> (Self, std::sync::Weak<Executable>) {
+        let code = Arc::new(Executable::load(&[]).expect("an empty module is mapped"));
+        let mapped = Arc::downgrade(&code);
+        (Self(code), mapped)
+    }
+}
 
 impl ModuleCode for HostCode {
     fn entry(&self, offset: u32) -> Option<Entry> {
@@ -100,7 +111,7 @@ pub fn load<'i>(
     let (_, module) = image.module();
     let code = Executable::load(module)
         .map_err(|error| NativeError::Image(format!("the module cannot be mapped: {error}")))?;
-    NativeProgram::new(image, HostCode(code), device, &HOSTED_FUNCTIONS)
+    NativeProgram::new(image, HostCode(Arc::new(code)), device, &HOSTED_FUNCTIONS)
         .map_err(|refusal| NativeError::Image(refusal.to_string()))
 }
 
@@ -121,6 +132,6 @@ pub fn load_kept(
     );
     let code = Executable::load(image.image().module().1)
         .map_err(|error| NativeError::Image(format!("the module cannot be mapped: {error}")))?;
-    NativeProgram::keeping(image, HostCode(code), device, &HOSTED_FUNCTIONS)
+    NativeProgram::keeping(image, HostCode(Arc::new(code)), device, &HOSTED_FUNCTIONS)
         .map_err(|refusal| NativeError::Image(refusal.to_string()))
 }

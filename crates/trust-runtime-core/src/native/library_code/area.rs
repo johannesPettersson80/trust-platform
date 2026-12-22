@@ -3,13 +3,12 @@
 
 use alloc::boxed::Box;
 use alloc::vec;
-use core::ops::Range;
 
 use trust_plc_abi::library::NO_INSTANCE;
 
 use crate::error::RuntimeError;
 use crate::native::image::{
-    FamilyRecord, Image, InstanceRecord, FAMILY_RECORD_BYTES, LARGEST_RECORD,
+    FamilyParts, FamilyRecord, Image, InstanceRecord, FAMILY_RECORD_BYTES, LARGEST_RECORD,
 };
 use crate::native::values::damaged;
 
@@ -21,78 +20,98 @@ pub(super) fn first_aligned(bytes: &[u8]) -> usize {
     bytes.as_ptr().align_offset(ALIGNMENT)
 }
 
-/// The memory of a program's library code: one allocation, zeroed before the program's first cycle.
-#[derive(Default)]
-pub struct LibraryArea {
-    /// The area, after the bytes that bring it to a multiple of 8.
+/// The part of the library area that is one family's, zeroed before the program's first cycle: an
+/// allocation of its own, which goes with a call of the family's operation, so that nothing else
+/// reaches it until the call has returned (NX-27, NX-33).
+pub struct FamilyMemory {
+    /// The family's index in `FAMILIES`.
+    index: u32,
+    record: FamilyRecord,
+    /// The state block, the queue and the kernel's records, each at a multiple of 8 from `start`.
     bytes: Box<[u8]>,
     start: usize,
+    state_bytes: usize,
+    /// Where the queue and the kernel's records begin, after `start`.
+    queue: usize,
+    kernel: usize,
 }
 
-impl LibraryArea {
-    /// The area of the library code of `image`, an admitted one, with each instance's kind, and none
-    /// that continues another.
-    ///
-    /// # Errors
-    ///
-    /// [`RuntimeError::InvalidBundle`] for tables that do not read.
-    pub fn new(image: &Image<'_>) -> Result<Self, RuntimeError> {
-        let unread = |_| damaged("family table");
-        let len = usize::try_from(image.library_area().map_err(unread)?)
-            .map_err(|_| RuntimeError::Overflow)?;
-        let bytes = vec![0; len + ALIGNMENT - 1].into_boxed_slice();
-        let start = first_aligned(&bytes);
-        let mut area = Self { bytes, start };
-        if len == 0 {
-            return Ok(area);
-        }
-        let families = image.table::<FamilyRecord>().map_err(unread)?.len();
-        let instances = image.table::<InstanceRecord>().map_err(unread)?;
-        for index in 0..families {
-            let Family {
-                record,
-                kinds,
-                continues,
-                ..
-            } = area.family(image, index)?;
-            for (number, kind) in (record.first_instance..).zip(kinds) {
-                let instance = instances
-                    .get(number)
-                    .ok_or_else(|| damaged("instance table"))?;
-                *kind = instance.kind.to_ne_bytes();
-            }
-            continues.fill(NO_INSTANCE.to_ne_bytes());
-        }
-        Ok(area)
-    }
-
-    /// The family `index` of `image`, the program's image, with its memory.
+impl FamilyMemory {
+    /// The memory of the family `index` of `image`, an admitted one, with each instance's kind, and
+    /// none that continues another.
     ///
     /// # Errors
     ///
     /// [`RuntimeError::InvalidBundle`] for a family that the image does not have.
-    pub fn family(&mut self, image: &Image<'_>, index: u32) -> Result<Family<'_>, RuntimeError> {
-        let (record, parts) = image.family(index).map_err(|_| damaged("family table"))?;
-        let place = |part: Range<u32>| part.start as usize..part.end as usize;
-        let [state, queue, kernel] = self.bytes[self.start..]
-            .get_disjoint_mut([place(parts.state), place(parts.queue), place(parts.kernel)])
-            .map_err(|_| damaged("family table"))?;
-        let (own, instances) = kernel.split_at_mut(FAMILY_RECORD_BYTES as usize);
-        let (kinds, continues) = instances.split_at_mut(instances.len() / 2);
-        let queued = own
-            .first_chunk_mut()
-            .ok_or_else(|| damaged("family table"))?;
-        Ok(Family {
+    pub fn new(image: &Image<'_>, index: u32) -> Result<Self, RuntimeError> {
+        let unread = |_| damaged("family table");
+        let (record, parts) = image.family(index).map_err(unread)?;
+        let mut memory = Self::zeroed(index, record, &parts);
+        let instances = image.table::<InstanceRecord>().map_err(unread)?;
+        let Family {
+            kinds, continues, ..
+        } = memory.family();
+        for (number, kind) in (record.first_instance..).zip(kinds) {
+            let instance = instances
+                .get(number)
+                .ok_or_else(|| damaged("instance table"))?;
+            *kind = instance.kind.to_ne_bytes();
+        }
+        continues.fill(NO_INSTANCE.to_ne_bytes());
+        Ok(memory)
+    }
+
+    /// The memory of the family `index` with the layout `parts`, all zeros.
+    fn zeroed(index: u32, record: FamilyRecord, parts: &FamilyParts) -> Self {
+        let place = |offset: u32| (offset - parts.state.start) as usize;
+        let len = place(parts.kernel.end) + ALIGNMENT - 1;
+        let bytes = vec![0; len].into_boxed_slice();
+        Self {
             index,
             record,
-            state,
+            start: first_aligned(&bytes),
+            bytes,
+            state_bytes: place(parts.state.end),
+            queue: place(parts.queue.start),
+            kernel: place(parts.kernel.start),
+        }
+    }
+
+    /// Test support only: the memory of a family without an instance, a state or a queue.
+    #[cfg(any(test, feature = "test-support"))]
+    pub(super) fn without_instances(index: u32) -> Self {
+        let parts = FamilyParts {
+            state: 0..0,
+            queue: 0..0,
+            kernel: 0..FAMILY_RECORD_BYTES,
+        };
+        Self::zeroed(index, FamilyRecord::default(), &parts)
+    }
+
+    /// The family's index in `FAMILIES`.
+    pub(super) fn index(&self) -> u32 {
+        self.index
+    }
+
+    /// The family with its memory.
+    pub fn family(&mut self) -> Family<'_> {
+        let (state, rest) = self.bytes[self.start..].split_at_mut(self.queue);
+        let (queue, kernel) = rest.split_at_mut(self.kernel - self.queue);
+        let kernel = kernel.as_chunks_mut().0;
+        let (own, instances) = kernel.split_at_mut(FAMILY_RECORD_BYTES as usize / size_of::<u32>());
+        let count = self.record.instances as usize;
+        let (kinds, continues) = instances.split_at_mut(count);
+        Family {
+            index: self.index,
+            record: self.record,
+            state: &mut state[..self.state_bytes],
             queue: Queue {
-                bytes: queue,
-                queued,
+                bytes: &mut queue[..self.record.queue_bytes as usize],
+                queued: &mut own[0],
             },
-            kinds: kinds.as_chunks_mut().0,
-            continues: continues.as_chunks_mut().0,
-        })
+            kinds,
+            continues: &mut continues[..count],
+        }
     }
 }
 

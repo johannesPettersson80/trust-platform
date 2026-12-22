@@ -33,7 +33,7 @@ use trust_runtime_services::metrics::RuntimeMetricsSnapshot;
 use trust_runtime_services::ports::{
     AccessPort, AuditRecord, AuditSink, BrokenBinding, EventSink, ExtensionDispatch,
     ProgramControl, ProgramIdentities, ProgramIdentity, RecordsPort, ResourcePort, StatusPort,
-    TransferSessionError,
+    TransferSessionError, SCAN_THREAD,
 };
 use trust_runtime_services::resource::commands::CommandSendError;
 use trust_runtime_services::simulator_advance::{runs_cycles, Advance, AdvanceRefusal, Advanced};
@@ -153,6 +153,12 @@ impl ResourcePort for ControlState {
 
     fn is_hung(&self) -> bool {
         self.resource.is_hung()
+    }
+
+    /// Only a call of the scan thread can have returned since the request found the resource hung: an
+    /// operation's hang stays (specification 44 NX-33).
+    fn hung_call(&self) -> SmolStr {
+        self.resource.hung_call().unwrap_or(SCAN_THREAD)
     }
 
     fn pause_resource(&self) -> Result<(), CommandSendError> {

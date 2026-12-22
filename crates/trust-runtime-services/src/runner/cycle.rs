@@ -22,6 +22,7 @@ use trust_runtime_core::value::{Duration, Value};
 use trust_runtime_core::watchdog::{FaultPolicy, WatchdogPolicy};
 
 use super::hold::HoldHandle;
+use super::operations::Operations;
 use crate::cycle_step::{StepOutcome, StepRefusal, StepRequest};
 use crate::debug::LineSources;
 use crate::method_call::MethodCall;
@@ -333,6 +334,12 @@ pub trait ResourceCycle {
     /// uses (specification 48 Appendix C, C.6); none for a cycle without a compiled program, or a
     /// path it does not name. The default has none.
     fn display_path(&self, _path: &str) -> Option<alloc::string::String> {
+        None
+    }
+
+    /// The operations of the program's library code, which the loop runs between the scans where it
+    /// polls its network (specification 44 NX-27). The default has none.
+    fn operations(&self) -> Option<&Operations> {
         None
     }
 

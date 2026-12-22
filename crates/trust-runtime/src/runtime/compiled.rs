@@ -15,6 +15,7 @@ mod link_change;
 mod methods;
 mod named;
 mod observer;
+mod operations;
 mod placeholder;
 mod process_io;
 mod replay;
@@ -41,6 +42,7 @@ use trust_runtime_services::runner::{
 use trust_runtime_services::trace::session;
 
 use super::ads_subsystem::AdsSubsystem;
+use super::communication_worker::CommunicationWorker;
 use super::metrics_subsystem::MetricsSubsystem;
 use super::opcua_client_subsystem::OpcUaClientSubsystem;
 use super::openot_telemetry::OpenOtTelemetrySubsystem;
@@ -83,6 +85,8 @@ pub struct CompiledRuntime {
     binding_names: Vec<Option<SmolStr>>,
     /// The cycle's clock, on which a deadline is given to it.
     clock: HostMonotonicClock,
+    /// The thread that runs the operations of the program's library code (specification 44 NX-27).
+    worker: CommunicationWorker,
     metrics: MetricsSubsystem,
     watchdog: WatchdogSubsystem,
     fault_policy: FaultPolicy,
@@ -285,7 +289,7 @@ impl CompiledRuntime {
         let cycle = HostCycle::unstarted(program, io, settings, clock);
         let tasks = cycle.tasks();
         let programs = cycle.programs();
-        let runtime = Self {
+        let mut runtime = Self {
             cycle,
             image,
             resource_name: resource_name.into(),
@@ -294,6 +298,7 @@ impl CompiledRuntime {
             bindings,
             binding_names,
             clock,
+            worker: CommunicationWorker::default(),
             metrics: MetricsSubsystem::new(),
             watchdog: WatchdogSubsystem::default(),
             fault_policy: FaultPolicy::Halt,
@@ -327,6 +332,7 @@ impl CompiledRuntime {
             flight_settings: None,
             flight: None,
         };
+        runtime.set_communication_worker(CommunicationWorker::default())?;
         runtime.publish_program_memory();
         Ok(runtime)
     }
@@ -552,7 +558,11 @@ impl CompiledRuntime {
                 Ok(())
             }
             Err(error) => {
-                let site = self.program_fault_site();
+                // The watchdog's fault of an operation has its place wherever the scan found it.
+                let hung = (error == RuntimeError::WatchdogTimeout)
+                    .then(|| self.hung_operation_site())
+                    .flatten();
+                let site = hung.unwrap_or_else(|| self.program_fault_site());
                 let decision = FaultDecision::from_fault_policy(self.fault_policy);
                 Err(self.apply_fault_at(error, site, decision))
             }
@@ -615,6 +625,7 @@ impl CompiledRuntime {
         mode: RestartMode,
         source: RetainSource,
     ) -> Result<(), RuntimeError> {
+        self.refuse_beside_a_hung_operation()?;
         let events = self.cycle.restart(mode, source)?;
         // An in-process restart keeps the logical time and starts the task timing again at it
         // (specification 11 §6.3; specification 10 §4.8).
@@ -659,6 +670,7 @@ impl CompiledRuntime {
     /// [`RuntimeError::InvalidBundle`] for an image the computer refuses, and the error of a change
     /// that cannot start.
     pub fn apply_online_change_bytes(&mut self, bytes: &[u8]) -> Result<(), RuntimeError> {
+        self.refuse_beside_a_hung_operation()?;
         let device = computer(self.statement_budget, self.trusted_keys)?;
         let program = crate::native::load_kept(bytes.to_vec(), &device)
             .map_err(|error| RuntimeError::InvalidBundle(error.to_string().into()))?;
@@ -680,6 +692,7 @@ impl CompiledRuntime {
             candidate.attach_compiled_hold(debugger.hold());
         }
         candidate.check_safe_outputs()?;
+        operations::operate(&mut candidate, &self.worker, self.clock)?;
         let payload = candidate.program().retain_payload_bound()?;
         self.cycle.reserve_retain(payload)?;
         let report = candidate.take_values(&mut self.cycle)?;
@@ -934,6 +947,7 @@ impl CompiledRuntime {
     pub fn set_watchdog_policy(&mut self, policy: WatchdogPolicy) {
         self.watchdog.set_policy(policy);
         self.cycle.settings_mut().watchdog = policy;
+        self.supervise_operations();
     }
 
     /// The fault policy.

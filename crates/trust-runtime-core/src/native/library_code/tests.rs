@@ -264,11 +264,11 @@ pub(super) type Done<T> = (T, Option<LibraryFault>, Vec<Change>);
 /// What `calls` do as the part `part`, called for `call`, with the family's memory `area`.
 pub(super) fn as_part<T>(
     memory: &mut Memory,
-    area: &mut LibraryArea,
+    area: &mut FamilyMemory,
     (part, call): (u32, u32),
     calls: impl FnOnce(&mut dyn LibrarySink) -> T,
 ) -> Done<T> {
-    let family = area.family(&memory.image(), 0).expect("the family");
+    let family = area.family();
     let mut names = Names::new(&memory.image()).expect("the names");
     let room = |names: &Names| (names.path.capacity(), names.type_name.capacity());
     let reserved = room(&names);
@@ -292,12 +292,12 @@ pub(super) fn as_part<T>(
     (answer, misuse, recording.0)
 }
 
-/// What `calls` do as an exchange of a new library area.
+/// What `calls` do as an exchange of a family with new memory.
 pub(super) fn exchange<T>(
     memory: &mut Memory,
     calls: impl FnOnce(&mut dyn LibrarySink) -> T,
 ) -> Done<T> {
-    let mut area = LibraryArea::new(&memory.image()).expect("the library area");
+    let mut area = FamilyMemory::new(&memory.image(), 0).expect("the family's memory");
     as_part(memory, &mut area, (part::EXCHANGE, 0), calls)
 }
 
@@ -343,17 +343,17 @@ pub(super) fn global(offset: u32, extent: u32) -> RefValue {
 /// instance has its kind and continues none. Catches records that start with what memory held and
 /// kinds left 0 (both instances are of kind 1).
 #[test]
-fn a_new_library_area_holds_the_kinds_and_nothing_else() {
+fn a_familys_new_memory_holds_the_kinds_and_nothing_else() {
     let memory = Memory::new();
-    let mut area = LibraryArea::new(&memory.image()).unwrap();
-    let family = area.family(&memory.image(), 0).unwrap();
+    let mut area = FamilyMemory::new(&memory.image(), 0).unwrap();
+    let family = area.family();
     // The shared record of 16 bytes and two records of 8 (the sample's family).
     assert_eq!(family.state, [0; 32]);
     assert_eq!(family.kinds, [1u32.to_ne_bytes(); 2]);
     assert_eq!(family.continues, [NO_INSTANCE.to_ne_bytes(); 2]);
     assert_eq!(family.staged().count(), 0);
     assert_eq!(
-        area.family(&memory.image(), 1).err(),
+        FamilyMemory::new(&memory.image(), 1).err(),
         Some(RuntimeError::InvalidBundle(
             "the program image's family table does not read".into()
         ))
@@ -379,8 +379,8 @@ fn a_familys_memory_begins_at_a_multiple_of_8() {
 #[test]
 fn a_part_receives_its_context() {
     let memory = Memory::new();
-    let mut area = LibraryArea::new(&memory.image()).unwrap();
-    let mut family = area.family(&memory.image(), 0).unwrap();
+    let mut area = FamilyMemory::new(&memory.image(), 0).unwrap();
+    let mut family = area.family();
     let (state, kinds) = (family.state.as_mut_ptr(), family.kinds.as_ptr());
     let cx = family.context(&Invocation {
         part: part::EXCHANGE,
@@ -780,8 +780,8 @@ fn a_cycle_that_no_trace_records_gets_no_change() {
     }
     let mut memory = Memory::with_buffer(global(116, 8));
     let mut names = Names::new(&memory.image()).unwrap();
-    let mut area = LibraryArea::new(&memory.image()).unwrap();
-    let family = area.family(&memory.image(), 0).unwrap();
+    let mut area = FamilyMemory::new(&memory.image(), 0).unwrap();
+    let family = area.family();
     let program = Program {
         memory: &mut memory,
         names: &mut names,
@@ -814,7 +814,7 @@ fn a_cycle_that_no_trace_records_gets_no_change() {
 #[test]
 fn records_are_staged_in_their_order_until_the_queue_is_full() {
     let mut memory = Memory::new();
-    let mut area = LibraryArea::new(&memory.image()).unwrap();
+    let mut area = FamilyMemory::new(&memory.image(), 0).unwrap();
     let (answers, misused, _) = as_part(&mut memory, &mut area, (part::EXCHANGE, 0), |api| {
         [
             api.stage(1, form::EVENT, Some(&[1, 2, 3, 4, 5])),
@@ -831,7 +831,7 @@ fn records_are_staged_in_their_order_until_the_queue_is_full() {
     });
     assert_eq!(answers, [0, result::MISUSE]);
     assert_eq!(misused, misuse(7, 4, 0, Some(0)));
-    let family = area.family(&memory.image(), 0).unwrap();
+    let family = area.family();
     let staged = |instance, form, record| Staged {
         instance,
         form,
@@ -854,7 +854,7 @@ fn the_call_that_renumbers_stages_only_handles_to_close() {
     let renumbers = (part::EXCHANGE, exchange::RENUMBER);
     let stage = |form, record: &[u8]| {
         let mut memory = Memory::new();
-        let mut area = LibraryArea::new(&memory.image()).unwrap();
+        let mut area = FamilyMemory::new(&memory.image(), 0).unwrap();
         let (_, misused, _) = as_part(&mut memory, &mut area, renumbers, |api| {
             api.stage(NO_INSTANCE, form, Some(record))
         });
@@ -870,8 +870,8 @@ fn the_call_that_renumbers_stages_only_handles_to_close() {
 #[test]
 fn an_instance_continues_the_one_that_the_kernel_noted() {
     let mut memory = Memory::new();
-    let mut area = LibraryArea::new(&memory.image()).unwrap();
-    area.family(&memory.image(), 0).unwrap().continues[1] = 5u32.to_ne_bytes();
+    let mut area = FamilyMemory::new(&memory.image(), 0).unwrap();
+    area.family().continues[1] = 5u32.to_ne_bytes();
     let mut numbers = [99; 2];
     let [first, second] = &mut numbers;
     let (answers, misused, _) = as_part(&mut memory, &mut area, (part::EXCHANGE, 0), |api| {

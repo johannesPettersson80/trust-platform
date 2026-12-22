@@ -346,7 +346,8 @@ pub struct NativeProgram<'i, C> {
     /// activations read as the task's interval (specification 44 §8.2); zero until the resource
     /// gives it ([`NativeProgram::set_cycle_interval`]).
     pub(super) cycle_interval: Duration,
-    /// The code of its block families, with its memory (specification 44 §8.11).
+    /// The code of its block families, with its memory (specification 44 §8.11), until the
+    /// program's cycle takes it.
     pub(super) library: LibraryCode,
 }
 

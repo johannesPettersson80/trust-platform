@@ -90,7 +90,6 @@ fn run_resource_loop_core<C, F>(
     };
     let mut paused = false;
     let mut restarts = AutomaticRestartLimiter::default();
-    let mut hang_supervisor: Option<supervisor::HangSupervisor> = None;
     // The nominal start of the next cycle on the cycle grid. The grid begins where the tasks'
     // timing begins, at the program's start and at each restart, a recovery from a fault and a
     // start after a stop included (specification 10 §4.3), so that its boundaries are the tasks'
@@ -116,9 +115,7 @@ fn run_resource_loop_core<C, F>(
     // time, the first at 0 (specification 11 §6.8.1, "Simulator for machine tests").
     let mut held = runner.clock.holds_time().then_some(Duration::ZERO);
     loop {
-        if let Err(err) =
-            supervisor::sync_hang_supervisor(&mut hang_supervisor, &runner, &supervision)
-        {
+        if let Err(err) = supervisor::sync_hang_supervisor(&mut runner, &supervision) {
             if halt(&mut runner, &shared, &mut restarts, err) == Next::Exit {
                 return;
             }
@@ -139,7 +136,19 @@ fn run_resource_loop_core<C, F>(
             continue;
         }
 
-        if let Some(fault) = drain_commands(&mut runner, &state, &mut paused) {
+        // An operation whose call did not return faulted the resource (specification 44 NX-33); the
+        // fault's output policy acts here when no scan ended with it.
+        if let Some(fault) = runner.runtime.operation_hang() {
+            let watchdog = runner.runtime.watchdog_policy();
+            if handle_cycle_error(&mut runner, &shared, &mut restarts, watchdog, fault) == Next::Exit
+            {
+                return;
+            }
+            paused = false;
+            continue;
+        }
+
+        if let Some(fault) = drain_commands(&mut runner, &shared, &mut paused) {
             // A method call that faulted faults the resource as a faulted scan does
             // (specification 44 §13.3): the fault policy acts.
             let watchdog = runner.runtime.watchdog_policy();
@@ -262,7 +271,7 @@ struct LoopShared<'a> {
     stop: &'a AtomicBool,
     state: &'a Arc<Mutex<ResourceState>>,
     last_error: &'a Arc<Mutex<Option<RuntimeError>>>,
-    supervision: &'a supervisor::ScanSupervision,
+    supervision: &'a Arc<supervisor::ScanSupervision>,
 }
 
 /// What the scan loop does after a fault was handled.
@@ -337,6 +346,10 @@ fn handle_cycle_error<C: Clock + Clone>(
     runner.runtime.end_trace(TraceEnd::Faulted);
     runner.runtime.fault_flight();
     match cycle_error_action(watchdog, runner.runtime.fault_policy(), err) {
+        // No automatic restart runs beside a call that did not return (specification 44 NX-33).
+        CycleErrorAction::Restart(reason) if shared.supervision.operation_is_hung() => {
+            halt(runner, shared, restarts, reason)
+        }
         CycleErrorAction::Restart(reason) => retry_or_wait(runner, shared, restarts, &reason),
         CycleErrorAction::WatchdogHalt(watchdog_err) => {
             let err = runner.runtime.watchdog_fault(watchdog_err);
@@ -382,7 +395,7 @@ fn handle_watchdog_overrun<C: Clock + Clone>(
 /// latched.
 fn drain_commands<C: Clock + Clone>(
     runner: &mut ResourceRunner<C>,
-    state: &Arc<Mutex<ResourceState>>,
+    shared: &LoopShared<'_>,
     paused: &mut bool,
 ) -> Option<RuntimeError> {
     let commands = runner.command_rx.as_ref()?;
@@ -398,12 +411,12 @@ fn drain_commands<C: Clock + Clone>(
                 // A recording ends when its resource pauses (specification 48 RU-59).
                 runner.runtime.end_trace(TraceEnd::Paused);
                 *paused = true;
-                set_resource_state(state, ResourceState::Paused);
+                set_resource_state(shared.state, ResourceState::Paused);
                 runner.timing.restart_schedule();
             }
             RunningCommandEffect::Resume => {
                 *paused = false;
-                set_resource_state(state, ResourceState::Running);
+                set_resource_state(shared.state, ResourceState::Running);
                 runner.timing.restart_schedule();
             }
             // The scan loop owns the simulation, so it serves the simulation's commands itself.
@@ -432,7 +445,11 @@ fn drain_commands<C: Clock + Clone>(
                     let _ = respond_to.send(runner.runtime.replay_trace(&trace));
                 }
                 other => {
-                    apply_runner_command(&mut runner.runtime, runner.refuse_mesh_catalogue, other)
+                    apply_runner_command(&mut runner.runtime, runner.refuse_mesh_catalogue, other);
+                    // A restart, an online change and the scan of this pass wait for the operation that
+                    // runs, so a watchdog that the command enabled gets its supervisor now
+                    // (specification 44 NX-33). The next pass tries one again that does not start.
+                    let _ = supervisor::sync_hang_supervisor(runner, shared.supervision);
                 }
             },
         }
@@ -466,7 +483,7 @@ fn sleep_until_next_boundary<C: Clock + Clone>(
             .as_nanos()
             .saturating_sub(runner.clock.now().as_nanos());
         if ahead >= trust_runtime_services::simulation::WAIT_FLOOR_NANOS {
-            runner.clock.sleep_until(deadline);
+            sleep_unless_hung(runner, deadline);
         }
         return None;
     }
@@ -475,8 +492,27 @@ fn sleep_until_next_boundary<C: Clock + Clone>(
     if next <= runner.clock.now() {
         return Some(next);
     }
-    runner.clock.sleep_until(next);
+    sleep_unless_hung(runner, next);
     Some(next)
+}
+
+/// Sleeps until `deadline`, or until the supervisor has declared an operation hung, so that the loop
+/// applies the output policy of that fault without waiting for its next cycle (specification 44 NX-33).
+/// Nothing wakes a thread that sleeps on the computer's clock, so one whose program has operations looks at
+/// each poll period.
+fn sleep_unless_hung<C: Clock + Clone>(runner: &ResourceRunner<C>, deadline: Duration) {
+    let worker = runner.runtime.communication_worker();
+    let poll = i64::try_from(faulted::FAULTED_WAIT_POLL.as_nanos()).unwrap_or(i64::MAX);
+    while worker.runs() && !runner.clock.holds_time() {
+        let next = runner.clock.now().as_nanos().saturating_add(poll);
+        if worker.hung().is_some() || next >= deadline.as_nanos() {
+            break;
+        }
+        runner.clock.sleep_until(Duration::from_nanos(next));
+    }
+    if worker.hung().is_none() {
+        runner.clock.sleep_until(deadline);
+    }
 }
 
 /// The pause between two passes of the paused wait: one cycle interval, or at most the poll period
@@ -488,7 +524,7 @@ fn sleep_while_paused<C: Clock + Clone>(runner: &ResourceRunner<C>) {
         let pass = scaled_sleep_interval(runner.cycle_interval, runner.timing.scale()).as_nanos();
         let poll = i64::try_from(faulted::FAULTED_WAIT_POLL.as_nanos()).unwrap_or(i64::MAX);
         let deadline = Duration::from_nanos(from.as_nanos().saturating_add(pass.min(poll)));
-        runner.clock.sleep_until(deadline);
+        sleep_unless_hung(runner, deadline);
         return;
     }
     sleep_one_interval(runner, from);
@@ -503,7 +539,7 @@ fn sleep_one_interval<C: Clock + Clone>(runner: &ResourceRunner<C>, from: Durati
     }
     let sleep_interval = scaled_sleep_interval(runner.cycle_interval, runner.timing.scale());
     let deadline = Duration::from_nanos(from.as_nanos().saturating_add(sleep_interval.as_nanos()));
-    runner.clock.sleep_until(deadline);
+    sleep_unless_hung(runner, deadline);
 }
 
 fn try_automatic_restart<C: Clock + Clone>(

@@ -166,12 +166,12 @@ fn each_wrong_argument_is_named() {
     for (call, (function, argument, value, instance)) in cases {
         let mut memory = Memory::with_buffer(global(116, 8));
         let before = memory.globals.clone();
-        let mut area = LibraryArea::new(&memory.image()).unwrap();
+        let mut area = FamilyMemory::new(&memory.image(), 0).unwrap();
         let (answer, misused, changes) = as_part(&mut memory, &mut area, (part::EXCHANGE, 0), call);
         let expected = misuse(function, argument, value, instance);
         assert_eq!((answer, misused), (result::MISUSE, expected));
         assert_eq!((&memory.globals, changes.len()), (&before, 0));
-        let family = area.family(&memory.image(), 0).unwrap();
+        let family = area.family();
         assert_eq!(family.staged().count(), 0);
     }
 }
@@ -220,8 +220,8 @@ impl StandIn for MisusesAndFaults {
 fn a_misuse_is_reported_before_the_parts_own_fault() {
     let mut memory = Memory::new();
     let mut names = Names::new(&memory.image()).unwrap();
-    let mut area = LibraryArea::new(&memory.image()).unwrap();
-    let family = area.family(&memory.image(), 0).unwrap();
+    let mut area = FamilyMemory::new(&memory.image(), 0).unwrap();
+    let family = area.family();
     let program = Program {
         memory: &mut memory,
         names: &mut names,
@@ -241,7 +241,7 @@ fn a_misuse_is_reported_before_the_parts_own_fault() {
 fn after_a_misuse_no_call_does_anything() {
     let mut memory = Memory::with_buffer(global(116, 8));
     let before = memory.globals.clone();
-    let mut area = LibraryArea::new(&memory.image()).unwrap();
+    let mut area = FamilyMemory::new(&memory.image(), 0).unwrap();
     let mut number = 99;
     let (answers, misused, changes) = as_part(&mut memory, &mut area, (part::EXCHANGE, 0), |api| {
         [
@@ -259,7 +259,7 @@ fn after_a_misuse_no_call_does_anything() {
         (memory.globals.clone(), changes, number),
         (before, vec![], 99)
     );
-    let family = area.family(&memory.image(), 0).unwrap();
+    let family = area.family();
     assert_eq!(family.staged().count(), 0);
 }
 
@@ -289,7 +289,7 @@ fn each_part_calls_only_its_own_functions() {
         };
         for function in 1..=9 {
             let mut memory = Memory::with_buffer(global(116, 8));
-            let mut area = LibraryArea::new(&memory.image()).unwrap();
+            let mut area = FamilyMemory::new(&memory.image(), 0).unwrap();
             let (_, misused, _) = as_part(&mut memory, &mut area, called, |api| match function {
                 1 => api.member(1, Some(b"Enable"), Some(&mut 0)),
                 2 => api.read(1, 0, Some(&mut [0])),

@@ -1,6 +1,10 @@
 //! Hosted hang supervision's tests (specification 11 section 6.6, "Hosted hang supervision").
 
+use trust_plc_abi::kernel::StandIn;
+use trust_runtime_services::runner::OperationWorker;
+
 use super::*;
+use crate::runtime::communication_worker::stand_ins::{gated, lend, wait_until, Gate};
 
 fn supervision() -> ScanSupervision {
     ScanSupervision::new(
@@ -23,7 +27,7 @@ fn overdue_published_cycle_is_declared_hung_and_faulted() {
 
     let mut declared = None;
     assert!(supervision.declare_hang_if_overdue(no_hold, &mut declared));
-    assert!(supervision.is_hung());
+    assert!(supervision.hung_call().is_some());
     assert_eq!(
         *recover_mutex_lock(supervision.state.lock()),
         ResourceState::Faulted
@@ -57,7 +61,7 @@ fn cycle_inside_its_budget_is_not_declared() {
 
     let mut declared = None;
     assert!(!supervision.declare_hang_if_overdue(no_hold, &mut declared));
-    assert!(!supervision.is_hung());
+    assert!(supervision.hung_call().is_none());
 }
 
 #[test]
@@ -71,7 +75,10 @@ fn withdrawn_cycle_is_never_declared_and_clears_hung() {
 
     supervision.withdraw();
 
-    assert!(!supervision.is_hung(), "a returned call is no longer hung");
+    assert!(
+        supervision.hung_call().is_none(),
+        "a returned call is no longer hung"
+    );
     let mut later = None;
     assert!(!supervision.declare_hang_if_overdue(no_hold, &mut later));
 }
@@ -98,7 +105,7 @@ fn a_hold_that_begins_during_a_check_never_counts_as_active_time() {
         !supervision.declare_hang_if_overdue(view_read_before_the_hold, &mut declared),
         "the hold's time is not active time"
     );
-    assert!(!supervision.is_hung());
+    assert!(supervision.hung_call().is_none());
     assert_eq!(
         *recover_mutex_lock(supervision.state.lock()),
         ResourceState::Running
@@ -115,5 +122,75 @@ fn check_interval_follows_quarter_of_timeout_within_bounds() {
     assert_eq!(
         check_interval_for(60_000_000_000),
         StdDuration::from_millis(100)
+    );
+}
+
+gated!(Stuck, STUCK);
+gated!(StuckLater, STUCK_LATER);
+
+/// The supervision of `worker`'s calls, once the operation `S` runs on it with a deadline of 1 ms.
+fn supervising<S: StandIn>(gate: &Gate) -> (ScanSupervision, Box<dyn OperationWorker>) {
+    let worker = CommunicationWorker::default();
+    worker.set_timeout(Some(StdDuration::from_millis(1)));
+    let program = lend::<S>(
+        &worker,
+        "operation of the family 'sockets' of the library 'Comm'",
+    );
+    gate.wait_for_a_call();
+    (supervision().with_worker(worker), program)
+}
+
+/// Specification 44 NX-33: the call of an operation that does not return faults the resource, whose
+/// refusals then name it, and it stays declared whatever the scan thread does. Catches a hang that
+/// ends with the scan's next cycle, or with a recovery that a hung scan thread allows.
+#[test]
+fn an_operation_that_does_not_return_stays_hung_when_the_scan_goes_on() {
+    let (supervision, _program) = supervising::<Stuck>(&STUCK);
+    assert_eq!(supervision.hung_call(), None);
+
+    wait_until("the call is declared hung", || {
+        supervision.declare_operation_if_overdue()
+    });
+
+    supervision.publish(
+        Instant::now(),
+        Duration::from_millis(10_000),
+        StdDuration::ZERO,
+    );
+    supervision.withdraw();
+    supervision.clear_hung();
+    STUCK.open();
+    assert_eq!(
+        *recover_mutex_lock(supervision.state.lock()),
+        ResourceState::Faulted
+    );
+    assert_eq!(
+        *recover_mutex_lock(supervision.last_error.lock()),
+        Some(RuntimeError::WatchdogTimeout)
+    );
+    assert_eq!(
+        supervision.hung_call().as_deref(),
+        Some("operation of the family 'sockets' of the library 'Comm'")
+    );
+    assert!(supervision.operation_is_hung());
+}
+
+/// Specification 44 NX-32 and specification 34 STATE-08: the operations run on while the program is
+/// faulted, and a call that does not return then changes nothing of the root fault. Catches a
+/// division by zero that `status` shows as a watchdog timeout.
+#[test]
+fn an_operation_that_hangs_beside_a_fault_keeps_the_root_fault() {
+    let (supervision, _program) = supervising::<StuckLater>(&STUCK_LATER);
+    set_last_error(&supervision.last_error, RuntimeError::DivisionByZero);
+    set_resource_state(&supervision.state, ResourceState::Faulted);
+
+    wait_until("the call is declared hung", || {
+        supervision.declare_operation_if_overdue()
+    });
+
+    STUCK_LATER.open();
+    assert_eq!(
+        *recover_mutex_lock(supervision.last_error.lock()),
+        Some(RuntimeError::DivisionByZero)
     );
 }

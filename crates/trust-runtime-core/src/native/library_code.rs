@@ -1,13 +1,18 @@
 //! Library code in the kernel (specification 44 §8.11): the memory of a program's block families
-//! ([`LibraryArea`], NX-23), a call of a part of a family ([`Family::call`], NX-25) and the kernel's
-//! functions that the part may call while it runs.
+//! ([`FamilyMemory`], NX-23), a call of a part of a family ([`Family::call`], NX-25) with the
+//! kernel's functions that the part may call while it runs, and an installed program's families
+//! ([`LibraryCode`]): their exchange with the program (NX-26) and their operations (NX-27).
+
+use alloc::vec::Vec;
 
 use trust_plc_abi::kernel::LibEntry;
+use trust_plc_abi::library::exchange::FIRST_SINCE_START;
 use trust_plc_abi::library::{LibCx, NO_INSTANCE};
 use trust_plc_abi::Area;
 
+use super::image::{EntryKind, FamilyRecord, Image, ImageError, SectionId};
 use super::memory::ProgramMemory;
-use super::program::fault_error;
+use super::program::{fault_error, ModuleCode, Refusal};
 use crate::cycle::CycleHooks;
 use crate::error::RuntimeError;
 
@@ -15,11 +20,91 @@ mod area;
 mod calls;
 mod exchange;
 mod names;
+mod operation;
 
-pub use area::{Family, LibraryArea, Staged};
+pub use area::{Family, FamilyMemory, Staged};
 use calls::Calls;
-pub use exchange::{FamilyFault, LibraryCode, Nowhere, Publication};
+pub use exchange::{FamilyFault, Nowhere, Publication};
 pub use names::Names;
+pub use operation::{OperationCall, OperationEnd};
+
+/// The library code of an installed program: its families, each with its entries and its memory.
+#[derive(Default)]
+pub struct LibraryCode {
+    /// In the order of `FAMILIES`.
+    families: Vec<FamilyCode>,
+    names: Names,
+    /// Whether the next exchange point is the first since the start or since an online change: the
+    /// exchange's bits 0 and 1 ([`exchange`](trust_plc_abi::library::exchange)).
+    first: u32,
+    /// The family whose operation the kernel looks at first (NX-27).
+    turn: usize,
+    /// The faults of operations that the next quiescing decides, in the order they came (NX-32).
+    held: Vec<FamilyFault>,
+}
+
+/// One family of an installed program.
+struct FamilyCode {
+    /// Its memory: `None` while its operation runs with it.
+    memory: Option<FamilyMemory>,
+    exchange: LibEntry,
+    operation: LibEntry,
+    /// Why its operation is to run, one bit each ([`reason`](trust_plc_abi::library::reason)): it
+    /// stays until the kernel calls the operation (NX-27).
+    reasons: u32,
+    /// The deadline that its operation wrote last.
+    deadline_ns: Option<i64>,
+    /// Whether a fault ended its operation, which the kernel then calls no more (NX-32).
+    ended: bool,
+}
+
+impl LibraryCode {
+    /// The library code of `image`, an admitted one, with its module at `code`, as it is before the
+    /// program's first cycle; without a family for a program that uses none.
+    ///
+    /// # Errors
+    ///
+    /// [`Refusal::Entry`] for an entry that the platform cannot reach; [`Refusal::Image`] for a
+    /// table that does not read.
+    pub fn new(image: &Image<'_>, code: &impl ModuleCode) -> Result<Self, Refusal> {
+        if !image.has_library_code() {
+            return Ok(Self {
+                first: FIRST_SINCE_START,
+                ..Self::default()
+            });
+        }
+        let unread = |_| Refusal::Image(ImageError::Table(SectionId::Families));
+        let count = image.table::<FamilyRecord>().map_err(Refusal::Image)?.len();
+        let family = |index| {
+            let entry = |kind| {
+                let offset = image.library_entry(index, kind).map_err(Refusal::Image)?;
+                code.library_entry(offset).ok_or(Refusal::Entry(offset))
+            };
+            Ok(FamilyCode {
+                memory: Some(FamilyMemory::new(image, index).map_err(unread)?),
+                exchange: entry(EntryKind::LibraryExchange)?,
+                operation: entry(EntryKind::LibraryOperation)?,
+                reasons: 0,
+                deadline_ns: None,
+                ended: false,
+            })
+        };
+        let families = (0..count).map(family).collect::<Result<Vec<_>, _>>()?;
+        Ok(Self {
+            held: Vec::with_capacity(families.len()),
+            families,
+            names: Names::new(image).map_err(unread)?,
+            first: FIRST_SINCE_START,
+            turn: 0,
+        })
+    }
+
+    /// The number of the program's families; 0 for one that uses no library code.
+    #[must_use]
+    pub fn families(&self) -> usize {
+        self.families.len()
+    }
+}
 
 /// A call of a part of a family: which part, why and when (NX-25).
 #[derive(Clone, Copy, Debug)]

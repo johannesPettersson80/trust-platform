@@ -115,7 +115,7 @@ pub fn admit<H: ControlHost>(
     // §11.3): another client's deployment refuses it before the resource is checked.
     deployment_hold::admit(id, hold.as_deref(), host)?;
     if host.is_hung() {
-        return Err(hung_refusal(id));
+        return Err(hung_refusal(id, host));
     }
     // A stopped resource has no scan thread to apply the change, so the request is refused instead
     // of waiting for a reply that cannot come.

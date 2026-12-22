@@ -267,6 +267,13 @@ fn restart_and_reload_follow_the_scan_thread_state() {
             response.error
         );
     }
+    // The scan thread's call can return after a request found the resource hung. Its refusal still
+    // names what did not return.
+    let returned = trust_runtime_services::resource::replies::hung_refusal(1, &stopped);
+    assert_eq!(
+        returned.error.as_deref(),
+        Some("resource scan thread did not return; the runtime process must be restarted")
+    );
     assert!(
         hung_rx.try_recv().is_err(),
         "a hung reload sends no scheduler command"

@@ -58,7 +58,7 @@ pub fn request<H: ControlHost>(id: u64, params: Option<&Value>, host: &H) -> Con
         Err(refusal) => return refusal,
     };
     if host.is_hung() {
-        return hung_refusal(id);
+        return hung_refusal(id, host);
     }
     let resource = host.resource_state();
     if !matches!(resource, ResourceState::Stopped) {

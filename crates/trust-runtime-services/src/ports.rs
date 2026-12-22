@@ -110,6 +110,9 @@ pub trait EventSink {
     fn record_event(&self, event: RuntimeEvent);
 }
 
+/// What a refusal calls the scan, once a call of its own did not return.
+pub const SCAN_THREAD: SmolStr = SmolStr::new_static("resource scan thread");
+
 /// The resource scheduler of one runtime.
 pub trait ResourcePort {
     /// Current resource state.
@@ -132,8 +135,15 @@ pub trait ResourcePort {
     /// The fault that stopped the resource, if any.
     fn last_error(&self) -> Option<RuntimeError>;
 
-    /// Whether the scan is inside a call that did not return.
+    /// Whether the supervisor found a call that did not return: the scan's, or one of library code
+    /// that runs beside the scans (specification 44 NX-33).
     fn is_hung(&self) -> bool;
+
+    /// What did not return, for the refusal of a hung resource's requests. The default is the scan,
+    /// for a platform without a thread that runs library code.
+    fn hung_call(&self) -> SmolStr {
+        SCAN_THREAD
+    }
 
     /// Queues a pause of the scan cycles without waiting.
     ///

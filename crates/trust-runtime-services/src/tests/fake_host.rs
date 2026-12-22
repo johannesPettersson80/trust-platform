@@ -138,6 +138,8 @@ pub(crate) struct FakeHost {
     pub(crate) state: Cell<ResourceState>,
     pub(crate) last_error: Option<RuntimeError>,
     pub(crate) hung: bool,
+    /// What did not return, in a refusal.
+    pub(crate) hung_call: &'static str,
     /// Refuses every scheduler command with this error and then reports this state.
     pub(crate) command_refusal: Option<(CommandSendError, ResourceState)>,
     pub(crate) debug_mode: bool,
@@ -258,6 +260,7 @@ impl FakeHost {
             state: Cell::new(ResourceState::Running),
             last_error: None,
             hung: false,
+            hung_call: "resource scan thread",
             command_refusal: None,
             debug_mode: false,
             actions: RefCell::new(Vec::new()),
@@ -469,6 +472,10 @@ impl ResourcePort for FakeHost {
 
     fn is_hung(&self) -> bool {
         self.hung
+    }
+
+    fn hung_call(&self) -> SmolStr {
+        SmolStr::new_static(self.hung_call)
     }
 
     fn pause_resource(&self) -> Result<(), CommandSendError> {

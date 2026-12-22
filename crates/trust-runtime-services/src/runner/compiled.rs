@@ -22,6 +22,7 @@
 //! by name. Without one, a stop saves nothing and a warm restart keeps the retained values the
 //! program holds in its memory.
 
+use alloc::boxed::Box;
 use alloc::string::ToString;
 use alloc::vec::Vec;
 
@@ -47,6 +48,7 @@ use trust_runtime_core::watchdog::{FaultPolicy, WatchdogPolicy};
 
 use super::cycle::{CompiledView, CycleSettings, ResourceCycle, RetainSource, TaskDescriptor};
 use super::hold::{CompiledHold, HoldHandle};
+use super::operations::{nanos, OperationWorker, Operations};
 use super::process_io::ProcessIo;
 use super::retain::{CycleRetain, RetainConfig, RetainStore};
 use crate::cycle_step::{StepOutcome, StepRefusal, StepRequest};
@@ -64,6 +66,8 @@ use crate::status::IoDriverStatus;
 /// the checkpoint log [`RetainStore`]; a computer gives its own (specification 44 §8.8).
 pub struct CompiledCycle<'i, C, I, K, H = HoldHandle, R = RetainStore> {
     program: NativeProgram<'i, K>,
+    /// The program's library code, and who runs its operations (specification 44 §8.11).
+    library: Operations,
     io: I,
     settings: CycleSettings,
     clock: C,
@@ -173,6 +177,7 @@ impl<'i, C: MonotonicClock, I: ProcessIo, K: ModuleCode, H: CompiledHold, R: Cyc
         program.copy_images(&mut images);
         let committed = program.outputs.clone();
         Self {
+            library: Operations::new(program.take_library()),
             program,
             io,
             settings,
@@ -237,6 +242,13 @@ impl<'i, C: MonotonicClock, I: ProcessIo, K: ModuleCode, H: CompiledHold, R: Cyc
     /// [`ResourceCycle::attach_hold`].
     pub fn attach_compiled_hold(&mut self, hold: H) {
         self.debug.hold = Some(hold);
+    }
+
+    /// Has `worker` run the operations of the program's library code from its next exchange point on
+    /// (specification 44 NX-27): a computer's communication worker. Without one the resource loop
+    /// runs them ([`ResourceCycle::operations`]).
+    pub fn set_operation_worker(&mut self, worker: Box<dyn OperationWorker>) {
+        self.library.set_worker(worker);
     }
 
     /// This cycle, which counts the allocator operations of each scan's program with
@@ -331,6 +343,7 @@ impl<'i, C: MonotonicClock, I: ProcessIo, K: ModuleCode, H: CompiledHold, R: Cyc
         if deadline.is_some_and(|deadline| self.clock.now() > deadline.saturating_add(held)) {
             return Err(RuntimeError::ExecutionTimeout);
         }
+        self.refuse_beside_a_hang()?;
         observer.on_compiled_access(CompiledAccessPoint::BeforeOutputs, now, &mut self.program)?;
         self.program.copy_images(&mut self.images);
         observer.on_compiled_phase(CyclePhase::BeforeOutputSample, now, &self.images)?;
@@ -341,19 +354,32 @@ impl<'i, C: MonotonicClock, I: ProcessIo, K: ModuleCode, H: CompiledHold, R: Cyc
             retain.capture_with(now, &mut |capture| program.capture_retain(capture))?;
         }
         observer.on_compiled_phase(CyclePhase::AfterOutputSample, now, &self.images)?;
+        // The supervisor can declare a hang at any moment, so nothing comes between this and the drivers.
+        self.refuse_beside_a_hang()?;
         self.io.write_outputs(&self.program.outputs)
     }
 
+    /// Ends the scan once a call of an operation is hung: no output image is committed then
+    /// (specification 44 NX-33).
+    fn refuse_beside_a_hang(&self) -> Result<(), RuntimeError> {
+        if self.library.is_hung() {
+            return Err(RuntimeError::WatchdogTimeout);
+        }
+        Ok(())
+    }
+
     /// The exchange point of the program's library code in the cycle at `now` (specification 44
-    /// NX-26). A fault ends the cycle before its tasks run (NX-32).
+    /// NX-26). A fault ends the cycle before its tasks run (NX-32); the operations run on through it
+    /// (NX-27).
     fn exchange(
         &mut self,
         now: Duration,
         observer: &mut dyn CycleHooks,
     ) -> Result<(), RuntimeError> {
-        let clock = self.clock.now().since_origin().as_nanos();
-        let clock = i64::try_from(clock).unwrap_or(i64::MAX);
-        let result = self.program.exchange_point(clock, now, observer);
+        let library = self.library.quiesced();
+        let clock = nanos(self.clock.now());
+        let result = library.exchange_point(&mut self.program, clock, now, observer);
+        self.library.go_on();
         self.library_fault = result.as_ref().err().map(FamilyFault::raised);
         result.map_err(|fault| fault.fault.error)
     }
@@ -398,7 +424,7 @@ impl<'i, C: MonotonicClock, I: ProcessIo, K: ModuleCode, H: CompiledHold, R: Cyc
                     return Err(fault.error.clone());
                 }
             }
-            None if self.program.exchanges() => self.exchange(now, observer)?,
+            None if self.library.exchanges() => self.exchange(now, observer)?,
             None => {}
         }
         observer.on_compiled_access(CompiledAccessPoint::AfterExchange, now, &mut self.program)?;
@@ -411,6 +437,7 @@ impl<'i, C: MonotonicClock, I: ProcessIo, K: ModuleCode, H: CompiledHold, R: Cyc
             operations: self.operations,
             observer_operations: 0,
             debug: &self.debug,
+            library: &self.library,
             clock: &self.clock,
         };
         let before = self.operations.map(|operations| operations());
@@ -807,6 +834,10 @@ impl<C: MonotonicClock, I: ProcessIo, K: ModuleCode, H: CompiledHold, R: CycleRe
             .unwrap_or_else(|| self.program.raised_fault())
     }
 
+    fn operations(&self) -> Option<&Operations> {
+        Some(&self.library)
+    }
+
     /// The program's memory between scans, with the sources of its statement table, once the loop
     /// attached its debugger.
     fn compiled_view(&self) -> Option<CompiledView<'_>> {
@@ -832,6 +863,8 @@ struct TaskPhases<'h, 'o, H> {
     operations: Option<fn() -> u32>,
     observer_operations: u32,
     debug: &'h debug::CompiledDebug<H>,
+    /// The library code, whose operations run on while a debugger holds the scan.
+    library: &'h Operations,
     clock: &'h dyn MonotonicClock,
 }
 
@@ -941,7 +974,7 @@ impl<H: CompiledHold> ScanHooks for TaskPhases<'_, '_, H> {
     /// reach the program when it ends, before the statement runs, as at a cycle start; the
     /// statements are then armed as the debugger gives them for the rest of the scan.
     fn on_stop(&mut self, stop: &mut Stop<'_>) -> Result<(), RuntimeError> {
-        if self.debug.at_stop(stop, self.clock)? {
+        if self.debug.at_stop(stop, self.library, self.clock)? {
             self.observer
                 .on_compiled_access(CompiledAccessPoint::HoldEnd, self.now, stop)?;
         }
@@ -956,6 +989,8 @@ mod debug;
 mod library_tests;
 #[cfg(test)]
 mod loop_tests;
+#[cfg(test)]
+mod operation_tests;
 #[cfg(test)]
 mod retain_tests;
 #[cfg(test)]

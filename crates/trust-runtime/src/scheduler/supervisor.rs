@@ -11,6 +11,9 @@
 //! control; nothing here keeps a second pause count. A check reads the clock before it asks
 //! whether a hold is in progress, so a hold that begins between the two readings can only shorten
 //! the active time it computes.
+//!
+//! The same thread checks the call that the communication worker makes (specification 44 NX-33). No
+//! hold suspends that check, since the operations of library code run on through a hold.
 
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::mpsc::{self, RecvTimeoutError};
@@ -18,9 +21,13 @@ use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::{Duration as StdDuration, Instant};
 
+use smol_str::SmolStr;
+use trust_runtime_services::ports::SCAN_THREAD;
+
 use super::{recover_mutex_lock, set_last_error, set_resource_state, ResourceState};
 use crate::debug::DebugControl;
 use crate::error::RuntimeError;
+use crate::runtime::CommunicationWorker;
 use crate::value::Duration;
 use crate::watchdog::HangAction;
 
@@ -59,6 +66,9 @@ pub(super) struct ScanSupervision {
     /// Set by the control `shutdown`: the scan thread stops the program and keeps waiting in the
     /// Stopped state (specification 34, STATE-08). The scan thread takes it once per request.
     program_stop: AtomicBool,
+    /// The worker that runs the operations of the resource's library code. A call that it declared
+    /// hung stays so, whatever the scan thread does (specification 44 NX-33).
+    worker: CommunicationWorker,
     state: Arc<Mutex<ResourceState>>,
     last_error: Arc<Mutex<Option<RuntimeError>>>,
 }
@@ -75,9 +85,17 @@ impl ScanSupervision {
             timeout_ns: AtomicU64::new(0),
             hung: AtomicBool::new(false),
             program_stop: AtomicBool::new(false),
+            worker: CommunicationWorker::default(),
             state,
             last_error,
         }
+    }
+
+    /// This supervision, which checks the calls of `worker` too.
+    #[must_use]
+    pub(super) fn with_worker(mut self, worker: CommunicationWorker) -> Self {
+        self.worker = worker;
+        self
     }
 
     /// Asks the scan thread to stop the program and wait in the Stopped state.
@@ -96,12 +114,20 @@ impl ScanSupervision {
         self.program_stop.load(Ordering::SeqCst)
     }
 
-    /// Whether the scan thread is inside a call that the supervisor declared hung.
-    pub(super) fn is_hung(&self) -> bool {
-        self.hung.load(Ordering::SeqCst)
+    /// What the supervisor declared hung: the scan thread inside a call, or an operation.
+    pub(super) fn hung_call(&self) -> Option<SmolStr> {
+        if self.hung.load(Ordering::SeqCst) {
+            return Some(SCAN_THREAD);
+        }
+        self.worker.hung().map(|operation| operation.name)
     }
 
-    /// Clears the hung flag. Called when a restart or an online change has succeeded.
+    /// Whether the call of an operation was declared hung.
+    pub(super) fn operation_is_hung(&self) -> bool {
+        self.worker.hung().is_some()
+    }
+
+    /// Clears the scan thread's hung flag. Called when a restart or an online change has succeeded.
     pub(super) fn clear_hung(&self) {
         self.hung.store(false, Ordering::SeqCst);
     }
@@ -184,6 +210,24 @@ impl ScanSupervision {
         true
     }
 
+    /// Declares the operation hung whose call still runs one check interval after its deadline
+    /// (specification 44 NX-33), and faults the resource before anything that waits for the call goes
+    /// on. A resource that is faulted already keeps its root fault (specification 34 STATE-08).
+    /// Returns true when this call declared it.
+    pub(super) fn declare_operation_if_overdue(&self) -> bool {
+        self.worker.declare_hung(self.check_interval(), |operation| {
+            let mut state = recover_mutex_lock(self.state.lock());
+            if *state != ResourceState::Faulted {
+                set_last_error(&self.last_error, RuntimeError::WatchdogTimeout);
+                *state = ResourceState::Faulted;
+            }
+            eprintln!(
+                "trust-runtime: {} did not return within its watchdog interval; resource faulted (watchdog timeout)",
+                operation.name
+            );
+        })
+    }
+
     fn check_interval(&self) -> StdDuration {
         check_interval_for(self.timeout_ns.load(Ordering::SeqCst))
     }
@@ -197,12 +241,14 @@ pub(super) struct HangSupervisor {
 }
 
 impl HangSupervisor {
-    /// Starts supervision for a resource whose watchdog is enabled with `timeout`.
+    /// Starts supervision for a resource whose watchdog is enabled with `timeout`. `release` lets the
+    /// scan thread go on to the fault of an operation: it ends a debugger's hold and a sleep.
     pub(super) fn start(
         supervision: &Arc<ScanSupervision>,
         debug: Option<DebugControl>,
         hang_action: HangAction,
         timeout: Duration,
+        release: impl Fn() + Send + 'static,
     ) -> Result<Self, RuntimeError> {
         // The first check interval follows the policy; each cycle republishes the timeout.
         supervision.timeout_ns.store(
@@ -225,9 +271,15 @@ impl HangSupervisor {
                             .as_ref()
                             .map_or((false, StdDuration::ZERO), DebugControl::watchdog_hold_view)
                     };
-                    if supervision.declare_hang_if_overdue(hold_view, &mut declared)
-                        && hang_action == HangAction::Abort
-                    {
+                    // The operation first: a scan that waits for its call goes on once it is
+                    // declared, and has until the next check to do so.
+                    let hung = if supervision.declare_operation_if_overdue() {
+                        release();
+                        true
+                    } else {
+                        supervision.declare_hang_if_overdue(hold_view, &mut declared)
+                    };
+                    if hung && hang_action == HangAction::Abort {
                         // Deliberate: the scan thread may still hold driver state, and no
                         // destructors run. A service manager restarts the process.
                         std::process::exit(HANG_ABORT_EXIT_CODE);
@@ -252,24 +304,27 @@ impl Drop for HangSupervisor {
     }
 }
 
-/// Keeps the hang supervisor running exactly while the watchdog is enabled.
+/// Keeps the hang supervisor of `runner` running exactly while the watchdog is enabled.
 pub(super) fn sync_hang_supervisor<C: super::Clock + Clone>(
-    slot: &mut Option<HangSupervisor>,
-    runner: &super::ResourceRunner<C>,
+    runner: &mut super::ResourceRunner<C>,
     supervision: &Arc<ScanSupervision>,
 ) -> Result<(), RuntimeError> {
     let policy = runner.program().watchdog_policy();
-    match (policy.enabled, slot.is_some()) {
+    match (policy.enabled, runner.hang_supervisor.is_some()) {
         (true, false) => {
+            let debug = runner.program().debug_control();
+            let clock = runner.clock.clone();
+            let held = debug.clone();
             let started = HangSupervisor::start(
                 supervision,
-                runner.program().debug_control(),
+                debug,
                 runner.hang_action,
                 policy.timeout,
+                move || super::release_hold_and_wake(held.as_ref(), &clock),
             )?;
-            *slot = Some(started);
+            runner.hang_supervisor = Some(started);
         }
-        (false, true) => *slot = None,
+        (false, true) => runner.hang_supervisor = None,
         _ => {}
     }
     Ok(())
