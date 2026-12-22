@@ -18,6 +18,7 @@ use trust_runtime_core::memory::Generation;
 use trust_runtime_core::native::fault_place::{fault_site, RaisedFault};
 use trust_runtime_core::native::library_code::{Publication, Staged};
 use trust_runtime_core::native::variables::{CompiledAccessPoint, CompiledVariables};
+use trust_runtime_core::retain::RestartMode;
 use trust_runtime_core::trace::replay::ReplayedFault;
 use trust_runtime_core::trace::{
     decode, encode, Change, ChangeKind, ChangeRef, ChangeSource, CycleFault, CycleFaultSite,
@@ -27,7 +28,7 @@ use trust_runtime_core::value::{Duration, Value};
 use super::tests::{started, Clock, Driven, Drivers};
 use super::trace_tests::{exchange, file_of, recording, reply};
 use super::CompiledCycle;
-use crate::runner::cycle::ResourceCycle;
+use crate::runner::cycle::{ResourceCycle, RetainSource};
 use crate::tests::library_program::{image, program, Module};
 use crate::tests::runner_platform::TestPlatform;
 
@@ -217,6 +218,55 @@ fn a_fault_of_an_exchange_ends_the_cycle_before_its_tasks() {
         generation: Generation(4),
     };
     assert_eq!(site, expected);
+}
+
+/// The observer of a cycle whose inputs fail before its exchange point, as ADS's may.
+struct FailedInputs;
+
+impl CycleHooks for FailedInputs {
+    fn on_compiled_access(
+        &mut self,
+        point: CompiledAccessPoint,
+        _now: Duration,
+        _variables: &mut dyn CompiledVariables,
+    ) -> Result<(), RuntimeError> {
+        match point {
+            CompiledAccessPoint::AfterInputs => Err(RuntimeError::IoDriver("no answer".into())),
+            _ => Ok(()),
+        }
+    }
+}
+
+/// NX-32: a fault of library code is that of the cycle it ended. The next cycle, whose inputs fail
+/// before its exchange point, has raised none, and neither has a program that was restarted. Catches
+/// a driver's fault, or that of a method called before the first scan, which is reported at the place
+/// in the library where an earlier cycle failed.
+#[test]
+fn a_fault_of_library_code_ends_with_its_cycle() {
+    let bytes = image();
+    let faulted = || {
+        let (mut cycle, _) = cycle(&bytes);
+        let mut events = Events {
+            limit: Some(150),
+            ..Events::default()
+        };
+        let result = cycle.run_scan(Duration::ZERO, None, &mut events);
+        assert_eq!(result, Err(RuntimeError::DivisionByZero));
+        let raised = cycle.raised_fault();
+        assert!(matches!(raised, RaisedFault::Library { .. }), "{raised:?}");
+        cycle
+    };
+
+    let mut scanned = faulted();
+    let failed = scanned.run_scan(Duration::from_millis(10), None, &mut FailedInputs);
+    let mut restarted = faulted();
+    restarted
+        .restart(RestartMode::Cold, RetainSource::Memory)
+        .expect("the program starts again");
+
+    assert_eq!(failed, Err(RuntimeError::IoDriver("no answer".into())));
+    assert_eq!(scanned.raised_fault(), RaisedFault::None);
+    assert_eq!(restarted.raised_fault(), RaisedFault::None);
 }
 
 /// Specification 48 RU-60: a replay runs no library code, since what the exchanges wrote is among the

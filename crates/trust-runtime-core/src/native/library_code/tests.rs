@@ -15,7 +15,7 @@
 //!
 //! Every expected value is worked out from the specification.
 
-use alloc::string::{String, ToString};
+use alloc::string::String;
 use alloc::vec;
 use alloc::vec::Vec;
 
@@ -29,20 +29,20 @@ use super::*;
 use crate::fault::Misuse;
 use crate::io_address::IoAddress;
 use crate::native::image::{
-    sample_with_library, type_kind, Image, KindRecord, Library, LibraryType, MEMBER_ALIAS, NONE,
-    SYMBOL_CONSTANT, SYMBOL_INPUT, SYMBOL_IN_OUT, SYMBOL_OUTPUT,
+    sample_with_library, type_kind, Image, KindRecord, Library, LibraryType, SymbolRecord,
+    MEMBER_ALIAS, NONE, SYMBOL_CONSTANT, SYMBOL_INPUT, SYMBOL_IN_OUT, SYMBOL_OUTPUT,
 };
 use crate::trace::ChangeRef;
 use crate::value::Value;
 
 /// `INT` and `UDINT` in the sample's types, and the types of these tests after them.
-const INT: u32 = 0;
+pub(super) const INT: u32 = 0;
 const UDINT: u32 = 2;
-const TCP_CLIENT: u32 = 3;
+pub(super) const TCP_CLIENT: u32 = 3;
 const LOG_CLIENT: u32 = 4;
 const STATION: u32 = 6;
 const BYTE: u32 = 7;
-const OPEN_BYTES: u32 = 8;
+pub(super) const OPEN_BYTES: u32 = 8;
 const ANY_BYTES: u32 = 9;
 const BYTES: u32 = 10;
 const BOOL: u32 = 11;
@@ -53,7 +53,7 @@ const UDP_SOCKET: u32 = 13;
 const LOGGER: usize = 44;
 const ARRAY: usize = 116;
 
-fn blocks(library: &mut Library) {
+pub(super) fn blocks(library: &mut Library) {
     let [input, output, in_out, constant] =
         [SYMBOL_INPUT, SYMBOL_OUTPUT, SYMBOL_IN_OUT, SYMBOL_CONSTANT].map(u32::from);
     let client = vec![
@@ -128,9 +128,9 @@ fn blocks(library: &mut Library) {
 }
 
 /// The program between two scans: its image and its global area.
-struct Memory {
-    image: Vec<u8>,
-    globals: Vec<u8>,
+pub(super) struct Memory {
+    pub(super) image: Vec<u8>,
+    pub(super) globals: Vec<u8>,
     /// The bytes that were written out to the addresses bound there: area, offset and length.
     held: Vec<(u8, u32, u32)>,
     /// Whether the address of `Weigher.Logger.Received` refuses what was written, as one of whole
@@ -139,7 +139,7 @@ struct Memory {
 }
 
 impl Memory {
-    fn new() -> Self {
+    pub(super) fn new() -> Self {
         let image = sample_with_library(blocks, None);
         let read = Image::parse(&image).expect("the image reads");
         assert_eq!(read.check_tables(), Ok(()), "a kernel admits the image");
@@ -152,7 +152,7 @@ impl Memory {
     }
 
     /// The program with the reference `reference` in the `RxBuffer` of `Weigher.Logger`.
-    fn with_buffer(reference: RefValue) -> Self {
+    pub(super) fn with_buffer(reference: RefValue) -> Self {
         let mut memory = Self::new();
         memory.globals[LOGGER + 8..LOGGER + 24].copy_from_slice(&reference.to_bytes());
         memory
@@ -199,7 +199,7 @@ impl ProgramMemory for Memory {
     }
 }
 
-fn invocation(part: u32, call: u32) -> Invocation {
+pub(super) fn invocation(part: u32, call: u32) -> Invocation {
     Invocation {
         part,
         call,
@@ -246,7 +246,7 @@ impl Change {
 
 /// The observer of a cycle that a trace records.
 #[derive(Default)]
-struct Recording(Vec<Change>);
+pub(super) struct Recording(Vec<Change>);
 
 impl CycleHooks for Recording {
     fn records_changes(&self) -> bool {
@@ -259,10 +259,10 @@ impl CycleHooks for Recording {
 }
 
 /// What a part's calls did: their answer, the first misuse and the changes recorded.
-type Done<T> = (T, Option<LibraryFault>, Vec<Change>);
+pub(super) type Done<T> = (T, Option<LibraryFault>, Vec<Change>);
 
 /// What `calls` do as the part `part`, called for `call`, with the family's memory `area`.
-fn as_part<T>(
+pub(super) fn as_part<T>(
     memory: &mut Memory,
     area: &mut LibraryArea,
     (part, call): (u32, u32),
@@ -293,13 +293,21 @@ fn as_part<T>(
 }
 
 /// What `calls` do as an exchange of a new library area.
-fn exchange<T>(memory: &mut Memory, calls: impl FnOnce(&mut dyn LibrarySink) -> T) -> Done<T> {
+pub(super) fn exchange<T>(
+    memory: &mut Memory,
+    calls: impl FnOnce(&mut dyn LibrarySink) -> T,
+) -> Done<T> {
     let mut area = LibraryArea::new(&memory.image()).expect("the library area");
     as_part(memory, &mut area, (part::EXCHANGE, 0), calls)
 }
 
 /// The misuse of the function at place `function` by its argument `argument`, of `instance`.
-fn misuse(function: u32, argument: u32, value: i64, instance: Option<u32>) -> Option<LibraryFault> {
+pub(super) fn misuse(
+    function: u32,
+    argument: u32,
+    value: i64,
+    instance: Option<u32>,
+) -> Option<LibraryFault> {
     let error = RuntimeError::LibraryMisuse(Misuse {
         function,
         argument,
@@ -313,14 +321,14 @@ fn misuse(function: u32, argument: u32, value: i64, instance: Option<u32>) -> Op
 }
 
 /// The checked buffer of the logger, whose reference names the 8 bytes of `Weigher.Bytes`.
-const CHECKED: Buffer = Buffer {
+pub(super) const CHECKED: Buffer = Buffer {
     instance: 1,
     member: 3,
     len: 8,
 };
 
 /// A reference to the `extent` bytes at `offset` of the global area.
-fn global(offset: u32, extent: u32) -> RefValue {
+pub(super) fn global(offset: u32, extent: u32) -> RefValue {
     RefValue {
         area: AREA_GLOBALS,
         kind: RefValue::VARIABLE,
@@ -608,11 +616,11 @@ fn a_buffers_bytes_are_read_and_written_from_an_offset() {
 
 /// Specification 34 MEM-09: the room for the names of a change is made when the program is
 /// installed, for its longest path and type name. Here `Weigher`'s last member is
-/// `Telegrams2 : ARRAY[-10..-9] OF ARRAY[0..3] OF BYTE`: `Weigher.Telegrams2[-10][3]` takes 8 + 10 +
-/// 5 + 3 = 26 bytes, one more than `Weigher.Logger.SockResult`. The longest type name is
-/// `ARRAY[0..9223372036854775807] OF BYTE`, 37 bytes. A buffer that is one of the inner arrays has
-/// that array's path. Catches a room measured by the upper bound alone, whose index is the shorter
-/// one, and a write into an inner array recorded as one into the whole variable.
+/// `Telegrams2 : ARRAY[-10..-9] OF ARRAY[9..12] OF BYTE`: `Weigher.Telegrams2[-10][12]` takes 8 + 10 +
+/// 5 + 4 = 27 bytes, two more than `Weigher.Logger.SockResult`. The longest type name is its own,
+/// 18 + 20 = 38 bytes, one more than `ARRAY[0..9223372036854775807] OF BYTE`. A buffer that is one of
+/// the inner arrays has that array's path. Catches a room measured by one bound alone, whose index
+/// is the shorter one, and a write into an inner array recorded as one into the whole variable.
 #[test]
 fn the_names_of_a_change_have_their_room_before_the_program_runs() {
     let rows = |library: &mut Library| {
@@ -625,7 +633,7 @@ fn the_names_of_a_change_have_their_room_before_the_program_runs() {
             bounds: vec![(lower, upper)],
             ..LibraryType::default()
         };
-        library.types.push(array(0, 3, BYTE, 4));
+        library.types.push(array(9, 12, BYTE, 4));
         library.types.push(array(-10, -9, UDP_SOCKET + 1, 8));
         library.types[(STATION - TCP_CLIENT) as usize].members[2] =
             ("Telegrams2", UDP_SOCKET + 2, 116, 0);
@@ -635,7 +643,7 @@ fn the_names_of_a_change_have_their_room_before_the_program_runs() {
     let names = Names::new(&memory.image()).unwrap();
     assert_eq!(
         (names.path.capacity(), names.type_name.capacity()),
-        (26, 37)
+        (27, 38)
     );
 
     let buffer = Buffer { len: 4, ..CHECKED };
@@ -646,237 +654,157 @@ fn the_names_of_a_change_have_their_room_before_the_program_runs() {
     assert_eq!((answer, misused), (0, None));
     let change = Change {
         path: "Weigher.Telegrams2[-9]".into(),
-        type_name: "ARRAY[0..3] OF BYTE".into(),
+        type_name: "ARRAY[9..12] OF BYTE".into(),
         offset: Some(1),
         bytes: vec![5],
     };
     assert_eq!(changes, [change]);
 }
 
-/// A call, and the misuse that it is: the function's place, the wrong argument, its value and the
-/// instance.
-type WrongCall = (
-    fn(&mut dyn LibrarySink) -> u32,
-    (u32, u32, i64, Option<u32>),
-);
-
-/// NX-25: each argument that only faulty library code gives, by its place after the context and its
-/// value; 0 is the value of a null pointer. The family has the instances 0 and 1, the logger 10
-/// members (its number 10 would be its property's alias) and a queue of 64 bytes. Catches a check
-/// left out, one that names another argument, and a wrong call that wrote or staged something.
-#[test]
-fn each_wrong_argument_is_named() {
-    let cases: [WrongCall; 38] = [
-        (
-            |api| api.member(2, Some(b"Enable"), Some(&mut 0)),
-            (1, 1, 2, None),
-        ),
-        (|api| api.member(0, None, Some(&mut 0)), (1, 2, 0, Some(0))),
-        (
-            |api| api.member(0, Some(b"Enable"), None),
-            (1, 4, 0, Some(0)),
-        ),
-        (|api| api.read(2, 0, Some(&mut [0])), (2, 1, 2, None)),
-        (
-            |api| api.read(1, 10, Some(&mut [0; 4])),
-            (2, 2, 10, Some(1)),
-        ),
-        (|api| api.read(1, 0, None), (2, 3, 0, Some(1))),
-        (|api| api.read(1, 2, Some(&mut [0; 3])), (2, 4, 3, Some(1))),
-        (|api| api.write(2, 1, Some(&[1])), (3, 1, 2, None)),
-        // `SockResult` is the logger's alone; then an input, an in-out member and a constant.
-        (|api| api.write(0, 6, Some(&[1; 4])), (3, 2, 6, Some(0))),
-        (|api| api.write(0, 0, Some(&[1])), (3, 2, 0, Some(0))),
-        (|api| api.write(0, 3, Some(&[1; 32])), (3, 2, 3, Some(0))),
-        (|api| api.write(0, 5, Some(&[1; 2])), (3, 2, 5, Some(0))),
-        (|api| api.write(0, 1, None), (3, 3, 0, Some(0))),
-        (|api| api.write(0, 1, Some(&[1; 2])), (3, 4, 2, Some(0))),
-        (
-            |api| api.buffer(2, 3, Some(&mut Buffer::default())),
-            (4, 1, 2, None),
-        ),
-        // No member; an output; an in-out member that takes no array of bytes.
-        (
-            |api| api.buffer(1, 10, Some(&mut Buffer::default())),
-            (4, 2, 10, Some(1)),
-        ),
-        (
-            |api| api.buffer(1, 6, Some(&mut Buffer::default())),
-            (4, 2, 6, Some(1)),
-        ),
-        (
-            |api| api.buffer(1, 9, Some(&mut Buffer::default())),
-            (4, 2, 9, Some(1)),
-        ),
-        (|api| api.buffer(1, 3, None), (4, 3, 0, Some(1))),
-        (
-            |api| api.buffer_read(None, 0, Some(&mut [0])),
-            (5, 1, 0, None),
-        ),
-        (
-            |api| {
-                let other = Buffer {
-                    instance: 2,
-                    ..CHECKED
-                };
-                api.buffer_read(Some(other), 0, Some(&mut [0]))
-            },
-            (5, 1, 3, None),
-        ),
-        // The client's reference is `NULL`.
-        (
-            |api| {
-                let other = Buffer {
-                    instance: 0,
-                    ..CHECKED
-                };
-                api.buffer_read(Some(other), 0, Some(&mut [0]))
-            },
-            (5, 1, 3, Some(0)),
-        ),
-        (
-            |api| {
-                let other = Buffer {
-                    member: 6,
-                    ..CHECKED
-                };
-                api.buffer_read(Some(other), 0, Some(&mut [0]))
-            },
-            (5, 1, 6, Some(1)),
-        ),
-        (
-            |api| api.buffer_read(Some(Buffer { len: 9, ..CHECKED }), 0, Some(&mut [0])),
-            (5, 1, 3, Some(1)),
-        ),
-        (
-            |api| api.buffer_read(Some(CHECKED), 9, Some(&mut [])),
-            (5, 2, 9, Some(1)),
-        ),
-        (
-            |api| api.buffer_read(Some(CHECKED), 0, None),
-            (5, 3, 0, Some(1)),
-        ),
-        (
-            |api| api.buffer_read(Some(CHECKED), 4, Some(&mut [0; 5])),
-            (5, 4, 5, Some(1)),
-        ),
-        (|api| api.buffer_write(None, 0, Some(&[1])), (6, 1, 0, None)),
-        (
-            |api| api.buffer_write(Some(CHECKED), 9, Some(&[])),
-            (6, 2, 9, Some(1)),
-        ),
-        (
-            |api| api.buffer_write(Some(CHECKED), 0, None),
-            (6, 3, 0, Some(1)),
-        ),
-        (
-            |api| api.buffer_write(Some(CHECKED), 4, Some(&[1; 5])),
-            (6, 4, 5, Some(1)),
-        ),
-        (|api| api.stage(2, form::EVENT, Some(&[1])), (7, 1, 2, None)),
-        (|api| api.stage(1, 0, Some(&[1])), (7, 2, 0, Some(1))),
-        // Only the call that renumbers stages a handle to close.
-        (
-            |api| api.stage(NO_INSTANCE, form::CLOSE_HANDLE, Some(&[1; 4])),
-            (7, 2, 4, None),
-        ),
-        (|api| api.stage(1, form::EVENT, None), (7, 3, 0, Some(1))),
-        // 57 bytes round up to 64, and 8 more do not fit.
-        (
-            |api| api.stage(1, form::EVENT, Some(&[1; 57])),
-            (7, 4, 57, Some(1)),
-        ),
-        (|api| api.continues(2, Some(&mut 0)), (8, 1, 2, None)),
-        (|api| api.continues(1, None), (8, 2, 0, Some(1))),
-    ];
-    for (call, (function, argument, value, instance)) in cases {
-        let mut memory = Memory::with_buffer(global(116, 8));
-        let before = memory.globals.clone();
-        let mut area = LibraryArea::new(&memory.image()).unwrap();
-        let (answer, misused, changes) = as_part(&mut memory, &mut area, (part::EXCHANGE, 0), call);
-        let expected = misuse(function, argument, value, instance);
-        assert_eq!((answer, misused), (result::MISUSE, expected));
-        assert_eq!((&memory.globals, changes.len()), (&before, 0));
-        let family = area.family(&memory.image(), 0).unwrap();
-        assert_eq!(family.staged().count(), 0);
+/// A structure `Step` of `size` bytes whose one member `a` is of type `held`.
+fn step(held: u32, size: u32) -> LibraryType {
+    LibraryType {
+        name: "Step",
+        kind: type_kind::STRUCT,
+        size,
+        members: vec![("a", held, 0, 0)],
+        ..LibraryType::default()
     }
 }
 
-/// NX-25: "A call after the first misuse does nothing and is misuse too, so the first one is
-/// reported." Catches a library whose author is sent to a later call that only followed from the
-/// first, and one that goes on writing the program's blocks.
-#[test]
-fn after_a_misuse_no_call_does_anything() {
-    let mut memory = Memory::with_buffer(global(116, 8));
-    let before = memory.globals.clone();
-    let mut area = LibraryArea::new(&memory.image()).unwrap();
-    let mut number = 99;
-    let (answers, misused, changes) = as_part(&mut memory, &mut area, (part::EXCHANGE, 0), |api| {
-        [
-            api.read(1, 77, Some(&mut [0; 4])),
-            api.read(5, 0, Some(&mut [0])),
-            api.write(1, 2, Some(&[1; 4])),
-            api.buffer_write(Some(CHECKED), 0, Some(&[1])),
-            api.stage(1, form::EVENT, Some(&[1])),
-            api.member(0, Some(b"Connected"), Some(&mut number)),
-        ]
+/// Adds a global that is shown as `Weigher` too, with a value of type `held` and `size` bytes. Its
+/// canonical name is the sample's next string in the order of the symbol table, after `WEIGHER`.
+fn global_of(library: &mut Library, held: u32, size: u32) {
+    let weigher = library.variables[0];
+    let names = [weigher.display, library.instances[0].path];
+    library.variables.push(SymbolRecord {
+        canonical: names[library.variables.len() - 1],
+        type_index: held,
+        size,
+        ..weigher
     });
-    assert_eq!(answers, [result::MISUSE; 6]);
-    assert_eq!(misused, misuse(2, 2, 77, Some(1)));
-    assert_eq!(
-        (memory.globals.clone(), changes, number),
-        (before, vec![], 99)
-    );
-    let family = area.family(&memory.image(), 0).unwrap();
-    assert_eq!(family.staged().count(), 0);
 }
 
-/// NX-25's table and NX-26: the exchange may call all but `answer` (9), its call that renumbers only
-/// `stage` (7) in form 4 and `continues` (8), Stop and Retire only `stage`, Convert only `continues`,
-/// and the operation none. A call of another function is misuse by its argument 0. Catches a part that
-/// reaches the program's blocks while the program runs.
+/// Adds a global whose value of type `held`, of `size` bytes, lies `steps` steps down.
+fn global_down_to(library: &mut Library, steps: u32, held: u32, size: u32) {
+    let first = TCP_CLIENT + u32::try_from(library.types.len()).unwrap();
+    let inner = (1..steps).map(|next| step(first + next, size));
+    library.types.extend(inner);
+    library.types.push(step(held, size));
+    global_of(library, first, size);
+}
+
+/// The one member of the structure `Telegram`, a name of 70 bytes.
+const LONG_NAME: &str = "ANameThatIsLongerThanThePathOfThirtyThreeStepsWhichLeadsToItsStructure";
+
+/// Specification 34 MEM-09 with NX-24: the room is made for the longest path that an exchange names,
+/// which leads in 32 steps to the deepest instance and in one more to its member, whatever the types'
+/// order. Worked by hand, from the 7 bytes of `Weigher` and the 2 of each `.a`:
+/// - 32 steps to a `TcpClient` and `.Connected`: 7 + 32 × 2 + 10 = 81;
+/// - a `Telegram` 33 steps down, further than an instance lies, and one that is a global itself, whose
+///   path is the longest, with its name of 70 bytes and `[0]`: 7 + 1 + 70 + 3 = 81;
+/// - a type that holds itself, which no build makes and the check does not refuse: 7 + 33 × 2 = 73.
+///
+/// Catches a member of the deepest instance whose name allocates in a scan, a type measured where it
+/// lies too deep and never again, and a walk that does not end.
 #[test]
-fn each_part_calls_only_its_own_functions() {
-    let parts: [((u32, u32), &[u32]); 6] = [
-        (
-            (part::EXCHANGE, exchange::FIRST_SINCE_START),
-            &[1, 2, 3, 4, 5, 6, 7, 8],
-        ),
-        ((part::EXCHANGE, exchange::RENUMBER), &[7, 8]),
-        ((part::OPERATION, 0), &[]),
-        ((part::LIFECYCLE, lifecycle::STOP), &[7]),
-        ((part::LIFECYCLE, lifecycle::RETIRE), &[7]),
-        ((part::LIFECYCLE, lifecycle::CONVERT), &[8]),
-    ];
-    for (called, allowed) in parts {
-        let renumbers = called == (part::EXCHANGE, exchange::RENUMBER);
-        let form = if renumbers {
-            form::CLOSE_HANDLE
-        } else {
-            form::EVENT
-        };
-        for function in 1..=9 {
-            let mut memory = Memory::with_buffer(global(116, 8));
-            let mut area = LibraryArea::new(&memory.image()).unwrap();
-            let (_, misused, _) = as_part(&mut memory, &mut area, called, |api| match function {
-                1 => api.member(1, Some(b"Enable"), Some(&mut 0)),
-                2 => api.read(1, 0, Some(&mut [0])),
-                3 => api.write(1, 1, Some(&[1])),
-                4 => api.buffer(1, 3, Some(&mut Buffer::default())),
-                5 => api.buffer_read(Some(CHECKED), 0, Some(&mut [0])),
-                6 => api.buffer_write(Some(CHECKED), 0, Some(&[1])),
-                7 => api.stage(1, form, Some(&[1; 4])),
-                8 => api.continues(1, Some(&mut 0)),
-                _ => api.answer(Some(&[1])),
-            });
-            let expected = if allowed.contains(&function) {
-                None
-            } else {
-                misuse(function, 0, 0, (function != 9).then_some(1))
-            };
-            assert_eq!(misused, expected, "{called:?}: {function}");
+fn the_room_for_the_names_reaches_the_member_of_the_deepest_instance() {
+    let room = |change| {
+        let bytes = sample_with_library(change, None);
+        let image = Image::parse(&bytes).expect("the image reads");
+        assert_eq!(image.check_tables(), Ok(()), "a kernel admits the image");
+        Names::new(&image).expect("the names").path.capacity()
+    };
+    assert_eq!(LONG_NAME.len(), 70);
+
+    let deepest = room(|library| {
+        blocks(library);
+        global_down_to(library, 32, TCP_CLIENT, 44);
+    });
+    let deeper = room(|library| {
+        blocks(library);
+        let telegram = TCP_CLIENT + u32::try_from(library.types.len()).unwrap();
+        library.types.push(LibraryType {
+            name: "Telegram",
+            members: vec![(LONG_NAME, BYTES, 0, 0)],
+            ..step(BYTES, 8)
+        });
+        global_down_to(library, 33, telegram, 8);
+        global_of(library, telegram, 8);
+    });
+    let endless = room(|library| {
+        blocks(library);
+        let itself = TCP_CLIENT + u32::try_from(library.types.len()).unwrap();
+        global_down_to(library, 1, itself, 8);
+    });
+
+    assert_eq!([deepest, deeper, endless], [81, 81, 73]);
+}
+
+/// Specification 44 §5.7: a change is named from the innermost symbol whose variable holds its place.
+/// The 8 bytes at 116 have a symbol of their own here, after the one of `Weigher`, and with its name,
+/// so that the path shows which of the two named them. Catches a search that starts at the variable
+/// that holds everything and walks down its type at each change of a scan.
+#[test]
+fn a_change_is_named_from_the_innermost_symbol() {
+    let own_symbol = |library: &mut Library| {
+        blocks(library);
+        library.variables.push(SymbolRecord {
+            type_index: BYTES,
+            offset: 116,
+            size: 8,
+            ..library.variables[0]
+        });
+    };
+    let mut memory = Memory::with_buffer(global(116, 8));
+    memory.image = sample_with_library(own_symbol, None);
+
+    let (answer, misused, changes) = exchange(&mut memory, |api| {
+        api.buffer_write(Some(CHECKED), 0, Some(&[5]))
+    });
+
+    assert_eq!((answer, misused), (0, None));
+    assert_eq!(changes[0].path, "Weigher");
+}
+
+/// NX-26 and specification 34 MEM-09: in a cycle that no trace records nothing asks for the change of
+/// a member or of a buffer, so a scan spends no time on its name. Catches a kernel that names every
+/// write.
+#[test]
+fn a_cycle_that_no_trace_records_gets_no_change() {
+    struct Untraced;
+    impl CycleHooks for Untraced {
+        fn on_library_change(&mut self, change: &ChangeRef<'_>) {
+            panic!("a change that no trace takes: {change:?}");
         }
     }
+    let mut memory = Memory::with_buffer(global(116, 8));
+    let mut names = Names::new(&memory.image()).unwrap();
+    let mut area = LibraryArea::new(&memory.image()).unwrap();
+    let family = area.family(&memory.image(), 0).unwrap();
+    let program = Program {
+        memory: &mut memory,
+        names: &mut names,
+        hooks: &mut Untraced,
+    };
+    let mut calls = Calls::new(
+        invocation(part::EXCHANGE, 0),
+        family.record,
+        Some(program),
+        family.queue,
+        family.continues,
+    );
+
+    let answers = [
+        calls.write(1, 2, Some(&[1, 2, 3, 4])),
+        calls.buffer_write(Some(CHECKED), 0, Some(&[5])),
+    ];
+
+    assert_eq!((answers, calls.misuse), ([0; 2], None));
+    assert_eq!(
+        (&memory.globals[48..52], memory.globals[116]),
+        (&[1, 2, 3, 4][..], 5)
+    );
 }
 
 /// NX-28: a family's records keep their order, their instance, or none for the family, and their form
@@ -954,42 +882,4 @@ fn an_instance_continues_the_one_that_the_kernel_noted() {
     });
     assert_eq!((answers, misused), ([2, 0], None));
     assert_eq!(numbers, [99, 5]);
-}
-
-/// NX-32's texts and stable code. The functions of `LibApi` have their names, and a function of a
-/// system family its family's id and its place there (id × 65,536 + place): 65,539 is place 3 of the
-/// family 1. Catches a text that sends the library's author to another function or argument.
-#[test]
-fn a_misuse_names_the_function_and_the_argument() {
-    let text = |function, argument, value| {
-        RuntimeError::LibraryMisuse(Misuse {
-            function,
-            argument,
-            value,
-        })
-        .to_string()
-    };
-    for (function, name) in (1..).zip([
-        "member",
-        "read",
-        "write",
-        "buffer",
-        "buffer_read",
-        "buffer_write",
-        "stage",
-        "continues",
-        "answer",
-    ]) {
-        assert_eq!(
-            text(function, 0, 0),
-            alloc::format!("library code called {name}, which its part may not call")
-        );
-    }
-    assert_eq!(text(2, 4, 3), "library code misused read: argument 4 is 3");
-    assert_eq!(
-        text(65_539, 1, 7),
-        "library code misused 1.3: argument 1 is 7"
-    );
-    let error = misuse(2, 4, 3, None).unwrap().error;
-    assert_eq!(error.stable_code().as_str(), "runtime_library_misuse");
 }

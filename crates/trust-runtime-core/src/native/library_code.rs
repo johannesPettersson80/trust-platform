@@ -129,4 +129,6 @@ fn returned(cx: &LibCx, code: u32, instances: u32) -> Result<Returned, LibraryFa
 }
 
 #[cfg(test)]
+mod misuse_tests;
+#[cfg(test)]
 mod tests;
