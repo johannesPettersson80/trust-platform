@@ -197,8 +197,11 @@ Shared rules:
   declaration initializer or type default when the instance is created. An
   omitted output has no caller copy target. (IEC 61131-3 Ed.3, 6.6.1.4.2)
 - `VAR_IN_OUT` is never optional. Its actual must be a writable, non-constant
-  variable of the exact compatible type; no implicit conversion or temporary
-  is permitted. (IEC 61131-3 Ed.3, 6.6.1.4.1 and 6.6.1.6)
+  variable of the exact compatible type; no implicit conversion and no value of
+  an expression is permitted. The variable may be one of a call: a `VAR_TEMP`,
+  or a `VAR`, an output, an in-out or the result of a function or a method.
+  Its inputs are no such variable, as the list of 6.6.1.4.1 has no `VAR_INPUT`.
+  (IEC 61131-3 Ed.3, 6.6.1.4.1 and 6.6.1.6)
 - Under a CODESYS `vendor_profile` (specification 14) an actual for a
   `REFERENCE TO` input that is a value binds the input to the variable the
   actual names, as `input REF= variable` binds it: CODESYS's

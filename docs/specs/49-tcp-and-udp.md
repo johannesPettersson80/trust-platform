@@ -24,9 +24,8 @@ specification:
 - the 45 seconds in which a dead connection shows (§8 item 6);
 - the entries refused when `runtime.toml` is read, because they would allow nothing or something
   other than they seem to (§3 items 1 and 3);
-- a `VAR_TEMP` given as a buffer faults the program at the call, as it does for any function
-  block's in-out variable, so `NoBuffer` is left for a reference that fails a check for another
-  reason (§4 item 5);
+- a `VAR_TEMP` or a function's or a method's variable given as a buffer reports `NoBuffer`, as it
+  keeps no value between the scans (§4 item 5);
 - the shortest `Timeout` and `RetryTime` the runtime takes, 1 ms and 100 ms (§4 item 1);
 - the Admin role for changing what a program may reach (§3 item 5).
 
@@ -281,12 +280,11 @@ listen = [2000, "192.168.10.5:2222"]
        variables; a call without one does not build;
      - a variable of a program, of a function block instance or of a global list keeps its value
        between the scans, located at `%I`, `%Q` or `%M` or not;
-     - a function's or a method's variable or a `VAR_TEMP` keeps none, and a call that gives one
-       faults the program with `ReferenceLifetime`, as it does for any function block's in-out
-       variable (specification 44 §7.3).
-   - So `NoBuffer` reports a reference that fails a check of §2 item 5 for another reason, and
-     only for a block the program has called since the resource started or since an online
-     change.
+     - a function's or a method's variable or a `VAR_TEMP` keeps none: its call has ended when the
+       runtime moves the bytes (specification 44 §7.3), so a block that is given one reports
+       `NoBuffer`, `its variable keeps no value between the scans`.
+   - `NoBuffer` reports any reference that fails a check of §2 item 5, and only for a block the
+     program has called since the resource started or since an online change.
 6. **Online change:** a block that is in the new program at the same path, with the same `Host`
    and `Port`, keeps its connection. The connection of a block that is gone is closed.
    - An online change does not carry an in-out member (specification 44 §12.2). So the block's
@@ -1115,8 +1113,7 @@ RU-59, "Memory"). On a computer, that is a cycle whose changes pass 64 KiB.
      - the refusals come in their order with their causes and texts: `SendBusy`, `NotConnected`,
        `NoBuffer` (a reference the test makes fail a check of §2 item 5), `TxLengthTooLarge`. A
        `TxLength` of 0 is done at once (§4 items 4 and 5, §7);
-     - a `VAR_TEMP` given as a buffer faults the program with `ReferenceLifetime` at the call
-       (§4 item 5);
+     - a `VAR_TEMP` given as a buffer reports `NoBuffer`, and the program runs on (§4 item 5);
      - `Enable` FALSE during a send ends it with `Aborted` (§4 item 1);
    - **Causes:**
      - a computer gives these with their `ErrorID` and text (§7): `NotAllowed`; `CannotResolve`, a
