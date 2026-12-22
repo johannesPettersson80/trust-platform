@@ -51,8 +51,8 @@ impl OutOfReach {
 }
 
 /// The buffer that `member`, the bytes of a block's in-out member, names once its reference passes
-/// the checks of a dereference (§2 item 5): it is not `NULL`, it names a variable of this program's
-/// generation, in `M`, `G`, `R` or `P`, whose variables keep their values between the scans, and
+/// the checks of a dereference (§2 item 5): it is not `NULL`, it names a variable in `M`, `G`, `R` or
+/// `P`, whose variables keep their values between the scans, of this program's generation, and
 /// `inside` finds its extent inside that area.
 ///
 /// # Errors
@@ -69,14 +69,15 @@ pub fn buffer(
     if reference.kind != RefValue::VARIABLE {
         return Err(OutOfReach::NotAVariable);
     }
-    if reference.generation != GENERATION {
-        return Err(OutOfReach::OtherProgram);
-    }
+    // First, as a reference to a call's own variable has a number in place of a generation.
     if !matches!(
         reference.area,
         AREA_MARKERS | AREA_GLOBALS | AREA_RETAIN | AREA_INSTANCES
     ) {
         return Err(OutOfReach::AreaKeepsNothing);
+    }
+    if reference.generation != GENERATION {
+        return Err(OutOfReach::OtherProgram);
     }
     let found = Buffer {
         area: reference.area,

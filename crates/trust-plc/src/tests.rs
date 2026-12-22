@@ -457,7 +457,8 @@ fn a_pou_sets_its_eno_for_the_generated_code() {
     assert!(!crate::__private::leave(cx, &mut kernel));
 }
 
-/// Structured Text that runs three statements, its last the statement 42, and gives 5.
+/// Structured Text that runs three statements, its last the statement 42, gives its variables 29
+/// numbers and gives 5.
 struct ThreeStatements;
 
 impl trust_plc_abi::StructuredTextCall for ThreeStatements {
@@ -466,6 +467,7 @@ impl trust_plc_abi::StructuredTextCall for ThreeStatements {
     fn call(self, cx: &mut trust_plc_abi::Cx) -> Result<i32, Fault> {
         cx.budget = cx.budget.saturating_sub(3);
         cx.stmt = 42;
+        cx.next_number += 29;
         Ok(5)
     }
 }
@@ -488,6 +490,35 @@ fn structured_text_a_pou_calls_spends_the_activations_budget() {
     assert_eq!(fault.raw(), FaultCode::RustFault as u32);
     assert_eq!(kernel.budget, 97);
     assert_eq!(kernel.fault.stmt, 12, "the statement that called the POU");
+}
+
+#[test]
+fn the_numbers_of_the_calls_a_pou_makes_are_not_given_again() {
+    // Specification 44 §7.3: Structured Text that a Rust POU calls gives its variables 29 numbers
+    // from 100, so the next call after the POU's gives its own from 129. Catches the POU's copy of
+    // the context keeping the count to itself, which gives the numbers a second time and lets a
+    // pointer kept from the first call name a variable of the next.
+    let mut kernel = trust_plc_abi::Cx::new(&trust_plc_abi::kernel::WITHOUT_DEBUGGER);
+    kernel.next_number = 100;
+    let mut cx = crate::__private::enter(&kernel);
+    assert_eq!(cx.__call_structured_text(ThreeStatements), Ok(5));
+    let _ = crate::__private::leave(cx, &mut kernel);
+    assert_eq!(kernel.next_number, 129);
+}
+
+#[test]
+fn a_pou_cannot_set_the_count_of_the_numbers_back() {
+    // Specification 44 §7.3: numbers up to 99 are given when a Rust POU puts the context of its
+    // unit tests, whose count starts at 0, in the place of its own; the next call still takes its
+    // numbers from 100. Catches numbers given a second time, which would let a pointer kept from a
+    // call that has ended name a variable of a later one.
+    let mut kernel = trust_plc_abi::Cx::new(&trust_plc_abi::kernel::WITHOUT_DEBUGGER);
+    kernel.next_number = 100;
+    let mut own = crate::__private::enter(&kernel);
+    let given: &mut crate::Cx = &mut own;
+    *given = crate::test::cx();
+    let _ = crate::__private::leave(own, &mut kernel);
+    assert_eq!(kernel.next_number, 100);
 }
 
 /// Structured Text whose statement 42 divides by zero.

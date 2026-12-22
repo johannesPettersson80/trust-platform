@@ -33,6 +33,8 @@ This specification defines semantic rules and error conditions for trust-hir.
   the local's member and never the namespace's (IEC 61131-3 §6.5.2.2: declarations are local to
   their POU; §6.9.3: a namespace's elements are reached by preceding its name). A nested
   namespace found first hides nothing.
+- A name with its namespace in front is the namespace's element, whatever else has its last name:
+  `GVals.Value` is neither a local `Value` nor a global `Value` of no namespace.
 - No shadowing within same scope (error: duplicate declaration)
 - Class members are accessed via THIS when shadowed
 
@@ -164,7 +166,7 @@ IEC 61131-3 Ed.3 §6.6.1.4.1 requires VAR_IN_OUT parameters to be “properly ma
 | Direction marker | `:=` used for output/ENO or `=>` used for input/in-out/EN |
 | Input mapping | Actual cannot use accuracy-preserving input conversion |
 | Output mapping | Actual is not a writable, non-constant lvalue or cannot accept the output type |
-| VAR_IN_OUT mapping | Missing binding, non-lvalue, constant target, temporary, reference-typed declaration, or non-exact type |
+| VAR_IN_OUT mapping | Missing binding, non-lvalue (the value of an expression, a call or a property among them), constant target, reference-typed declaration, or non-exact type. A `VAR_TEMP` and a function's or a method's `VAR`, output, in-out and result are valid targets, its inputs are not (IEC 61131-3 §6.6.1.4.1) |
 | Non-formal calls | Positional argument count must match parameters (excluding EN/ENO) |
 | IEC call-form separation | IEC 61131-3 Ed.3 section 6.6.1.4.2 defines separate formal and non-formal lists |
 | truST mixed-call extension | A positional prefix followed by formal assignments is accepted; a repeated occupied parameter or positional argument after a formal assignment is rejected ([`DEV-018`](https://github.com/johannesPettersson80/trust-platform/blob/main/docs/IEC_DEVIATIONS.md#2026-07-26---mixed-positional-prefix-and-formal-suffix-calls)) |
@@ -413,7 +415,8 @@ The semantic reference boundary also enforces:
 - `REF(...)` and `ADR(...)` require one stable lvalue argument and reject
   literals, calls, computed values, and constant storage;
 - `REF(...)` rejects `VAR_TEMP`, function-local storage, and function/method
-  result storage under the lifetime rules in `02-data-types.md`;
+  result storage under the lifetime rules in `02-data-types.md`; `ADR(...)`
+  accepts them, and the address holds while the call runs (section 4.4 there);
 - dereference requires `REF_TO` or `POINTER TO`;
 - ordinary reference assignment permits the same resolved target or the
   standard derived-to-base direction, while dynamic downcasts require `?=`;

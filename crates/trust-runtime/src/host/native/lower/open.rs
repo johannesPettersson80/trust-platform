@@ -14,6 +14,7 @@ impl Lowerer<'_, '_> {
     /// The view of the array `node` names, for a parameter of the open array type `open`: an open
     /// array's own view, or a fixed array's elements and bounds.
     pub(super) fn open_view(&mut self, node: &SyntaxNode, open: Ty) -> Result<String, NativeError> {
+        self.note_referred(node);
         let place = self.place(node)?;
         self.view_of(node, &place, open)
     }
@@ -145,6 +146,7 @@ impl Lowerer<'_, '_> {
         };
         match taken {
             Some((Some(variable), kind)) => {
+                self.note_referred(&variable);
                 let place = self.place(&variable)?;
                 let view = self.view_of(&variable, &place, target)?;
                 let view = self.bind(&view);
@@ -162,6 +164,10 @@ impl Lowerer<'_, '_> {
                     return Err(
                         self.unsupported(value, "a value that is no reference to the open array")
                     );
+                }
+                if self.code_follows(value) {
+                    self.line(&format!("{temp}.copy_from({});", place.reference()));
+                    return Ok(format!("&{temp}"));
                 }
                 Ok(place.reference())
             }

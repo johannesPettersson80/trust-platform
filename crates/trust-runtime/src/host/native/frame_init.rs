@@ -116,8 +116,9 @@ pub(super) fn starting_bytes(
     super::init::value_bytes(model, &value, ty)
 }
 
-/// Whether a value of `ty` holds an instance of a function block whose starting state the build
-/// does not compute: one of a user function block, or of a standard one given an initial value.
+/// Whether a value of `ty` holds an instance of a function block whose starting state the runtime's
+/// evaluator does not give: one of a user function block, one of a standard block in a structure, or
+/// one of a standard block given an initial value.
 fn holds_instance(model: &Model<'_>, ty: Ty, initialized: bool) -> bool {
     match &model.types.info(ty).kind {
         Kind::Fb { .. } => true,
@@ -125,7 +126,7 @@ fn holds_instance(model: &Model<'_>, ty: Ty, initialized: bool) -> bool {
         Kind::Array { elem, .. } => holds_instance(model, *elem, initialized),
         Kind::Struct { members } => members
             .iter()
-            .any(|member| holds_instance(model, member.ty, initialized)),
+            .any(|member| holds_instance(model, member.ty, true)),
         _ => false,
     }
 }

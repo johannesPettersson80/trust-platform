@@ -821,7 +821,7 @@ END_IF;
   previous value. An incompatible typed pointer is a compile-time error rather
   than a reinterpretation or dynamic cast.
 - **Indexing a pointer**, as CODESYS indexes one: for `p : POINTER TO T` and an integer `i`,
-  `p[i]` is the `T` that lies `i` places of `SIZEOF(T)` bytes on from the one `p` points at, or
+  `p[i]` is the `T` that lies `i` places on, as an array's elements lie, from the one `p` points at, or
   back from it when `i` is negative, so `p[0]` is `p^`. It is an implicit dereference: `p[i]`
   reads and writes as `p^` does, `p[i][j]` indexes a `POINTER TO ARRAY`, and `p[i].x` selects a
   member. It takes one index of any integer type; `p[i, j]` is refused.
@@ -881,8 +881,17 @@ recorded as
 The following rules define the separate truST `POINTER TO` and `ADR(...)`
 extension boundary. They are product behavior, not IEC reference requirements:
 
-- `ADR(...)` requires an lvalue with stable addressable storage; literals,
-  calls, and computed values are rejected.
+- `ADR(...)` requires a variable or a part of one; literals, calls, and
+  computed values are rejected.
+- `ADR(...)` also takes the address of a call's own variable: the result, an
+  input, an output or a `VAR` of a function or a method, and a `VAR_TEMP`. The
+  address holds as long as that call runs, in it and in every call it makes, as
+  CODESYS has it (help, "Method": a method's variables are "valid only during
+  the execution of the method"). A pointer that the program keeps after the call
+  has ended names nothing any more: its dereference is the runtime error
+  `ReferenceLifetime` (specification 44 §7.3), where CODESYS reaches "undefined
+  memory" (help, static analysis rule SA0021). `REF=` and a `REFERENCE TO`
+  input (specification 06) bind a call's own variable under the same rule.
 - `ADR(...)` and `REF(...)` reject `CONSTANT` storage. `REF(...)` additionally
   enforces the IEC temporary/function-local lifetime restrictions in section
   4.3. A pointer or reference to an array element or structure member retains

@@ -84,6 +84,7 @@ impl Lowerer<'_, '_> {
         } else {
             ("refer_text_bytes", Elem::Byte)
         };
+        self.note_referred(node);
         let lint = self.model.types.elem(Elem::LInt);
         let index = self.scalar_to(index, lint)?;
         let reference = self.bind(&format!(

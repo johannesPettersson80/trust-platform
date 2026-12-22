@@ -74,6 +74,19 @@ SIN(A) * COS(B)
 // 3. Multiply results
 ```
 
+An operand keeps the value that it has when it is evaluated. A function, a
+method or a property that the right operand calls may change a variable that the
+left operand names; the operator still takes the value that the left operand had
+before the call:
+
+```
+x := 2;
+sum := x + SetToFive(v := x);  // SetToFive writes 5 to its in-out v and gives 1
+// sum is 2 + 1 = 3, and x is 5
+```
+
+The inputs of a standard function follow the same rule from left to right.
+
 ### Rule 4: Short-Circuit Evaluation (closed truST choice)
 
 IEC 61131-3 Ed.3 section 7.3.2 makes the extent of Boolean evaluation

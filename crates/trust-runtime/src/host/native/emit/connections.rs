@@ -239,11 +239,8 @@ fn assign(
             let value = lowerer.load(source);
             lowerer.store_scalar(target, &value);
         } else {
-            lowerer.line(&format!(
-                "Assign::assign({}, {});",
-                target.reference(),
-                source.reference()
-            ));
+            let copy = lowerer.whole_copy(target.ty, &target.reference(), &source.reference());
+            lowerer.line(&copy);
         }
         return Ok(());
     }

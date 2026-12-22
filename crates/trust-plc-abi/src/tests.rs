@@ -477,8 +477,8 @@ fn a_reference_names_its_variable_and_reaches_it() {
 
 /// A dereference refuses `NULL` with `NullReference`, a reference of another generation with
 /// `ReferenceLifetime`, a target of another size with `TypeMismatch`, and a target outside its
-/// area with `ReferenceLifetime`; a variable on the stack has no reference (§7.3). Catches a
-/// dereference that reads whatever lies at a stale or foreign offset.
+/// area with `ReferenceLifetime`; a value on the stack that no running call owns has no reference
+/// (§7.3). Catches a dereference that reads whatever lies at a stale or foreign offset.
 #[test]
 fn a_dereference_refuses_what_names_no_variable_of_its_type() {
     let mut words = area_words::<4>();

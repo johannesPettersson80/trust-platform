@@ -9,6 +9,7 @@
 use trust_hir::{ReferenceSpelling, Type, TypeId};
 use trust_syntax::syntax::SyntaxNode;
 
+use super::order::WaitingInput;
 use super::{Lowerer, Place};
 use crate::native::types::{Kind, Ty};
 use crate::native::NativeError;
@@ -39,13 +40,14 @@ impl Lowerer<'_, '_> {
         place: &Place,
         name: &str,
         value: &SyntaxNode,
+        waiting: &mut Vec<WaitingInput>,
     ) -> Result<(), NativeError> {
         let types = &self.model.types;
         let type_id = types
             .owner_of(instance)
             .and_then(|owner| owner.declared_param(types, name))
             .map(|param| param.type_id);
-        self.set_input(place, value, type_id)
+        self.set_input(place, value, type_id, waiting)
     }
 
     /// Gives the input `name` of the program instance `instance`, `place` in the program's area,
@@ -56,6 +58,7 @@ impl Lowerer<'_, '_> {
         place: &Place,
         name: &str,
         value: &SyntaxNode,
+        waiting: &mut Vec<WaitingInput>,
     ) -> Result<(), NativeError> {
         let program = &self.model.program_types[self.model.instances[instance].program];
         let type_id = program
@@ -64,30 +67,42 @@ impl Lowerer<'_, '_> {
             .iter()
             .find(|var| var.name.eq_ignore_ascii_case(name))
             .map(|var| var.type_id);
-        self.set_input(place, value, type_id)
+        self.set_input(place, value, type_id, waiting)
     }
 
     /// Gives the input `place`, of registry type `type_id`, the argument `value`: binds it to the
     /// variable the value names when the input binds one ([`Self::bound_variable`]), else stores the
-    /// value as an assignment does.
+    /// value as an assignment does. An argument that code follows waits in `waiting`.
     fn set_input(
         &mut self,
         place: &Place,
         value: &SyntaxNode,
         type_id: Option<TypeId>,
+        waiting: &mut Vec<WaitingInput>,
     ) -> Result<(), NativeError> {
-        let target = match self.info(place.ty).kind {
-            Kind::Ref { target, .. } => Some(target),
-            _ => None,
+        let (target, pointer) = match self.info(place.ty).kind {
+            Kind::Ref { target, pointer } => (Some(target), pointer),
+            _ => (None, false),
         };
         if let (Some(type_id), Some(target)) = (type_id, target)
             && let Some(reference) = self.bound_variable(type_id, value, target)?
         {
+            let place = self.input_here(value, place.clone(), waiting);
             self.line(&format!("{}.set({reference});", place.expr));
             return Ok(());
         }
         let class = type_id.and_then(|type_id| self.address_width_of_registry(type_id));
-        self.store_narrowed(place, value, class)
+        let place = match target {
+            Some(target)
+                if !pointer
+                    && !matches!(self.info(target).kind, Kind::Open { .. })
+                    && self.writes_through_reference(value, target) =>
+            {
+                self.referenced_input_here(value, place.clone(), target, waiting)
+            }
+            _ => self.input_here(value, place.clone(), waiting),
+        };
+        self.store_narrowed(&place, value, class)
     }
 
     /// The reference that the argument `value` binds an input of registry type `type_id`, a

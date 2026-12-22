@@ -5,17 +5,21 @@
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct RefValue {
-    /// The id of the target's area; 0 with kind [`RefValue::NULL`].
+    /// The id of the target's area, or [`AREA_CALL`](crate::AREA_CALL) for a call's own variable; 0
+    /// with kind [`RefValue::NULL`].
     pub area: u8,
     /// What the reference names: [`RefValue::NULL`], [`RefValue::VARIABLE`],
     /// [`RefValue::INSTANCE`], [`RefValue::CHARACTER`], [`RefValue::POINTER`],
     /// [`RefValue::TEXT_BYTES`] or [`RefValue::TEXT_UNITS`].
     pub kind: u8,
     /// The generation the reference was taken in: [`crate::module::GENERATION`] for every reference
-    /// a compiled program takes. A dereference refuses a reference of another generation.
+    /// a compiled program takes to a variable in an area. A dereference refuses a reference of
+    /// another generation. For a call's own variable, the upper 16 of the 48 bits of the number
+    /// that its first byte has while the call runs.
     pub generation: u16,
-    /// The target's first byte in its area; a string's first byte, its length's, for a reference
-    /// of kind [`RefValue::TEXT_BYTES`] or [`RefValue::TEXT_UNITS`].
+    /// The target's first byte in its area, or the lower 32 bits of its number for a call's own
+    /// variable; a string's first byte, its length's, for a reference of kind
+    /// [`RefValue::TEXT_BYTES`] or [`RefValue::TEXT_UNITS`].
     pub offset: u32,
     /// The bytes the target spans; for a reference of kind [`RefValue::POINTER`], the bytes from
     /// the target to the end of the pointer's object; for a reference of kind

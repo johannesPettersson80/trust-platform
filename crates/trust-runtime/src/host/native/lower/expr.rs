@@ -6,7 +6,7 @@ use trust_syntax::syntax::{SyntaxKind, SyntaxNode};
 
 use super::address_width::complement;
 use super::literal::{signed_literal, Literal};
-use super::{is_scalar, Lowerer, Place};
+use super::{is_scalar, unparenthesized, Lowerer, Place};
 use crate::native::types::{Elem, Kind, Ty};
 use crate::native::NativeError;
 
@@ -72,6 +72,7 @@ impl Lowerer<'_, '_> {
             let reference = self.reference(node)?;
             let variable = self.dereference(&reference, referenced);
             let value = self.load(&variable);
+            let value = self.read_here(node, value);
             return self.convert(node, &value, referenced, target);
         }
         let value = self.scalar_typed(node, ty)?;
@@ -97,7 +98,8 @@ impl Lowerer<'_, '_> {
                     return Ok(value);
                 }
                 let place = self.place(node)?;
-                Ok(self.load(&place))
+                let value = self.load(&place);
+                Ok(self.read_here(node, value))
             }
             SyntaxKind::FieldExpr | SyntaxKind::IndexExpr => {
                 if let Some(value) = self.enum_value(node, ty) {
@@ -110,11 +112,13 @@ impl Lowerer<'_, '_> {
                     return Ok(value);
                 }
                 let place = self.place(node)?;
-                Ok(self.load(&place))
+                let value = self.load(&place);
+                Ok(self.read_here(node, value))
             }
             SyntaxKind::DerefExpr => {
                 let place = self.place(node)?;
-                Ok(self.load(&place))
+                let value = self.load(&place);
+                Ok(self.read_here(node, value))
             }
             SyntaxKind::BinaryExpr => {
                 let value = self.binary(node, ty)?;
@@ -221,7 +225,7 @@ impl Lowerer<'_, '_> {
             // names (IEC §6.4.4.10.3).
             SyntaxKind::CallExpr => {
                 let result = self.call_reference(node)?;
-                let value = format!("{}.get()", result.expr);
+                let value = self.read_here(node, format!("{}.get()", result.expr));
                 Ok(self.taken_as(value, result.ty, target))
             }
             // `ADR(variable)` with `ADR` as its keyword: a pointer to the variable.
@@ -242,7 +246,7 @@ impl Lowerer<'_, '_> {
                 if !matches!(self.info(place.ty).kind, Kind::Ref { .. } | Kind::Interface) {
                     return Err(self.unsupported(node, "a value that is no reference"));
                 }
-                let value = format!("{}.get()", place.expr);
+                let value = self.read_here(node, format!("{}.get()", place.expr));
                 Ok(self.taken_as(value, place.ty, target))
             }
             other => Err(self.unsupported(node, format!("the reference expression {other:?}"))),
@@ -323,11 +327,13 @@ impl Lowerer<'_, '_> {
         target: Option<Ty>,
         kind: &str,
     ) -> Result<String, NativeError> {
+        let variable = &unparenthesized(variable);
         if kind == "POINTER"
             && let Some(moved) = self.moved_element_pointer(variable, target)?
         {
             return Ok(moved);
         }
+        self.note_referred(variable);
         let (place, array) = match self.object_place(variable) {
             Some(place) => (place?, None),
             None if kind == "POINTER" && variable.kind() == SyntaxKind::IndexExpr => {

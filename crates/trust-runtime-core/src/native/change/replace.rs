@@ -44,6 +44,9 @@ impl<C: ModuleCode> NativeProgram<'_, C> {
         for entry in calls.exits {
             record(old.call(entry, u32::MAX, now, None));
         }
+        // Before this program's first call: a pointer kept from a call that has ended then names no
+        // variable of a later call, whichever program made either (§7.3).
+        self.cx.next_number = old.cx.next_number;
         match calls.start {
             Some(start) => {
                 self.start_replacement_memory()?;

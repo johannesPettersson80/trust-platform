@@ -17,13 +17,15 @@ use super::{method_function, return_type, signature, structure, PouFrame, PouIns
 use crate::program_model::{FunctionDef, MethodDef, Param, VarDef};
 
 /// What the lowering of every body takes besides its POU: the sources, the statement ids, whether
-/// the image is a debug image with statement hooks, the recursive calls and the POU's id.
+/// the image is a debug image with statement hooks, the recursive calls, the POU's id and those of
+/// its own variables that something is known to refer to, none before its first lowering.
 pub(super) struct BodyContext<'c> {
     pub(super) front: &'c Front,
     pub(super) ids: &'c StatementIds,
     pub(super) hooks: bool,
     pub(super) recursion: &'c Recursion,
     pub(super) pou: u16,
+    pub(super) referred: BTreeSet<SmolStr>,
 }
 
 impl BodyContext<'_> {
@@ -45,14 +47,34 @@ impl BodyContext<'_> {
         );
         lowerer.pou = self.pou;
         lowerer.recursive = self.recursion.callees_of(name);
+        lowerer.referred.clone_from(&self.referred);
         lowerer
     }
 }
 
-/// The Rust of one body, its statements, the POUs it calls, its function's name, the generated
-/// functions it calls and, in a debug image, its frame; its calls that the context's `recursion`
-/// names take one from the call depth.
+/// The body `item`, generated; its calls that the context's `recursion` names take one from the
+/// call depth.
+///
+/// Which of the body's own variables something refers to is known once it is lowered: a body with
+/// any is lowered again, with them in its frame's structure (specification 44 §7.3).
 pub(super) fn body<'a>(
+    mut context: BodyContext<'_>,
+    model: &mut Model<'a>,
+    item: &Work<'a>,
+) -> Result<GeneratedBody, NativeError> {
+    let refused = model.refused.len();
+    loop {
+        let body = lowered(&context, model, item)?;
+        // A refused construct ends the build, and lowering its body again would name it twice.
+        if model.refused.len() > refused || body.refers.is_subset(&context.referred) {
+            return Ok(body);
+        }
+        context.referred.extend(body.refers);
+    }
+}
+
+/// The body `item`, lowered once.
+fn lowered<'a>(
     context: &BodyContext<'_>,
     model: &mut Model<'a>,
     item: &Work<'a>,
@@ -500,17 +522,25 @@ pub(in crate::native) fn method_body(
     accessor(K::PropertyGet, &method.name)
 }
 
-/// One body as [`body`] generates it: its Rust, its statements, the POUs it needs, its function's
-/// name, the generated functions it calls and, in a debug image, its POU's frame with the
-/// definition of its frame structure.
-pub(super) type GeneratedBody = (
-    String,
-    Vec<u32>,
-    Vec<Need>,
-    String,
-    BTreeSet<String>,
-    Option<(PouFrame, String)>,
-);
+/// One body as [`body`] generates it.
+pub(super) struct GeneratedBody {
+    /// The name of its function.
+    pub(super) name: String,
+    /// Its function's Rust.
+    pub(super) text: String,
+    /// Its statements.
+    pub(super) statements: Vec<u32>,
+    /// The POUs it needs.
+    pub(super) needs: Vec<Need>,
+    /// The generated functions it calls.
+    pub(super) called: BTreeSet<String>,
+    /// The definition of its frame's structure; empty when it has none.
+    pub(super) structure: String,
+    /// Its POU's frame, in a debug image.
+    pub(super) frame: Option<PouFrame>,
+    /// Its own variables that something refers to.
+    refers: BTreeSet<SmolStr>,
+}
 
 /// Runs the trigger of each edge-qualified input of `owner` on the level the input holds as the
 /// body starts, and names the trigger's `Q` by the input's name for the rest of the body, so the
@@ -556,86 +586,95 @@ struct PouOf {
 /// recursive call is never inlined, so that no cycle collapses into a call of a function to itself,
 /// which the link keeps no relocation for (specification 44 §6.4, §8.5).
 ///
-/// In a debug image the body links its `Frame` into `cx.frame` for the length of the call, a fault's
-/// return too, and its frame variables lie in one structure at the offsets their symbols name
-/// (specification 44 §5.7, §13.2).
+/// The body runs as a call that the interface crate links into `cx.frame` until it returns, with a
+/// fault too: in a debug image, whose frame variables lie in one structure at the offsets their
+/// symbols name (§5.7, §13.2), and in either image when something refers to the frame's variables,
+/// which then take their numbers (§7.3). Any other body of a release image is its function's own.
 fn finished(lowerer: Lowerer<'_, '_>, signature: &str, name: String, of: PouOf) -> GeneratedBody {
     let needs = lowerer.needs.clone();
     let called = lowerer.called.clone();
+    let refers = lowerer.refers.clone();
     let attribute = if lowerer.recursive.is_empty() {
         ""
     } else {
         "#[inline(never)]\n"
     };
-    let pou = lowerer.pou;
-    let parts: Option<Vec<(SmolStr, String, u32, u32)>> = lowerer.frame_vars.as_ref().map(|vars| {
-        vars.iter()
+    let (pou, hooks) = (lowerer.pou, lowerer.hooks);
+    let layout = AreaLayout::new(
+        lowerer
+            .frame_vars
+            .iter()
             .map(|var| {
                 let info = lowerer.model.types.info(var.ty);
                 (var.name.clone(), info.rust.clone(), info.size, info.align)
             })
-            .collect()
-    });
-    let (text, statements, frame_vars) = lowerer.finish();
-    let (text, frame) = match (frame_vars, parts) {
-        (Some(vars), Some(parts)) => {
-            let layout = AreaLayout::new(parts);
-            let structure_name = format!("Fr{pou}");
-            let mut definition = String::new();
-            let locals = if vars.is_empty() {
-                "core::ptr::null()".to_string()
-            } else {
-                let fields: Vec<(String, String, u32)> = vars
-                    .iter()
-                    .zip(&layout.fields)
-                    .map(|(var, field)| (var.field.clone(), field.rust.clone(), field.offset))
-                    .collect();
-                structure(
-                    &mut definition,
-                    &structure_name,
-                    &fields,
-                    layout.size,
-                    false,
-                );
-                "(&fr as *const _ as *const u8)".to_string()
-            };
-            let instance = if of.instance.is_some() {
-                "(me as *const _ as *const u8)"
-            } else {
-                "core::ptr::null()"
-            };
-            let declaration = if vars.is_empty() {
-                String::new()
-            } else {
-                format!("    let fr: {structure_name} = <{structure_name} as Plain>::ZEROED;\n")
-            };
-            let returns = &of.returns;
-            let text = format!(
-                "{declaration}    let link = abi::Frame {{ caller: cx.frame, pou: {pou}, call_stmt: cx.stmt, locals: {locals}, instance: {instance} }};\n    cx.frame = &link;\n    let result = (|| -> R<{returns}> {{\n{text}    }})();\n    cx.frame = link.caller;\n    cx.stmt = link.call_stmt;\n    result\n"
-            );
-            let offsets = vars
-                .into_iter()
-                .zip(layout.fields.iter().map(|field| field.offset))
-                .collect();
-            let frame = PouFrame {
-                id: pou,
-                name: of.name,
-                instance: of.instance,
-                vars: offsets,
-                size: layout.size,
-            };
-            (text, Some((frame, definition)))
-        }
-        _ => (text, None),
+            .collect(),
+    );
+    let (body, statements, vars) = lowerer.finish();
+    let mut definition = String::new();
+    let mut text = String::new();
+    if !vars.is_empty() {
+        let structure_name = format!("Fr{pou}");
+        let fields: Vec<(String, String, u32)> = vars
+            .iter()
+            .zip(&layout.fields)
+            .map(|(var, field)| (var.field.clone(), field.rust.clone(), field.offset))
+            .collect();
+        structure(
+            &mut definition,
+            &structure_name,
+            &fields,
+            layout.size,
+            false,
+        );
+        // The body's closure takes one pointer to the structure, not one to each variable.
+        text = format!(
+            "    let own: {structure_name} = <{structure_name} as Plain>::ZEROED;\n    \
+             let fr = &own;\n"
+        );
+    }
+    let instance = if of.instance.is_some() {
+        "(me as *const _ as *const u8)"
+    } else {
+        "core::ptr::null()"
     };
-    (
-        format!("{attribute}{signature}{text}}}\n\n"),
+    let run = if !refers.is_empty() {
+        Some(("call_with_own", "fr"))
+    } else if !hooks {
+        None
+    } else if vars.is_empty() {
+        Some(("call", "core::ptr::null()"))
+    } else {
+        Some(("call", "(fr as *const _ as *const u8)"))
+    };
+    match run {
+        Some((run, locals)) => text.push_str(&format!(
+            "    abi::module::{run}(cx, {pou}, {instance}, {locals}, |cx| -> R<{returns}> {{\n\
+             {body}    }})\n",
+            returns = of.returns
+        )),
+        None => text.push_str(&body),
+    }
+    let frame = hooks.then(|| PouFrame {
+        id: pou,
+        name: of.name,
+        instance: of.instance,
+        vars: vars
+            .into_iter()
+            .zip(layout.fields.iter().map(|field| field.offset))
+            .collect(),
+        size: layout.size,
+    });
+    GeneratedBody {
+        name,
+        text: format!("{attribute}{signature}{text}}}\n\n"),
         statements,
         needs,
-        name,
         called,
+        structure: definition,
         frame,
-    )
+        refers,
+    }
 }
 
 /// Declares the `VAR_TEMP` of a program or a function block, each at its starting value at each
@@ -684,6 +723,7 @@ fn start_instances(
         need.add_to(&mut lowerer.needs);
     }
     if !init.is_empty() {
+        lowerer.note_own(&local.name);
         lowerer.line("{");
         lowerer.line("let (retains, copy) = (false, false);");
         for line in init {
@@ -697,6 +737,7 @@ fn start_instances(
         need.add_to(&mut lowerer.needs);
     }
     if !exit.is_empty() {
+        lowerer.note_own(&local.name);
         exits.push(format!(
             "{{\n        let copy = false;\n        {}\n        }}",
             exit.join("\n        ")
@@ -761,7 +802,8 @@ fn frame(
             let value = lowerer.load(&place);
             lowerer.exit = format!("return Ok({value});");
         } else {
-            lowerer.exit = format!("Assign::assign(out, &{variable});\n        return Ok(());");
+            let copy = lowerer.whole_copy(ret, "out", &format!("&{variable}"));
+            lowerer.exit = format!("{copy}\n        return Ok(());");
         }
     }
     for param in params {
@@ -787,7 +829,8 @@ fn frame(
         if param.direction != trust_hir::symbols::ParamDirection::In {
             // An in-out is the caller's variable itself (IEC §6.6.1.2.2); an output is the
             // caller's place for it, which the caller copies to the output's variable after the
-            // call, and which starts at the output's starting value.
+            // call, and which starts at the output's starting value; one that something refers to
+            // is a variable of the frame, copied there as the body returns.
             let output = param.direction == trust_hir::symbols::ParamDirection::Out;
             if param.default.is_some() && !output {
                 return Err(NativeError::unsupported(format!(
@@ -808,24 +851,35 @@ fn frame(
                 lowerer.declare_reference(&param.name, ty, &view);
                 continue;
             }
-            lowerer.declare_reference(&param.name, ty, &argument);
-            if output && param.name.eq_ignore_ascii_case("ENO") {
-                // `ENO` starts TRUE, and the body may set it FALSE (specification 10 §7.5).
-                lowerer.line(&format!("{argument}.set(1);"));
-            } else if output {
-                let place = Place {
-                    expr: argument,
-                    ty,
-                    is_ref: true,
-                };
-                crate::native::frame_init::start(
-                    lowerer,
-                    &place,
-                    param.type_id,
-                    param.default.as_ref(),
-                    &param.name,
-                )?;
+            if !output {
+                lowerer.declare_reference(&param.name, ty, &argument);
+                continue;
             }
+            let (variable, is_ref) =
+                lowerer.declare_output(&param.name, ty, param.hidden, &argument);
+            if !is_ref {
+                lowerer.exit = format!(
+                    "Plain::copy_cells({argument}, &{variable});\n        {}",
+                    lowerer.exit
+                );
+            }
+            if param.name.eq_ignore_ascii_case("ENO") {
+                // `ENO` starts TRUE, and the body may set it FALSE (specification 10 §7.5).
+                lowerer.line(&format!("{variable}.set(1);"));
+                continue;
+            }
+            let place = Place {
+                expr: variable,
+                ty,
+                is_ref,
+            };
+            crate::native::frame_init::start(
+                lowerer,
+                &place,
+                param.type_id,
+                param.default.as_ref(),
+                &param.name,
+            )?;
             continue;
         }
         // A function block instance given as an input is the caller's instance (§6.4).
@@ -843,7 +897,8 @@ fn frame(
             };
             lowerer.line(&format!("{local}.set({stored});"));
         } else {
-            lowerer.line(&format!("Assign::assign(&{local}, {argument});"));
+            let copy = lowerer.whole_copy(ty, &format!("&{local}"), &argument);
+            lowerer.line(&copy);
         }
     }
     let mut exits = Vec::new();

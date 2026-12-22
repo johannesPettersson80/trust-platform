@@ -105,6 +105,7 @@ impl<'a> Lowerer<'_, 'a> {
                 interface,
             });
         }
+        self.note_referred(base);
         let place = self.place(base)?;
         if !matches!(self.info(place.ty).kind, Kind::Fb { .. }) {
             return Err(self.unsupported(base, "a method of a value that is no function block"));
@@ -281,15 +282,16 @@ impl<'a> Lowerer<'_, 'a> {
             SyntaxKind::Literal if self.is_null(node) => Ok("abi::RefValue::NULL_REF".into()),
             SyntaxKind::CallExpr => {
                 let place = self.call_reference(node)?;
-                Ok(format!("{}.get()", place.expr))
+                Ok(self.read_here(node, format!("{}.get()", place.expr)))
             }
             _ => {
+                self.note_referred(node);
                 let place = match self.object_place(node) {
                     Some(place) => place?,
                     None => self.place(node)?,
                 };
                 match self.info(place.ty).kind {
-                    Kind::Interface => Ok(format!("{}.get()", place.expr)),
+                    Kind::Interface => Ok(self.read_here(node, format!("{}.get()", place.expr))),
                     Kind::Fb { .. } => Ok(self.bind(&format!(
                         "w.areas.refer(cx, {}, abi::RefValue::INSTANCE)?",
                         place.reference()

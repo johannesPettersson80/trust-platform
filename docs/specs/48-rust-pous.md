@@ -241,8 +241,9 @@ logical time and the wall clock (RU-16) and records the faults the POU returns, 
 kernel interface's context (specification 44 §8.2) to itself, so that no Rust code reaches the
 statement budget, the call depth, the breakpoints or the kernel's pointers, which the generated code
 and the kernel keep. The generated code gives each call of a Rust POU a `Cx` made from the kernel's
-context and takes back the record of the fault the call returns and the statement budget that the
-Structured Text it calls spent (RU-38), which only the generated bindings run on that context.
+context and takes back the record of the fault the call returns, the statement budget that the
+Structured Text it calls spent (RU-38), which only the generated bindings run on that context, and
+the numbers that this Structured Text's calls gave their own variables (specification 44 §7.3).
 
 **RU-12.** Each truST release publishes `trust-plc`, `trust-plc-macros`, `trust-service` and
 `trust-sim` to crates.io at the release's version, with the crates they are built from
@@ -620,7 +621,7 @@ Structured Text block's does: a field `#[in_out]` of type `Ref<T>`, which the ca
 reads but never rebinds. A `Ref<T>`, of such an in-out or of a `REF_TO` variable or input, reads and
 writes the variable it names through the SDK, `get(cx)` and `set(cx, value)`, which make the checks
 specification 44 §6.5 makes: null (`NullReference`), the area, the offset and the extent and the
-generation (`ReferenceLifetime`), and the type the reference names (`TypeMismatch`). `Ref::NULL` is
+generation, or that the call whose variable it names still runs (`ReferenceLifetime`), and the type the reference names (`TypeMismatch`). `Ref::NULL` is
 `NULL`; a reference is copied and compared as Structured Text's is (specification 44 §7.3). A write
 through an in-out or a reference is made at once, as Structured Text's is, so a fault after it leaves
 it written, while the instance's own variables stay as they were (RU-28). A function's or a method's

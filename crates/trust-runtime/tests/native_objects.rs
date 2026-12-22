@@ -489,8 +489,7 @@ fn properties_and_method_outputs() {
 /// feature 9a; specification 44 §6.4): `Pick` reads `pair.Count`, 2, picks `pair.second`, whose
 /// value `Fill` made 20, and keeps it; after `pair.Raise()` makes it 30, `Again` reads 30 through
 /// the kept interface. A copy of `pair` would give `Again` the copy's child, which no longer exists
-/// after the call: the build refused it before, and a copy would end the scan with
-/// `ReferenceLifetime` where `Pick` takes the reference.
+/// after the call: the scan would end with `ReferenceLifetime` where `Again` uses the interface.
 #[test]
 fn an_instance_given_as_an_input_is_the_callers_instance() {
     let mut program = program(INSTANCE_INPUT);

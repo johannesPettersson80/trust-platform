@@ -1,6 +1,6 @@
 # 44 — Native execution: compiled programs and the kernel
 
-- **Status:** 0.82 (0.1 approved by the owner on 22 October 2026, "implement the checklist"; 0.2 to
+- **Status:** 0.85 (0.1 approved by the owner on 22 October 2026, "implement the checklist"; 0.2 to
   0.9 make exact what the implementation of milestones M1 and M2 decided within that design,
   Appendix B; the kernel interface version 2 of 0.7 approved by the owner on 23 October 2026; the
   release images of 0.10 and the M5 request context chosen by the owner on 23 October 2026; the
@@ -1028,9 +1028,9 @@ by field and through the cells, which the copy of a function block instance is (
 | Construct | Generated form |
 |---|---|
 | `PROGRAM` (§6.6.4) | an instance struct in the instance area; a body function `fn prog_<name>(cx: &mut Cx, me: &mut <Prog>) -> R`; its task entry calls the body |
-| `FUNCTION` (§6.6.2) | `fn f_<name>(cx: &mut Cx, inputs…, in_outs: &mut …) -> Result<T, Fault>`; `VAR` and `VAR_TEMP` are Rust locals; `EN`/`ENO` as specification 04 §EN/ENO |
+| `FUNCTION` (§6.6.2) | `fn f_<name>(cx: &mut Cx, inputs…, in_outs: &mut …) -> Result<T, Fault>`; `VAR` and `VAR_TEMP` are Rust locals, those that something refers to in one structure (§7.3); `EN`/`ENO` as specification 04 §EN/ENO |
 | `FUNCTION_BLOCK` (§6.6.3) | an instance struct (`VAR_INPUT`, `VAR_OUTPUT`, `VAR`, `VAR_IN_OUT` as `Ref`, nested instances inline); a body function taking `&mut` instance; a call writes the inputs, calls the body, reads the outputs (IEC §6.6.3.4) |
-| `METHOD` (§6.6.5.4, §6.6.7.2) | a function taking `&mut` instance; inputs by value, `VAR_IN_OUT` as the caller's variable, `VAR_OUTPUT` as a place in the caller that the caller copies to the output's variable after the call (IEC §6.6.1.4); `THIS` is the instance; a call without an instance (`m()`) is a call on `THIS`; `SUPER.m()` is a direct call of the base's method on the instance's base part (IEC §6.6.5.7.3). A method's result of a reference's, a pointer's or an interface's type, `SUPER.m()`'s too, is the value its result variable holds when the call returns (IEC §6.6.5.4.3, rule 8), a reference wherever one goes (§7.3), so that an override's `GetAlarm := SUPER.GetAlarm(Index)` returns the base's alarm. A function block instance given as an input of a method or a function is the caller's instance, whose outputs the callee reads (IEC §6.6.3.4.1, Table 42 feature 9a), as the runtime passes it; a result of a function block's type is a reference to the instance assigned to it, as `THIS` is a reference to the own instance (§6.6.5.7.2), so that `b.SetVolume(10).Build()` calls `Build` on `b`, and an interface it is assigned to names that instance (IEC §6.6.6.5.1); it starts as `NULL`, and an instance that lies in no area cannot be named, which is the fault `ReferenceLifetime` (§7.3). A function block instance as an input of a function block, and such a result assigned to a variable of the block's type, are not compiled yet (NX-09) |
+| `METHOD` (§6.6.5.4, §6.6.7.2) | a function taking `&mut` instance; inputs by value, `VAR_IN_OUT` as the caller's variable, `VAR_OUTPUT` as a place in the caller that the caller copies to the output's variable after the call (IEC §6.6.1.4), an output that something refers to as a variable of the method's own that the method copies to that place as it returns (§7.3); `THIS` is the instance; a call without an instance (`m()`) is a call on `THIS`; `SUPER.m()` is a direct call of the base's method on the instance's base part (IEC §6.6.5.7.3). A method's result of a reference's, a pointer's or an interface's type, `SUPER.m()`'s too, is the value its result variable holds when the call returns (IEC §6.6.5.4.3, rule 8), a reference wherever one goes (§7.3), so that an override's `GetAlarm := SUPER.GetAlarm(Index)` returns the base's alarm. A function block instance given as an input of a method or a function is the caller's instance, whose outputs the callee reads (IEC §6.6.3.4.1, Table 42 feature 9a), as the runtime passes it; a result of a function block's type is a reference to the instance assigned to it, as `THIS` is a reference to the own instance (§6.6.5.7.2), so that `b.SetVolume(10).Build()` calls `Build` on `b`, and an interface it is assigned to names that instance (IEC §6.6.6.5.1); it starts as `NULL`, and one that names a variable of a call that has ended is the fault `ReferenceLifetime` where the program reaches it (§7.3). A function block instance as an input of a function block, and such a result assigned to a variable of the block's type, are not compiled yet (NX-09) |
 | `CLASS` (§6.6.5), inheritance (`EXTENDS`, also of function blocks, §6.6.7) | the base struct embedded as the first field, so an instance of a derived type is an instance of its base at the same address; a method the type does not declare is its base's. A name in its methods and its body, and a member named through an instance, is the nearest declaration: the type's own variable before an inherited one, a nearer base's before a farther one. A derived class may declare a variable named like a base's `PRIVATE` one (IEC §6.6.5.5.5 item 1; specification 09 §5.1), and only the base's own methods name the base's (specification 09 §5.4), through the base's part. A call is bound statically when no type derived from the receiver's declared type overrides the method (IEC §6.6.8.5 note); otherwise, and for the body of a function block that a derived type extends, the call is a `match` on the instance's class id, the derived types that override as arms and the declared type's method as the default (§6.6.8.3 to §6.6.8.5). `SUPER()` in a derived function block's body is a direct call of its base's own body on the instance's base part (§6.6.7.2.9, Table 48 10c). `REF` of a derived instance stored in a reference to its base, and a derived instance as the argument of a base's `VAR_IN_OUT`, are the instance's base part |
 | `INTERFACE` (§6.6.6), dynamic binding | the build knows every class (closed world): a call through an interface reference is a `match` on the instance's class id over every laid-out type that implements the interface, directly, through a base or through an interface that extends it, each arm a direct call of the method that type reaches; a type that implements no method of the name (an abstract base) has no arm. The class id lies in the first four bytes of every instance of a hierarchy that implements an interface or has more than one type, one id per type, given in the order the types are laid out; the starting memory holds each instance's id, and an instance of a type outside such hierarchies has none. A variable that holds such an instance cannot be a frame variable (a function's or a method's `VAR`, a `VAR_TEMP`): a dynamic call reaches an instance only where it lies in an area, so the build refuses it (NX-09). An interface's value is `NULL`, or the reference of kind instance to an instance or `THIS`; two interface values are equal when they name the same instance. `?=` (Table 52) is a `match` on the class id as well |
 | `ACTION` (specification 04 §8) | a method of its POU without parameters, result or variables of its own; an action of a program as a program's method is |
@@ -1074,7 +1074,7 @@ named fault (§8.6) by returning `Err(Fault)` up the call chain; no panic occurs
 | Conversion range (IEC §6.6.2.5.2 to §6.6.2.5.7, specification 07) | every `*_TO_*` that can fail, through the library | the library's error |
 | String capacity (IEC §6.4.2.2 note, specification 02 §6) | every string assignment and `VAR_IN_OUT` binding: longer strings are cut to the capacity as specification 02 says | none (cut), `StringCapacityExceeded` for the 65,535 maximum |
 | Null dereference (IEC §6.4.4.10.3) | every `^`, every call through an interface | `NullReferenceDereference` |
-| Reference validity | every `^`: the reference's area, offset, extent and generation (§7.3) | `ReferenceLifetime` |
+| Reference validity | every `^`: the reference's area, offset, extent and generation, or, for a reference to a call's own variable, that the call still runs (§7.3) | `ReferenceLifetime` |
 | Character index of `s[i]` (specification 02 §6) | every character access | `IndexOutOfBounds` |
 | `FOR` step zero (specification 10 §10) | every `FOR` with a non-constant step | `ForStepZero` |
 | Statement budget (§8.4) | every statement and loop iteration | `InfiniteLoop` |
@@ -1113,14 +1113,23 @@ a write changes only the selected bits. A call's `EN` and `ENO` follow specifica
 names it, is evaluated first, and a call it disables evaluates no other actual, runs no body,
 leaves an instance as it was, gives its declared type's default and writes `FALSE` to a connected
 `ENO`; in an enabled call `EN` reads `TRUE` and `ENO` starts `TRUE` in the callee, which may set it
-`FALSE`, and reaches a connected `ENO` as an output does. Direct addresses (IEC §6.5.5) are offsets into the input, output and marker
+`FALSE`, and reaches a connected `ENO` as an output does. A statement that calls Structured Text, a
+property's `GET` and `__QUERYINTERFACE` included, reads every variable that it names before its last
+such call into a temporary where it names it, a text, and a structure or an array given as an input,
+too: the call changes nothing that was evaluated before it (specification 05 §3, rule 3). An input
+of a function block or a program that such a call follows waits in a temporary until every actual
+is evaluated. An `ARRAY[*]` input is the caller's array itself (specification 03 §6). The variable
+that takes an output is resolved where the call names it, and every output is taken, converted to its
+variable's type, before the first of the variables is written (specification 06 §3.1). Direct addresses (IEC §6.5.5) are offsets into the input, output and marker
 areas, computed at build; an address outside the configured process image is a build error.
 
 A structure may hold a function block or class instance (IEC Table 11 feature 7a), which its
 variable's member path calls and reads (`Line.Feed(Increment := 5)`, `Line.Feed.Total`). A value
 that holds an instance (an instance, or an array or a structure that holds one) is copied whole,
-as the memory it lies in, by an assignment from a variable of its type and by an output of its type
-bound with `=>`: every variable of the target, the internal ones and the hidden state of a standard
+as the memory it lies in, by an assignment from a variable of its type or from a function's or a
+method's result that is such a structure or array, by an input (an instance
+itself given to a function or a method excepted, which is the caller's, §6.4) and by an output of
+its type bound with `=>`: every variable of the target, the internal ones and the hidden state of a standard
 block (a timer's start, an edge's previous input) included, takes the value of the same variable of
 the source (`Plain::copy_cells`, §6.3). The target stays an instance of its own: a reference or an
 interface that names the source still names the source (`docs/IEC_DECISIONS.md`, "Copy of a function
@@ -1352,7 +1361,8 @@ the module through `Cx` (§8.3):
 | 7 | stack | the texts a failed assertion of two texts lays there for the kernel (Appendix A), and between scans the call block of a tool's method call (§5.4, §5.7, §13.3); the build gives it the length of the largest such pair and of the largest call block, 0 without either. Function and method frames, `VAR_TEMP` and temporaries lie on the task's stack (§8.5) | zero |
 
 The state of library code lies in the library area (§8.11, NX-22), which is none of these seven:
-no scan, initialization or tool entry receives it.
+no scan, initialization or tool entry receives it. A reference to a call's own variable, which lies
+on the task's stack and so in no area, holds the number 8 in place of an area's id (§7.3).
 
 `RETAIN` members of a program or FB instance lie in `R`, the rest of the instance in `P`: the
 generator splits such an instance into two structs, one in each area, and its code reaches each
@@ -1377,19 +1387,22 @@ backing and on the wire (`types::pack`), as a structure's declared relative addr
 
 A `Ref` is 16 bytes: area id (u8), kind (u8: 0 null, 1 variable, 2 instance, 3 character, 4
 pointer, 5 a string's bytes), generation (u16: the generation the reference was taken in, 1 for
-every reference a compiled program takes), offset (u32: the target's first byte in the area),
+every reference that a compiled program takes to a variable in an area), offset (u32: the target's first byte in the area),
 extent (u32: the bytes the target spans), position (u32: where the target lies in what the
 reference names: the 1-based index of a character reference, the index from 0 of the first byte
 that a reference to a string's bytes names, for a pointer the bytes from its object's first byte to
-its target, 0 otherwise). A dereference checks that the area exists,
+its target, 0 otherwise). A reference to a call's own variable, which lies in no area, holds a number
+in place of the generation and the offset, and its dereference is checked by that number (below). Of
+any other reference, a dereference checks that the area exists,
 that offset + extent lies inside it, and that the generation is the current one; an online change
-repoints or nulls references by its copy plan (§12.2). Every reference a compiled program takes
+repoints or nulls references by its copy plan (§12.2). Every reference to a variable in an area
 carries generation 1, and the kernel interface of §8.2 carries no generation: the references a
 program holds lie in its areas, and an online change repoints each of them into the new program or
 makes it `NULL` (§12.2), so none names a variable of a program that no longer runs. The installation
 generation of specification 34 UPDATE-04 is the services' (Live Values' instance identities, the
 debugger's handles), which an online change advances (§12.3). `REF(variable)` takes the
-reference of a variable that lies in an area. A reference's value is `NULL`, the reference `REF`
+reference of a variable that lies in an area; `ADR`, `REF=`, a `REFERENCE TO` input and the
+`VAR_IN_OUT` of a function block or a program take one to a call's own variable too (below). A reference's value is `NULL`, the reference `REF`
 or `ADR` takes, the value of a variable or a dereference that holds one, or the result of a call
 whose type is a reference's: a function's, a method's, `SUPER.m()`'s, or a method's called
 through an interface, which the call returns in a temporary of the caller; a method's result of a
@@ -1446,15 +1459,15 @@ the variable `ADR` named or, for an element of an array, the array. `ADR(x)` tak
 position 0; `ADR(a[k])` the array's bytes, pointing at element `k` (`lib::reach`); `ADR(p[i])` the
 bytes of `p`'s object, pointing at its element `i`. A dereference reaches the `T` at the offset,
 which the extent must hold; a reference of any other kind spans exactly its target. `p[i]` takes the
-reference to the element `i` places of `SIZEOF(T)` bytes on from the target, or back from it when
-`i` is negative (`lib::pointer_index`): from minus the whole `T`s that the position holds to the
-extent's last whole `T`, with the extent and the position that are left from there; any other index
-ends the scan with `IndexOutOfBounds`, its details the index, the first index and the last index,
-before any read or write, and a `NULL` pointer with `NullReference`. `p[i]` of a pointer to a
-string's bytes (kind 5 and 6, below) moves its character index by `i` elements, from the string's
-first element to its capacity. Under the CODESYS profile `ADR(a)` of an array bound to
-a `POINTER TO BYTE` is a pointer to the array's first byte with the array's bytes as its extent
-(docs/IEC_DEVIATIONS.md DEV-039), which `p[i]` reaches byte by byte.
+reference to the element `i` places on from the target, or back from it when `i` is negative, each
+place the bytes that a `T` takes in an array (§7.2) (`lib::pointer_index`): from minus the whole
+`T`s that the position holds to the extent's last whole `T`, with the extent and the position that
+are left from there; any other index ends the scan with `IndexOutOfBounds`, its details the index,
+the first index and the last index, before any read or write, and a `NULL` pointer with
+`NullReference`. `p[i]` of a pointer to a string's bytes (kind 5 and 6, below) moves its character
+index by `i` elements, from the string's first element to its capacity. Under the CODESYS profile
+`ADR(a)` of an array bound to a `POINTER TO BYTE` is a pointer to the array's first byte with the
+array's bytes as its extent (docs/IEC_DEVIATIONS.md DEV-039), which `p[i]` reaches byte by byte.
 
 Under the CODESYS profile `ADR` of a `STRING` where a pointer to a `BYTE` or a `CHAR`, or to a
 one-dimensional array of them, is wanted names the string's bytes (docs/IEC_DEVIATIONS.md DEV-039)
@@ -1482,8 +1495,58 @@ the text as it was. A 0 that a text holds of its own, from a literal's `$00`, do
 text keeps its length, where CODESYS ends it at that 0. An online change makes such a reference
 `NULL` (§12.2).
 
-A reference to a frame variable (IEC
-§6.4.4.10.2 forbids references to temporaries; trust-hir refuses them) never exists.
+**References to a call's own variables.** A call's own variables are the result, the inputs, the
+outputs and the `VAR` of a function or a method, and the `VAR_TEMP` of any POU: they exist from the
+start of the call to its end (IEC §6.5.2.1, §6.6.2.3, §6.6.5.4.3 rule 9). What a call gets from its
+caller by reference stays the caller's variable, and a reference that the call takes to it holds as
+long as the caller's variable exists: a `VAR_IN_OUT`, an array of variable length whatever its
+direction (specification 03 §6), and a function block instance given as an input (§6.4). IEC
+§6.4.4.10.3 lets no program apply `REF` to a call's own variable, and trust-hir refuses it
+(specification 02 §4.3). The other ways to take a reference name one as they name any variable: a
+`VAR_IN_OUT` of a function block or a program, which IEC §6.6.1.4.1 maps to a variable of a `VAR`,
+`VAR_TEMP`, `VAR_IN_OUT`, `VAR_OUTPUT` or `VAR_EXTERNAL` section, `ADR` (specification 02 §4.4),
+`REF=` (specification 06) and, under a CODESYS profile, a `REFERENCE TO` input given a variable
+(specification 06). Such a reference names its variable as long as the call that owns the variable
+runs, in that call and in every call it makes, directly or not. A dereference after that call has
+ended is the fault `ReferenceLifetime` (§6.5), before any read or write: the reference never names a
+variable of a later call, however often the POU is called again, nor anything else.
+
+- **What the reference holds.** Its area is 8, which is no area of §7.1. Its generation and its
+  offset together are one number of 48 bits, the generation the upper 16 bits and the offset the
+  lower 32. A call whose own variables something refers to takes, at its start, one number for each
+  byte those variables span and one for their end, the numbers in a row, and the reference holds the
+  number of its target's first byte: an instance without variables, which spans no byte, has a number
+  too that no other call's variable has. Its kind, extent and position are those of a reference into an area, so
+  whatever works out one reference from another (`p[i]`, `ADR(p[i])`, a string's bytes) works alike
+  on both. The numbers of one call never cross a multiple of 2^32: a call that would cross it starts
+  at the multiple.
+- **The next number** is `Cx::next_number` (§8.2). It starts at 0 with the program and only the module
+  counts it on. The kernel keeps it through every restart, and the program of an online change goes on
+  from the running program's before its first entry runs (§12.3), so that a pointer that a variable
+  marked `noinit` (§6.7) or an instance's `FB_init` keeps meets its number in no later call. A Rust
+  POU's call gives back the count of the Structured Text it called (specification 48 RU-11), and never
+  a lower count than the one it got. The count has 64 bits and a reference holds the lower 48, so a
+  number comes again after 2^48 others: a pointer that a program keeps without using it for that
+  long, 32 days at 100 million numbers a second, could then name a variable of the one call that has
+  its number.
+- **The record of a call.** A call whose own variables something refers to holds them in one
+  `#[repr(C)]` structure on the task's stack, in a release image as in a debug image, and links a
+  record into `Cx::frame` while it runs, a fault's return included: a `Frame` (§8.2) followed by where
+  the structure lies, its first number and how many it has. The module alone reads what follows the
+  `Frame`. Taking a reference looks for the variable's address in the
+  areas and then in the records, the innermost first; a dereference looks for the reference's number
+  in the records, the innermost first. Every other call links no record in a release image and costs
+  nothing more.
+- **Which variables these are.** The build knows them from the program: the variable that a
+  reference is taken of, or of a part of it, and the variable that is handed on to another POU by
+  reference, as a `VAR_IN_OUT`, as an array of variable length, as a string `VAR_IN_OUT` or as the
+  instance whose body or method is called, because the called POU may refer to it. An input that the
+  called POU copies is not handed on by reference. An output that its POU refers to is a variable of
+  the POU's own, with the output's starting value, which the POU copies to the caller's place as it
+  returns, after its instances' `FB_exit`.
+- **A Rust POU's call** of a Structured Text function or method gives an in-out a value that the Rust
+  code holds on its own stack, also where it copies there an in-out of its own (specification 48
+  RU-29, RU-39): while that call runs, the value is such a variable too, with numbers of its own.
 
 ### 7.4 Starting memory
 
@@ -1539,10 +1602,11 @@ pub struct Cx {
     pub breakpoints: *const u8,  // one bit per statement id, §13.2
     pub api: *const KernelApi,
     pub kernel: *mut c_void,     // the kernel's own pointer, which only its functions read
-    pub frame: *const Frame,     // the innermost call frame of a debug image, §13.2; null otherwise
+    pub frame: *const Frame,     // the innermost linked call frame, §13.2, §7.3; null when none is
     pub fault: FaultRecord,      // the fault that ended the call, written by the module
     pub rust_times: *mut RustTime, // a debug image's record of each Rust POU's calls (§5.13), or null
     pub rust_pous: u32,          // the records at rust_times
+    pub next_number: u64,        // the next number of a call's own variables, §7.3
 }
 #[repr(C)]
 pub struct Frame {
@@ -1596,8 +1660,9 @@ kernel makes the records from the table when it loads the image, each with the t
 the rest 0, keeps them for the program's life, and reads them after an activation, whether it
 returned or faulted, to report them as specification 48 RU-49 and specification 11's events say. A
 release image calls no clock, and its kernel gives it no records. The
-interface is version 10 since the entries and the context of library code (18 December 2026, §8.11;
-specification 52); version 9 since the layout of a reference gives a pointer the place of its object's
+interface is version 11 since the entries and the context of library code (18 December 2026, §8.11;
+specification 52); version 10 since `next_number` (22 December 2026, §7.3: references to a call's own
+variables); version 9 since the layout of a reference gives a pointer the place of its object's
 first byte (16 December 2026, §7.3: a pointer reaches the whole object it points into);
 version 8 since `clock` and `rust_times` (18 November 2026, specification 48 RU-49);
 version 7 since `interval_ns` (15 November 2026, specification 48 RU-16); version 6
@@ -1943,7 +2008,7 @@ and BigInt, and SharedArrayBuffer and Atomics for a worker:
 ### 8.11 Library code
 
 Specification 52 moves the code that only a library needs into the program that uses it (RC-01).
-This section is the binary contract between that code and the kernel, which interface version 10
+This section is the binary contract between that code and the kernel, which interface version 11
 brings (§8.2). What each block family does stays its library's specification's (49, 50 and 51). The
 step of specification 52 §10 that moves a family writes here, before its code, what that family
 adds: its system families (specification 52 RC-12) and the layouts of the records it stages
@@ -2777,7 +2842,8 @@ The rules are those of specification 11 §6.7.1, applied to the areas:
   - a reference, a pointer or an interface value names the same variable or instance in the new
     program when the new program has it with the type the reference names (an element of an array
     at the same index, a character of a text at the same index when the new text has it), and is
-    `NULL` otherwise. A pointer whose object is an array (§7.3), and whose target is the array's
+    `NULL` otherwise, as one to a call's own variable is (§7.3), since no call runs at the change. A
+    pointer whose object is an array (§7.3), and whose target is the array's
     element type, names the element at the same indices in the new program's array and reaches the
     whole of the new array, from its first element to its last, so that an array that grew or lost
     elements gives it more or fewer of them on either side of its target; one whose object is more
@@ -2810,7 +2876,8 @@ program in its place. At the boundary the device:
    for the change's module of <n> bytes beside the running program's`, because the C6 executes no
    other memory;
 3. builds the new program: its areas with `INIT`, its bindings checked against the running
-   program's lines and its safe state, as specification 34 §11.3 checks a candidate;
+   program's lines and its safe state, as specification 34 §11.3 checks a candidate; its calls'
+   variables go on from the running program's next number (§7.3);
 4. places the new module where the CPU runs it; carries its library code's state and lets the running program's library
     code prepare the end of what the new program does not continue (§8.11, NX-29),
     which can still refuse the change; then starts the new program and
@@ -2903,7 +2970,8 @@ interpreter's device loop takes (`RunControl`), and whose control requests (`bre
 (specification 11 §6.13):
 
 - In a debug image every POU links a `Frame` (§8.2) into `cx.frame` on entry and gives the
-  caller's back on return, a fault's return too; a release image links none. A function's or a
+  caller's back on return, a fault's return too; a release image links one only for a call whose own
+  variables something refers to (§7.3), for the module itself, as no kernel reads it there. A function's or a
   method's frame variables lie in one `#[repr(C)]` structure on the task stack, at the offsets
   their symbols name (§5.7), which the frame's `locals` points at.
 - `breakpoints.set` names a file by its label and lines; a breakpoint takes the statements of that
@@ -3291,6 +3359,7 @@ the runtime error `RustFault`, `Rust fault <number> (<first>, <second>)`, stable
 | 0.82 | 17 December 2026 | NX-19, §8.10: `unbind` releases a module's table slots for a later `bind`, which takes released slots, also those of a `bind` that failed, before it grows the table, so that loading programs and changing them online keep the table at the slots of the programs bound at once; the JavaScript host of NX-21 does so. NX-18: a stopped program stays bound, as specification 34 STATE-08 restarts it in place; its module is released when the program is dropped, at the load of another program or at the commit or refusal of an online change (the text said at a stop too). |
 | 0.83 | 18 December 2026 | §8.11 (NX-22 to NX-34): library code, interface version 10 (specification 52 §10 step 2): the block families, kinds and instances in `FAMILIES`, `KINDS` and `INSTANCES` and the walk that finds them; the library area; `LibCx` and the kernel's functions; the exchange point, its recorded writes and buffer checks; the operation on the communication worker or the chip's loop; staging and publication; Stop; handles; faults and their report and trace; hangs, budgets and stacks; the checks. The next part of step 2 completes the online-change contract that interface version 10 needs (NX-29); step 3 specifies the kept diagnosis entry before its use (NX-31). §5.3, §5.4, §7.1, §8.2, §8.3, §10.2, §10.4 and §12.3 refer to it. |
 | 0.84 | 18 December 2026 | §8.11 NX-29: how an online change carries library code. Library code runs only while the change is prepared: the copy of the same version's state or Convert, the new exchange's renumbering call (bit 2), Retire of the instances that nothing continues and Stop of the families that the new program lacks, which change nothing outside the new program and the running program's queues, so that any fault refuses the change. The swap runs no library code: the kernel publishes what was staged with the traffic it covers, closes the handles of what nothing continues and the shared handles that renumbering staged, and passes the others to their new owners. NX-25, NX-26, NX-27, NX-28, NX-32 and NX-33 follow. With it, interface version 10 is complete. |
+| 0.85 | 22 December 2026 | §7.3: references to a call's own variables, which IEC 61131-3 §6.6.1.4.1 (a `VAR_IN_OUT` given a variable of `VAR` or `VAR_TEMP`) and `ADR`, `REF=` and a `REFERENCE TO` input take and which ended the scan with `ReferenceLifetime` before: they hold from the start of the call to its end, and a dereference after it is that fault. The reference's area is 8, its number is given once in 2^48, and the module finds the variable through the call records in `Cx::frame`, which a release image links for such a call too. `Cx::next_number` holds the next number, so the kernel interface is version 10, and that of library code, not built yet, becomes version 11. §6.4, §6.5, §7.1, §8.2, §8.11, §12.2, §12.3 and §13.2 follow. `p[i]` moves by the bytes that an element takes, as it always did; the text said `SIZEOF(T)`, which is less for a string (specification 29 §1). |
 | 0.42 | 6 November 2026 | A recursive call that finds no depth left is reported as the runtime error `CallDepthExceeded`, `call depth exceeded`, with its stable code `vm_call_stack_overflow` (§6.4, Appendix A). Before, the kernel reported it through the bytecode engine's fault type, which the deletion of the engine (0.22) had left with this one fault and a text for the others, `invalid bytecode '<detail>'`, that nothing produced any more. The error's text and stable code are unchanged (checklist G61). |
 | 0.41 | 6 November 2026 | Round 2 of the CODESYS vendor conversions of specification 07 §2.10 (`docs/IEC_DEVIATIONS.md` DEV-045), which the type checker accepts under the CODESYS rules, compiled (§6.8): an integer (its low-order 32 bits) and a real to a `TIME` as a count of milliseconds, a `DWORD` to a time of day, and a text to an integer or a bit string by the vendor's parse. The build refused the first three, and parsed a text by the IEC rules. And a `TIME` or an `LTIME` as text, the vendor's text measured on a PFC200 (`T#1s500ms`), which the build refused (NX-09). |
 | 0.40 | 6 November 2026 | The CODESYS vendor conversions of specification 07 §2.4 and §2.7 (`docs/IEC_DEVIATIONS.md` DEV-036), which the type checker accepted under the CODESYS rules since 31 October 2026, compiled (§6.8): a duration to an integer, a time of day to a `DWORD`, a `BOOL` and an enumerated value as text. The build refused the first three, and spelled an enumerated value as its number. `TO_STRING` of a duration stays refused (NX-09) until the vendor's text is measured. |

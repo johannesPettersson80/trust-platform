@@ -189,16 +189,24 @@ Shared rules:
 - Formal calls assign inputs/in-outs with `:=` and outputs with `=>`; ordering
   is not significant for binding. (IEC 61131-3 Ed.3, 6.6.1.4.2)
 - Actuals are evaluated exactly once, left to right in source order. Formal
-  names do not reorder evaluation. A writable actual is resolved once at its
-  source position.
+  names do not reorder evaluation. An input takes the value that its actual has
+  at its source position, also when the call of a later actual changes the
+  variable, or, for a function block's or a program's input, the input itself.
+  An `ARRAY[*]` input takes no value: it is the caller's array (specification 03
+  §6). A writable actual is resolved once at its source position: with
+  `k = 0`, `Read(first => k, second => a[k])` writes `second` to `a[0]`,
+  whatever it writes to `k`.
 - Formal calls may omit inputs and outputs. A function or method input then
   uses its declaration initializer or type default for that call. An omitted
   function-block input uses the instance's stored input, initialized from its
   declaration initializer or type default when the instance is created. An
   omitted output has no caller copy target. (IEC 61131-3 Ed.3, 6.6.1.4.2)
 - `VAR_IN_OUT` is never optional. Its actual must be a writable, non-constant
-  variable of the exact compatible type; no implicit conversion or temporary
-  is permitted. (IEC 61131-3 Ed.3, 6.6.1.4.1 and 6.6.1.6)
+  variable of the exact compatible type; no implicit conversion and no value of
+  an expression is permitted. The variable may be one of a call: a `VAR_TEMP`,
+  or a `VAR`, an output, an in-out or the result of a function or a method.
+  Its inputs are no such variable, as the list of 6.6.1.4.1 has no `VAR_INPUT`.
+  (IEC 61131-3 Ed.3, 6.6.1.4.1 and 6.6.1.6)
 - Under a CODESYS `vendor_profile` (specification 14) an actual for a
   `REFERENCE TO` input that is a value binds the input to the variable the
   actual names, as `input REF= variable` binds it: CODESYS's
