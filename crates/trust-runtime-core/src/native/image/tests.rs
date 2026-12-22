@@ -31,6 +31,8 @@ struct Sample {
     array: Option<(i64, i64)>,
     /// With these types after the others.
     types: Vec<AddedType>,
+    /// The type of the retained variable, `UDINT` unless a test changes it.
+    retained_type: u32,
     /// With library code: the sample's family, kinds, instances and entries (specification 44
     /// §8.11), as the function changes them.
     library: Option<fn(&mut Library)>,
@@ -108,6 +110,7 @@ impl Default for Sample {
             codesys: false,
             crates: false,
             rust_pous: false,
+            retained_type: 2,
             services: &[],
             array: None,
             types: Vec::new(),
@@ -254,11 +257,12 @@ fn sample(spec: &Sample) -> Vec<u8> {
     }
     add_types(&mut types, &mut details, &added);
     writer.table(&types, &details);
-    let symbols = sample_symbols(
+    let mut symbols = sample_symbols(
         [vat, batches, state],
         [vat_display, batches_display, state_display],
         spec,
     );
+    symbols.extend(library.iter().flat_map(|library| &library.variables));
     writer.table(&symbols, &[]);
     writer.table(
         &[StmtRecord {
@@ -276,7 +280,7 @@ fn sample(spec: &Sample) -> Vec<u8> {
             key: batches_key,
             area: 5,
             offset: 0,
-            type_index: 2,
+            type_index: spec.retained_type,
         }],
         &[],
     );
@@ -704,6 +708,59 @@ fn a_record_outside_its_bounds_is_refused() {
             reason: "not sorted by canonical name",
         })
     );
+}
+
+/// An open array is the type of no variable (specification 44 §5.8): neither a symbol nor a retained
+/// variable may have it, by itself or through an alias. Catches a list of a program's values that
+/// steps through the 2^63 elements that an open array's sentinel counts.
+#[test]
+fn a_variable_of_an_open_arrays_type_is_refused() {
+    let reason = "open array's type";
+    let refused = |section, index| {
+        Err(ImageError::Record {
+            section,
+            index,
+            reason,
+        })
+    };
+    let of_symbol = sample_with_library(
+        |library| {
+            library.types.push(super::families::tests::LibraryType {
+                kind: type_kind::ARRAY,
+                bounds: vec![(0, i64::MAX)],
+                ..Default::default()
+            });
+            library.variables[0].type_index = 7;
+        },
+        None,
+    );
+    let verdict = Image::parse(&of_symbol).unwrap().check_tables();
+    assert_eq!(verdict, refused(SectionId::Symbols, 3));
+
+    let mut detail = vec![0; 16];
+    detail.extend(i64::MAX.to_le_bytes());
+    let open = AddedType {
+        kind: type_kind::ARRAY,
+        name: 0,
+        size: 0,
+        count: 1,
+        detail,
+    };
+    let alias = AddedType {
+        kind: type_kind::ALIAS,
+        count: 0,
+        detail: vec![3, 0, 0, 0],
+        ..open.clone()
+    };
+    for retained_type in [3, 4] {
+        let retained = sample(&Sample {
+            types: vec![open.clone(), alias.clone()],
+            retained_type,
+            ..Sample::default()
+        });
+        let verdict = Image::parse(&retained).unwrap().check_tables();
+        assert_eq!(verdict, refused(SectionId::Retain, 0));
+    }
 }
 
 /// `RODATA` that would overlap `CODE` cannot be written.

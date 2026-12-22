@@ -13,6 +13,7 @@
 
 mod crates;
 mod families;
+mod places;
 mod records;
 mod rust_pous;
 mod services;
@@ -26,6 +27,7 @@ use smol_str::SmolStr;
 use trust_plc_abi as abi;
 
 use crate::error::RuntimeError;
+use crate::native::values::Types;
 use crate::stdlib::conversions::ConversionProfile;
 
 pub use crates::{CrateRecord, CrateSource};
@@ -992,6 +994,7 @@ impl<'a> Image<'a> {
     /// their variables inside their areas; returns the number of symbols.
     fn check_symbols(&self, types: u32) -> Result<u32, ImageError> {
         let symbols = self.table::<SymbolRecord>()?;
+        let of_types = Types::of(self).map_err(|_| ImageError::Table(SectionId::Types))?;
         let mut previous: Option<&str> = None;
         for (index, symbol) in (0u32..).zip(symbols.iter()) {
             let Some(name) = self.string(symbol.canonical) else {
@@ -1016,6 +1019,9 @@ impl<'a> Image<'a> {
             let typeless_pou = symbol.area == 0 && symbol.type_index == NONE;
             if symbol.type_index >= types && !typeless_pou {
                 return Err(record(SectionId::Symbols, index, "type outside TYPES"));
+            }
+            if of_types.open_rank(symbol.type_index) > 0 {
+                return Err(record(SectionId::Symbols, index, "open array's type"));
             }
             if symbol.parent != NONE && symbol.parent >= symbols.len() {
                 return Err(record(SectionId::Symbols, index, "parent outside SYMBOLS"));
@@ -1160,7 +1166,7 @@ impl<'a> Image<'a> {
     /// globals, retain or instance area (specification 44 §5.10).
     fn check_retain(&self) -> Result<(), ImageError> {
         let retain = self.table::<RetainRecord>()?;
-        let types = self.table::<TypeRecord>()?;
+        let types = Types::of(self).map_err(|_| ImageError::Table(SectionId::Types))?;
         for (index, retained) in (0u32..).zip(retain.iter()) {
             if self.string(retained.key).is_none() {
                 return Err(record(
@@ -1169,9 +1175,12 @@ impl<'a> Image<'a> {
                     "key outside the string pool",
                 ));
             }
-            let Some(ty) = types.get(retained.type_index) else {
+            let Some(ty) = types.find(retained.type_index) else {
                 return Err(record(SectionId::Retain, index, "type outside TYPES"));
             };
+            if types.open_rank(retained.type_index) > 0 {
+                return Err(record(SectionId::Retain, index, "open array's type"));
+            }
             let area = u8::try_from(retained.area)
                 .ok()
                 .filter(|area| {

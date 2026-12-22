@@ -6,7 +6,7 @@ use super::records::u32_at;
 use super::{
     record, type_kind, Image, ImageError, MemberDetail, SectionId, TypeRecord, MEMBER_BYTES, NONE,
 };
-use crate::native::values::Types;
+use crate::native::values::{width, Types};
 
 /// The bounds of each dimension of an open array, `ARRAY[*]`.
 const OPEN: (i64, i64) = (0, i64::MAX);
@@ -45,23 +45,52 @@ impl Types<'_> {
         if ty.name != 0 && self.find_string(ty.name).is_none() {
             return Err("name outside STRINGS");
         }
-        match ty.kind {
-            type_kind::BOOL..=type_kind::WCHAR
-            | type_kind::STRING
-            | type_kind::WSTRING
-            | type_kind::INTERFACE => Ok(()),
-            type_kind::ENUM => self.check_values(ty),
-            type_kind::SUBRANGE => self.find_detail(ty, 0, 1, 24).map(|_| ()).ok_or(OUTSIDE),
-            type_kind::ARRAY => self.check_array(ty),
-            type_kind::STRUCT | type_kind::UNION | type_kind::PROGRAM => self.check_members(ty),
+        let (size, count) = (u64::from(ty.size), u64::from(ty.count));
+        let is_width_of = |kind| width(kind).is_some_and(|width| width as u64 == size);
+        let has_its_kinds_bytes = match ty.kind {
+            type_kind::BOOL => size == 1 && count <= 8,
+            type_kind::SINT..=type_kind::WCHAR => is_width_of(ty.kind),
+            type_kind::STRING => size >= 2 + count,
+            type_kind::WSTRING => size >= 2 + 2 * count,
+            type_kind::INTERFACE => size == 16,
+            type_kind::ENUM => {
+                self.check_values(ty)?;
+                matches!(size, 1 | 2 | 4 | 8)
+            }
+            type_kind::SUBRANGE => {
+                let base = u32_at(self.find_detail(ty, 0, 1, 24).ok_or(OUTSIDE)?, 0);
+                is_width_of(base)
+            }
             type_kind::REFERENCE | type_kind::POINTER => {
                 let target = u32_at(self.find_detail(ty, 0, 1, 4).ok_or(OUTSIDE)?, 0);
-                self.find(target).map(|_| ()).ok_or("target outside TYPES")
+                self.find(target).ok_or("target outside TYPES")?;
+                size == 16 + 16 * self.open_rank(target)
             }
-            type_kind::FUNCTION_BLOCK | type_kind::CLASS => self.check_class(index, ty),
-            type_kind::ALIAS => self.check_alias(index, ty),
-            _ => Err("unknown kind"),
-        }
+            // The bytes of these are their members' or elements', or their base's.
+            type_kind::ARRAY => return self.check_array(ty),
+            type_kind::STRUCT | type_kind::UNION | type_kind::PROGRAM => {
+                return self.check_members(ty)
+            }
+            type_kind::FUNCTION_BLOCK | type_kind::CLASS => return self.check_class(index, ty),
+            type_kind::ALIAS => return self.check_alias(index, ty),
+            _ => return Err("unknown kind"),
+        };
+        has_its_kinds_bytes
+            .then_some(())
+            .ok_or("bytes that its kind does not take")
+    }
+
+    /// The number of dimensions of type `index`, its aliases resolved, when it is an open array,
+    /// which has no bytes for a value; 0 for any other type.
+    pub(super) fn open_rank(&self, index: u32) -> u64 {
+        self.resolved(index)
+            .filter(|(_, ty)| ty.kind == type_kind::ARRAY)
+            .and_then(|(_, array)| {
+                let (_, mut bounds) = self.find_array(&array)?;
+                let rank = bounds.len() as u64;
+                (bounds.next() == Some(OPEN)).then_some(rank)
+            })
+            .unwrap_or(0)
     }
 
     /// The type `index` of a member or an element: one of the table, and no open array, which has no
@@ -70,11 +99,7 @@ impl Types<'_> {
         let ty = self
             .find(index)
             .ok_or("member's or element's type outside TYPES")?;
-        let first_bounds = self
-            .resolved(index)
-            .filter(|(_, ty)| ty.kind == type_kind::ARRAY)
-            .and_then(|(_, array)| self.find_array(&array)?.1.next());
-        if first_bounds == Some(OPEN) {
+        if self.open_rank(index) > 0 {
             return Err("member or element of an open array's type");
         }
         Ok(ty)
@@ -182,6 +207,9 @@ impl Types<'_> {
         }
         if base >= index {
             return Err("type extends a type that does not come before it");
+        }
+        if extended.size > ty.size {
+            return Err("type extends a type of more bytes");
         }
         Ok(())
     }

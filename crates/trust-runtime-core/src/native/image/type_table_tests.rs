@@ -184,8 +184,71 @@ fn a_kind_that_the_format_does_not_have_is_refused() {
             "{kind}"
         );
     }
-    for kind in (1..=25).chain([type_kind::STRING, type_kind::WSTRING, type_kind::INTERFACE]) {
-        assert_eq!(refusal(&[ty(kind, 16, 0, &[])]), None, "{kind}");
+}
+
+/// An elementary type takes the bytes of its kind (§5.8): `BOOL`, `SINT`, `USINT`, `BYTE` and `CHAR`
+/// one, `INT`, `UINT`, `WORD` and `WCHAR` two, `DINT`, `UDINT`, `REAL` and `DWORD` four, and the
+/// other twelve eight. A `BOOL` that takes a bit of its byte counts it from 1 to 8. Catches a value
+/// read past its bytes, and an `INT` of no bytes, of which an array of 0 bytes has any number.
+#[test]
+fn an_elementary_type_takes_the_bytes_of_its_kind() {
+    let wrong = Some((FIRST, "bytes that its kind does not take"));
+    let mut known = 0;
+    for (size, kinds) in [
+        (1, &[1, 2, 6, 12, 24][..]),
+        (2, &[3, 7, 13, 25]),
+        (4, &[4, 8, 10, 14]),
+        (8, &[5, 9, 11, 15, 16, 17, 18, 19, 20, 21, 22, 23]),
+    ] {
+        known += kinds.len();
+        for kind in kinds {
+            for bytes in [0, 1, 2, 4, 8, 16] {
+                let expected = if bytes == size { None } else { wrong };
+                let found = refusal(&[ty(*kind, bytes, 0, &[])]);
+                assert_eq!(found, expected, "kind {kind} of {bytes} bytes");
+            }
+        }
+    }
+    assert_eq!(known, 25);
+    assert_eq!(refusal(&[ty(type_kind::BOOL, 1, 8, &[])]), None);
+    assert_eq!(refusal(&[ty(type_kind::BOOL, 1, 9, &[])]), wrong);
+}
+
+/// The types that hold a value of another size than an elementary kind's take the bytes of theirs
+/// (§5.8): a `STRING` of capacity 5 at least 2 + 5, a `WSTRING` of it at least 2 + 2 × 5, one of
+/// capacity 2^32 - 1 none that 32 bits can count; an enumeration 1, 2, 4 or 8, and a subrange of an
+/// `INT` 2; an interface 16; a reference and a pointer 16, and to an array of two open dimensions
+/// 16 + 2 × 16. Catches a text whose capacity ends past its bytes, a subrange read at its base's
+/// width where it has less, and bounds read after a reference that has none.
+#[test]
+fn a_type_with_a_detail_takes_the_bytes_of_its_kind() {
+    use type_kind::{ENUM, INTERFACE, POINTER, REFERENCE, STRING, SUBRANGE, WSTRING};
+    let wrong = "bytes that its kind does not take";
+    let of_int = [3, 0, 1, 0, 9, 0];
+    let of_enumeration = [ENUM, 0, 1, 0, 9, 0];
+    let open = array(INT, 0, &[(0, i64::MAX), (0, i64::MAX)]);
+    for (kind, count, detail, right, others) in [
+        (STRING, 5, &[][..], &[7, 8][..], &[0, 6][..]),
+        (WSTRING, 5, &[], &[12], &[0, 11]),
+        (WSTRING, u32::MAX, &[], &[], &[4, u32::MAX]),
+        (ENUM, 0, &[], &[1, 2, 4, 8], &[0, 3, 16]),
+        (SUBRANGE, 0, &of_int, &[2], &[0, 1, 4]),
+        (SUBRANGE, 0, &of_enumeration, &[], &[1, 2, 4, 8]),
+        (INTERFACE, 0, &[], &[16], &[0, 8, 32]),
+        (REFERENCE, 0, &[INT], &[16], &[0, 8, 32]),
+        (POINTER, 0, &[INT], &[16], &[0, 8, 32]),
+        (REFERENCE, 0, &[FIRST], &[48], &[16, 32]),
+        (POINTER, 0, &[FIRST], &[48], &[16, 32]),
+    ] {
+        for size in right {
+            let types = [open.clone(), ty(kind, *size, count, detail)];
+            assert_eq!(refusal(&types), None, "kind {kind} of {size} bytes");
+        }
+        for size in others {
+            let types = [open.clone(), ty(kind, *size, count, detail)];
+            let refused = Some((FIRST + 1, wrong));
+            assert_eq!(refusal(&types), refused, "kind {kind} of {size} bytes");
+        }
     }
 }
 
@@ -236,7 +299,8 @@ fn the_elements_lie_inside_the_array_and_are_fewer_than_2_to_the_32() {
 
 /// An open array has the sentinel in every dimension and no bytes, and only a reference, a pointer
 /// or an alias names it (§5.8). As the type of a member or an element, by itself or through an alias,
-/// it is refused. Catches a walk of the 2^63 elements that its sentinel counts.
+/// it is refused; `image/tests.rs` has a variable's. Catches a walk of the 2^63 elements that its
+/// sentinel counts.
 #[test]
 fn an_open_array_is_only_named_by_a_reference() {
     const OPEN_BOUNDS: (i64, i64) = (0, i64::MAX);
@@ -291,8 +355,9 @@ fn an_alias_takes_its_bases_bytes_and_its_chain_ends() {
 }
 
 /// What a function block or class extends is a type that it may extend and comes before it in the
-/// table, its aliases resolved (§5.8): a block extends a block or a class, a class only a class.
-/// Catches a hierarchy that no program can declare, and one that leads back to its own type.
+/// table, its aliases resolved, with no more bytes than its own (§5.8): a block extends a block or a
+/// class, a class only a class. Catches a hierarchy that no program can declare, one that leads back
+/// to its own type, and an instance read as its base past its own bytes.
 #[test]
 fn a_block_extends_a_type_before_it_that_it_may_extend() {
     use type_kind::{CLASS, FUNCTION_BLOCK};
@@ -321,6 +386,14 @@ fn a_block_extends_a_type_before_it_that_it_may_extend() {
         after
     );
     assert_eq!(refusal(&[block(CLASS, FIRST + 1), alias(0, FIRST)]), after);
+
+    // Its bytes hold those of the type that it extends: 8 in 8, and not in 7.
+    let of = |size, base| ty(CLASS, size, 0, &[base, 0]);
+    assert_eq!(refusal(&[of(8, NONE), of(8, FIRST)]), None);
+    assert_eq!(
+        refusal(&[of(8, NONE), of(7, FIRST)]),
+        Some((FIRST + 1, "type extends a type of more bytes"))
+    );
 }
 
 /// `type_is_a` finds a block's type and every type that it extends, however many: the hundredth of a

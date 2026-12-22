@@ -1,6 +1,6 @@
 # 44 — Native execution: compiled programs and the kernel
 
-- **Status:** 0.90 (0.1 approved by the owner on 22 October 2026, "implement the checklist"; 0.2 to
+- **Status:** 0.91 (0.1 approved by the owner on 22 October 2026, "implement the checklist"; 0.2 to
   0.9 make exact what the implementation of milestones M1 and M2 decided within that design,
   Appendix B; the kernel interface version 2 of 0.7 approved by the owner on 23 October 2026; the
   release images of 0.10 and the M5 request context chosen by the owner on 23 October 2026; the
@@ -783,6 +783,11 @@ an admitted image's types afterwards meets no record that it cannot read. A refu
 
 - the kind is one of those above, the name 0 or a string of the pool, and the detail lies whole
   inside the section;
+- a type takes the bytes of its kind, so that a value is read where it lies and no further: an
+  elementary type those of its range, where the count of a `BOOL` is at most 8; a subrange those of
+  its base, and an enumeration 1, 2, 4 or 8; a string at least 2 and its capacity, a wide string at
+  least 2 and twice its capacity; an interface 16; and a reference or a pointer 16, and 16 more for
+  each dimension of an open array that it names (§7.3);
 - the name of each member, value and interface is a string of the pool, and the type of each member
   and element, the base of each alias and the target of each reference and pointer is a type of the
   table;
@@ -790,14 +795,15 @@ an admitted image's types afterwards meets no record that it cannot read. A refu
   holds it;
 - an array has fewer than 2^32 elements, and they lie inside its bytes. An open array has the
   sentinel in every dimension and takes no bytes, and only a reference, a pointer or an alias names
-  one: it is the type of no member and of no element;
+  one: it is the type of no member, of no element and of no variable of `SYMBOLS` or `RETAIN`;
 - an alias takes the bytes of its base, and at most 64 aliases lead from one to a type that is none;
 - the type that a function block or class extends, its aliases resolved, is one that it may extend
   (specification 04 §5; IEC 61131-3 Tables 40 and 48), a function block or a class for a function
-  block and a class for a class, and comes before it in the table, so that no type extends itself.
+  block and a class for a class, comes before it in the table, so that no type extends itself, and
+  has no more bytes than it, as its bytes begin with those of the type that it extends.
 
-How deep values nest, which 64 levels bound, is not checked here: it takes a walk of the values, not
-of the table.
+How deep values nest, which 64 levels bound, and that no type holds itself, are not checked here:
+that takes a walk of the values, not of the table.
 
 ### 5.9 Statement table
 
@@ -2156,19 +2162,22 @@ the order of `FAMILIES`:
 | 4 | Its own type in `TYPES`: its kind's type, or a type derived from it |
 | 4 | The area that holds it: 4 `G`, 5 `R` or 6 `P` (§7.1) |
 | 4 | Its offset in that area |
-| 8 | Reserved, 0 |
+| 4 | The variable that holds it, an index in `SYMBOLS` (§5.7): a program instance's own variable or a global |
+| 4 | Reserved, 0 |
 
 An instance's number is its place among its family's instances, from 0. Every function of this
 section names an instance by its number in the family that calls it.
 
-**The walk.** A family's instances are those that the kernel's walk of the program's instances finds,
-in its order, the walk with which today's engines find their blocks:
-- the program instances in the order of their symbols (§5.7), each with its own variables by area
-  and then by offset; then the globals, by area and then by offset;
-- within a variable, the members of structures and instances in the order of the type table, depth
-  first, and the elements of an array in row-major order, down to the walk's bound of 32 nested
-  levels;
-- an instance of one of the family's kinds is not searched for further instances of the family.
+**The instances and their order.** The build lists for a family every instance of its kinds, and of
+the blocks derived from them, that the program's variables hold: a variable itself, or the part of
+one to which at most 32 steps lead, each into a member of a structure or a block or to an element of
+an array. An instance inside another of the family is not listed: the block that holds it runs it.
+The build refuses an instance of the family that lies deeper, naming it; today's engines leave such a
+block without effect. A derived block may declare a variable with the name of a private one of its
+base (specification 09 §5.4): two instances then have one path, and their links one name, as with
+today's engines. The instances come in the order in which today's engines find their blocks:
+- those of the program instances in the order of their symbols (§5.7), and then those of the globals;
+- those of one program instance, and those of the globals, by area and then by offset.
 
 This order is seen from outside. A family's exchange serves its instances in it, whatever their
 kinds, so blocks whose buffers overlap see each other's bytes as they do today, and a port gives its
@@ -2606,14 +2615,24 @@ lifecycle call outside an online change is the program's fault (specification 11
   instances follow the previous family's, from the first record of their tables to the last,
   without a gap.
 - **Each kind:** its family is the one whose range holds it; its type is a function block type of
-  `TYPES` that no other kind has and that derives from no other kind's type; its reserved bytes are 0.
+  `TYPES` that no other kind has and that derives from no other kind's type, and has at least 1
+  byte, so that no two instances lie at one place; its reserved bytes are 0.
 - **Each instance:** its family is the one whose range holds it; its kind is below the family's
   number of kinds; its path is a string of the pool that is not empty; its type is its kind's type or
   one derived from it; its area is 4, 5 or 6, and its offset plus the size of its type lies inside
   that area; its reserved bytes are 0.
-- **The walk:** the kernel walks the program's instances (NX-24) and finds, for each family, exactly
-  its instances, in their order, each at its path, area and offset, with its type, and of the kind
-  whose type it is or derives from.
+- **Each instance's place:** its variable is a program instance's own variable or a global. Its path
+  is that variable's name and then at most 32 steps, `.` and a member's name or `[i,j]` and an
+  element's indices in decimal, which lead through `TYPES` to the record's area, offset and type; a
+  hidden member (`__BASE`) and a property's alias are no steps, and of two members with one name the
+  step is the one whose bytes hold the instance. This check reads the types on the
+  path and no other value of the program, so its work grows with the tables and not with the
+  program's arrays (specification 34 LOAD-04).
+- **Their order:** an instance comes after the one before it in its family in NX-24's order, and when
+  one program instance, or the globals, hold both in one area, at or after its last byte. So no
+  variable has one listed twice or inside another. That two variables share no bytes, and that no
+  instance is left out, is the build's part: the kernel does not serve a block that is not listed,
+  and nothing else depends on it.
 - **The sizes:** the library area's bytes, computed as NX-23 says, fit in 32 bits.
 
 Step 6 counts the library area in the memory figure (§10.4).
@@ -3450,6 +3469,7 @@ the runtime error `RustFault`, `Rust fault <number> (<first>, <second>)`, stable
 | 0.88 | 22 December 2026 | §5.12: the crate table lists the crates of the selected libraries too, and an image has one whenever the project or a library it selects has a crate; the checksums come from the build's lock of specification 48 RU-92. |
 | 0.89 | 22 December 2026 | §5.15 `NEEDS` (section 23): the system families that the module's library code calls, signed with it; §10.2 step 5 checks them on every image against the device's components and the deployment record's section 11, and the wall clock against the header's flag (specification 52 RC-42, step 2, decided under the owner's delegation of 18 December). |
 | 0.90 | 22 December 2026 | §5.8, §10.2 step 5: the type table is checked whole, each record once and without allocating: its kind, its names and types, its members and elements inside its bytes, an open array only behind a reference, at most 64 aliases, and what a block extends before it in the table. The check had read only names, the start of a detail and array bounds, so that a tool could meet a record that it could not read. The build refuses an array of 2^32 or more elements without bytes. |
+| 0.91 | 22 December 2026 | §8.11 NX-24, NX-34: an instance's record names the variable that holds it, and step 5 follows its path from there to its area, offset and type, instead of a walk of all the program's values, whose work a few bytes of an image could make endless. The build lists the instances in the same order as before, and refuses one deeper than 32 levels. §5.8: a type takes the bytes of its kind, and an open array is the type of no variable; an online change had checked the bytes for itself. |
 | 0.42 | 6 November 2026 | A recursive call that finds no depth left is reported as the runtime error `CallDepthExceeded`, `call depth exceeded`, with its stable code `vm_call_stack_overflow` (§6.4, Appendix A). Before, the kernel reported it through the bytecode engine's fault type, which the deletion of the engine (0.22) had left with this one fault and a text for the others, `invalid bytecode '<detail>'`, that nothing produced any more. The error's text and stable code are unchanged (checklist G61). |
 | 0.41 | 6 November 2026 | Round 2 of the CODESYS vendor conversions of specification 07 §2.10 (`docs/IEC_DEVIATIONS.md` DEV-045), which the type checker accepts under the CODESYS rules, compiled (§6.8): an integer (its low-order 32 bits) and a real to a `TIME` as a count of milliseconds, a `DWORD` to a time of day, and a text to an integer or a bit string by the vendor's parse. The build refused the first three, and parsed a text by the IEC rules. And a `TIME` or an `LTIME` as text, the vendor's text measured on a PFC200 (`T#1s500ms`), which the build refused (NX-09). |
 | 0.40 | 6 November 2026 | The CODESYS vendor conversions of specification 07 §2.4 and §2.7 (`docs/IEC_DEVIATIONS.md` DEV-036), which the type checker accepted under the CODESYS rules since 31 October 2026, compiled (§6.8): a duration to an integer, a time of day to a `DWORD`, a `BOOL` and an enumerated value as text. The build refused the first three, and spelled an enumerated value as its number. `TO_STRING` of a duration stays refused (NX-09) until the vendor's text is measured. |
