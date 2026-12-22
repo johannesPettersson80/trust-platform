@@ -13,6 +13,7 @@ pub mod fault_place;
 mod functions;
 pub mod image;
 pub mod library;
+pub mod library_code;
 mod literal;
 pub mod live;
 pub mod memory;

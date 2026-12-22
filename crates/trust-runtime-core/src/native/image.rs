@@ -31,7 +31,9 @@ use crate::native::values::Types;
 use crate::stdlib::conversions::ConversionProfile;
 
 pub use crates::{CrateRecord, CrateSource};
-pub use families::{FamilyRecord, InstanceRecord, KindRecord};
+pub use families::{
+    FamilyParts, FamilyRecord, InstanceRecord, KindRecord, FAMILY_RECORD_BYTES, LARGEST_RECORD,
+};
 pub use records::{
     type_kind, AreaRecord, EntryKind, EntryRecord, FileRecord, IoBindRecord, MemberDetail,
     MemoryFigure, Record, RetainRecord, StmtRecord, SymbolRecord, TaskRecord, TypeRecord,
@@ -1214,3 +1216,7 @@ fn record(section: SectionId, index: u32, reason: &'static str) -> ImageError {
 
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+pub(in crate::native) use families::tests::{Library, LibraryType};
+#[cfg(test)]
+pub(in crate::native) use tests::sample_with_library;

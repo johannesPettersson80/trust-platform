@@ -140,6 +140,15 @@ impl<'i> Types<'i> {
         self.image.string(offset)
     }
 
+    /// Whether `member` is one of the compiler's own, such as an object's class (`__CLASS`), which
+    /// neither a user nor library code sees (specification 44 §5.8, NX-25).
+    pub(crate) fn is_compilers(&self, member: &MemberDetail) -> bool {
+        let strings = self.image.section_bytes(SectionId::Strings);
+        let name = usize::try_from(member.name).ok();
+        name.and_then(|start| strings.get(start..))
+            .is_some_and(|name| name.starts_with(b"__"))
+    }
+
     /// `bytes` bytes of the detail of `ty`.
     pub(crate) fn detail(&self, ty: &TypeRecord, bytes: usize) -> Result<&'i [u8], RuntimeError> {
         self.find_detail(ty, 0, 1, bytes)
@@ -290,7 +299,7 @@ impl<'i> Types<'i> {
     }
 }
 
-fn u32_at(bytes: &[u8], at: usize) -> u32 {
+pub(crate) fn u32_at(bytes: &[u8], at: usize) -> u32 {
     let mut word = [0u8; 4];
     word.copy_from_slice(&bytes[at..at + 4]);
     u32::from_le_bytes(word)

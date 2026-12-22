@@ -16,7 +16,7 @@ use super::*;
 
 /// A type that the sample adds for library code.
 #[derive(Clone, Default)]
-pub(in crate::native::image) struct LibraryType {
+pub(in crate::native) struct LibraryType {
     pub name: &'static str,
     pub kind: u32,
     /// What a function block or class extends, [`NONE`] for nothing, the type that an alias names or
@@ -30,7 +30,7 @@ pub(in crate::native::image) struct LibraryType {
 }
 
 /// The library tables, entries and types that the sample writes, for a test to change.
-pub(in crate::native::image) struct Library {
+pub(in crate::native) struct Library {
     pub families: Vec<FamilyRecord>,
     pub kinds: Vec<KindRecord>,
     pub instances: Vec<InstanceRecord>,
@@ -42,6 +42,8 @@ pub(in crate::native::image) struct Library {
     pub tables: bool,
     /// The entry that the sample's task runs, its program body (0) unless a test changes it.
     pub task_program: u32,
+    /// The bytes of the global area.
+    pub globals: u64,
 }
 
 impl Library {
@@ -198,6 +200,7 @@ impl Library {
             }],
             tables: true,
             task_program: 0,
+            globals: 32,
         }
     }
 }
@@ -303,11 +306,12 @@ fn each_family_has_its_three_entries() {
 /// NX-34's checks of a family, each on the field it names: the alignment, the field kept for the
 /// diagnosis, the version that it converts from, the queue against the largest record (24 bytes
 /// hold a record of 16, 23 do not; a record of 17 rounds up to 24, so it needs 32 bytes and 31 do
-/// not), the counts, the ranges and the names. Catches a family whose state or queue the kernel
-/// would lay out wrongly.
+/// not), the largest record against the 28 bits of a record's length in the queue (NX-28), the
+/// counts, the ranges and the names. Catches a family whose state or queue the kernel would lay out
+/// wrongly, and one whose largest record no queue takes.
 #[test]
 fn a_family_is_checked_field_by_field() {
-    let cases: [Case; 9] = [
+    let cases: [Case; 10] = [
         (
             |library| library.families[0].alignment = 3,
             "alignment not 1, 2, 4 or 8",
@@ -322,11 +326,11 @@ fn a_family_is_checked_field_by_field() {
         ),
         (
             |library| library.families[0].queue_bytes = 23,
-            "largest record of no bytes, or a queue that cannot hold it",
+            "largest record not 1 to 0x0FFF_FFFF bytes, or a queue that cannot hold it",
         ),
         (
             |library| library.families[0].largest_record = 0,
-            "largest record of no bytes, or a queue that cannot hold it",
+            "largest record not 1 to 0x0FFF_FFFF bytes, or a queue that cannot hold it",
         ),
         (
             |library| {
@@ -335,7 +339,16 @@ fn a_family_is_checked_field_by_field() {
                     library.families[0].queue_bytes,
                 ) = (17, 31)
             },
-            "largest record of no bytes, or a queue that cannot hold it",
+            "largest record not 1 to 0x0FFF_FFFF bytes, or a queue that cannot hold it",
+        ),
+        (
+            |library| {
+                (
+                    library.families[0].largest_record,
+                    library.families[0].queue_bytes,
+                ) = (0x1000_0000, 0x1000_0008)
+            },
+            "largest record not 1 to 0x0FFF_FFFF bytes, or a queue that cannot hold it",
         ),
         (
             |library| library.families[0].kinds = 0,
@@ -367,6 +380,13 @@ fn a_family_is_checked_field_by_field() {
             library.families[0].largest_record,
             library.families[0].queue_bytes
         ) = (17, 32)),
+        Ok(())
+    );
+    assert_eq!(
+        verdict(|library| (
+            library.families[0].largest_record,
+            library.families[0].queue_bytes
+        ) = (0x0FFF_FFFF, 0x1000_0008)),
         Ok(())
     );
 }

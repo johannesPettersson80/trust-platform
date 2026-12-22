@@ -3,6 +3,8 @@
 //! step 5 that NX-34 adds for them, the entries of library code (kinds 10 to 12) and the size of the
 //! library area included. Where an instance lies is checked in `places`.
 
+use core::ops::Range;
+
 use super::places::Place;
 use super::records::u32_at;
 use super::{
@@ -48,7 +50,52 @@ pub struct FamilyRecord {
     pub instances: u32,
 }
 
+/// Where the parts of one family lie in the library area (specification 44 NX-23), each at a
+/// multiple of 8.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct FamilyParts {
+    /// Its state block: the shared record and the record of each instance.
+    pub state: Range<u32>,
+    /// Its staging queue (NX-28).
+    pub queue: Range<u32>,
+    /// The kernel's records of it: [`FAMILY_RECORD_BYTES`], and for each instance its kind and then
+    /// the one that it continues, 4 bytes each.
+    pub kernel: Range<u32>,
+}
+
+/// The most bytes of a staged record: a queue keeps its length in 28 bits, beside its form (NX-28).
+pub const LARGEST_RECORD: u32 = 0x0FFF_FFFF;
+
+/// The bytes of the kernel's records of a family before those of its instances (NX-23).
+pub const FAMILY_RECORD_BYTES: u32 = 64;
+
 impl FamilyRecord {
+    /// The parts of this family when the family before it ends at `end`; `None` when they pass
+    /// `0xFFFF_FFFF` bytes. In the state block, the shared record and the record of each instance are
+    /// each rounded up to the family's alignment.
+    fn parts_after(&self, end: u32) -> Option<FamilyParts> {
+        let rounded = |bytes: u32| bytes.checked_next_multiple_of(self.alignment.max(1));
+        let state = rounded(self.instance_bytes)?
+            .checked_mul(self.instances)?
+            .checked_add(rounded(self.shared_bytes)?)?;
+        let kernel = self
+            .instances
+            .checked_mul(8)?
+            .checked_add(FAMILY_RECORD_BYTES)?;
+        let after = |end: u32, bytes: u32| {
+            let start = end.checked_next_multiple_of(8)?;
+            Some(start..start.checked_add(bytes)?)
+        };
+        let state = after(end, state)?;
+        let queue = after(state.end, self.queue_bytes)?;
+        let kernel = after(queue.end, kernel)?;
+        Some(FamilyParts {
+            state,
+            queue,
+            kernel,
+        })
+    }
+
     fn fields(&self) -> [u32; 16] {
         [
             self.library,
@@ -178,6 +225,15 @@ impl Record for InstanceRecord {
     }
 }
 
+/// The refusal of the family `index` whose parts take the library area past 32 bits.
+fn past_the_area(index: u32) -> ImageError {
+    record(
+        SectionId::Families,
+        index,
+        "library area past 0xFFFF_FFFF bytes",
+    )
+}
+
 /// The kinds of the entries of library code, in the order of a family's parts (specification 44
 /// §5.4): its exchange, its operation and its lifecycle.
 const LIBRARY_ENTRIES: [EntryKind; 3] = [
@@ -266,12 +322,8 @@ impl<'a> Image<'a> {
         self.library_area().map(|_| ())
     }
 
-    /// The bytes of the library area (NX-23): for each family in the table's order its state block,
-    /// its staging queue and the kernel's records of it, each part at a multiple of 8. The state block
-    /// is the shared record and the record of each instance, each rounded up to the family's
-    /// alignment; the kernel's records are 64 bytes and 4 bytes of kind and 4 of continuation per
-    /// instance. Computed in 64 bits with checked arithmetic; an area past `0xFFFF_FFFF` bytes is
-    /// refused (NX-34). Zero without library code.
+    /// The bytes of the library area (NX-23): each family's parts, in the table's order. An area past
+    /// `0xFFFF_FFFF` bytes is refused (NX-34). Zero without library code.
     ///
     /// # Errors
     ///
@@ -281,37 +333,32 @@ impl<'a> Image<'a> {
         if !self.has_library_code() {
             return Ok(0);
         }
-        let mut end = 0u64;
+        let mut end = 0;
         for (index, family) in (0u32..).zip(self.table::<FamilyRecord>()?.iter()) {
-            let fail = || {
-                record(
-                    SectionId::Families,
-                    index,
-                    "library area past 0xFFFF_FFFF bytes",
-                )
-            };
-            let alignment = u64::from(family.alignment.max(1));
-            let instances = u64::from(family.instances);
-            let shared = u64::from(family.shared_bytes).next_multiple_of(alignment);
-            let each = u64::from(family.instance_bytes).next_multiple_of(alignment);
-            let block = each
-                .checked_mul(instances)
-                .and_then(|all| all.checked_add(shared))
-                .ok_or_else(fail)?;
-            let kernel = instances
-                .checked_mul(8)
-                .and_then(|both| both.checked_add(64))
-                .ok_or_else(fail)?;
-            // Refused as soon as a part ends past 32 bits, so that the next one starts in range.
-            for part in [block, u64::from(family.queue_bytes), kernel] {
-                end = end
-                    .next_multiple_of(8)
-                    .checked_add(part)
-                    .filter(|end| *end <= u64::from(u32::MAX))
-                    .ok_or_else(fail)?;
-            }
+            end = family
+                .parts_after(end)
+                .ok_or(past_the_area(index))?
+                .kernel
+                .end;
         }
-        Ok(u32::try_from(end).unwrap_or(u32::MAX))
+        Ok(end)
+    }
+
+    /// The record of the family `index` and where its parts lie in the library area (NX-23).
+    ///
+    /// # Errors
+    ///
+    /// As [`Self::library_area`], and [`ImageError::Table`] for an index outside the table.
+    pub fn family(&self, index: u32) -> Result<(FamilyRecord, FamilyParts), ImageError> {
+        let mut end = 0;
+        for (number, family) in (0u32..).zip(self.table::<FamilyRecord>()?.iter()) {
+            let parts = family.parts_after(end).ok_or(past_the_area(number))?;
+            if number == index {
+                return Ok((family, parts));
+            }
+            end = parts.kernel.end;
+        }
+        Err(ImageError::Table(SectionId::Families))
     }
 
     /// A family's names, unique with those of the families before it, and its fields (NX-34).
@@ -342,9 +389,11 @@ impl<'a> Image<'a> {
             return Err(fail("converts from a version not below its own"));
         }
         let needs = u64::from(family.largest_record).next_multiple_of(8) + 8;
-        if family.largest_record == 0 || u64::from(family.queue_bytes) < needs {
+        if !(1..=LARGEST_RECORD).contains(&family.largest_record)
+            || u64::from(family.queue_bytes) < needs
+        {
             return Err(fail(
-                "largest record of no bytes, or a queue that cannot hold it",
+                "largest record not 1 to 0x0FFF_FFFF bytes, or a queue that cannot hold it",
             ));
         }
         if family.kinds == 0 || family.instances == 0 {

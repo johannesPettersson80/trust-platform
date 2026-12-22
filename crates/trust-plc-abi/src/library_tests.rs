@@ -134,13 +134,14 @@ fn the_functions_have_nx25s_signatures() {
     let _ = slots;
 }
 
-/// A `Buffer` is two `u32` on every target (NX-25), so a module and a kernel pass it by pointer
+/// A `Buffer` is three `u32` on every target (NX-25), so a module and a kernel pass it by pointer
 /// without converting it.
 #[test]
-fn a_buffer_is_its_number_and_its_length() {
-    assert_eq!(offset_of!(Buffer, id), 0);
-    assert_eq!(offset_of!(Buffer, len), 4);
-    assert_eq!(size_of::<Buffer>(), 8);
+fn a_buffer_is_its_instance_its_member_and_its_length() {
+    assert_eq!(offset_of!(Buffer, instance), 0);
+    assert_eq!(offset_of!(Buffer, member), 4);
+    assert_eq!(offset_of!(Buffer, len), 8);
+    assert_eq!(size_of::<Buffer>(), 12);
 }
 
 /// The numbers of NX-25 to NX-29 are part of the interface: a kernel and a module of version 11

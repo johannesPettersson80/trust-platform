@@ -6,6 +6,7 @@ use smol_str::SmolStr;
 use thiserror::Error;
 
 use crate::datetime::DateTimeCalcError;
+use crate::fault::Misuse;
 use crate::value::DateTimeError;
 
 pub use crate::error_code::StableErrorCode;
@@ -187,6 +188,10 @@ pub enum RuntimeError {
         second: i64,
     },
 
+    /// A call of the kernel that only faulty library code makes (specification 44 NX-25, NX-32).
+    #[error("{0}")]
+    LibraryMisuse(Misuse),
+
     /// Thread spawn error.
     #[error("thread spawn error '{0}'")]
     ThreadSpawn(SmolStr),
@@ -317,6 +322,7 @@ impl RuntimeError {
             Self::InitFailed { .. } => StableErrorCode::RuntimeInitFailed,
             Self::CallDepthExceeded => StableErrorCode::VmCallStackOverflow,
             Self::RustFault { .. } => StableErrorCode::RuntimeRustFault,
+            Self::LibraryMisuse(_) => StableErrorCode::RuntimeLibraryMisuse,
             Self::ThreadSpawn(_) => StableErrorCode::RuntimeThreadSpawn,
             Self::WatchdogTimeout => StableErrorCode::RuntimeWatchdogTimeout,
             Self::RestartLimitExceeded { .. } => StableErrorCode::RuntimeRestartLimitExceeded,

@@ -648,7 +648,7 @@
       "kind": "normal",
       "status": "allowed",
       "owner": "runtime/signing",
-      "rationale": "The tools sign program images with the signer's Ed25519 key, alone or with an SLH-DSA key, through the crate that the workspace compiles optimized in every profile (specification 44 §5.11, checklist G450c)."
+      "rationale": "The tools sign program images with the signer's Ed25519 key, alone or with an SLH-DSA key, through the crate that the workspace compiles optimized in every profile (specification 44 \u00a75.11, checklist G450c)."
     },
     {
       "from": "trust-sim",
@@ -2634,7 +2634,7 @@
         "module_name": "config",
         "path": "crates/trust-lsp/src/config",
         "owner": "LSP/project settings",
-        "rationale": "the reading of the project's settings file, trust-lsp.toml: its model, the file's schema with the values of its settings of fixed choices (specification 25 §12.2), its warnings, the dependencies and their lock file, in focused child modules each below 1000 lines; most of its lines are the tests that tie them to the specification",
+        "rationale": "the reading of the project's settings file, trust-lsp.toml: its model, the file's schema with the values of its settings of fixed choices (specification 25 \u00a712.2), its warnings, the dependencies and their lock file, in focused child modules each below 1000 lines; most of its lines are the tests that tie them to the specification",
         "review_date": "2026-12-11",
         "split_plan": "move the dependency resolution (deps, git, lockfile and their tests) into its own module config::dependencies when it grows"
       },
@@ -2643,7 +2643,7 @@
         "module_name": "config_documents",
         "path": "crates/trust-lsp/src/config_documents",
         "owner": "LSP/configuration hover",
-        "rationale": "the configuration documents and their hover (specification 14 §6.6.12, specification 25 §12.2): the documents, the key at a position, the hover's layout, the settings of drivers and the settings file's schema, in focused child modules each below 1000 lines; most of its lines are the hover tests, one file per configuration file",
+        "rationale": "the configuration documents and their hover (specification 14 \u00a76.6.12, specification 25 \u00a712.2): the documents, the key at a position, the hover's layout, the settings of drivers and the settings file's schema, in focused child modules each below 1000 lines; most of its lines are the hover tests, one file per configuration file",
         "review_date": "2026-12-11",
         "split_plan": "move the hover tests of each configuration file into a config_documents::tests child module when a production file approaches 1000 lines"
       }
@@ -4377,6 +4377,70 @@
         "invariant": "out is the module's own aligned i64, which it holds for the call (module::clock); null is refused before.",
         "test_evidence": "cargo test -p trust-plc-abi (a_debug_image_notes_a_rust_pou_call_in_the_record_of_its_number); cargo test -p trust-runtime --test native_rust_budget.",
         "review_date": "2026-11-18"
+      },
+      {
+        "path": "crates/trust-plc-abi/src/kernel/library.rs",
+        "line": 50,
+        "owner": "native execution (specification 44)",
+        "invariant": "Turning an address into an entry of library code is sound only for the address of an entry of kind 10 to 12 of an admitted image in executable memory that stays mapped; the caller (the kernel's loader after the checks of specification 44 \u00a710.2) promises it.",
+        "test_evidence": "cargo test -p trust-plc-abi --lib library (a call of each function through the ABI, null pointers, a call outside an entry); cargo test -p trust-runtime-core --lib library_code.",
+        "review_date": "2026-12-22"
+      },
+      {
+        "path": "crates/trust-plc-abi/src/kernel/library.rs",
+        "line": 53,
+        "owner": "native execution (specification 44)",
+        "invariant": "The address is a function of the module with the LibEntryFn signature, as the caller of from_address promises; a data pointer and a function pointer have the same size on every target of specification 44 \u00a74.4.",
+        "test_evidence": "cargo test -p trust-plc-abi --lib library (a call of each function through the ABI, null pointers, a call outside an entry); cargo test -p trust-runtime-core --lib library_code.",
+        "review_date": "2026-12-22"
+      },
+      {
+        "path": "crates/trust-plc-abi/src/kernel/library.rs",
+        "line": 135,
+        "owner": "native execution (specification 44)",
+        "invariant": "Library code calls the kernel's functions with the context of its own entry's call, which is valid for that call (specification 44 NX-25); null is refused before, and only the kernel's own pointer is read, which library code never writes.",
+        "test_evidence": "cargo test -p trust-plc-abi --lib library (a call of each function through the ABI, null pointers, a call outside an entry); cargo test -p trust-runtime-core --lib library_code.",
+        "review_date": "2026-12-22"
+      },
+      {
+        "path": "crates/trust-plc-abi/src/kernel/library.rs",
+        "line": 141,
+        "owner": "native execution (specification 44)",
+        "invariant": "LibEntry::call puts a pointer to its own &mut dyn LibrarySink behind cx.kernel for the length of the entry's call and takes it away after it; one call of a family runs at a time (specification 44 NX-25), so nothing else reaches the sink meanwhile.",
+        "test_evidence": "cargo test -p trust-plc-abi --lib library (a call of each function through the ABI, null pointers, a call outside an entry); cargo test -p trust-runtime-core --lib library_code.",
+        "review_date": "2026-12-22"
+      },
+      {
+        "path": "crates/trust-plc-abi/src/kernel/library.rs",
+        "line": 155,
+        "owner": "native execution (specification 44)",
+        "invariant": "Library code passes a borrow of its own len bytes for the length of the call (specification 44 NX-25; the SDK gives them as borrows); null with a length that is not 0 is refused before, and no caller keeps the slice past the call.",
+        "test_evidence": "cargo test -p trust-plc-abi --lib library (a call of each function through the ABI, null pointers, a call outside an entry); cargo test -p trust-runtime-core --lib library_code.",
+        "review_date": "2026-12-22"
+      },
+      {
+        "path": "crates/trust-plc-abi/src/kernel/library.rs",
+        "line": 169,
+        "owner": "native execution (specification 44)",
+        "invariant": "Library code passes an exclusive borrow of its own len bytes for the length of the call (specification 44 NX-25); null with a length that is not 0 is refused before, and no caller keeps the slice past the call.",
+        "test_evidence": "cargo test -p trust-plc-abi --lib library (a call of each function through the ABI, null pointers, a call outside an entry); cargo test -p trust-runtime-core --lib library_code.",
+        "review_date": "2026-12-22"
+      },
+      {
+        "path": "crates/trust-plc-abi/src/kernel/library.rs",
+        "line": 177,
+        "owner": "native execution (specification 44)",
+        "invariant": "out is null or library code's own aligned value, which it lends exclusively for the length of the call (specification 44 NX-25); no caller keeps the borrow past it.",
+        "test_evidence": "cargo test -p trust-plc-abi --lib library (a call of each function through the ABI, null pointers, a call outside an entry); cargo test -p trust-runtime-core --lib library_code.",
+        "review_date": "2026-12-22"
+      },
+      {
+        "path": "crates/trust-plc-abi/src/kernel/library.rs",
+        "line": 185,
+        "owner": "native execution (specification 44)",
+        "invariant": "buffer is null or library code's own aligned Buffer, lent for the length of the call (specification 44 NX-25), and is copied at once.",
+        "test_evidence": "cargo test -p trust-plc-abi --lib library (a call of each function through the ABI, null pointers, a call outside an entry); cargo test -p trust-runtime-core --lib library_code.",
+        "review_date": "2026-12-22"
       },
       {
         "path": "crates/trust-plc-abi/src/kernel/stops.rs",

@@ -40,7 +40,10 @@ struct Sample {
 
 /// The sample with library code, its tables and entries as `change` leaves them, without the
 /// section `without`.
-pub(super) fn sample_with_library(change: fn(&mut Library), without: Option<SectionId>) -> Vec<u8> {
+pub(in crate::native) fn sample_with_library(
+    change: fn(&mut Library),
+    without: Option<SectionId>,
+) -> Vec<u8> {
     sample(&Sample {
         library: Some(change),
         without,
@@ -197,9 +200,9 @@ fn sample(spec: &Sample) -> Vec<u8> {
             .flat_map(|library| library.entries.iter().copied()),
     );
     writer.table(&entries, &[]);
-    let globals = library.as_ref().map(|_| AreaRecord {
+    let globals = library.as_ref().map(|library| AreaRecord {
         id: 4,
-        length: 32,
+        length: library.globals,
         alignment: 4,
         flags: 0,
         init_offset: 0,
