@@ -189,8 +189,11 @@ Shared rules:
 - Formal calls assign inputs/in-outs with `:=` and outputs with `=>`; ordering
   is not significant for binding. (IEC 61131-3 Ed.3, 6.6.1.4.2)
 - Actuals are evaluated exactly once, left to right in source order. Formal
-  names do not reorder evaluation. A writable actual is resolved once at its
-  source position.
+  names do not reorder evaluation. An input takes the value that its actual has
+  at its source position, also when the call of a later actual changes the
+  variable. A writable actual is resolved once at its source position: with
+  `k = 0`, `Read(first => k, second => a[k])` writes `second` to `a[0]`,
+  whatever it writes to `k`.
 - Formal calls may omit inputs and outputs. A function or method input then
   uses its declaration initializer or type default for that call. An omitted
   function-block input uses the instance's stored input, initialized from its

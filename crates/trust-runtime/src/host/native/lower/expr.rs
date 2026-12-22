@@ -72,6 +72,7 @@ impl Lowerer<'_, '_> {
             let reference = self.reference(node)?;
             let variable = self.dereference(&reference, referenced);
             let value = self.load(&variable);
+            let value = self.read_here(node, value);
             return self.convert(node, &value, referenced, target);
         }
         let value = self.scalar_typed(node, ty)?;
@@ -97,7 +98,8 @@ impl Lowerer<'_, '_> {
                     return Ok(value);
                 }
                 let place = self.place(node)?;
-                Ok(self.load(&place))
+                let value = self.load(&place);
+                Ok(self.read_here(node, value))
             }
             SyntaxKind::FieldExpr | SyntaxKind::IndexExpr => {
                 if let Some(value) = self.enum_value(node, ty) {
@@ -110,11 +112,13 @@ impl Lowerer<'_, '_> {
                     return Ok(value);
                 }
                 let place = self.place(node)?;
-                Ok(self.load(&place))
+                let value = self.load(&place);
+                Ok(self.read_here(node, value))
             }
             SyntaxKind::DerefExpr => {
                 let place = self.place(node)?;
-                Ok(self.load(&place))
+                let value = self.load(&place);
+                Ok(self.read_here(node, value))
             }
             SyntaxKind::BinaryExpr => {
                 let value = self.binary(node, ty)?;
@@ -242,7 +246,7 @@ impl Lowerer<'_, '_> {
                 if !matches!(self.info(place.ty).kind, Kind::Ref { .. } | Kind::Interface) {
                     return Err(self.unsupported(node, "a value that is no reference"));
                 }
-                let value = format!("{}.get()", place.expr);
+                let value = self.read_here(node, format!("{}.get()", place.expr));
                 Ok(self.taken_as(value, place.ty, target))
             }
             other => Err(self.unsupported(node, format!("the reference expression {other:?}"))),

@@ -26,6 +26,8 @@ mod literal;
 mod object;
 mod omitted;
 mod open;
+mod order;
+mod outputs;
 mod overlap;
 mod partial;
 mod places;
@@ -159,6 +161,9 @@ pub(super) struct Lowerer<'m, 'a> {
     /// The places that dereferences of pointers to bytes gave, each with its reference, through
     /// which a write sets the length of the string whose bytes it names (`text_bytes`).
     text_bytes: Vec<(String, String)>,
+    /// Where the last code of Structured Text that the statement runs starts: a variable named
+    /// before it is read where it is named (`order`).
+    last_code: Option<u32>,
     /// The POU's id, which its statements and its frame carry (specification 44 §5.7, §5.9).
     pub(super) pou: u16,
     /// The frame variables that lie in one structure `fr`: in a debug image all of them, at the
@@ -236,6 +241,7 @@ impl<'m, 'a> Lowerer<'m, 'a> {
             recursive: BTreeSet::new(),
             held: Vec::new(),
             text_bytes: Vec::new(),
+            last_code: None,
             pou: u16::MAX,
             frame_vars: Vec::new(),
             referred: BTreeSet::new(),
@@ -343,6 +349,14 @@ impl<'m, 'a> Lowerer<'m, 'a> {
         if self.hooks {
             self.line(&format!("st(cx, {id})?;"));
         }
+        let last_code = self.last_code_of(node);
+        let outer = std::mem::replace(&mut self.last_code, last_code);
+        let lowered = self.statement_of_its_kind(node);
+        self.last_code = outer;
+        lowered
+    }
+
+    fn statement_of_its_kind(&mut self, node: &SyntaxNode) -> Result<(), NativeError> {
         match node.kind() {
             SyntaxKind::AssignStmt => self.assignment(node),
             SyntaxKind::ExprStmt => {

@@ -8,6 +8,7 @@ use trust_hir::SymbolKind;
 use trust_syntax::syntax::{SyntaxKind, SyntaxNode};
 
 use super::object::Receiver;
+use super::outputs::{OutputCopy, Outputs};
 use super::text::Text;
 use super::{Frame, Lowerer, Need, Place};
 use crate::native::types::{mangle, nearest_member, rust_field, Kind, Ty};
@@ -43,15 +44,6 @@ enum Callee<'a> {
         name: String,
     },
     Standard(String),
-}
-
-/// What a call leaves to do when it returns: each output's place in the caller and the variable it
-/// is copied to, and the in-outs that a pointer to bytes gave, whose string's length follows what
-/// the call wrote into them (`after_write`; docs/IEC_DEVIATIONS.md DEV-039).
-#[derive(Default)]
-pub(super) struct Outputs {
-    copies: Vec<(Place, SyntaxNode)>,
-    written: Vec<Place>,
 }
 
 /// What a call's value is wanted as.
@@ -363,7 +355,7 @@ impl<'a> Lowerer<'_, 'a> {
                 .map_or(u32::MAX, |arg| u32::from(arg.value.text_range().start()))
         });
         let mut values: Vec<Option<String>> = vec![None; bound.len()];
-        let mut outputs: Vec<(usize, Place, SyntaxNode)> = Vec::new();
+        let mut outputs: Vec<(usize, OutputCopy)> = Vec::new();
         let mut written = Vec::new();
         for slot in order {
             let (param, arg) = &bound[slot];
@@ -445,15 +437,12 @@ impl<'a> Lowerer<'_, 'a> {
                             format!("the output {} given with :=", param.name),
                         ));
                     }
-                    outputs.push((
-                        slot,
-                        Place {
-                            expr: temp,
-                            ty,
-                            is_ref: false,
-                        },
-                        arg.value.clone(),
-                    ));
+                    let output = Place {
+                        expr: temp,
+                        ty,
+                        is_ref: false,
+                    };
+                    outputs.push((slot, self.output_copy(output, arg.value.clone())?));
                 }
                 continue;
             }
@@ -483,7 +472,10 @@ impl<'a> Lowerer<'_, 'a> {
                     let value = self.scalar_to_input(&arg.value, ty, param.type_id)?;
                     self.bind(&value)
                 }
-                (_, Some(arg)) => self.aggregate(&arg.value, ty)?.reference(),
+                (_, Some(arg)) => {
+                    let place = self.aggregate(&arg.value, ty)?;
+                    self.aggregate_here(&arg.value, place).reference()
+                }
                 // An input the call leaves out takes its default (IEC §6.6.1.2.2).
                 (kind, None) if super::is_scalar(kind) => super::super::frame_init::omitted_scalar(
                     self.model,
@@ -517,69 +509,12 @@ impl<'a> Lowerer<'_, 'a> {
             };
             values[slot] = Some(value);
         }
-        outputs.sort_by_key(|(slot, _, _)| *slot);
-        let copies = outputs
-            .into_iter()
-            .map(|(_, place, target)| (place, target))
-            .collect();
+        outputs.sort_by_key(|(slot, _)| *slot);
+        let copies = outputs.into_iter().map(|(_, copy)| copy).collect();
         Ok((
             values.into_iter().flatten().collect(),
             Outputs { copies, written },
         ))
-    }
-
-    /// After the call: sets the length of each string whose bytes an in-out names (`after_write`),
-    /// then copies each output's place to its variable (IEC §6.6.1.4).
-    pub(super) fn copy_outputs(&mut self, outputs: Outputs) -> Result<(), NativeError> {
-        for place in &outputs.written {
-            self.after_write(place);
-        }
-        for (place, target) in outputs.copies {
-            let destination = self.place(&target)?;
-            let kind = self.info(place.ty).kind.clone();
-            match kind {
-                kind if super::is_scalar(&kind) => {
-                    let value = self.load(&place);
-                    let value = self.convert(&target, &value, place.ty, destination.ty)?;
-                    let value = self.narrowed_output(&target, &destination, value);
-                    self.store_scalar(&destination, &value);
-                }
-                Kind::Str(_) => self.line(&format!(
-                    "lib::assign(({}).view(), ({}).view());",
-                    destination.reference(),
-                    place.reference()
-                )),
-                Kind::WStr(_) => self.line(&format!(
-                    "lib::assign_wide(({}).view(), ({}).view());",
-                    destination.reference(),
-                    place.reference()
-                )),
-                // An instance, or a value that holds one, copies every variable of it, cell by
-                // cell, into a variable of its type (specification 44 §6.2; docs/IEC_DECISIONS.md).
-                _ if self.model.types.holds_instance(place.ty) => {
-                    if place.ty != destination.ty {
-                        return Err(self.unsupported(
-                            &target,
-                            "an output that holds a function block or class instance, to a \
-                             variable of another type",
-                        ));
-                    }
-                    self.copy_instance(&destination, &place);
-                }
-                _ if place.ty == destination.ty => {
-                    self.line(&format!(
-                        "Assign::assign({}, {});",
-                        destination.reference(),
-                        place.reference()
-                    ));
-                    self.after_write(&destination);
-                }
-                _ => {
-                    return Err(self.unsupported(&target, "an output of another type"));
-                }
-            }
-        }
-        Ok(())
     }
 
     /// The call of a function, or of a method on `receiver`, returning `ret`: its value as `want`
@@ -823,7 +758,7 @@ impl<'a> Lowerer<'_, 'a> {
                 let reference = self.keep_text_bytes(&variable, fresh);
                 self.line(&format!("{}.set({reference});", place.expr));
             } else if arg.output || member.flags & SYMBOL_OUTPUT != 0 {
-                outputs.copies.push((place, arg.value));
+                outputs.copies.push(self.output_copy(place, arg.value)?);
             } else {
                 self.block_input(instance.ty, &place, &member.name, &arg.value)?;
             }
@@ -964,8 +899,10 @@ impl Lowerer<'_, '_> {
                     let reference = self.keep_text_bytes(&variable, fresh);
                     self.line(&format!("{}.set({reference});", place.expr));
                 }
-                ParamDirection::Out => outputs.copies.push((place, arg.value)),
-                ParamDirection::In if arg.output => outputs.copies.push((place, arg.value)),
+                ParamDirection::Out => outputs.copies.push(self.output_copy(place, arg.value)?),
+                ParamDirection::In if arg.output => {
+                    outputs.copies.push(self.output_copy(place, arg.value)?);
+                }
                 ParamDirection::In => {
                     self.program_input(instance, &place, &member.name, &arg.value)?
                 }

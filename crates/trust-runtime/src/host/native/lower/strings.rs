@@ -12,7 +12,7 @@ use crate::native::types::{Elem, Kind};
 use crate::native::NativeError;
 
 /// The longest text a string function may give, in bytes (specification 07 §8.1).
-const MAX_TEXT: u32 = 65_535;
+pub(super) const MAX_TEXT: u32 = 65_535;
 
 /// The formal parameters of string function `name`, in their order, when it is one this module
 /// lowers.

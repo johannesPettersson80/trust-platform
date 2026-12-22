@@ -291,7 +291,7 @@ impl<'a> Lowerer<'_, 'a> {
                     None => self.place(node)?,
                 };
                 match self.info(place.ty).kind {
-                    Kind::Interface => Ok(format!("{}.get()", place.expr)),
+                    Kind::Interface => Ok(self.read_here(node, format!("{}.get()", place.expr))),
                     Kind::Fb { .. } => Ok(self.bind(&format!(
                         "w.areas.refer(cx, {}, abi::RefValue::INSTANCE)?",
                         place.reference()
