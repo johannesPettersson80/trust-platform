@@ -1,0 +1,343 @@
+{
+  "id": "s7@runtime:local",
+  "protocol": "s7",
+  "title": "Add Siemens S7",
+  "breadcrumb": "Devices & Connections / Add device or connection",
+  "owner_line": "on Simulator",
+  "purpose": "Read and write values of a Siemens PLC. Nothing changes in its program.",
+  "runtime": {
+    "id": "runtime:local",
+    "name": "Simulator"
+  },
+  "runtime_choices": [
+    {
+      "id": "runtime:local",
+      "name": "Simulator",
+      "action": {
+        "id": "runtime:local",
+        "label": "Simulator",
+        "enabled": true,
+        "emphasis": "secondary",
+        "op": {
+          "kind": "rust",
+          "action": "form.open",
+          "payload": {
+            "form": "s7@runtime:local",
+            "protocol": "s7",
+            "runtime": "runtime:local"
+          }
+        }
+      }
+    }
+  ],
+  "sections": [
+    {
+      "collapsed": false,
+      "fields": [
+        {
+          "id": "name",
+          "label": "Name",
+          "required": true,
+          "required_mark": " *",
+          "kind": "text",
+          "value": "",
+          "options": [],
+          "help": "What you call this PLC. Use letters, digits, - and _.",
+          "placeholder": "Press_1",
+          "forget_after_post": false
+        },
+        {
+          "id": "host",
+          "label": "Address",
+          "required": true,
+          "required_mark": " *",
+          "kind": "text",
+          "value": "",
+          "options": [],
+          "help": "The PLC's IP address. An S7-1200 or S7-1500 must permit PUT/GET access: in TIA Portal under Protection & Security.",
+          "placeholder": "192.168.0.10",
+          "forget_after_post": false
+        },
+        {
+          "id": "slot",
+          "label": "Slot",
+          "required": true,
+          "required_mark": " *",
+          "kind": "number",
+          "value": 1,
+          "options": [],
+          "help": "1 for an S7-1200 or S7-1500, 2 for an S7-300. The hardware configuration shows the slot of an S7-400.",
+          "forget_after_post": false
+        },
+        {
+          "id": "points",
+          "label": "Variables",
+          "required": false,
+          "kind": "list",
+          "value": [],
+          "options": [],
+          "help": "Each one links a variable of your program to a value in the PLC. A data block must have Optimized block access turned off.",
+          "list": {
+            "item_noun": "variable",
+            "item_title": "Variable",
+            "add_label": "Add variable",
+            "empty_text": "No variable yet. Add one for each value that your program needs.",
+            "can_add": true,
+            "item_kind": "object",
+            "item_template": {
+              "access": "read",
+              "address": "",
+              "type": "",
+              "var": ""
+            },
+            "properties": [
+              {
+                "key": "var",
+                "label": "Variable",
+                "kind": "text",
+                "required": true,
+                "options": [],
+                "placeholder": "Boiler_Temperature",
+                "alternatives": []
+              },
+              {
+                "key": "address",
+                "label": "Address in the PLC",
+                "kind": "text",
+                "required": true,
+                "options": [],
+                "placeholder": "DB1.DBD4",
+                "alternatives": []
+              },
+              {
+                "key": "type",
+                "label": "Type",
+                "kind": "choice",
+                "required": true,
+                "options": [
+                  {
+                    "value": "BOOL",
+                    "label": "BOOL"
+                  },
+                  {
+                    "value": "INT",
+                    "label": "INT"
+                  },
+                  {
+                    "value": "DINT",
+                    "label": "DINT"
+                  },
+                  {
+                    "value": "REAL",
+                    "label": "REAL"
+                  },
+                  {
+                    "value": "BYTE",
+                    "label": "BYTE"
+                  },
+                  {
+                    "value": "WORD",
+                    "label": "WORD"
+                  },
+                  {
+                    "value": "DWORD",
+                    "label": "DWORD"
+                  },
+                  {
+                    "value": "SINT",
+                    "label": "SINT"
+                  },
+                  {
+                    "value": "USINT",
+                    "label": "USINT"
+                  },
+                  {
+                    "value": "UINT",
+                    "label": "UINT"
+                  },
+                  {
+                    "value": "UDINT",
+                    "label": "UDINT"
+                  },
+                  {
+                    "value": "LINT",
+                    "label": "LINT"
+                  },
+                  {
+                    "value": "ULINT",
+                    "label": "ULINT"
+                  },
+                  {
+                    "value": "LREAL",
+                    "label": "LREAL"
+                  },
+                  {
+                    "value": "LWORD",
+                    "label": "LWORD"
+                  },
+                  {
+                    "value": "CHAR",
+                    "label": "CHAR"
+                  },
+                  {
+                    "value": "TIME",
+                    "label": "TIME"
+                  },
+                  {
+                    "value": "STRING[254]",
+                    "label": "STRING[254]"
+                  }
+                ],
+                "alternatives": []
+              },
+              {
+                "key": "access",
+                "label": "Access",
+                "kind": "choice",
+                "required": true,
+                "options": [
+                  {
+                    "value": "read",
+                    "label": "Read"
+                  },
+                  {
+                    "value": "write",
+                    "label": "Write"
+                  }
+                ],
+                "alternatives": []
+              }
+            ]
+          },
+          "forget_after_post": false
+        }
+      ]
+    },
+    {
+      "heading": "More settings",
+      "collapsed": true,
+      "fields": [
+        {
+          "id": "rack",
+          "label": "Rack",
+          "required": true,
+          "required_mark": " *",
+          "kind": "number",
+          "value": 0,
+          "options": [],
+          "help": "It is 0 for nearly every PLC.",
+          "forget_after_post": false
+        },
+        {
+          "id": "port",
+          "label": "Port",
+          "required": true,
+          "required_mark": " *",
+          "kind": "number",
+          "value": 102,
+          "options": [],
+          "help": "The TCP port of the PLC.",
+          "forget_after_post": false
+        },
+        {
+          "id": "connection_type",
+          "label": "Connects as",
+          "required": true,
+          "required_mark": " *",
+          "kind": "choice",
+          "value": "pg",
+          "options": [
+            {
+              "value": "pg",
+              "label": "Programming device (PG)"
+            },
+            {
+              "value": "op",
+              "label": "Operator panel (OP)"
+            },
+            {
+              "value": "basic",
+              "label": "Other device (basic)"
+            }
+          ],
+          "help": "A PLC keeps some connections free for each kind. Choose another kind when it has none left.",
+          "forget_after_post": false
+        },
+        {
+          "id": "cycle_ms",
+          "label": "Reads every (ms)",
+          "required": true,
+          "required_mark": " *",
+          "kind": "number",
+          "value": 100,
+          "options": [],
+          "help": "How often the variables are read. A shorter time costs the PLC more work.",
+          "forget_after_post": false
+        },
+        {
+          "id": "timeout_ms",
+          "label": "Timeout (ms)",
+          "required": true,
+          "required_mark": " *",
+          "kind": "number",
+          "value": 5000,
+          "options": [],
+          "help": "How long the runtime waits for an answer.",
+          "forget_after_post": false
+        },
+        {
+          "id": "retry_ms",
+          "label": "Tries again after (ms)",
+          "required": true,
+          "required_mark": " *",
+          "kind": "number",
+          "value": 5000,
+          "options": [],
+          "help": "How long the runtime waits after a failure before it connects again.",
+          "forget_after_post": false
+        },
+        {
+          "id": "pdu_size",
+          "label": "Largest message (bytes)",
+          "required": true,
+          "required_mark": " *",
+          "kind": "number",
+          "value": 960,
+          "options": [],
+          "help": "The PLC may answer with less.",
+          "forget_after_post": false
+        }
+      ]
+    }
+  ],
+  "buttons": [
+    {
+      "id": "save",
+      "label": "Add to the Simulator",
+      "enabled": true,
+      "emphasis": "primary",
+      "op": {
+        "kind": "rust",
+        "action": "connection.save",
+        "payload": {
+          "form": "s7@runtime:local",
+          "protocol": "s7",
+          "runtime": "runtime:local"
+        }
+      }
+    },
+    {
+      "id": "cancel",
+      "label": "Cancel",
+      "enabled": true,
+      "emphasis": "secondary",
+      "op": {
+        "kind": "ui",
+        "ui": {
+          "kind": "close_inspector"
+        }
+      }
+    }
+  ],
+  "note": "It is saved in your project and connects when the Simulator starts."
+}

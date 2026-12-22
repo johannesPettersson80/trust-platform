@@ -1,7 +1,10 @@
 //! The texts of the connections and their inspectors (specification 25 §5.4, §5.5, §5.8 and
 //! §5.13): protocol names, role words, the summaries of a connection's settings, the server and
-//! ADS client views, the connector and live rows, and the actions with their reasons. Texts
-//! ported from the panel's TypeScript keep its words.
+//! ADS client views, the connector and live rows, and the actions with their reasons.
+
+use std::path::Path;
+
+use trust_runtime::runtime_core::sockets::history::bytes;
 
 /// The product name of a protocol, such as `Modbus TCP` or `ADS client`; a protocol without one
 /// reads with spaces for its underscores (specification 25 §5.7 and §5.9).
@@ -25,7 +28,7 @@ pub fn protocol_name(protocol: &str) -> String {
         "openot" => "OpenOT",
         "discovery" => "Discovery",
         "realtime" | "realtime_t0" => "Realtime",
-        "runtime_cloud" | "federation" => "Federation",
+        "runtime_cloud" | "federation" => "Runtime cloud",
         "gpio" => "GPIO",
         "analog" => "Analog I/O",
         "can" => "CAN",
@@ -38,10 +41,17 @@ pub fn protocol_name(protocol: &str) -> String {
         "tcp" => "TCP client",
         "tcp_server" => "TCP server",
         "udp" => "UDP socket",
+        "plant" => super::plants::PLANT,
         _ => return protocol.replace('_', " "),
     };
     name.to_owned()
 }
+
+/// Why an OPC UA server keeps the program out: it does not know truST yet.
+pub const TRUST_REFUSED: &str = "The server does not accept truST yet";
+/// What lets truST in, a step on the server.
+pub const LET_TRUST_IN: &str = "Accept truST's certificate in the server's settings. Most servers \
+    list it under rejected certificates, some want it as a file.";
 
 // ---- role words (specification 25 §5.13) ----
 
@@ -65,30 +75,22 @@ pub const ROLE_SAME_HOST: &str = "SAME-HOST";
 pub const ROLE_POLICY: &str = "POLICY";
 /// The role word of local I/O.
 pub const ROLE_IO: &str = "I/O";
-/// `PUB/SUB` in an inspector's kind.
-pub const CAPTION_PUB_SUB: &str = "Pub/Sub";
-/// `SAME-HOST` in an inspector's kind.
-pub const CAPTION_SAME_HOST: &str = "Same-host";
+/// The role word of a simulated plant.
+#[must_use]
+pub fn role_simulation() -> String {
+    super::plants::GROUP.to_uppercase()
+}
 
 // ---- the inspector (specification 25 §5.4 and §5.13) ----
 
-/// The kind of an ADS client's inspector.
-pub const ADS_CONNECTION: &str = "ADS connection";
-
-/// The kind of a connection's inspector: its role and whether it is a device or an endpoint,
-/// such as `Client · device`.
-#[must_use]
-pub fn connection_kind(role: &str, device: bool) -> String {
-    let what = if device { "device" } else { "endpoint" };
-    format!("{role} · {what}")
-}
-
-/// The row of a connection's name.
-pub const ROW_NAME: &str = "Name";
 /// The row of a connection's protocol.
 pub const ROW_PROTOCOL: &str = "Protocol";
 /// The row of a connection's role.
 pub const ROW_ROLE: &str = "Role";
+/// The row of the library through which a CODESYS program opened the socket.
+pub const ROW_LIBRARY: &str = "Library";
+/// The row of the clients that a server serves.
+pub const ROW_CLIENTS: &str = "Clients";
 /// The row of a socket block's link name, which a `Comm.Link` block takes.
 pub const ROW_LINK: &str = "Link";
 /// The row of a socket block's latest error, its `LastError`.
@@ -130,8 +132,6 @@ pub const ROW_LAST_SEEN: &str = "Last seen";
 pub const ROW_RESPONSE_TIME: &str = "Response time";
 /// The row of a single live value.
 pub const ROW_VALUE: &str = "Value";
-/// The heading of the connector rows.
-pub const SECTION_CONNECTOR: &str = "Connector";
 /// The heading of the live rows.
 pub const SECTION_LIVE_VALUES: &str = "Live values";
 
@@ -148,23 +148,6 @@ pub fn signals(good: usize, attention: usize) -> String {
 
 // ---- the summary of the settings (specification 25 §5.2 and §5.4) ----
 
-/// The summary label of a list of connections.
-pub const LABEL_CONNECTIONS: &str = "Connections";
-/// The summary label of the ADS server's write switch.
-pub const LABEL_WRITES_ENABLED: &str = "Writes enabled";
-/// The summary label of the ADS server's exposed globals.
-pub const LABEL_EXPOSED_GLOBALS: &str = "Exposed globals";
-/// The summary label of the OPC UA server's patterns over the variables it publishes.
-pub const LABEL_PUBLISHED_VARIABLES: &str = "Published variables";
-/// The summary label of an enable switch.
-pub const LABEL_ENABLED: &str = "Enabled";
-/// The summary label of the OPC UA client's connection file.
-pub const LABEL_CONNECTION_FILE: &str = "Connection file";
-/// The summary label of another configuration file.
-pub const LABEL_CONFIG_FILE: &str = "Config file";
-/// The summary label of a poll interval.
-pub const LABEL_POLLING: &str = "Polling";
-
 /// An empty list.
 pub const NONE: &str = "None";
 /// A secret that is set; its value is never shown.
@@ -178,11 +161,11 @@ pub const OFF: &str = "Off";
 /// A point without a name.
 pub const UNNAMED: &str = "(unnamed)";
 /// `on_error = "fault"`.
-pub const ON_ERROR_FAULT: &str = "Stop with fault";
+pub const ON_ERROR_FAULT: &str = "Stop with a fault";
 /// `on_error = "warn"`.
-pub const ON_ERROR_WARN: &str = "Warn and continue";
+pub const ON_ERROR_WARN: &str = "Go on and warn";
 /// `on_error = "ignore"`.
-pub const ON_ERROR_IGNORE: &str = "Ignore";
+pub const ON_ERROR_IGNORE: &str = "Go on";
 /// The noun of an entry of a list of connections without a name.
 pub const CONNECTION_NOUN: &str = "connection";
 /// The noun of an `EtherCAT` module without a model.
@@ -332,65 +315,112 @@ pub fn verified_by(client: &str) -> String {
     format!("Verified by {client}")
 }
 
-// ---- the ADS client (specification 25 §5.13) ----
+// ---- a device whose variables the program reads (specification 25 §5.13) ----
 
-/// The ADS client of a running runtime that has no evidence yet.
-pub const ADS_RUNTIME_RUNNING: &str = "Runtime running — ADS is configured.";
-/// The ADS client of a stopped runtime.
-pub const ADS_RUNTIME_STOPPED: &str = "Runtime stopped — start it to read tags.";
-/// The ADS client while it reads its tags.
-pub const ADS_CONNECTED: &str = "Connected — reading configured ADS tags.";
-/// The ADS client while it is turned off.
-pub const ADS_DISABLED: &str = "ADS is disabled — enable it in Advanced settings.";
-/// The ADS client with a problem that has no detail.
-pub const ADS_NEEDS_ATTENTION: &str = "ADS communication needs attention.";
-/// The ADS client in another state without a detail.
-pub const ADS_CONFIGURED: &str = "ADS is configured.";
-/// The row of the ADS devices when there are none.
-pub const ROW_ADS_DEVICES: &str = "ADS devices";
-/// No ADS device is configured.
-pub const NO_ADS_DEVICE: &str = "No ADS device is configured.";
+pub const ROW_VARIABLES: &str = "Variables";
+pub const NO_VARIABLES: &str = "None chosen yet";
+/// A variable of a device that the program has lost.
+pub const NO_VALUE: &str = "No value";
+#[must_use]
+pub fn variables(count: usize) -> String {
+    counted(count, "variable")
+}
+pub const MORE: &str = "More";
+pub const ROW_SECURITY: &str = "Security";
+pub const ENCRYPTED: &str = "Encrypted";
+pub const SIGNED: &str = "Signed, not encrypted";
+pub const NOT_ENCRYPTED: &str = "Not encrypted";
+pub const ROW_LOGIN: &str = "Login";
+pub const NO_LOGIN: &str = "None";
+/// It signs in with the user name and the password that the project keeps.
+pub const WITH_LOGIN: &str = "User name and password";
+pub const ROW_ADS_PORT: &str = "Port";
 /// The row of an ADS device's AMS Net ID.
 pub const ROW_AMS_NET_ID: &str = "AMS Net ID";
-/// The row of an ADS device without ports.
-pub const ROW_ADS_PORTS: &str = "ADS ports";
-/// An ADS device without ports.
-pub const NO_PORTS: &str = "No ports configured";
-/// The heading of the ADS client's settings.
-pub const SECTION_ADVANCED_SETTINGS: &str = "Advanced settings";
-/// The row of the ADS client's update interval.
-pub const ROW_UPDATE_INTERVAL: &str = "Update interval";
-
-/// The heading of one of several ADS devices.
+/// The row of a PLC's slot in its rack or chassis.
+pub const ROW_SLOT: &str = "Slot";
+/// The row of the TSAPs that a PLC is reached with instead of its rack and slot.
+pub const ROW_TSAPS: &str = "TSAPs";
+/// The row of how often the variables of a PLC are read.
+pub const ROW_READS_EVERY: &str = "Reads every";
+/// Turning on and off every server of a client, which are on or off together.
 #[must_use]
-pub fn ads_device(number: usize) -> String {
-    format!("ADS device {number}")
-}
-
-/// The tags read from one ADS port.
-#[must_use]
-pub fn tags(count: usize) -> String {
-    counted(count, "tag")
+pub fn turn_all(protocol: &str) -> (String, String) {
+    let all = match protocol {
+        "ads" => "all TwinCAT controllers",
+        "s7" => "all Siemens PLCs",
+        "enip" => "all EtherNet/IP controllers",
+        _ => "all OPC UA servers",
+    };
+    (format!("Turn on {all}"), format!("Turn off {all}"))
 }
 
 // ---- actions and their reasons ----
 
-/// Opens the connection's form.
-pub const EDIT_SETTINGS: &str = "Edit settings";
-/// Opens the ADS client's form.
-pub const EDIT_ADVANCED_SETTINGS: &str = "Edit advanced settings";
 /// Tests the connection.
 pub const TEST: &str = "Test";
-/// Runs the ADS checks.
-pub const DIAGNOSE: &str = "Diagnose";
 /// Test of a connection whose runtime does not answer.
-pub const TEST_NEEDS_RUNTIME: &str = "Start or connect the runtime to test this connection.";
-/// Diagnose of a connection whose runtime does not answer.
-pub const DIAGNOSE_NEEDS_RUNTIME: &str =
-    "Start or connect the runtime to diagnose this connection.";
+pub const TEST_NEEDS_RUNTIME: &str =
+    "Connect the runtime first: it makes the test from where it runs.";
+/// Tests the connection of a socket block step by step.
+pub const DIAGNOSE: &str = "Diagnose";
+/// Why the connection of a socket block cannot be tested or read now.
+pub const LINK_NEEDS_RUNTIME: &str =
+    "Only a running program opens this connection. Start its runtime first.";
+/// The connection went off the canvas while its panel was open.
+pub const CONNECTION_NOT_SHOWN: &str = "This connection is not on the canvas any more.";
+/// A capture without a place.
+pub const CAPTURE_NEEDS_A_FILE: &str = "Choose where to save the traffic.";
 
-/// Tests one of a connection's client connections.
+/// What a step of the test looked at.
 #[must_use]
-pub fn test_named(name: &str) -> String {
-    format!("Test {name}")
+pub fn step(name: &str) -> &str {
+    match name {
+        "name" => "Name",
+        "list" => "Allowed by the project",
+        "route" => "Way through the network",
+        "port" => "Port",
+        "connection" => "Connection",
+        other => other,
+    }
+}
+
+/// What a step of the test found, and how long it took.
+#[must_use]
+pub fn step_result(result: &str, milliseconds: u64) -> String {
+    format!("{result} ({milliseconds} ms)")
+}
+
+/// Where a capture was saved.
+#[must_use]
+pub fn capture_saved(file: &Path, length: usize) -> String {
+    let size = bytes(u64::try_from(length).unwrap_or(u64::MAX));
+    format!("Saved {size} to {}. Wireshark opens it.", file.display())
+}
+
+/// Why a capture was not saved.
+#[must_use]
+pub fn capture_not_written(file: &Path, reason: &str) -> String {
+    format!("{} could not be written: {reason}", file.display())
+}
+/// Shows the settings of a connection.
+pub const SETTINGS: &str = "Settings";
+/// The start of the runtime that a device waits for.
+#[must_use]
+pub fn start_runtime(runtime: &str) -> String {
+    format!("Start {runtime}")
+}
+/// The action that turns a connection on again.
+pub const TURN_ON: &str = "Turn on";
+/// Keeps a connection in the project without using it.
+pub const TURN_OFF: &str = "Turn off";
+/// Takes a connection out of the project.
+pub const REMOVE_CONNECTION: &str = "Remove from the project";
+/// The answer that removes it.
+pub const REMOVE: &str = "Remove";
+
+/// The question before a connection is removed.
+#[must_use]
+pub fn confirm_remove(name: &str) -> String {
+    format!("Remove {name} from the project? Its settings are deleted from the project's files.")
 }

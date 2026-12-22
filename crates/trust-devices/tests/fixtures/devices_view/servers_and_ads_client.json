@@ -19,33 +19,69 @@
     },
     "discover": {
       "id": "discover",
-      "label": "Discover",
+      "label": "Search for devices",
       "enabled": true,
       "emphasis": "secondary",
       "op": {
-        "kind": "ui",
-        "ui": {
-          "kind": "open",
-          "pane": {
-            "kind": "discover"
-          }
+        "kind": "search",
+        "request": {
+          "origin": "this_host",
+          "verb": "start"
         }
       }
     },
-    "add_host_slot": {
-      "id": "add_host",
-      "label": "Add host",
-      "enabled": true,
-      "emphasis": "secondary",
-      "op": {
-        "kind": "ui",
-        "ui": {
-          "kind": "open",
-          "pane": {
-            "kind": "add"
+    "slot": {
+      "label": "Add a computer or a chip",
+      "word": "Computer or chip",
+      "actions": [
+        {
+          "id": "computer",
+          "label": "Raspberry Pi or Linux computer",
+          "enabled": true,
+          "emphasis": "secondary",
+          "op": {
+            "kind": "rust",
+            "action": "form.open",
+            "payload": {
+              "setup": "computer"
+            }
+          }
+        },
+        {
+          "id": "chip.esp32c6",
+          "label": "ESP32-C6",
+          "enabled": true,
+          "emphasis": "secondary",
+          "op": {
+            "kind": "rust",
+            "action": "form.open",
+            "payload": {
+              "prefill": {
+                "chip": "esp32c6"
+              },
+              "setup": "chip"
+            }
+          }
+        },
+        {
+          "id": "runtime.connect",
+          "label": "Runtime you already have",
+          "enabled": true,
+          "emphasis": "secondary",
+          "op": {
+            "kind": "rust",
+            "action": "form.open",
+            "payload": {
+              "setup": "connect"
+            }
           }
         }
-      }
+      ]
+    },
+    "edit": {
+      "edit": "Edit",
+      "done": "Done",
+      "help": "Show where you can add something"
     },
     "view_switch": {
       "topology": "Topology",
@@ -53,18 +89,26 @@
     }
   },
   "project": {
-    "name": "No truST project",
-    "root": "",
-    "choices": []
+    "name": "line1",
+    "root": "/home/u/plant/line1",
+    "choices": [
+      {
+        "name": "line1",
+        "root": "/home/u/plant/line1",
+        "selected": true
+      }
+    ]
   },
   "summary": {
-    "text": "2 computers · 2 runtimes · 3 connections · 1 running · 0 faults · 0 warnings",
+    "text": "1 of 2 runtimes running",
     "computers": 2,
     "runtimes": 2,
-    "connections": 3,
+    "connections": 4,
     "running": 1,
     "faults": 0,
     "warnings": 0,
+    "faults_text": "0 faults",
+    "warnings_text": "0 warnings",
     "open_issues": {
       "id": "open_issues",
       "label": "Issues",
@@ -81,24 +125,6 @@
       }
     }
   },
-  "banner": {
-    "tone": "neutral",
-    "text": "Simulator is stopped.",
-    "actions": [
-      {
-        "id": "start_simulator",
-        "label": "Start simulator",
-        "enabled": true,
-        "emphasis": "primary",
-        "op": {
-          "kind": "host",
-          "effect": {
-            "kind": "start_simulator"
-          }
-        }
-      }
-    ]
-  },
   "issues": {
     "button": {
       "text": "No issues",
@@ -113,7 +139,7 @@
       {
         "id": "ads",
         "label": "ADS client",
-        "count": 1,
+        "count": 2,
         "hidden": false
       },
       {
@@ -142,8 +168,9 @@
   },
   "search": {
     "query": "",
-    "placeholder": "Search devices, connections, signals, issues",
-    "matches": 0
+    "placeholder": "Find a device, connection, signal or issue",
+    "matches": 0,
+    "hits": []
   },
   "networks": [
     {
@@ -158,7 +185,10 @@
     {
       "id": "trust-fleet-v1:WyJob3N0IiwiaG9zdDp0aGlzLWNvbXB1dGVyIl0",
       "kind": "computer",
+      "here": true,
       "heading": "This computer",
+      "caption": "",
+      "short": "This computer",
       "reachability": {
         "word": "Reachable",
         "tone": "ok",
@@ -168,7 +198,7 @@
       "containers": [],
       "runtimes": [
         {
-          "id": "runtime:local",
+          "id": "trust-fleet-v1:WyJydW50aW1lIiwicGFuZWwiLG51bGwsInNpbXVsYXRvciJd",
           "name": "Simulator",
           "icon": "simulator",
           "state": {
@@ -176,13 +206,29 @@
             "tone": "neutral",
             "live": false
           },
+          "started": false,
           "run_target": true,
           "look": "normal",
+          "sub": "No hardware needed",
           "empty_hint": {
             "title": "No devices yet",
-            "text": "Use + Add to add one, or Discover to scan the network."
+            "text": "Use + Add to add one, or Search for devices."
           },
           "connections": [],
+          "branches": [],
+          "services": [],
+          "next": {
+            "id": "start",
+            "label": "Start",
+            "enabled": true,
+            "emphasis": "primary",
+            "op": {
+              "kind": "host",
+              "effect": {
+                "kind": "start_simulator"
+              }
+            }
+          },
           "hover": {
             "title": "Simulator",
             "rows": [
@@ -192,31 +238,28 @@
                 "wide": false
               },
               {
-                "label": "Mode",
-                "value": "Simulator",
-                "wide": false
-              },
-              {
                 "label": "Connections",
                 "value": "0",
                 "wide": false
               },
               {
                 "label": "Detail",
-                "value": "Stopped — start the simulator to run it.",
+                "value": "Runs your program on this computer. No hardware needed.",
                 "wide": false
               }
             ]
           },
           "inspector": {
             "breadcrumb": "Devices & Connections / Runtime",
-            "kind": "Runtime",
+            "kind": "Simulator on this computer",
             "title": "Simulator",
             "health": {
               "word": "Stopped",
               "tone": "neutral",
               "live": false
             },
+            "about": "Runs your program on this computer. No hardware needed.",
+            "tiles": [],
             "primary": [
               {
                 "id": "start",
@@ -242,74 +285,9 @@
                     "kind": "open_live_values"
                   }
                 }
-              },
-              {
-                "id": "debug",
-                "label": "Debug",
-                "enabled": true,
-                "emphasis": "secondary",
-                "op": {
-                  "kind": "host",
-                  "effect": {
-                    "kind": "debug"
-                  }
-                }
-              },
-              {
-                "id": "deploy",
-                "label": "Deploy",
-                "enabled": false,
-                "reason": "Deploy is not available for this target yet.",
-                "emphasis": "quiet",
-                "op": {
-                  "kind": "rust",
-                  "action": "runtime.deploy",
-                  "payload": {
-                    "runtime": "runtime:local"
-                  }
-                }
               }
             ],
             "secondary": [
-              {
-                "id": "set_run_target",
-                "label": "Set as run target",
-                "enabled": true,
-                "emphasis": "secondary",
-                "op": {
-                  "kind": "host",
-                  "effect": {
-                    "kind": "set_run_target",
-                    "id": "simulator"
-                  }
-                }
-              },
-              {
-                "id": "settings",
-                "label": "Settings",
-                "enabled": true,
-                "emphasis": "secondary",
-                "op": {
-                  "kind": "host",
-                  "effect": {
-                    "kind": "open_runtime_settings"
-                  }
-                }
-              },
-              {
-                "id": "identify",
-                "label": "Identify",
-                "enabled": false,
-                "reason": "Identify is unavailable until the runtime answers.",
-                "emphasis": "quiet",
-                "op": {
-                  "kind": "rust",
-                  "action": "runtime.identify",
-                  "payload": {
-                    "runtime": "runtime:local"
-                  }
-                }
-              },
               {
                 "id": "logs",
                 "label": "Logs",
@@ -321,46 +299,11 @@
                     "kind": "open_debug_log"
                   }
                 }
-              },
-              {
-                "id": "focus",
-                "label": "Focus",
-                "enabled": true,
-                "emphasis": "secondary",
-                "op": {
-                  "kind": "ui",
-                  "ui": {
-                    "kind": "focus",
-                    "item": "runtime:local"
-                  }
-                }
               }
             ],
             "sections": [
               {
-                "rows": [
-                  {
-                    "label": "State",
-                    "value": "Stopped · Stopped — start the simulator to run it.",
-                    "tone": "neutral",
-                    "wide": false
-                  },
-                  {
-                    "label": "Run target",
-                    "value": "Selected",
-                    "wide": false
-                  },
-                  {
-                    "label": "Mode",
-                    "value": "Simulator",
-                    "wide": false
-                  },
-                  {
-                    "label": "Connections",
-                    "value": "0",
-                    "wide": false
-                  }
-                ]
+                "rows": []
               }
             ]
           },
@@ -376,75 +319,66 @@
                   "kind": "open",
                   "pane": {
                     "kind": "add",
-                    "runtime": "runtime:local"
+                    "runtime": "trust-fleet-v1:WyJydW50aW1lIiwicGFuZWwiLG51bGwsInNpbXVsYXRvciJd"
                   }
                 }
               }
             },
             {
-              "id": "set_run_target",
-              "label": "Set as run target",
+              "id": "start",
+              "label": "Start",
               "enabled": true,
-              "emphasis": "secondary",
+              "emphasis": "primary",
               "op": {
                 "kind": "host",
                 "effect": {
-                  "kind": "set_run_target",
-                  "id": "simulator"
+                  "kind": "start_simulator"
                 }
               }
             },
             {
-              "id": "settings",
-              "label": "Settings",
-              "enabled": true,
-              "emphasis": "secondary",
+              "id": "live_values",
+              "label": "Live Values",
+              "enabled": false,
+              "reason": "Start the simulator to see its live values.",
+              "emphasis": "quiet",
               "op": {
                 "kind": "host",
                 "effect": {
-                  "kind": "open_runtime_settings"
-                }
-              }
-            },
-            {
-              "id": "focus",
-              "label": "Focus",
-              "enabled": true,
-              "emphasis": "secondary",
-              "op": {
-                "kind": "ui",
-                "ui": {
-                  "kind": "focus",
-                  "item": "runtime:local"
+                  "kind": "open_live_values"
                 }
               }
             }
           ],
-          "slots": [
-            {
-              "id": "add_connection",
-              "label": "Add connection",
-              "enabled": true,
-              "emphasis": "secondary",
-              "op": {
-                "kind": "ui",
-                "ui": {
-                  "kind": "open",
-                  "pane": {
-                    "kind": "add",
-                    "runtime": "runtime:local"
+          "slot": {
+            "label": "Connect a device to the Simulator",
+            "word": "Device",
+            "actions": [
+              {
+                "id": "add_connection",
+                "label": "Connect a device to the Simulator",
+                "enabled": true,
+                "emphasis": "secondary",
+                "op": {
+                  "kind": "ui",
+                  "ui": {
+                    "kind": "open",
+                    "pane": {
+                      "kind": "add",
+                      "runtime": "trust-fleet-v1:WyJydW50aW1lIiwicGFuZWwiLG51bGwsInNpbXVsYXRvciJd"
+                    }
                   }
                 }
               }
-            }
-          ],
+            ]
+          },
           "dimmed": false,
           "hidden": false,
           "list": {
             "kind": "runtime",
             "cells": {
               "belongs_to": "This computer",
-              "detail": "Stopped — start the simulator to run it.",
+              "detail": "Runs your program on this computer. No hardware needed.",
               "kind": "Runtime",
               "name": "Simulator",
               "state": "Stopped",
@@ -465,11 +399,6 @@
             "label": "Runtimes",
             "value": "1",
             "wide": false
-          },
-          {
-            "label": "Connections",
-            "value": "0",
-            "wide": false
           }
         ]
       },
@@ -482,6 +411,7 @@
           "tone": "ok",
           "live": true
         },
+        "tiles": [],
         "primary": [],
         "secondary": [
           {
@@ -500,45 +430,37 @@
         ],
         "sections": [
           {
+            "heading": "Runtimes",
             "rows": [
               {
-                "label": "State",
-                "value": "Reachable",
-                "tone": "ok",
-                "wide": false
-              },
-              {
-                "label": "Runtimes",
-                "value": "1",
-                "wide": false
-              },
-              {
-                "label": "Connections",
-                "value": "0",
+                "label": "Simulator",
+                "value": "Stopped",
+                "tone": "neutral",
                 "wide": false
               }
             ]
           }
         ]
       },
-      "slots": [
-        {
-          "id": "set_up_runtime",
-          "label": "Set up runtime",
-          "enabled": true,
-          "emphasis": "secondary",
-          "op": {
-            "kind": "ui",
-            "ui": {
-              "kind": "open",
-              "pane": {
-                "kind": "add",
-                "host": "trust-fleet-v1:WyJob3N0IiwiaG9zdDp0aGlzLWNvbXB1dGVyIl0"
+      "slot": {
+        "label": "Add a runtime on this computer",
+        "word": "Runtime",
+        "actions": [
+          {
+            "id": "add_runtime",
+            "label": "Runtime on this computer",
+            "enabled": true,
+            "emphasis": "secondary",
+            "op": {
+              "kind": "rust",
+              "action": "form.open",
+              "payload": {
+                "setup": "local"
               }
             }
           }
-        }
-      ],
+        ]
+      },
       "dimmed": false,
       "hidden": false,
       "list": {
@@ -553,8 +475,11 @@
     {
       "id": "trust-fleet-v1:WyJob3N0IiwiaG9zdDp0cnVzdC1waSJd",
       "kind": "computer",
+      "here": false,
       "heading": "Computer 192.168.77.10",
       "platform": "Linux aarch64",
+      "caption": "Linux aarch64",
+      "short": "Linux aarch64",
       "reachability": {
         "word": "Reachable",
         "tone": "ok",
@@ -564,7 +489,7 @@
       "containers": [],
       "runtimes": [
         {
-          "id": "trust-fleet-v1:WyJydW50aW1lIiwiaG9zdDp0cnVzdC1waSIsbnVsbCwicnVudGltZS1hIiwidGNwOi8vMTkyLjE2OC43Ny4xMDo1NjgwIl0",
+          "id": "trust-fleet-v1:WyJydW50aW1lIiwicGFuZWwiLG51bGwsImF0OnRjcDovLzE5Mi4xNjguNzcuMTA6NTY4MCJd",
           "name": "Line runtime",
           "icon": "computer",
           "state": {
@@ -572,16 +497,23 @@
             "tone": "ok",
             "live": true
           },
+          "started": true,
           "cycle": "4.2 ms",
           "address": "192.168.77.10:5680",
           "run_target": false,
           "look": "normal",
           "connections": [
             {
-              "id": "trust-fleet-v1:WyJlbmRwb2ludCIsImhvc3Q6dHJ1c3QtcGkiLG51bGwsInJ1bnRpbWUtYSIsImVuZHBvaW50OnJ1bnRpbWUtYTpvcGN1YSIsInRjcDovLzE5Mi4xNjguNzcuMTA6NTY4MCJd",
+              "id": "trust-fleet-v1:WyJlbmRwb2ludCIsInBhbmVsIixudWxsLCJhdDp0Y3A6Ly8xOTIuMTY4Ljc3LjEwOjU2ODAiLCJlbmRwb2ludDphdDp0Y3A6Ly8xOTIuMTY4Ljc3LjEwOjU2ODA6b3BjdWEiXQ",
               "protocol": "opcua",
               "protocol_name": "OPC UA server",
               "name": "OPC UA server",
+              "state": {
+                "word": "On",
+                "tone": "ok",
+                "live": true
+              },
+              "detail": "Serving.",
               "dot": "ok",
               "live": true,
               "role_word": "SERVER",
@@ -604,7 +536,7 @@
                   },
                   {
                     "label": "State",
-                    "value": "Connected",
+                    "value": "On",
                     "wide": false
                   },
                   {
@@ -615,33 +547,34 @@
                 ]
               },
               "inspector": {
-                "breadcrumb": "Devices & Connections / Server · endpoint",
-                "kind": "Server · endpoint",
+                "breadcrumb": "Devices & Connections / OPC UA server",
+                "kind": "OPC UA server on Line runtime",
                 "title": "OPC UA server",
                 "health": {
-                  "word": "Connected",
+                  "word": "On",
                   "tone": "ok",
                   "live": true
                 },
+                "tiles": [],
                 "primary": [
                   {
-                    "id": "edit",
-                    "label": "Edit settings",
+                    "id": "settings",
+                    "label": "Settings",
                     "enabled": true,
-                    "emphasis": "primary",
+                    "emphasis": "secondary",
                     "op": {
                       "kind": "rust",
                       "action": "form.open",
                       "payload": {
-                        "connection": "trust-fleet-v1:WyJlbmRwb2ludCIsImhvc3Q6dHJ1c3QtcGkiLG51bGwsInJ1bnRpbWUtYSIsImVuZHBvaW50OnJ1bnRpbWUtYTpvcGN1YSIsInRjcDovLzE5Mi4xNjguNzcuMTA6NTY4MCJd",
+                        "connection": "trust-fleet-v1:WyJlbmRwb2ludCIsInBhbmVsIixudWxsLCJhdDp0Y3A6Ly8xOTIuMTY4Ljc3LjEwOjU2ODAiLCJlbmRwb2ludDphdDp0Y3A6Ly8xOTIuMTY4Ljc3LjEwOjU2ODA6b3BjdWEiXQ",
                         "protocol": "opcua",
-                        "runtime": "trust-fleet-v1:WyJydW50aW1lIiwiaG9zdDp0cnVzdC1waSIsbnVsbCwicnVudGltZS1hIiwidGNwOi8vMTkyLjE2OC43Ny4xMDo1NjgwIl0"
+                        "runtime": "trust-fleet-v1:WyJydW50aW1lIiwicGFuZWwiLG51bGwsImF0OnRjcDovLzE5Mi4xNjguNzcuMTA6NTY4MCJd"
                       }
                     }
                   },
                   {
                     "id": "browse",
-                    "label": "Choose globals",
+                    "label": "Choose what to publish",
                     "enabled": true,
                     "emphasis": "secondary",
                     "op": {
@@ -653,10 +586,9 @@
                           "request": {
                             "kind": "symbols",
                             "source": {
-                              "connection": "trust-fleet-v1:WyJlbmRwb2ludCIsImhvc3Q6dHJ1c3QtcGkiLG51bGwsInJ1bnRpbWUtYSIsImVuZHBvaW50OnJ1bnRpbWUtYTpvcGN1YSIsInRjcDovLzE5Mi4xNjguNzcuMTA6NTY4MCJd",
+                              "connection": "trust-fleet-v1:WyJlbmRwb2ludCIsInBhbmVsIixudWxsLCJhdDp0Y3A6Ly8xOTIuMTY4Ljc3LjEwOjU2ODAiLCJlbmRwb2ludDphdDp0Y3A6Ly8xOTIuMTY4Ljc3LjEwOjU2ODA6b3BjdWEiXQ",
                               "connection_name": "OPC UA server"
-                            },
-                            "trust_server_certificate": false
+                            }
                           }
                         }
                       }
@@ -665,15 +597,37 @@
                 ],
                 "secondary": [
                   {
-                    "id": "focus",
-                    "label": "Focus",
+                    "id": "disable",
+                    "label": "Turn off",
                     "enabled": true,
                     "emphasis": "secondary",
                     "op": {
-                      "kind": "ui",
-                      "ui": {
-                        "kind": "focus",
-                        "item": "trust-fleet-v1:WyJlbmRwb2ludCIsImhvc3Q6dHJ1c3QtcGkiLG51bGwsInJ1bnRpbWUtYSIsImVuZHBvaW50OnJ1bnRpbWUtYTpvcGN1YSIsInRjcDovLzE5Mi4xNjguNzcuMTA6NTY4MCJd"
+                      "kind": "rust",
+                      "action": "connection.disable",
+                      "payload": {
+                        "connection": "trust-fleet-v1:WyJlbmRwb2ludCIsInBhbmVsIixudWxsLCJhdDp0Y3A6Ly8xOTIuMTY4Ljc3LjEwOjU2ODAiLCJlbmRwb2ludDphdDp0Y3A6Ly8xOTIuMTY4Ljc3LjEwOjU2ODA6b3BjdWEiXQ",
+                        "protocol": "opcua",
+                        "runtime": "trust-fleet-v1:WyJydW50aW1lIiwicGFuZWwiLG51bGwsImF0OnRjcDovLzE5Mi4xNjguNzcuMTA6NTY4MCJd"
+                      }
+                    }
+                  },
+                  {
+                    "id": "remove",
+                    "label": "Remove from the project",
+                    "enabled": true,
+                    "emphasis": "danger",
+                    "confirm": {
+                      "text": "Remove OPC UA server from the project? Its settings are deleted from the project's files.",
+                      "confirm": "Remove",
+                      "cancel": "Cancel"
+                    },
+                    "op": {
+                      "kind": "rust",
+                      "action": "connection.remove",
+                      "payload": {
+                        "connection": "trust-fleet-v1:WyJlbmRwb2ludCIsInBhbmVsIixudWxsLCJhdDp0Y3A6Ly8xOTIuMTY4Ljc3LjEwOjU2ODAiLCJlbmRwb2ludDphdDp0Y3A6Ly8xOTIuMTY4Ljc3LjEwOjU2ODA6b3BjdWEiXQ",
+                        "protocol": "opcua",
+                        "runtime": "trust-fleet-v1:WyJydW50aW1lIiwicGFuZWwiLG51bGwsImF0OnRjcDovLzE5Mi4xNjguNzcuMTA6NTY4MCJd"
                       }
                     }
                   }
@@ -682,33 +636,18 @@
                   {
                     "rows": [
                       {
-                        "label": "Name",
-                        "value": "OPC UA server",
-                        "wide": false
-                      },
-                      {
                         "label": "Server endpoint",
                         "value": "opc.tcp://127.0.0.1:4840/trust",
                         "wide": false
-                      },
+                      }
+                    ]
+                  },
+                  {
+                    "heading": "Settings",
+                    "rows": [
                       {
-                        "label": "Enabled",
-                        "value": "On",
-                        "wide": false
-                      },
-                      {
-                        "label": "Listen address",
-                        "value": "127.0.0.1:4840",
-                        "wide": false
-                      },
-                      {
-                        "label": "Endpoint path",
-                        "value": "/trust",
-                        "wide": false
-                      },
-                      {
-                        "label": "Namespace URI",
-                        "value": "urn:trust:runtime",
+                        "label": "Allow clients without a login",
+                        "value": "Off",
                         "wide": false
                       },
                       {
@@ -717,30 +656,34 @@
                         "wide": false
                       },
                       {
-                        "label": "Security policy",
+                        "label": "Listens at",
+                        "value": "127.0.0.1:4840",
+                        "wide": false
+                      },
+                      {
+                        "label": "Path",
+                        "value": "/trust",
+                        "wide": false
+                      },
+                      {
+                        "label": "Namespace",
+                        "value": "urn:trust:runtime",
+                        "wide": false
+                      },
+                      {
+                        "label": "Encryption",
                         "value": "basic256sha256",
                         "wide": false
                       },
                       {
-                        "label": "Security mode",
+                        "label": "Messages are",
                         "value": "sign_and_encrypt",
-                        "wide": false
-                      },
-                      {
-                        "label": "Allow anonymous",
-                        "value": "On",
-                        "wide": false
-                      },
-                      {
-                        "label": "State",
-                        "value": "Connected · Serving.",
-                        "tone": "ok",
                         "wide": false
                       }
                     ]
                   }
                 ],
-                "edit": "opcua@trust-fleet-v1:WyJydW50aW1lIiwiaG9zdDp0cnVzdC1waSIsbnVsbCwicnVudGltZS1hIiwidGNwOi8vMTkyLjE2OC43Ny4xMDo1NjgwIl0#trust-fleet-v1:WyJlbmRwb2ludCIsImhvc3Q6dHJ1c3QtcGkiLG51bGwsInJ1bnRpbWUtYSIsImVuZHBvaW50OnJ1bnRpbWUtYTpvcGN1YSIsInRjcDovLzE5Mi4xNjguNzcuMTA6NTY4MCJd"
+                "edit": "opcua@trust-fleet-v1:WyJydW50aW1lIiwicGFuZWwiLG51bGwsImF0OnRjcDovLzE5Mi4xNjguNzcuMTA6NTY4MCJd#trust-fleet-v1:WyJlbmRwb2ludCIsInBhbmVsIixudWxsLCJhdDp0Y3A6Ly8xOTIuMTY4Ljc3LjEwOjU2ODAiLCJlbmRwb2ludDphdDp0Y3A6Ly8xOTIuMTY4Ljc3LjEwOjU2ODA6b3BjdWEiXQ"
               },
               "dimmed": false,
               "hidden": false,
@@ -751,16 +694,22 @@
                   "detail": "Serving.",
                   "kind": "Connection",
                   "name": "OPC UA server",
-                  "state": "Connected",
+                  "state": "On",
                   "type": "OPC UA server"
                 }
               }
             },
             {
-              "id": "trust-fleet-v1:WyJlbmRwb2ludCIsImhvc3Q6dHJ1c3QtcGkiLG51bGwsInJ1bnRpbWUtYSIsImVuZHBvaW50OnJ1bnRpbWUtYTphZHNfc2VydmVyIiwidGNwOi8vMTkyLjE2OC43Ny4xMDo1NjgwIl0",
+              "id": "trust-fleet-v1:WyJlbmRwb2ludCIsInBhbmVsIixudWxsLCJhdDp0Y3A6Ly8xOTIuMTY4Ljc3LjEwOjU2ODAiLCJlbmRwb2ludDphdDp0Y3A6Ly8xOTIuMTY4Ljc3LjEwOjU2ODA6YWRzX3NlcnZlciJd",
               "protocol": "ads_server",
               "protocol_name": "ADS server",
               "name": "ADS server",
+              "state": {
+                "word": "On",
+                "tone": "ok",
+                "live": true
+              },
+              "detail": "ADS server runtime is active and listening.",
               "dot": "ok",
               "live": true,
               "role_word": "SERVER",
@@ -783,7 +732,7 @@
                   },
                   {
                     "label": "State",
-                    "value": "Connected",
+                    "value": "On",
                     "wide": false
                   },
                   {
@@ -794,33 +743,34 @@
                 ]
               },
               "inspector": {
-                "breadcrumb": "Devices & Connections / Server · endpoint",
-                "kind": "Server · endpoint",
+                "breadcrumb": "Devices & Connections / ADS server",
+                "kind": "ADS server on Line runtime",
                 "title": "ADS server",
                 "health": {
-                  "word": "Connected",
+                  "word": "On",
                   "tone": "ok",
                   "live": true
                 },
+                "tiles": [],
                 "primary": [
                   {
-                    "id": "edit",
-                    "label": "Edit settings",
+                    "id": "settings",
+                    "label": "Settings",
                     "enabled": true,
-                    "emphasis": "primary",
+                    "emphasis": "secondary",
                     "op": {
                       "kind": "rust",
                       "action": "form.open",
                       "payload": {
-                        "connection": "trust-fleet-v1:WyJlbmRwb2ludCIsImhvc3Q6dHJ1c3QtcGkiLG51bGwsInJ1bnRpbWUtYSIsImVuZHBvaW50OnJ1bnRpbWUtYTphZHNfc2VydmVyIiwidGNwOi8vMTkyLjE2OC43Ny4xMDo1NjgwIl0",
+                        "connection": "trust-fleet-v1:WyJlbmRwb2ludCIsInBhbmVsIixudWxsLCJhdDp0Y3A6Ly8xOTIuMTY4Ljc3LjEwOjU2ODAiLCJlbmRwb2ludDphdDp0Y3A6Ly8xOTIuMTY4Ljc3LjEwOjU2ODA6YWRzX3NlcnZlciJd",
                         "protocol": "ads_server",
-                        "runtime": "trust-fleet-v1:WyJydW50aW1lIiwiaG9zdDp0cnVzdC1waSIsbnVsbCwicnVudGltZS1hIiwidGNwOi8vMTkyLjE2OC43Ny4xMDo1NjgwIl0"
+                        "runtime": "trust-fleet-v1:WyJydW50aW1lIiwicGFuZWwiLG51bGwsImF0OnRjcDovLzE5Mi4xNjguNzcuMTA6NTY4MCJd"
                       }
                     }
                   },
                   {
                     "id": "browse",
-                    "label": "Choose globals",
+                    "label": "Choose what to publish",
                     "enabled": true,
                     "emphasis": "secondary",
                     "op": {
@@ -832,10 +782,9 @@
                           "request": {
                             "kind": "symbols",
                             "source": {
-                              "connection": "trust-fleet-v1:WyJlbmRwb2ludCIsImhvc3Q6dHJ1c3QtcGkiLG51bGwsInJ1bnRpbWUtYSIsImVuZHBvaW50OnJ1bnRpbWUtYTphZHNfc2VydmVyIiwidGNwOi8vMTkyLjE2OC43Ny4xMDo1NjgwIl0",
+                              "connection": "trust-fleet-v1:WyJlbmRwb2ludCIsInBhbmVsIixudWxsLCJhdDp0Y3A6Ly8xOTIuMTY4Ljc3LjEwOjU2ODAiLCJlbmRwb2ludDphdDp0Y3A6Ly8xOTIuMTY4Ljc3LjEwOjU2ODA6YWRzX3NlcnZlciJd",
                               "connection_name": "ADS server"
-                            },
-                            "trust_server_certificate": false
+                            }
                           }
                         }
                       }
@@ -844,15 +793,37 @@
                 ],
                 "secondary": [
                   {
-                    "id": "focus",
-                    "label": "Focus",
+                    "id": "disable",
+                    "label": "Turn off",
                     "enabled": true,
                     "emphasis": "secondary",
                     "op": {
-                      "kind": "ui",
-                      "ui": {
-                        "kind": "focus",
-                        "item": "trust-fleet-v1:WyJlbmRwb2ludCIsImhvc3Q6dHJ1c3QtcGkiLG51bGwsInJ1bnRpbWUtYSIsImVuZHBvaW50OnJ1bnRpbWUtYTphZHNfc2VydmVyIiwidGNwOi8vMTkyLjE2OC43Ny4xMDo1NjgwIl0"
+                      "kind": "rust",
+                      "action": "connection.disable",
+                      "payload": {
+                        "connection": "trust-fleet-v1:WyJlbmRwb2ludCIsInBhbmVsIixudWxsLCJhdDp0Y3A6Ly8xOTIuMTY4Ljc3LjEwOjU2ODAiLCJlbmRwb2ludDphdDp0Y3A6Ly8xOTIuMTY4Ljc3LjEwOjU2ODA6YWRzX3NlcnZlciJd",
+                        "protocol": "ads_server",
+                        "runtime": "trust-fleet-v1:WyJydW50aW1lIiwicGFuZWwiLG51bGwsImF0OnRjcDovLzE5Mi4xNjguNzcuMTA6NTY4MCJd"
+                      }
+                    }
+                  },
+                  {
+                    "id": "remove",
+                    "label": "Remove from the project",
+                    "enabled": true,
+                    "emphasis": "danger",
+                    "confirm": {
+                      "text": "Remove ADS server from the project? Its settings are deleted from the project's files.",
+                      "confirm": "Remove",
+                      "cancel": "Cancel"
+                    },
+                    "op": {
+                      "kind": "rust",
+                      "action": "connection.remove",
+                      "payload": {
+                        "connection": "trust-fleet-v1:WyJlbmRwb2ludCIsInBhbmVsIixudWxsLCJhdDp0Y3A6Ly8xOTIuMTY4Ljc3LjEwOjU2ODAiLCJlbmRwb2ludDphdDp0Y3A6Ly8xOTIuMTY4Ljc3LjEwOjU2ODA6YWRzX3NlcnZlciJd",
+                        "protocol": "ads_server",
+                        "runtime": "trust-fleet-v1:WyJydW50aW1lIiwicGFuZWwiLG51bGwsImF0OnRjcDovLzE5Mi4xNjguNzcuMTA6NTY4MCJd"
                       }
                     }
                   }
@@ -860,11 +831,6 @@
                 "sections": [
                   {
                     "rows": [
-                      {
-                        "label": "Name",
-                        "value": "ADS server",
-                        "wide": false
-                      },
                       {
                         "label": "Server endpoint",
                         "value": "127.0.0.1:48898 · AMS Net ID 127.0.0.1.1.1 · ADS port 851",
@@ -879,15 +845,35 @@
                         "label": "Verification",
                         "value": "Verified by loopback-ads-client trust-runtime-doctor",
                         "wide": false
-                      },
+                      }
+                    ]
+                  },
+                  {
+                    "heading": "Settings",
+                    "rows": [
                       {
-                        "label": "Enabled",
-                        "value": "On",
+                        "label": "This computer's address",
+                        "value": "127.0.0.1:48898",
                         "wide": false
                       },
                       {
-                        "label": "Listen IP",
-                        "value": "127.0.0.1:48898",
+                        "label": "Who may connect",
+                        "value": "127.0.0.1.1.100 (from 127.0.0.1)",
+                        "wide": false
+                      },
+                      {
+                        "label": "Published globals",
+                        "value": "1 global: global.TankLevel",
+                        "wide": false
+                      },
+                      {
+                        "label": "Allow writes",
+                        "value": "Off",
+                        "wide": false
+                      },
+                      {
+                        "label": "Writable globals",
+                        "value": "None",
                         "wide": false
                       },
                       {
@@ -901,55 +887,19 @@
                         "wide": false
                       },
                       {
-                        "label": "Plain ADS transport",
+                        "label": "ADS is not encrypted",
                         "value": "On",
                         "wide": false
                       },
                       {
-                        "label": "Writes enabled",
+                        "label": "Allow clients from any address",
                         "value": "Off",
-                        "wide": false
-                      },
-                      {
-                        "label": "Exposed globals",
-                        "value": "1 global: global.TankLevel",
-                        "wide": false
-                      },
-                      {
-                        "label": "Writable globals",
-                        "value": "None",
-                        "wide": false
-                      },
-                      {
-                        "label": "Allow unpinned clients",
-                        "value": "Off",
-                        "wide": false
-                      },
-                      {
-                        "label": "Allowed clients",
-                        "value": "127.0.0.1.1.100 (from 127.0.0.1)",
-                        "wide": false
-                      },
-                      {
-                        "label": "State",
-                        "value": "Connected · ADS server runtime is active and listening.",
-                        "tone": "ok",
-                        "wide": false
-                      }
-                    ]
-                  },
-                  {
-                    "heading": "Live values",
-                    "rows": [
-                      {
-                        "label": "Last seen",
-                        "value": "2 s ago",
                         "wide": false
                       }
                     ]
                   }
                 ],
-                "edit": "ads_server@trust-fleet-v1:WyJydW50aW1lIiwiaG9zdDp0cnVzdC1waSIsbnVsbCwicnVudGltZS1hIiwidGNwOi8vMTkyLjE2OC43Ny4xMDo1NjgwIl0#trust-fleet-v1:WyJlbmRwb2ludCIsImhvc3Q6dHJ1c3QtcGkiLG51bGwsInJ1bnRpbWUtYSIsImVuZHBvaW50OnJ1bnRpbWUtYTphZHNfc2VydmVyIiwidGNwOi8vMTkyLjE2OC43Ny4xMDo1NjgwIl0"
+                "edit": "ads_server@trust-fleet-v1:WyJydW50aW1lIiwicGFuZWwiLG51bGwsImF0OnRjcDovLzE5Mi4xNjguNzcuMTA6NTY4MCJd#trust-fleet-v1:WyJlbmRwb2ludCIsInBhbmVsIixudWxsLCJhdDp0Y3A6Ly8xOTIuMTY4Ljc3LjEwOjU2ODAiLCJlbmRwb2ludDphdDp0Y3A6Ly8xOTIuMTY4Ljc3LjEwOjU2ODA6YWRzX3NlcnZlciJd"
               },
               "dimmed": false,
               "hidden": false,
@@ -961,16 +911,22 @@
                   "kind": "Connection",
                   "last_seen": "2 s ago",
                   "name": "ADS server",
-                  "state": "Connected",
+                  "state": "On",
                   "type": "ADS server"
                 }
               }
             },
             {
-              "id": "trust-fleet-v1:WyJlbmRwb2ludCIsImhvc3Q6dHJ1c3QtcGkiLG51bGwsInJ1bnRpbWUtYSIsImVuZHBvaW50OnJ1bnRpbWUtYTphZHMiLCJ0Y3A6Ly8xOTIuMTY4Ljc3LjEwOjU2ODAiXQ",
+              "id": "trust-fleet-v1:WyJlbmRwb2ludCIsInBhbmVsIixudWxsLCJhdDp0Y3A6Ly8xOTIuMTY4Ljc3LjEwOjU2ODAiLCJlbmRwb2ludDphdDp0Y3A6Ly8xOTIuMTY4Ljc3LjEwOjU2ODA6YWRzIl0",
               "protocol": "ads",
               "protocol_name": "ADS client",
-              "name": "ADS client",
+              "name": "internal_port_301",
+              "address": "192.168.77.11",
+              "state": {
+                "word": "Connected",
+                "tone": "ok",
+                "live": true
+              },
               "dot": "ok",
               "live": true,
               "role_word": "CLIENT",
@@ -979,7 +935,7 @@
               "wire_port": true,
               "subdevices": [],
               "hover": {
-                "title": "ADS client",
+                "title": "internal_port_301",
                 "rows": [
                   {
                     "label": "Protocol",
@@ -995,39 +951,20 @@
                     "label": "State",
                     "value": "Connected",
                     "wide": false
-                  },
-                  {
-                    "label": "Detail",
-                    "value": "Reading configured ADS tags.",
-                    "wide": false
                   }
                 ]
               },
               "inspector": {
-                "breadcrumb": "Devices & Connections / ADS connection",
-                "kind": "ADS connection",
-                "title": "ADS client",
+                "breadcrumb": "Devices & Connections / ADS client",
+                "kind": "ADS on Line runtime",
+                "title": "internal_port_301",
                 "health": {
                   "word": "Connected",
                   "tone": "ok",
                   "live": true
                 },
+                "tiles": [],
                 "primary": [
-                  {
-                    "id": "edit",
-                    "label": "Edit advanced settings",
-                    "enabled": true,
-                    "emphasis": "primary",
-                    "op": {
-                      "kind": "rust",
-                      "action": "form.open",
-                      "payload": {
-                        "connection": "trust-fleet-v1:WyJlbmRwb2ludCIsImhvc3Q6dHJ1c3QtcGkiLG51bGwsInJ1bnRpbWUtYSIsImVuZHBvaW50OnJ1bnRpbWUtYTphZHMiLCJ0Y3A6Ly8xOTIuMTY4Ljc3LjEwOjU2ODAiXQ",
-                        "protocol": "ads",
-                        "runtime": "trust-fleet-v1:WyJydW50aW1lIiwiaG9zdDp0cnVzdC1waSIsbnVsbCwicnVudGltZS1hIiwidGNwOi8vMTkyLjE2OC43Ny4xMDo1NjgwIl0"
-                      }
-                    }
-                  },
                   {
                     "id": "test",
                     "label": "Test",
@@ -1037,78 +974,26 @@
                       "kind": "rust",
                       "action": "connection.test",
                       "payload": {
-                        "connection": "trust-fleet-v1:WyJlbmRwb2ludCIsImhvc3Q6dHJ1c3QtcGkiLG51bGwsInJ1bnRpbWUtYSIsImVuZHBvaW50OnJ1bnRpbWUtYTphZHMiLCJ0Y3A6Ly8xOTIuMTY4Ljc3LjEwOjU2ODAiXQ",
+                        "connection": "trust-fleet-v1:WyJlbmRwb2ludCIsInBhbmVsIixudWxsLCJhdDp0Y3A6Ly8xOTIuMTY4Ljc3LjEwOjU2ODAiLCJlbmRwb2ludDphdDp0Y3A6Ly8xOTIuMTY4Ljc3LjEwOjU2ODA6YWRzIl0",
                         "protocol": "ads",
-                        "runtime": "trust-fleet-v1:WyJydW50aW1lIiwiaG9zdDp0cnVzdC1waSIsbnVsbCwicnVudGltZS1hIiwidGNwOi8vMTkyLjE2OC43Ny4xMDo1NjgwIl0"
-                      }
-                    }
-                  },
-                  {
-                    "id": "diagnose",
-                    "label": "Diagnose",
-                    "enabled": true,
-                    "emphasis": "secondary",
-                    "op": {
-                      "kind": "rust",
-                      "action": "connection.diagnose",
-                      "payload": {
-                        "connection": "trust-fleet-v1:WyJlbmRwb2ludCIsImhvc3Q6dHJ1c3QtcGkiLG51bGwsInJ1bnRpbWUtYSIsImVuZHBvaW50OnJ1bnRpbWUtYTphZHMiLCJ0Y3A6Ly8xOTIuMTY4Ljc3LjEwOjU2ODAiXQ",
-                        "protocol": "ads",
-                        "runtime": "trust-fleet-v1:WyJydW50aW1lIiwiaG9zdDp0cnVzdC1waSIsbnVsbCwicnVudGltZS1hIiwidGNwOi8vMTkyLjE2OC43Ny4xMDo1NjgwIl0"
-                      }
-                    }
-                  },
-                  {
-                    "id": "browse",
-                    "label": "Manage tags",
-                    "enabled": true,
-                    "emphasis": "secondary",
-                    "op": {
-                      "kind": "ui",
-                      "ui": {
-                        "kind": "open",
-                        "pane": {
-                          "kind": "browse",
-                          "request": {
-                            "kind": "symbols",
-                            "source": {
-                              "connection": "trust-fleet-v1:WyJlbmRwb2ludCIsImhvc3Q6dHJ1c3QtcGkiLG51bGwsInJ1bnRpbWUtYSIsImVuZHBvaW50OnJ1bnRpbWUtYTphZHMiLCJ0Y3A6Ly8xOTIuMTY4Ljc3LjEwOjU2ODAiXQ",
-                              "connection_name": "ADS client"
-                            },
-                            "trust_server_certificate": false
-                          }
-                        }
+                        "runtime": "trust-fleet-v1:WyJydW50aW1lIiwicGFuZWwiLG51bGwsImF0OnRjcDovLzE5Mi4xNjguNzcuMTA6NTY4MCJd"
                       }
                     }
                   }
                 ],
-                "secondary": [
-                  {
-                    "id": "focus",
-                    "label": "Focus",
-                    "enabled": true,
-                    "emphasis": "secondary",
-                    "op": {
-                      "kind": "ui",
-                      "ui": {
-                        "kind": "focus",
-                        "item": "trust-fleet-v1:WyJlbmRwb2ludCIsImhvc3Q6dHJ1c3QtcGkiLG51bGwsInJ1bnRpbWUtYSIsImVuZHBvaW50OnJ1bnRpbWUtYTphZHMiLCJ0Y3A6Ly8xOTIuMTY4Ljc3LjEwOjU2ODAiXQ"
-                      }
-                    }
-                  }
-                ],
+                "secondary": [],
                 "sections": [
                   {
                     "rows": [
                       {
-                        "label": "State",
-                        "value": "Connected — reading configured ADS tags.",
-                        "tone": "ok",
-                        "wide": false
-                      },
-                      {
                         "label": "Address",
                         "value": "192.168.77.11",
+                        "wide": false,
+                        "copy": "192.168.77.11"
+                      },
+                      {
+                        "label": "Port",
+                        "value": "I/O (port 301)",
                         "wide": false
                       },
                       {
@@ -1117,53 +1002,252 @@
                         "wide": false
                       },
                       {
-                        "label": "ADS port 301",
-                        "value": "1 tag",
-                        "wide": false
-                      },
-                      {
-                        "label": "ADS port 851",
-                        "value": "1 tag",
+                        "label": "Security",
+                        "value": "Encrypted",
                         "wide": false
                       }
                     ]
                   },
                   {
-                    "heading": "Advanced settings",
+                    "heading": "Variables",
                     "rows": [
                       {
-                        "label": "Enabled",
-                        "value": "On",
-                        "wide": false
-                      },
-                      {
-                        "label": "Config file",
-                        "value": "ads.toml",
-                        "wide": false
-                      },
-                      {
-                        "label": "Update interval",
-                        "value": "20 ms",
+                        "label": "TaskInput",
+                        "value": "BOOL",
                         "wide": false
                       }
                     ]
                   }
-                ],
-                "edit": "ads@trust-fleet-v1:WyJydW50aW1lIiwiaG9zdDp0cnVzdC1waSIsbnVsbCwicnVudGltZS1hIiwidGNwOi8vMTkyLjE2OC43Ny4xMDo1NjgwIl0#trust-fleet-v1:WyJlbmRwb2ludCIsImhvc3Q6dHJ1c3QtcGkiLG51bGwsInJ1bnRpbWUtYSIsImVuZHBvaW50OnJ1bnRpbWUtYTphZHMiLCJ0Y3A6Ly8xOTIuMTY4Ljc3LjEwOjU2ODAiXQ"
+                ]
               },
               "dimmed": false,
               "hidden": false,
               "list": {
                 "kind": "connection",
                 "cells": {
+                  "address": "192.168.77.11",
                   "belongs_to": "Line runtime",
-                  "detail": "Reading configured ADS tags.",
                   "kind": "Connection",
-                  "name": "ADS client",
+                  "name": "internal_port_301",
                   "state": "Connected",
                   "type": "ADS client"
                 }
               }
+            },
+            {
+              "id": "trust-fleet-v1:WyJlbmRwb2ludCIsInBhbmVsIixudWxsLCJhdDp0Y3A6Ly8xOTIuMTY4Ljc3LjEwOjU2ODAiLCJlbmRwb2ludDphdDp0Y3A6Ly8xOTIuMTY4Ljc3LjEwOjU2ODA6YWRzOjEiXQ",
+              "protocol": "ads",
+              "protocol_name": "ADS client",
+              "name": "internal_port_851",
+              "address": "192.168.77.11",
+              "state": {
+                "word": "Connected",
+                "tone": "ok",
+                "live": true
+              },
+              "dot": "ok",
+              "live": true,
+              "role_word": "CLIENT",
+              "marks": [],
+              "look": "normal",
+              "wire_port": true,
+              "subdevices": [],
+              "hover": {
+                "title": "internal_port_851",
+                "rows": [
+                  {
+                    "label": "Protocol",
+                    "value": "ADS client",
+                    "wide": false
+                  },
+                  {
+                    "label": "Role",
+                    "value": "CLIENT",
+                    "wide": false
+                  },
+                  {
+                    "label": "State",
+                    "value": "Connected",
+                    "wide": false
+                  }
+                ]
+              },
+              "inspector": {
+                "breadcrumb": "Devices & Connections / ADS client",
+                "kind": "ADS on Line runtime",
+                "title": "internal_port_851",
+                "health": {
+                  "word": "Connected",
+                  "tone": "ok",
+                  "live": true
+                },
+                "tiles": [],
+                "primary": [
+                  {
+                    "id": "test",
+                    "label": "Test",
+                    "enabled": true,
+                    "emphasis": "secondary",
+                    "op": {
+                      "kind": "rust",
+                      "action": "connection.test",
+                      "payload": {
+                        "connection": "trust-fleet-v1:WyJlbmRwb2ludCIsInBhbmVsIixudWxsLCJhdDp0Y3A6Ly8xOTIuMTY4Ljc3LjEwOjU2ODAiLCJlbmRwb2ludDphdDp0Y3A6Ly8xOTIuMTY4Ljc3LjEwOjU2ODA6YWRzOjEiXQ",
+                        "protocol": "ads",
+                        "runtime": "trust-fleet-v1:WyJydW50aW1lIiwicGFuZWwiLG51bGwsImF0OnRjcDovLzE5Mi4xNjguNzcuMTA6NTY4MCJd"
+                      }
+                    }
+                  }
+                ],
+                "secondary": [],
+                "sections": [
+                  {
+                    "rows": [
+                      {
+                        "label": "Address",
+                        "value": "192.168.77.11",
+                        "wide": false,
+                        "copy": "192.168.77.11"
+                      },
+                      {
+                        "label": "Port",
+                        "value": "PLC 1 (port 851)",
+                        "wide": false
+                      },
+                      {
+                        "label": "AMS Net ID",
+                        "value": "100.67.6.217.1.1",
+                        "wide": false
+                      },
+                      {
+                        "label": "Security",
+                        "value": "Encrypted",
+                        "wide": false
+                      }
+                    ]
+                  },
+                  {
+                    "heading": "Variables",
+                    "rows": [
+                      {
+                        "label": "Level",
+                        "value": "REAL",
+                        "wide": false
+                      }
+                    ]
+                  }
+                ]
+              },
+              "dimmed": false,
+              "hidden": false,
+              "list": {
+                "kind": "connection",
+                "cells": {
+                  "address": "192.168.77.11",
+                  "belongs_to": "Line runtime",
+                  "kind": "Connection",
+                  "name": "internal_port_851",
+                  "state": "Connected",
+                  "type": "ADS client"
+                }
+              }
+            }
+          ],
+          "branches": [
+            {
+              "id": "trust-fleet-v1:WyJydW50aW1lIiwicGFuZWwiLG51bGwsImF0OnRjcDovLzE5Mi4xNjguNzcuMTA6NTY4MCJd#ads",
+              "protocol": "ads",
+              "label": "ADS",
+              "wire": {
+                "proven": true,
+                "live": true,
+                "tone": "ok",
+                "arrow": "none",
+                "secure": false
+              },
+              "cards": [
+                {
+                  "item": "trust-fleet-v1:WyJlbmRwb2ludCIsInBhbmVsIixudWxsLCJhdDp0Y3A6Ly8xOTIuMTY4Ljc3LjEwOjU2ODAiLCJlbmRwb2ludDphdDp0Y3A6Ly8xOTIuMTY4Ljc3LjEwOjU2ODA6YWRzIl0",
+                  "connection": "trust-fleet-v1:WyJlbmRwb2ludCIsInBhbmVsIixudWxsLCJhdDp0Y3A6Ly8xOTIuMTY4Ljc3LjEwOjU2ODAiLCJlbmRwb2ludDphdDp0Y3A6Ly8xOTIuMTY4Ljc3LjEwOjU2ODA6YWRzIl0",
+                  "protocol": "ads",
+                  "name": "internal_port_301",
+                  "address": "192.168.77.11",
+                  "state": {
+                    "word": "Connected",
+                    "tone": "ok",
+                    "live": true
+                  },
+                  "marks": [],
+                  "wire": {
+                    "proven": true,
+                    "live": true,
+                    "tone": "ok",
+                    "arrow": "none",
+                    "secure": false
+                  },
+                  "dimmed": false,
+                  "hidden": false
+                },
+                {
+                  "item": "trust-fleet-v1:WyJlbmRwb2ludCIsInBhbmVsIixudWxsLCJhdDp0Y3A6Ly8xOTIuMTY4Ljc3LjEwOjU2ODAiLCJlbmRwb2ludDphdDp0Y3A6Ly8xOTIuMTY4Ljc3LjEwOjU2ODA6YWRzOjEiXQ",
+                  "connection": "trust-fleet-v1:WyJlbmRwb2ludCIsInBhbmVsIixudWxsLCJhdDp0Y3A6Ly8xOTIuMTY4Ljc3LjEwOjU2ODAiLCJlbmRwb2ludDphdDp0Y3A6Ly8xOTIuMTY4Ljc3LjEwOjU2ODA6YWRzOjEiXQ",
+                  "protocol": "ads",
+                  "name": "internal_port_851",
+                  "address": "192.168.77.11",
+                  "state": {
+                    "word": "Connected",
+                    "tone": "ok",
+                    "live": true
+                  },
+                  "marks": [],
+                  "wire": {
+                    "proven": true,
+                    "live": true,
+                    "tone": "ok",
+                    "arrow": "none",
+                    "secure": false
+                  },
+                  "dimmed": false,
+                  "hidden": false
+                }
+              ],
+              "chain": false,
+              "summary": {
+                "word": "2 connected",
+                "tone": "ok",
+                "live": true
+              },
+              "folded": false
+            }
+          ],
+          "services": [
+            {
+              "item": "trust-fleet-v1:WyJlbmRwb2ludCIsInBhbmVsIixudWxsLCJhdDp0Y3A6Ly8xOTIuMTY4Ljc3LjEwOjU2ODAiLCJlbmRwb2ludDphdDp0Y3A6Ly8xOTIuMTY4Ljc3LjEwOjU2ODA6b3BjdWEiXQ",
+              "protocol": "opcua",
+              "label": "OPC UA",
+              "name": "OPC UA server",
+              "state": {
+                "word": "On",
+                "tone": "ok",
+                "live": true
+              },
+              "marks": [],
+              "dimmed": false,
+              "hidden": false
+            },
+            {
+              "item": "trust-fleet-v1:WyJlbmRwb2ludCIsInBhbmVsIixudWxsLCJhdDp0Y3A6Ly8xOTIuMTY4Ljc3LjEwOjU2ODAiLCJlbmRwb2ludDphdDp0Y3A6Ly8xOTIuMTY4Ljc3LjEwOjU2ODA6YWRzX3NlcnZlciJd",
+              "protocol": "ads_server",
+              "label": "ADS",
+              "name": "ADS server",
+              "state": {
+                "word": "On",
+                "tone": "ok",
+                "live": true
+              },
+              "marks": [],
+              "dimmed": false,
+              "hidden": false
             }
           ],
           "hover": {
@@ -1181,51 +1265,84 @@
               },
               {
                 "label": "Connections",
-                "value": "3",
-                "wide": false
-              },
-              {
-                "label": "Detail",
-                "value": "Runtime answered fleet.topology.",
+                "value": "4",
                 "wide": false
               }
             ]
           },
           "inspector": {
             "breadcrumb": "Devices & Connections / Runtime",
-            "kind": "Runtime",
+            "kind": "truST runtime on 192.168.77.10",
             "title": "Line runtime",
             "health": {
               "word": "Running",
               "tone": "ok",
               "live": true
             },
+            "tiles": [
+              {
+                "label": "Cycle",
+                "value": "4.2 ms",
+                "note": "Longest 4.9 ms"
+              },
+              {
+                "label": "Up for",
+                "value": "6 h 14 min",
+                "note": "No faults",
+                "tone": "ok"
+              }
+            ],
             "primary": [
               {
-                "id": "connect",
-                "label": "Connect",
-                "enabled": true,
-                "emphasis": "primary",
+                "id": "program_stop",
+                "label": "Stop",
+                "enabled": false,
+                "reason": "This runtime ends its process at Stop, so nothing could start it again.",
+                "emphasis": "quiet",
                 "op": {
                   "kind": "rust",
-                  "action": "runtime.connect",
+                  "action": "runtime.program_stop",
                   "payload": {
                     "endpoint": "tcp://192.168.77.10:5680",
-                    "label": "Line runtime",
-                    "runtime": "trust-fleet-v1:WyJydW50aW1lIiwiaG9zdDp0cnVzdC1waSIsbnVsbCwicnVudGltZS1hIiwidGNwOi8vMTkyLjE2OC43Ny4xMDo1NjgwIl0"
+                    "expected": {
+                      "held": false,
+                      "state": "running"
+                    },
+                    "runtime": "trust-fleet-v1:WyJydW50aW1lIiwicGFuZWwiLG51bGwsImF0OnRjcDovLzE5Mi4xNjguNzcuMTA6NTY4MCJd"
                   }
                 }
               },
               {
                 "id": "live_values",
                 "label": "Live Values",
-                "enabled": false,
-                "reason": "Connect to this runtime to see its live values.",
-                "emphasis": "quiet",
+                "enabled": true,
+                "emphasis": "secondary",
                 "op": {
                   "kind": "host",
                   "effect": {
-                    "kind": "open_live_values"
+                    "kind": "open_live_values",
+                    "connect": {
+                      "endpoint": "tcp://192.168.77.10:5680",
+                      "label": "Line runtime"
+                    }
+                  }
+                }
+              },
+              {
+                "id": "transfer",
+                "label": "Online Change",
+                "enabled": true,
+                "emphasis": "secondary",
+                "op": {
+                  "kind": "host",
+                  "effect": {
+                    "kind": "control",
+                    "target": {
+                      "id": "tcp://192.168.77.10:5680",
+                      "endpoint": "tcp://192.168.77.10:5680",
+                      "label": "Line runtime"
+                    },
+                    "control": "onlineChange"
                   }
                 }
               },
@@ -1237,22 +1354,13 @@
                 "op": {
                   "kind": "host",
                   "effect": {
-                    "kind": "debug",
-                    "endpoint": "tcp://192.168.77.10:5680"
-                  }
-                }
-              },
-              {
-                "id": "deploy",
-                "label": "Deploy",
-                "enabled": false,
-                "reason": "Deploy is not available for this target yet.",
-                "emphasis": "quiet",
-                "op": {
-                  "kind": "rust",
-                  "action": "runtime.deploy",
-                  "payload": {
-                    "runtime": "trust-fleet-v1:WyJydW50aW1lIiwiaG9zdDp0cnVzdC1waSIsbnVsbCwicnVudGltZS1hIiwidGNwOi8vMTkyLjE2OC43Ny4xMDo1NjgwIl0"
+                    "kind": "control",
+                    "target": {
+                      "id": "tcp://192.168.77.10:5680",
+                      "endpoint": "tcp://192.168.77.10:5680",
+                      "label": "Line runtime"
+                    },
+                    "control": "debug"
                   }
                 }
               }
@@ -1267,19 +1375,11 @@
                   "kind": "host",
                   "effect": {
                     "kind": "set_run_target",
-                    "id": "tcp://192.168.77.10:5680"
-                  }
-                }
-              },
-              {
-                "id": "settings",
-                "label": "Settings",
-                "enabled": true,
-                "emphasis": "secondary",
-                "op": {
-                  "kind": "host",
-                  "effect": {
-                    "kind": "open_runtime_settings"
+                    "target": {
+                      "id": "tcp://192.168.77.10:5680",
+                      "endpoint": "tcp://192.168.77.10:5680",
+                      "label": "Line runtime"
+                    }
                   }
                 }
               },
@@ -1292,20 +1392,21 @@
                   "kind": "rust",
                   "action": "runtime.identify",
                   "payload": {
-                    "runtime": "trust-fleet-v1:WyJydW50aW1lIiwiaG9zdDp0cnVzdC1waSIsbnVsbCwicnVudGltZS1hIiwidGNwOi8vMTkyLjE2OC43Ny4xMDo1NjgwIl0"
+                    "runtime": "trust-fleet-v1:WyJydW50aW1lIiwicGFuZWwiLG51bGwsImF0OnRjcDovLzE5Mi4xNjguNzcuMTA6NTY4MCJd"
                   }
                 }
               },
               {
-                "id": "focus",
-                "label": "Focus",
+                "id": "connect",
+                "label": "Connect",
                 "enabled": true,
                 "emphasis": "secondary",
                 "op": {
-                  "kind": "ui",
-                  "ui": {
-                    "kind": "focus",
-                    "item": "trust-fleet-v1:WyJydW50aW1lIiwiaG9zdDp0cnVzdC1waSIsbnVsbCwicnVudGltZS1hIiwidGNwOi8vMTkyLjE2OC43Ny4xMDo1NjgwIl0"
+                  "kind": "host",
+                  "effect": {
+                    "kind": "connect",
+                    "endpoint": "tcp://192.168.77.10:5680",
+                    "label": "Line runtime"
                   }
                 }
               }
@@ -1314,46 +1415,10 @@
               {
                 "rows": [
                   {
-                    "label": "State",
-                    "value": "Running · Runtime answered fleet.topology.",
-                    "tone": "ok",
-                    "wide": false
-                  },
-                  {
-                    "label": "Run target",
-                    "value": "Not selected",
-                    "wide": false
-                  },
-                  {
-                    "label": "Cycle",
-                    "value": "4.2 ms · max 4.9 ms",
-                    "wide": false
-                  },
-                  {
                     "label": "Address",
                     "value": "192.168.77.10:5680",
                     "wide": false,
                     "copy": "192.168.77.10:5680"
-                  },
-                  {
-                    "label": "Up for",
-                    "value": "6 h 14 min",
-                    "wide": false
-                  },
-                  {
-                    "label": "Faults",
-                    "value": "0 faults",
-                    "wide": false
-                  },
-                  {
-                    "label": "Access",
-                    "value": "Admin · may write and force",
-                    "wide": false
-                  },
-                  {
-                    "label": "Connections",
-                    "value": "3",
-                    "wide": false
                   }
                 ]
               }
@@ -1371,8 +1436,79 @@
                   "kind": "open",
                   "pane": {
                     "kind": "add",
-                    "runtime": "trust-fleet-v1:WyJydW50aW1lIiwiaG9zdDp0cnVzdC1waSIsbnVsbCwicnVudGltZS1hIiwidGNwOi8vMTkyLjE2OC43Ny4xMDo1NjgwIl0"
+                    "runtime": "trust-fleet-v1:WyJydW50aW1lIiwicGFuZWwiLG51bGwsImF0OnRjcDovLzE5Mi4xNjguNzcuMTA6NTY4MCJd"
                   }
+                }
+              }
+            },
+            {
+              "id": "program_stop",
+              "label": "Stop",
+              "enabled": false,
+              "reason": "This runtime ends its process at Stop, so nothing could start it again.",
+              "emphasis": "quiet",
+              "op": {
+                "kind": "rust",
+                "action": "runtime.program_stop",
+                "payload": {
+                  "endpoint": "tcp://192.168.77.10:5680",
+                  "expected": {
+                    "held": false,
+                    "state": "running"
+                  },
+                  "runtime": "trust-fleet-v1:WyJydW50aW1lIiwicGFuZWwiLG51bGwsImF0OnRjcDovLzE5Mi4xNjguNzcuMTA6NTY4MCJd"
+                }
+              }
+            },
+            {
+              "id": "live_values",
+              "label": "Live Values",
+              "enabled": true,
+              "emphasis": "secondary",
+              "op": {
+                "kind": "host",
+                "effect": {
+                  "kind": "open_live_values",
+                  "connect": {
+                    "endpoint": "tcp://192.168.77.10:5680",
+                    "label": "Line runtime"
+                  }
+                }
+              }
+            },
+            {
+              "id": "transfer",
+              "label": "Online Change",
+              "enabled": true,
+              "emphasis": "secondary",
+              "op": {
+                "kind": "host",
+                "effect": {
+                  "kind": "control",
+                  "target": {
+                    "id": "tcp://192.168.77.10:5680",
+                    "endpoint": "tcp://192.168.77.10:5680",
+                    "label": "Line runtime"
+                  },
+                  "control": "onlineChange"
+                }
+              }
+            },
+            {
+              "id": "debug",
+              "label": "Debug",
+              "enabled": true,
+              "emphasis": "secondary",
+              "op": {
+                "kind": "host",
+                "effect": {
+                  "kind": "control",
+                  "target": {
+                    "id": "tcp://192.168.77.10:5680",
+                    "endpoint": "tcp://192.168.77.10:5680",
+                    "label": "Line runtime"
+                  },
+                  "control": "debug"
                 }
               }
             },
@@ -1385,54 +1521,37 @@
                 "kind": "host",
                 "effect": {
                   "kind": "set_run_target",
-                  "id": "tcp://192.168.77.10:5680"
-                }
-              }
-            },
-            {
-              "id": "settings",
-              "label": "Settings",
-              "enabled": true,
-              "emphasis": "secondary",
-              "op": {
-                "kind": "host",
-                "effect": {
-                  "kind": "open_runtime_settings"
-                }
-              }
-            },
-            {
-              "id": "focus",
-              "label": "Focus",
-              "enabled": true,
-              "emphasis": "secondary",
-              "op": {
-                "kind": "ui",
-                "ui": {
-                  "kind": "focus",
-                  "item": "trust-fleet-v1:WyJydW50aW1lIiwiaG9zdDp0cnVzdC1waSIsbnVsbCwicnVudGltZS1hIiwidGNwOi8vMTkyLjE2OC43Ny4xMDo1NjgwIl0"
-                }
-              }
-            }
-          ],
-          "slots": [
-            {
-              "id": "add_connection",
-              "label": "Add connection",
-              "enabled": true,
-              "emphasis": "secondary",
-              "op": {
-                "kind": "ui",
-                "ui": {
-                  "kind": "open",
-                  "pane": {
-                    "kind": "add",
-                    "runtime": "trust-fleet-v1:WyJydW50aW1lIiwiaG9zdDp0cnVzdC1waSIsbnVsbCwicnVudGltZS1hIiwidGNwOi8vMTkyLjE2OC43Ny4xMDo1NjgwIl0"
+                  "target": {
+                    "id": "tcp://192.168.77.10:5680",
+                    "endpoint": "tcp://192.168.77.10:5680",
+                    "label": "Line runtime"
                   }
                 }
               }
             }
           ],
+          "slot": {
+            "label": "Connect a device to Line runtime",
+            "word": "Device",
+            "actions": [
+              {
+                "id": "add_connection",
+                "label": "Connect a device to Line runtime",
+                "enabled": true,
+                "emphasis": "secondary",
+                "op": {
+                  "kind": "ui",
+                  "ui": {
+                    "kind": "open",
+                    "pane": {
+                      "kind": "add",
+                      "runtime": "trust-fleet-v1:WyJydW50aW1lIiwicGFuZWwiLG51bGwsImF0OnRjcDovLzE5Mi4xNjguNzcuMTA6NTY4MCJd"
+                    }
+                  }
+                }
+              }
+            ]
+          },
           "dimmed": false,
           "hidden": false,
           "list": {
@@ -1440,7 +1559,6 @@
             "cells": {
               "address": "192.168.77.10:5680",
               "belongs_to": "Computer 192.168.77.10",
-              "detail": "Runtime answered fleet.topology.",
               "kind": "Runtime",
               "name": "Line runtime",
               "state": "Running",
@@ -1474,7 +1592,7 @@
           },
           {
             "label": "Connections",
-            "value": "3",
+            "value": "4",
             "wide": false
           }
         ]
@@ -1488,6 +1606,7 @@
           "tone": "ok",
           "live": true
         },
+        "tiles": [],
         "primary": [],
         "secondary": [
           {
@@ -1506,6 +1625,17 @@
         ],
         "sections": [
           {
+            "heading": "Runtimes",
+            "rows": [
+              {
+                "label": "Line runtime",
+                "value": "Running",
+                "tone": "ok",
+                "wide": false
+              }
+            ]
+          },
+          {
             "rows": [
               {
                 "label": "Address",
@@ -1513,19 +1643,8 @@
                 "wide": false
               },
               {
-                "label": "State",
-                "value": "Reachable",
-                "tone": "ok",
-                "wide": false
-              },
-              {
-                "label": "Runtimes",
-                "value": "1",
-                "wide": false
-              },
-              {
-                "label": "Connections",
-                "value": "3",
+                "label": "Reached over",
+                "value": "TCP",
                 "wide": false
               },
               {
@@ -1542,24 +1661,51 @@
           }
         ]
       },
-      "slots": [
-        {
-          "id": "set_up_runtime",
-          "label": "Set up runtime",
-          "enabled": true,
-          "emphasis": "secondary",
-          "op": {
-            "kind": "ui",
-            "ui": {
-              "kind": "open",
-              "pane": {
-                "kind": "add",
-                "host": "trust-fleet-v1:WyJob3N0IiwiaG9zdDp0cnVzdC1waSJd"
+      "slot": {
+        "label": "Add a runtime on 192.168.77.10",
+        "word": "Runtime",
+        "actions": [
+          {
+            "id": "install",
+            "label": "Install truST",
+            "enabled": true,
+            "emphasis": "secondary",
+            "op": {
+              "kind": "rust",
+              "action": "form.open",
+              "payload": {
+                "computer": "192.168.77.10",
+                "setup": "install"
+              }
+            }
+          },
+          {
+            "id": "connect_runtime",
+            "label": "It runs truST already",
+            "enabled": true,
+            "emphasis": "secondary",
+            "op": {
+              "kind": "rust",
+              "action": "form.open",
+              "payload": {
+                "computer": "192.168.77.10",
+                "setup": "connect"
               }
             }
           }
+        ]
+      },
+      "route": {
+        "label": "TCP",
+        "word": "Reachable",
+        "wire": {
+          "proven": true,
+          "live": false,
+          "tone": "ok",
+          "arrow": "none",
+          "secure": false
         }
-      ],
+      },
       "dimmed": false,
       "hidden": false,
       "list": {
@@ -1579,82 +1725,80 @@
   "devices": [],
   "links": [],
   "mesh": [],
-  "usb": {
-    "heading": "",
-    "items": []
+  "shared": [],
+  "peers": [],
+  "shelf": {
+    "open": false,
+    "title": "Found around this computer",
+    "cards": [],
+    "known_heading": "On the canvas already",
+    "actions": [
+      {
+        "id": "options",
+        "label": "Options",
+        "enabled": true,
+        "emphasis": "quiet",
+        "op": {
+          "kind": "ui",
+          "ui": {
+            "kind": "open",
+            "pane": {
+              "kind": "search_options"
+            }
+          }
+        }
+      }
+    ],
+    "close": {
+      "id": "close",
+      "label": "Close",
+      "enabled": true,
+      "emphasis": "quiet",
+      "op": {
+        "kind": "search",
+        "request": {
+          "verb": "close"
+        }
+      }
+    },
+    "put_aside": "Not now"
   },
   "add": {
-    "title": "Add device or connection",
+    "title": "Add to line1",
     "target": {
-      "id": "runtime:local",
+      "id": "trust-fleet-v1:WyJydW50aW1lIiwicGFuZWwiLG51bGwsInNpbXVsYXRvciJd",
       "name": "Simulator"
     },
     "runtime_choices": [
       {
-        "id": "runtime:local",
+        "id": "trust-fleet-v1:WyJydW50aW1lIiwicGFuZWwiLG51bGwsInNpbXVsYXRvciJd",
         "name": "Simulator"
       },
       {
-        "id": "trust-fleet-v1:WyJydW50aW1lIiwiaG9zdDp0cnVzdC1waSIsbnVsbCwicnVudGltZS1hIiwidGNwOi8vMTkyLjE2OC43Ny4xMDo1NjgwIl0",
+        "id": "trust-fleet-v1:WyJydW50aW1lIiwicGFuZWwiLG51bGwsImF0OnRjcDovLzE5Mi4xNjguNzcuMTA6NTY4MCJd",
         "name": "Line runtime"
       }
     ],
-    "discover": {
-      "id": "discover",
-      "label": "Discover devices and runtimes",
-      "enabled": true,
-      "emphasis": "secondary",
-      "op": {
-        "kind": "ui",
-        "ui": {
-          "kind": "open",
-          "pane": {
-            "kind": "discover"
-          }
-        }
-      }
-    },
-    "discover_help": "Scan first when hardware is already on the network.",
-    "found_heading": "Found on the network",
-    "found": [],
+    "found_heading": "Found around this computer",
     "runtimes": {
       "label": "Runtimes",
       "advanced": false,
       "entries": [
         {
-          "protocol": "runtime.connect",
-          "title": "Connect existing runtime",
+          "protocol": "computer",
+          "title": "Raspberry Pi or Linux computer",
           "badge": "Computer",
-          "purpose": "Use a runtime already running on another computer or controller.",
+          "purpose": "truST is installed there from here, over SSH.",
           "action": {
-            "id": "runtime.connect",
-            "label": "Connect existing runtime",
+            "id": "computer",
+            "label": "Raspberry Pi or Linux computer",
             "enabled": true,
             "emphasis": "secondary",
             "op": {
               "kind": "rust",
               "action": "form.open",
               "payload": {
-                "setup": "connect"
-              }
-            }
-          }
-        },
-        {
-          "protocol": "runtime.local",
-          "title": "Run a runtime on this computer",
-          "badge": "Computer",
-          "purpose": "Create a managed runtime project here, then select it as the Target and click Start.",
-          "action": {
-            "id": "runtime.local",
-            "label": "Run a runtime on this computer",
-            "enabled": true,
-            "emphasis": "secondary",
-            "op": {
-              "kind": "rust",
-              "action": "form.open",
-              "payload": {
-                "setup": "local"
+                "setup": "computer"
               }
             }
           }
@@ -1671,65 +1815,51 @@
             "emphasis": "secondary",
             "op": {
               "kind": "rust",
-              "action": "runtime.install_chip",
+              "action": "form.open",
               "payload": {
-                "chip": "esp32c6"
+                "prefill": {
+                  "chip": "esp32c6"
+                },
+                "setup": "chip"
               }
             }
           }
         },
         {
-          "protocol": "chip.stm32u5a9",
-          "title": "STM32U5A9",
-          "badge": "Chip",
-          "purpose": "truST firmware · USB",
+          "protocol": "runtime.local",
+          "title": "Runtime on this computer",
+          "badge": "Computer",
+          "purpose": "Runs your program here, without extra hardware.",
           "action": {
-            "id": "chip.stm32u5a9",
-            "label": "STM32U5A9",
+            "id": "runtime.local",
+            "label": "Runtime on this computer",
             "enabled": true,
             "emphasis": "secondary",
             "op": {
               "kind": "rust",
-              "action": "runtime.install_chip",
+              "action": "form.open",
               "payload": {
-                "chip": "stm32u5a9"
+                "setup": "local"
               }
             }
           }
         },
         {
-          "protocol": "runtime.ssh",
-          "title": "Install over SSH",
+          "protocol": "runtime.connect",
+          "title": "Runtime you already have",
           "badge": "Computer",
-          "purpose": "Install on another computer over SSH.",
+          "purpose": "Connect to it by its address.",
           "action": {
-            "id": "runtime.ssh",
-            "label": "Install over SSH",
-            "enabled": false,
-            "reason": "Available in a later release.",
-            "emphasis": "quiet",
+            "id": "runtime.connect",
+            "label": "Runtime you already have",
+            "enabled": true,
+            "emphasis": "secondary",
             "op": {
               "kind": "rust",
-              "action": "runtime.install_ssh",
-              "payload": {}
-            }
-          }
-        },
-        {
-          "protocol": "runtime.docker",
-          "title": "Run in Docker",
-          "badge": "Computer",
-          "purpose": "Run the runtime as a container.",
-          "action": {
-            "id": "runtime.docker",
-            "label": "Run in Docker",
-            "enabled": false,
-            "reason": "Available in a later release.",
-            "emphasis": "quiet",
-            "op": {
-              "kind": "rust",
-              "action": "runtime.run_docker",
-              "payload": {}
+              "action": "form.open",
+              "payload": {
+                "setup": "connect"
+              }
             }
           }
         }
@@ -1744,7 +1874,7 @@
             "protocol": "modbus_tcp",
             "title": "Modbus",
             "badge": "MB",
-            "purpose": "Connect PLCs, drives, meters, and remote I/O.",
+            "purpose": "Drives, meters, remote I/O and other PLCs.",
             "action": {
               "id": "modbus_tcp",
               "label": "Modbus",
@@ -1755,7 +1885,7 @@
                 "action": "form.open",
                 "payload": {
                   "protocol": "modbus_tcp",
-                  "runtime": "runtime:local"
+                  "runtime": "trust-fleet-v1:WyJydW50aW1lIiwicGFuZWwiLG51bGwsInNpbXVsYXRvciJd"
                 }
               }
             }
@@ -1764,7 +1894,7 @@
             "protocol": "ethercat",
             "title": "EtherCAT",
             "badge": "EC",
-            "purpose": "Connect EtherCAT drives, terminals, or remote I/O.",
+            "purpose": "Drives, terminals and remote I/O on EtherCAT.",
             "action": {
               "id": "ethercat",
               "label": "EtherCAT",
@@ -1775,7 +1905,7 @@
                 "action": "form.open",
                 "payload": {
                   "protocol": "ethercat",
-                  "runtime": "runtime:local"
+                  "runtime": "trust-fleet-v1:WyJydW50aW1lIiwicGFuZWwiLG51bGwsInNpbXVsYXRvciJd"
                 }
               }
             }
@@ -1784,7 +1914,7 @@
             "protocol": "gpio",
             "title": "GPIO",
             "badge": "IO",
-            "purpose": "Use Raspberry Pi or Linux controller pins.",
+            "purpose": "The pins of a Raspberry Pi or another Linux board.",
             "action": {
               "id": "gpio",
               "label": "GPIO",
@@ -1795,7 +1925,87 @@
                 "action": "form.open",
                 "payload": {
                   "protocol": "gpio",
-                  "runtime": "runtime:local"
+                  "runtime": "trust-fleet-v1:WyJydW50aW1lIiwicGFuZWwiLG51bGwsInNpbXVsYXRvciJd"
+                }
+              }
+            }
+          },
+          {
+            "protocol": "analog",
+            "title": "Analog I/O",
+            "badge": "AN",
+            "purpose": "Voltages at the analog lines of a board.",
+            "action": {
+              "id": "analog",
+              "label": "Analog I/O",
+              "enabled": true,
+              "emphasis": "secondary",
+              "op": {
+                "kind": "rust",
+                "action": "form.open",
+                "payload": {
+                  "protocol": "analog",
+                  "runtime": "trust-fleet-v1:WyJydW50aW1lIiwicGFuZWwiLG51bGwsInNpbXVsYXRvciJd"
+                }
+              }
+            }
+          },
+          {
+            "protocol": "pwm",
+            "title": "PWM outputs",
+            "badge": "PWM",
+            "purpose": "Dim, heat or drive a motor by switching fast.",
+            "action": {
+              "id": "pwm",
+              "label": "PWM outputs",
+              "enabled": true,
+              "emphasis": "secondary",
+              "op": {
+                "kind": "rust",
+                "action": "form.open",
+                "payload": {
+                  "protocol": "pwm",
+                  "runtime": "trust-fleet-v1:WyJydW50aW1lIiwicGFuZWwiLG51bGwsInNpbXVsYXRvciJd"
+                }
+              }
+            }
+          },
+          {
+            "protocol": "counter",
+            "title": "Counters",
+            "badge": "CNT",
+            "purpose": "Count pulses, or follow an encoder.",
+            "action": {
+              "id": "counter",
+              "label": "Counters",
+              "enabled": true,
+              "emphasis": "secondary",
+              "op": {
+                "kind": "rust",
+                "action": "form.open",
+                "payload": {
+                  "protocol": "counter",
+                  "runtime": "trust-fleet-v1:WyJydW50aW1lIiwicGFuZWwiLG51bGwsInNpbXVsYXRvciJd"
+                }
+              }
+            }
+          },
+          {
+            "protocol": "can",
+            "title": "CAN",
+            "badge": "CAN",
+            "purpose": "Messages of drives, sensors and vehicles on a CAN bus.",
+            "action": {
+              "id": "can",
+              "label": "CAN",
+              "enabled": true,
+              "emphasis": "secondary",
+              "op": {
+                "kind": "rust",
+                "action": "form.open",
+                "payload": {
+                  "protocol": "can",
+                  "runtime": "trust-fleet-v1:WyJydW50aW1lIiwicGFuZWwiLG51bGwsInNpbXVsYXRvciJd"
                 }
               }
             }
@@ -1804,7 +2014,7 @@
             "protocol": "simulated",
             "title": "Simulated I/O",
             "badge": "SIM",
-            "purpose": "Practice and test without hardware.",
+            "purpose": "Practise and test without hardware.",
             "action": {
               "id": "simulated",
               "label": "Simulated I/O",
@@ -1815,7 +2025,7 @@
                 "action": "form.open",
                 "payload": {
                   "protocol": "simulated",
-                  "runtime": "runtime:local"
+                  "runtime": "trust-fleet-v1:WyJydW50aW1lIiwicGFuZWwiLG51bGwsInNpbXVsYXRvciJd"
                 }
               }
             }
@@ -1824,7 +2034,7 @@
             "protocol": "loopback",
             "title": "Loopback I/O",
             "badge": "LOOP",
-            "purpose": "Echo outputs back into inputs for quick checks.",
+            "purpose": "Copies outputs back to inputs, for a quick check.",
             "action": {
               "id": "loopback",
               "label": "Loopback I/O",
@@ -1835,7 +2045,7 @@
                 "action": "form.open",
                 "payload": {
                   "protocol": "loopback",
-                  "runtime": "runtime:local"
+                  "runtime": "trust-fleet-v1:WyJydW50aW1lIiwicGFuZWwiLG51bGwsInNpbXVsYXRvciJd"
                 }
               }
             }
@@ -1850,7 +2060,7 @@
             "protocol": "opcua_client",
             "title": "OPC UA client",
             "badge": "UA IN",
-            "purpose": "Read selected tags from another OPC UA server.",
+            "purpose": "Read and write tags of another OPC UA server.",
             "action": {
               "id": "opcua_client",
               "label": "OPC UA client",
@@ -1861,7 +2071,7 @@
                 "action": "form.open",
                 "payload": {
                   "protocol": "opcua_client",
-                  "runtime": "runtime:local"
+                  "runtime": "trust-fleet-v1:WyJydW50aW1lIiwicGFuZWwiLG51bGwsInNpbXVsYXRvciJd"
                 }
               }
             }
@@ -1870,7 +2080,7 @@
             "protocol": "ads",
             "title": "ADS client",
             "badge": "ADS IN",
-            "purpose": "Read tags from a TwinCAT or ADS PLC.",
+            "purpose": "Read and write tags of a TwinCAT PLC.",
             "action": {
               "id": "ads",
               "label": "ADS client",
@@ -1881,7 +2091,47 @@
                 "action": "form.open",
                 "payload": {
                   "protocol": "ads",
-                  "runtime": "runtime:local"
+                  "runtime": "trust-fleet-v1:WyJydW50aW1lIiwicGFuZWwiLG51bGwsInNpbXVsYXRvciJd"
+                }
+              }
+            }
+          },
+          {
+            "protocol": "s7",
+            "title": "Siemens S7",
+            "badge": "S7",
+            "purpose": "Read and write values of an S7-300, 400, 1200 or 1500.",
+            "action": {
+              "id": "s7",
+              "label": "Siemens S7",
+              "enabled": true,
+              "emphasis": "secondary",
+              "op": {
+                "kind": "rust",
+                "action": "form.open",
+                "payload": {
+                  "protocol": "s7",
+                  "runtime": "trust-fleet-v1:WyJydW50aW1lIiwicGFuZWwiLG51bGwsInNpbXVsYXRvciJd"
+                }
+              }
+            }
+          },
+          {
+            "protocol": "enip",
+            "title": "EtherNet/IP",
+            "badge": "EIP",
+            "purpose": "Read and write tags of a Rockwell Logix controller.",
+            "action": {
+              "id": "enip",
+              "label": "EtherNet/IP",
+              "enabled": true,
+              "emphasis": "secondary",
+              "op": {
+                "kind": "rust",
+                "action": "form.open",
+                "payload": {
+                  "protocol": "enip",
+                  "runtime": "trust-fleet-v1:WyJydW50aW1lIiwicGFuZWwiLG51bGwsInNpbXVsYXRvciJd"
                 }
               }
             }
@@ -1896,7 +2146,7 @@
             "protocol": "opcua",
             "title": "OPC UA server",
             "badge": "UA OUT",
-            "purpose": "Share truST values with SCADA, HMI, or historians.",
+            "purpose": "Let SCADA, HMI and historians read this runtime.",
             "action": {
               "id": "opcua",
               "label": "OPC UA server",
@@ -1907,7 +2157,7 @@
                 "action": "form.open",
                 "payload": {
                   "protocol": "opcua",
-                  "runtime": "runtime:local"
+                  "runtime": "trust-fleet-v1:WyJydW50aW1lIiwicGFuZWwiLG51bGwsInNpbXVsYXRvciJd"
                 }
               }
             }
@@ -1916,7 +2166,7 @@
             "protocol": "ads_server",
             "title": "ADS server",
             "badge": "ADS OUT",
-            "purpose": "Share truST values with TwinCAT or ADS clients.",
+            "purpose": "Let a TwinCAT PLC read this runtime.",
             "action": {
               "id": "ads_server",
               "label": "ADS server",
@@ -1927,7 +2177,7 @@
                 "action": "form.open",
                 "payload": {
                   "protocol": "ads_server",
-                  "runtime": "runtime:local"
+                  "runtime": "trust-fleet-v1:WyJydW50aW1lIiwicGFuZWwiLG51bGwsInNpbXVsYXRvciJd"
                 }
               }
             }
@@ -1942,7 +2192,7 @@
             "protocol": "mqtt",
             "title": "MQTT broker",
             "badge": "MQTT",
-            "purpose": "Send and receive process values through MQTT topics.",
+            "purpose": "Send and receive values through an MQTT broker.",
             "action": {
               "id": "mqtt",
               "label": "MQTT broker",
@@ -1953,7 +2203,35 @@
                 "action": "form.open",
                 "payload": {
                   "protocol": "mqtt",
-                  "runtime": "runtime:local"
+                  "runtime": "trust-fleet-v1:WyJydW50aW1lIiwicGFuZWwiLG51bGwsInNpbXVsYXRvciJd"
+                }
+              }
+            }
+          }
+        ]
+      },
+      {
+        "label": "Simulation",
+        "advanced": false,
+        "entries": [
+          {
+            "protocol": "plant",
+            "title": "Simulated plant",
+            "badge": "PLANT",
+            "purpose": "A tank, a heater or a drive that your program controls without any hardware.",
+            "action": {
+              "id": "plant",
+              "label": "Simulated plant",
+              "enabled": true,
+              "emphasis": "secondary",
+              "op": {
+                "kind": "ui",
+                "ui": {
+                  "kind": "open",
+                  "pane": {
+                    "kind": "plant",
+                    "runtime": "trust-fleet-v1:WyJydW50aW1lIiwicGFuZWwiLG51bGwsInNpbXVsYXRvciJd"
+                  }
                 }
               }
             }
@@ -1966,12 +2244,12 @@
         "entries": [
           {
             "protocol": "mesh",
-            "title": "Mesh / Zenoh",
+            "title": "Mesh",
             "badge": "MESH",
-            "purpose": "Configure a peer network; no live link is active until a runtime reports one.",
+            "purpose": "Share variables with other truST runtimes.",
             "action": {
               "id": "mesh",
-              "label": "Mesh / Zenoh",
+              "label": "Mesh",
               "enabled": true,
               "emphasis": "secondary",
               "op": {
@@ -1979,7 +2257,7 @@
                 "action": "form.open",
                 "payload": {
                   "protocol": "mesh",
-                  "runtime": "runtime:local"
+                  "runtime": "trust-fleet-v1:WyJydW50aW1lIiwicGFuZWwiLG51bGwsInNpbXVsYXRvciJd"
                 }
               }
             }
@@ -1988,7 +2266,7 @@
             "protocol": "openot",
             "title": "OpenOT",
             "badge": "OT",
-            "purpose": "Configure OpenOT evidence output; no evidence is published until a runtime reports one.",
+            "purpose": "Publish what happens in this runtime for OpenOT.",
             "action": {
               "id": "openot",
               "label": "OpenOT",
@@ -1999,7 +2277,7 @@
                 "action": "form.open",
                 "payload": {
                   "protocol": "openot",
-                  "runtime": "runtime:local"
+                  "runtime": "trust-fleet-v1:WyJydW50aW1lIiwicGFuZWwiLG51bGwsInNpbXVsYXRvciJd"
                 }
               }
             }
@@ -2008,7 +2286,7 @@
             "protocol": "realtime_t0",
             "title": "Realtime T0",
             "badge": "RT",
-            "purpose": "Configure deterministic same-host exchange; no live exchange runs until a runtime reports one.",
+            "purpose": "Give the cycle real-time priority on its computer.",
             "action": {
               "id": "realtime_t0",
               "label": "Realtime T0",
@@ -2019,7 +2297,7 @@
                 "action": "form.open",
                 "payload": {
                   "protocol": "realtime_t0",
-                  "runtime": "runtime:local"
+                  "runtime": "trust-fleet-v1:WyJydW50aW1lIiwicGFuZWwiLG51bGwsInNpbXVsYXRvciJd"
                 }
               }
             }
@@ -2028,7 +2306,7 @@
             "protocol": "runtime_cloud",
             "title": "Runtime cloud",
             "badge": "CLOUD",
-            "purpose": "Configure federation policy; no live link is active until a runtime reports one.",
+            "purpose": "Decide what other sites may write here.",
             "action": {
               "id": "runtime_cloud",
               "label": "Runtime cloud",
@@ -2039,7 +2317,7 @@
                 "action": "form.open",
                 "payload": {
                   "protocol": "runtime_cloud",
-                  "runtime": "runtime:local"
+                  "runtime": "trust-fleet-v1:WyJydW50aW1lIiwicGFuZWwiLG51bGwsInNpbXVsYXRvciJd"
                 }
               }
             }
@@ -2069,7 +2347,7 @@
                 "mode": "counter"
               },
               "protocol": "simulated",
-              "runtime": "runtime:local"
+              "runtime": "trust-fleet-v1:WyJydW50aW1lIiwicGFuZWwiLG51bGwsInNpbXVsYXRvciJd"
             }
           }
         }
@@ -2087,7 +2365,7 @@
             "action": "form.open",
             "payload": {
               "protocol": "loopback",
-              "runtime": "runtime:local"
+              "runtime": "trust-fleet-v1:WyJydW50aW1lIiwicGFuZWwiLG51bGwsInNpbXVsYXRvciJd"
             }
           }
         }
@@ -2109,7 +2387,7 @@
                 "unit_id": 1
               },
               "protocol": "modbus_tcp",
-              "runtime": "runtime:local"
+              "runtime": "trust-fleet-v1:WyJydW50aW1lIiwicGFuZWwiLG51bGwsInNpbXVsYXRvciJd"
             }
           }
         }
@@ -2127,7 +2405,7 @@
             "action": "form.open",
             "payload": {
               "protocol": "mqtt",
-              "runtime": "runtime:local"
+              "runtime": "trust-fleet-v1:WyJydW50aW1lIiwicGFuZWwiLG51bGwsInNpbXVsYXRvciJd"
             }
           }
         }
@@ -2137,10 +2415,6 @@
   },
   "list": {
     "columns": [
-      {
-        "id": "kind",
-        "label": "Kind"
-      },
       {
         "id": "name",
         "label": "Name"
@@ -2180,6 +2454,135 @@
       {
         "id": "identity",
         "label": "Identity"
+      }
+    ],
+    "rows": [
+      {
+        "item": "trust-fleet-v1:WyJydW50aW1lIiwicGFuZWwiLG51bGwsInNpbXVsYXRvciJd",
+        "symbol": {
+          "kind": "runtime",
+          "icon": "simulator"
+        },
+        "state": {
+          "word": "Stopped",
+          "tone": "neutral",
+          "live": false
+        },
+        "cells": {
+          "belongs_to": "This computer",
+          "detail": "Runs your program on this computer. No hardware needed.",
+          "kind": "Runtime",
+          "name": "Simulator",
+          "state": "Stopped",
+          "type": "Simulator"
+        },
+        "dimmed": false
+      },
+      {
+        "item": "trust-fleet-v1:WyJydW50aW1lIiwicGFuZWwiLG51bGwsImF0OnRjcDovLzE5Mi4xNjguNzcuMTA6NTY4MCJd",
+        "symbol": {
+          "kind": "runtime",
+          "icon": "computer"
+        },
+        "state": {
+          "word": "Running",
+          "tone": "ok",
+          "live": true
+        },
+        "cells": {
+          "address": "192.168.77.10:5680",
+          "belongs_to": "Computer 192.168.77.10",
+          "kind": "Runtime",
+          "name": "Line runtime",
+          "state": "Running",
+          "type": "Runtime on a computer"
+        },
+        "dimmed": false
+      },
+      {
+        "item": "trust-fleet-v1:WyJlbmRwb2ludCIsInBhbmVsIixudWxsLCJhdDp0Y3A6Ly8xOTIuMTY4Ljc3LjEwOjU2ODAiLCJlbmRwb2ludDphdDp0Y3A6Ly8xOTIuMTY4Ljc3LjEwOjU2ODA6b3BjdWEiXQ",
+        "symbol": {
+          "kind": "protocol",
+          "protocol": "opcua"
+        },
+        "state": {
+          "word": "On",
+          "tone": "ok",
+          "live": true
+        },
+        "cells": {
+          "belongs_to": "Line runtime",
+          "detail": "Serving.",
+          "kind": "Connection",
+          "name": "OPC UA",
+          "state": "On",
+          "type": "OPC UA server"
+        },
+        "dimmed": false
+      },
+      {
+        "item": "trust-fleet-v1:WyJlbmRwb2ludCIsInBhbmVsIixudWxsLCJhdDp0Y3A6Ly8xOTIuMTY4Ljc3LjEwOjU2ODAiLCJlbmRwb2ludDphdDp0Y3A6Ly8xOTIuMTY4Ljc3LjEwOjU2ODA6YWRzX3NlcnZlciJd",
+        "symbol": {
+          "kind": "protocol",
+          "protocol": "ads_server"
+        },
+        "state": {
+          "word": "On",
+          "tone": "ok",
+          "live": true
+        },
+        "cells": {
+          "belongs_to": "Line runtime",
+          "detail": "ADS server runtime is active and listening.",
+          "kind": "Connection",
+          "last_seen": "2 s ago",
+          "name": "ADS",
+          "state": "On",
+          "type": "ADS server"
+        },
+        "dimmed": false
+      },
+      {
+        "item": "trust-fleet-v1:WyJlbmRwb2ludCIsInBhbmVsIixudWxsLCJhdDp0Y3A6Ly8xOTIuMTY4Ljc3LjEwOjU2ODAiLCJlbmRwb2ludDphdDp0Y3A6Ly8xOTIuMTY4Ljc3LjEwOjU2ODA6YWRzIl0",
+        "symbol": {
+          "kind": "protocol",
+          "protocol": "ads"
+        },
+        "state": {
+          "word": "Connected",
+          "tone": "ok",
+          "live": true
+        },
+        "cells": {
+          "address": "192.168.77.11",
+          "belongs_to": "Line runtime",
+          "kind": "Connection",
+          "name": "internal_port_301",
+          "state": "Connected",
+          "type": "ADS"
+        },
+        "dimmed": false
+      },
+      {
+        "item": "trust-fleet-v1:WyJlbmRwb2ludCIsInBhbmVsIixudWxsLCJhdDp0Y3A6Ly8xOTIuMTY4Ljc3LjEwOjU2ODAiLCJlbmRwb2ludDphdDp0Y3A6Ly8xOTIuMTY4Ljc3LjEwOjU2ODA6YWRzOjEiXQ",
+        "symbol": {
+          "kind": "protocol",
+          "protocol": "ads"
+        },
+        "state": {
+          "word": "Connected",
+          "tone": "ok",
+          "live": true
+        },
+        "cells": {
+          "address": "192.168.77.11",
+          "belongs_to": "Line runtime",
+          "kind": "Connection",
+          "name": "internal_port_851",
+          "state": "Connected",
+          "type": "ADS"
+        },
+        "dimmed": false
       }
     ]
   },

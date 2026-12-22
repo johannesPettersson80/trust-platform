@@ -4,6 +4,8 @@
 //! The items of a list that the catalog describes are checked as the runtime's configuration
 //! parser reads them (specification 11).
 
+use std::net::{IpAddr, SocketAddr};
+
 use serde_json::{Map, Value};
 
 use super::catalog::{value_text, CatalogField, CatalogProtocol, ItemField, ListTexts};
@@ -78,6 +80,11 @@ fn coerce(
     values: &Map<String, Value>,
 ) -> Result<Option<Value>, String> {
     match field.field_type.as_str() {
+        "number" if !field.options.is_empty() => whole_number(value)
+            .ok()
+            .filter(|number| field.options.contains(&number.to_string()))
+            .map(Some)
+            .ok_or_else(|| texts::CHOOSE_LISTED_VALUE.to_owned()),
         "number" => whole_number(value).map(Some).map_err(str::to_owned),
         "boolean" => on_off(value).map(Some).map_err(str::to_owned),
         "enum" => value
@@ -100,11 +107,38 @@ fn coerce(
             .map(Some)
             .ok_or_else(|| texts::ENTER_JSON_OBJECT.to_owned()),
         "string" | "secret" | "path" | "endpoint" => match value {
+            Value::String(text) if field.required && text.trim().is_empty() => {
+                Err(texts::enter(field.example.as_deref()))
+            }
+            Value::String(text) if field.default_port.is_some() => {
+                Ok(Some(Value::String(with_port(text, field.default_port))))
+            }
             Value::String(_) => Ok(Some(value.clone())),
             Value::Null => Ok(None),
             _ => Err(texts::ENTER_TEXT.to_owned()),
         },
         _ => Ok(Some(value.clone())),
+    }
+}
+
+/// The address `text` with the port `port` when the user typed none: `192.168.0.10` is the whole
+/// answer to where a Modbus device is.
+fn with_port(text: &str, port: Option<u16>) -> String {
+    let text = text.trim();
+    let Some(port) = port else {
+        return text.to_owned();
+    };
+    if let Ok(ip) = text.parse::<IpAddr>() {
+        return SocketAddr::new(ip, port).to_string();
+    }
+    let whole = text.is_empty()
+        || text.contains("://")
+        || text.starts_with('[') && !text.ends_with(']')
+        || !text.starts_with('[') && text.contains(':');
+    if whole {
+        text.to_owned()
+    } else {
+        format!("{text}:{port}")
     }
 }
 
@@ -198,23 +232,33 @@ fn described_item(
 }
 
 /// A described property's value converted to its type: `None` when it is empty, an `enum` only
-/// as one of its options.
+/// as one of its options, and a number also as the hexadecimal text `0x181`, which identifiers are
+/// written in.
 fn described_value(property: &ItemField, value: &Value) -> Result<Option<Value>, String> {
-    let text = match value {
-        Value::String(text) => text.trim(),
-        Value::Null => return Ok(None),
-        _ => return Err(texts::item_text(&property.label)),
-    };
-    if text.is_empty() {
+    let text = value.as_str().map(str::trim);
+    if value.is_null() || text == Some("") {
         return Ok(None);
     }
-    if property.field_type != "enum" {
-        return Ok(Some(value.clone()));
-    }
-    if property.options.iter().any(|option| option == text) {
-        Ok(Some(Value::String(text.to_owned())))
-    } else {
-        Err(texts::item_choice(&property.label))
+    match (property.field_type.as_str(), text) {
+        ("number", Some(text)) => text
+            .strip_prefix("0x")
+            .or_else(|| text.strip_prefix("0X"))
+            .map_or_else(|| text.parse().ok(), |digits| i64::from_str_radix(digits, 16).ok())
+            .map(|number| Some(Value::from(number)))
+            .ok_or_else(|| texts::item_number(&property.label)),
+        ("number", None) => value
+            .as_i64()
+            .map(|number| Some(Value::from(number)))
+            .ok_or_else(|| texts::item_number(&property.label)),
+        ("boolean", _) => on_off(value)
+            .map(Some)
+            .map_err(|_| texts::item_choice(&property.label)),
+        ("enum", Some(text)) if property.options.iter().any(|option| option == text) => {
+            Ok(Some(Value::String(text.to_owned())))
+        }
+        ("enum", _) => Err(texts::item_choice(&property.label)),
+        (_, Some(_)) => Ok(Some(value.clone())),
+        (_, None) => Err(texts::item_text(&property.label)),
     }
 }
 

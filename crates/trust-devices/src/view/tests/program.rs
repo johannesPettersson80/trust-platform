@@ -14,7 +14,7 @@ use crate::fake_runtime::{FakeRuntime, Reply, Script};
 use crate::gather::{gather, Budget, Cache};
 use crate::request::RunMode;
 use crate::targets::TargetOrigin;
-use crate::view::types::{Action, Confirm, Emphasis, Op};
+use crate::view::types::{Action, Confirm, DevicesView, Emphasis, Op, Tone};
 
 /// The program actions of the runtime `cell`, which keeps control and answers `status` with
 /// `answer`, in the order the inspector shows them.
@@ -29,10 +29,6 @@ fn program_actions(answer: Value) -> Vec<Action> {
         .collect()
 }
 
-/// The program actions that a state shows, in order: each one's id and, when it is disabled, its
-/// reason.
-type Expected = [(&'static str, Option<&'static str>); 2];
-
 /// `status` of a program that the debugger holds at a breakpoint.
 fn held() -> Value {
     let mut held = status("paused", "admin");
@@ -41,77 +37,82 @@ fn held() -> Value {
 }
 
 #[test]
-fn the_panel_offers_the_bars_start_and_stop_in_every_state() {
-    // Specification 25 §6.1, the table of a connected runtime, which §5.1 makes the panel's rule:
-    // Stopped: Start, Stop disabled. Running: Start disabled, Stop. Paused: Resume in Start's
-    // place, Stop. Paused in the debugger: Resume disabled, Stop. Faulted: Start disabled, Stop.
-    // Both controls show in every state, a disabled one with the bar's reason. Wrong behaviour:
-    // the panel's earlier one-action rule (no Resume for a paused program, no Stop beside it, a
-    // Start that hides while the program runs), or a state in which the panel and the bar
-    // disagree.
-    let cases: [(Value, Expected); 5] = [
-        (
-            status("stopped", "admin"),
-            [
-                ("program_start", None),
-                ("program_stop", Some("The program is stopped.")),
-            ],
-        ),
-        (
-            status("running", "admin"),
-            [
-                ("program_start", Some("The program is running.")),
-                ("program_stop", None),
-            ],
-        ),
+fn the_panel_offers_what_the_bar_allows_in_every_state() {
+    // Specification 25 §6.1, the table of a connected runtime, and §5.12: the panel shows the one
+    // of Start and Stop that applies. Stopped: Start. Running: Stop. Paused: Resume and Stop.
+    // Paused in the debugger: Stop, as the debugger continues the program. Faulted: Stop. Wrong
+    // behaviour: a paused program without Resume or without Stop, a control that the bar refuses
+    // in that state, or no way to stop a program.
+    let cases: [(Value, &[&str]); 5] = [
+        (status("stopped", "admin"), &["program_start"]),
+        (status("running", "admin"), &["program_stop"]),
         (
             status("paused", "admin"),
-            [("program_resume", None), ("program_stop", None)],
+            &["program_resume", "program_stop"],
         ),
-        (
-            held(),
-            [
-                (
-                    "program_resume",
-                    Some("The debugger holds the program. Continue it in the debug toolbar."),
-                ),
-                ("program_stop", None),
-            ],
-        ),
-        (
-            status("faulted", "admin"),
-            [
-                (
-                    "program_start",
-                    Some("The program faulted. Stop it first, or restart it."),
-                ),
-                ("program_stop", None),
-            ],
-        ),
+        (held(), &["program_stop"]),
+        (status("faulted", "admin"), &["program_stop"]),
     ];
     for (answer, expected) in cases {
         let state = answer["state"].clone();
         let actions = program_actions(answer);
-        assert_eq!(
-            ids(&actions),
-            expected.map(|(id, _)| id),
-            "{state}: Start or Resume, then Stop"
-        );
-        for (shown, (id, reason)) in actions.iter().zip(expected) {
-            assert_eq!(shown.enabled, reason.is_none(), "{state}: {id}");
-            assert_eq!(shown.reason.as_deref(), reason, "{state}: {id}");
-            if reason.is_some() {
-                assert_eq!(shown.emphasis, Emphasis::Quiet, "{state}: {id}");
-            }
-        }
+        assert_eq!(ids(&actions), expected, "{state}");
+        assert!(actions.iter().all(|action| action.enabled), "{state}");
     }
 }
 
+/// The runtime `cell`, stopped, with `answer` for `program.active`, as the panel draws it for a role.
+fn stopped_with(answer: Reply, role: &str) -> (FakeRuntime, DevicesView) {
+    let cell = super::fixtures::runtime("cell", "cell", "connected", Vec::new());
+    let topology = super::fixtures::report("host:cell", "cell", &["127.0.0.1"], vec![cell]);
+    let runtime = FakeRuntime::start(
+        Script::running()
+            .answer("status", Reply::Result(keeps_control(status("stopped", role))))
+            .answer("fleet.topology", Reply::Result(topology))
+            .answer("program.active", answer),
+    );
+    let request = super::fixtures::request(host(RunMode::Online, &runtime.endpoint));
+    let gathered = gather(&request, None, &mut Cache::default(), &Budget::default());
+    let shown = crate::view::project(&gathered, &request, None, super::fixtures::NOW_MS);
+    assert_eq!(runtime.count("program.active"), 1);
+    (runtime, shown)
+}
+
+/// Specification 25 §5.1 and §5.5: a runtime whose store is empty waits for its first program, as every
+/// runtime does after its installation. The card says so and offers the one thing that helps. Catches a
+/// card that says `Stopped`, with a Start that cannot work, a Debug and Live Values of nothing.
 #[test]
-fn the_panel_disables_start_only_for_an_explicitly_empty_store() {
-    // Spec 25 §§5.1 and 6.1: a stopped runtime with no program must not offer Start, and a ready
-    // Start carries the installed program's sequence and full digest so the action can recheck
-    // it. A runtime without a store refuses the query, which is not an empty store (34 §11.2).
+fn a_runtime_without_a_program_offers_the_download() {
+    let empty = || Reply::Result(json!({ "active": null }));
+    let (_runtime, shown) = stopped_with(empty(), "admin");
+    let cell = runtime_named(&shown, "cell");
+    assert_eq!((cell.state.word.as_str(), cell.state.tone), ("No program", Tone::Neutral));
+    assert_eq!(cell.next.as_ref().map(|next| next.id.as_str()), Some("transfer"));
+    assert!(!cell.started);
+    assert_eq!(
+        cell.inspector.about.as_deref(),
+        Some("It has no program yet. Download puts the program of this project on it.")
+    );
+    let offered: Vec<_> = cell
+        .inspector
+        .primary
+        .iter()
+        .map(|action| (action.label.as_str(), action.emphasis, action.enabled))
+        .collect();
+    assert_eq!(offered, [("Download", Emphasis::Primary, true)]);
+
+    // Who may not download reads why, and the button does not look like the way on.
+    let (_runtime, shown) = stopped_with(empty(), "viewer");
+    let download = &runtime_named(&shown, "cell").inspector.primary[0];
+    assert!(!download.enabled && download.reason.is_some(), "{download:?}");
+    assert_ne!(download.emphasis, Emphasis::Primary);
+}
+
+#[test]
+fn start_carries_the_installed_program_that_was_shown() {
+    // Spec 25 §§5.1 and 6.1: a ready Start carries the installed program's sequence and full digest
+    // so the action can recheck it. A runtime without a store refuses the query, which is not an
+    // empty store (34 §11.2).
     let full_digest = concat!(
         "0123456789abcdef",
         "0123456789abcdef",
@@ -122,40 +123,16 @@ fn the_panel_disables_start_only_for_an_explicitly_empty_store() {
     let installed = json!({
         "active": { "sequence": 0, "program_sha256": full_digest }
     });
-    for (reply, reason, installed_identity) in [
-        (
-            Reply::Result(json!({ "active": null })),
-            Some("No program is installed. Download one first."),
-            None,
-        ),
-        (Reply::Result(installed), None, Some(identity)),
-        (Reply::Refuse("unsupported request"), None, None),
+    for (reply, installed_identity) in [
+        (Reply::Result(installed), Some(identity)),
+        (Reply::Refuse("unsupported request"), None),
     ] {
-        let cell = super::fixtures::runtime("cell", "cell", "connected", Vec::new());
-        let topology = super::fixtures::report("host:cell", "cell", &["127.0.0.1"], vec![cell]);
-        let runtime = FakeRuntime::start(
-            Script::running()
-                .answer(
-                    "status",
-                    Reply::Result(keeps_control(status("stopped", "admin"))),
-                )
-                .answer("fleet.topology", Reply::Result(topology))
-                .answer("program.active", reply),
-        );
-        let request = super::fixtures::request(host(RunMode::Online, &runtime.endpoint));
-        let gathered = gather(&request, None, &mut Cache::default(), &Budget::default());
-        let shown = crate::view::project(&gathered, &request, None, super::fixtures::NOW_MS);
+        let (runtime, shown) = stopped_with(reply, "admin");
         let cell = runtime_named(&shown, "cell");
+        assert_eq!(cell.state.word, "Stopped");
         let start = action(&cell.inspector.primary, "program_start");
-        let stop = action(&cell.inspector.primary, "program_stop");
-        assert_eq!(runtime.count("program.active"), 1);
-        assert_eq!(start.enabled, reason.is_none());
-        assert_eq!(start.reason.as_deref(), reason);
-        assert!(
-            !stop.enabled,
-            "Stop is disabled while the program is stopped"
-        );
-        assert_eq!(stop.reason.as_deref(), Some("The program is stopped."));
+        assert!(start.enabled);
+        assert_eq!(start.reason, None);
         if let Some(identity) = installed_identity {
             assert_eq!(
                 start.op,
@@ -181,9 +158,9 @@ fn the_panel_disables_start_only_for_an_explicitly_empty_store() {
 fn program_read_failure_on_panel_disables_start() {
     // Specification 25 §6.1 and §5.1: a timeout, malformed answer or refusal other than an
     // explicit unsupported lookup disables Start until the installed program can be read again,
-    // with the cannot-verify reason; it is not an empty store and leaves Stop as it was. Wrong
+    // with the cannot-verify reason; it is not an empty store. Wrong
     // behaviour: treating an unreadable store as unknown and offering Start, as empty and
-    // saying no program is installed, or disabling Stop with the read failure.
+    // saying no program is installed.
     let budget = Budget {
         request: Duration::from_millis(100),
         ..Budget::default()
@@ -210,7 +187,6 @@ fn program_read_failure_on_panel_disables_start() {
         let shown = crate::view::project(&gathered, &request, None, super::fixtures::NOW_MS);
         let cell = runtime_named(&shown, "cell");
         let start = action(&cell.inspector.primary, "program_start");
-        let stop = action(&cell.inspector.primary, "program_stop");
         assert_eq!(runtime.count("program.active"), 1);
         assert!(
             !start.enabled,
@@ -220,11 +196,6 @@ fn program_read_failure_on_panel_disables_start() {
             start.reason.as_deref(),
             Some("Cannot verify the installed program. Check the connection and try again.")
         );
-        assert!(
-            !stop.enabled,
-            "Stop is disabled while the program is stopped"
-        );
-        assert_eq!(stop.reason.as_deref(), Some("The program is stopped."));
     }
 }
 
@@ -235,15 +206,14 @@ fn each_program_control_sends_its_action_with_the_state_it_was_decided_from() {
     // sends the Rust action of its name with the runtime and the state the panel showed, so that
     // the language server acts only while the runtime still answers that state; the request
     // itself is decided again from the runtime's answer, never taken from the payload. The
-    // session stays Connect and Disconnect. Wrong behaviour: a Stop without the confirmation, a
-    // payload that carries the request to send (a stale `restart` after a change of state), or a
-    // program action in the lifecycle slot.
+    // program's action comes first. Wrong behaviour: a Stop without the confirmation, or a payload
+    // that carries the request to send (a stale `restart` after a change of state).
     let stopped = remote(
         keeps_control(status("stopped", "admin")),
         host(RunMode::Online, ""),
     );
     let cell = runtime_named(&stopped, "cell");
-    assert_eq!(lifecycle(cell).id, "connect");
+    assert_eq!(lifecycle(cell).id, "program_start");
     let start = action(&cell.inspector.primary, "program_start");
     assert_eq!(start.label, "Start");
     assert_eq!(start.emphasis, Emphasis::Primary);
@@ -331,6 +301,11 @@ fn each_program_control_needs_the_role_the_registry_names() {
     // enabled below its role, a reason without the two roles, or a control enabled for a
     // connection whose role is unknown.
     let running = program_actions(status("running", "engineer"));
+    assert_eq!(
+        ids(&running),
+        ["program_stop"],
+        "never the Start of a running program"
+    );
     let stop = action(&running, "program_stop");
     assert!(!stop.enabled, "shutdown needs Admin (specification 11)");
     assert_eq!(
@@ -364,4 +339,65 @@ fn each_program_control_needs_the_role_the_registry_names() {
         start.reason.as_deref(),
         Some("The runtime did not report this connection's role.")
     );
+}
+
+/// Specification 25 §5.12: a program that a device stopped leads to that device, and the device says
+/// that it stops the program and where that is chosen. Catches a runtime that says `Fault` and
+/// leaves the user to find out which of its devices it was.
+#[test]
+fn a_program_that_a_device_stopped_leads_to_the_device() {
+    use super::peers::{connection, endpoint_of, peer, plain, topology_of, view_of, PEER};
+
+    let why = "modbus tcp 10.0.0.5:502: the server closed the connection";
+    let mut meter = endpoint_of(
+        "endpoint:runtime-a:modbus_tcp",
+        "modbus_tcp",
+        "Modbus meter",
+        "error",
+        &format!("Driver faulted: {why}"),
+    );
+    meter["address"] = json!("10.0.0.5:502");
+    meter["params"] = json!({ "address": "10.0.0.5:502", "unit_id": 1 });
+    let mut topology = topology_of(vec![meter], Vec::new(), Vec::new());
+    topology["hosts"][0]["runtimes"][0]["detail"] =
+        json!(format!("Runtime reported a fault: i/o driver error '{why}'"));
+    let view = view_of(
+        vec![peer(PEER, "faulted", topology, None)],
+        host(RunMode::Online, ""),
+        plain(),
+    );
+
+    let meter = connection(&view, "Modbus meter");
+    let problem = meter.inspector.problem.as_ref().expect("why it failed");
+    assert_eq!(problem.title, "The device closed the connection");
+    let text = problem.text.as_deref().expect("what to check");
+    assert!(
+        text.ends_with(
+            "The program stops when this device fails. On error, under Settings, changes that."
+        ),
+        "{text}"
+    );
+
+    let line = view
+        .computers
+        .iter()
+        .flat_map(|computer| &computer.runtimes)
+        .find(|runtime| runtime.name == "Line runtime")
+        .expect("the runtime");
+    assert!(line.started, "it was started, and stopped on a fault");
+    let problem = line.inspector.problem.as_ref().expect("why it stopped");
+    assert_eq!(problem.title, "The program stopped on a fault");
+    assert_eq!(
+        problem.text.as_deref(),
+        Some(
+            "Modbus meter failed: The device closed the connection. The program is set to stop when \
+             that happens."
+        )
+    );
+    assert!(
+        problem.fix.iter().any(|fix| fix.label == "Show it"),
+        "{:?}",
+        problem.fix
+    );
+    assert_eq!(view.summary.faults, 1, "one cause is one fault");
 }

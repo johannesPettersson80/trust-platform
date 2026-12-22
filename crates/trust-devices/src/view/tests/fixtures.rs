@@ -12,7 +12,7 @@ use crate::gather::{
 };
 use crate::request::{
     DebugFailure, DebugSessionFacts, DebugSessionKind, HostFacts, HostSettings, RunMode,
-    SimulatorFacts, ViewOptions, ViewRequest,
+    SimulatorFacts, Token, ViewOptions, ViewRequest,
 };
 use crate::targets::{ManagedTarget, Target, TargetOrigin};
 use crate::view::types::{Action, Computer, DevicesView, Runtime};
@@ -22,6 +22,10 @@ pub(crate) const NOW_MS: u64 = 1_760_692_130_112;
 
 /// The simulator's control endpoint.
 pub(crate) const SIMULATOR: &str = "unix:///tmp/trust-debug-ab12cd34.sock";
+
+/// The access token that VS Code keeps for every runtime of the tests. Nothing that is shown may
+/// hold it.
+pub(super) const STORED_TOKEN: &str = "k7-stored-token-of-the-tests";
 
 /// The project folder of the tests.
 pub(super) const PROJECT: &str = "/home/u/plant/line1";
@@ -62,7 +66,8 @@ pub(crate) fn with_simulator(mut host: HostFacts, starting: bool) -> HostFacts {
     });
     host.simulator = Some(SimulatorFacts {
         endpoint: SIMULATOR.to_owned(),
-        token: None,
+        token: Some(Token::new(STORED_TOKEN)),
+        program: None,
     });
     host
 }
@@ -101,7 +106,18 @@ pub(crate) fn no_project() -> ProjectInputs {
         chosen: None,
         topology: None,
         managed: Ok(Vec::new()),
+        managed_topologies: std::collections::BTreeMap::new(),
+        computers: Ok(Vec::new()),
         catalog: Ok(json!({ "schema_version": 4, "protocols": [] })),
+    }
+}
+
+/// The open project `PROJECT`, whose files describe no runtime.
+pub(crate) fn open_project() -> ProjectInputs {
+    ProjectInputs {
+        projects: vec![PathBuf::from(PROJECT)],
+        chosen: Some(PathBuf::from(PROJECT)),
+        ..no_project()
     }
 }
 
@@ -117,7 +133,11 @@ pub(super) fn project(topology: Value) -> ProjectInputs {
 
 /// A gather of `project` and `targets`.
 pub(crate) fn gathered(project: ProjectInputs, targets: Vec<TargetReport>) -> Gathered {
-    Gathered { project, targets }
+    Gathered {
+        project,
+        targets,
+        plants: crate::gather::Plants::default(),
+    }
 }
 
 fn target(origin: TargetOrigin, endpoint: &str, label: Option<&str>) -> Target {
@@ -125,15 +145,16 @@ fn target(origin: TargetOrigin, endpoint: &str, label: Option<&str>) -> Target {
         origin,
         endpoint: endpoint.to_owned(),
         enabled: true,
-        token: None,
+        token: Some(Token::new(STORED_TOKEN)),
         label: label.map(str::to_owned),
         managed: None,
         events: false,
+        plants: None,
     }
 }
 
 /// A target whose probe found `probe`, with nothing read after it.
-pub(super) fn probed(
+pub(crate) fn probed(
     origin: TargetOrigin,
     endpoint: &str,
     label: Option<&str>,
@@ -198,6 +219,7 @@ pub(crate) fn managed(
             state,
             report: None,
             error: None,
+            ports: None,
         })),
         live: LiveData::default(),
     };
@@ -214,8 +236,10 @@ pub(crate) fn managed(
                 log_path: format!("runtimes/{name}/runtime.log"),
                 message: String::new(),
                 control_status: Some(status),
+                failure: None,
             }),
             error: None,
+            ports: None,
         }));
         report.live.topology = Some(Ok(topology));
     }
@@ -285,7 +309,7 @@ pub(crate) fn endpoint(runtime: &str, protocol: &str, name: &str, health: &str) 
 }
 
 /// The runtime named `name`.
-pub(super) fn runtime_named<'a>(view: &'a DevicesView, name: &str) -> &'a Runtime {
+pub(crate) fn runtime_named<'a>(view: &'a DevicesView, name: &str) -> &'a Runtime {
     view.computers
         .iter()
         .flat_map(|computer| &computer.runtimes)
@@ -314,17 +338,6 @@ pub(super) fn action<'a>(actions: &'a [Action], id: &str) -> &'a Action {
         .iter()
         .find(|action| action.id == id)
         .unwrap_or_else(|| panic!("an action {id}"))
-}
-
-/// The value of the row `label` of a runtime's inspector.
-pub(super) fn row<'a>(runtime: &'a Runtime, label: &str) -> Option<&'a str> {
-    runtime
-        .inspector
-        .sections
-        .iter()
-        .flat_map(|section| &section.rows)
-        .find(|row| row.label == label)
-        .map(|row| row.value.as_str())
 }
 
 /// The project's configured topology: one runtime `RESOURCE` that is not running, with one
@@ -360,10 +373,23 @@ pub(super) const CONFIGURED_CONTROL: &str = "unix:///tmp/trust-runtime-line1.soc
 /// ADS, `EtherCAT` and an OPC UA client, which are remote, and an OPC UA server, which is local.
 pub(super) fn stopped_browsable_project() -> ProjectInputs {
     let mut configured = configured_project();
+    let of_servers = |protocol: &str, name: &str, servers: Value| {
+        let mut client = configured_endpoint(protocol, name);
+        client["params"] = json!({ "enabled": true, "connections": servers });
+        client
+    };
     configured["hosts"][0]["runtimes"][0]["endpoints"] = json!([
-        configured_endpoint("ads", "ADS PLC"),
+        of_servers(
+            "ads",
+            "ADS client",
+            json!([{ "name": "Press", "host": "10.0.0.9", "target_net_id": "5.23.91.12.1.1" }]),
+        ),
         configured_endpoint("ethercat", "EtherCAT bus"),
-        configured_endpoint("opcua_client", "OPC UA client"),
+        of_servers(
+            "opcua_client",
+            "OPC UA client",
+            json!([{ "name": "Boiler house", "endpoint_url": "opc.tcp://10.0.0.5:4840" }]),
+        ),
         configured_endpoint("opcua", "OPC UA server"),
     ]);
     project(configured)

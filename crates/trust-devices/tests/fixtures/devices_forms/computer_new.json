@@ -1,0 +1,54 @@
+{
+  "id": "computer",
+  "protocol": "computer",
+  "title": "Raspberry Pi or Linux computer",
+  "breadcrumb": "Devices & Connections / Runtime setup",
+  "owner_line": "",
+  "purpose": "Puts the computer on the canvas. Then you install truST on it, or connect a runtime that it already has.",
+  "runtime_choices": [],
+  "sections": [
+    {
+      "collapsed": false,
+      "fields": [
+        {
+          "id": "address",
+          "label": "Address",
+          "required": true,
+          "required_mark": " *",
+          "kind": "text",
+          "value": "",
+          "options": [],
+          "help": "Its IP address or its name, such as raspberrypi.local.",
+          "placeholder": "192.168.1.30",
+          "forget_after_post": false
+        },
+        {
+          "id": "name",
+          "label": "Name",
+          "required": false,
+          "kind": "text",
+          "value": "",
+          "options": [],
+          "help": "What the canvas calls it.",
+          "placeholder": "Filling line",
+          "forget_after_post": false
+        }
+      ]
+    }
+  ],
+  "buttons": [
+    {
+      "id": "add_runtime",
+      "label": "Add",
+      "enabled": true,
+      "emphasis": "primary",
+      "op": {
+        "kind": "rust",
+        "action": "computer.save",
+        "payload": {
+          "form": "computer"
+        }
+      }
+    }
+  ]
+}

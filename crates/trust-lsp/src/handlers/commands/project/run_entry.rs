@@ -5,7 +5,9 @@
 //! A CONFIGURATION file is a Structured Text file below the workspace folders, outside
 //! `node_modules`, `target` and `.git`, that declares a `CONFIGURATION`. With several, an
 //! interactive start lets the user pick; an automatic one takes the one it remembers, else the only
-//! one in the workspace folder of the active Structured Text file, else the first by path.
+//! one in the workspace folder of the active Structured Text file, else the first by path. A start
+//! of one `project`, as Devices & Connections and the side panel make it, sees that project's files
+//! alone: not those of a runtime inside it that `fleet.toml` names, nor of another project.
 //!
 //! The default CONFIGURATION runs one PROGRAM in task `MainTask` every resource cycle: its
 //! `RESOURCE` and its task interval are the `[resource]` name and `cycle_interval_ms` of the
@@ -26,6 +28,7 @@ use std::path::{Path, PathBuf};
 use serde::Deserialize;
 use serde_json::{json, Value};
 use tower_lsp::lsp_types::Url;
+use trust_runtime::config::workspace_projects::project_owns;
 use trust_runtime::runtime_sources::{launch_sources, RuntimeSourceOptions};
 use trust_syntax::parser::parse;
 use trust_syntax::syntax::{SyntaxKind, SyntaxNode};
@@ -55,9 +58,14 @@ enum Args {
         /// The user picks among several; else one is chosen.
         #[serde(default)]
         interactive: bool,
+        /// The folder of the one project that starts.
+        #[serde(default)]
+        project: Option<PathBuf>,
     },
     /// The PROGRAM types a default CONFIGURATION can run.
     Programs {
+        #[serde(default)]
+        project: Option<PathBuf>,
         #[serde(default)]
         active: Option<PathBuf>,
         #[serde(default)]
@@ -67,6 +75,8 @@ enum Args {
     },
     /// The workspace folder the default CONFIGURATION goes to.
     Folder {
+        #[serde(default)]
+        project: Option<PathBuf>,
         /// The file that declares the chosen PROGRAM.
         #[serde(default, rename = "programPath")]
         program_path: Option<PathBuf>,
@@ -114,12 +124,17 @@ pub(super) fn answer(state: &ServerState, argument: Value) -> Result<Value, Stri
             Ok(json!({ "ok": true, "problem": entry_problem(&program, &options, &read) }))
         }
         Args::Configurations {
-            folders,
+            mut folders,
             remembered,
             active,
             interactive,
+            project,
         } => {
-            let configurations = configuration_files(&folders, &read);
+            if let Some(project) = &project {
+                folders = vec![project.clone()];
+            }
+            let mut configurations = configuration_files(&folders, &read);
+            configurations.retain(|file| in_project(project.as_deref(), file));
             let (chosen, note) = choose_configuration(
                 &configurations,
                 &folders,
@@ -135,11 +150,21 @@ pub(super) fn answer(state: &ServerState, argument: Value) -> Result<Value, Stri
             }))
         }
         Args::Programs {
+            project,
             active,
-            options,
+            mut options,
             interactive,
-        } => program_candidates(active.as_deref(), &options, interactive, &read),
+        } => {
+            let active = active.filter(|file| in_project(project.as_deref(), file));
+            options.runtime_root = project.or(options.runtime_root);
+            program_candidates(active.as_deref(), &options, interactive, &read)
+        }
         Args::Folder {
+            project: Some(project),
+            ..
+        } => Ok(json!({ "ok": true, "folder": project.display().to_string(), "pick": false })),
+        Args::Folder {
+            project: None,
             program_path,
             active,
             folders,
@@ -166,6 +191,11 @@ pub(super) fn answer(state: &ServerState, argument: Value) -> Result<Value, Stri
             "configuration": read(&path).is_ok_and(|text| declares_configuration(&text)),
         })),
     }
+}
+
+/// Whether a start of `project` sees `file`; without one it sees every file.
+fn in_project(project: Option<&Path>, file: &Path) -> bool {
+    project.is_none_or(|project| project_owns(project, file))
 }
 
 /// The workspace folder of the default CONFIGURATION: the folder of the chosen PROGRAM's file; else

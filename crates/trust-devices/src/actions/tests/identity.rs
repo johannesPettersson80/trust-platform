@@ -8,7 +8,7 @@ use std::time::Instant;
 use serde_json::{json, Value};
 use trust_runtime::search::project_devices;
 
-use super::config::{request, seen, CONNECTION, RUNTIME};
+use super::config::{request, seen_in, CONNECTION, RUNTIME};
 use crate::actions::act;
 use crate::test_project::{runtime_toml, TempFolder};
 
@@ -74,7 +74,7 @@ fn a_saved_modbus_connection_keeps_its_expected_identity() {
         "address": "10.0.0.5:502", "unit_id": 2,
         "vendor_name": "Acme", "product_code": "AC-100", "revision": "1.2",
     });
-    let (mut panel, _view) = seen(Some(topology_with(&stated)), Vec::new());
+    let (mut panel, _view) = seen_in(&project, Some(topology_with(&stated)), Vec::new());
     let session = panel.session("dc-test", Instant::now());
 
     let opened = act(
@@ -120,7 +120,6 @@ fn a_saved_modbus_connection_keeps_its_expected_identity() {
     }
     save.values
         .insert("address".to_owned(), json!("10.0.0.6:502"));
-    save.project = Some(project.path.clone());
     let saved = act(session, save);
 
     assert!(saved.ok, "the Save is applied: {:?}", saved.notice);

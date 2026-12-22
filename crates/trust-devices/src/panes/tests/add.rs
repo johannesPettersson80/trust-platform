@@ -1,143 +1,170 @@
-//! The add dialog (specification 25 §5.9 and §5.14). The words of the picker are the ones that
-//! `network-canvas.test.ts` pins for `grouping.ts`, which the catalog now carries.
+//! The add dialog (specification 25 §5.9 and §5.14). The words of the picker come
+//! from the communication catalog.
 
 use serde_json::{json, Value};
 use trust_runtime::control::offline_comm_schema_json;
 
 use crate::gather::{ManagedState, ProjectInputs, TargetReport};
-use crate::panes::forms::{setup_form, RuntimeSetup};
+use crate::panes::forms::{setup_form, FormRequest, RuntimeSetup, Site};
 use crate::request::{RunMode, ViewRequest};
 use crate::targets::TargetOrigin;
 use crate::view::project as project_view;
 use crate::view::tests::fixtures::{
-    answered, endpoint, gathered, host, managed, no_project, report, request, runtime, status,
+    answered, endpoint, gathered, host, managed, open_project, report, request, runtime, status,
     with_simulator, NOW_MS, SIMULATOR,
 };
-use crate::view::types::{AddDialog, AddEntry, AddGroup, FieldKind, Op, QuickStart};
+use crate::view::types::{AddDialog, AddEntry, FieldKind, Form, Op, QuickStart};
 
 /// The picker's entries of the tool's own catalog in their order: protocol, title, badge and
 /// purpose (the preservation table of 16 October 2026, §3 P4).
-const ENTRIES: [(&str, &str, &str, &str); 14] = [
+const ENTRIES: [(&str, &str, &str, &str); 21] = [
     (
         "modbus_tcp",
         "Modbus",
         "MB",
-        "Connect PLCs, drives, meters, and remote I/O.",
+        "Drives, meters, remote I/O and other PLCs.",
     ),
     (
         "ethercat",
         "EtherCAT",
         "EC",
-        "Connect EtherCAT drives, terminals, or remote I/O.",
+        "Drives, terminals and remote I/O on EtherCAT.",
     ),
     (
         "gpio",
         "GPIO",
         "IO",
-        "Use Raspberry Pi or Linux controller pins.",
+        "The pins of a Raspberry Pi or another Linux board.",
+    ),
+    (
+        "analog",
+        "Analog I/O",
+        "AN",
+        "Voltages at the analog lines of a board.",
+    ),
+    (
+        "pwm",
+        "PWM outputs",
+        "PWM",
+        "Dim, heat or drive a motor by switching fast.",
+    ),
+    (
+        "counter",
+        "Counters",
+        "CNT",
+        "Count pulses, or follow an encoder.",
+    ),
+    (
+        "can",
+        "CAN",
+        "CAN",
+        "Messages of drives, sensors and vehicles on a CAN bus.",
     ),
     (
         "simulated",
         "Simulated I/O",
         "SIM",
-        "Practice and test without hardware.",
+        "Practise and test without hardware.",
     ),
     (
         "loopback",
         "Loopback I/O",
         "LOOP",
-        "Echo outputs back into inputs for quick checks.",
+        "Copies outputs back to inputs, for a quick check.",
     ),
     (
         "opcua_client",
         "OPC UA client",
         "UA IN",
-        "Read selected tags from another OPC UA server.",
+        "Read and write tags of another OPC UA server.",
     ),
     (
         "ads",
         "ADS client",
         "ADS IN",
-        "Read tags from a TwinCAT or ADS PLC.",
+        "Read and write tags of a TwinCAT PLC.",
+    ),
+    (
+        "s7",
+        "Siemens S7",
+        "S7",
+        "Read and write values of an S7-300, 400, 1200 or 1500.",
+    ),
+    (
+        "enip",
+        "EtherNet/IP",
+        "EIP",
+        "Read and write tags of a Rockwell Logix controller.",
     ),
     (
         "opcua",
         "OPC UA server",
         "UA OUT",
-        "Share truST values with SCADA, HMI, or historians.",
+        "Let SCADA, HMI and historians read this runtime.",
     ),
     (
         "ads_server",
         "ADS server",
         "ADS OUT",
-        "Share truST values with TwinCAT or ADS clients.",
+        "Let a TwinCAT PLC read this runtime.",
     ),
     (
         "mqtt",
         "MQTT broker",
         "MQTT",
-        "Send and receive process values through MQTT topics.",
+        "Send and receive values through an MQTT broker.",
+    ),
+    (
+        "plant",
+        "Simulated plant",
+        "PLANT",
+        "A tank, a heater or a drive that your program controls without any hardware.",
     ),
     (
         "mesh",
-        "Mesh / Zenoh",
+        "Mesh",
         "MESH",
-        "Configure a peer network; no live link is active until a runtime reports one.",
+        "Share variables with other truST runtimes.",
     ),
     (
         "openot",
         "OpenOT",
         "OT",
-        "Configure OpenOT evidence output; no evidence is published until a runtime reports one.",
+        "Publish what happens in this runtime for OpenOT.",
     ),
     (
         "realtime_t0",
         "Realtime T0",
         "RT",
-        "Configure deterministic same-host exchange; no live exchange runs until a runtime reports one.",
+        "Give the cycle real-time priority on its computer.",
     ),
     (
         "runtime_cloud",
         "Runtime cloud",
         "CLOUD",
-        "Configure federation policy; no live link is active until a runtime reports one.",
+        "Decide what other sites may write here.",
     ),
 ];
 
-/// The entries of `Runtimes`: title, badge, purpose and whether they can be chosen.
-// One entry per chip of truST's chip files (specification 25, the Runtimes group): `chips/` holds the
-// ESP32-C6 and the STM32U5A9, whose only listed interface of the four is USB.
-const RUNTIME_ENTRIES: [(&str, &str, &str, bool); 6] = [
+/// The entries of `Runtimes`: title, badge and purpose. Every one of them can be chosen.
+// One entry per chip that truST's firmware can be installed on from here (specification 25, the Runtimes
+// group): of the chip files, only the ESP32-C6 says how the installer starts its firmware.
+const RUNTIME_ENTRIES: [(&str, &str, &str); 4] = [
     (
-        "Connect existing runtime",
+        "Raspberry Pi or Linux computer",
         "Computer",
-        "Use a runtime already running on another computer or controller.",
-        true,
+        "truST is installed there from here, over SSH.",
+    ),
+    ("ESP32-C6", "Chip", "truST firmware · Wi-Fi, Bluetooth, USB"),
+    (
+        "Runtime on this computer",
+        "Computer",
+        "Runs your program here, without extra hardware.",
     ),
     (
-        "Run a runtime on this computer",
+        "Runtime you already have",
         "Computer",
-        "Create a managed runtime project here, then select it as the Target and click Start.",
-        true,
-    ),
-    (
-        "ESP32-C6",
-        "Chip",
-        "truST firmware · Wi-Fi, Bluetooth, USB",
-        true,
-    ),
-    ("STM32U5A9", "Chip", "truST firmware · USB", true),
-    (
-        "Install over SSH",
-        "Computer",
-        "Install on another computer over SSH.",
-        false,
-    ),
-    (
-        "Run in Docker",
-        "Computer",
-        "Run the runtime as a container.",
-        false,
+        "Connect to it by its address.",
     ),
 ];
 
@@ -212,7 +239,7 @@ fn dialog_for(
 ) -> AddDialog {
     let project = ProjectInputs {
         catalog,
-        ..no_project()
+        ..open_project()
     };
     project_view(&gathered(project, targets), view_request, None, NOW_MS).add
 }
@@ -288,11 +315,11 @@ fn picker_groups_in_canonical_order_runtimes_first() {
             "Read tags from another PLC or server",
             "Share truST values",
             "Send and receive messages",
+            "Simulation",
             "Advanced integrations",
         ]
     );
 
-    // Ported from `groups protocols by user intent in the S-09 order`.
     let ids = [
         "opcua",
         "modbus_tcp",
@@ -322,22 +349,22 @@ fn picker_groups_in_canonical_order_runtimes_first() {
             vec!["opcua_client", "ads"],
             vec!["opcua", "ads_server"],
             vec!["mqtt"],
+            vec!["plant"],
             vec!["mesh"],
         ],
         "Modbus TCP comes before GPIO"
     );
 
-    // Ported from `omits empty groups and keeps advanced choices separate`.
     let dialog = dialog_with(
         Ok(catalog_of(&["modbus_tcp", "mesh"], Vec::new())),
         Vec::new(),
     );
     assert_eq!(
         labels(&dialog),
-        ["Devices and I/O", "Advanced integrations"]
+        ["Devices and I/O", "Simulation", "Advanced integrations"]
     );
-    assert!(!dialog.groups[0].advanced);
-    assert!(dialog.groups[1].advanced);
+    let advanced: Vec<bool> = dialog.groups.iter().map(|group| group.advanced).collect();
+    assert_eq!(advanced, [false, false, true]);
 }
 
 #[test]
@@ -382,16 +409,16 @@ fn client_and_server_badges_and_direction_copy() {
         assert_eq!(entry(&dialog, protocol).badge, badge, "{protocol}");
         assert_eq!(group_of(protocol), Some(group), "{protocol}");
     }
-    assert!(entry(&dialog, "opcua_client")
-        .purpose
-        .contains("Read selected tags"));
-    assert!(entry(&dialog, "opcua")
-        .purpose
-        .contains("Share truST values"));
-    assert!(entry(&dialog, "ads").purpose.contains("Read tags"));
-    assert!(entry(&dialog, "ads_server")
-        .purpose
-        .contains("Share truST values"));
+    // A client reads the other side, and a server is read by it: the sentence says who reads whom.
+    for (protocol, words) in [
+        ("opcua_client", "tags of another OPC UA server"),
+        ("ads", "tags of a TwinCAT PLC"),
+        ("opcua", "read this runtime"),
+        ("ads_server", "read this runtime"),
+    ] {
+        let purpose = &entry(&dialog, protocol).purpose;
+        assert!(purpose.contains(words), "{protocol}: {purpose}");
+    }
 }
 
 #[test]
@@ -411,17 +438,17 @@ fn advanced_titles_and_badges() {
     assert_eq!(
         shown,
         [
-            ("Mesh / Zenoh", "MESH"),
+            ("Mesh", "MESH"),
             ("OpenOT", "OT"),
             ("Realtime T0", "RT"),
             ("Runtime cloud", "CLOUD"),
         ]
     );
     for (protocol, words) in [
-        ("mesh", "peer network"),
-        ("openot", "OpenOT evidence"),
-        ("realtime_t0", "deterministic"),
-        ("runtime_cloud", "federation"),
+        ("mesh", "other truST runtimes"),
+        ("openot", "OpenOT"),
+        ("realtime_t0", "real-time"),
+        ("runtime_cloud", "other sites"),
     ] {
         let purpose = &entry(&dialog, protocol).purpose;
         assert!(purpose.contains(words), "{protocol}: {purpose}");
@@ -449,13 +476,12 @@ fn discovery_is_never_a_picker_entry() {
         ENTRIES,
         "the older runtime's entries take the tool's own words"
     );
-    // Ported from `does not render runtime discovery as a protocol card`.
     let dialog = dialog_with(
         Ok(catalog_of(&["discovery", "modbus_tcp"], Vec::new())),
         Vec::new(),
     );
-    assert_eq!(labels(&dialog), ["Devices and I/O"]);
-    assert_eq!(entries(&dialog).len(), 1);
+    assert_eq!(labels(&dialog), ["Devices and I/O", "Simulation"]);
+    assert_eq!(entries(&dialog).len(), 2);
 }
 
 #[test]
@@ -469,8 +495,11 @@ fn unknown_protocols_land_in_other_choices() {
         vec![unknown("mystery"), unknown("blank")],
     );
     let dialog = dialog_with(Ok(catalog), Vec::new());
-    assert_eq!(labels(&dialog), ["Devices and I/O", "Other choices"]);
-    let other = &dialog.groups[1];
+    assert_eq!(
+        labels(&dialog),
+        ["Devices and I/O", "Simulation", "Other choices"]
+    );
+    let other = &dialog.groups[2];
     assert!(other.advanced);
     let shown: Vec<(&str, &str, &str, &str)> = other.entries.iter().map(words).collect();
     assert_eq!(
@@ -480,7 +509,7 @@ fn unknown_protocols_land_in_other_choices() {
             ("blank", "blank", "BLA", "blank purpose"),
         ]
     );
-    assert_eq!(entries(&dialog).len(), 3, "nothing is dropped");
+    assert_eq!(entries(&dialog).len(), 4, "nothing is dropped");
 }
 
 #[test]
@@ -504,112 +533,172 @@ fn advanced_toggle_counts_hidden_entries() {
     assert_eq!(dialog.advanced_toggle, None);
 }
 
+/// Specification 25 §5.2: every way to get a runtime starts from this list, a computer that gets
+/// truST over SSH and a chip that gets it over USB included. Catches an entry that only says
+/// "Available in a later release", and an entry that VS Code cannot carry out.
 #[test]
-fn runtimes_group_lists_chips_and_disabled_ssh_docker_with_details() {
+fn every_way_to_get_a_runtime_can_be_chosen() {
     let dialog = dialog_with(Ok(library()), Vec::new());
-    let shown: Vec<(&str, &str, &str, bool)> = dialog
-        .runtimes
-        .entries
+    let entries = &dialog.runtimes.entries;
+    let shown: Vec<(&str, &str, &str)> = entries
         .iter()
         .map(|entry| {
             (
                 entry.title.as_str(),
                 entry.badge.as_str(),
                 entry.purpose.as_str(),
-                entry.action.enabled,
             )
         })
         .collect();
     assert_eq!(shown, RUNTIME_ENTRIES);
+    assert!(entries.iter().all(|entry| entry.action.enabled));
     let by_title = |title: &str| {
-        dialog
-            .runtimes
-            .entries
+        entries
             .iter()
             .find(|entry| entry.title == title)
             .unwrap_or_else(|| panic!("an entry {title}"))
     };
-    for later in ["Install over SSH", "Run in Docker"] {
-        assert_eq!(
-            by_title(later).action.reason.as_deref(),
-            Some("Available in a later release."),
-            "{later}"
-        );
-    }
     assert_eq!(
-        payload(by_title("Connect existing runtime")),
+        payload(by_title("Raspberry Pi or Linux computer")),
+        ("form.open", &json!({ "setup": "computer" }))
+    );
+    assert_eq!(
+        payload(by_title("ESP32-C6")),
+        (
+            "form.open",
+            &json!({ "setup": "chip", "prefill": { "chip": "esp32c6" } })
+        )
+    );
+    assert_eq!(
+        payload(by_title("Runtime you already have")),
         ("form.open", &json!({ "setup": "connect" }))
     );
     assert_eq!(
-        payload(by_title("Run a runtime on this computer")),
+        payload(by_title("Runtime on this computer")),
         ("form.open", &json!({ "setup": "local" }))
-    );
-    assert_eq!(
-        payload(by_title("STM32U5A9")),
-        ("runtime.install_chip", &json!({ "chip": "stm32u5a9" }))
     );
 }
 
+/// Specification 25 §5.2: the two runtime forms ask for as little as they can and say where a value
+/// comes from. Catches a token that is demanded from a runtime that asks for none.
 #[test]
-fn runtime_setup_forms_keep_their_words() {
-    let connect = setup_form(RuntimeSetup::Connect);
-    assert_eq!(connect.title, "Connect existing runtime");
-    assert_eq!(connect.breadcrumb, "Devices & Connections / Runtime setup");
-    assert_eq!(
-        connect.purpose.as_deref(),
-        Some(
-            "Add a truST runtime that is already running on another computer or controller. \
-             truST checks the address before it is shown as connected."
-        )
-    );
+fn the_runtime_forms_ask_for_an_address_or_a_name() {
+    let form = |setup: RuntimeSetup| {
+        let request = FormRequest {
+            setup: Some(setup),
+            ..FormRequest::default()
+        };
+        setup_form(setup, &request, &Site::default())
+    };
+    let connect = form(RuntimeSetup::Connect);
+    assert_eq!(connect.title, "Runtime you already have");
     assert_eq!(
         connect.runtime, None,
         "it adds a runtime and writes to none"
     );
-    let fields = &connect.sections[0].fields;
-    assert_eq!(fields[0].label, "Runtime address");
-    assert_eq!(fields[0].placeholder.as_deref(), Some("10.0.0.5:5680"));
+    let shown = |form: &Form| -> Vec<(String, bool, FieldKind)> {
+        form.sections[0]
+            .fields
+            .iter()
+            .map(|field| (field.label.clone(), field.required, field.kind))
+            .collect()
+    };
     assert_eq!(
-        fields[0].help,
-        "Host name or IP plus port. For USB use serial:///dev/ttyACM0 or serial://COM5. Also accepts tcp://host:port, tls://host:port and unix:///path/to/socket."
+        shown(&connect),
+        [
+            ("Address".to_owned(), true, FieldKind::Text),
+            ("Token".to_owned(), false, FieldKind::Secret),
+        ]
     );
-    assert_eq!(fields[1].label, "Runtime auth token (optional)");
-    assert_eq!(fields[1].kind, FieldKind::Secret);
-    assert!(!fields[1].required);
-    assert_eq!(fields[1].placeholder.as_deref(), Some("Optional"));
+    let fields = &connect.sections[0].fields;
+    assert_eq!(fields[0].placeholder.as_deref(), Some("192.168.0.20"));
+    assert!(
+        fields[1].help.contains("[runtime.control]"),
+        "{}",
+        fields[1].help
+    );
     assert_eq!(
         connect.note.as_deref(),
-        Some("If you do not know the address, use Discover instead.")
-    );
-    assert_eq!(connect.buttons[0].label, "Add runtime");
-
-    let local = setup_form(RuntimeSetup::Local);
-    assert_eq!(local.title, "Add a runtime");
-    assert_eq!(
-        local.purpose.as_deref(),
         Some(
-            "A second runtime (PLC) on this host. It's created as its own project; start it \
-             to bring it online on the canvas."
+            "You do not know the address? Search for devices finds the runtimes in your network."
         )
     );
-    let fields = &local.sections[0].fields;
-    assert_eq!(fields[0].label, "Name");
-    assert_eq!(fields[0].placeholder.as_deref(), Some("cell1"));
-    assert_eq!(fields[1].label, "Template");
-    assert_eq!(fields[1].value, json!("simulate"));
-    let templates: Vec<(&str, &str)> = fields[1]
+    assert_eq!(connect.buttons[0].label, "Connect");
+
+    let local = form(RuntimeSetup::Local);
+    assert_eq!(local.title, "Runtime on this computer");
+    assert_eq!(
+        shown(&local),
+        [
+            ("Name".to_owned(), true, FieldKind::Text),
+            ("Inputs and outputs".to_owned(), true, FieldKind::Choice),
+        ]
+    );
+    let template = &local.sections[0].fields[1];
+    assert_eq!(template.value, json!("simulate"));
+    let choices: Vec<(&str, &str)> = template
         .options
         .iter()
         .map(|option| (option.value.as_str(), option.label.as_str()))
         .collect();
+    assert_eq!(choices, [("simulate", "Simulated"), ("empty", "None yet")]);
+    assert_eq!(local.buttons[0].label, "Create");
+}
+
+/// Specification 25 §5.12: a chip on the cable needs nothing typed, and the rest waits under "More
+/// settings". Two chips on USB ask which one. Catches a form that writes the first of two chips, and
+/// one that a beginner has to fill in before anything works.
+#[test]
+fn the_chip_form_asks_for_nothing_that_must_be_typed() {
+    let form = |port: Option<&str>, connected: &[&str]| {
+        let mut prefill = json!({ "chip": "esp32c6", "name": "line-3" });
+        if let Some(port) = port {
+            prefill["port"] = json!(port);
+        }
+        let request = FormRequest {
+            setup: Some(RuntimeSetup::Chip),
+            prefill: prefill.as_object().cloned(),
+            ..FormRequest::default()
+        };
+        let site = Site {
+            ports: connected.iter().map(|&port| port.to_owned()).collect(),
+            ..Site::default()
+        };
+        setup_form(RuntimeSetup::Chip, &request, &site)
+    };
+    let shown = |form: &Form, section: usize| -> Vec<(String, bool, FieldKind)> {
+        let fields = &form.sections[section].fields;
+        let field = |field: &crate::view::types::FormField| {
+            (field.label.clone(), field.required, field.kind)
+        };
+        fields.iter().map(field).collect()
+    };
+    let one = form(None, &["/dev/ttyACM0"]);
+    assert_eq!(one.title, "Install truST on the ESP32-C6");
     assert_eq!(
-        templates,
+        shown(&one, 0),
         [
-            ("simulate", "Simulator (no hardware)"),
-            ("empty", "Empty (loopback I/O)"),
+            ("Name".to_owned(), false, FieldKind::Text),
+            ("Wi-Fi network".to_owned(), false, FieldKind::Text),
+            ("Wi-Fi password".to_owned(), false, FieldKind::Secret),
         ]
     );
-    assert_eq!(local.buttons[0].label, "Add runtime");
+    assert_eq!(one.sections[0].fields[0].value, "line-3");
+    assert!(one.sections[1].collapsed);
+    assert_eq!(
+        shown(&one, 1),
+        [
+            ("Forget what the chip has stored".to_owned(), false, FieldKind::Boolean),
+            ("Firmware folder".to_owned(), false, FieldKind::Text),
+        ]
+    );
+
+    let two = form(None, &["/dev/ttyACM0", "/dev/ttyACM1"]);
+    let which = &two.sections[0].fields[0];
+    assert_eq!((which.label.as_str(), which.kind), ("Which chip", FieldKind::Choice));
+    assert_eq!(which.options.len(), 2);
+    let chosen = form(Some("/dev/ttyACM1"), &["/dev/ttyACM0", "/dev/ttyACM1"]);
+    assert_eq!(shown(&chosen, 0).len(), 3, "the user chose it in the shelf");
 }
 
 #[test]
@@ -669,23 +758,23 @@ fn quick_starts_only_without_connections() {
 fn catalog_from_the_runtime_or_the_library() {
     // No runtime serves a catalog: the tool's own one, before anything runs.
     let dialog = dialog_with(Ok(library()), Vec::new());
-    assert_eq!(dialog.groups.len(), 5);
+    assert_eq!(dialog.groups.len(), 6);
     assert_eq!(dialog.catalog_state, None);
 
     // The running simulator serves its own catalog, which the dialog shows.
     let dialog = running_simulator_dialog(catalog_of(&["mqtt"], Vec::new()));
-    assert_eq!(labels(&dialog), ["Send and receive messages"]);
+    assert_eq!(labels(&dialog), ["Send and receive messages", "Simulation"]);
     assert_eq!(entry(&dialog, "mqtt").title, "MQTT broker");
 
     // A runtime that predates the picker's words gets them from the tool's own catalog.
     let older = without_words(catalog_of(&["modbus_tcp", "ethercat"], Vec::new()));
     let dialog = running_simulator_dialog(older);
-    assert_eq!(labels(&dialog), ["Devices and I/O"]);
+    assert_eq!(labels(&dialog), ["Devices and I/O", "Simulation"]);
     assert_eq!(words(entry(&dialog, "modbus_tcp")), ENTRIES[0]);
 
     // A served catalog without protocols offers nothing, and says so.
     let dialog = running_simulator_dialog(json!({ "schema_version": 4, "protocols": [] }));
-    assert_eq!(dialog.groups, Vec::<AddGroup>::new());
+    assert_eq!(labels(&dialog), ["Simulation"]);
     assert_eq!(
         dialog.catalog_state.as_deref(),
         Some("No device or connection types are available.")
@@ -702,4 +791,41 @@ fn catalog_from_the_runtime_or_the_library() {
         RUNTIME_ENTRIES.len(),
         "Runtimes stays"
     );
+}
+
+/// Specification 25 §5.12 and specification 13: the simulator runs no service, so a service is added
+/// to a runtime that does, when there is one. Catches an OPC UA server that is saved to the
+/// simulator, whose user starts it and finds nobody at its address.
+#[test]
+fn a_service_is_added_to_a_runtime_that_runs_it() {
+    let cell = runtime("cell1", "cell1", "connected", Vec::new());
+    let managed_cell = managed(
+        "cell1",
+        "tcp://127.0.0.1:9901",
+        ManagedState::Running,
+        Some((
+            status("running", "admin"),
+            report("host:line-pc", "line-pc", &["127.0.0.1"], vec![cell]),
+        )),
+    );
+    let on = |dialog: &AddDialog, protocol: &str| {
+        let id = payload(entry(dialog, protocol)).1["runtime"].clone();
+        dialog
+            .runtime_choices
+            .iter()
+            .find(|choice| choice.id.as_str() == id)
+            .expect("the runtime of the form")
+            .name
+            .clone()
+    };
+    let simulating = request(host(RunMode::Simulate, ""));
+
+    let dialog = dialog_for(Ok(library()), vec![managed_cell], &simulating);
+    assert_eq!(on(&dialog, "modbus_tcp"), "Simulator");
+    assert_eq!(on(&dialog, "opcua_client"), "Simulator");
+    assert_eq!(on(&dialog, "opcua"), "cell1");
+    assert_eq!(on(&dialog, "mesh"), "cell1");
+
+    let alone = dialog_for(Ok(library()), Vec::new(), &simulating);
+    assert_eq!(on(&alone, "opcua"), "Simulator", "the project keeps it");
 }

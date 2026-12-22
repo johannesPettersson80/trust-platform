@@ -1,6 +1,5 @@
 //! The texts of the devices and systems at the other end of the connections, of the links and of
-//! the mesh bus (specification 25 §5.7 and §5.13). Texts ported from the panel's TypeScript keep
-//! its words.
+//! the mesh bus (specification 25 §5.7 and §5.13).
 
 /// What a system presents when no link reaches it.
 pub const PRESENTS_EXTERNAL_SYSTEM: &str = "external system";

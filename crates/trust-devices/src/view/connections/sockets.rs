@@ -4,22 +4,22 @@
 //! counters (§8 item 7), as the runtime gives them.
 
 use serde_json::Value;
+use trust_runtime::runtime_core::sockets::cause::Failure;
 use trust_runtime::runtime_core::sockets::history::bytes;
 use trust_runtime_client::traffic::utc;
 
 use super::fields::{non_empty, scalar};
 use super::row;
 use crate::texts::connections as texts;
+use crate::texts::story;
 use crate::topology::Endpoint;
+use crate::view::states::is_socket;
 use crate::view::types::Row;
 
-/// The protocols of the program's socket blocks (specification 42 §2).
-const SOCKET_PROTOCOLS: [&str; 3] = ["tcp", "tcp_server", "udp"];
-
-/// The link of a socket block's connection, which `Comm.Link` takes and whose traffic its
-/// inspector's `Traffic` opens (`tcp:Main.Scale`); none for a connection that is no socket block.
-pub(crate) fn link(endpoint: &Endpoint) -> Option<String> {
-    if !SOCKET_PROTOCOLS.contains(&endpoint.protocol.trim()) {
+/// The link of a socket block's connection (`tcp:Main.Scale`), which `Comm.Link` takes and by which
+/// its runtime gives its traffic; none for a connection that is no socket block.
+pub(super) fn link(endpoint: &Endpoint) -> Option<String> {
+    if !is_socket(endpoint.protocol.trim()) {
         return None;
     }
     non_empty(scalar(
@@ -30,10 +30,52 @@ pub(crate) fn link(endpoint: &Endpoint) -> Option<String> {
     ))
 }
 
-/// The `Link` row, then the rows `Last error`, `Cause` and `What to check` while the block has an
+/// The library through which the program opened the socket, when that is not a block of its own.
+fn library(endpoint: &Endpoint) -> Option<String> {
+    non_empty(scalar(endpoint.params.as_ref()?.get("library")))
+}
+
+/// The name of a socket that a library opened for the program: what it is, and the address that it
+/// reaches or listens on. The library's own name for it is a place in its table, which nobody
+/// chose. None for a block that the program declares, whose name the user gave.
+pub(super) fn name(endpoint: &Endpoint) -> Option<String> {
+    library(endpoint)?;
+    let what = crate::texts::cards::unnamed(endpoint.protocol.trim())?;
+    let address = endpoint.address.as_deref().unwrap_or_default().trim();
+    Some(format!("{what} {address}").trim_end().to_owned())
+}
+
+/// The clients that a server serves now, by their addresses.
+fn clients(endpoint: &Endpoint) -> Option<String> {
+    let clients = endpoint.live.as_ref()?.get("clients")?.as_array()?;
+    let clients: Vec<&str> = clients
+        .iter()
+        .filter_map(|client| client.get("address")?.as_str())
+        .collect();
+    non_empty(clients.join(", "))
+}
+
+/// Why a link does not work: its latest error, which says more than its attempts do.
+pub(super) fn reason(endpoint: &Endpoint) -> Option<String> {
+    non_empty(scalar(endpoint.live.as_ref()?.get("last_error")))
+}
+
+/// What to check then, as the runtime gives it.
+pub(super) fn check(endpoint: &Endpoint) -> Option<String> {
+    non_empty(scalar(endpoint.live.as_ref()?.get("check"))).map(|check| story::what_to_check(&check))
+}
+
+/// What the program may not do yet (specification 49 §3): the list of `[runtime.sockets]`,
+/// `connect` or `listen`, and the entry that the list lacks.
+pub(super) fn missing_entry(endpoint: &Endpoint) -> Option<(&'static str, String)> {
+    let error = reason(endpoint)?;
+    Failure::missing_entry(&error).map(|(list, entry)| (list, entry.to_owned()))
+}
+
+/// The clients of a server, the library that opened the socket, the `Link` row, then the rows `Last error`, `Cause` and `What to check` while the block has an
 /// error, then the [`counters`]; none for a connection that is no socket block.
 pub(super) fn rows(endpoint: &Endpoint) -> Vec<Row> {
-    if !SOCKET_PROTOCOLS.contains(&endpoint.protocol.trim()) {
+    if !is_socket(endpoint.protocol.trim()) {
         return Vec::new();
     }
     let link = endpoint
@@ -41,15 +83,17 @@ pub(super) fn rows(endpoint: &Endpoint) -> Vec<Row> {
         .as_ref()
         .and_then(|params| params.get("link"));
     let live = |field: &str| endpoint.live.as_ref().and_then(|live| live.get(field));
-    let mut rows: Vec<Row> = [
+    let library = library(endpoint).map(|library| row(texts::ROW_LIBRARY, library));
+    let clients = clients(endpoint).map(|clients| row(texts::ROW_CLIENTS, clients));
+    let said = [
         (texts::ROW_LINK, link),
         (texts::ROW_LAST_ERROR, live("last_error")),
         (texts::ROW_CAUSE, live("cause")),
         (texts::ROW_CHECK, live("check")),
     ]
     .into_iter()
-    .filter_map(|(label, value)| non_empty(scalar(value)).map(|text| row(label, text)))
-    .collect();
+    .filter_map(|(label, value)| non_empty(scalar(value)).map(|text| row(label, text)));
+    let mut rows: Vec<Row> = clients.into_iter().chain(library).chain(said).collect();
     rows.extend(counters(|field| live(field).and_then(Value::as_u64)));
     rows
 }

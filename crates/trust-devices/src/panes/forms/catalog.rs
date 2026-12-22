@@ -83,6 +83,11 @@ pub struct CatalogField {
     pub help: String,
     /// Its default.
     pub default: Value,
+    /// An example of what it takes, for a field that only the user can fill: a new connection
+    /// shows it in an empty field and never the default.
+    pub example: Option<String>,
+    /// The port of its address when the user types none.
+    pub default_port: Option<u16>,
     /// The options of a choice.
     pub options: Vec<String>,
     /// The label of each option.
@@ -126,12 +131,14 @@ pub struct ItemField {
     pub id: String,
     /// Its label.
     pub label: String,
-    /// `string` or `enum`.
+    /// `string`, `number`, `boolean` or `enum`.
     pub field_type: String,
     /// Whether an item needs it.
     pub required: bool,
     /// The choices of an `enum`.
     pub options: Vec<String>,
+    /// An example of what it takes, which an empty one shows.
+    pub example: Option<String>,
 }
 
 /// Properties of which an item sets exactly one; a new item holds the first.
@@ -312,6 +319,15 @@ impl CatalogField {
             advanced: flag(value, "advanced"),
             help: text(value, "help"),
             default: value.get("default").cloned().unwrap_or(Value::Null),
+            example: value
+                .get("example")
+                .and_then(Value::as_str)
+                .map(str::to_owned),
+            default_port: value
+                .get("validation")
+                .and_then(|rules| rules.get("default_port"))
+                .and_then(Value::as_u64)
+                .and_then(|port| u16::try_from(port).ok()),
             options: strings(value, "options"),
             option_labels: value
                 .get("option_labels")
@@ -361,6 +377,7 @@ impl ListTexts {
                         field_type: text(field, "type"),
                         required: flag(field, "required"),
                         options: strings(field, "options"),
+                        example: Some(text(field, "example")).filter(|text| !text.is_empty()),
                     })
                 })
                 .collect(),

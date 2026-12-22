@@ -39,7 +39,7 @@ impl ProgramState {
         }
     }
 
-    fn read(word: &str) -> Option<Self> {
+    pub(crate) fn read(word: &str) -> Option<Self> {
         match word.trim().to_ascii_lowercase().as_str() {
             "running" => Some(Self::Running),
             "paused" => Some(Self::Paused),
@@ -119,6 +119,19 @@ impl RuntimeStatus {
     pub(crate) fn needs_program(&self) -> bool {
         self.state == Some(ProgramState::Stopped)
             && self.program_control == ProgramControl::KeepsControl
+    }
+
+    /// Whether the runtime waits for its first program: it is stopped, and its store holds none.
+    pub(crate) fn has_no_program(&self) -> bool {
+        self.state == Some(ProgramState::Stopped) && self.installed == Installed::Empty
+    }
+
+    /// Whether its program is started, so that its cycle and its time mean something.
+    pub(crate) fn is_started(&self) -> bool {
+        !matches!(
+            self.state,
+            Some(ProgramState::Boot | ProgramState::Ready | ProgramState::Stopped)
+        )
     }
 
     /// Reads a `status` result.

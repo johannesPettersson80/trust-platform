@@ -509,6 +509,25 @@ fn a_transfer_confirms_the_target_and_the_project() {
         )
     );
 
+    // Specification 25 §6.1: a controller without a program has nothing to replace, so the first
+    // Download asks only about files that the build leaves out. Catches a question about a program
+    // that is not there, at the first thing that a user does with a new controller.
+    let empty = session(&stopped, Installed::Empty);
+    let first = super::bar(&empty).download;
+    assert!(first.enabled);
+    assert_eq!(first.confirm, None);
+    let unsaved = Facts {
+        unsaved: 1,
+        ..session(&stopped, Installed::Empty)
+    };
+    assert_eq!(
+        super::bar(&unsaved).download.confirm.as_deref(),
+        Some(
+            "Download project Bottling to Line 3? 1 file has unsaved changes; the saved files are \
+             built."
+        )
+    );
+
     let running = status("running", "admin");
     let bar = super::bar(&session(&running, installed()));
     assert_eq!(

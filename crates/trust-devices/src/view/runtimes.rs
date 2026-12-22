@@ -4,31 +4,38 @@
 //!
 //! - The name: the simulator is always `Simulator`, whatever its resource is called. A name that
 //!   another runtime of the panel has too is followed by where the runtime runs ([`SharedNames`]).
-//! - The state: the word of the runtime's lifecycle with the tone of its rolled-up health. A
-//!   runtime is never shown as running or stopped without the evidence: one that does not answer
-//!   is `Unknown`; one that did not answer in time, a managed one whose status cannot be read, and
-//!   one that no `status` answer describes (another runtime reports it, its endpoint is off, or its
-//!   answer names no program state) are `Status unavailable`, unless it or its connections report
-//!   an error or a degradation.
-//! - The inspector: the actions first (`lifecycle`), then the state and detail, run target, mode,
-//!   cycle time, address, truST version, up time, faults, access, connections and container.
+//! - The state: what the runtime's own program does, and nothing else. A device that fails colours
+//!   its own card and line; the runtime that uses it keeps `Running`, so that its Stop stays in
+//!   place and the fault is looked for where it is. A runtime is never shown as running or stopped
+//!   without the evidence: one where nothing answers is `Not reachable`, one that did not answer in
+//!   time `No answer`, one that asks for a token `Login required`, and one that nothing asked `Not
+//!   connected`.
+//! - The inspector: what the state means here, what is wrong and what helps (`story`), the actions
+//!   (`lifecycle`), the few facts that matter most, and the rest of the facts.
 
+use std::path::PathBuf;
+
+use trust_runtime::config::fleet_manifest::FleetStartFailure;
 use trust_runtime_client::{AuthFailure, TargetProbe, VersionAdvice};
 
-use super::address;
 use super::chips;
-use super::health::{runtime_rollup, Health};
 use super::lifecycle::{self, Contact, Owner, Subject};
 use super::list;
+use super::slots;
 use super::status::{ProgramState, RuntimeStatus};
+use super::story::{self, Trouble};
 use super::types::{
-    EmptyHint, HoverCard, Inspector, ItemId, Look, Pill, Row, Runtime, RuntimeIcon, Section, Tone,
+    Action, Emphasis, EmptyHint, HoverCard, Inspector, ItemId, Look, Pill, Problem, Row, Runtime,
+    RuntimeIcon, Section, Tone,
 };
 use crate::controller::{names, Transition};
 use crate::gather::Reach;
+use crate::address;
 use crate::inputs::Facts;
 use crate::request::RunMode;
 use crate::texts::graph as texts;
+use crate::texts::states as words;
+use crate::texts::story as sentences;
 use crate::topology::{self, ManagedState, RuntimeOrigin, SimulatorState, Topology};
 
 /// Where a runtime is drawn, beside the panel's other runtimes.
@@ -36,10 +43,14 @@ use crate::topology::{self, ManagedState, RuntimeOrigin, SimulatorState, Topolog
 pub(crate) struct Place<'a> {
     /// The heading of its computer.
     pub(crate) computer: &'a str,
+    /// What the computer is, such as `Raspberry Pi 5` or `ESP32-C6`.
+    pub(crate) hardware: Option<&'a str>,
     /// The container it runs in.
     pub(crate) container: Option<&'a str>,
     /// Whether that container is drawn as a frame; otherwise it is a chip on the card.
     pub(crate) container_framed: bool,
+    /// The address of its computer, unless that is this one.
+    pub(crate) site: Option<&'a str>,
     /// The names that another runtime of the panel has too.
     pub(crate) shared: &'a SharedNames,
 }
@@ -85,7 +96,22 @@ impl SharedNames {
 
 /// The card of `runtime`, drawn at `place`.
 pub(crate) fn runtime(runtime: &topology::Runtime, place: Place<'_>, facts: &Facts) -> Runtime {
-    card_for(runtime, place, facts, owner(runtime, facts), None)
+    let owner = owner(runtime, facts);
+    card_for(runtime, place, facts, owner, transition(owner, facts))
+}
+
+/// What VS Code does to the runtime of `owner` at this moment.
+fn transition(owner: Owner<'_>, facts: &Facts) -> Option<Transition> {
+    let managed = match owner {
+        Owner::Simulator => None,
+        Owner::Managed(managed) => Some(managed.name.as_str()),
+        Owner::Session => return None,
+    };
+    facts
+        .transitions
+        .iter()
+        .find(|host| host.managed.as_deref() == managed)
+        .map(|host| host.step)
 }
 
 /// The card of `runtime`, drawn at `place`, whose program `owner` starts and stops it. Today's
@@ -99,35 +125,100 @@ pub(crate) fn card_for(
     transition: Option<Transition>,
 ) -> Runtime {
     let id = ItemId(runtime.id.clone());
-    let base_name = display_name(runtime, owner);
     let (contact, endpoint) = contact(runtime, owner, facts);
+    // The project's configuration that stands for the run target has the name the user gave it.
+    let label = endpoint
+        .as_deref()
+        .filter(|_| runtime.origin == RuntimeOrigin::Configured && owner == Owner::Session)
+        .and_then(|endpoint| facts.labels.get(endpoint))
+        .map(|label| label.trim())
+        .filter(|label| !label.is_empty());
+    let base_name = label.map_or_else(|| display_name(runtime, owner), str::to_owned);
     let name = place.shared.shown(&base_name, owner, endpoint.as_deref());
     let answered = matches!(contact, Contact::Answered(_));
-    let project = is_project(runtime, facts, endpoint.as_deref());
-    let subject = subject_of(
-        runtime,
-        &id,
-        &name,
-        owner,
-        contact,
-        endpoint.as_deref(),
-        facts,
-    );
-    let health = rollup(runtime);
-    let (state, detail) = match transition {
-        Some(Transition::Starting) => (State::pending(texts::STARTING), String::new()),
-        Some(Transition::Stopping) => (State::pending(texts::STOPPING), String::new()),
-        None => card_state(runtime, &subject, facts, health),
+    let folder = folder(runtime, facts, endpoint.as_deref());
+    let subject = Subject {
+        transition,
+        site: place.site,
+        ..subject_of(
+            runtime,
+            &id,
+            &name,
+            owner,
+            contact,
+            endpoint.as_deref(),
+            facts,
+        )
     };
+    let state = state(&subject);
     let status = match contact {
         Contact::Answered(status) => Some(status),
         _ => None,
     };
     let icon = icon(owner, status);
     let address = endpoint.as_deref().and_then(address::host_and_port);
-    // The simulator's speed words name its mode while it runs (specification 35 B9.2).
-    let speed = (owner == Owner::Simulator && state.running).then_some(&facts.simulator_speed_text);
-    let mode = mode_value(&runtime.mode, speed.map_or("", |speed| speed.trim()));
+    let speed = (owner == Owner::Simulator && state.running)
+        .then_some(facts.simulator_speed_text.trim())
+        .filter(|speed| !speed.is_empty());
+    let mut primary = lifecycle::primary_actions(&subject);
+    let mut secondary = lifecycle::secondary_actions(&subject, runtime.run_target);
+    let problem = state.trouble.map(|trouble| {
+        let reason = if owner == Owner::Simulator && trouble == Trouble::NotStarted {
+            facts.simulator_failure.clone()
+        } else {
+            sentences::sentence(&clean_detail(&runtime.detail))
+        };
+        let silent_for = endpoint
+            .as_deref()
+            .and_then(|endpoint| facts.silent_for.get(endpoint));
+        let actions: Vec<_> = primary.iter().chain(&secondary).cloned().collect();
+        if trouble == Trouble::NotStarted {
+            let managed = match owner {
+                Owner::Managed(managed) => Some(managed),
+                Owner::Simulator | Owner::Session => None,
+            };
+            let ports = managed
+                .and_then(|managed| managed.ports)
+                .map(FleetStartFailure::ports);
+            if let Some(failure) = ports.as_ref().or(subject.failed_start) {
+                return story::not_started(&id, managed, failure, folder.as_deref(), &actions);
+            }
+        }
+        story::runtime_problem(
+            trouble,
+            reason.as_deref(),
+            address.as_deref(),
+            silent_for.copied(),
+            &actions,
+        )
+    });
+    // What stopped a program on a fault is read first, in the panel.
+    let next = match state.trouble {
+        Some(Trouble::Faulted) => None,
+        _ => next_step(&primary, problem.as_ref()),
+    };
+    // What the problem offers is not offered a second time below it.
+    if let Some(problem) = &problem {
+        let offered = |action: &Action| problem.fix.iter().any(|fix| fix.id == action.id);
+        primary.retain(|action| !offered(action));
+        secondary.retain(|action| !offered(action));
+    }
+    let detail = problem
+        .as_ref()
+        .map(|problem| sentences::whole(&problem.title, problem.text.as_deref(), state.trouble))
+        .or_else(|| state.about.map(str::to_owned))
+        .unwrap_or_default();
+    let pill = Pill {
+        word: state.word.clone(),
+        tone: state.tone,
+        live: state.live,
+    };
+    // The update the runtime and this tool need when their versions differ (specification 34
+    // TARGET-05).
+    let update = status
+        .and_then(|status| status.version.as_deref())
+        .and_then(|version| VersionAdvice::for_versions(facts.tool_version, version))
+        .map(|advice| texts::update_advice(&advice));
     Runtime {
         list: list::runtime_cells(&list::RuntimeCells {
             name: &name,
@@ -141,49 +232,50 @@ pub(crate) fn card_for(
         }),
         hover: HoverCard {
             title: name.clone(),
-            rows: hover_rows(runtime, &state, &mode, address.as_deref(), place, &detail),
+            rows: hover_rows(runtime, &state, speed, address.as_deref(), place, &detail),
         },
         inspector: Inspector {
             breadcrumb: texts::breadcrumb(texts::KIND_RUNTIME),
-            kind: texts::KIND_RUNTIME.to_owned(),
+            kind: sentences::runtime_kind(
+                icon,
+                place
+                    .hardware
+                    .filter(|_| icon == RuntimeIcon::Chip)
+                    .unwrap_or(place.computer),
+            ),
             title: name.clone(),
-            health: Some(Pill {
-                word: state.word.clone(),
-                tone: state.tone,
-                live: state.live,
-            }),
-            primary: lifecycle::primary_actions(&subject),
-            secondary: lifecycle::secondary_actions(&subject),
+            health: Some(pill.clone()),
+            about: state.about.map(str::to_owned),
+            problem,
+            tiles: story::runtime_tiles(
+                status,
+                update.as_deref(),
+                owner == Owner::Simulator,
+                transition.is_some(),
+            ),
+            primary,
+            secondary,
             sections: vec![Section {
                 heading: None,
-                rows: inspector_rows(
-                    runtime,
-                    state_inspector_row(&state, &runtime.health, &detail),
-                    &mode,
-                    status,
-                    endpoint.as_deref(),
-                    place,
-                    facts.tool_version,
-                ),
+                rows: inspector_rows(speed, endpoint.as_deref(), place, icon, status),
             }],
             edit: None,
+            settings: false,
+            activity: false,
         },
-        context_menu: lifecycle::context_menu(&subject),
-        slots: lifecycle::runtime_slots(&id),
-        empty_hint: empty_hint(runtime, owner, state.running),
-        container_chip: place
-            .container
+        context_menu: lifecycle::context_menu(&subject, runtime.run_target),
+        slot: slots::of_runtime(&id, &name),
+        empty_hint: empty_hint(runtime, owner, state.running, facts),
+        sub: (owner == Owner::Simulator).then(|| texts::NO_HARDWARE_NEEDED.to_owned()),
+        container_chip: named_container(place)
             .filter(|_| !place.container_framed)
             .map(str::to_owned),
         cycle: status
             .and_then(|status| status.cycle_last_ms)
-            .filter(|_| state.word == texts::RUNNING)
+            .filter(|_| state.live)
             .map(|last| texts::milliseconds(&format_ms(last))),
-        state: Pill {
-            word: state.word,
-            tone: state.tone,
-            live: state.live,
-        },
+        state: pill,
+        started: state.started,
         id,
         name,
         base_name,
@@ -191,36 +283,47 @@ pub(crate) fn card_for(
         address,
         control_endpoint: endpoint,
         answers: answered,
-        project,
+        runs_copy: folder.is_some() && owner == Owner::Session,
+        problems: runtime.problems.clone(),
+        restart_to_apply: runtime.restart_to_apply,
+        folder,
         run_target: runtime.run_target,
         look: state.look,
         connections: Vec::new(),
+        branches: Vec::new(),
+        services: Vec::new(),
+        next,
         dimmed: false,
         hidden: false,
     }
 }
 
-fn card_state(
-    runtime: &topology::Runtime,
-    subject: &Subject<'_>,
-    facts: &Facts,
-    health: Health,
-) -> (State, String) {
-    if runtime.origin == RuntimeOrigin::Discovered
-        && runtime.source.as_deref() == Some("announcement")
-    {
-        return (State::pending("Discovered"), runtime.detail.clone());
-    }
-    if facts.separate_project && runtime.origin == RuntimeOrigin::Configured {
-        return (
-            State::pending("Project configuration"),
-            "This is the project on disk. A different runtime is selected.".to_owned(),
-        );
-    }
-    (
-        state(subject, health),
-        detail_of(runtime, subject.owner, subject.contact),
-    )
+/// The one step that comes next, out of everything that the panel of a runtime offers. A step that
+/// asks or tells something first, such as the certificate to compare, is taken in the panel.
+fn next_step(primary: &[Action], problem: Option<&Problem>) -> Option<Action> {
+    const STEPS: [&str; 9] = [
+        "set_auth_token",
+        "use_port",
+        "open_file",
+        "start",
+        "program_start",
+        "program_resume",
+        "transfer",
+        "connect",
+        "enter_address",
+    ];
+    let offered = || primary.iter().chain(problem.into_iter().flat_map(|problem| &problem.fix));
+    STEPS
+        .iter()
+        .find_map(|step| {
+            offered().find(|action| {
+                action.id == *step
+                    && action.enabled
+                    && action.emphasis == Emphasis::Primary
+                    && action.confirm.is_none()
+            })
+        })
+        .cloned()
 }
 
 /// What the actions and the state of `runtime` are decided from.
@@ -231,7 +334,7 @@ fn subject_of<'a>(
     owner: Owner<'a>,
     contact: Contact<'a>,
     endpoint: Option<&'a str>,
-    facts: &Facts,
+    facts: &'a Facts,
 ) -> Subject<'a> {
     Subject {
         id,
@@ -243,67 +346,58 @@ fn subject_of<'a>(
         attached: runtime.attached,
         simulator: facts.simulator,
         simulator_failed: facts.simulator_failed,
+        simulates_another: facts.simulates_another,
         simulator_answered: runtime.origin == RuntimeOrigin::Simulator,
+        own_word: &runtime.health,
+        added: endpoint
+            .is_some_and(|endpoint| facts.added_endpoints.iter().any(|added| added == endpoint)),
+        transition: transition(owner, facts),
+        failed_start: match owner {
+            Owner::Managed(managed) => facts.failed_starts.get(&Some(managed.name.clone())),
+            Owner::Simulator => facts.failed_starts.get(&None),
+            Owner::Session => None,
+        },
+        announced: runtime.origin == RuntimeOrigin::Discovered && runtime.announced.is_some(),
+        site: None,
     }
 }
 
-/// The runtime's health, rolled up from its own and its connections' health words.
-fn rollup(runtime: &topology::Runtime) -> Health {
-    runtime_rollup(
-        &runtime.health,
-        runtime
-            .endpoints
-            .iter()
-            .map(|endpoint| endpoint.health.as_str()),
-    )
+/// The container that the runtime runs in, by the name that somebody gave it. A container without
+/// one is known by a number that says nothing to anybody.
+fn named_container<'p>(place: Place<'p>) -> Option<&'p str> {
+    place.container.map(str::trim).filter(|name| {
+        !name.is_empty() && !(name.len() >= 12 && name.chars().all(|c| c.is_ascii_hexdigit()))
+    })
+}
+
+/// The state of `runtime`, as its card shows it.
+fn own_state(runtime: &topology::Runtime, facts: &Facts) -> State {
+    let id = ItemId(runtime.id.clone());
+    let owner = owner(runtime, facts);
+    let name = display_name(runtime, owner);
+    let (contact, endpoint) = contact(runtime, owner, facts);
+    state(&subject_of(
+        runtime,
+        &id,
+        &name,
+        owner,
+        contact,
+        endpoint.as_deref(),
+        facts,
+    ))
 }
 
 /// Whether the runtime's program runs, as its card's state shows it: the summary strip counts
 /// it (specification 25 §5.11).
 pub(crate) fn runs(runtime: &topology::Runtime, facts: &Facts) -> bool {
-    let id = ItemId(runtime.id.clone());
-    let owner = owner(runtime, facts);
-    let name = display_name(runtime, owner);
-    let (contact, endpoint) = contact(runtime, owner, facts);
-    let subject = subject_of(
-        runtime,
-        &id,
-        &name,
-        owner,
-        contact,
-        endpoint.as_deref(),
-        facts,
-    );
-    state(&subject, rollup(runtime)).running
+    own_state(runtime, facts).running
 }
 
-/// Whether the runtime's program runs, as its card's state shows it, or `None` while its state is
-/// not proven (drawn dashed): the ADS client's sentence then claims neither (specification 25 §5.5).
+/// Whether the runtime's program runs, or `None` while nothing proves it: its connections then
+/// claim neither (specification 25 §5.5).
 pub(crate) fn runs_known(runtime: &topology::Runtime, facts: &Facts) -> Option<bool> {
-    let id = ItemId(runtime.id.clone());
-    let owner = owner(runtime, facts);
-    let name = display_name(runtime, owner);
-    let (contact, endpoint) = contact(runtime, owner, facts);
-    let subject = subject_of(
-        runtime,
-        &id,
-        &name,
-        owner,
-        contact,
-        endpoint.as_deref(),
-        facts,
-    );
-    let state = state(&subject, rollup(runtime));
+    let state = own_state(runtime, facts);
     (state.look != Look::Pending).then_some(state.running)
-}
-
-/// Whether the runtime answered `status` this round, so that its connections can be tested
-/// (specification 25 §5.13).
-pub(crate) fn answers(runtime: &topology::Runtime, facts: &Facts) -> bool {
-    matches!(
-        contact(runtime, owner(runtime, facts), facts).0,
-        Contact::Answered(_)
-    )
 }
 
 /// The kind icon: the simulator, the truST firmware of a chip when the runtime reports a chip as
@@ -331,8 +425,15 @@ fn kind_word(icon: RuntimeIcon) -> &'static str {
 /// simulator, and on a runtime whose state says that its program runs (`running`). A stopped
 /// runtime, and one whose state nothing proves, may have connections that show once it runs
 /// (specification 25 §5.12).
-fn empty_hint(runtime: &topology::Runtime, owner: Owner<'_>, running: bool) -> Option<EmptyHint> {
-    (runtime.endpoints.is_empty() && (owner == Owner::Simulator || running)).then(|| EmptyHint {
+fn empty_hint(
+    runtime: &topology::Runtime,
+    owner: Owner<'_>,
+    running: bool,
+    facts: &Facts,
+) -> Option<EmptyHint> {
+    // Beside a run target the Simulator is only the way back to it.
+    let simulates = owner == Owner::Simulator && facts.mode == RunMode::Simulate;
+    (runtime.endpoints.is_empty() && (simulates || running)).then(|| EmptyHint {
         title: texts::NO_DEVICES_YET.to_owned(),
         text: texts::NO_DEVICES_HINT.to_owned(),
     })
@@ -346,7 +447,10 @@ pub(crate) fn owner<'a>(runtime: &'a topology::Runtime, facts: &Facts) -> Owner<
     }
     match runtime.origin {
         RuntimeOrigin::Simulator | RuntimeOrigin::SimulatorFallback => Owner::Simulator,
-        RuntimeOrigin::Configured if facts.mode == RunMode::Simulate => Owner::Simulator,
+        // The simulator runs the open project, unless the run target stands for its configuration.
+        RuntimeOrigin::Configured if facts.mode == RunMode::Simulate || facts.separate_project => {
+            Owner::Simulator
+        }
         _ => Owner::Session,
     }
 }
@@ -361,7 +465,17 @@ pub(crate) fn display_name(runtime: &topology::Runtime, owner: Owner<'_>) -> Str
         Owner::Managed(local) => local.name.trim(),
         _ => runtime.name.trim(),
     };
-    if name.is_empty() {
+    // Until a controller answers, the client can supply its address as the
+    // fallback label. The card and line already show the address separately.
+    let address_only = matches!(
+        runtime.origin,
+        RuntimeOrigin::AuthFailed(_)
+            | RuntimeOrigin::UnknownCertificate(_)
+            | RuntimeOrigin::Unreachable
+    ) && runtime.control_endpoint.as_deref().is_some_and(|endpoint| {
+        endpoint == name || address::host_and_port(endpoint).as_deref() == Some(name)
+    });
+    if name.is_empty() || address_only {
         texts::KIND_RUNTIME.to_owned()
     } else {
         name.to_owned()
@@ -372,10 +486,53 @@ fn trimmed(text: Option<&str>) -> Option<&str> {
     text.map(str::trim).filter(|text| !text.is_empty())
 }
 
+/// The project folder on this computer whose files hold the runtime's settings (specification 25
+/// §5.14): the open project for the simulator and for the run target that runs it, and a managed
+/// runtime's own. A runtime of another project has none here.
+pub(crate) fn folder(
+    runtime: &topology::Runtime,
+    facts: &Facts,
+    endpoint: Option<&str>,
+) -> Option<PathBuf> {
+    match owner(runtime, facts) {
+        Owner::Managed(managed) => facts.managed_folders.get(&managed.name).cloned(),
+        Owner::Simulator => facts.project_folder.clone(),
+        Owner::Session => (!facts.separate_project && is_project(runtime, facts, endpoint))
+            .then(|| facts.project_folder.clone())
+            .flatten(),
+    }
+}
+
+/// What tells the runtime from every other one of the panel, whatever it does: the simulator, a
+/// managed runtime by its name, and any other by its control endpoint. `None` for one that only
+/// another runtime has seen.
+pub(crate) fn settled_key(runtime: &topology::Runtime, facts: &Facts) -> Option<String> {
+    let owner = owner(runtime, facts);
+    match owner {
+        Owner::Simulator => Some(SIMULATOR_KEY.to_owned()),
+        Owner::Managed(managed) => Some(managed_key(&managed.name)),
+        Owner::Session => contact(runtime, owner, facts)
+            .1
+            .map(|endpoint| endpoint_key(&endpoint)),
+    }
+}
+
+/// The key of the simulator.
+const SIMULATOR_KEY: &str = "simulator";
+
+/// The key of the runtime `name` that this computer manages.
+pub(crate) fn managed_key(name: &str) -> String {
+    format!("managed:{name}")
+}
+
+/// The key of the runtime at the control endpoint `endpoint`.
+pub(crate) fn endpoint_key(endpoint: &str) -> String {
+    format!("at:{}", endpoint.trim())
+}
+
 /// Whether the runtime is the open project's own runtime: the project's configured runtime, the
 /// simulator that runs the project, or the runtime that answered at the project's control
-/// endpoint (specification 25 §5.14). An action writes such a runtime in process into the
-/// project's files while it does not answer.
+/// endpoint (specification 25 §5.14).
 pub(crate) fn is_project(
     runtime: &topology::Runtime,
     facts: &Facts,
@@ -410,14 +567,37 @@ fn contact<'f>(
         RuntimeOrigin::AuthFailed(failure) => {
             return (Contact::AuthFailed(failure), own.map(str::to_owned));
         }
-        RuntimeOrigin::Unreachable => return (Contact::Unreachable, own.map(str::to_owned)),
-        RuntimeOrigin::Configured if facts.separate_project => return (Contact::NotAsked, None),
+        RuntimeOrigin::UnknownCertificate(certificate) => {
+            return (
+                Contact::UnknownCertificate(certificate),
+                own.map(str::to_owned),
+            );
+        }
+        RuntimeOrigin::Unreachable => {
+            let late = own.is_some_and(|endpoint| facts.late.contains(endpoint));
+            let contact = if late {
+                Contact::Unanswered
+            } else {
+                Contact::Unreachable
+            };
+            return (contact, own.map(str::to_owned));
+        }
+        // The project's files name the endpoint of its own runtime. The simulator has another one, and
+        // whoever answers at the project's is not the simulator.
+        RuntimeOrigin::Configured | RuntimeOrigin::SimulatorFallback
+            if owner == Owner::Simulator =>
+        {
+            return (Contact::NotAsked, None);
+        }
         RuntimeOrigin::Configured if owner == Owner::Session => {
             if let Some(target) = &facts.project_target {
                 let endpoint = trimmed(Some(target.endpoint.as_str())).or(own);
                 let contact = match &target.reach {
                     Reach::Probe(TargetProbe::Unreachable) => Contact::Unreachable,
                     Reach::Probe(TargetProbe::AuthFailed(failure)) => Contact::AuthFailed(*failure),
+                    Reach::Probe(TargetProbe::UnknownCertificate(certificate)) => {
+                        Contact::UnknownCertificate(*certificate)
+                    }
                     Reach::Probe(TargetProbe::MissingEndpoint) => Contact::NoEndpoint,
                     Reach::Unanswered => Contact::Unanswered,
                     Reach::Probe(TargetProbe::Reachable(_)) | Reach::Managed(_) => {
@@ -429,16 +609,7 @@ fn contact<'f>(
         }
         _ => {}
     }
-    // The simulator's node may name no endpoint (the canvas hides it, specification 25 §5.1); its
-    // own `status` answer still says what its program does, so a simulator held at a breakpoint
-    // reads `Paused` (§5.15). The node keeps naming no endpoint.
-    let status_endpoint = own.or_else(|| {
-        (owner == Owner::Simulator)
-            .then_some(facts.simulator_endpoint.as_deref())
-            .flatten()
-            .map(str::trim)
-    });
-    (answered(status_endpoint), own.map(str::to_owned))
+    (answered(own), own.map(str::to_owned))
 }
 
 /// A runtime's state as its card and inspector show it.
@@ -452,8 +623,14 @@ pub(crate) struct State {
     pub(crate) live: bool,
     /// Dashed while the state is not proven.
     pub(crate) look: Look,
-    /// Whether the program runs, also while a connection reports an error or is degraded.
+    /// Whether the program runs.
     pub(crate) running: bool,
+    /// Whether the program was started: it runs, is held, or stopped on a fault.
+    pub(crate) started: bool,
+    /// What is wrong, when something is.
+    pub(crate) trouble: Option<Trouble>,
+    /// What the state means here, when the word alone does not say it.
+    pub(crate) about: Option<&'static str>,
 }
 
 impl State {
@@ -464,6 +641,9 @@ impl State {
             live: false,
             look: Look::Normal,
             running: false,
+            started: false,
+            trouble: None,
+            about: None,
         }
     }
 
@@ -475,130 +655,169 @@ impl State {
         }
     }
 
-    /// A running runtime, unless a connection reports an error or is degraded.
-    fn running(health: Health) -> Self {
-        let state = match health {
-            Health::Error => Self::fixed(texts::ERROR, Tone::Error),
-            Health::Degraded => Self::fixed(texts::DEGRADED, Tone::Warning),
-            _ => Self {
-                live: true,
-                ..Self::fixed(texts::RUNNING, Tone::Ok)
-            },
-        };
+    fn running() -> Self {
         Self {
+            live: true,
             running: true,
-            ..state
+            started: true,
+            ..Self::fixed(texts::RUNNING, Tone::Ok)
         }
     }
 
-    /// The state that the rolled-up health alone shows.
-    fn of_health(health: Health) -> Self {
-        match health {
-            Health::Error | Health::Degraded | Health::Connected | Health::Simulate => {
-                Self::running(health)
-            }
-            Health::Stopped => Self::fixed(texts::STOPPED, Tone::Neutral),
-            Health::Pending => Self::pending(texts::PENDING),
-            Health::Unknown => Self::pending(texts::UNKNOWN),
+    fn stopped() -> Self {
+        Self::fixed(texts::STOPPED, Tone::Neutral)
+    }
+
+    /// A runtime whose program state the panel cannot know, and why.
+    fn unknown(word: &str, trouble: Trouble) -> Self {
+        Self {
+            tone: Tone::Warning,
+            trouble: Some(trouble),
+            ..Self::pending(word)
         }
     }
 
-    /// The state of a runtime that no `status` answer describes. The simulator's own report names
-    /// its lifecycle, so its health is its state. Any other runtime's health says only that it
-    /// answered `fleet.topology` or that another runtime saw it, never what its program does
-    /// (specification 25 §5.5): an error or a degradation keeps its word, a health that says
-    /// nothing answers it stays `Unknown`, and anything else is `Status unavailable`, dashed, never
-    /// `Running` or `Stopped`.
-    fn unproven(owner: Owner<'_>, health: Health) -> Self {
-        if owner == Owner::Simulator {
-            return Self::of_health(health);
+    fn fault(word: &str, trouble: Trouble) -> Self {
+        Self {
+            trouble: Some(trouble),
+            ..Self::fixed(word, Tone::Error)
         }
-        match health {
-            Health::Error => Self::fixed(texts::ERROR, Tone::Error),
-            Health::Degraded => Self::fixed(texts::DEGRADED, Tone::Warning),
-            Health::Unknown => Self::pending(texts::UNKNOWN),
-            Health::Connected | Health::Simulate | Health::Stopped | Health::Pending => {
-                Self::pending(texts::STATUS_UNAVAILABLE)
-            }
+    }
+
+    /// The simulator that reported itself without a program state: its own word names its
+    /// lifecycle, and a word about its connections comes from a program that runs.
+    fn of_simulator(word: &str) -> Self {
+        match word.trim().to_ascii_lowercase().as_str() {
+            "stopped" => Self::stopped(),
+            "pending" | "starting" | "" => Self::pending(texts::STARTING),
+            "unknown" => Self::pending(texts::UNKNOWN),
+            _ => Self::running(),
         }
     }
 }
 
-/// The state of a runtime (specification 25 §5.1, §5.5, §5.6 and §6.5): the managed runtime's
-/// lifecycle, the simulator's, the refused or missing answer, the program state that `status`
-/// names, and else what the rolled-up health proves ([`State::unproven`]).
-pub(crate) fn state(subject: &Subject<'_>, health: Health) -> State {
+/// The state of a runtime (specification 25 §5.1, §5.5 and §6.5): the managed runtime's lifecycle,
+/// the simulator's, why the runtime could not be asked, and the program state that its `status`
+/// names. The states of its devices are not in it.
+pub(crate) fn state(subject: &Subject<'_>) -> State {
+    if let Some(step) = subject.transition {
+        return State::pending(match step {
+            Transition::Starting => texts::STARTING,
+            Transition::Stopping => texts::STOPPING,
+            Transition::Restarting => texts::RESTARTING,
+        });
+    }
     match subject.owner {
-        Owner::Managed(managed) => {
-            return match managed.state {
-                ManagedState::Running => State::running(health),
-                ManagedState::Stopped => State::fixed(texts::STOPPED, Tone::Neutral),
-                ManagedState::Starting => State::pending(texts::STARTING),
-                ManagedState::Stopping => State::pending(texts::STOPPING),
-                ManagedState::Unavailable => State::fixed(texts::STATUS_UNAVAILABLE, Tone::Error),
-            };
-        }
+        Owner::Managed(managed) => match managed.state {
+            ManagedState::Stopped if subject.failed_start.is_some() => {
+                return State::fault(words::DID_NOT_START, Trouble::NotStarted)
+            }
+            ManagedState::Stopped => return State::stopped(),
+            ManagedState::Starting => return State::pending(texts::STARTING),
+            ManagedState::Stopping => return State::pending(texts::STOPPING),
+            ManagedState::Unavailable if managed.ports.is_some() => {
+                return State::unknown(words::PORT_IN_USE, Trouble::NotStarted)
+            }
+            ManagedState::Unavailable => {
+                return State::unknown(words::NO_ANSWER, Trouble::Unanswered)
+            }
+            // Its process runs; its `status` says whether its program does.
+            ManagedState::Running => {
+                return match subject.contact {
+                    Contact::Answered(status) if status.state.is_some() => of_program(status),
+                    _ => State::running(),
+                }
+            }
+        },
         Owner::Simulator if !subject.simulator_answered => {
             if subject.simulator_failed {
-                return State::fixed(texts::ERROR, Tone::Error);
+                return State::fault(words::DID_NOT_START, Trouble::NotStarted);
             }
             return match subject.simulator {
-                SimulatorState::Running => State::running(health),
+                SimulatorState::Running => State::running(),
                 SimulatorState::Starting => State::pending(texts::STARTING),
-                SimulatorState::NotStarted => State::fixed(texts::STOPPED, Tone::Neutral),
+                SimulatorState::NotStarted if subject.failed_start.is_some() => {
+                    State::fault(words::DID_NOT_START, Trouble::NotStarted)
+                }
+                SimulatorState::NotStarted => State {
+                    about: Some(if subject.simulates_another {
+                        sentences::SIMULATES_ANOTHER
+                    } else {
+                        sentences::SIMULATOR
+                    }),
+                    ..State::stopped()
+                },
             };
         }
         Owner::Simulator | Owner::Session => {}
     }
     match subject.contact {
-        Contact::AuthFailed(_) => State::fixed(texts::AUTHENTICATION_FAILED, Tone::Error),
-        Contact::Unreachable => State::pending(texts::UNKNOWN),
-        Contact::Unanswered => State::pending(texts::STATUS_UNAVAILABLE),
-        Contact::Answered(status) => match status.state {
-            Some(ProgramState::Running) => State::running(health),
-            Some(ProgramState::Stopped) => State::fixed(texts::STOPPED, Tone::Neutral),
-            Some(ProgramState::Faulted) => State::fixed(texts::FAULTED, Tone::Error),
-            Some(ProgramState::Paused) => State::fixed(texts::PAUSED, Tone::Warning),
-            Some(ProgramState::Ready) => State::fixed(texts::READY, Tone::Neutral),
-            Some(ProgramState::Boot) => State::pending(texts::STARTING),
-            None => State::unproven(subject.owner, health),
+        Contact::AuthFailed(AuthFailure::Missing) => {
+            State::unknown(words::LOGIN_REQUIRED, Trouble::TokenMissing)
+        }
+        Contact::AuthFailed(AuthFailure::Rejected) => {
+            State::unknown(words::LOGIN_REQUIRED, Trouble::TokenRejected)
+        }
+        Contact::UnknownCertificate(certificate) => {
+            State::unknown(words::NOT_TRUSTED, Trouble::UnknownCertificate(certificate))
+        }
+        Contact::Unreachable => State::unknown(words::NOT_REACHABLE, Trouble::Unreachable),
+        Contact::Unanswered => State::unknown(words::NO_ANSWER, Trouble::Unanswered),
+        Contact::Answered(status) if status.state.is_some() => of_program(status),
+        Contact::Answered(_) | Contact::NotAsked | Contact::NoEndpoint => {
+            if subject.owner == Owner::Simulator {
+                return State::of_simulator(subject.own_word);
+            }
+            if matches!(subject.contact, Contact::Answered(_)) {
+                return State {
+                    about: Some(sentences::STATE_NOT_REPORTED),
+                    ..State::pending(texts::UNKNOWN)
+                };
+            }
+            State {
+                about: Some(if subject.announced {
+                    sentences::ANNOUNCED
+                } else if subject.endpoint.is_some() {
+                    sentences::SEEN_BY_ANOTHER
+                } else {
+                    sentences::NO_ADDRESS
+                }),
+                ..State::pending(words::NOT_ASKED)
+            }
+        }
+    }
+}
+
+/// The state that a runtime's `status` names.
+fn of_program(status: &RuntimeStatus) -> State {
+    match status.state {
+        Some(ProgramState::Running) => State::running(),
+        Some(ProgramState::Stopped) if status.has_no_program() => State {
+            about: Some(sentences::NO_PROGRAM),
+            ..State::fixed(crate::texts::controller::NO_PROGRAM, Tone::Neutral)
         },
-        Contact::NotAsked | Contact::NoEndpoint => State::unproven(subject.owner, health),
+        Some(ProgramState::Stopped) => State::stopped(),
+        Some(ProgramState::Faulted) => State {
+            started: true,
+            ..State::fault(words::FAULT, Trouble::Faulted)
+        },
+        Some(ProgramState::Paused) => State {
+            started: true,
+            about: Some(sentences::PAUSED),
+            ..State::fixed(texts::PAUSED, Tone::Warning)
+        },
+        Some(ProgramState::Ready) => State {
+            about: Some(sentences::READY),
+            ..State::fixed(texts::READY, Tone::Neutral)
+        },
+        Some(ProgramState::Boot) => State::pending(texts::STARTING),
+        None => State::pending(texts::UNKNOWN),
     }
 }
 
-/// The detail that the state's own evidence gives: the probe's finding for a runtime that did not
-/// answer or refused the token, as an unreached peer's node says it; why nothing read the status
-/// of one without an endpoint in use, of one that did not answer in time, and of the project's
-/// configured runtime that nothing asked; else the runtime's own detail ([`clean_detail`]). A
-/// configuration's `runtime is not running` never stands beside `Unknown` or `Status unavailable`.
-fn detail_of(runtime: &topology::Runtime, owner: Owner<'_>, contact: Contact<'_>) -> String {
-    // A stopped process cannot answer its probe. Use its local lifecycle
-    // instead of suggesting a missing network connection to the user.
-    if let Owner::Managed(managed) = owner {
-        if managed.state == ManagedState::Stopped {
-            return "Choose Start to run this program.".to_owned();
-        }
-        return clean_detail(&runtime.detail);
-    }
-    let evidence = match contact {
-        Contact::Unreachable => Some(texts::UNREACHABLE_PEER_DETAIL),
-        Contact::AuthFailed(AuthFailure::Missing) => Some(texts::AUTH_MISSING_DETAIL),
-        Contact::AuthFailed(AuthFailure::Rejected) => Some(texts::AUTH_REJECTED_DETAIL),
-        Contact::NoEndpoint => Some(texts::STATUS_WITHOUT_ENDPOINT),
-        Contact::Unanswered => Some(texts::STATUS_UNANSWERED),
-        Contact::NotAsked
-            if owner == Owner::Session && runtime.origin == RuntimeOrigin::Configured =>
-        {
-            Some(texts::STATUS_NOT_READ)
-        }
-        Contact::NotAsked | Contact::Answered(_) => None,
-    };
-    evidence.map_or_else(|| clean_detail(&runtime.detail), str::to_owned)
-}
-
-/// A runtime's detail without the prefix that says where its configuration comes from:
-/// `Configured in …;` or `Loaded from project files;`.
+/// A detail as the panel words it: without the prefix that says where a configuration comes from,
+/// `Configured in …;` or `Loaded from project files;`, and with a driver's own name for one of its
+/// steps in plain words.
 pub(crate) fn clean_detail(detail: &str) -> String {
     const LOADED: &str = "loaded from project files;";
     let detail = detail.trim();
@@ -610,19 +829,8 @@ pub(crate) fn clean_detail(detail: &str) -> String {
     } else {
         detail
     };
-    rest.trim().to_owned()
-}
-
-/// The `State` row: the state word and, when it says more, the detail (specification 25 §5.2).
-pub(crate) fn state_row(word: &str, health: &str, detail: &str) -> String {
-    if detail.is_empty()
-        || detail.eq_ignore_ascii_case(word)
-        || detail.eq_ignore_ascii_case(health.trim())
-    {
-        word.to_owned()
-    } else {
-        texts::joined(&[word, detail])
-    }
+    let rest = rest.trim();
+    sentences::driver_step(rest).unwrap_or(rest).to_owned()
 }
 
 /// Milliseconds with three significant digits at most, without trailing zeros: `4.2`, `1.02`,
@@ -642,16 +850,6 @@ pub(crate) fn format_ms(ms: f64) -> String {
     }
 }
 
-/// The Mode row's value: the word of the runtime's `mode`, or the simulation with its `speed`
-/// words when it has them (specification 35 B9.2).
-fn mode_value(mode: &str, speed: &str) -> String {
-    if speed.is_empty() {
-        texts::mode_word(mode)
-    } else {
-        texts::simulation_at(speed)
-    }
-}
-
 fn row(label: &str, value: impl Into<String>) -> Row {
     Row {
         label: label.to_owned(),
@@ -662,91 +860,44 @@ fn row(label: &str, value: impl Into<String>) -> Row {
     }
 }
 
+/// The address that reaches the runtime from elsewhere. A local control socket reaches it from
+/// this computer only, and is nothing that the user types or needs.
 fn address_row(endpoint: Option<&str>) -> Option<Row> {
-    let endpoint = endpoint?;
-    if address::is_local_socket(endpoint) {
-        return Some(row(texts::ROW_ADDRESS, texts::LOCAL_CONTROL_SOCKET));
-    }
-    let address = address::host_and_port(endpoint)?;
+    let address = address::host_and_port(endpoint?)?;
     Some(Row {
         copy: Some(address.clone()),
         ..row(texts::ROW_ADDRESS, address)
     })
 }
 
-/// The inspector's `State` row, in the state's tone: its word and, when it says more, the detail
-/// ([`state_row`]).
-fn state_inspector_row(state: &State, health: &str, detail: &str) -> Row {
-    Row {
-        tone: Some(state.tone),
-        ..row(texts::ROW_STATE, state_row(&state.word, health, detail))
-    }
-}
-
-/// The inspector's rows of `runtime`, the `state` row first.
+/// The facts below the tiles: where the runtime is reached, what its computer is, how fast it
+/// simulates, and what the user may do with it. The line under its name says where it runs.
 fn inspector_rows(
-    runtime: &topology::Runtime,
-    state: Row,
-    mode: &str,
-    status: Option<&RuntimeStatus>,
+    speed: Option<&str>,
     endpoint: Option<&str>,
     place: Place<'_>,
-    tool_version: &str,
+    icon: RuntimeIcon,
+    status: Option<&RuntimeStatus>,
 ) -> Vec<Row> {
-    let mut rows = vec![
-        state,
-        row(
-            texts::ROW_RUN_TARGET,
-            if runtime.run_target {
-                texts::SELECTED
-            } else {
-                texts::NOT_SELECTED
-            },
-        ),
-    ];
-    if !mode.is_empty() {
-        rows.push(row(texts::ROW_MODE, mode));
+    let mut rows: Vec<Row> = address_row(endpoint).into_iter().collect();
+    if let Some(hardware) = place.hardware.filter(|_| icon == RuntimeIcon::Computer) {
+        rows.push(row(texts::ROW_HARDWARE, hardware));
     }
-    if let Some(last) = status.and_then(|status| status.cycle_last_ms) {
-        let last = format_ms(last);
-        let value = status.and_then(|status| status.cycle_max_ms).map_or_else(
-            || texts::milliseconds(&last),
-            |max| texts::cycle_with_maximum(&last, &format_ms(max)),
-        );
-        rows.push(row(texts::ROW_CYCLE, value));
+    if let Some(speed) = speed {
+        rows.push(row(texts::ROW_SPEED, speed));
     }
-    rows.extend(address_row(endpoint));
-    if let Some(status) = status {
-        if let Some(version) = &status.version {
-            rows.push(row(texts::ROW_VERSION, version.clone()));
-            // The update the runtime and this tool need when their versions differ
-            // (specification 34 TARGET-05).
-            if let Some(advice) = VersionAdvice::for_versions(tool_version, version) {
-                rows.push(Row {
-                    tone: Some(Tone::Warning),
-                    ..row(texts::ROW_UPDATE, texts::update_advice(&advice))
-                });
-            }
-        }
-        if let Some(uptime) = status.uptime_ms {
-            rows.push(row(texts::ROW_UP_FOR, texts::duration(uptime / 1_000)));
-        }
-        if let Some(faults) = status.faults {
-            rows.push(row(texts::ROW_FAULTS, texts::faults(faults)));
-        }
-        if let Some(role) = status.role {
-            rows.push(row(
-                texts::ROW_ACCESS,
-                texts::access(role.as_str(), status.may_write, status.may_force),
-            ));
-        }
-    }
-    rows.push(row(
-        texts::ROW_CONNECTIONS,
-        runtime.endpoints.len().to_string(),
-    ));
-    if let Some(container) = place.container {
+    if let Some(container) = named_container(place) {
         rows.push(row(texts::ROW_CONTAINER, container));
+    }
+    // Everybody may do everything until somebody limits it, and only the limit is worth a line.
+    if let Some((status, role)) = status
+        .and_then(|status| Some((status, status.role?)))
+        .filter(|(status, _)| !status.may_force)
+    {
+        rows.push(row(
+            texts::ROW_ACCESS,
+            sentences::limited_access(role.as_str(), status.may_write),
+        ));
     }
     rows
 }
@@ -754,14 +905,14 @@ fn inspector_rows(
 fn hover_rows(
     runtime: &topology::Runtime,
     state: &State,
-    mode: &str,
+    speed: Option<&str>,
     address: Option<&str>,
     place: Place<'_>,
     detail: &str,
 ) -> Vec<Row> {
     let mut rows = vec![row(texts::ROW_STATE, state.word.clone())];
-    if !mode.is_empty() {
-        rows.push(row(texts::ROW_MODE, mode));
+    if let Some(speed) = speed {
+        rows.push(row(texts::ROW_SPEED, speed));
     }
     if let Some(address) = address {
         rows.push(row(texts::ROW_ADDRESS, address));
@@ -770,7 +921,7 @@ fn hover_rows(
         texts::ROW_CONNECTIONS,
         runtime.endpoints.len().to_string(),
     ));
-    if let Some(container) = place.container {
+    if let Some(container) = named_container(place) {
         rows.push(row(texts::ROW_CONTAINER, container));
     }
     if !detail.is_empty() {

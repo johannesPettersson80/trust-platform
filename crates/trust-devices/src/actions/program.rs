@@ -4,9 +4,10 @@
 //! the action was decided from, sends the request that the controller bar's rules give for that
 //! state, once. A lost answer is never followed by the request again: the panel reads the state.
 
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
-use trust_runtime_client::ControlError;
+use serde_json::json;
+use trust_runtime_client::{ControlClient, ControlError};
 
 use super::write;
 use crate::controller::{self, Installed, Sending};
@@ -14,13 +15,18 @@ use crate::request::{ActRequest, Token};
 use crate::session::Session;
 use crate::texts::controller as texts;
 use crate::texts::forms as form_texts;
-use crate::view::status::RuntimeStatus;
+use crate::view::status::{ProgramState, RuntimeStatus};
 use crate::view::types::{ActReply, Refresh, Tone};
 
 /// How long the runtime may take to answer, as long as the controller bar waits.
 const ANSWER_TIMEOUT: Duration = Duration::from_secs(10);
+/// How long a program may take to stop before its restart is given up: its outputs, its retained
+/// values and its devices are closed first.
+const STOP_TIMEOUT: Duration = Duration::from_secs(15);
+/// How often the state is read while the program stops.
+const STATE_POLL: Duration = Duration::from_millis(100);
 
-/// Performs the program control `control` (`start`, `resume` or `stop`) of the runtime that the
+/// Performs the program control `control` (`start`, `resume`, `stop` or `restart`) of the runtime that the
 /// request names, and answers the outcome as the notice of the pane that started it.
 pub(crate) fn act(session: &Session, request: &ActRequest, control: &str) -> ActReply {
     let pane = super::pane(request);
@@ -56,7 +62,14 @@ pub(crate) fn act(session: &Session, request: &ActRequest, control: &str) -> Act
     if controller::program_expected(&status) != request.op.payload["expected"] {
         return read_again(&pane, texts::CHANGED);
     }
-    let Some(control) = controller::program_controls(&runtime.name, &status)
+    let bar = controller::program_bar(&runtime.name, &status);
+    if control == "restart" {
+        return match (&bar.restart.reason, bar.restart.enabled) {
+            (_, true) => restart(&mut client, &pane, &status),
+            (reason, false) => super::error(&pane, reason.as_deref().unwrap_or(texts::CHANGED)),
+        };
+    }
+    let Some(control) = [bar.start, bar.stop]
         .into_iter()
         .find(|shown| shown.id == control)
     else {
@@ -76,6 +89,42 @@ pub(crate) fn act(session: &Session, request: &ActRequest, control: &str) -> Act
         ),
         Err(ControlError::Refused { error, .. }) => read_again(&pane, &texts::refused(&error)),
         Err(_) => read_again(&pane, texts::NO_ANSWER),
+    }
+}
+
+/// Stops the program and starts it again with the retained values, so that it loads the saved
+/// settings of its devices: only a program that starts from Stopped reads them (specification 34
+/// STATE-08). A program that does not stop in time is not started a second time.
+fn restart(client: &mut ControlClient, pane: &str, status: &RuntimeStatus) -> ActReply {
+    if status.state != Some(ProgramState::Stopped) {
+        if let Err(error) = client.request("shutdown", None) {
+            return read_again(pane, &write::error_text(error));
+        }
+        let deadline = Instant::now() + STOP_TIMEOUT;
+        loop {
+            let state = match client.request("status", None) {
+                Ok(status) => RuntimeStatus::read(&status).state,
+                Err(error) => return read_again(pane, &write::error_text(error)),
+            };
+            if state == Some(ProgramState::Stopped) {
+                break;
+            }
+            if Instant::now() >= deadline {
+                return read_again(pane, texts::RESTART_DID_NOT_STOP);
+            }
+            std::thread::sleep(STATE_POLL);
+        }
+    }
+    match client.request("restart", Some(json!({ "mode": controller::START_MODE }))) {
+        Ok(_) => super::reply(
+            true,
+            Some(super::notice(Tone::Ok, pane, texts::RESTARTED)),
+            Vec::new(),
+            false,
+            Refresh::Now,
+        ),
+        Err(ControlError::Refused { error, .. }) => read_again(pane, &texts::refused(&error)),
+        Err(_) => read_again(pane, texts::NO_ANSWER),
     }
 }
 

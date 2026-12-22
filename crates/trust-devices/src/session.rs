@@ -1,13 +1,13 @@
-//! A panel's session (design §1.5): what it gathered, the newest request it has seen, and when it
+//! A panel's session: what it gathered, the newest request it has seen, and when it
 //! was last used. A session that stays idle for longer than ten minutes is closed. It also keeps
 //! what the last view showed of each runtime, which the actions of the panel resolve their target
-//! from (design §4.3 B7).
+//! from.
 //!
 //! - `runtimes`: what the last view showed of each runtime, and the catalog it serves.
 
 mod runtimes;
 
-pub use runtimes::{KnownConnection, KnownRuntime};
+pub use runtimes::{KnownChip, KnownConnection, KnownRuntime};
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -15,6 +15,7 @@ use std::time::{Duration, Instant};
 
 use crate::browse::BrowseCache;
 use crate::gather::{Cache, Gathered};
+use crate::undo::UndoStep;
 use crate::view::types::{DevicesView, OperationDone};
 
 /// How long a session may stay idle before it is closed.
@@ -29,10 +30,14 @@ pub struct Session {
     operations: Operations,
     /// What the last view showed of each runtime, in the order the view showed them.
     runtimes: Vec<KnownRuntime>,
-    /// The open project's folder, which the offline browse reads (design §4.3 B8).
+    /// The chips of the last view that keep settings of their own.
+    chips: Vec<KnownChip>,
+    /// The open project's folder, which the offline browse reads.
     project: Option<PathBuf>,
-    /// The browse answers, filled by the background runs (design §4.3 B8).
+    /// The browse answers, filled by the background runs.
     browse: BrowseCache,
+    /// What the last saved change replaced, which `Undo` puts back (specification 25 §5.9).
+    undo: Option<UndoStep>,
 }
 
 /// The slow actions a session started, and the results that a later request delivers.
@@ -43,7 +48,7 @@ struct Operations {
     /// The finished results not yet delivered, in the order they finished.
     done: Vec<OperationDone>,
     /// The identity that the next operation takes, when the engine reserved it for an action that
-    /// runs on a copy of this session (design §1.5).
+    /// runs on a copy of this session.
     reserved: Option<String>,
 }
 
@@ -55,8 +60,10 @@ impl Session {
             last_used: now,
             operations: Operations::default(),
             runtimes: Vec::new(),
+            chips: Vec::new(),
             project: None,
             browse: BrowseCache::default(),
+            undo: None,
         }
     }
 
@@ -72,16 +79,17 @@ impl Session {
             .flat_map(|computer| &computer.runtimes)
             .map(|runtime| KnownRuntime::of(gathered, runtime))
             .collect();
+        self.chips = view.computers.iter().filter_map(KnownChip::of).collect();
     }
 
-    /// The open project's folder, as the last view gathered it (design §4.3 B8): the offline
+    /// The open project's folder, as the last view gathered it: the offline
     /// browse reads a stopped project's files through it.
     #[must_use]
     pub(crate) fn project_folder(&self) -> Option<&Path> {
         self.project.as_deref()
     }
 
-    /// The browse answers of this session, filled by the background runs (design §4.3 B8).
+    /// The browse answers of this session, filled by the background runs.
     #[must_use]
     pub(crate) fn browse(&self) -> &BrowseCache {
         &self.browse
@@ -100,6 +108,12 @@ impl Session {
         self.runtimes
             .iter()
             .find(|runtime| runtime.id.as_str() == id)
+    }
+
+    /// The chip whose frame the last view showed under the item ID `id`, once its runtime answers.
+    #[must_use]
+    pub fn chip(&self, id: &str) -> Option<&KnownChip> {
+        self.chips.iter().find(|chip| chip.id.as_str() == id)
     }
 
     /// Every runtime that the last view showed, in the order it showed them.
@@ -124,7 +138,7 @@ impl Session {
     }
 
     /// Starts a slow action and returns its identity, such as `op-7`. The identity the engine
-    /// reserved for this action's copy of the session is the one returned (design §1.5).
+    /// reserved for this action's copy of the session is the one returned.
     #[must_use]
     pub fn begin_operation(&mut self) -> String {
         if let Some(reserved) = self.operations.reserved.take() {
@@ -134,7 +148,7 @@ impl Session {
         format!("op-{}", self.operations.started)
     }
 
-    /// A copy of this session for an action that runs on a thread of its own (design §1.5): the
+    /// A copy of this session for an action that runs on a thread of its own: the
     /// runtimes, the project and the browse answers that the last view showed, with `operation` as
     /// the identity of the action's result. The copy holds no lock of the panel, so the panel's
     /// views answer while the action runs. What the copy queues comes back with `absorb_action`.
@@ -150,14 +164,27 @@ impl Session {
                 reserved: Some(operation),
             },
             runtimes: self.runtimes.clone(),
+            chips: self.chips.clone(),
             project: self.project.clone(),
             browse: self.browse.clone(),
+            undo: self.undo.clone(),
         }
     }
 
-    /// Keeps what an action queued on its copy of this session (design §1.5).
+    /// Keeps what an action queued on its copy of this session.
     pub(crate) fn absorb_action(&mut self, action: &mut Self) {
         self.operations.done.append(&mut action.operations.done);
+        self.undo = action.undo.take();
+    }
+
+    /// Keeps what a saved change replaced; the change before it can no longer be undone.
+    pub(crate) fn keep_undo(&mut self, step: UndoStep) {
+        self.undo = Some(step);
+    }
+
+    /// What the last saved change replaced, handed out once.
+    pub(crate) fn take_undo(&mut self) -> Option<UndoStep> {
+        self.undo.take()
     }
 
     /// Keeps the result of a finished operation until the next request delivers it.
@@ -166,7 +193,7 @@ impl Session {
     }
 
     /// The finished operations, delivered exactly once: the caller shows each and it is
-    /// forgotten (design §1.5).
+    /// forgotten.
     #[must_use]
     pub fn take_operations_done(&mut self) -> Vec<OperationDone> {
         std::mem::take(&mut self.operations.done)

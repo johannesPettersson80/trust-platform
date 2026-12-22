@@ -1,14 +1,16 @@
-//! What the last view showed of each runtime (design §4.3 B7): the panel's session keeps one
+//! What the last view showed of each runtime: the panel's session keeps one
 //! entry per runtime, so that an action resolves the runtime it writes to, and the connection and
 //! instance ID it names, from the panel's own facts and never from a fact the extension sent
 //! (specification 25 §5.14).
+
+use std::path::PathBuf;
 
 use serde_json::{Map, Value};
 
 use crate::gather::Gathered;
 use crate::panes::forms::Catalog;
 use crate::topology;
-use crate::view::types::{ItemId, Mark, Runtime};
+use crate::view::types::{Action, Computer, ItemId, Mark, Runtime, RuntimeIcon};
 
 /// One runtime, as the last view showed it.
 #[derive(Debug, Clone, PartialEq)]
@@ -25,8 +27,15 @@ pub struct KnownRuntime {
     pub control_endpoint: Option<String>,
     /// Whether it answered `status` this round.
     pub answers: bool,
-    /// Whether it is the open project's own runtime, whose files can be written in process.
-    pub project: bool,
+    /// The folder of its project on this computer, whose files hold its settings; `None` for a
+    /// runtime whose project is not here.
+    pub folder: Option<PathBuf>,
+    /// Whether it runs a copy of that project, as a run target does after a Download.
+    pub runs_copy: bool,
+    /// Whether it is the simulator.
+    pub simulator: bool,
+    /// The buttons that its panel offered, which the settings name as their next step.
+    pub actions: Vec<Action>,
     /// The catalog its runtime serves, else the tool's own (specification 25 §5.14); `None` when
     /// neither is available.
     pub catalog: Option<Catalog>,
@@ -35,7 +44,7 @@ pub struct KnownRuntime {
 }
 
 impl KnownRuntime {
-    /// What the last view showed of `runtime` (design §4.3 B7). `gathered` is the gather that the
+    /// What the last view showed of `runtime`. `gathered` is the gather that the
     /// view was projected from, which tells the catalog the runtime serves.
     #[must_use]
     pub fn of(gathered: &Gathered, runtime: &Runtime) -> Self {
@@ -45,13 +54,23 @@ impl KnownRuntime {
             base_name: runtime.base_name.clone(),
             control_endpoint: runtime.control_endpoint.clone(),
             answers: runtime.answers,
-            project: runtime.project,
+            folder: runtime.folder.clone(),
+            runs_copy: runtime.runs_copy,
+            simulator: runtime.icon == RuntimeIcon::Simulator,
+            actions: runtime
+                .inspector
+                .primary
+                .iter()
+                .chain(&runtime.inspector.secondary)
+                .cloned()
+                .collect(),
             catalog: Catalog::for_runtime(gathered, runtime.control_endpoint.as_deref()),
             connections: runtime
                 .connections
                 .iter()
                 .map(|connection| KnownConnection {
                     id: connection.id.clone(),
+                    name: connection.name.clone(),
                     instance_id: topology::connection_instance_id(connection.id.as_str()),
                     protocol: connection.protocol.clone(),
                     params: connection
@@ -62,17 +81,26 @@ impl KnownRuntime {
                         .unwrap_or_default(),
                     params_known: connection.params.as_ref().is_some_and(Value::is_object),
                     disabled: connection.marks.contains(&Mark::Disabled),
+                    link: connection.link.clone(),
                 })
                 .collect(),
         }
     }
 
-    /// Whether a connection can be saved to it: over its control endpoint when it answers, or,
-    /// for the open project's own runtime, in process into the project's files
-    /// (specification 25 §5.14).
+    /// Whether a connection can be saved to it: into the files of its project on this computer, or
+    /// over its control endpoint while it answers (specification 25 §5.14).
     #[must_use]
     pub fn accepts_connections(&self) -> bool {
-        self.project || (self.answers && self.control_endpoint.is_some())
+        self.folder.is_some() || (self.answers && self.control_endpoint.is_some())
+    }
+
+    /// The action `id` of the runtime's card, when it can be chosen now.
+    #[must_use]
+    pub fn step(&self, id: &str) -> Option<Action> {
+        self.actions
+            .iter()
+            .find(|action| action.id == id && action.enabled)
+            .cloned()
     }
 
     /// The connection that the last view showed under the item ID `id`; `None` when it showed no
@@ -85,11 +113,43 @@ impl KnownRuntime {
     }
 }
 
+/// A chip that keeps settings of its own, as the last view showed it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct KnownChip {
+    /// The identity of its frame.
+    pub id: ItemId,
+    /// What its frame is headed.
+    pub title: String,
+    /// What it is, such as `ESP32-C6`.
+    pub model: String,
+    /// The control endpoint of its runtime, which reads and stores the settings.
+    pub endpoint: String,
+    /// Its runtime.
+    pub runtime: ItemId,
+}
+
+impl KnownChip {
+    /// The chip of the frame `computer`, once its runtime answers.
+    #[must_use]
+    pub fn of(computer: &Computer) -> Option<Self> {
+        let runtime = computer.runtimes.iter().find(|runtime| runtime.answers)?;
+        Some(Self {
+            id: computer.id.clone(),
+            title: computer.heading.clone(),
+            model: computer.chip.clone()?,
+            endpoint: runtime.control_endpoint.clone()?,
+            runtime: runtime.id.clone(),
+        })
+    }
+}
+
 /// One connection of a runtime, as the last view showed it.
 #[derive(Debug, Clone, PartialEq)]
 pub struct KnownConnection {
     /// Its item ID.
     pub id: ItemId,
+    /// The name its card shows.
+    pub name: String,
     /// The `instance_id` that a `comm.apply` addresses it with (specification 11 §6.8.1a);
     /// absent when the item ID names no connection of a runtime.
     pub instance_id: Option<String>,
@@ -102,4 +162,6 @@ pub struct KnownConnection {
     pub params_known: bool,
     /// Whether it is disabled.
     pub disabled: bool,
+    /// The link of a socket block whose runtime answers.
+    pub link: Option<String>,
 }

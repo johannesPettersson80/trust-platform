@@ -6,28 +6,44 @@
 //! 1. the project's own runtime, with the project's configuration overlaid on it;
 //! 2. every other configured runtime, or a node drawn for it when it did not answer;
 //! 3. the local simulator while nothing reports the project's runtime;
-//! 4. the runtimes this computer manages, and the session's marks.
+//! 4. the runtimes this computer manages, the computers that the user added, the runtimes that
+//!    announce themselves on one of them, and the session's marks.
 //!
-//! The modules hold the rules: `wire` decodes what runtimes answer, `identity` gives every node
-//! its owner-scoped ID, `merge` unions the snapshots and attaches connector reports, and
-//! `synthetic` draws the nodes that no report gives.
+//! The modules hold the rules: `wire` decodes what runtimes answer, `clients` reads a client as its
+//! servers, `identity` gives every node its owner-scoped ID, `merge` unions the snapshots and
+//! attaches connector reports, and `synthetic` draws the nodes that no report gives.
 
+mod announced;
+mod clients;
+mod computers;
 mod identity;
 mod merge;
 mod synthetic;
 mod wire;
 
-pub(crate) use identity::{connection_id, connection_instance_id, encode};
-pub(crate) use synthetic::{configured_runtime_id, SIMULATOR_FALLBACK_ID};
+pub use announced::{Announced, AnnouncedRuntime};
+pub(crate) use clients::{is_client, is_named, lists_variables};
+pub(crate) use computers::{stands_at, title as computer_title};
+pub(crate) use synthetic::PROJECT_RUN_TARGET;
+pub(crate) use identity::{
+    connection_id, connection_instance_id, encode, renamed, settle, settled_id,
+};
 
 use serde_json::Value;
+use trust_runtime::config::fleet_manifest::PortClash;
 use trust_runtime::connectors::{
     ConnectorHealth, ConnectorPointCounts, ConnectorState, DiscoveryConfidence,
 };
-use trust_runtime::fleet_topology::{FleetEndpointChild, FleetExternal, FleetLink, FleetShared};
-use trust_runtime_client::{AuthFailure, ControlError, TargetProbe};
+use trust_runtime::fleet_topology::{
+    FleetEndpointChild, FleetExternal, FleetLink, FleetProblem, FleetShared,
+};
+use trust_runtime::search::project_choices::Computer;
+use trust_runtime_client::{AuthFailure, ControlError, TargetProbe, UnknownCertificate};
 
 use crate::texts::graph as texts;
+
+/// The health word of a connection whose settings its runtime refuses.
+const REFUSED: &str = "refused";
 
 /// Everything one round of the topology is built from. The panel engine fills it from what it
 /// gathered; nothing here reads a file, a socket or a clock.
@@ -48,6 +64,10 @@ pub struct TopologyInputs {
     pub managed: Vec<ManagedRuntime>,
     /// The extension's session: the attached endpoint and the selected run target.
     pub session: Session,
+    /// The computers that the user put on the canvas, in their order.
+    pub computers: Vec<Computer>,
+    /// The runtimes that announce themselves around this computer.
+    pub announced: Announced,
     /// The host ID that this computer's runtimes report (`host:` and the sanitized host name,
     /// specification 11). When it is absent, the host of the project's configuration, which is
     /// built on this computer, stands for it, and else the host of the simulator's own report.
@@ -63,7 +83,8 @@ pub struct RuntimeReport {
     pub label: String,
     /// Whether a runtime answered `status` on the endpoint and accepted the token.
     pub probe: TargetProbe,
-    /// The `fleet.topology` answer; `None` when it was not requested or has not arrived.
+    /// The `fleet.topology` answer; `None` when it was not requested or has not arrived. Of a
+    /// runtime that does not answer now, the one it answered last.
     pub topology: Option<Result<Value, ControlError>>,
     /// The `connectors.status` answer; `None` when it was not requested or has not arrived.
     pub connectors: Option<Result<Value, ControlError>>,
@@ -106,6 +127,9 @@ pub struct Simulator {
     /// configured runtime then stands for the simulator while the simulator does not report it:
     /// it shows the simulator's lifecycle and carries its session and run-target marks.
     pub runs_project: bool,
+    /// Whether no project is open and nothing runs: the simulator then has nothing to run, and is
+    /// not drawn.
+    pub nothing_to_run: bool,
 }
 
 /// The lifecycle of the local simulator.
@@ -142,6 +166,10 @@ pub struct ManagedRuntime {
     pub control_endpoint: Option<String>,
     /// Its lifecycle state.
     pub state: ManagedState,
+    /// Its ports that another program holds, while another runtime answers at its endpoint.
+    pub ports: Option<PortClash>,
+    /// The configured topology of its own project, when that is another than the open one.
+    pub project: Option<Value>,
 }
 
 /// The lifecycle state of a managed runtime (specification 25 §6.5). The gather reads it, and
@@ -235,6 +263,8 @@ pub struct Host {
     pub last_seen_ms: Option<u64>,
     /// Whether a report gives the host or the panel draws it.
     pub origin: HostOrigin,
+    /// The computer that the user put on the canvas, when the host is one.
+    pub kept: Option<Computer>,
     /// The containers that run a runtime.
     pub containers: Vec<Container>,
     /// The runtimes outside a container.
@@ -251,6 +281,8 @@ pub enum HostOrigin {
     ThisComputer,
     /// Drawn for a configured runtime target that did not answer.
     Unanswered,
+    /// Drawn for a computer that the user put on the canvas and that has no runtime yet.
+    Kept,
 }
 
 /// A container that runs a runtime (see
@@ -301,6 +333,10 @@ pub struct Runtime {
     pub health: String,
     /// The sentence that explains the health.
     pub detail: String,
+    /// The mistakes of its project's files that belong to no single device: it would not start.
+    pub problems: Vec<FleetProblem>,
+    /// Whether its program still runs a device that its files do not hold any more.
+    pub restart_to_apply: bool,
     /// Where the facts come from.
     pub source: Option<String>,
     /// When the runtime was last seen, in milliseconds since the Unix epoch.
@@ -313,6 +349,8 @@ pub struct Runtime {
     pub instance: Option<String>,
     /// How the panel knows the runtime.
     pub origin: RuntimeOrigin,
+    /// The runtime ID under which it announces itself in the network, when it does.
+    pub announced: Option<String>,
     /// The managed runtime it is, with its lifecycle state, when this computer manages it.
     pub managed: Option<ManagedRuntime>,
     /// Whether the extension holds a session to it.
@@ -331,12 +369,14 @@ pub enum RuntimeOrigin {
     Simulator,
     /// Only the project's configuration describes it.
     Configured,
-    /// Another runtime saw it through discovery.
+    /// Another runtime saw it through discovery, or it announces itself.
     Discovered,
     /// A configured target where nothing answered.
     Unreachable,
     /// A configured target whose runtime refused the token.
     AuthFailed(AuthFailure),
+    /// A configured target whose certificate this computer does not trust yet.
+    UnknownCertificate(UnknownCertificate),
     /// The local simulator, drawn while nothing reports the project's runtime.
     SimulatorFallback,
     /// A managed runtime that no report shows.
@@ -372,6 +412,9 @@ pub struct Endpoint {
     /// folds into the live one that it configures, whose `params` the running runtime reported. A
     /// form's writes into the project's files name these (specification 25 §5.9).
     pub project_params: Option<Value>,
+    /// Why its runtime would not start with what the project's files hold for it, in the words of
+    /// the file's reader.
+    pub refusal: Option<String>,
     /// The devices on a fieldbus.
     pub children: Vec<FleetEndpointChild>,
     /// Whether its runtime owns the configuration.
@@ -442,16 +485,40 @@ pub fn merge_reports(inputs: &TopologyInputs) -> MergedReports {
             RuntimeOrigin::Answered
         }
     };
+    // A runtime that this computer manages is drawn from its own project while it does not answer. The
+    // user's run target can be the same runtime, and its last picture would stand beside that.
+    let drawn_from_its_project = |report: &RuntimeReport| {
+        let endpoint = Some(report.endpoint.trim());
+        inputs.managed.iter().any(|local| {
+            local.project.is_some() && local.control_endpoint.as_deref().map(str::trim) == endpoint
+        })
+    };
     let mut issues = Vec::new();
     let mut this_computer = inputs.this_computer.clone();
 
     let mut local = Vec::new();
-    if let Some(primary) = &inputs.primary
-        && matches!(primary.probe, TargetProbe::Reachable(_))
-        && let Some(snapshot) =
+    if let Some(primary) = &inputs.primary {
+        let snapshot = if matches!(primary.probe, TargetProbe::Reachable(_)) {
             merge::answered_snapshot(primary, origin(primary), true, &mut issues)
-    {
-        local.push(snapshot);
+        } else if drawn_from_its_project(primary) {
+            None
+        } else {
+            synthetic::last_picture(primary)
+        };
+        local.extend(snapshot);
+    }
+    // The simulator beside a run target that answers runs the open project too.
+    let (simulators, peers): (Vec<_>, Vec<_>) = inputs
+        .peers
+        .iter()
+        .partition(|peer| origin(peer) == RuntimeOrigin::Simulator);
+    for simulator in simulators {
+        local.extend(merge::answered_snapshot(
+            simulator,
+            RuntimeOrigin::Simulator,
+            true,
+            &mut issues,
+        ));
     }
     if let Some(project) = &inputs.project {
         match wire::topology(project, RuntimeOrigin::Configured) {
@@ -459,8 +526,10 @@ pub fn merge_reports(inputs: &TopologyInputs) -> MergedReports {
                 if this_computer.is_none() {
                     this_computer = snapshot.hosts.first().map(|host| host.id.clone());
                 }
-                if let Some(live) = local.first() {
-                    merge::join_live_runtime(&mut snapshot, live);
+                for live in &local {
+                    if merge::join_live_runtime(&mut snapshot, live) {
+                        break;
+                    }
                 }
                 local.push(snapshot);
             }
@@ -475,15 +544,25 @@ pub fn merge_reports(inputs: &TopologyInputs) -> MergedReports {
     let nothing_local = local.hosts.is_empty();
 
     let mut snapshots = vec![local.clone()];
-    for peer in &inputs.peers {
+    for peer in peers {
         let snapshot = if matches!(peer.probe, TargetProbe::Reachable(_)) {
-            merge::answered_snapshot(peer, origin(peer), false, &mut issues)
+            merge::answered_snapshot(peer, origin(peer), false, &mut issues).or_else(|| {
+                // A managed runtime is drawn from its own project.
+                let managed = |local: &ManagedRuntime| {
+                    local.control_endpoint.as_deref() == Some(&peer.endpoint)
+                };
+                (!inputs.managed.iter().any(managed)).then(|| synthetic::answered_peer(peer))?
+            })
+        } else if drawn_from_its_project(peer) {
+            None
         } else {
             synthetic::unanswered_peer(peer)
         };
         snapshots.extend(snapshot);
     }
+    snapshots.extend(inputs.managed.iter().filter_map(synthetic::managed_project));
     let mut topology = merge::merge_snapshots(&snapshots);
+    synthetic::drop_managed_twins(&mut topology);
 
     let this_computer = this_computer.or_else(|| {
         topology
@@ -522,17 +601,36 @@ pub fn merge(inputs: &TopologyInputs) -> Topology {
 /// Draws what no report gives into the merged reports of one round (specification 25 §5.6): the
 /// local simulator while neither the project's runtime nor its configuration gives a host
 /// (`nothing_local`), the configured runtime standing in for the simulator, the managed runtimes
-/// on this computer without their twins, and the session's marks on every runtime.
+/// on this computer without their twins, the computers that the user put on the canvas, the runtimes
+/// that announce themselves on a computer of the canvas, and the session's marks on every runtime.
 pub fn complete(topology: &mut Topology, nothing_local: bool, inputs: &TopologyInputs) {
     let this_computer = topology.this_computer.clone();
     let this_computer = this_computer.as_deref();
-    if nothing_local {
+    if nothing_local && !inputs.simulator.nothing_to_run {
         synthetic::add_simulator(topology, &inputs.simulator, this_computer);
     }
     synthetic::stand_in_for_simulator(topology, &inputs.simulator);
     synthetic::inject_managed(topology, &inputs.managed, this_computer);
     synthetic::remove_runtime_twins(topology, &inputs.managed);
+    computers::place(topology, &inputs.computers);
+    synthetic::bring_home(topology, this_computer);
+    announced::place(topology, inputs);
     synthetic::mark_session(topology, &inputs.session, &inputs.simulator);
+}
+
+/// Draws the simulator, stopped or as its debug session is, where no runtime of `topology` stands
+/// for it: beside a run target that runs the open project (specification 25 §5.1). It names no
+/// connections, as the run target shows the project's.
+pub(crate) fn add_simulator(topology: &mut Topology, inputs: &TopologyInputs) {
+    if inputs.simulator.nothing_to_run {
+        return;
+    }
+    let this_computer = topology.this_computer.clone();
+    let simulator = Simulator {
+        devices: Vec::new(),
+        ..inputs.simulator.clone()
+    };
+    synthetic::add_simulator(topology, &simulator, this_computer.as_deref());
 }
 
 impl Topology {
@@ -600,6 +698,7 @@ impl Host {
             source: None,
             last_seen_ms: None,
             origin,
+            kept: None,
             containers: Vec::new(),
             runtimes: Vec::new(),
         }
@@ -619,11 +718,14 @@ impl Runtime {
             load: None,
             health: String::new(),
             detail: String::new(),
+            problems: Vec::new(),
+            restart_to_apply: false,
             source: None,
             last_seen_ms: None,
             endpoints: Vec::new(),
             instance: None,
             origin,
+            announced: None,
             managed: None,
             attached: false,
             run_target: false,

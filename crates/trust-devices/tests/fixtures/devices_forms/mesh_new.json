@@ -1,10 +1,10 @@
 {
   "id": "mesh@runtime:local",
   "protocol": "mesh",
-  "title": "Add Mesh / Zenoh",
+  "title": "Add Mesh",
   "breadcrumb": "Devices & Connections / Add device or connection",
   "owner_line": "on Simulator",
-  "purpose": "Connect this runtime to selected peers or a Zenoh router. No live link is active until a runtime reports one.",
+  "purpose": "Share variables with other truST runtimes, directly or through a Zenoh router.",
   "runtime": {
     "id": "runtime:local",
     "name": "Simulator"
@@ -32,15 +32,82 @@
   ],
   "sections": [
     {
+      "collapsed": false,
+      "fields": [
+        {
+          "id": "connect",
+          "label": "Connects to",
+          "required": false,
+          "kind": "list",
+          "value": [],
+          "options": [],
+          "help": "The addresses of the other runtimes, such as 192.168.0.21:5200.",
+          "list": {
+            "item_noun": "peer address",
+            "item_title": "Peer address",
+            "add_label": "Add peer address",
+            "empty_text": "No peer address yet.",
+            "can_add": true,
+            "item_kind": "text",
+            "item_template": "",
+            "properties": []
+          },
+          "forget_after_post": false
+        },
+        {
+          "id": "auth_token",
+          "label": "Shared secret",
+          "required": false,
+          "kind": "secret",
+          "value": null,
+          "options": [],
+          "help": "Give every runtime the same one, and only they can join. Without it, everybody who reaches this computer can.",
+          "forget_after_post": false
+        },
+        {
+          "id": "publish",
+          "label": "Published variables",
+          "required": false,
+          "kind": "list",
+          "value": [],
+          "options": [],
+          "help": "The values this runtime publishes to its peers, as program variable paths such as P1.LampOut, or a member or array element such as Main.Tank.Level or Main.Levels[2].",
+          "list": {
+            "item_noun": "published variable",
+            "item_title": "Published variable",
+            "add_label": "Add published variable",
+            "empty_text": "No published variable yet.",
+            "can_add": true,
+            "item_kind": "text",
+            "item_template": "",
+            "properties": []
+          },
+          "forget_after_post": false
+        },
+        {
+          "id": "subscribe",
+          "label": "Subscriptions",
+          "required": false,
+          "kind": "object",
+          "value": {},
+          "options": [],
+          "help": "The values this runtime takes from peers: each entry maps \"<peer>:<path>\" to a local variable path, such as \"PlcB:P1.LampOut\" = \"P1.RemoteLamp\". A peer is its resource name, or <site>/<resource> in another site.",
+          "forget_after_post": false
+        }
+      ]
+    },
+    {
+      "heading": "More settings",
+      "collapsed": true,
       "fields": [
         {
           "id": "enabled",
-          "label": "Enable mesh",
+          "label": "On",
           "required": false,
           "kind": "boolean",
           "value": true,
           "options": [],
-          "help": "Enable Mesh / Zenoh transport.",
+          "help": "Whether the runtime takes part in the mesh.",
           "forget_after_post": false
         },
         {
@@ -64,95 +131,30 @@
               "label": "router"
             }
           ],
-          "help": "Mesh role for this runtime.",
+          "help": "A peer takes connections and makes its own, a client only makes its own, and a router also passes on what others send.",
           "forget_after_post": false
         },
         {
           "id": "listen",
-          "label": "Listen address",
+          "label": "Listens at",
           "required": true,
           "required_mark": " *",
           "kind": "text",
           "value": "0.0.0.0:5200",
           "options": [],
-          "help": "Mesh listen address.",
-          "forget_after_post": false
-        },
-        {
-          "id": "connect",
-          "label": "Peer addresses",
-          "required": false,
-          "kind": "list",
-          "value": [],
-          "options": [],
-          "help": "Runtime or router addresses this runtime should connect to.",
-          "list": {
-            "item_noun": "peer address",
-            "item_title": "Peer address",
-            "add_label": "Add peer address",
-            "empty_text": "No peer addresses yet. Add an item below.",
-            "can_add": true,
-            "item_kind": "text",
-            "item_template": "",
-            "properties": []
-          },
+          "help": "The address and port that the others connect to. 0.0.0.0 is every network of this computer.",
           "forget_after_post": false
         },
         {
           "id": "tls",
-          "label": "TLS",
+          "label": "Encrypt",
           "required": false,
           "kind": "boolean",
           "value": false,
           "options": [],
-          "help": "Use TLS for mesh transport.",
+          "help": "Encrypts the connections with the certificate of the runtime's TLS settings.",
           "forget_after_post": false
         },
-        {
-          "id": "auth_token",
-          "label": "Mesh token",
-          "required": false,
-          "kind": "secret",
-          "value": null,
-          "options": [],
-          "help": "Optional shared token for peers that require mesh authentication.",
-          "forget_after_post": false
-        },
-        {
-          "id": "publish",
-          "label": "Published variables",
-          "required": false,
-          "kind": "list",
-          "value": [],
-          "options": [],
-          "help": "The values this runtime publishes to its peers, as program variable paths such as P1.LampOut, or a member or array element such as Main.Tank.Level or Main.Levels[2].",
-          "list": {
-            "item_noun": "published variable",
-            "item_title": "Published variable",
-            "add_label": "Add published variable",
-            "empty_text": "No published variables yet. Add an item below.",
-            "can_add": true,
-            "item_kind": "text",
-            "item_template": "",
-            "properties": []
-          },
-          "forget_after_post": false
-        },
-        {
-          "id": "subscribe",
-          "label": "Subscriptions",
-          "required": false,
-          "kind": "object",
-          "value": {},
-          "options": [],
-          "help": "The values this runtime takes from peers: each entry maps \"<peer>:<path>\" to a local variable path, such as \"PlcB:P1.LampOut\" = \"P1.RemoteLamp\". A peer is its resource name, or <site>/<resource> in another site.",
-          "forget_after_post": false
-        }
-      ]
-    },
-    {
-      "heading": "Advanced",
-      "fields": [
         {
           "id": "zenohd_version",
           "label": "Zenohd version",
@@ -180,7 +182,7 @@
   "buttons": [
     {
       "id": "save",
-      "label": "Save",
+      "label": "Add to the Simulator",
       "enabled": true,
       "emphasis": "primary",
       "op": {
@@ -204,25 +206,7 @@
           "kind": "close_inspector"
         }
       }
-    },
-    {
-      "id": "apply_live",
-      "label": "Apply to running runtime",
-      "enabled": true,
-      "emphasis": "secondary",
-      "op": {
-        "kind": "rust",
-        "action": "connection.apply_live",
-        "payload": {
-          "form": "mesh@runtime:local",
-          "protocol": "mesh",
-          "runtime": "runtime:local"
-        }
-      }
     }
   ],
-  "ghost": {
-    "name": "New device",
-    "detail": "Draft: configure and Apply"
-  }
+  "note": "It is saved in your project. The Simulator does not run it. A runtime does: on this computer, on another one or on a device."
 }

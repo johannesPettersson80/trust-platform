@@ -138,7 +138,10 @@ fn the_first_toolchain_install_does_not_count_as_a_launch_timeout() {
         &mut state,
         json!({"kind":"observe","launchId":"a","timedOut":true}),
     );
-    assert_eq!(late["result"]["failure"]["kind"], "stale_runtime");
+    assert_eq!(
+        late["result"]["failure"]["message"],
+        "The Simulator did not start in time."
+    );
     launch(&mut state, "late", Some("a"));
     assert!(state["simulatorSessionId"].is_null());
     start(&mut state, "b");
@@ -146,7 +149,10 @@ fn the_first_toolchain_install_does_not_count_as_a_launch_timeout() {
         &mut state,
         json!({"kind":"observe","launchId":"b","command":"failed"}),
     );
-    assert_eq!(refused["result"]["failure"]["kind"], "failed_spawn");
+    assert_eq!(
+        refused["result"]["failure"]["message"],
+        "VS Code did not start the Simulator's debug session."
+    );
 }
 
 #[test]

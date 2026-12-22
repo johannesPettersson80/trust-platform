@@ -1,5 +1,4 @@
-//! Owner-scoped identity (specification 25 §5.6), ported from
-//! `network-canvas-fleet-identity.test.ts`.
+//! Owner-scoped identity (specification 25 §5.6).
 
 use serde_json::{json, Value};
 
@@ -305,6 +304,8 @@ fn several_runtimes_on_one_computer() {
             name: "line3".to_owned(),
             control_endpoint: Some("tcp://127.0.0.1:5682".to_owned()),
             state: ManagedState::Stopped,
+            ports: None,
+            project: None,
         }],
         this_computer: Some("host:pi".to_owned()),
         ..TopologyInputs::default()

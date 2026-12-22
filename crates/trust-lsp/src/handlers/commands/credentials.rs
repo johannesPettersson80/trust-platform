@@ -22,9 +22,8 @@ const CHANNEL_FIELDS: [&str; 4] = ["authToken", "controlAuthToken", "cookie", "r
 /// `capabilities.experimental.credentials` of the `initialize` answer: the fields, the channel's
 /// own and then the secret configuration keys, which a form or a runtime request sends by name
 /// (specification 11 §6.9.7), and the commands, by their action, whose answer carries a
-/// credential. The simulator control's `create` answers a new control token, and a read of a socket
-/// block's traffic answers bytes that may hold the passwords a protocol sends (specification 49 §8
-/// item 3).
+/// credential: the simulator control's `create` answers a new control token, and a connection's
+/// traffic holds whatever its device is told, a password among it (specification 49 §8 item 3).
 pub(crate) fn announcement() -> Value {
     let fields: Vec<&str> = CHANNEL_FIELDS
         .iter()
@@ -35,7 +34,7 @@ pub(crate) fn announcement() -> Value {
         "fields": fields,
         "answers": [
             { "command": SIMULATOR_CONTROL_COMMAND, "action": "create" },
-            { "command": DEVICES_TRAFFIC_COMMAND, "action": "read" },
+            { "command": DEVICES_TRAFFIC_COMMAND },
         ],
     })
 }

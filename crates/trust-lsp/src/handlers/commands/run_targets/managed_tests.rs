@@ -5,8 +5,15 @@ use std::path::PathBuf;
 
 use serde_json::{json, Value};
 
+use trust_devices::engine::DevicesEngine;
+
 use super::super::fake_runtime::{closed_endpoint, FakeRuntime};
-use super::answer;
+use super::first_error;
+
+/// The answer of the managed-runtime action `action` while no panel is open.
+fn answer(action: &str, argument: Value) -> Result<Value, String> {
+    super::answer(&DevicesEngine::new(), action, argument)
+}
 
 fn temp_root(name: &str) -> PathBuf {
     let root = trust_test_support::unique_temp_path(&format!("trust-lsp-managed-{name}"));
@@ -15,17 +22,79 @@ fn temp_root(name: &str) -> PathBuf {
     root
 }
 
-fn outcome(lifecycle: &str, response: Value) -> Value {
-    answer(
-        "managedOutcome",
-        json!({ "lifecycle": lifecycle, "name": "cell1", "fleetRoot": "/fleet", "response": response }),
-    )
-    .expect("an answer")
+/// A `trust-runtime` for a test: a script that writes down how it was called, one line per call, and
+/// then does what `body` says.
+#[cfg(unix)]
+struct Tool {
+    root: PathBuf,
+}
+
+#[cfg(unix)]
+impl Tool {
+    fn new(name: &str, body: &str) -> Self {
+        use std::os::unix::fs::PermissionsExt;
+
+        let root = temp_root(name);
+        let tool = Self { root };
+        let script = format!(
+            "#!/bin/sh\necho \"$*\" >> \"{}\"\n{body}\n",
+            tool.root.join("calls").display()
+        );
+        std::fs::write(tool.path(), script).expect("the tool");
+        std::fs::set_permissions(tool.path(), std::fs::Permissions::from_mode(0o700))
+            .expect("an executable tool");
+        tool
+    }
+
+    fn path(&self) -> PathBuf {
+        self.root.join("trust-runtime")
+    }
+
+    /// The verbs it was called with, in their order.
+    fn verbs(&self) -> Vec<String> {
+        std::fs::read_to_string(self.root.join("calls"))
+            .unwrap_or_default()
+            .lines()
+            .map(|line| {
+                let words: Vec<&str> = line.split_whitespace().collect();
+                assert_eq!(words[..2], ["fleet", "runtime"], "{line}");
+                assert!(line.contains(" --name cell1"), "{line}");
+                words[2].to_owned()
+            })
+            .collect()
+    }
+
+    /// What the server says to `lifecycle` of the runtime `cell1`.
+    fn lifecycle(&self, lifecycle: &str) -> Value {
+        answer(
+            "managedLifecycle",
+            json!({
+                "lifecycle": lifecycle, "name": "cell1", "fleetRoot": self.root,
+                "runtime": self.path(),
+            }),
+        )
+        .expect("an answer")
+    }
+
+    fn logs(&self) -> Result<Value, String> {
+        answer(
+            "managedLogs",
+            json!({ "name": "cell1", "fleetRoot": self.root, "runtime": self.path() }),
+        )
+    }
+}
+
+#[cfg(unix)]
+impl Drop for Tool {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.root);
+    }
 }
 
 /// A Start succeeds only at `running` and a Stop only at `stopped`; `starting` and `stopping` are no
 /// success (specification 25 §5.1). Catches a process that is up but not yet answering reported as
 /// started.
+#[cfg(unix)]
 #[test]
 fn a_lifecycle_succeeds_only_at_its_reached_state() {
     for (lifecycle, status, success) in [
@@ -36,39 +105,125 @@ fn a_lifecycle_succeeds_only_at_its_reached_state() {
         ("stop", "stopping", false),
         ("stop", "running", false),
     ] {
-        let answer = outcome(lifecycle, json!({ "status": status, "message": "m" }));
-        assert_eq!(answer["success"], success, "{lifecycle} {status}");
+        let tool = Tool::new(
+            "reached",
+            &format!("echo '{{\"status\":\"{status}\",\"message\":\"m\"}}'"),
+        );
+        let answer = tool.lifecycle(lifecycle);
+        assert_eq!(answer["success"], success, "{lifecycle} {status}: {answer}");
         assert_eq!(answer["status"], status);
         assert_eq!(answer["message"], "m");
+        assert_eq!(tool.verbs(), [lifecycle]);
     }
 }
 
-/// The answer's project folder is below the fleet root unless absolute, the runtime is named as the
-/// sidebar names it, and no answer says that the tools did not respond. Catches a relative path
-/// handed to the token import as it is.
+/// The answer's project folder is below the fleet root unless absolute, and the runtime is named as
+/// the side panel names it. Catches a relative path handed to the token import as it is.
+#[cfg(unix)]
 #[test]
-fn the_outcome_resolves_the_project_and_reports_a_missing_answer() {
-    let answer = outcome(
-        "start",
-        json!({ "status": "running", "path": "runtimes/cell1", "control_endpoint": "tcp://127.0.0.1:9910" }),
+fn the_outcome_names_the_project_and_the_runtime() {
+    let tool = Tool::new(
+        "project",
+        r#"echo '{"status":"running","path":"runtimes/cell1","control_endpoint":"tcp://127.0.0.1:9910"}'"#,
     );
+    let answer = tool.lifecycle("start");
     assert_eq!(
         answer["projectPath"],
-        PathBuf::from("/fleet")
-            .join("runtimes/cell1")
-            .display()
-            .to_string()
+        tool.root.join("runtimes/cell1").display().to_string()
     );
     assert_eq!(answer["controlEndpoint"], "tcp://127.0.0.1:9910");
     assert_eq!(answer["label"], "cell1 (this computer)");
-    let absolute = outcome(
-        "start",
-        json!({ "status": "running", "path": "/srv/cell1" }),
+
+    let absolute = Tool::new(
+        "absolute",
+        r#"echo '{"status":"running","path":"/srv/cell1"}'"#,
     );
-    assert_eq!(absolute["projectPath"], "/srv/cell1");
-    let none = outcome("stop", Value::Null);
-    assert_eq!(none["success"], false);
-    assert_eq!(none["message"], "The runtime tools didn't respond.");
+    assert_eq!(absolute.lifecycle("start")["projectPath"], "/srv/cell1");
+}
+
+/// Specification 25 §5.1: a failed Start says what the tool said, and a tool that is not there names
+/// its path. Catches "The runtime tools didn't respond.", which hides why the program did not start.
+#[cfg(unix)]
+#[test]
+fn a_failed_lifecycle_says_why_in_the_tools_own_words() {
+    let tool = Tool::new(
+        "refused",
+        "echo 'building the program' >&2\n\
+         echo 'Error: the port 502 is in use by another program' >&2\nexit 1",
+    );
+    let started = tool.lifecycle("start");
+    assert_eq!(started["success"], false);
+    assert_eq!(
+        started["message"],
+        "the port 502 is in use by another program"
+    );
+    assert_eq!(started["told"], true, "its card says it");
+
+    let missing = answer(
+        "managedLifecycle",
+        json!({
+            "lifecycle": "stop", "name": "cell1", "fleetRoot": tool.root,
+            "runtime": tool.root.join("not-there"),
+        }),
+    )
+    .expect("an answer");
+    assert_eq!(missing["success"], false);
+    assert!(
+        missing["message"]
+            .as_str()
+            .is_some_and(|message| message.contains("not-there did not work: ")),
+        "{missing}"
+    );
+}
+
+/// Specification 25 §5.12: the first error of the program that the Simulator was to run stays on its
+/// card, and a program without one clears it. Catches a warning taken for the reason, and an error
+/// that stays after it was mended.
+#[test]
+fn the_first_error_of_a_check_is_why_the_simulator_did_not_start() {
+    let error = json!({
+        "severity": "error", "message": "undefined identifier 'Cuont'",
+        "file": "src/main.st", "line": 15, "column": 3,
+    });
+    let warning = json!({ "severity": "warning", "message": "Speed is never read" });
+    let failure = first_error(&json!({ "ok": false, "issues": [warning, error, error] }))
+        .expect("a failure");
+    assert_eq!(failure.reason, "undefined identifier 'Cuont'");
+    let place = failure.place.expect("its place");
+    assert_eq!((place.file.as_str(), place.line), ("src/main.st", 15));
+
+    let checked = |issues: Value| {
+        let check = json!({ "ok": false, "issues": issues });
+        answer("simulatorChecked", json!({ "project": "/plant", "check": check }))
+            .expect("an answer")["told"]
+            .clone()
+    };
+    assert_eq!(checked(json!([warning, error])), true);
+    assert_eq!(checked(json!([warning])), false);
+}
+
+/// Specification 25 §5.1: Restart stops the runtime and then starts it; one that did not stop is not
+/// started a second time. Catches a second process beside the first, and a Restart that only starts.
+#[cfg(unix)]
+#[test]
+fn a_restart_starts_only_what_stopped() {
+    let tool = Tool::new(
+        "restart",
+        "case $3 in\n\
+         stop) echo '{\"status\":\"stopped\"}';;\n\
+         start) echo '{\"status\":\"running\"}';;\nesac",
+    );
+    assert_eq!(tool.lifecycle("restart")["status"], "running");
+    assert_eq!(tool.verbs(), ["stop", "start"]);
+
+    let held = Tool::new(
+        "held",
+        "echo '{\"status\":\"stopping\",\"message\":\"it is still saving\"}'",
+    );
+    let answer = held.lifecycle("restart");
+    assert_eq!(answer["success"], false);
+    assert_eq!(answer["message"], "it is still saving");
+    assert_eq!(held.verbs(), ["stop"]);
 }
 
 /// A valid `runtime.toml` whose control endpoint is `endpoint`, with the token `t`.
@@ -148,45 +303,36 @@ fn an_unreadable_manifest_lists_none() {
 
 /// The logs as readable event summaries (specification 25 §6.5): a record's `data` object gives the
 /// level, the event and the details in the record's order, `ts` left out; a record without `data`
-/// is read whole; a line that is no record stays as it is; no logs say so. Catches raw JSON records
-/// in the output and details in another order than the runtime wrote them.
+/// is read whole; a line that is no record stays as it is, and empty lines at the end are left out;
+/// no logs say so, and logs that cannot be read say why. Catches raw JSON records in the output, details in another order than the runtime
+/// wrote them, and an empty log shown for one that could not be read.
+#[cfg(unix)]
 #[test]
 fn the_logs_are_readable_event_summaries() {
-    let stdout = [
-        r#"{"ts":1,"data":{"level":"warn","event":"io.retry","zeta":2,"alpha":"x","nested":{"b":1,"a":[1,2]}}}"#,
-        r#"{"level":"error","event":"scan.fault","code":"IndexOutOfBounds","ts":"t"}"#,
-        r#"{"data":{"value":null,"ok":true}}"#,
-        "plain text line  ",
-        "",
-    ]
-    .join("\n");
-    let answer = answer(
-        "managedLogs",
-        json!({ "name": "cell1", "stdout": stdout, "stderr": "ignored" }),
-    )
-    .expect("an answer");
+    let tool = Tool::new(
+        "logs",
+        r#"cat <<'END'
+{"ts":1,"data":{"level":"warn","event":"io.retry","zeta":2,"alpha":"x","nested":{"b":1,"a":[1,2]}}}
+{"level":"error","event":"scan.fault","code":"IndexOutOfBounds","ts":"t"}
+{"data":{"value":null,"ok":true}}
+plain text line  
+
+END"#,
+    );
     assert_eq!(
-        answer["text"],
+        tool.logs().expect("the logs")["text"],
         "[warn] io.retry zeta=2 alpha=x nested={\"b\":1,\"a\":[1,2]}\n\
          [error] scan.fault code=IndexOutOfBounds\n\
          [info] runtime value=null ok=true\n\
-         plain text line\n\
-         \n"
+         plain text line\n"
     );
-    let from_stderr = answer_text("", "  boom  ");
-    assert_eq!(from_stderr, "boom\n");
-    assert_eq!(answer_text("  ", " "), "No logs available for cell1.\n");
-}
-
-fn answer_text(stdout: &str, stderr: &str) -> String {
-    answer(
-        "managedLogs",
-        json!({ "name": "cell1", "stdout": stdout, "stderr": stderr }),
-    )
-    .expect("an answer")["text"]
-        .as_str()
-        .expect("a text")
-        .to_owned()
+    let empty = Tool::new("no-logs", "exit 0");
+    assert_eq!(
+        empty.logs().expect("no logs")["text"],
+        "No logs available for cell1.\n"
+    );
+    let failed = Tool::new("bad-logs", "echo 'Error: no runtime cell1' >&2\nexit 1");
+    assert_eq!(failed.logs(), Err("no runtime cell1".to_owned()));
 }
 
 fn stop_ends(stopped_endpoint: &str, stopped_label: &str, attached: Value) -> bool {

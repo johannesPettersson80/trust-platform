@@ -5,7 +5,7 @@
 //! they can be told apart.
 
 use crate::texts::graph as texts;
-use crate::view::address;
+use crate::address;
 
 /// The name that Devices & Connections gives the runtime at `endpoint`, among `names`, the runtimes
 /// its open panels show by control endpoint (`DevicesEngine::runtime_names`).

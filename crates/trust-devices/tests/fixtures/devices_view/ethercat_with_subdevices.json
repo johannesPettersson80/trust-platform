@@ -19,33 +19,69 @@
     },
     "discover": {
       "id": "discover",
-      "label": "Discover",
+      "label": "Search for devices",
       "enabled": true,
       "emphasis": "secondary",
       "op": {
-        "kind": "ui",
-        "ui": {
-          "kind": "open",
-          "pane": {
-            "kind": "discover"
-          }
+        "kind": "search",
+        "request": {
+          "origin": "this_host",
+          "verb": "start"
         }
       }
     },
-    "add_host_slot": {
-      "id": "add_host",
-      "label": "Add host",
-      "enabled": true,
-      "emphasis": "secondary",
-      "op": {
-        "kind": "ui",
-        "ui": {
-          "kind": "open",
-          "pane": {
-            "kind": "add"
+    "slot": {
+      "label": "Add a computer or a chip",
+      "word": "Computer or chip",
+      "actions": [
+        {
+          "id": "computer",
+          "label": "Raspberry Pi or Linux computer",
+          "enabled": true,
+          "emphasis": "secondary",
+          "op": {
+            "kind": "rust",
+            "action": "form.open",
+            "payload": {
+              "setup": "computer"
+            }
+          }
+        },
+        {
+          "id": "chip.esp32c6",
+          "label": "ESP32-C6",
+          "enabled": true,
+          "emphasis": "secondary",
+          "op": {
+            "kind": "rust",
+            "action": "form.open",
+            "payload": {
+              "prefill": {
+                "chip": "esp32c6"
+              },
+              "setup": "chip"
+            }
+          }
+        },
+        {
+          "id": "runtime.connect",
+          "label": "Runtime you already have",
+          "enabled": true,
+          "emphasis": "secondary",
+          "op": {
+            "kind": "rust",
+            "action": "form.open",
+            "payload": {
+              "setup": "connect"
+            }
           }
         }
-      }
+      ]
+    },
+    "edit": {
+      "edit": "Edit",
+      "done": "Done",
+      "help": "Show where you can add something"
     },
     "view_switch": {
       "topology": "Topology",
@@ -53,18 +89,26 @@
     }
   },
   "project": {
-    "name": "No truST project",
-    "root": "",
-    "choices": []
+    "name": "line1",
+    "root": "/home/u/plant/line1",
+    "choices": [
+      {
+        "name": "line1",
+        "root": "/home/u/plant/line1",
+        "selected": true
+      }
+    ]
   },
   "summary": {
-    "text": "2 computers · 2 runtimes · 1 connection · 1 running · 0 faults · 1 warning",
+    "text": "1 of 2 runtimes running",
     "computers": 2,
     "runtimes": 2,
     "connections": 1,
     "running": 1,
     "faults": 0,
     "warnings": 1,
+    "faults_text": "0 faults",
+    "warnings_text": "1 warning",
     "open_issues": {
       "id": "open_issues",
       "label": "Issues",
@@ -81,24 +125,6 @@
       }
     }
   },
-  "banner": {
-    "tone": "neutral",
-    "text": "Simulator is stopped.",
-    "actions": [
-      {
-        "id": "start_simulator",
-        "label": "Start simulator",
-        "enabled": true,
-        "emphasis": "primary",
-        "op": {
-          "kind": "host",
-          "effect": {
-            "kind": "start_simulator"
-          }
-        }
-      }
-    ]
-  },
   "issues": {
     "button": {
       "text": "1 issue",
@@ -108,15 +134,15 @@
     },
     "groups": [
       {
-        "item": "trust-fleet-v1:WyJzdWJkZXZpY2UiLCJ0cnVzdC1mbGVldC12MTpXeUpsYm1Sd2IybHVkQ0lzSW1odmMzUTZjR3hqTFdkaGRHVjNZWGtpTEc1MWJHd3NJbWx2SWl3aVpXNWtjRzlwYm5RNmFXODZaWFJvWlhKallYUWlMQ0owWTNBNkx5OHhPVEl1TVRZNExqRXdMakl3T2pVMk9EQWlYUSIsInNsYXZlOjIiXQ",
+        "item": "trust-fleet-v1:WyJzdWJkZXZpY2UiLCJ0cnVzdC1mbGVldC12MTpXeUpsYm1Sd2IybHVkQ0lzSW5CaGJtVnNJaXh1ZFd4c0xDSmhkRHAwWTNBNkx5OHhPVEl1TVRZNExqRXdMakl3T2pVMk9EQWlMQ0psYm1Sd2IybHVkRHBoZERwMFkzQTZMeTh4T1RJdU1UWTRMakV3TGpJd09qVTJPREE2WlhSb1pYSmpZWFFpWFEiLCJzbGF2ZToyIl0",
         "item_name": "Servo drive",
         "issues": [
           {
-            "id": "device:trust-fleet-v1:WyJzdWJkZXZpY2UiLCJ0cnVzdC1mbGVldC12MTpXeUpsYm1Sd2IybHVkQ0lzSW1odmMzUTZjR3hqTFdkaGRHVjNZWGtpTEc1MWJHd3NJbWx2SWl3aVpXNWtjRzlwYm5RNmFXODZaWFJvWlhKallYUWlMQ0owWTNBNkx5OHhPVEl1TVRZNExqRXdMakl3T2pVMk9EQWlYUSIsInNsYXZlOjIiXQ",
+            "id": "item:trust-fleet-v1:WyJzdWJkZXZpY2UiLCJ0cnVzdC1mbGVldC12MTpXeUpsYm1Sd2IybHVkQ0lzSW5CaGJtVnNJaXh1ZFd4c0xDSmhkRHAwWTNBNkx5OHhPVEl1TVRZNExqRXdMakl3T2pVMk9EQWlMQ0psYm1Sd2IybHVkRHBoZERwMFkzQTZMeTh4T1RJdU1UWTRMakV3TGpJd09qVTJPREE2WlhSb1pYSmpZWFFpWFEiLCJzbGF2ZToyIl0",
             "severity": "warning",
             "severity_word": "Warning",
             "severity_tone": "warning",
-            "text": "Servo drive: Following error.",
+            "text": "Following error",
             "show": {
               "id": "show",
               "label": "Show",
@@ -126,7 +152,7 @@
                 "kind": "ui",
                 "ui": {
                   "kind": "focus",
-                  "item": "trust-fleet-v1:WyJzdWJkZXZpY2UiLCJ0cnVzdC1mbGVldC12MTpXeUpsYm1Sd2IybHVkQ0lzSW1odmMzUTZjR3hqTFdkaGRHVjNZWGtpTEc1MWJHd3NJbWx2SWl3aVpXNWtjRzlwYm5RNmFXODZaWFJvWlhKallYUWlMQ0owWTNBNkx5OHhPVEl1TVRZNExqRXdMakl3T2pVMk9EQWlYUSIsInNsYXZlOjIiXQ"
+                  "item": "trust-fleet-v1:WyJzdWJkZXZpY2UiLCJ0cnVzdC1mbGVldC12MTpXeUpsYm1Sd2IybHVkQ0lzSW5CaGJtVnNJaXh1ZFd4c0xDSmhkRHAwWTNBNkx5OHhPVEl1TVRZNExqRXdMakl3T2pVMk9EQWlMQ0psYm1Sd2IybHVkRHBoZERwMFkzQTZMeTh4T1RJdU1UWTRMakV3TGpJd09qVTJPREE2WlhSb1pYSmpZWFFpWFEiLCJzbGF2ZToyIl0"
                 }
               }
             }
@@ -157,8 +183,9 @@
   },
   "search": {
     "query": "",
-    "placeholder": "Search devices, connections, signals, issues",
-    "matches": 0
+    "placeholder": "Find a device, connection, signal or issue",
+    "matches": 0,
+    "hits": []
   },
   "networks": [
     {
@@ -173,7 +200,10 @@
     {
       "id": "trust-fleet-v1:WyJob3N0IiwiaG9zdDp0aGlzLWNvbXB1dGVyIl0",
       "kind": "computer",
+      "here": true,
       "heading": "This computer",
+      "caption": "",
+      "short": "This computer",
       "reachability": {
         "word": "Reachable",
         "tone": "ok",
@@ -183,7 +213,7 @@
       "containers": [],
       "runtimes": [
         {
-          "id": "runtime:local",
+          "id": "trust-fleet-v1:WyJydW50aW1lIiwicGFuZWwiLG51bGwsInNpbXVsYXRvciJd",
           "name": "Simulator",
           "icon": "simulator",
           "state": {
@@ -191,13 +221,29 @@
             "tone": "neutral",
             "live": false
           },
+          "started": false,
           "run_target": true,
           "look": "normal",
+          "sub": "No hardware needed",
           "empty_hint": {
             "title": "No devices yet",
-            "text": "Use + Add to add one, or Discover to scan the network."
+            "text": "Use + Add to add one, or Search for devices."
           },
           "connections": [],
+          "branches": [],
+          "services": [],
+          "next": {
+            "id": "start",
+            "label": "Start",
+            "enabled": true,
+            "emphasis": "primary",
+            "op": {
+              "kind": "host",
+              "effect": {
+                "kind": "start_simulator"
+              }
+            }
+          },
           "hover": {
             "title": "Simulator",
             "rows": [
@@ -207,31 +253,28 @@
                 "wide": false
               },
               {
-                "label": "Mode",
-                "value": "Simulator",
-                "wide": false
-              },
-              {
                 "label": "Connections",
                 "value": "0",
                 "wide": false
               },
               {
                 "label": "Detail",
-                "value": "Stopped — start the simulator to run it.",
+                "value": "Runs your program on this computer. No hardware needed.",
                 "wide": false
               }
             ]
           },
           "inspector": {
             "breadcrumb": "Devices & Connections / Runtime",
-            "kind": "Runtime",
+            "kind": "Simulator on this computer",
             "title": "Simulator",
             "health": {
               "word": "Stopped",
               "tone": "neutral",
               "live": false
             },
+            "about": "Runs your program on this computer. No hardware needed.",
+            "tiles": [],
             "primary": [
               {
                 "id": "start",
@@ -257,74 +300,9 @@
                     "kind": "open_live_values"
                   }
                 }
-              },
-              {
-                "id": "debug",
-                "label": "Debug",
-                "enabled": true,
-                "emphasis": "secondary",
-                "op": {
-                  "kind": "host",
-                  "effect": {
-                    "kind": "debug"
-                  }
-                }
-              },
-              {
-                "id": "deploy",
-                "label": "Deploy",
-                "enabled": false,
-                "reason": "Deploy is not available for this target yet.",
-                "emphasis": "quiet",
-                "op": {
-                  "kind": "rust",
-                  "action": "runtime.deploy",
-                  "payload": {
-                    "runtime": "runtime:local"
-                  }
-                }
               }
             ],
             "secondary": [
-              {
-                "id": "set_run_target",
-                "label": "Set as run target",
-                "enabled": true,
-                "emphasis": "secondary",
-                "op": {
-                  "kind": "host",
-                  "effect": {
-                    "kind": "set_run_target",
-                    "id": "simulator"
-                  }
-                }
-              },
-              {
-                "id": "settings",
-                "label": "Settings",
-                "enabled": true,
-                "emphasis": "secondary",
-                "op": {
-                  "kind": "host",
-                  "effect": {
-                    "kind": "open_runtime_settings"
-                  }
-                }
-              },
-              {
-                "id": "identify",
-                "label": "Identify",
-                "enabled": false,
-                "reason": "Identify is unavailable until the runtime answers.",
-                "emphasis": "quiet",
-                "op": {
-                  "kind": "rust",
-                  "action": "runtime.identify",
-                  "payload": {
-                    "runtime": "runtime:local"
-                  }
-                }
-              },
               {
                 "id": "logs",
                 "label": "Logs",
@@ -336,46 +314,11 @@
                     "kind": "open_debug_log"
                   }
                 }
-              },
-              {
-                "id": "focus",
-                "label": "Focus",
-                "enabled": true,
-                "emphasis": "secondary",
-                "op": {
-                  "kind": "ui",
-                  "ui": {
-                    "kind": "focus",
-                    "item": "runtime:local"
-                  }
-                }
               }
             ],
             "sections": [
               {
-                "rows": [
-                  {
-                    "label": "State",
-                    "value": "Stopped · Stopped — start the simulator to run it.",
-                    "tone": "neutral",
-                    "wide": false
-                  },
-                  {
-                    "label": "Run target",
-                    "value": "Selected",
-                    "wide": false
-                  },
-                  {
-                    "label": "Mode",
-                    "value": "Simulator",
-                    "wide": false
-                  },
-                  {
-                    "label": "Connections",
-                    "value": "0",
-                    "wide": false
-                  }
-                ]
+                "rows": []
               }
             ]
           },
@@ -391,75 +334,66 @@
                   "kind": "open",
                   "pane": {
                     "kind": "add",
-                    "runtime": "runtime:local"
+                    "runtime": "trust-fleet-v1:WyJydW50aW1lIiwicGFuZWwiLG51bGwsInNpbXVsYXRvciJd"
                   }
                 }
               }
             },
             {
-              "id": "set_run_target",
-              "label": "Set as run target",
+              "id": "start",
+              "label": "Start",
               "enabled": true,
-              "emphasis": "secondary",
+              "emphasis": "primary",
               "op": {
                 "kind": "host",
                 "effect": {
-                  "kind": "set_run_target",
-                  "id": "simulator"
+                  "kind": "start_simulator"
                 }
               }
             },
             {
-              "id": "settings",
-              "label": "Settings",
-              "enabled": true,
-              "emphasis": "secondary",
+              "id": "live_values",
+              "label": "Live Values",
+              "enabled": false,
+              "reason": "Start the simulator to see its live values.",
+              "emphasis": "quiet",
               "op": {
                 "kind": "host",
                 "effect": {
-                  "kind": "open_runtime_settings"
-                }
-              }
-            },
-            {
-              "id": "focus",
-              "label": "Focus",
-              "enabled": true,
-              "emphasis": "secondary",
-              "op": {
-                "kind": "ui",
-                "ui": {
-                  "kind": "focus",
-                  "item": "runtime:local"
+                  "kind": "open_live_values"
                 }
               }
             }
           ],
-          "slots": [
-            {
-              "id": "add_connection",
-              "label": "Add connection",
-              "enabled": true,
-              "emphasis": "secondary",
-              "op": {
-                "kind": "ui",
-                "ui": {
-                  "kind": "open",
-                  "pane": {
-                    "kind": "add",
-                    "runtime": "runtime:local"
+          "slot": {
+            "label": "Connect a device to the Simulator",
+            "word": "Device",
+            "actions": [
+              {
+                "id": "add_connection",
+                "label": "Connect a device to the Simulator",
+                "enabled": true,
+                "emphasis": "secondary",
+                "op": {
+                  "kind": "ui",
+                  "ui": {
+                    "kind": "open",
+                    "pane": {
+                      "kind": "add",
+                      "runtime": "trust-fleet-v1:WyJydW50aW1lIiwicGFuZWwiLG51bGwsInNpbXVsYXRvciJd"
+                    }
                   }
                 }
               }
-            }
-          ],
+            ]
+          },
           "dimmed": false,
           "hidden": false,
           "list": {
             "kind": "runtime",
             "cells": {
               "belongs_to": "This computer",
-              "detail": "Stopped — start the simulator to run it.",
+              "detail": "Runs your program on this computer. No hardware needed.",
               "kind": "Runtime",
               "name": "Simulator",
               "state": "Stopped",
@@ -480,11 +414,6 @@
             "label": "Runtimes",
             "value": "1",
             "wide": false
-          },
-          {
-            "label": "Connections",
-            "value": "0",
-            "wide": false
           }
         ]
       },
@@ -497,6 +426,7 @@
           "tone": "ok",
           "live": true
         },
+        "tiles": [],
         "primary": [],
         "secondary": [
           {
@@ -515,45 +445,37 @@
         ],
         "sections": [
           {
+            "heading": "Runtimes",
             "rows": [
               {
-                "label": "State",
-                "value": "Reachable",
-                "tone": "ok",
-                "wide": false
-              },
-              {
-                "label": "Runtimes",
-                "value": "1",
-                "wide": false
-              },
-              {
-                "label": "Connections",
-                "value": "0",
+                "label": "Simulator",
+                "value": "Stopped",
+                "tone": "neutral",
                 "wide": false
               }
             ]
           }
         ]
       },
-      "slots": [
-        {
-          "id": "set_up_runtime",
-          "label": "Set up runtime",
-          "enabled": true,
-          "emphasis": "secondary",
-          "op": {
-            "kind": "ui",
-            "ui": {
-              "kind": "open",
-              "pane": {
-                "kind": "add",
-                "host": "trust-fleet-v1:WyJob3N0IiwiaG9zdDp0aGlzLWNvbXB1dGVyIl0"
+      "slot": {
+        "label": "Add a runtime on this computer",
+        "word": "Runtime",
+        "actions": [
+          {
+            "id": "add_runtime",
+            "label": "Runtime on this computer",
+            "enabled": true,
+            "emphasis": "secondary",
+            "op": {
+              "kind": "rust",
+              "action": "form.open",
+              "payload": {
+                "setup": "local"
               }
             }
           }
-        }
-      ],
+        ]
+      },
       "dimmed": false,
       "hidden": false,
       "list": {
@@ -568,8 +490,11 @@
     {
       "id": "trust-fleet-v1:WyJob3N0IiwiaG9zdDpwbGMtZ2F0ZXdheSJd",
       "kind": "computer",
+      "here": false,
       "heading": "Computer 192.168.10.20",
       "platform": "Linux aarch64",
+      "caption": "Linux aarch64",
+      "short": "Linux aarch64",
       "reachability": {
         "word": "Reachable",
         "tone": "ok",
@@ -579,7 +504,7 @@
       "containers": [],
       "runtimes": [
         {
-          "id": "trust-fleet-v1:WyJydW50aW1lIiwiaG9zdDpwbGMtZ2F0ZXdheSIsbnVsbCwiaW8iLCJ0Y3A6Ly8xOTIuMTY4LjEwLjIwOjU2ODAiXQ",
+          "id": "trust-fleet-v1:WyJydW50aW1lIiwicGFuZWwiLG51bGwsImF0OnRjcDovLzE5Mi4xNjguMTAuMjA6NTY4MCJd",
           "name": "Servo cell",
           "icon": "computer",
           "state": {
@@ -587,16 +512,22 @@
             "tone": "ok",
             "live": true
           },
+          "started": true,
           "cycle": "4.2 ms",
           "address": "192.168.10.20:5680",
           "run_target": false,
           "look": "normal",
           "connections": [
             {
-              "id": "trust-fleet-v1:WyJlbmRwb2ludCIsImhvc3Q6cGxjLWdhdGV3YXkiLG51bGwsImlvIiwiZW5kcG9pbnQ6aW86ZXRoZXJjYXQiLCJ0Y3A6Ly8xOTIuMTY4LjEwLjIwOjU2ODAiXQ",
+              "id": "trust-fleet-v1:WyJlbmRwb2ludCIsInBhbmVsIixudWxsLCJhdDp0Y3A6Ly8xOTIuMTY4LjEwLjIwOjU2ODAiLCJlbmRwb2ludDphdDp0Y3A6Ly8xOTIuMTY4LjEwLjIwOjU2ODA6ZXRoZXJjYXQiXQ",
               "protocol": "ethercat",
               "protocol_name": "EtherCAT",
               "name": "EtherCAT bus",
+              "state": {
+                "word": "Connected",
+                "tone": "ok",
+                "live": true
+              },
               "dot": "ok",
               "live": true,
               "role_word": "MASTER",
@@ -604,8 +535,8 @@
               "look": "normal",
               "wire_port": true,
               "subdevices": [
-                "trust-fleet-v1:WyJzdWJkZXZpY2UiLCJ0cnVzdC1mbGVldC12MTpXeUpsYm1Sd2IybHVkQ0lzSW1odmMzUTZjR3hqTFdkaGRHVjNZWGtpTEc1MWJHd3NJbWx2SWl3aVpXNWtjRzlwYm5RNmFXODZaWFJvWlhKallYUWlMQ0owWTNBNkx5OHhPVEl1TVRZNExqRXdMakl3T2pVMk9EQWlYUSIsInNsYXZlOjEiXQ",
-                "trust-fleet-v1:WyJzdWJkZXZpY2UiLCJ0cnVzdC1mbGVldC12MTpXeUpsYm1Sd2IybHVkQ0lzSW1odmMzUTZjR3hqTFdkaGRHVjNZWGtpTEc1MWJHd3NJbWx2SWl3aVpXNWtjRzlwYm5RNmFXODZaWFJvWlhKallYUWlMQ0owWTNBNkx5OHhPVEl1TVRZNExqRXdMakl3T2pVMk9EQWlYUSIsInNsYXZlOjIiXQ"
+                "trust-fleet-v1:WyJzdWJkZXZpY2UiLCJ0cnVzdC1mbGVldC12MTpXeUpsYm1Sd2IybHVkQ0lzSW5CaGJtVnNJaXh1ZFd4c0xDSmhkRHAwWTNBNkx5OHhPVEl1TVRZNExqRXdMakl3T2pVMk9EQWlMQ0psYm1Sd2IybHVkRHBoZERwMFkzQTZMeTh4T1RJdU1UWTRMakV3TGpJd09qVTJPREE2WlhSb1pYSmpZWFFpWFEiLCJzbGF2ZToxIl0",
+                "trust-fleet-v1:WyJzdWJkZXZpY2UiLCJ0cnVzdC1mbGVldC12MTpXeUpsYm1Sd2IybHVkQ0lzSW5CaGJtVnNJaXh1ZFd4c0xDSmhkRHAwWTNBNkx5OHhPVEl1TVRZNExqRXdMakl3T2pVMk9EQWlMQ0psYm1Sd2IybHVkRHBoZERwMFkzQTZMeTh4T1RJdU1UWTRMakV3TGpJd09qVTJPREE2WlhSb1pYSmpZWFFpWFEiLCJzbGF2ZToyIl0"
               ],
               "hover": {
                 "title": "EtherCAT bus",
@@ -624,23 +555,19 @@
                     "label": "State",
                     "value": "Connected",
                     "wide": false
-                  },
-                  {
-                    "label": "Detail",
-                    "value": "Driver is healthy.",
-                    "wide": false
                   }
                 ]
               },
               "inspector": {
-                "breadcrumb": "Devices & Connections / Master · endpoint",
-                "kind": "Master · endpoint",
+                "breadcrumb": "Devices & Connections / EtherCAT",
+                "kind": "EtherCAT on Servo cell",
                 "title": "EtherCAT bus",
                 "health": {
                   "word": "Connected",
                   "tone": "ok",
                   "live": true
                 },
+                "tiles": [],
                 "primary": [
                   {
                     "id": "test",
@@ -651,15 +578,15 @@
                       "kind": "rust",
                       "action": "connection.test",
                       "payload": {
-                        "connection": "trust-fleet-v1:WyJlbmRwb2ludCIsImhvc3Q6cGxjLWdhdGV3YXkiLG51bGwsImlvIiwiZW5kcG9pbnQ6aW86ZXRoZXJjYXQiLCJ0Y3A6Ly8xOTIuMTY4LjEwLjIwOjU2ODAiXQ",
+                        "connection": "trust-fleet-v1:WyJlbmRwb2ludCIsInBhbmVsIixudWxsLCJhdDp0Y3A6Ly8xOTIuMTY4LjEwLjIwOjU2ODAiLCJlbmRwb2ludDphdDp0Y3A6Ly8xOTIuMTY4LjEwLjIwOjU2ODA6ZXRoZXJjYXQiXQ",
                         "protocol": "ethercat",
-                        "runtime": "trust-fleet-v1:WyJydW50aW1lIiwiaG9zdDpwbGMtZ2F0ZXdheSIsbnVsbCwiaW8iLCJ0Y3A6Ly8xOTIuMTY4LjEwLjIwOjU2ODAiXQ"
+                        "runtime": "trust-fleet-v1:WyJydW50aW1lIiwicGFuZWwiLG51bGwsImF0OnRjcDovLzE5Mi4xNjguMTAuMjA6NTY4MCJd"
                       }
                     }
                   },
                   {
                     "id": "browse",
-                    "label": "Browse channels",
+                    "label": "Choose channels",
                     "enabled": true,
                     "emphasis": "secondary",
                     "op": {
@@ -671,53 +598,17 @@
                           "request": {
                             "kind": "channels",
                             "source": {
-                              "connection": "trust-fleet-v1:WyJlbmRwb2ludCIsImhvc3Q6cGxjLWdhdGV3YXkiLG51bGwsImlvIiwiZW5kcG9pbnQ6aW86ZXRoZXJjYXQiLCJ0Y3A6Ly8xOTIuMTY4LjEwLjIwOjU2ODAiXQ",
+                              "connection": "trust-fleet-v1:WyJlbmRwb2ludCIsInBhbmVsIixudWxsLCJhdDp0Y3A6Ly8xOTIuMTY4LjEwLjIwOjU2ODAiLCJlbmRwb2ludDphdDp0Y3A6Ly8xOTIuMTY4LjEwLjIwOjU2ODA6ZXRoZXJjYXQiXQ",
                               "connection_name": "EtherCAT bus"
-                            },
-                            "trust_server_certificate": false
+                            }
                           }
                         }
                       }
                     }
                   }
                 ],
-                "secondary": [
-                  {
-                    "id": "focus",
-                    "label": "Focus",
-                    "enabled": true,
-                    "emphasis": "secondary",
-                    "op": {
-                      "kind": "ui",
-                      "ui": {
-                        "kind": "focus",
-                        "item": "trust-fleet-v1:WyJlbmRwb2ludCIsImhvc3Q6cGxjLWdhdGV3YXkiLG51bGwsImlvIiwiZW5kcG9pbnQ6aW86ZXRoZXJjYXQiLCJ0Y3A6Ly8xOTIuMTY4LjEwLjIwOjU2ODAiXQ"
-                      }
-                    }
-                  }
-                ],
-                "sections": [
-                  {
-                    "rows": [
-                      {
-                        "label": "Protocol",
-                        "value": "EtherCAT",
-                        "wide": false
-                      },
-                      {
-                        "label": "Role",
-                        "value": "MASTER",
-                        "wide": false
-                      },
-                      {
-                        "label": "State",
-                        "value": "Connected · Driver is healthy.",
-                        "tone": "ok",
-                        "wide": false
-                      }
-                    ]
-                  }
-                ]
+                "secondary": [],
+                "sections": []
               },
               "dimmed": false,
               "hidden": false,
@@ -725,7 +616,6 @@
                 "kind": "connection",
                 "cells": {
                   "belongs_to": "Servo cell",
-                  "detail": "Driver is healthy.",
                   "kind": "Connection",
                   "name": "EtherCAT bus",
                   "state": "Connected",
@@ -734,6 +624,75 @@
               }
             }
           ],
+          "branches": [
+            {
+              "id": "trust-fleet-v1:WyJlbmRwb2ludCIsInBhbmVsIixudWxsLCJhdDp0Y3A6Ly8xOTIuMTY4LjEwLjIwOjU2ODAiLCJlbmRwb2ludDphdDp0Y3A6Ly8xOTIuMTY4LjEwLjIwOjU2ODA6ZXRoZXJjYXQiXQ#ethercat",
+              "protocol": "ethercat",
+              "label": "EtherCAT",
+              "connection": "trust-fleet-v1:WyJlbmRwb2ludCIsInBhbmVsIixudWxsLCJhdDp0Y3A6Ly8xOTIuMTY4LjEwLjIwOjU2ODAiLCJlbmRwb2ludDphdDp0Y3A6Ly8xOTIuMTY4LjEwLjIwOjU2ODA6ZXRoZXJjYXQiXQ",
+              "wire": {
+                "proven": true,
+                "live": true,
+                "tone": "ok",
+                "arrow": "none",
+                "secure": false
+              },
+              "cards": [
+                {
+                  "item": "trust-fleet-v1:WyJzdWJkZXZpY2UiLCJ0cnVzdC1mbGVldC12MTpXeUpsYm1Sd2IybHVkQ0lzSW5CaGJtVnNJaXh1ZFd4c0xDSmhkRHAwWTNBNkx5OHhPVEl1TVRZNExqRXdMakl3T2pVMk9EQWlMQ0psYm1Sd2IybHVkRHBoZERwMFkzQTZMeTh4T1RJdU1UWTRMakV3TGpJd09qVTJPREE2WlhSb1pYSmpZWFFpWFEiLCJzbGF2ZToxIl0",
+                  "connection": "trust-fleet-v1:WyJlbmRwb2ludCIsInBhbmVsIixudWxsLCJhdDp0Y3A6Ly8xOTIuMTY4LjEwLjIwOjU2ODAiLCJlbmRwb2ludDphdDp0Y3A6Ly8xOTIuMTY4LjEwLjIwOjU2ODA6ZXRoZXJjYXQiXQ",
+                  "protocol": "ethercat",
+                  "name": "EK1100",
+                  "state": {
+                    "word": "Connected",
+                    "tone": "ok",
+                    "live": true
+                  },
+                  "marks": [],
+                  "wire": {
+                    "proven": true,
+                    "live": true,
+                    "tone": "ok",
+                    "arrow": "none",
+                    "secure": false
+                  },
+                  "dimmed": false,
+                  "hidden": false
+                },
+                {
+                  "item": "trust-fleet-v1:WyJzdWJkZXZpY2UiLCJ0cnVzdC1mbGVldC12MTpXeUpsYm1Sd2IybHVkQ0lzSW5CaGJtVnNJaXh1ZFd4c0xDSmhkRHAwWTNBNkx5OHhPVEl1TVRZNExqRXdMakl3T2pVMk9EQWlMQ0psYm1Sd2IybHVkRHBoZERwMFkzQTZMeTh4T1RJdU1UWTRMakV3TGpJd09qVTJPREE2WlhSb1pYSmpZWFFpWFEiLCJzbGF2ZToyIl0",
+                  "connection": "trust-fleet-v1:WyJlbmRwb2ludCIsInBhbmVsIixudWxsLCJhdDp0Y3A6Ly8xOTIuMTY4LjEwLjIwOjU2ODAiLCJlbmRwb2ludDphdDp0Y3A6Ly8xOTIuMTY4LjEwLjIwOjU2ODA6ZXRoZXJjYXQiXQ",
+                  "protocol": "ethercat",
+                  "name": "Servo drive",
+                  "address": "A6-EC400",
+                  "state": {
+                    "word": "Warning",
+                    "tone": "warning",
+                    "live": false
+                  },
+                  "note": "Following error",
+                  "marks": [],
+                  "wire": {
+                    "proven": true,
+                    "live": false,
+                    "tone": "warning",
+                    "arrow": "none",
+                    "secure": false
+                  },
+                  "dimmed": false,
+                  "hidden": false
+                }
+              ],
+              "chain": true,
+              "summary": {
+                "word": "1 connected, 1 problem",
+                "tone": "warning",
+                "live": false
+              },
+              "folded": false
+            }
+          ],
+          "services": [],
           "hover": {
             "title": "Servo cell",
             "rows": [
@@ -751,49 +710,102 @@
                 "label": "Connections",
                 "value": "1",
                 "wide": false
-              },
-              {
-                "label": "Detail",
-                "value": "Runtime answered fleet.topology from its control channel.",
-                "wide": false
               }
             ]
           },
           "inspector": {
             "breadcrumb": "Devices & Connections / Runtime",
-            "kind": "Runtime",
+            "kind": "truST runtime on 192.168.10.20",
             "title": "Servo cell",
             "health": {
               "word": "Running",
               "tone": "ok",
               "live": true
             },
+            "problem": {
+              "tone": "warning",
+              "title": "Servo drive needs attention",
+              "text": "Following error",
+              "fix": [
+                {
+                  "id": "show",
+                  "label": "Show it",
+                  "enabled": true,
+                  "emphasis": "secondary",
+                  "op": {
+                    "kind": "ui",
+                    "ui": {
+                      "kind": "focus",
+                      "item": "trust-fleet-v1:WyJzdWJkZXZpY2UiLCJ0cnVzdC1mbGVldC12MTpXeUpsYm1Sd2IybHVkQ0lzSW5CaGJtVnNJaXh1ZFd4c0xDSmhkRHAwWTNBNkx5OHhPVEl1TVRZNExqRXdMakl3T2pVMk9EQWlMQ0psYm1Sd2IybHVkRHBoZERwMFkzQTZMeTh4T1RJdU1UWTRMakV3TGpJd09qVTJPREE2WlhSb1pYSmpZWFFpWFEiLCJzbGF2ZToyIl0"
+                    }
+                  }
+                }
+              ]
+            },
+            "tiles": [
+              {
+                "label": "Cycle",
+                "value": "4.2 ms",
+                "note": "Longest 4.9 ms"
+              },
+              {
+                "label": "Up for",
+                "value": "6 h 14 min",
+                "note": "No faults",
+                "tone": "ok"
+              }
+            ],
             "primary": [
               {
-                "id": "connect",
-                "label": "Connect",
-                "enabled": true,
-                "emphasis": "primary",
+                "id": "program_stop",
+                "label": "Stop",
+                "enabled": false,
+                "reason": "This runtime ends its process at Stop, so nothing could start it again.",
+                "emphasis": "quiet",
                 "op": {
                   "kind": "rust",
-                  "action": "runtime.connect",
+                  "action": "runtime.program_stop",
                   "payload": {
                     "endpoint": "tcp://192.168.10.20:5680",
-                    "label": "Servo cell",
-                    "runtime": "trust-fleet-v1:WyJydW50aW1lIiwiaG9zdDpwbGMtZ2F0ZXdheSIsbnVsbCwiaW8iLCJ0Y3A6Ly8xOTIuMTY4LjEwLjIwOjU2ODAiXQ"
+                    "expected": {
+                      "held": false,
+                      "state": "running"
+                    },
+                    "runtime": "trust-fleet-v1:WyJydW50aW1lIiwicGFuZWwiLG51bGwsImF0OnRjcDovLzE5Mi4xNjguMTAuMjA6NTY4MCJd"
                   }
                 }
               },
               {
                 "id": "live_values",
                 "label": "Live Values",
-                "enabled": false,
-                "reason": "Connect to this runtime to see its live values.",
-                "emphasis": "quiet",
+                "enabled": true,
+                "emphasis": "secondary",
                 "op": {
                   "kind": "host",
                   "effect": {
-                    "kind": "open_live_values"
+                    "kind": "open_live_values",
+                    "connect": {
+                      "endpoint": "tcp://192.168.10.20:5680",
+                      "label": "Servo cell"
+                    }
+                  }
+                }
+              },
+              {
+                "id": "transfer",
+                "label": "Online Change",
+                "enabled": true,
+                "emphasis": "secondary",
+                "op": {
+                  "kind": "host",
+                  "effect": {
+                    "kind": "control",
+                    "target": {
+                      "id": "tcp://192.168.10.20:5680",
+                      "endpoint": "tcp://192.168.10.20:5680",
+                      "label": "Servo cell"
+                    },
+                    "control": "onlineChange"
                   }
                 }
               },
@@ -805,22 +817,13 @@
                 "op": {
                   "kind": "host",
                   "effect": {
-                    "kind": "debug",
-                    "endpoint": "tcp://192.168.10.20:5680"
-                  }
-                }
-              },
-              {
-                "id": "deploy",
-                "label": "Deploy",
-                "enabled": false,
-                "reason": "Deploy is not available for this target yet.",
-                "emphasis": "quiet",
-                "op": {
-                  "kind": "rust",
-                  "action": "runtime.deploy",
-                  "payload": {
-                    "runtime": "trust-fleet-v1:WyJydW50aW1lIiwiaG9zdDpwbGMtZ2F0ZXdheSIsbnVsbCwiaW8iLCJ0Y3A6Ly8xOTIuMTY4LjEwLjIwOjU2ODAiXQ"
+                    "kind": "control",
+                    "target": {
+                      "id": "tcp://192.168.10.20:5680",
+                      "endpoint": "tcp://192.168.10.20:5680",
+                      "label": "Servo cell"
+                    },
+                    "control": "debug"
                   }
                 }
               }
@@ -835,19 +838,11 @@
                   "kind": "host",
                   "effect": {
                     "kind": "set_run_target",
-                    "id": "tcp://192.168.10.20:5680"
-                  }
-                }
-              },
-              {
-                "id": "settings",
-                "label": "Settings",
-                "enabled": true,
-                "emphasis": "secondary",
-                "op": {
-                  "kind": "host",
-                  "effect": {
-                    "kind": "open_runtime_settings"
+                    "target": {
+                      "id": "tcp://192.168.10.20:5680",
+                      "endpoint": "tcp://192.168.10.20:5680",
+                      "label": "Servo cell"
+                    }
                   }
                 }
               },
@@ -860,20 +855,21 @@
                   "kind": "rust",
                   "action": "runtime.identify",
                   "payload": {
-                    "runtime": "trust-fleet-v1:WyJydW50aW1lIiwiaG9zdDpwbGMtZ2F0ZXdheSIsbnVsbCwiaW8iLCJ0Y3A6Ly8xOTIuMTY4LjEwLjIwOjU2ODAiXQ"
+                    "runtime": "trust-fleet-v1:WyJydW50aW1lIiwicGFuZWwiLG51bGwsImF0OnRjcDovLzE5Mi4xNjguMTAuMjA6NTY4MCJd"
                   }
                 }
               },
               {
-                "id": "focus",
-                "label": "Focus",
+                "id": "connect",
+                "label": "Connect",
                 "enabled": true,
                 "emphasis": "secondary",
                 "op": {
-                  "kind": "ui",
-                  "ui": {
-                    "kind": "focus",
-                    "item": "trust-fleet-v1:WyJydW50aW1lIiwiaG9zdDpwbGMtZ2F0ZXdheSIsbnVsbCwiaW8iLCJ0Y3A6Ly8xOTIuMTY4LjEwLjIwOjU2ODAiXQ"
+                  "kind": "host",
+                  "effect": {
+                    "kind": "connect",
+                    "endpoint": "tcp://192.168.10.20:5680",
+                    "label": "Servo cell"
                   }
                 }
               }
@@ -882,46 +878,10 @@
               {
                 "rows": [
                   {
-                    "label": "State",
-                    "value": "Running · Runtime answered fleet.topology from its control channel.",
-                    "tone": "ok",
-                    "wide": false
-                  },
-                  {
-                    "label": "Run target",
-                    "value": "Not selected",
-                    "wide": false
-                  },
-                  {
-                    "label": "Cycle",
-                    "value": "4.2 ms · max 4.9 ms",
-                    "wide": false
-                  },
-                  {
                     "label": "Address",
                     "value": "192.168.10.20:5680",
                     "wide": false,
                     "copy": "192.168.10.20:5680"
-                  },
-                  {
-                    "label": "Up for",
-                    "value": "6 h 14 min",
-                    "wide": false
-                  },
-                  {
-                    "label": "Faults",
-                    "value": "0 faults",
-                    "wide": false
-                  },
-                  {
-                    "label": "Access",
-                    "value": "Admin · may write and force",
-                    "wide": false
-                  },
-                  {
-                    "label": "Connections",
-                    "value": "1",
-                    "wide": false
                   }
                 ]
               }
@@ -939,8 +899,79 @@
                   "kind": "open",
                   "pane": {
                     "kind": "add",
-                    "runtime": "trust-fleet-v1:WyJydW50aW1lIiwiaG9zdDpwbGMtZ2F0ZXdheSIsbnVsbCwiaW8iLCJ0Y3A6Ly8xOTIuMTY4LjEwLjIwOjU2ODAiXQ"
+                    "runtime": "trust-fleet-v1:WyJydW50aW1lIiwicGFuZWwiLG51bGwsImF0OnRjcDovLzE5Mi4xNjguMTAuMjA6NTY4MCJd"
                   }
+                }
+              }
+            },
+            {
+              "id": "program_stop",
+              "label": "Stop",
+              "enabled": false,
+              "reason": "This runtime ends its process at Stop, so nothing could start it again.",
+              "emphasis": "quiet",
+              "op": {
+                "kind": "rust",
+                "action": "runtime.program_stop",
+                "payload": {
+                  "endpoint": "tcp://192.168.10.20:5680",
+                  "expected": {
+                    "held": false,
+                    "state": "running"
+                  },
+                  "runtime": "trust-fleet-v1:WyJydW50aW1lIiwicGFuZWwiLG51bGwsImF0OnRjcDovLzE5Mi4xNjguMTAuMjA6NTY4MCJd"
+                }
+              }
+            },
+            {
+              "id": "live_values",
+              "label": "Live Values",
+              "enabled": true,
+              "emphasis": "secondary",
+              "op": {
+                "kind": "host",
+                "effect": {
+                  "kind": "open_live_values",
+                  "connect": {
+                    "endpoint": "tcp://192.168.10.20:5680",
+                    "label": "Servo cell"
+                  }
+                }
+              }
+            },
+            {
+              "id": "transfer",
+              "label": "Online Change",
+              "enabled": true,
+              "emphasis": "secondary",
+              "op": {
+                "kind": "host",
+                "effect": {
+                  "kind": "control",
+                  "target": {
+                    "id": "tcp://192.168.10.20:5680",
+                    "endpoint": "tcp://192.168.10.20:5680",
+                    "label": "Servo cell"
+                  },
+                  "control": "onlineChange"
+                }
+              }
+            },
+            {
+              "id": "debug",
+              "label": "Debug",
+              "enabled": true,
+              "emphasis": "secondary",
+              "op": {
+                "kind": "host",
+                "effect": {
+                  "kind": "control",
+                  "target": {
+                    "id": "tcp://192.168.10.20:5680",
+                    "endpoint": "tcp://192.168.10.20:5680",
+                    "label": "Servo cell"
+                  },
+                  "control": "debug"
                 }
               }
             },
@@ -953,54 +984,37 @@
                 "kind": "host",
                 "effect": {
                   "kind": "set_run_target",
-                  "id": "tcp://192.168.10.20:5680"
-                }
-              }
-            },
-            {
-              "id": "settings",
-              "label": "Settings",
-              "enabled": true,
-              "emphasis": "secondary",
-              "op": {
-                "kind": "host",
-                "effect": {
-                  "kind": "open_runtime_settings"
-                }
-              }
-            },
-            {
-              "id": "focus",
-              "label": "Focus",
-              "enabled": true,
-              "emphasis": "secondary",
-              "op": {
-                "kind": "ui",
-                "ui": {
-                  "kind": "focus",
-                  "item": "trust-fleet-v1:WyJydW50aW1lIiwiaG9zdDpwbGMtZ2F0ZXdheSIsbnVsbCwiaW8iLCJ0Y3A6Ly8xOTIuMTY4LjEwLjIwOjU2ODAiXQ"
-                }
-              }
-            }
-          ],
-          "slots": [
-            {
-              "id": "add_connection",
-              "label": "Add connection",
-              "enabled": true,
-              "emphasis": "secondary",
-              "op": {
-                "kind": "ui",
-                "ui": {
-                  "kind": "open",
-                  "pane": {
-                    "kind": "add",
-                    "runtime": "trust-fleet-v1:WyJydW50aW1lIiwiaG9zdDpwbGMtZ2F0ZXdheSIsbnVsbCwiaW8iLCJ0Y3A6Ly8xOTIuMTY4LjEwLjIwOjU2ODAiXQ"
+                  "target": {
+                    "id": "tcp://192.168.10.20:5680",
+                    "endpoint": "tcp://192.168.10.20:5680",
+                    "label": "Servo cell"
                   }
                 }
               }
             }
           ],
+          "slot": {
+            "label": "Connect a device to Servo cell",
+            "word": "Device",
+            "actions": [
+              {
+                "id": "add_connection",
+                "label": "Connect a device to Servo cell",
+                "enabled": true,
+                "emphasis": "secondary",
+                "op": {
+                  "kind": "ui",
+                  "ui": {
+                    "kind": "open",
+                    "pane": {
+                      "kind": "add",
+                      "runtime": "trust-fleet-v1:WyJydW50aW1lIiwicGFuZWwiLG51bGwsImF0OnRjcDovLzE5Mi4xNjguMTAuMjA6NTY4MCJd"
+                    }
+                  }
+                }
+              }
+            ]
+          },
           "dimmed": false,
           "hidden": false,
           "list": {
@@ -1008,7 +1022,6 @@
             "cells": {
               "address": "192.168.10.20:5680",
               "belongs_to": "Computer 192.168.10.20",
-              "detail": "Runtime answered fleet.topology from its control channel.",
               "kind": "Runtime",
               "name": "Servo cell",
               "state": "Running",
@@ -1056,6 +1069,7 @@
           "tone": "ok",
           "live": true
         },
+        "tiles": [],
         "primary": [],
         "secondary": [
           {
@@ -1074,6 +1088,17 @@
         ],
         "sections": [
           {
+            "heading": "Runtimes",
+            "rows": [
+              {
+                "label": "Servo cell",
+                "value": "Running",
+                "tone": "ok",
+                "wide": false
+              }
+            ]
+          },
+          {
             "rows": [
               {
                 "label": "Address",
@@ -1081,19 +1106,8 @@
                 "wide": false
               },
               {
-                "label": "State",
-                "value": "Reachable",
-                "tone": "ok",
-                "wide": false
-              },
-              {
-                "label": "Runtimes",
-                "value": "1",
-                "wide": false
-              },
-              {
-                "label": "Connections",
-                "value": "1",
+                "label": "Reached over",
+                "value": "TCP",
                 "wide": false
               },
               {
@@ -1110,24 +1124,51 @@
           }
         ]
       },
-      "slots": [
-        {
-          "id": "set_up_runtime",
-          "label": "Set up runtime",
-          "enabled": true,
-          "emphasis": "secondary",
-          "op": {
-            "kind": "ui",
-            "ui": {
-              "kind": "open",
-              "pane": {
-                "kind": "add",
-                "host": "trust-fleet-v1:WyJob3N0IiwiaG9zdDpwbGMtZ2F0ZXdheSJd"
+      "slot": {
+        "label": "Add a runtime on 192.168.10.20",
+        "word": "Runtime",
+        "actions": [
+          {
+            "id": "install",
+            "label": "Install truST",
+            "enabled": true,
+            "emphasis": "secondary",
+            "op": {
+              "kind": "rust",
+              "action": "form.open",
+              "payload": {
+                "computer": "192.168.10.20",
+                "setup": "install"
+              }
+            }
+          },
+          {
+            "id": "connect_runtime",
+            "label": "It runs truST already",
+            "enabled": true,
+            "emphasis": "secondary",
+            "op": {
+              "kind": "rust",
+              "action": "form.open",
+              "payload": {
+                "computer": "192.168.10.20",
+                "setup": "connect"
               }
             }
           }
+        ]
+      },
+      "route": {
+        "label": "TCP",
+        "word": "Reachable",
+        "wire": {
+          "proven": true,
+          "live": false,
+          "tone": "ok",
+          "arrow": "none",
+          "secure": false
         }
-      ],
+      },
       "dimmed": false,
       "hidden": false,
       "list": {
@@ -1147,19 +1188,26 @@
   ],
   "devices": [
     {
-      "id": "trust-fleet-v1:WyJzdWJkZXZpY2UiLCJ0cnVzdC1mbGVldC12MTpXeUpsYm1Sd2IybHVkQ0lzSW1odmMzUTZjR3hqTFdkaGRHVjNZWGtpTEc1MWJHd3NJbWx2SWl3aVpXNWtjRzlwYm5RNmFXODZaWFJvWlhKallYUWlMQ0owWTNBNkx5OHhPVEl1TVRZNExqRXdMakl3T2pVMk9EQWlYUSIsInNsYXZlOjEiXQ",
+      "id": "trust-fleet-v1:WyJzdWJkZXZpY2UiLCJ0cnVzdC1mbGVldC12MTpXeUpsYm1Sd2IybHVkQ0lzSW5CaGJtVnNJaXh1ZFd4c0xDSmhkRHAwWTNBNkx5OHhPVEl1TVRZNExqRXdMakl3T2pVMk9EQWlMQ0psYm1Sd2IybHVkRHBoZERwMFkzQTZMeTh4T1RJdU1UWTRMakV3TGpJd09qVTJPREE2WlhSb1pYSmpZWFFpWFEiLCJzbGF2ZToxIl0",
       "kind": "sub_device",
       "name": "EK1100",
       "presents": "EK1100",
+      "detail": "Operational.",
       "status": {
         "word": "Connected",
         "tone": "ok",
         "live": true
       },
-      "owner": "trust-fleet-v1:WyJlbmRwb2ludCIsImhvc3Q6cGxjLWdhdGV3YXkiLG51bGwsImlvIiwiZW5kcG9pbnQ6aW86ZXRoZXJjYXQiLCJ0Y3A6Ly8xOTIuMTY4LjEwLjIwOjU2ODAiXQ",
+      "owner": "trust-fleet-v1:WyJlbmRwb2ludCIsInBhbmVsIixudWxsLCJhdDp0Y3A6Ly8xOTIuMTY4LjEwLjIwOjU2ODAiLCJlbmRwb2ludDphdDp0Y3A6Ly8xOTIuMTY4LjEwLjIwOjU2ODA6ZXRoZXJjYXQiXQ",
       "hover": {
         "title": "EK1100",
         "rows": [
+          {
+            "label": "State",
+            "value": "Connected",
+            "tone": "ok",
+            "wide": false
+          },
           {
             "label": "Model",
             "value": "EK1100",
@@ -1168,12 +1216,6 @@
           {
             "label": "Slot",
             "value": "1",
-            "wide": false
-          },
-          {
-            "label": "State",
-            "value": "Connected",
-            "tone": "ok",
             "wide": false
           },
           {
@@ -1192,22 +1234,9 @@
           "tone": "ok",
           "live": true
         },
+        "tiles": [],
         "primary": [],
-        "secondary": [
-          {
-            "id": "focus",
-            "label": "Focus",
-            "enabled": true,
-            "emphasis": "secondary",
-            "op": {
-              "kind": "ui",
-              "ui": {
-                "kind": "focus",
-                "item": "trust-fleet-v1:WyJzdWJkZXZpY2UiLCJ0cnVzdC1mbGVldC12MTpXeUpsYm1Sd2IybHVkQ0lzSW1odmMzUTZjR3hqTFdkaGRHVjNZWGtpTEc1MWJHd3NJbWx2SWl3aVpXNWtjRzlwYm5RNmFXODZaWFJvWlhKallYUWlMQ0owWTNBNkx5OHhPVEl1TVRZNExqRXdMakl3T2pVMk9EQWlYUSIsInNsYXZlOjEiXQ"
-              }
-            }
-          }
-        ],
+        "secondary": [],
         "sections": [
           {
             "rows": [
@@ -1219,12 +1248,6 @@
               {
                 "label": "Slot",
                 "value": "1",
-                "wide": false
-              },
-              {
-                "label": "State",
-                "value": "Connected",
-                "tone": "ok",
                 "wide": false
               },
               {
@@ -1257,19 +1280,26 @@
       }
     },
     {
-      "id": "trust-fleet-v1:WyJzdWJkZXZpY2UiLCJ0cnVzdC1mbGVldC12MTpXeUpsYm1Sd2IybHVkQ0lzSW1odmMzUTZjR3hqTFdkaGRHVjNZWGtpTEc1MWJHd3NJbWx2SWl3aVpXNWtjRzlwYm5RNmFXODZaWFJvWlhKallYUWlMQ0owWTNBNkx5OHhPVEl1TVRZNExqRXdMakl3T2pVMk9EQWlYUSIsInNsYXZlOjIiXQ",
+      "id": "trust-fleet-v1:WyJzdWJkZXZpY2UiLCJ0cnVzdC1mbGVldC12MTpXeUpsYm1Sd2IybHVkQ0lzSW5CaGJtVnNJaXh1ZFd4c0xDSmhkRHAwWTNBNkx5OHhPVEl1TVRZNExqRXdMakl3T2pVMk9EQWlMQ0psYm1Sd2IybHVkRHBoZERwMFkzQTZMeTh4T1RJdU1UWTRMakV3TGpJd09qVTJPREE2WlhSb1pYSmpZWFFpWFEiLCJzbGF2ZToyIl0",
       "kind": "sub_device",
       "name": "Servo drive",
       "presents": "A6-EC400",
+      "detail": "Following error.",
       "status": {
-        "word": "Degraded",
+        "word": "Warning",
         "tone": "warning",
         "live": false
       },
-      "owner": "trust-fleet-v1:WyJlbmRwb2ludCIsImhvc3Q6cGxjLWdhdGV3YXkiLG51bGwsImlvIiwiZW5kcG9pbnQ6aW86ZXRoZXJjYXQiLCJ0Y3A6Ly8xOTIuMTY4LjEwLjIwOjU2ODAiXQ",
+      "owner": "trust-fleet-v1:WyJlbmRwb2ludCIsInBhbmVsIixudWxsLCJhdDp0Y3A6Ly8xOTIuMTY4LjEwLjIwOjU2ODAiLCJlbmRwb2ludDphdDp0Y3A6Ly8xOTIuMTY4LjEwLjIwOjU2ODA6ZXRoZXJjYXQiXQ",
       "hover": {
         "title": "Servo drive",
         "rows": [
+          {
+            "label": "State",
+            "value": "Warning",
+            "tone": "warning",
+            "wide": false
+          },
           {
             "label": "Model",
             "value": "A6-EC400",
@@ -1286,12 +1316,6 @@
             "wide": false
           },
           {
-            "label": "State",
-            "value": "Degraded",
-            "tone": "warning",
-            "wide": false
-          },
-          {
             "label": "Detail",
             "value": "Following error.",
             "wide": false
@@ -1303,26 +1327,13 @@
         "kind": "Device",
         "title": "Servo drive",
         "health": {
-          "word": "Degraded",
+          "word": "Warning",
           "tone": "warning",
           "live": false
         },
+        "tiles": [],
         "primary": [],
-        "secondary": [
-          {
-            "id": "focus",
-            "label": "Focus",
-            "enabled": true,
-            "emphasis": "secondary",
-            "op": {
-              "kind": "ui",
-              "ui": {
-                "kind": "focus",
-                "item": "trust-fleet-v1:WyJzdWJkZXZpY2UiLCJ0cnVzdC1mbGVldC12MTpXeUpsYm1Sd2IybHVkQ0lzSW1odmMzUTZjR3hqTFdkaGRHVjNZWGtpTEc1MWJHd3NJbWx2SWl3aVpXNWtjRzlwYm5RNmFXODZaWFJvWlhKallYUWlMQ0owWTNBNkx5OHhPVEl1TVRZNExqRXdMakl3T2pVMk9EQWlYUSIsInNsYXZlOjIiXQ"
-              }
-            }
-          }
-        ],
+        "secondary": [],
         "sections": [
           {
             "rows": [
@@ -1339,12 +1350,6 @@
               {
                 "label": "Channels",
                 "value": "8",
-                "wide": false
-              },
-              {
-                "label": "State",
-                "value": "Degraded",
-                "tone": "warning",
                 "wide": false
               },
               {
@@ -1371,7 +1376,7 @@
           "identity": "A6-EC400",
           "kind": "Device",
           "name": "Servo drive",
-          "state": "Degraded",
+          "state": "Warning",
           "type": "A6-EC400"
         }
       }
@@ -1379,82 +1384,80 @@
   ],
   "links": [],
   "mesh": [],
-  "usb": {
-    "heading": "",
-    "items": []
+  "shared": [],
+  "peers": [],
+  "shelf": {
+    "open": false,
+    "title": "Found around this computer",
+    "cards": [],
+    "known_heading": "On the canvas already",
+    "actions": [
+      {
+        "id": "options",
+        "label": "Options",
+        "enabled": true,
+        "emphasis": "quiet",
+        "op": {
+          "kind": "ui",
+          "ui": {
+            "kind": "open",
+            "pane": {
+              "kind": "search_options"
+            }
+          }
+        }
+      }
+    ],
+    "close": {
+      "id": "close",
+      "label": "Close",
+      "enabled": true,
+      "emphasis": "quiet",
+      "op": {
+        "kind": "search",
+        "request": {
+          "verb": "close"
+        }
+      }
+    },
+    "put_aside": "Not now"
   },
   "add": {
-    "title": "Add device or connection",
+    "title": "Add to line1",
     "target": {
-      "id": "runtime:local",
+      "id": "trust-fleet-v1:WyJydW50aW1lIiwicGFuZWwiLG51bGwsInNpbXVsYXRvciJd",
       "name": "Simulator"
     },
     "runtime_choices": [
       {
-        "id": "runtime:local",
+        "id": "trust-fleet-v1:WyJydW50aW1lIiwicGFuZWwiLG51bGwsInNpbXVsYXRvciJd",
         "name": "Simulator"
       },
       {
-        "id": "trust-fleet-v1:WyJydW50aW1lIiwiaG9zdDpwbGMtZ2F0ZXdheSIsbnVsbCwiaW8iLCJ0Y3A6Ly8xOTIuMTY4LjEwLjIwOjU2ODAiXQ",
+        "id": "trust-fleet-v1:WyJydW50aW1lIiwicGFuZWwiLG51bGwsImF0OnRjcDovLzE5Mi4xNjguMTAuMjA6NTY4MCJd",
         "name": "Servo cell"
       }
     ],
-    "discover": {
-      "id": "discover",
-      "label": "Discover devices and runtimes",
-      "enabled": true,
-      "emphasis": "secondary",
-      "op": {
-        "kind": "ui",
-        "ui": {
-          "kind": "open",
-          "pane": {
-            "kind": "discover"
-          }
-        }
-      }
-    },
-    "discover_help": "Scan first when hardware is already on the network.",
-    "found_heading": "Found on the network",
-    "found": [],
+    "found_heading": "Found around this computer",
     "runtimes": {
       "label": "Runtimes",
       "advanced": false,
       "entries": [
         {
-          "protocol": "runtime.connect",
-          "title": "Connect existing runtime",
+          "protocol": "computer",
+          "title": "Raspberry Pi or Linux computer",
           "badge": "Computer",
-          "purpose": "Use a runtime already running on another computer or controller.",
+          "purpose": "truST is installed there from here, over SSH.",
           "action": {
-            "id": "runtime.connect",
-            "label": "Connect existing runtime",
+            "id": "computer",
+            "label": "Raspberry Pi or Linux computer",
             "enabled": true,
             "emphasis": "secondary",
             "op": {
               "kind": "rust",
               "action": "form.open",
               "payload": {
-                "setup": "connect"
-              }
-            }
-          }
-        },
-        {
-          "protocol": "runtime.local",
-          "title": "Run a runtime on this computer",
-          "badge": "Computer",
-          "purpose": "Create a managed runtime project here, then select it as the Target and click Start.",
-          "action": {
-            "id": "runtime.local",
-            "label": "Run a runtime on this computer",
-            "enabled": true,
-            "emphasis": "secondary",
-            "op": {
-              "kind": "rust",
-              "action": "form.open",
-              "payload": {
-                "setup": "local"
+                "setup": "computer"
               }
             }
           }
@@ -1471,81 +1474,92 @@
             "emphasis": "secondary",
             "op": {
               "kind": "rust",
-              "action": "runtime.install_chip",
+              "action": "form.open",
               "payload": {
-                "chip": "esp32c6"
+                "prefill": {
+                  "chip": "esp32c6"
+                },
+                "setup": "chip"
               }
             }
           }
         },
         {
-          "protocol": "chip.stm32u5a9",
-          "title": "STM32U5A9",
-          "badge": "Chip",
-          "purpose": "truST firmware · USB",
+          "protocol": "runtime.local",
+          "title": "Runtime on this computer",
+          "badge": "Computer",
+          "purpose": "Runs your program here, without extra hardware.",
           "action": {
-            "id": "chip.stm32u5a9",
-            "label": "STM32U5A9",
+            "id": "runtime.local",
+            "label": "Runtime on this computer",
             "enabled": true,
             "emphasis": "secondary",
             "op": {
               "kind": "rust",
-              "action": "runtime.install_chip",
+              "action": "form.open",
               "payload": {
-                "chip": "stm32u5a9"
+                "setup": "local"
               }
             }
           }
         },
         {
-          "protocol": "runtime.ssh",
-          "title": "Install over SSH",
+          "protocol": "runtime.connect",
+          "title": "Runtime you already have",
           "badge": "Computer",
-          "purpose": "Install on another computer over SSH.",
+          "purpose": "Connect to it by its address.",
           "action": {
-            "id": "runtime.ssh",
-            "label": "Install over SSH",
-            "enabled": false,
-            "reason": "Available in a later release.",
-            "emphasis": "quiet",
+            "id": "runtime.connect",
+            "label": "Runtime you already have",
+            "enabled": true,
+            "emphasis": "secondary",
             "op": {
               "kind": "rust",
-              "action": "runtime.install_ssh",
-              "payload": {}
-            }
-          }
-        },
-        {
-          "protocol": "runtime.docker",
-          "title": "Run in Docker",
-          "badge": "Computer",
-          "purpose": "Run the runtime as a container.",
-          "action": {
-            "id": "runtime.docker",
-            "label": "Run in Docker",
-            "enabled": false,
-            "reason": "Available in a later release.",
-            "emphasis": "quiet",
-            "op": {
-              "kind": "rust",
-              "action": "runtime.run_docker",
-              "payload": {}
+              "action": "form.open",
+              "payload": {
+                "setup": "connect"
+              }
             }
           }
         }
       ]
     },
-    "groups": [],
+    "groups": [
+      {
+        "label": "Simulation",
+        "advanced": false,
+        "entries": [
+          {
+            "protocol": "plant",
+            "title": "Simulated plant",
+            "badge": "PLANT",
+            "purpose": "A tank, a heater or a drive that your program controls without any hardware.",
+            "action": {
+              "id": "plant",
+              "label": "Simulated plant",
+              "enabled": true,
+              "emphasis": "secondary",
+              "op": {
+                "kind": "ui",
+                "ui": {
+                  "kind": "open",
+                  "pane": {
+                    "kind": "plant",
+                    "runtime": "trust-fleet-v1:WyJydW50aW1lIiwicGFuZWwiLG51bGwsInNpbXVsYXRvciJd"
+                  }
+                }
+              }
+            }
+          }
+        ]
+      }
+    ],
     "quick_starts": [],
     "catalog_state": "No device or connection types are available.",
     "close_label": "Close"
   },
   "list": {
     "columns": [
-      {
-        "id": "kind",
-        "label": "Kind"
-      },
       {
         "id": "name",
         "label": "Name"
@@ -1585,6 +1599,95 @@
       {
         "id": "identity",
         "label": "Identity"
+      }
+    ],
+    "rows": [
+      {
+        "item": "trust-fleet-v1:WyJydW50aW1lIiwicGFuZWwiLG51bGwsInNpbXVsYXRvciJd",
+        "symbol": {
+          "kind": "runtime",
+          "icon": "simulator"
+        },
+        "state": {
+          "word": "Stopped",
+          "tone": "neutral",
+          "live": false
+        },
+        "cells": {
+          "belongs_to": "This computer",
+          "detail": "Runs your program on this computer. No hardware needed.",
+          "kind": "Runtime",
+          "name": "Simulator",
+          "state": "Stopped",
+          "type": "Simulator"
+        },
+        "dimmed": false
+      },
+      {
+        "item": "trust-fleet-v1:WyJydW50aW1lIiwicGFuZWwiLG51bGwsImF0OnRjcDovLzE5Mi4xNjguMTAuMjA6NTY4MCJd",
+        "symbol": {
+          "kind": "runtime",
+          "icon": "computer"
+        },
+        "state": {
+          "word": "Running",
+          "tone": "ok",
+          "live": true
+        },
+        "cells": {
+          "address": "192.168.10.20:5680",
+          "belongs_to": "Computer 192.168.10.20",
+          "kind": "Runtime",
+          "name": "Servo cell",
+          "state": "Running",
+          "type": "Runtime on a computer"
+        },
+        "dimmed": false
+      },
+      {
+        "item": "trust-fleet-v1:WyJzdWJkZXZpY2UiLCJ0cnVzdC1mbGVldC12MTpXeUpsYm1Sd2IybHVkQ0lzSW5CaGJtVnNJaXh1ZFd4c0xDSmhkRHAwWTNBNkx5OHhPVEl1TVRZNExqRXdMakl3T2pVMk9EQWlMQ0psYm1Sd2IybHVkRHBoZERwMFkzQTZMeTh4T1RJdU1UWTRMakV3TGpJd09qVTJPREE2WlhSb1pYSmpZWFFpWFEiLCJzbGF2ZToxIl0",
+        "symbol": {
+          "kind": "protocol",
+          "protocol": "ethercat"
+        },
+        "state": {
+          "word": "Connected",
+          "tone": "ok",
+          "live": true
+        },
+        "cells": {
+          "belongs_to": "Servo cell",
+          "detail": "Operational.",
+          "identity": "EK1100",
+          "kind": "Device",
+          "name": "EK1100",
+          "state": "Connected",
+          "type": "EtherCAT"
+        },
+        "dimmed": false
+      },
+      {
+        "item": "trust-fleet-v1:WyJzdWJkZXZpY2UiLCJ0cnVzdC1mbGVldC12MTpXeUpsYm1Sd2IybHVkQ0lzSW5CaGJtVnNJaXh1ZFd4c0xDSmhkRHAwWTNBNkx5OHhPVEl1TVRZNExqRXdMakl3T2pVMk9EQWlMQ0psYm1Sd2IybHVkRHBoZERwMFkzQTZMeTh4T1RJdU1UWTRMakV3TGpJd09qVTJPREE2WlhSb1pYSmpZWFFpWFEiLCJzbGF2ZToyIl0",
+        "symbol": {
+          "kind": "protocol",
+          "protocol": "ethercat"
+        },
+        "state": {
+          "word": "Warning",
+          "tone": "warning",
+          "live": false
+        },
+        "cells": {
+          "address": "A6-EC400",
+          "belongs_to": "Servo cell",
+          "detail": "Following error",
+          "identity": "A6-EC400",
+          "kind": "Device",
+          "name": "Servo drive",
+          "state": "Warning",
+          "type": "EtherCAT"
+        },
+        "dimmed": false
       }
     ]
   },

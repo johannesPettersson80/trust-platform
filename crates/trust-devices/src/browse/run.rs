@@ -1,26 +1,25 @@
-//! Reading one browse at the origin that owns the connection (design §1.6 and §4.3 B8;
-//! specification 25 §5.4 and §11.2). This module holds the I/O: it resolves the runtime that
-//! owns the named connection, builds the `comm.browse_symbols` request, and reads either that
-//! runtime's control endpoint or the open project's files. It returns typed facts; the labels
-//! and the decisions are in [`panes::browse`](crate::panes::browse).
+//! Reading what a device offers (specification 25 §5.4 and §11.2). This module holds the I/O: it
+//! finds the runtime and the device that the request names in what the session last showed, asks
+//! from where the program will reach the device, and returns typed facts. The labels and the
+//! decisions are in [`panes::browse`](crate::panes::browse).
 
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
+use serde::Deserialize;
 use serde_json::{json, Map, Value};
 use trust_runtime::control::offline_comm_browse_symbols_project_json;
-use trust_runtime_client::{ControlClient, ControlEndpoint, ControlError, RESPONSE_LINE_LIMIT};
 
-use crate::actions::write::{self, Writes};
+use super::{server, twincat};
+use crate::actions::write::{self, Asker};
 use crate::panes::browse::{self, Capability};
 use crate::request::{BrowseRequest, Token};
-use crate::session::{KnownRuntime, Session};
+use crate::session::{KnownConnection, KnownRuntime, Session};
 use crate::texts::browse as texts;
 use crate::view::types::{BrowseKind, ErrorBox, ItemId};
 
-/// The wait for one `comm.browse_symbols` on a runtime (design §1.5: 2,000 ms for each further
-/// request).
-const REQUEST_TIMEOUT: Duration = Duration::from_secs(2);
+/// How long a runtime may take to read a whole server for the panel.
+const REQUEST_TIMEOUT: Duration = Duration::from_secs(20);
 
 /// Why an origin's answer did not decode.
 const ANSWER_DID_NOT_DECODE: &str = "The origin's browse answer did not decode.";
@@ -35,6 +34,11 @@ pub(crate) struct Browsed {
     /// The route status the origin reported, when it reported one (specification 11, "Symbol
     /// browsing"): a missing route with its credential-free plan, or the accepted route.
     pub(crate) route: Option<BrowsedRoute>,
+    /// The tags of a `TwinCAT` controller as an import takes them, so that the project gets what
+    /// the runtime read and nobody has to read it again.
+    pub(crate) snapshot: Option<Value>,
+    /// What the user should know about the answer, such as a group that is too long to show.
+    pub(crate) warnings: Vec<String>,
 }
 
 /// The route status of one browse answer (specification 11, "Symbol browsing").
@@ -65,17 +69,39 @@ pub(crate) struct BrowsedNode {
     pub(crate) writable: Option<bool>,
     /// Its children.
     pub(crate) children: Vec<BrowsedNode>,
+    /// Whether they were read.
+    pub(crate) below: Below,
+}
+
+/// What is known about the children of a node.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum Below {
+    /// They were read.
+    Read,
+    /// The device has more than one answer holds: they are read when the user opens the node.
+    Unread,
+    /// They are being read.
+    Reading,
+    /// They could not be read, with the reason.
+    Refused(String),
 }
 
 impl BrowsedNode {
-    /// Its key in the pane's selection: the raw `node_id`, else the origin-side id, else the
-    /// path (specification 25 §11.2; `nodeKey`, `W/opcuaClientModel.ts:84-86`).
-    #[must_use]
-    pub(crate) fn key(&self) -> &str {
-        match self.node_id.as_deref() {
-            Some(node_id) if !node_id.is_empty() => node_id,
-            _ if !self.id.is_empty() => &self.id,
-            _ => &self.path,
+    /// Gives the node, which was read from its parent on, the parent's place in the whole tree.
+    pub(crate) fn move_below(&mut self, parent: &str) {
+        self.path = format!("{parent}/{}", self.path);
+        for child in &mut self.children {
+            child.move_below(parent);
+        }
+    }
+
+    /// Whether this is something that a project can use, and not only a group of others. An OPC UA
+    /// variable can hold variables itself, and an object without any is no variable.
+    pub(crate) fn is_entry(&self, kind: BrowseKind) -> bool {
+        if kind == BrowseKind::Nodes {
+            self.data_type.as_deref().is_some_and(|kind| kind != "object")
+        } else {
+            self.children.is_empty()
         }
     }
 }
@@ -87,6 +113,19 @@ pub(crate) struct BrowsedError {
     pub(crate) code: String,
     /// Its human message.
     pub(crate) message: String,
+    /// The certificate of truST that the server does not accept, when that is the reason.
+    pub(crate) own_certificate: Option<OwnCertificate>,
+}
+
+/// The certificate with which truST asks a server.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+pub(crate) struct OwnCertificate {
+    /// Its name in the server's list.
+    pub(crate) name: String,
+    /// Its thumbprint there, in hexadecimal digits.
+    pub(crate) thumbprint: String,
+    /// Its bytes in base64.
+    pub(crate) der: String,
 }
 
 impl Browsed {
@@ -102,29 +141,26 @@ impl Browsed {
             tree: nodes(object.get("tree")),
             error: object.get("error").and_then(error_of),
             route: object.get("route").and_then(route_of),
+            snapshot: object
+                .get("ads_import")
+                .and_then(|import| import.get("snapshot"))
+                .filter(|snapshot| snapshot.is_object())
+                .cloned(),
+            warnings: object
+                .get("warnings")
+                .and_then(Value::as_array)
+                .into_iter()
+                .flatten()
+                .filter_map(|warning| Some(warning.as_str()?.to_owned()))
+                .collect(),
         })
     }
 
-    /// One answering ADS port's browse evidence, as a find's `ads_port_browse_results` carries it
-    /// (specification 11, "Communication discovery scope and symbol browsing"; design §3.3 J55):
-    /// the tree it probed, its route status and plan, and its typed error. `None` when the item is
-    /// not an object.
-    #[must_use]
-    pub(crate) fn of_evidence(item: &Value) -> Option<Self> {
-        let object = item.as_object()?;
-        Some(Self {
-            tree: nodes(object.get("tree")),
-            error: object.get("error").and_then(error_of),
-            route: Some(BrowsedRoute {
-                missing: object
-                    .get("routeMissing")
-                    .and_then(Value::as_bool)
-                    .unwrap_or(false),
-                plan: object
-                    .get("routePlan")
-                    .filter(|plan| plan.is_object())
-                    .cloned(),
-            }),
+    /// Whether the server keeps truST out, whatever truST asks: nobody is there, or it does not
+    /// accept truST's certificate.
+    fn keeps_out(&self) -> bool {
+        self.error.as_ref().is_some_and(|error| {
+            matches!(error.code.as_str(), "client_cert_refused" | "endpoint_unreachable")
         })
     }
 }
@@ -163,6 +199,11 @@ fn node(value: &Value) -> BrowsedNode {
         data_type: text("data_type"),
         writable: value.get("writable").and_then(Value::as_bool),
         children: nodes(value.get("children")),
+        below: if value.get("unread").and_then(Value::as_bool) == Some(true) {
+            Below::Unread
+        } else {
+            Below::Read
+        },
     }
 }
 
@@ -176,29 +217,36 @@ fn error_of(value: &Value) -> Option<BrowsedError> {
             .and_then(Value::as_str)
             .unwrap_or_default()
             .to_owned(),
+        own_certificate: value
+            .get("client_certificate")
+            .and_then(|certificate| OwnCertificate::deserialize(certificate).ok()),
     })
 }
 
-/// The runtime that owns the target and how the pane names it.
+/// The device whose entries the pane shows.
 #[derive(Debug, Clone)]
 pub(crate) struct Resolved {
-    /// The runtime that owns the connection, when the source named one.
+    /// The runtime whose program uses them.
     pub(crate) runtime: Option<ItemId>,
-    /// The named connection's identity, when the source names one.
-    pub(crate) connection: Option<ItemId>,
-    /// The connection's protocol.
+    /// The connections that its project already has to this device: one, or one for each port of a
+    /// `TwinCAT` controller.
+    pub(crate) connections: Vec<KnownConnection>,
+    /// The device's protocol.
     pub(crate) protocol: String,
     /// What the pane shows.
     pub(crate) kind: BrowseKind,
-    /// The connection's own name.
+    /// The device's name.
     pub(crate) name: String,
-    /// The connection's configuration, which tells what it already has.
+    /// How the device is reached: the connection's settings, or what the search found.
     pub(crate) params: Map<String, Value>,
-    /// The ADS port this browse reads (design §3.3 J59): the request's checked port, else the
-    /// target's own. `0` for a browse that reads no port.
+    /// The ADS port that this browse reads; `0` for a device without ports.
     pub(crate) port: u16,
-    /// The identity of this browse in the session's cache.
-    pub(crate) key: String,
+    /// The device in the session's cache.
+    pub(crate) device: String,
+    /// Whether the user gave a login for this server.
+    pub(crate) signed_in: bool,
+    /// Why a choice could not be saved.
+    pub(crate) refusal: Option<String>,
 }
 
 /// Why a browse could not be opened, with the pane kind the request named, so that the failure
@@ -211,307 +259,293 @@ pub(crate) struct Unresolved {
     pub(crate) kind: BrowseKind,
 }
 
-/// The ADS port a browse reads when the request and the target name none (design §3.3 J59;
-/// `DEFAULT_ADS_PORT`, `W/adsTargetPort.ts:3`).
-pub(crate) const DEFAULT_ADS_PORT: u16 = 851;
-
-/// What one browse of the origin needs, owned for the background run (design §1.6).
+/// What one browse needs, owned for the background run.
 #[derive(Debug, Clone)]
 pub(crate) struct Run {
-    /// Where the browse is read.
-    at: At,
+    /// Who asks the device.
+    at: Asker,
+    /// The request that records the certificate of the OPC UA server that the user just trusted. It
+    /// signs in to nothing, so no login goes to a server that is not trusted yet.
+    record: Option<Value>,
     /// The `comm.browse_symbols` request.
     params: Value,
     /// The token the extension stored for the endpoint, when there is one.
     token: Option<Token>,
 }
 
-/// Where one browse is read (design §1.6).
-#[derive(Debug, Clone)]
-enum At {
-    /// The runtime's control endpoint, which answered.
-    Endpoint(String),
-    /// The open project's files, in process.
-    Project(PathBuf),
-}
-
-/// Resolves the runtime that owns the target and what one browse of it needs (design §4.3 B8 and
-/// §3.3 J44): the named connection comes from the session's own facts, never the connection array.
+/// Finds the device that `request` names in what the session last showed, and what one browse of it
+/// needs.
 ///
 /// # Errors
-/// The request names no source, the session has not shown the connection, its protocol offers no
-/// browse, or the runtime that owns it answers nowhere and is not the open project's own runtime.
+/// The request names no device, the session has not shown it, its protocol offers no browse, or
+/// nobody can reach it now.
 pub(crate) fn resolve(
     session: &Session,
     request: &BrowseRequest,
 ) -> Result<(Resolved, Run), Unresolved> {
     let source = &request.source;
-    let fallback = browse::kind_of_request(&request.kind);
-    let (runtime, protocol, params, instance_id) = if let Some(id) = source.connection() {
-        let found = session.runtimes().iter().find_map(|runtime| {
-            runtime
-                .connection(id)
-                .map(|connection| (runtime, connection))
-        });
-        let Some((runtime, connection)) = found else {
-            return Err(unresolved(fallback, texts::connection_not_shown(id)));
-        };
+    let kind = browse::kind_of_request(&request.kind);
+    let refuse = |detail: String| unresolved(kind, detail);
+    let (runtime, protocol, named, mut params) = if let Some(id) = source.connection() {
+        let (runtime, connection) = session
+            .runtimes()
+            .iter()
+            .find_map(|runtime| Some((runtime, runtime.connection(id)?)))
+            .ok_or_else(|| refuse(texts::connection_not_shown(id)))?;
         (
             Some(runtime),
             connection.protocol.clone(),
+            Some(connection),
             connection.params.clone(),
-            connection.instance_id.clone(),
         )
-    } else if source.found().is_some() {
-        let Some(protocol) = source.protocol() else {
-            return Err(unresolved(fallback, texts::NO_SOURCE.to_owned()));
+    } else {
+        let (Some(_), Some(protocol)) = (source.found(), source.protocol()) else {
+            return Err(refuse(texts::NO_SOURCE.to_owned()));
         };
-        let runtime =
-            match &source.runtime {
-                Some(id) => Some(session.runtime(id).ok_or_else(|| {
-                    unresolved(fallback, crate::texts::forms::runtime_not_shown(id))
-                })?),
-                None => session.runtimes().iter().find(|runtime| runtime.project),
-            };
-        // A found device is browsed at its own target, which the search reported (design §4.3 B8,
-        // line 261), never at the project's runtime.
+        let runtime = match &source.runtime {
+            Some(id) => Some(
+                session
+                    .runtime(id)
+                    .ok_or_else(|| refuse(crate::texts::forms::runtime_not_shown(id)))?,
+            ),
+            None => session
+                .runtimes()
+                .iter()
+                .find(|runtime| runtime.folder.is_some()),
+        };
+        // A device that the project already has is the one of the project, whichever way it was
+        // found: its own settings reach it.
         let target = source.target().cloned().unwrap_or_default();
-        let target = match (protocol, runtime) {
-            ("ads", Some(owner)) => crate::actions::ads_tags::found_target(owner, target),
-            _ => target,
-        };
-        (runtime, protocol.to_owned(), target, None)
-    } else {
-        return Err(unresolved(fallback, texts::NO_SOURCE.to_owned()));
+        let known = runtime.and_then(|runtime| known(runtime, protocol, &target));
+        let params = known.map_or(target, |known| known.params.clone());
+        (runtime, protocol.to_owned(), known, params)
     };
-    let Some(capability) = browse::capability(&protocol) else {
-        return Err(unresolved(fallback, texts::not_browsable(&protocol)));
+    let capability =
+        browse::capability(&protocol).ok_or_else(|| refuse(texts::not_browsable(&protocol)))?;
+    let refuse = |detail: String| unresolved(capability.kind, detail);
+    let tags = capability.kind == BrowseKind::AdsTags;
+    let port = match request.port {
+        Some(0) if tags => return Err(refuse(texts::ADS_PORT_RANGE.to_owned())),
+        Some(port) => port,
+        None if tags => twincat::port(&params),
+        None => 0,
     };
-    let port = if capability.kind == BrowseKind::AdsTags {
-        ads_port(request.port, &params).map_err(|detail| unresolved(capability.kind, detail))?
-    } else {
-        request.port.unwrap_or(0)
-    };
-    let at = run_at(session, runtime).map_err(|detail| unresolved(capability.kind, detail))?;
+    let at = run_at(session, runtime, capability).map_err(refuse)?;
     let token = match &at {
-        At::Endpoint(endpoint) => request.host.token(endpoint).cloned(),
-        At::Project(_) => None,
+        Asker::Runtime(endpoint) => request.host.token(endpoint).cloned(),
+        Asker::Here(_) => None,
     };
-    let wire = wire_params(
-        &protocol,
-        capability,
-        &params,
-        instance_id.as_deref(),
-        request.trust_server_certificate,
-        port,
-    );
-    let key = match (source.found(), runtime) {
-        (Some(found), Some(runtime)) if source.connection().is_none() => {
-            found_key(runtime, found, capability.wire_kind, port)
-        }
-        _ => format!(
-            "{}|{}|{port}",
-            source
-                .connection()
-                .or_else(|| source.found())
-                .unwrap_or_default(),
-            capability.wire_kind
-        ),
+    let device = device_of(source.connection().or(source.found()), runtime, capability);
+    let connections = match runtime {
+        Some(runtime) if tags => runtime
+            .connections
+            .iter()
+            .filter(|other| {
+                other.protocol == protocol && twincat::same_device(&other.params, &params)
+            })
+            .cloned()
+            .collect(),
+        _ => named.cloned().into_iter().collect(),
     };
+    let of_program = matches!(capability.kind, BrowseKind::Nodes | BrowseKind::AdsTags);
+    let refusal = runtime
+        .filter(|runtime| of_program && runtime.folder.is_none())
+        .map(|runtime| texts::project_elsewhere(&runtime.name));
+    let signed_in = capability.kind == BrowseKind::Nodes
+        && named.is_none()
+        && server::signed_in(session, &mut params);
     let resolved = Resolved {
         runtime: runtime.map(|runtime| runtime.id.clone()),
-        connection: source.connection().map(|id| ItemId(id.to_owned())),
-        protocol,
+        connections,
+        name: named
+            .map(|connection| connection.name.as_str())
+            .or(source.connection_name())
+            .unwrap_or_default()
+            .to_owned(),
+        params: without_login(params.clone()),
         kind: capability.kind,
-        name: source.connection_name().unwrap_or_default().to_owned(),
-        params,
+        protocol,
         port,
-        key,
+        device,
+        signed_in,
+        refusal,
     };
-    Ok((
-        resolved,
-        Run {
-            at,
-            params: wire,
-            token,
-        },
-    ))
+    let instance_id = named.and_then(|connection| connection.instance_id.clone());
+    if named.is_none() && server::needs_login(&params) {
+        server::without_login(&mut params);
+    }
+    let wire = |target: &Map<String, Value>| {
+        wire_params(
+            &resolved.protocol,
+            capability,
+            target,
+            instance_id.as_deref(),
+            port,
+        )
+    };
+    let record = (request.trust_server_certificate && capability.kind == BrowseKind::Nodes)
+        .then(|| wire(&trusting(&params)));
+    let run = Run {
+        at,
+        record,
+        params: wire(&params),
+        token,
+    };
+    Ok((resolved, run))
 }
 
-/// A find with the same device ID can be browsed through different controllers.
-pub(super) fn found_key(runtime: &KnownRuntime, found: &str, kind: &str, port: u16) -> String {
-    let source = json!([runtime.id.0, runtime.control_endpoint, found]);
-    format!("{source}|{kind}|{port}")
+/// `params` as the pane may see them.
+fn without_login(mut params: Map<String, Value>) -> Map<String, Value> {
+    params.remove("password");
+    params
 }
 
-/// Reads one browse at its origin (design §1.5).
+/// The connection that the project of `runtime` already has to the device `target`.
+fn known<'a>(
+    runtime: &'a KnownRuntime,
+    protocol: &str,
+    target: &Map<String, Value>,
+) -> Option<&'a KnownConnection> {
+    let is_target = |params: &Map<String, Value>| match protocol {
+        "ads" => twincat::same_device(params, target),
+        "opcua_client" => {
+            let endpoint = |params| twincat::text(params, &["endpoint_url"]);
+            endpoint(params).is_some() && endpoint(params) == endpoint(target)
+        }
+        _ => false,
+    };
+    runtime
+        .connections
+        .iter()
+        .find(|connection| connection.protocol == protocol && is_target(&connection.params))
+}
+
+/// A device found under the same ID can be asked by different runtimes.
+fn device_of(
+    device: Option<&str>,
+    runtime: Option<&KnownRuntime>,
+    capability: Capability,
+) -> String {
+    let asker = runtime.map(|runtime| (&runtime.id.0, &runtime.control_endpoint));
+    json!([asker, device, capability.wire_kind]).to_string()
+}
+
+impl Run {
+    /// The same reading, from `node` of an OPC UA server on.
+    pub(crate) fn below(&self, node: &str) -> Self {
+        let mut below = self.clone();
+        below.record = None;
+        below.params["target"]["start_node_id"] = json!(node);
+        below
+    }
+}
+
+/// Reads what the device offers.
 ///
 /// # Errors
 /// The runtime refused or did not answer, the project's files could not be read, or the answer did
 /// not decode.
 pub(crate) fn execute(run: &Run) -> Result<Browsed, String> {
-    let answer = match &run.at {
-        At::Endpoint(endpoint) => send(endpoint, &run.params, run.token.as_ref())?,
-        At::Project(project) => offline(project, &run.params)?,
+    let ask = |params: &Value| match &run.at {
+        Asker::Runtime(endpoint) => send(endpoint, params, run.token.as_ref()),
+        Asker::Here(project) => offline(project, params),
     };
-    Browsed::of(&answer)
+    if let Some(record) = &run.record {
+        // The server may refuse to be read without a login; its certificate is recorded all the
+        // same, and the browse itself says what is wrong. A server that lets nobody in is not asked
+        // again: each refusal can take it ten seconds.
+        if let Ok(answer) = ask(record).and_then(|answer| Browsed::of(&answer))
+            && answer.keeps_out()
+        {
+            return Ok(answer);
+        }
+    }
+    Browsed::of(&ask(&run.params)?)
 }
 
-/// Sends one `comm.browse_symbols` to `endpoint`, with the token the extension stored for it.
+/// The target that an anonymous request reaches to record the certificate of its server.
+fn trusting(params: &Map<String, Value>) -> Map<String, Value> {
+    let mut target = params.clone();
+    server::without_login(&mut target);
+    target.insert("trust_server_certificate".to_owned(), Value::Bool(true));
+    target
+}
+
+/// Sends one `comm.browse_symbols` to `endpoint`, with the token the extension stored for it. A
+/// login that the request would carry over plain TCP to another computer is never sent.
 fn send(endpoint: &str, params: &Value, token: Option<&Token>) -> Result<Value, String> {
-    let Some(address) = ControlEndpoint::parse(endpoint) else {
-        return Err(format!("{endpoint} is not a control endpoint."));
-    };
-    let mut client = ControlClient::connect(&address, token.map(Token::secret), REQUEST_TIMEOUT)
-        .map_err(|error| error.to_string())?
-        .with_response_limit(RESPONSE_LINE_LIMIT);
-    client
-        .set_timeout(REQUEST_TIMEOUT)
-        .map_err(|error| error.to_string())?;
-    client
-        .request("comm.browse_symbols", Some(params.clone()))
-        .map_err(|error| match error {
-            ControlError::Refused { error, .. } => error,
-            other => other.to_string(),
-        })
+    let carried = json!({ "params": params });
+    if write::secret_refusal(endpoint, "comm.browse_symbols", &carried).is_some() {
+        return Err(crate::texts::forms::SECRET_NOT_SENT.to_owned());
+    }
+    write::send_with_token(
+        endpoint,
+        token.map(Token::secret),
+        "comm.browse_symbols",
+        params,
+        REQUEST_TIMEOUT,
+    )
 }
 
-/// Reads one `comm.browse_symbols` from the open project's files, in process.
+/// Reads one `comm.browse_symbols` in this process, for the project in the folder.
 fn offline(project: &Path, params: &Value) -> Result<Value, String> {
     offline_comm_browse_symbols_project_json(project, params.clone())
 }
 
-/// Where a browse of `runtime` is read: its control endpoint when it answered, else the open
-/// project's files when it is the project's own runtime (design §4.3 B8; specification 25 §5.4).
-fn run_at(session: &Session, runtime: Option<&KnownRuntime>) -> Result<At, String> {
+/// Who reads the device: whoever reaches it for the program (specification 25 §5.13). The
+/// program's own variables are the ones of the project, where the user writes them.
+fn run_at(
+    session: &Session,
+    runtime: Option<&KnownRuntime>,
+    capability: Capability,
+) -> Result<Asker, String> {
     let Some(runtime) = runtime else {
-        return project_at(session);
+        return session
+            .project_folder()
+            .map(|path| Asker::Here(path.to_path_buf()))
+            .ok_or_else(|| texts::NO_PROJECT.to_owned());
     };
-    match write::writes(runtime) {
-        Some(Writes::Endpoint(endpoint)) => Ok(At::Endpoint(endpoint)),
-        Some(Writes::Project) => project_at(session),
-        None => Err(texts::runtime_did_not_answer(&runtime.name)),
-    }
+    let sources: Option<&PathBuf> = runtime.folder.as_ref().filter(|_| capability.local);
+    sources
+        .map(|folder| Asker::Here(folder.clone()))
+        .or_else(|| write::asker(runtime))
+        .ok_or_else(|| texts::runtime_did_not_answer(&runtime.name))
 }
 
-/// The open project's files, in process.
-fn project_at(session: &Session) -> Result<At, String> {
-    session
-        .project_folder()
-        .map(|path| At::Project(path.to_path_buf()))
-        .ok_or_else(|| texts::NO_PROJECT.to_owned())
-}
-
-/// One browse failure that never reached the origin, with its human text and no recovery. It is
-/// boxed because the human texts and their optional recovery are much larger than the `At` they
-/// ride beside.
+/// One browse failure that never reached the device, with its human text and no recovery.
 fn unresolved(kind: BrowseKind, detail: String) -> Unresolved {
     Unresolved {
-        error: Box::new(ErrorBox {
-            title: texts::BROWSE_FAILED.to_owned(),
-            detail,
-            recovery: None,
-        }),
+        error: Box::new(ErrorBox::new(texts::BROWSE_FAILED, detail)),
         kind,
     }
 }
 
-/// One `comm.browse_symbols` request (`BrowseSymbolsRequest`,
-/// `control/comm_handlers/browse_symbols.rs:32-52`): the protocol, the kind, the connection's
-/// target when it has one, the ADS port it reads, and its `instance_id`.
+/// One `comm.browse_symbols` request: the protocol, the kind, how the device is reached, and the
+/// connection's `instance_id`, which lets the runtime use its stored login. Only what the reader
+/// knows is sent, so a device's other settings never reach it.
 fn wire_params(
     protocol: &str,
     capability: Capability,
     params: &Map<String, Value>,
     instance_id: Option<&str>,
-    trust: bool,
     port: u16,
 ) -> Value {
-    let mut wire = Map::new();
-    wire.insert("protocol".to_owned(), Value::String(protocol.to_owned()));
-    wire.insert(
-        "kind".to_owned(),
-        Value::String(capability.wire_kind.to_owned()),
-    );
-    if capability.local {
-        wire.insert("target".to_owned(), json!({ "local": true }));
-    } else if capability.kind == BrowseKind::Nodes {
-        wire.insert(
-            "target".to_owned(),
-            Value::Object(opcua_target(params, trust)),
-        );
-    } else if capability.kind == BrowseKind::AdsTags {
-        wire.insert("target".to_owned(), Value::Object(ads_target(params, port)));
+    let mut wire = json!({ "protocol": protocol, "kind": capability.wire_kind });
+    match capability.kind {
+        BrowseKind::Expose => wire["target"] = json!({ "local": true }),
+        BrowseKind::Nodes => wire["target"] = Value::Object(opcua_target(params)),
+        BrowseKind::AdsTags => wire["target"] = Value::Object(twincat::server(params, port)),
+        BrowseKind::Channels => {}
     }
     if let Some(instance_id) = instance_id.filter(|value| !value.trim().is_empty()) {
-        wire.insert(
-            "instance_id".to_owned(),
-            Value::String(instance_id.to_owned()),
-        );
+        wire["instance_id"] = json!(instance_id);
     }
-    Value::Object(wire)
+    wire
 }
 
-/// The ADS port a browse reads (design §3.3 J59; `parseAdsPortInput` and `adsTargetPort`,
-/// `W/adsTargetPort.ts:9-33`): the request's port when it named one, checked as a whole number
-/// from 1 through 65,535, else the target's own port, else the default.
-///
-/// # Errors
-/// The request named port 0, which is not a valid ADS port.
-fn ads_port(request: Option<u16>, params: &Map<String, Value>) -> Result<u16, String> {
-    match request {
-        Some(0) => Err(texts::ADS_PORT_RANGE.to_owned()),
-        Some(port) => Ok(port),
-        None => Ok(target_port(params).unwrap_or(DEFAULT_ADS_PORT)),
-    }
-}
-
-/// The ADS port the target configures, when it names a valid one.
-pub(crate) fn target_port(params: &Map<String, Value>) -> Option<u16> {
-    params
-        .get("ams_port")
-        .and_then(Value::as_u64)
-        .and_then(|port| u16::try_from(port).ok())
-        .filter(|port| *port >= 1)
-}
-
-/// The known fields of an ADS `comm.browse_symbols` target (`BrowseTarget`,
-/// `control/comm_handlers/browse_symbols.rs:32-52`): the device's host and ADS net id, and the
-/// port this browse reads. Only the fields the origin reads are sent, so the target's unrelated
-/// parameters never reach it.
-fn ads_target(params: &Map<String, Value>, port: u16) -> Map<String, Value> {
-    let mut target = Map::new();
-    if let Some(host) = string_of(params, &["ip", "host"]) {
-        target.insert("ip".to_owned(), Value::String(host));
-    }
-    if let Some(net_id) = string_of(params, &["ams_net_id", "target_net_id"]) {
-        target.insert("ams_net_id".to_owned(), Value::String(net_id));
-    }
-    if let Some(name) = string_of(params, &["name"]) {
-        target.insert("name".to_owned(), Value::String(name));
-    }
-    target.insert("ams_port".to_owned(), Value::Number(u64::from(port).into()));
-    target
-}
-
-/// The trimmed, non-empty string at the first of `keys` that holds one.
-fn string_of(params: &Map<String, Value>, keys: &[&str]) -> Option<String> {
-    keys.iter().find_map(|key| {
-        params
-            .get(*key)
-            .and_then(Value::as_str)
-            .map(str::trim)
-            .filter(|value| !value.is_empty())
-            .map(str::to_owned)
-    })
-}
-
-/// The known fields of an OPC UA `comm.browse_symbols` target (`BrowseTarget`,
-/// `control/comm_handlers/browse_symbols.rs:54-83`), with the request's trust flag. Only the
-/// fields the origin reads are sent, so the connection's unrelated parameters never reach it.
-pub(crate) fn opcua_target(params: &Map<String, Value>, trust: bool) -> Map<String, Value> {
-    let mut target = Map::new();
-    for key in [
+/// How an OPC UA server is reached.
+fn opcua_target(params: &Map<String, Value>) -> Map<String, Value> {
+    [
         "endpoint_url",
         "security_policy",
         "security_mode",
@@ -519,11 +553,9 @@ pub(crate) fn opcua_target(params: &Map<String, Value>, trust: bool) -> Map<Stri
         "username",
         "password",
         "name",
-    ] {
-        if let Some(value) = params.get(key) {
-            target.insert(key.to_owned(), value.clone());
-        }
-    }
-    target.insert("trust_server_certificate".to_owned(), Value::Bool(trust));
-    target
+        "trust_server_certificate",
+    ]
+    .into_iter()
+    .filter_map(|key| Some((key.to_owned(), params.get(key)?.clone())))
+    .collect()
 }

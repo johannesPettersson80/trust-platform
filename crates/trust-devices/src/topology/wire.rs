@@ -11,17 +11,19 @@ use trust_runtime::fleet_topology::{
 };
 
 use super::{
-    ConnectorStatus, Container, Endpoint, Host, HostOrigin, Runtime, RuntimeOrigin, Topology,
+    clients, ConnectorStatus, Container, Endpoint, Host, HostOrigin, Runtime, RuntimeOrigin,
+    Topology, REFUSED,
 };
 use crate::texts::graph as texts;
 
 /// Reads a `fleet.topology` report of schema version 2, 3 or 4; every runtime in it gets
-/// `origin`.
+/// `origin`, and each server of a client is an endpoint of its own ([`clients::split`]).
 pub(super) fn topology(
     value: &Value,
     origin: RuntimeOrigin,
 ) -> Result<Topology, TopologyDecodeError> {
-    let report = FleetTopology::decode(value)?;
+    let mut report = FleetTopology::decode(value)?;
+    clients::split(&mut report);
     Ok(Topology {
         schema_version: report.schema_version,
         hosts: report
@@ -51,6 +53,7 @@ fn host(host: FleetHost, origin: RuntimeOrigin) -> Host {
         source: host.source,
         last_seen_ms: host.last_seen_ms,
         origin: HostOrigin::Reported,
+        kept: None,
         containers: host
             .containers
             .into_iter()
@@ -94,6 +97,8 @@ fn runtime(runtime: FleetRuntime, origin: RuntimeOrigin) -> Runtime {
         load: runtime.load,
         health: runtime.health,
         detail: runtime.detail,
+        problems: runtime.problems,
+        restart_to_apply: runtime.restart_to_apply,
         source: runtime.source,
         last_seen_ms: runtime.last_seen_ms,
         endpoints: runtime
@@ -103,6 +108,7 @@ fn runtime(runtime: FleetRuntime, origin: RuntimeOrigin) -> Runtime {
             .collect(),
         instance: None,
         origin,
+        announced: None,
         managed: None,
         attached: false,
         run_target: false,
@@ -112,12 +118,13 @@ fn runtime(runtime: FleetRuntime, origin: RuntimeOrigin) -> Runtime {
 /// The endpoint that `endpoint` reports, of a runtime of `origin`: the project's own files configure
 /// the endpoints of its configured runtime, which keep their parameters as the project's.
 fn endpoint(endpoint: FleetEndpoint, origin: RuntimeOrigin) -> Endpoint {
-    let project_params = if origin == RuntimeOrigin::Configured {
+    let project_params = if matches!(origin, RuntimeOrigin::Configured | RuntimeOrigin::Managed) {
         endpoint.params.clone()
     } else {
         None
     };
     Endpoint {
+        refusal: (endpoint.health == REFUSED).then(|| endpoint.detail.clone()),
         id: endpoint.id,
         kind: endpoint.kind,
         protocol: endpoint.protocol,

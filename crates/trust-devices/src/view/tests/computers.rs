@@ -5,7 +5,7 @@ use serde_json::{json, Value};
 use trust_runtime_client::{AuthFailure, TargetProbe};
 
 use super::fixtures::{
-    answered, computer_headed, gathered, host, no_project, probed, report, request, runtime,
+    answered, computer_headed, gathered, host, open_project, probed, report, request, runtime,
     status, NOW_MS,
 };
 use crate::request::RunMode;
@@ -19,7 +19,7 @@ use crate::view::types::{Computer, DevicesView, ItemId, RuntimeIcon};
 fn view_of(endpoint: &str, topology: Value, this_computer: Option<&str>) -> DevicesView {
     project(
         &gathered(
-            no_project(),
+            open_project(),
             vec![answered(
                 TargetOrigin::Configured,
                 endpoint,
@@ -107,10 +107,10 @@ fn this_computer_and_computer_ip_headings() {
 }
 
 #[test]
-fn unreachable_peer_keeps_its_configured_label() {
+fn a_silent_computer_is_headed_by_what_is_known_of_it() {
     let view = project(
         &gathered(
-            no_project(),
+            open_project(),
             vec![
                 probed(
                     TargetOrigin::Configured,
@@ -130,13 +130,19 @@ fn unreachable_peer_keeps_its_configured_label() {
         None,
         NOW_MS,
     );
-    // A loopback endpoint does not make a peer that refused the token `This computer`.
+    // A port of this computer can be forwarded from anywhere, so a runtime that refused the token
+    // there is not on `This computer`.
     let refused = computer_headed(&view, "discoveredcell");
-    let unreachable = computer_headed(&view, "cell1");
-    for computer in [refused, unreachable] {
-        assert_eq!(computer.reachability.word, "Unreachable");
-        assert_eq!(computer.platform, None, "nothing reports its platform");
-    }
+    // A silent computer has the heading that it has when it answers.
+    let unreachable = computer_headed(&view, "Computer 10.0.0.9");
+    assert_eq!(unreachable.runtimes[0].name, "cell1");
+    // Specification 25 §5.9. A refusal proves contact but does not open a
+    // session or identify the controller's platform.
+    assert_eq!(refused.reachability.word, "Login required");
+    assert!(!refused.reachability.live);
+    assert_eq!(unreachable.reachability.word, "Unreachable");
+    assert_eq!(refused.platform, None);
+    assert_eq!(unreachable.platform, None);
     let this_computer: Vec<&str> = view
         .computers
         .iter()
@@ -168,7 +174,7 @@ fn several_runtimes_share_one_computer_frame() {
     };
     let view = project(
         &gathered(
-            no_project(),
+            open_project(),
             vec![
                 instance(5680, "Line controller"),
                 instance(5681, "Packaging"),
@@ -230,7 +236,7 @@ fn networks_group_computers_by_their_subnet() {
     };
     let view = project(
         &gathered(
-            no_project(),
+            open_project(),
             vec![
                 peer("tcp://192.168.10.20:5680", "host:a", "192.168.10.20"),
                 peer("tcp://10.0.0.7:5680", "host:b", "10.0.0.7"),

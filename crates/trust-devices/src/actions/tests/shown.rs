@@ -8,11 +8,11 @@ use std::time::Instant;
 use serde_json::{json, Map, Value};
 
 use super::config::{
-    applied, configured_topology, modbus, named, project_target, request, script, seen,
+    applied, configured_topology, modbus, named, project_target, request, script, seen, seen_in,
     topology_of, CONNECTION, RUNTIME, TOKEN,
 };
 use crate::actions::act;
-use crate::fake_runtime::{FakeRuntime, Reply};
+use crate::fake_runtime::FakeRuntime;
 use crate::request::{ActRequest, Token};
 use crate::session::Session;
 use crate::test_project::TempFolder;
@@ -87,14 +87,10 @@ fn couplers(project: &TempFolder) -> Vec<String> {
 fn a_forms_actions_after_its_connection_was_removed_change_no_other_connection() {
     let project = TempFolder::new("stale-form-remove");
     project.write("io.toml", TWO_COUPLERS);
-    let (mut panel, _view) = seen(Some(configured_topology(false)), Vec::new());
+    let (mut panel, _view) = seen_in(&project, Some(configured_topology(false)), Vec::new());
     let session = panel.session("dc-test", Instant::now());
     let form = edit_form(session, RUNTIME, CONNECTION);
-    let on_project = |id: &str| {
-        let mut pressed = press(&form, id);
-        pressed.project = Some(project.path.clone());
-        pressed
-    };
+    let on_project = |id: &str| press(&form, id);
 
     let removed = act(session, on_project("remove"));
     assert!(removed.ok, "{removed:?}");
@@ -122,11 +118,11 @@ fn a_forms_actions_after_its_connection_was_removed_change_no_other_connection()
     }
 }
 
-/// `Apply to running runtime` of a connection's form sends the runtime the parameters that the form
-/// shows of the connection with its instance. Wrong behaviour caught: an Apply that names only the
-/// instance, which the runtime applies to whichever connection holds its place.
+/// Save of a connection's form sends a runtime whose project is not here the parameters that the
+/// form shows of the connection with its instance. Wrong behaviour caught: a Save that names only
+/// the instance, which the runtime applies to whichever connection holds its place.
 #[test]
-fn apply_to_the_running_runtime_names_the_parameters_that_the_form_shows() {
+fn save_to_a_running_runtime_names_the_parameters_that_the_form_shows() {
     let runtime = FakeRuntime::start(script(topology_of("host:line-pc", "line", "line")));
     let (mut panel, view) = seen(
         Some(configured_topology(false)),
@@ -135,13 +131,12 @@ fn apply_to_the_running_runtime_names_the_parameters_that_the_form_shows() {
     let session = panel.session("dc-test", Instant::now());
     let line = named(&view, "line");
     let form = edit_form(session, line.id.as_str(), modbus(line).id.as_str());
-    let mut apply = press(&form, "apply_live");
-    apply
-        .host
+    let mut save = press(&form, "save");
+    save.host
         .tokens
         .insert(runtime.endpoint.clone(), Token::new(TOKEN));
 
-    let reply = act(session, apply);
+    let reply = act(session, save);
 
     assert!(reply.ok, "{reply:?}");
     let sent = applied(&runtime);
@@ -169,50 +164,6 @@ fn first_coupler(project: &TempFolder) -> (bool, i64) {
     )
 }
 
-/// `Apply to running runtime` answers with the form of the connection opened again on the
-/// parameters that the runtime says that it stored, and that form's Save names them. Wrong
-/// behaviour caught: a form whose actions still name what it showed before its own Apply, which
-/// the runtime refuses as a connection that changed since it was shown (checklist G549).
-#[test]
-fn after_its_own_apply_a_forms_save_names_what_the_runtime_stored() {
-    let stored = json!({ "address": "10.0.0.7:502", "unit_id": 4, "timeout_ms": 500 });
-    let runtime = FakeRuntime::start(script(topology_of("host:line-pc", "line", "line")).answer(
-        "comm.apply",
-        Reply::Result(json!({
-            "schema_version": 1, "protocol": "modbus_tcp", "driver": "modbus-tcp",
-            "action": "upsert", "applied": true, "lifecycle_effect": "restart_required",
-            "message": "I/O configuration saved. Restart the runtime to apply it.",
-            "instance_id": "modbus_tcp:0", "params": stored,
-        })),
-    ));
-    let (mut panel, view) = seen(
-        Some(configured_topology(false)),
-        vec![project_target(&runtime)],
-    );
-    let session = panel.session("dc-test", Instant::now());
-    let line = named(&view, "line");
-    let form = edit_form(session, line.id.as_str(), modbus(line).id.as_str());
-    let with_token = |mut pressed: ActRequest| {
-        pressed
-            .host
-            .tokens
-            .insert(runtime.endpoint.clone(), Token::new(TOKEN));
-        pressed
-    };
-
-    let reply = act(session, with_token(press(&form, "apply_live")));
-
-    assert!(reply.ok, "{reply:?}");
-    let reopened = reply
-        .form
-        .expect("the form opened again on what the runtime stored");
-    let saved = act(session, with_token(press(&reopened, "save")));
-    assert!(saved.ok, "{saved:?}");
-    let sent = applied(&runtime);
-    assert_eq!(sent.len(), 2, "{sent:?}");
-    assert_eq!(sent[1]["params"]["expected_params"], stored);
-}
-
 /// The form of a stopped project's disabled coupler enables it with unit 3 in place of 2; the
 /// answer opens the form again on the enabled coupler as written, which offers Disable, and that
 /// Disable acts on it and opens the form again on the disabled coupler, which offers Enable. Wrong
@@ -227,15 +178,10 @@ fn after_its_own_enable_a_forms_disable_acts_on_its_connection() {
         "[[io.drivers]]\nname = \"modbus-tcp\"\nenabled = false\n\
          params = { address = \"10.0.0.5:502\", unit_id = 2 }\n",
     );
-    let (mut panel, _view) = seen(Some(configured_topology(true)), Vec::new());
+    let (mut panel, _view) = seen_in(&project, Some(configured_topology(true)), Vec::new());
     let session = panel.session("dc-test", Instant::now());
     let form = edit_form(session, RUNTIME, CONNECTION);
-    let on_project = |form: &Form, id: &str| {
-        let mut pressed = press(form, id);
-        pressed.project = Some(project.path.clone());
-        pressed
-    };
-    let mut enable = on_project(&form, "enable");
+    let mut enable = press(&form, "enable");
     enable.values.insert("unit_id".to_owned(), json!(3));
 
     let enabled = act(session, enable);
@@ -254,7 +200,7 @@ fn after_its_own_enable_a_forms_disable_acts_on_its_connection() {
         ids.contains(&"disable") && !ids.contains(&"enable"),
         "{ids:?}"
     );
-    let disabled = act(session, on_project(&reopened, "disable"));
+    let disabled = act(session, press(&reopened, "disable"));
     assert!(disabled.ok, "{disabled:?}");
     assert_eq!(first_coupler(&project), (false, 3));
     let reopened = disabled
@@ -285,12 +231,11 @@ fn a_form_whose_parameters_the_view_did_not_give_names_none() {
         .as_object_mut()
         .expect("the connection")
         .remove("params");
-    let (mut panel, _view) = seen(Some(topology), Vec::new());
+    let (mut panel, _view) = seen_in(&project, Some(topology), Vec::new());
     let session = panel.session("dc-test", Instant::now());
     let form = edit_form(session, RUNTIME, CONNECTION);
-    let mut remove = press(&form, "remove");
+    let remove = press(&form, "remove");
     assert_eq!(remove.op.payload.get("expected_params"), None);
-    remove.project = Some(project.path.clone());
 
     let removed = act(session, remove);
 

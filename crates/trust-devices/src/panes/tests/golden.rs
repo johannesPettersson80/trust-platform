@@ -1,5 +1,5 @@
-//! The golden forms: the JSON of each form scenario, which the new panel's render tests read
-//! (design §4.5 "D3: forms and the Add dialog", and §3 rows J13 to J19). A run with
+//! The golden forms: the JSON of each form scenario, which the new panel's render tests read.
+//! A run with
 //! `TRUST_WRITE_DEVICES_FORM_FIXTURES` set writes them to
 //! `crates/trust-devices/tests/fixtures/devices_forms/`; every other run compares them byte for
 //! byte. The files are never written by hand: change a scenario here and run the fixture tool
@@ -13,7 +13,8 @@ use serde_json::{json, Map, Value};
 
 use super::add::library;
 use crate::panes::forms::{
-    connection_form, setup_form, Catalog, EditedConnection, FormInputs, RuntimeSetup,
+    connection_form, setup_form, Catalog, EditedConnection, FormInputs, FormRequest, RuntimeSetup,
+    Site,
 };
 use crate::view::types::{Form, ItemId, RuntimeRef};
 
@@ -47,14 +48,15 @@ fn simulator() -> RuntimeRef {
 }
 
 /// The form of a new `protocol` connection on the simulator, which answers when `reachable`.
-fn new_form(protocol: &str, reachable: bool) -> Form {
+fn new_form(protocol: &str, asks: bool) -> Form {
     let catalog = catalog();
     let runtime = simulator();
     let inputs = FormInputs {
         catalog: &catalog,
         runtime: &runtime,
         runtime_choices: std::slice::from_ref(&runtime),
-        reachable,
+        simulator: true,
+        asks,
         prefill: None,
         connection: None,
     };
@@ -74,13 +76,36 @@ fn all() -> Vec<(&'static str, Form)> {
     vec![
         ("mqtt_new", new_form("mqtt", true)),
         ("gpio_new", new_form("gpio", true)),
+        ("can_new", new_form("can", true)),
+        ("s7_new", new_form("s7", true)),
+        ("enip_new", new_form("enip", true)),
         ("mesh_new", new_form("mesh", true)),
         ("ads_server_new", new_form("ads_server", true)),
         ("modbus_tcp_edit", modbus_tcp_edit()),
         ("modbus_tcp_prefilled", modbus_tcp_prefilled()),
         ("opcua_unreachable", new_form("opcua_client", false)),
-        ("runtime_connect", setup_form(RuntimeSetup::Connect)),
+        ("runtime_connect", setup(RuntimeSetup::Connect)),
+        ("computer_new", setup(RuntimeSetup::Computer)),
+        ("chip_install", chip_install()),
     ]
+}
+
+/// truST for the chip that the user chose among the found devices.
+fn chip_install() -> Form {
+    let request = FormRequest {
+        setup: Some(RuntimeSetup::Chip),
+        prefill: json!({ "chip": "esp32c6", "port": "/dev/ttyACM0" }).as_object().cloned(),
+        ..FormRequest::default()
+    };
+    setup_form(RuntimeSetup::Chip, &request, &Site::default())
+}
+
+fn setup(setup: RuntimeSetup) -> Form {
+    let request = FormRequest {
+        setup: Some(setup),
+        ..FormRequest::default()
+    };
+    setup_form(setup, &request, &Site::default())
 }
 
 /// A disabled Modbus TCP connection being edited: its values, and `Enable` and `Remove` in place of
@@ -106,7 +131,8 @@ fn modbus_tcp_edit() -> Form {
         catalog: &catalog,
         runtime: &runtime,
         runtime_choices: std::slice::from_ref(&runtime),
-        reachable: true,
+        simulator: false,
+        asks: true,
         prefill: None,
         connection: Some(&edited),
     };
@@ -122,7 +148,8 @@ fn modbus_tcp_prefilled() -> Form {
         catalog: &catalog,
         runtime: &runtime,
         runtime_choices: std::slice::from_ref(&runtime),
-        reachable: true,
+        simulator: false,
+        asks: true,
         prefill: Some(&prefill),
         connection: None,
     };

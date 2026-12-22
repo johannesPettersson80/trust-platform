@@ -7,7 +7,8 @@
 //!   those that need attention, and their errors and warnings.
 //! - The search, ignoring case, matches an item whose list cells other than its kind, whose
 //!   issues, or, for a connection or a device, whose inspector rows (its settings and signals)
-//!   contain it; a connection also matches by its protocol's identifier. What an item holds
+//!   contain it; a connection also matches by its protocol's identifier and by each variable
+//!   that it fills, whether its panel lists it or not. What an item holds
 //!   matches when the item matches: a runtime when its computer does, a connection when its
 //!   runtime does, a device on a bus when its connection does. A link is lit when it matches or
 //!   one of its ends matches; an item is lit when it matches or a lit link reaches it; a computer
@@ -15,6 +16,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
+use super::connections::signals;
 use super::devices::Graph;
 use super::health;
 use super::list;
@@ -250,13 +252,16 @@ impl Needle<'_> {
         sections
             .iter()
             .flat_map(|section| &section.rows)
-            .any(|row| self.found(&row.value))
+            .any(|row| self.found(&row.value) || self.found(&row.label))
     }
 
     fn in_connection(&self, connection: &Connection) -> bool {
         self.in_item(&connection.id, &connection.list)
             || self.found(&connection.protocol)
             || self.in_rows(&connection.inspector.sections)
+            || signals(connection.params.as_ref()).any(|(name, source)| {
+                self.found(name) || source.is_some_and(|source| self.found(source))
+            })
     }
 
     fn in_device(&self, device: &Device) -> bool {
@@ -308,6 +313,7 @@ pub(crate) fn apply_search(
         query: query.to_owned(),
         placeholder: SEARCH_PLACEHOLDER.to_owned(),
         matches: 0,
+        hits: Vec::new(),
     };
     let text = query.trim().to_lowercase();
     if text.is_empty() {

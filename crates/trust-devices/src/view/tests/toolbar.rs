@@ -1,14 +1,14 @@
 //! The toolbar's `Topology`/`List` switch (specification 25 §5.11): its two words come from
 //! `texts`, so the webview decides no label.
 
-use super::fixtures::{gathered, host, no_project, request, NOW_MS};
+use super::fixtures::{gathered, host, open_project, request, NOW_MS};
 use crate::request::RunMode;
 use crate::view::project as project_view;
 
 #[test]
 fn toolbar_names_the_view_switch() {
     let view = project_view(
-        &gathered(no_project(), Vec::new()),
+        &gathered(open_project(), Vec::new()),
         &request(host(RunMode::Simulate, "")),
         None,
         NOW_MS,

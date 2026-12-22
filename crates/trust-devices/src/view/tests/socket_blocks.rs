@@ -14,6 +14,8 @@ const LAST_IN: &str = "2026-12-13T10:15:42.123456Z";
 const LAST_OUT_US: u64 = 1_797_156_941_987_654;
 const LAST_OUT: &str = "2026-12-13T10:15:41.987654Z";
 
+/// The issue that a refused link raises (specification 25 §5.5, a lost device).
+const ISSUE: &str = "The other side refuses the connection";
 const FAILED_DETAIL: &str = "10.0.0.5:44818, attempt 37, next in 4 s";
 /// A refusal's `LastError` (specification 49 §7: `connection refused by <host>:<port>`, the
 /// protocol port 44818 names, and the operating system's code), its cause and what to check.
@@ -176,9 +178,6 @@ fn a_socket_block_is_a_tcp_connection_in_its_links_state() {
     assert_eq!(
         rows(client),
         [
-            ("Protocol", "TCP client"),
-            ("Role", "CLIENT"),
-            ("State", "Error · 10.0.0.5:44818, attempt 37, next in 4 s"),
             ("Link", "tcp:Main.Logix.Client"),
             ("Last error", LAST_ERROR),
             ("Cause", "Refused"),
@@ -201,10 +200,7 @@ fn a_socket_block_is_a_tcp_connection_in_its_links_state() {
     );
     assert_eq!(
         issues(&view),
-        [(
-            "Fault".to_owned(),
-            format!("Main.Logix.Client: {FAILED_DETAIL}")
-        )],
+        [("Fault".to_owned(), ISSUE.to_owned())],
         "only the failed block raises an issue"
     );
 
@@ -222,12 +218,6 @@ fn a_socket_block_is_a_tcp_connection_in_its_links_state() {
     assert_eq!(
         rows(server),
         [
-            ("Protocol", "TCP server"),
-            ("Role", "SERVER"),
-            (
-                "State",
-                "Connecting · listening on every interface, port 2000"
-            ),
             ("Link", "tcp_server:Main.Hmi.Server"),
             ("Connections", "3"),
             ("Failures", "0"),
@@ -254,7 +244,7 @@ fn a_socket_block_is_a_tcp_connection_in_its_links_state() {
         (switched_off.marks.as_slice(), switched_off.look),
         (&[Mark::Disabled][..], Look::Pending)
     );
-    assert_eq!(rows(switched_off)[2], ("State", "Disabled · switched off"));
+    assert_eq!(switched_off.state.word, "Turned off");
 }
 
 #[test]
@@ -296,12 +286,6 @@ fn a_udp_socket_is_a_peer_that_shows_the_datagrams_it_dropped() {
     assert_eq!(
         rows(socket),
         [
-            ("Protocol", "UDP socket"),
-            ("Role", "PEER"),
-            (
-                "State",
-                "Connected · 127.0.0.1, port 4001, open 5 s, 120 B in, 40 B out, 3 datagrams dropped"
-            ),
             ("Link", "udp:Main.Tank.Asker"),
             ("Connections", "1"),
             ("Failures", "0"),
@@ -326,9 +310,6 @@ fn a_stopped_programs_block_keeps_its_error_and_counters() {
     assert_eq!(
         rows(stopped),
         [
-            ("Protocol", "TCP client"),
-            ("Role", "CLIENT"),
-            ("State", "Stopped · the program stopped"),
             ("Link", "tcp:Main.Printer.Client"),
             ("Last error", STOPPED_ERROR),
             ("Cause", "ClosedByPeer"),
@@ -359,4 +340,79 @@ fn a_server_that_waits_for_a_client_needs_no_attention() {
         ),
         (4, 1, 1, 0)
     );
+}
+
+/// The endpoint of a socket that a CODESYS program opened through the SysSocket layer, in the block
+/// `slot` of its table (specification 11 §6.8.1a).
+fn of_the_library(protocol: &str, slot: &str, address: &str, health: &str, live: Value) -> Value {
+    let mut endpoint = block(protocol, slot, health, "", live, None);
+    endpoint["address"] = json!(address);
+    endpoint["params"]["library"] = json!("SysSocket");
+    endpoint
+}
+
+/// Specification 25 §5.4: a card has the name that the user gave, and what the device is when there
+/// is none. The place of a socket in the library's table is nobody's name. Catches a card called
+/// `SysSocket.Tcp[1]`, an address that the card shows twice, a socket that the program closed
+/// counted as a problem, and a switched off block said to be turned off in the project.
+#[test]
+fn a_socket_of_a_codesys_program_is_named_by_what_it_reaches() {
+    let counters = json!({ "connections": 1, "failures": 0, "bytes_in": 0, "bytes_out": 0 });
+    let served = json!({
+        "connections": 2, "failures": 0, "bytes_in": 0, "bytes_out": 0,
+        "clients": [
+            { "address": "10.0.0.9:51234", "link": "tcp_server:SysSocket.Srv[2]" },
+            { "address": "10.0.0.8:40022", "link": "tcp_server:SysSocket.Srv[4]" }
+        ]
+    });
+    let topology = topology_of(
+        vec![
+            of_the_library("tcp", "SysSocket.Tcp[1]", "10.0.0.5:44818", "connected", counters.clone()),
+            of_the_library("tcp", "SysSocket.Tcp[2]", "10.0.0.6:44818", "closed", counters.clone()),
+            of_the_library("tcp_server", "SysSocket.Srv[2]", "0.0.0.0:2000", "connected", served),
+            block("tcp", "Main.Scale.Client", "disabled", "switched off", counters, None),
+        ],
+        Vec::new(),
+        Vec::new(),
+    );
+    let view = peer_view(topology, None, plain());
+    let sockets: Vec<&Connection> = view
+        .computers
+        .iter()
+        .flat_map(|computer| &computer.runtimes)
+        .flat_map(|runtime| &runtime.connections)
+        .collect();
+    let said: Vec<(&str, &str, &str, &str)> = sockets
+        .iter()
+        .map(|socket| {
+            (
+                socket.name.as_str(),
+                socket.inspector.title.as_str(),
+                socket.state.word.as_str(),
+                socket.inspector.about.as_deref().unwrap_or_default(),
+            )
+        })
+        .collect();
+    assert_eq!(
+        said,
+        [
+            ("TCP connection 10.0.0.5:44818", "TCP connection", "Connected", ""),
+            (
+                "TCP connection 10.0.0.6:44818",
+                "TCP connection",
+                "Closed",
+                "The program has closed it."
+            ),
+            ("TCP server 0.0.0.0:2000", "TCP server", "On", ""),
+            (
+                "Main.Scale.Client",
+                "Main.Scale.Client",
+                "Turned off",
+                "The program has switched it off."
+            ),
+        ]
+    );
+    assert_eq!(view.issues.groups.len(), 0);
+    assert!(rows(sockets[0]).contains(&("Library", "SysSocket")));
+    assert!(rows(sockets[2]).contains(&("Clients", "10.0.0.9:51234, 10.0.0.8:40022")));
 }

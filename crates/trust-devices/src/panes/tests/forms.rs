@@ -1,13 +1,12 @@
 //! The forms (specification 25 §5.3, §5.4, §5.9 and §5.13): their fields, sections and buttons,
-//! and what a submitted form saves. The list texts and option labels are the ones that
-//! `SchemaFields.tsx` held, which the catalog now carries.
+//! and what a submitted form saves.
 
 use serde_json::{json, Map, Value};
 
 use super::add::{library, without_words};
 use crate::panes::forms::{
-    coerce_submission, connection_form, form_id, route_login_form, visible, Catalog,
-    EditedConnection, FormInputs, FormRequest, RouteForm,
+    coerce_submission, connection_form, form_id, visible, Catalog, EditedConnection, FormInputs,
+    FormRequest,
 };
 use crate::view::types::{
     Action, FieldError, FieldKind, Form, FormField, ItemId, ListEditor, Op, RuntimeRef,
@@ -24,14 +23,16 @@ fn simulator() -> RuntimeRef {
     }
 }
 
-/// The form of a new connection of `protocol` on the simulator, which answers when `reachable`.
-fn new_form(catalog: &Catalog, protocol: &str, reachable: bool) -> Form {
+/// The form of a new connection of `protocol` on the simulator, where somebody can ask the device
+/// when `asks`.
+fn new_form(catalog: &Catalog, protocol: &str, asks: bool) -> Form {
     let runtime = simulator();
     let inputs = FormInputs {
         catalog,
         runtime: &runtime,
         runtime_choices: std::slice::from_ref(&runtime),
-        reachable,
+        simulator: true,
+        asks,
         prefill: None,
         connection: None,
     };
@@ -82,8 +83,29 @@ fn button_ids(buttons: &[Action]) -> Vec<&str> {
     buttons.iter().map(|button| button.id.as_str()).collect()
 }
 
+/// Specification 25 §5.4 and specification 13: before the user adds a connection, its form says when
+/// it connects. The simulator connects what the program reads, and it runs no service. Catches the
+/// promise that an OPC UA server runs once the simulator starts.
 #[test]
-fn advanced_fields_under_a_heading_not_collapsed() {
+fn a_form_says_what_the_simulator_does_not_run() {
+    let catalog = catalog();
+    let note = |protocol: &str| new_form(&catalog, protocol, true).note.expect("a note");
+    assert_eq!(
+        note("modbus_tcp"),
+        "It is saved in your project and connects when the Simulator starts."
+    );
+    for service in ["opcua", "ads_server", "mesh", "openot"] {
+        assert_eq!(
+            note(service),
+            "It is saved in your project. The Simulator does not run it. A runtime does: on this \
+             computer, on another one or on a device.",
+            "{service}"
+        );
+    }
+}
+
+#[test]
+fn a_form_asks_the_few_and_folds_the_rest() {
     let catalog = catalog();
     let mqtt = new_form(&catalog, "mqtt", true);
     assert_eq!(mqtt.title, "Add MQTT");
@@ -94,58 +116,69 @@ fn advanced_fields_under_a_heading_not_collapsed() {
     assert_eq!(mqtt.owner_line, "on Simulator");
     assert_eq!(
         mqtt.purpose.as_deref(),
-        Some("Publish and subscribe process I/O through a broker.")
+        Some("Exchange values with other systems through an MQTT broker.")
     );
     assert_eq!(mqtt.sections.len(), 2);
     assert_eq!(mqtt.sections[0].heading, None);
+    assert!(!mqtt.sections[0].collapsed);
     assert_eq!(
         ids(&mqtt, 0),
         [
             "broker",
-            "client_id",
             "topic_in",
             "topic_out",
             "username",
             "password",
             "tls",
             "allow_insecure_remote",
-            "reconnect_ms",
-            "keep_alive_s",
-            "on_error",
         ]
     );
-    assert_eq!(mqtt.sections[1].heading.as_deref(), Some("Advanced"));
+    assert_eq!(mqtt.sections[1].heading.as_deref(), Some("More settings"));
+    assert!(mqtt.sections[1].collapsed);
     assert_eq!(
         ids(&mqtt, 1),
         [
+            "client_id",
+            "reconnect_ms",
+            "keep_alive_s",
+            "on_error",
             "tls_ca_path",
             "tls_client_cert_path",
             "tls_client_key_path",
             "tls_alpn",
             "stale_after_ms",
         ],
-        "every advanced field is listed, none is hidden"
+        "every other field is there, none is lost"
     );
     let ads_server = new_form(&catalog, "ads_server", true);
-    assert_eq!(ads_server.sections[1].fields.len(), 7, "the seven limits");
+    assert_eq!(
+        ids(&ads_server, 0),
+        ["listen", "clients", "expose", "writes_enabled", "writable"]
+    );
+    assert_eq!(ads_server.sections[1].fields.len(), 12);
     let loopback = new_form(&catalog, "loopback", true);
-    assert_eq!(loopback.sections.len(), 1, "no empty Advanced section");
+    assert_eq!(ids(&loopback, 1), ["scan_period_ms"]);
+    // Only the address can be asked of the user. An empty field with an example says so; a value
+    // that somebody else chose would be saved unseen.
     let modbus = new_form(&catalog, "modbus_tcp", true);
-    assert_eq!(field(&modbus, "address").value, json!("127.0.0.1:502"));
-    assert_eq!(modbus.sections.len(), 2);
-    assert_eq!(modbus.sections[1].heading.as_deref(), Some("Advanced"));
+    assert_eq!(ids(&modbus, 0), ["address", "unit_id"]);
+    let address = field(&modbus, "address");
+    assert_eq!(address.value, json!(""));
+    assert_eq!(address.placeholder.as_deref(), Some("192.168.0.10"));
     assert_eq!(
         ids(&modbus, 1),
-        ["vendor_name", "product_code", "revision"],
-        "the expected identity is advanced (specification 11, Compare with the project)"
+        [
+            "input_start",
+            "output_start",
+            "timeout_ms",
+            "on_error",
+            "vendor_name",
+            "product_code",
+            "revision",
+        ],
     );
     assert_eq!(field(&mqtt, "password").kind, FieldKind::Secret);
     assert_eq!(field(&mqtt, "password").value, Value::Null);
-    let ghost = mqtt.ghost.as_ref().expect("the draft tile");
-    assert_eq!(
-        (ghost.name.as_str(), ghost.detail.as_str()),
-        ("New device", "Draft: configure and Apply")
-    );
 }
 
 #[test]
@@ -240,8 +273,8 @@ fn coerce_submission_by_schema_type() {
     assert_eq!(
         refused,
         Err(errors(&[
-            ("client_id", "Enter text."),
             ("tls", "Choose a listed value."),
+            ("client_id", "Enter text."),
             ("tls_alpn", "Enter a JSON array."),
         ]))
     );
@@ -283,15 +316,15 @@ fn coerce_submission_by_schema_type() {
 /// The options of a field, each with its label.
 type Labels = &'static [(&'static str, &'static str)];
 
-/// The option labels of `SchemaFields.tsx`: protocol, field, and each option with its label.
+/// The option labels: protocol, field, and each option with its label.
 const OPTION_LABELS: [(&str, &str, Labels); 6] = [
     (
         "modbus_tcp",
         "on_error",
         &[
-            ("fault", "Stop with fault"),
-            ("warn", "Warn and continue"),
-            ("ignore", "Ignore"),
+            ("fault", "Stop with a fault"),
+            ("warn", "Go on and warn"),
+            ("ignore", "Go on"),
         ],
     ),
     (
@@ -351,7 +384,7 @@ fn option_labels_and_item_nouns_come_from_rust() {
             "peer address",
             "Peer address",
             "Add peer address",
-            "No peer addresses yet. Add an item below."
+            "No peer address yet."
         )
     );
     assert!(peers.can_add);
@@ -398,22 +431,11 @@ fn option_labels_and_item_nouns_come_from_rust() {
 #[test]
 fn connection_lists_and_invalid_values_keep_their_texts() {
     let catalog = catalog();
-    let client = new_form(&catalog, "opcua_client", true);
-    let connections = list(&client, "connections");
-    assert!(
-        !connections.can_add,
-        "connections come from Discover or Browse"
-    );
-    assert_eq!(
-        connections.empty_text,
-        "No connections yet. Use Discover or Browse to add one instead of typing JSON."
-    );
     // Without a pattern an OPC UA server publishes every variable (specification 11), which its
     // empty list says.
     assert_eq!(
         list(&new_form(&catalog, "opcua", true), "expose").empty_text,
-        "No patterns: the server publishes every variable, at most Max nodes. Use Choose globals \
-         to pick some, or add a pattern manually."
+        "Every variable is published. Choose some to publish only those."
     );
 
     // An existing connection is the template of another one, and an invalid list says so.
@@ -431,7 +453,8 @@ fn connection_lists_and_invalid_values_keep_their_texts() {
         catalog: &catalog,
         runtime: &runtime,
         runtime_choices: &[],
-        reachable: true,
+        simulator: false,
+        asks: true,
         prefill: None,
         connection: Some(&edited),
     };
@@ -466,19 +489,12 @@ fn connection_lists_and_invalid_values_keep_their_texts() {
 fn form_buttons_follow_the_catalog_and_the_runtime() {
     let catalog = catalog();
     let add = new_form(&catalog, "modbus_tcp", false);
-    assert_eq!(
-        button_ids(&add.buttons),
-        ["save", "cancel", "test", "apply_live"]
-    );
+    assert_eq!(button_ids(&add.buttons), ["save", "cancel", "test"]);
     let test = &add.buttons[2];
     assert!(!test.enabled);
     assert_eq!(
         test.reason.as_deref(),
-        Some("Select a reachable online runtime before testing Communication setup.")
-    );
-    assert_eq!(
-        add.buttons[3].reason.as_deref(),
-        Some("Select a reachable online runtime before applying Communication setup.")
+        Some("Connect the runtime first: it makes the test from where it runs.")
     );
     assert!(new_form(&catalog, "modbus_tcp", true)
         .buttons
@@ -486,7 +502,7 @@ fn form_buttons_follow_the_catalog_and_the_runtime() {
         .all(|button| button.enabled));
     assert_eq!(
         button_ids(&new_form(&catalog, "ethercat", true).buttons),
-        ["save", "cancel", "apply_live"],
+        ["save", "cancel"],
         "no Test without one in the catalog"
     );
 
@@ -503,7 +519,8 @@ fn form_buttons_follow_the_catalog_and_the_runtime() {
             catalog: &catalog,
             runtime: &runtime,
             runtime_choices: &[],
-            reachable: true,
+            simulator: false,
+            asks: true,
             prefill: None,
             connection: Some(edited),
         };
@@ -513,10 +530,9 @@ fn form_buttons_follow_the_catalog_and_the_runtime() {
     assert_eq!(form.title, "Modbus TCP");
     assert_eq!(form.breadcrumb, "Devices & Connections / Edit Modbus TCP");
     assert_eq!(field(&form, "address").value, json!("10.0.0.9:502"));
-    assert_eq!(form.ghost, None);
     assert_eq!(
         button_ids(&form.buttons),
-        ["save", "cancel", "test", "disable", "remove", "apply_live"]
+        ["save", "cancel", "test", "disable", "remove"]
     );
     let remove = &form.buttons[4];
     let confirm = remove.confirm.as_ref().expect("Remove asks first");
@@ -527,9 +543,8 @@ fn form_buttons_follow_the_catalog_and_the_runtime() {
             confirm.cancel.as_str()
         ),
         (
-            "Remove this endpoint from the project? This writes the config file and takes effect \
-             after restart.",
-            "Confirm remove",
+            "Remove it from the project? Its settings are deleted from the project's files.",
+            "Remove",
             "Cancel"
         )
     );
@@ -543,14 +558,13 @@ fn form_buttons_follow_the_catalog_and_the_runtime() {
     let form = edit(&edited);
     assert_eq!(
         button_ids(&form.buttons),
-        ["enable", "cancel", "test", "remove", "apply_live"]
+        ["enable", "cancel", "test", "remove"]
     );
-    assert_eq!(form.buttons[0].label, "Enable");
+    assert_eq!(form.buttons[0].label, "Turn on");
     assert_eq!(
         form.note.as_deref(),
         Some(
-            "This endpoint is disabled. Use Enable to turn it back on; restart the runtime to \
-             apply the change."
+            "This connection is turned off. Its settings are kept, and the runtime leaves it out."
         )
     );
 }
@@ -578,27 +592,32 @@ fn form_identity_follows_protocol_runtime_and_prefill() {
     assert!(first.starts_with("modbus_tcp@runtime:local~"));
 }
 
-/// Catches a route login that keeps its password after a post, and an MQTT form that forgets a
-/// password which a refused Save would then lose.
+/// Specification 25 §5.4: a server or a controller is added by its address, which leads to its
+/// variables. A form with the server's settings alone saves a client that the runtime refuses,
+/// because a server without a variable has nothing to do.
 #[test]
-fn only_a_route_login_is_forgotten_after_a_post() {
-    let route = RouteForm {
-        pane: "browse:ads".to_owned(),
-        runtime: "runtime:local".to_owned(),
-        route_name: "PLC_ROUTE".to_owned(),
-        target: json!({ "ip": "192.168.10.20" }),
-        local: json!({}),
-    };
-    let login = route_login_form(&route);
-    assert!(field(&login, "username").forget_after_post);
-    assert!(field(&login, "password").forget_after_post);
-    let mqtt = new_form(&catalog(), "mqtt", true);
-    assert_eq!(field(&mqtt, "password").kind, FieldKind::Secret);
-    assert!(
-        mqtt.sections
-            .iter()
-            .flat_map(|section| &section.fields)
-            .all(|field| !field.forget_after_post),
-        "an MQTT form keeps every value after a post"
-    );
+fn a_server_is_added_by_its_address() {
+    let catalog = catalog();
+    for (protocol, example) in [("opcua_client", "192.168.0.10:4840"), ("ads", "192.168.0.10")] {
+        let form = new_form(&catalog, protocol, true);
+        assert_eq!(ids(&form, 0), ["address"], "{protocol}");
+        let address = field(&form, "address");
+        assert!(address.required, "{protocol}");
+        assert_eq!(address.placeholder.as_deref(), Some(example), "{protocol}");
+        assert_eq!(
+            button_ids(&form.buttons),
+            ["choose_variables", "cancel"],
+            "{protocol}"
+        );
+        let choose = &form.buttons[0];
+        assert_eq!(choose.label, "Choose variables", "{protocol}");
+        let Op::Rust { action, payload } = &choose.op else {
+            panic!("the engine asks the server");
+        };
+        assert_eq!(action, "browse.server");
+        assert_eq!(payload["protocol"], json!(protocol));
+
+        let nobody = new_form(&catalog, protocol, false);
+        assert!(!nobody.buttons[0].enabled && nobody.buttons[0].reason.is_some());
+    }
 }

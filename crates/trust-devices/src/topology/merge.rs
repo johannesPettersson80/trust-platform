@@ -2,22 +2,22 @@
 //! identity, the project's configuration is overlaid on its live runtime, and each runtime's
 //! connector reports are attached to its endpoints.
 
+use std::collections::{BTreeMap, BTreeSet};
+
 use serde_json::Value;
 
 use super::wire::{self, ConnectorReport};
 use super::{
-    identity, Container, Endpoint, Host, Runtime, RuntimeOrigin, RuntimeReport, Topology,
+    clients, identity, Container, Endpoint, Host, Runtime, RuntimeOrigin, RuntimeReport, Topology,
     TopologyIssue,
 };
 use crate::texts::graph as texts;
 
 /// Protocols of which a runtime has at most one endpoint: a configured endpoint of one of them is
 /// the same endpoint as the live one of its runtime.
-const SINGLETON_PROTOCOLS: [&str; 12] = [
+const SINGLETON_PROTOCOLS: [&str; 10] = [
     "simulated",
     "loopback",
-    "ads",
-    "opcua_client",
     "opcua",
     "ads_server",
     "web",
@@ -75,9 +75,10 @@ pub(super) fn merge_snapshots(snapshots: &[Topology]) -> Topology {
 /// does here. The configuration's runtimes stand on its host, as `trust-runtime comm topology`
 /// reports them. A host of the configuration left with nothing is dropped: its facts are those of
 /// the computer that read the configuration, not of the one that runs the runtime.
-pub(super) fn join_live_runtime(configured: &mut Topology, live: &Topology) {
+/// Whether it described the runtime.
+pub(super) fn join_live_runtime(configured: &mut Topology, live: &Topology) -> bool {
     let Some((host, container, own)) = live.own_runtime_place() else {
-        return;
+        return false;
     };
     let mut joining = Vec::new();
     for configured_host in &mut configured.hosts {
@@ -89,7 +90,7 @@ pub(super) fn join_live_runtime(configured: &mut Topology, live: &Topology) {
         joining.extend(describing);
     }
     if joining.is_empty() {
-        return;
+        return false;
     }
     configured.hosts.retain(|configured_host| {
         !configured_host.runtimes.is_empty() || !configured_host.containers.is_empty()
@@ -107,6 +108,7 @@ pub(super) fn join_live_runtime(configured: &mut Topology, live: &Topology) {
         }),
     }
     configured.hosts.insert(0, place);
+    true
 }
 
 /// The snapshot that a runtime's answers give: its `fleet.topology` report, in which the first
@@ -298,7 +300,10 @@ fn describes(configured: &Runtime, live: &Runtime) -> bool {
     configured.origin == RuntimeOrigin::Configured
         && match live.origin {
             RuntimeOrigin::Simulator => true,
-            RuntimeOrigin::Answered => {
+            RuntimeOrigin::Answered
+            | RuntimeOrigin::Unreachable
+            | RuntimeOrigin::AuthFailed(_)
+            | RuntimeOrigin::UnknownCertificate(_) => {
                 identity::raw_runtime_id(&live.id) == identity::raw_runtime_id(&configured.id)
             }
             _ => false,
@@ -310,13 +315,23 @@ fn describes(configured: &Runtime, live: &Runtime) -> bool {
 /// runtime does not run yet stays on it and says that a restart applies it; the runtime keeps its
 /// live state.
 fn merge_endpoints(runtime: &mut Runtime, extra: Runtime) {
-    let from_configuration = extra.origin == RuntimeOrigin::Configured;
+    let from_configuration = matches!(
+        extra.origin,
+        RuntimeOrigin::Configured | RuntimeOrigin::Managed
+    );
     let waiting = from_configuration
         && matches!(
             runtime.origin,
             RuntimeOrigin::Answered | RuntimeOrigin::Simulator
         );
-    for mut endpoint in extra.endpoints {
+    for problem in extra.problems {
+        if !runtime.problems.contains(&problem) {
+            runtime.problems.push(problem);
+        }
+    }
+    let mut taken = BTreeSet::new();
+    let mut left = Vec::new();
+    for endpoint in extra.endpoints {
         let found = runtime
             .endpoints
             .iter()
@@ -328,14 +343,69 @@ fn merge_endpoints(runtime: &mut Runtime, extra: Runtime) {
                     .position(|known| replaces(known, &endpoint, from_configuration))
             });
         if let Some(index) = found {
+            taken.insert(index);
             fill(&mut runtime.endpoints[index], endpoint);
         } else {
-            if waiting && endpoint.health == "configured_policy" {
-                texts::RESTART_TO_APPLY.clone_into(&mut endpoint.detail);
-            }
-            runtime.endpoints.push(endpoint);
+            left.push(endpoint);
         }
     }
+    let renamed = if from_configuration {
+        renamed_connections(&runtime.endpoints, &taken, &left)
+    } else {
+        BTreeMap::new()
+    };
+    for (index, mut endpoint) in left.into_iter().enumerate() {
+        if let Some(known) = renamed.get(&index) {
+            let known = &mut runtime.endpoints[*known];
+            if let Some(id) = identity::connection_key(&endpoint.id)
+                .and_then(|key| identity::renamed(&known.id, key.split_once(':')?.1))
+            {
+                known.id = id;
+            }
+            known.name.clone_from(&endpoint.name);
+            fill(known, endpoint);
+            continue;
+        }
+        if waiting && endpoint.health == "configured_policy" {
+            texts::RESTART_TO_APPLY.clone_into(&mut endpoint.detail);
+        }
+        runtime.endpoints.push(endpoint);
+    }
+}
+
+/// Which of the connections `left` of the project's files is which of the live ones `known` under a
+/// new name. A client that tells its connections apart by their names runs one under the old name
+/// until the runtime loads the files again; it is the one connection to that address that is left on
+/// either side.
+fn renamed_connections(
+    known: &[Endpoint],
+    taken: &BTreeSet<usize>,
+    left: &[Endpoint],
+) -> BTreeMap<usize, usize> {
+    let to = |endpoint: &Endpoint| {
+        let named = clients::is_named(&endpoint.protocol);
+        let address = endpoint.address.clone().filter(|_| named)?;
+        Some((endpoint.protocol.clone(), address))
+    };
+    let mut live: BTreeMap<_, Vec<usize>> = BTreeMap::new();
+    for (index, endpoint) in known.iter().enumerate() {
+        if let Some(place) = to(endpoint).filter(|_| !taken.contains(&index)) {
+            live.entry(place).or_default().push(index);
+        }
+    }
+    let mut configured: BTreeMap<_, Vec<usize>> = BTreeMap::new();
+    for (index, endpoint) in left.iter().enumerate() {
+        if let Some(place) = to(endpoint) {
+            configured.entry(place).or_default().push(index);
+        }
+    }
+    configured
+        .iter()
+        .filter_map(|(place, left)| match (left.as_slice(), live.get(place)?.as_slice()) {
+            ([left], [known]) => Some((*left, *known)),
+            _ => None,
+        })
+        .collect()
 }
 
 /// Whether `other` is the same endpoint as the live endpoint `known` of its runtime: the
@@ -371,6 +441,9 @@ fn fill(known: &mut Endpoint, other: Endpoint) {
     }
     if known.children.is_empty() {
         known.children = other.children;
+    }
+    if known.refusal.is_none() {
+        known.refusal = other.refusal;
     }
     known.supports_test |= other.supports_test;
     known.owned |= other.owned;

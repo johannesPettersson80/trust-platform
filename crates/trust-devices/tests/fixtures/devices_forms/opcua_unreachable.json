@@ -4,7 +4,7 @@
   "title": "Add OPC UA client",
   "breadcrumb": "Devices & Connections / Add device or connection",
   "owner_line": "on Simulator",
-  "purpose": "Read selected nodes from an external OPC UA server.",
+  "purpose": "Read and write values of another OPC UA server.",
   "runtime": {
     "id": "runtime:local",
     "name": "Simulator"
@@ -32,56 +32,18 @@
   ],
   "sections": [
     {
+      "collapsed": false,
       "fields": [
         {
-          "id": "enabled",
-          "label": "Enable OPC UA client",
-          "required": false,
-          "kind": "boolean",
-          "value": true,
-          "options": [],
-          "help": "Read selected nodes from an external OPC UA server.",
-          "forget_after_post": false
-        },
-        {
-          "id": "config_path",
-          "label": "OPC UA client config path",
-          "required": false,
-          "kind": "text",
-          "value": "opcua_client.toml",
-          "options": [],
-          "help": "Project-relative OPC UA client connection file.",
-          "forget_after_post": false
-        },
-        {
-          "id": "poll_interval_ms",
-          "label": "OPC UA poll interval (ms)",
+          "id": "address",
+          "label": "Address",
           "required": true,
           "required_mark": " *",
-          "kind": "number",
-          "value": 250,
+          "kind": "text",
+          "value": "",
           "options": [],
-          "help": "How often truST reads selected OPC UA nodes. Lower values reduce latency but use more CPU and network traffic.",
-          "forget_after_post": false
-        },
-        {
-          "id": "connections",
-          "label": "Connections",
-          "required": false,
-          "kind": "list",
-          "value": [],
-          "options": [],
-          "help": "OPC UA client connection entries. Enabling the client requires at least one connection with selected nodes. A connection's saved user name and password are not shown here; left out, they are kept while its name and server stay the same, and its password while its security does too.",
-          "list": {
-            "item_noun": "connection",
-            "item_title": "Connection",
-            "add_label": "Add connection",
-            "empty_text": "No connections yet. Use Discover or Browse to add one instead of typing JSON.",
-            "can_add": false,
-            "item_kind": "text",
-            "item_template": null,
-            "properties": []
-          },
+          "help": "The address of the OPC UA server. truST asks it for its variables.",
+          "placeholder": "192.168.0.10:4840",
           "forget_after_post": false
         }
       ]
@@ -89,13 +51,14 @@
   ],
   "buttons": [
     {
-      "id": "save",
-      "label": "Save",
-      "enabled": true,
+      "id": "choose_variables",
+      "label": "Choose variables",
+      "enabled": false,
+      "reason": "Connect the runtime first: it reads the device from where it runs.",
       "emphasis": "primary",
       "op": {
         "kind": "rust",
-        "action": "connection.save",
+        "action": "browse.server",
         "payload": {
           "form": "opcua_client@runtime:local",
           "protocol": "opcua_client",
@@ -114,42 +77,6 @@
           "kind": "close_inspector"
         }
       }
-    },
-    {
-      "id": "test",
-      "label": "Test",
-      "enabled": false,
-      "reason": "Select a reachable online runtime before testing Communication setup.",
-      "emphasis": "quiet",
-      "op": {
-        "kind": "rust",
-        "action": "connection.test",
-        "payload": {
-          "form": "opcua_client@runtime:local",
-          "protocol": "opcua_client",
-          "runtime": "runtime:local"
-        }
-      }
-    },
-    {
-      "id": "apply_live",
-      "label": "Apply to running runtime",
-      "enabled": false,
-      "reason": "Select a reachable online runtime before applying Communication setup.",
-      "emphasis": "quiet",
-      "op": {
-        "kind": "rust",
-        "action": "connection.apply_live",
-        "payload": {
-          "form": "opcua_client@runtime:local",
-          "protocol": "opcua_client",
-          "runtime": "runtime:local"
-        }
-      }
     }
-  ],
-  "ghost": {
-    "name": "New device",
-    "detail": "Draft: configure and Apply"
-  }
+  ]
 }

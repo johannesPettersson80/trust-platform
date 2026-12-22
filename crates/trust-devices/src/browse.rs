@@ -1,73 +1,79 @@
-//! The browse panes in Rust (design §4.3 B8; specification 25 §5.4 and §11.2): open a browse at
-//! the runtime that owns the named connection, keep its answer in the session's cache, and add
-//! the ticked leaves. This slice covers the OPC UA node browser, the `EtherCAT` channel browser,
-//! the picker of the globals a server exposes, and the ADS tag browser of B8b1; the ADS tag import
-//! (`ads.tags_set`) is B8b2 and OPC UA continuation points are B8c.
+//! The choice of what the program uses of a device (specification 25 §5.4 and §11.2): the variables
+//! of an OPC UA server or a `TwinCAT` controller, the channels of an `EtherCAT` bus, and the
+//! program's own variables that a server publishes.
 //!
-//! - `run`: the I/O of one browse, at the runtime's control endpoint or in the open project's
-//!   files, returning typed facts.
-//! - `cache`: the session's browse answers, filled by a background thread so `open` answers at
-//!   once (design §1.5; specification 25 §5.4 "one configured client connection, not the whole
-//!   connection array").
-//! - `add`: the `browse.add` action, which builds the plan of its kind from the selection.
+//! - [`run`]: finds the device that a request names and reads it, from where the program reaches it.
+//! - [`cache`]: what the devices answered, so that the pane opens at once.
+//! - [`used`]: what the project uses already, which starts ticked.
+//! - [`save`]: what the user ticked and unticked becomes one change of the project.
+//! - [`server`] and [`route`]: a server by its address, its login, and the route to a controller.
 //!
-//! The view projection is the `panes::browse` namespace.
+//! The pane itself is [`panes::browse`](crate::panes::browse).
 
 mod cache;
-mod plan;
 pub(crate) mod port;
+pub(crate) mod route;
 mod run;
+mod save;
+pub(crate) mod server;
+pub(crate) mod twincat;
+pub(crate) mod used;
 
-pub(crate) use cache::BrowseCache;
-pub(crate) use plan::add;
-pub(crate) use port::typed_port;
-pub(crate) use run::{target_port, Browsed, BrowsedError, BrowsedNode};
+pub(crate) use cache::{Answer, BrowseCache};
+pub(crate) use run::{Below, Browsed, BrowsedError, BrowsedNode, Resolved};
+pub(crate) use save::{data_type, save};
 
-use crate::panes::browse::{self, CachedPort};
+use std::collections::BTreeSet;
+
+use crate::panes::browse;
 use crate::request::BrowseRequest;
 use crate::session::Session;
-use crate::view::types::BrowseView;
+use crate::view::types::{BrowseKind, BrowseView};
 
-/// Opens or refreshes the browse pane that `request` names (design §1.5 and §4.3 B8;
-/// specification 25 §5.4): answer at once from the session's cache, run the browse in the
-/// background when the cached answer is older, and project the answer into the pane's view. A
-/// request that names no browsable connection answers its own failure pane.
+/// The pane that `request` names: at once with what the device has answered so far, while the rest
+/// is read in the background. A request with a new number reads the device again.
 #[must_use]
 pub fn open(session: &Session, request: &BrowseRequest) -> BrowseView {
-    let (resolved, work) = match run::resolve(session, request) {
+    let resolved = match read(session, request) {
         Ok(resolved) => resolved,
         Err(unresolved) => return browse::failure(request, unresolved.kind, *unresolved.error),
     };
-    let answer = session
-        .browse()
-        .open(&resolved, request.seq, move || run::execute(&work));
-    let cached = cached_ports(session, &resolved);
-    browse::view(
-        browse::Browse {
-            kind: resolved.kind,
-            protocol: &resolved.protocol,
-            name: &resolved.name,
-            params: &resolved.params,
-            runtime: resolved.runtime.as_ref(),
-            port: resolved.port,
-            request,
-            cached: &cached,
-        },
-        answer.as_ref(),
-    )
+    if resolved.kind == BrowseKind::AdsTags {
+        // The other ports of the controller that are known: the ones of the project, the ones that
+        // answered the search and the ones that the user typed.
+        let known: BTreeSet<u16> = resolved
+            .connections
+            .iter()
+            .map(|connection| twincat::port(&connection.params))
+            .chain(twincat::responding_ports(&resolved.params))
+            .chain(session.browse().ports(&resolved))
+            .filter(|port| *port != resolved.port)
+            .collect();
+        for port in known {
+            let mut other = request.clone();
+            other.port = Some(port);
+            // The first port was resolved, so another one is too.
+            let _ = read(session, &other);
+        }
+    }
+    browse::view(&browse::Browse {
+        resolved: &resolved,
+        request,
+        answers: &session.browse().answers(&resolved),
+    })
 }
 
-/// The other ADS ports of this connection that the session has browsed (design §3.3 J55): the card
-/// of a port that `browse.port` started appears on the pane's next poll, as the old panel's merged
-/// ports did (`W/AdsMultiPortTagBrowser.tsx:275-318`). Other kinds show no other port.
-fn cached_ports(session: &Session, resolved: &run::Resolved) -> Vec<CachedPort> {
-    if resolved.kind != crate::view::types::BrowseKind::AdsTags {
-        return Vec::new();
+/// Starts to read what `request` names, and the groups that the user opened in it, unless that was
+/// read for this number already.
+fn read(session: &Session, request: &BrowseRequest) -> Result<Resolved, run::Unresolved> {
+    let (resolved, work) = run::resolve(session, request)?;
+    let cache = session.browse();
+    for node in &request.open {
+        let below = work.below(node);
+        cache.open_group(&resolved, node, request.seq, move || run::execute(&below));
     }
-    let Some((prefix, _port)) = resolved.key.rsplit_once('|') else {
-        return Vec::new();
-    };
-    session.browse().answers_under(&format!("{prefix}|"))
+    cache.open(&resolved, request.seq, move || run::execute(&work));
+    Ok(resolved)
 }
 
 #[cfg(test)]

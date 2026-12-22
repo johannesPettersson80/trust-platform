@@ -1,94 +1,10 @@
-//! The panes beside the graph: the USB tray and the installation of truST, the add dialog, the
-//! forms, the search and the browse panes (specification 25 §2, §5.12 to §5.14).
+//! The panes beside the canvas: the add window, the forms and the choice of variables
+//! (specification 25 §5.4 and §5.12 to §5.14).
 
 use serde::Serialize;
 use serde_json::Value;
 
-use super::{Action, ItemId, Notice, Pill, Row, Tone};
-
-/// The boards on this computer's USB (specification 25 §5.12).
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
-pub struct UsbTray {
-    /// The tray's heading.
-    pub heading: String,
-    /// The boards.
-    pub items: Vec<UsbItem>,
-    /// What shows without a board.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub empty_text: Option<String>,
-}
-
-/// A board on USB.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
-pub struct UsbItem {
-    /// Its identity.
-    pub id: String,
-    /// Its name.
-    pub title: String,
-    /// The line under its name: a chip's flash and RAM, what a probe or adapter is with its serial
-    /// ports, or which runtime it is.
-    pub detail: String,
-    /// Its truST state: its truST version, `No truST yet` or `truST not confirmed`; absent for a
-    /// probe or adapter.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub version: Option<String>,
-    /// `Install truST`, `Update truST`, `Connect` or `Show`.
-    pub actions: Vec<Action>,
-    /// The installation, while one runs.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub install: Option<InstallView>,
-}
-
-/// The installation of truST on a chip.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
-pub struct InstallView {
-    /// Its steps.
-    pub steps: Vec<InstallStep>,
-    /// The device settings.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub form: Option<Form>,
-    /// Its actions.
-    pub actions: Vec<Action>,
-}
-
-/// A step of the installation.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
-pub struct InstallStep {
-    /// Its title.
-    pub title: String,
-    /// Its state.
-    pub state: StepState,
-    /// Its facts.
-    pub rows: Vec<Row>,
-    /// Its progress.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub progress: Option<Progress>,
-}
-
-/// The state of an installation step.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
-#[serde(rename_all = "snake_case")]
-pub enum StepState {
-    /// Done.
-    Done,
-    /// Running.
-    Active,
-    /// Not started.
-    Waiting,
-    /// Failed.
-    Failed,
-}
-
-/// A step's progress.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
-pub struct Progress {
-    /// What is done.
-    pub done: u64,
-    /// All of it.
-    pub total: u64,
-    /// In words.
-    pub text: String,
-}
+use super::{Action, ItemId};
 
 /// The add dialog (specification 25 §5.14).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -100,14 +16,8 @@ pub struct AddDialog {
     pub target: Option<RuntimeRef>,
     /// The runtimes to choose from.
     pub runtime_choices: Vec<RuntimeRef>,
-    /// `Discover devices and runtimes`.
-    pub discover: Action,
-    /// Its help.
-    pub discover_help: String,
-    /// The heading of the finds: `Found on the network` (Rust's text, specification 25 §5.14).
+    /// The heading of what the shelf holds.
     pub found_heading: String,
-    /// The finds of the session's last search.
-    pub found: Vec<FoundEntry>,
     /// The `Runtimes` group, first.
     pub runtimes: AddGroup,
     /// The other groups, in their canonical order.
@@ -193,19 +103,6 @@ pub struct QuickStart {
     pub action: Action,
 }
 
-/// A find of the last search in the add dialog.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
-pub struct FoundEntry {
-    /// Its device card.
-    pub card: String,
-    /// Its title.
-    pub title: String,
-    /// Its facts.
-    pub rows: Vec<Row>,
-    /// `Add`, or `Adopt` for a runtime.
-    pub action: Action,
-}
-
 /// A form, which `form.open` returns.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct Form {
@@ -234,9 +131,6 @@ pub struct Form {
     /// A note, such as that the endpoint is disabled.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub note: Option<String>,
-    /// The draft tile drawn while the form is open.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub ghost: Option<GhostTile>,
 }
 
 /// A section of a form.
@@ -245,6 +139,9 @@ pub struct FormSection {
     /// Its heading.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub heading: Option<String>,
+    /// Whether it stays closed until the user opens it or one of its fields is refused: what
+    /// works for nearly everybody as it is.
+    pub collapsed: bool,
     /// Its fields.
     pub fields: Vec<FormField>,
 }
@@ -358,412 +255,174 @@ pub struct ListProperty {
     pub required: bool,
     /// Its choices.
     pub options: Vec<FieldOption>,
+    /// An example of what it takes, shown while it is empty.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub placeholder: Option<String>,
     /// The properties that an item can set instead of this one, of which it sets exactly one,
     /// such as `source_cidr` for `source_ip`.
     pub alternatives: Vec<String>,
 }
 
-/// The draft tile drawn while a form is open.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
-pub struct GhostTile {
-    /// Its name.
-    pub name: String,
-    /// Its detail.
-    pub detail: String,
-}
-
-/// The search pane (specification 25 §2 and §5.14). Every heading, help text and action of the pane
-/// is a field here, so the pane draws nothing of its own.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
-pub struct DiscoverView {
-    /// The running or last search.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub search_id: Option<String>,
-    /// Whether it runs.
-    pub running: bool,
-    /// Its progress.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub progress_text: Option<String>,
-    /// The breadcrumb: `Devices & Connections`.
-    pub breadcrumb: String,
-    /// The accessible name of the close button.
-    pub close_label: String,
-    /// The heading of the scan choices: `What do you want to find?`.
-    pub heading_find: String,
-    /// The heading of the origin choices: `Scan from`.
-    pub heading_scan_from: String,
-    /// The heading of the known address and subnet inputs: `Known address or subnet`.
-    pub heading_targets: String,
-    /// The heading of the advanced settings: `Advanced scan settings`.
-    pub heading_advanced: String,
-    /// The heading of the runtime's hardware scans: `Runtime hardware scans ⚠`.
-    pub heading_runtime: String,
-    /// The help that shows when no discovery is available.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub unavailable_text: Option<String>,
-    /// The help that shows above the scan choices.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub choose_text: Option<String>,
-    /// `Scan from`.
-    pub origins: Vec<OriginChoice>,
-    /// `Only search`.
-    pub only: Vec<OnlyChoice>,
-    /// `Known address or subnet`.
-    pub targets: TargetsInput,
-    /// The state of each source.
-    pub sources: Vec<SourceRow>,
-    /// The line that asks to update truST, when the status named a source or protocol that this
-    /// build does not know; that part is left out of the view.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub update_text: Option<String>,
-    /// The fieldbus scans that need a confirmation.
-    pub fieldbus: Vec<FieldbusOffer>,
-    /// `Show ignored`: the toggle of the finds that the project ignores (decision O14).
-    pub show_ignored: ShowIgnored,
-    /// One card per device.
-    pub cards: Vec<DeviceCard>,
-    /// The lists of `Compare with project`, while the user has them shown for the finished search.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub compare: Option<CompareView>,
-    /// What shows without finds.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub empty_text: Option<String>,
-    /// The text of a search that failed at a runtime, as the old pane gave it (specification 25 §2).
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub error_text: Option<String>,
-    /// Its actions: `Search`, `Cancel` while a scan runs, `Compare with project`, and `Configure ADS ports to scan`.
-    pub actions: Vec<Action>,
-}
-
-/// The `Show ignored` toggle of the Discover pane (decision O14): whether the finds that the project
-/// ignores are shown, and the change of the toggle, which the search answers with the new view.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
-pub struct ShowIgnored {
-    /// Its text: `Show ignored`.
-    pub label: String,
-    /// Whether it is ticked.
-    pub checked: bool,
-    /// The change of the toggle, a `search` operation.
-    pub action: Action,
-}
-
-/// An origin of the search.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
-pub struct OriginChoice {
-    /// Its identity.
-    pub id: String,
-    /// Its name.
-    pub label: String,
-    /// Whether it can be chosen.
-    pub enabled: bool,
-    /// Why it cannot.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub reason: Option<String>,
-    /// Whether it is chosen.
-    pub selected: bool,
-}
-
-/// A source of `Only search`.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
-pub struct OnlyChoice {
-    /// The source.
-    pub source: String,
-    /// Its name.
-    pub label: String,
-    /// Whether it is ticked.
-    pub checked: bool,
-    /// Whether it can be ticked.
-    pub enabled: bool,
-    /// Why it cannot.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub reason: Option<String>,
-    /// The note under its name, as the old pane gave it: `mDNS`, `at host`, and so on.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub note: Option<String>,
-    /// The group the choice is drawn in: `find`, `known_address` or `runtime_hardware`.
-    pub group: String,
-    /// The title of the warning that the choice shows beside its name, such as the `EtherCAT` title
-    /// (`DiscoverPane.tsx` line 204).
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub warning: Option<String>,
-    /// The change of the tick, a `search` operation that records it and answers the new view; absent
-    /// while the choice is disabled.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub action: Option<Action>,
-}
-
-/// The search's address and subnet inputs.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
-pub struct TargetsInput {
-    /// The address input's label.
-    pub hosts_label: String,
-    /// The subnet input's label.
-    pub cidr_label: String,
-    /// The address input's placeholder.
-    pub hosts_placeholder: String,
-    /// The subnet input's placeholder.
-    pub cidr_placeholder: String,
-}
-
-/// A source's state in the search.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
-pub struct SourceRow {
-    /// The source.
-    pub id: String,
-    /// Its name.
-    pub label: String,
-    /// `searching`, `{n} found`, `timed out` or `skipped`.
-    pub word: String,
-    /// Its finds.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub count: Option<u32>,
-    /// Why it was skipped.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub reason: Option<String>,
-    /// Its tone.
-    pub tone: Tone,
-}
-
-/// A fieldbus scan that runs only after a confirmation.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
-pub struct FieldbusOffer {
-    /// The bus.
-    pub bus: String,
-    /// Its name.
-    pub label: String,
-    /// The adapter or port.
-    pub target: String,
-    /// What the scan does.
-    pub text: String,
-    /// The confirmation.
-    pub action: Action,
-}
-
-/// A found device.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
-pub struct DeviceCard {
-    /// Its identity.
-    pub id: String,
-    /// Its title.
-    pub title: String,
-    /// Its addresses.
-    pub addresses: Vec<String>,
-    /// Every protocol found on it.
-    pub protocols: Vec<CardProtocol>,
-    /// Its identity facts.
-    pub identity: Vec<Row>,
-    /// When it was last seen.
-    pub last_seen: String,
-    /// What the project makes of it (specification 25 §2, the project mark): `In the project`, `Not in
-    /// the project` or `Differs from the project`, and `On canvas` for a `TwinCAT` device that is in the
-    /// project; absent for a device the comparison does not cover.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub project: Option<Pill>,
-    /// How it differs from the project: one row for each fact that differs.
-    pub differs: Vec<Row>,
-    /// The search's warnings about it.
-    pub warnings: Vec<String>,
-    /// Its actions.
-    pub actions: Vec<Action>,
-    /// Why its actions are disabled on a stale result.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub stale_reason: Option<String>,
-    /// The count of a `TwinCAT` device's responding ADS ports, such as `2 responding ADS ports`.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub responding_ports: Option<String>,
-    /// One button per responding ADS port, which browses that port's tags of the device.
-    pub ports: Vec<Action>,
-}
-
-/// A protocol found on a device.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
-pub struct CardProtocol {
-    /// The protocol's name.
-    pub name: String,
-    /// The source's name.
-    pub source: String,
-    /// The confidence's name.
-    pub confidence: String,
-    /// Whether the find is simulated.
-    pub simulated: bool,
-    /// The visible mark of a simulated find: it is never presented as hardware (specification 11,
-    /// "Confidence").
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub mark: Option<String>,
-}
-
-/// `Compare with project` (specification 25 §2): what the comparison of the finished search with the project
-/// says, in four lists.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
-pub struct CompareView {
-    /// The heading of the lists: `Compared with the project`.
-    pub heading: String,
-    /// The configured devices that the search did not find.
-    pub missing: CompareList,
-    /// The found devices that the project does not use.
-    pub unused: CompareList,
-    /// The found devices whose identity differs from the project: one row for each fact that differs.
-    pub differs: CompareList,
-    /// The configured devices that the comparison could not judge, each with its reason.
-    pub not_compared: CompareList,
-}
-
-/// One list of the comparison: its heading, its rows, and what shows when it holds none.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
-pub struct CompareList {
-    /// Its heading, such as `Configured devices not found`.
-    pub heading: String,
-    /// Its rows.
-    pub rows: Vec<Row>,
-    /// What shows when `rows` is empty, such as `Every configured device was found.`.
-    pub empty_text: String,
-}
-
-/// A browse pane.
+/// The choice of what the program uses of a device (specification 25 §5.4). What is used starts
+/// ticked; the webview keeps what the user changes until `save` or `Close`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct BrowseView {
-    /// Its identity.
+    /// Its identity, which the notices of its actions name.
     pub id: String,
-    /// Its breadcrumb: `Devices & Connections`.
-    pub breadcrumb: String,
-    /// Its title.
+    /// What the user chooses here.
     pub title: String,
-    /// Its subtitle: the connection's name.
+    /// The device's name.
     pub subtitle: String,
-    /// What it browses.
+    /// What the pane shows.
     pub kind: BrowseKind,
-    /// Whether the browse still runs: true from the first answer until the origin has answered
-    /// (design §1.5, line 381).
+    /// Whether anything is still being read; the webview asks again until it is not.
     pub loading: bool,
     /// The accessible name of its close button.
     pub close_label: String,
-    /// The word of the mark on a leaf that the project already has.
-    pub added_label: String,
-    /// The tooltip of a leaf's access word: the template `{access} on the device`, which the
-    /// webview fills with the access word.
-    pub access_tooltip: String,
-    /// The accessible name of a leaf's Added mark: the template `Already added: {path}`, which the
-    /// webview fills with the leaf's path.
-    pub added_aria_label: String,
-    /// The search box, while the tree or the ports are there to search.
+    /// What a tick means.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub hint: Option<String>,
+    /// The search box, while there is something to find.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub search: Option<SearchBox>,
-    /// What the pane shows instead of its tree: the loading, empty or error text.
+    /// The device's entries: one part, or one for each port of a `TwinCAT` controller.
+    pub parts: Vec<BrowsePart>,
+    /// Reads a port that no part shows.
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub empty_text: Option<String>,
-    /// The tree of an OPC UA, `EtherCAT` or exposed-globals browse.
-    pub tree: Vec<TreeNode>,
-    /// The ADS ports, in port order.
-    pub ports: Vec<AdsPortCard>,
-    /// The suggested ADS ports.
-    pub port_suggestions: Vec<FieldOption>,
-    /// Their help.
-    pub port_help: String,
-    /// The typed ADS port: its toggle, its field and its browse action.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub port_input: Option<PortInput>,
-    /// The ADS port summary line, such as `2 ADS ports`.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub port_summary: Option<String>,
-    /// The connection's details, shown under a disclosure.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub details: Option<Details>,
-    /// What failed.
+    pub port: Option<PortInput>,
+    /// Why the device could not be asked at all.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub error: Option<ErrorBox>,
-    /// `Add`; an ADS pane adds its tags with their own ticks and has none.
+    /// Reads the device again, once it has answered.
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub add: Option<AddButton>,
-    /// The write toggle.
-    pub write_toggle: Toggle,
-    /// The label of the button that closes the pane in its footer, when the pane has one.
+    pub again: Option<Action>,
+    /// Whether the new entries may be written, where the device has one that can.
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub done_label: Option<String>,
-    /// The result of the last action.
+    pub write: Option<Toggle>,
+    /// Saves the choice, once there is something to choose.
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub notice: Option<Notice>,
+    pub save: Option<SaveButton>,
 }
 
-/// What a browse pane browses.
+/// What a browse pane shows.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum BrowseKind {
-    /// OPC UA nodes.
+    /// The variables of an OPC UA server.
     Nodes,
-    /// Fieldbus channels.
+    /// The channels of a fieldbus.
     Channels,
-    /// The globals a server exposes.
+    /// The program's own variables, which a server publishes.
     Expose,
-    /// ADS tags.
+    /// The tags of a `TwinCAT` controller.
     AdsTags,
 }
 
-/// A node of a browse tree.
+/// A part of the choice.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct BrowsePart {
+    /// Its identity.
+    pub id: String,
+    /// Its heading, where the device has several parts.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub title: Option<String>,
+    /// What stands beside the heading, such as `12 variables`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub note: Option<String>,
+    /// Its entries.
+    pub nodes: Vec<TreeNode>,
+    /// What stands in place of the entries.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub empty_text: Option<String>,
+    /// What the user should know about the entries, such as that there are more.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub hint: Option<String>,
+    /// The way to a controller that does not know this computer yet.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub route: Option<RouteHelp>,
+    /// Why it could not be read.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub error: Option<ErrorBox>,
+}
+
+/// An entry of a device, or a group of them.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct TreeNode {
-    /// Its identity in the selection.
+    /// Its key in the choice.
     pub key: String,
     /// Its name.
     pub name: String,
-    /// Its path.
+    /// Its path on the device.
     pub path: String,
     /// Its type.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub type_label: Option<String>,
-    /// `read/write` or `read-only`.
+    /// Whether it can be changed.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub access: Option<String>,
     /// Whether it can be ticked.
     pub selectable: bool,
-    /// The accessible name of its tick box, such as `Select MAIN.Counter`.
+    /// The accessible name of its tick box.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub select_label: Option<String>,
-    /// Whether the project already has it.
-    pub added: bool,
-    /// What ticking or unticking it does: an ADS tag's `ads.tags_set`, `ticked` while it is not in
-    /// the project and `unticked` once it is.
+    /// Whether the project uses it.
+    pub used: bool,
+    /// The variable of the program that it fills.
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub action: Option<Action>,
-    /// Its children.
+    pub variable: Option<String>,
+    /// Why it cannot be ticked.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub reason: Option<String>,
+    /// What is in the group.
     pub children: Vec<TreeNode>,
+    /// Whether the group is open before the user touched it.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub unfolded: bool,
+    /// The node that the next request names in its `open` when the user opens the group, since what
+    /// is in it was not read yet.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub open: Option<String>,
+    /// What stands in the group instead of its entries: that they are being read, or why not.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub note: Option<String>,
 }
 
-/// An ADS port of the tag browser.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
-pub struct AdsPortCard {
-    /// The port.
-    pub port: u16,
-    /// Its title, such as `ADS port 851`.
-    pub title: String,
-    /// Its state, such as `2 tags` or `Loading…`.
-    pub state_text: String,
-    /// The text of its body when no tree is drawn: loading, not loaded, or no tags.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub empty_text: Option<String>,
-    /// Its tags.
-    pub tags: Vec<TreeNode>,
-    /// The route help of a port whose route is missing.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub route: Option<RouteHelp>,
-    /// What failed.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub error: Option<ErrorBox>,
-    /// Browses the port.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub browse: Option<Action>,
+impl TreeNode {
+    /// Whether it holds others, or may.
+    #[must_use]
+    pub fn is_group(&self) -> bool {
+        !self.children.is_empty() || self.open.is_some() || self.note.is_some()
+    }
 }
 
-/// The help of a missing `TwinCAT` route.
+/// The way to a `TwinCAT` controller that does not know this computer yet.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct RouteHelp {
-    /// The text.
+    /// What is missing.
+    pub title: String,
+    /// What helps.
     pub text: String,
-    /// The help lines.
-    pub help: Vec<String>,
-    /// The generated route files.
-    pub artifacts: Vec<Action>,
+    /// The login of the controller's administrator.
+    pub fields: Vec<LoginField>,
     /// `Create route`.
-    pub create_route: Action,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub create: Option<Action>,
+    /// The heading of the other way.
+    pub by_hand: String,
+    /// The files that create the route on the controller itself.
+    pub files: Vec<Action>,
+}
+
+/// A field of a login that the pane asks for in place. What is typed goes with one action and is
+/// kept nowhere.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct LoginField {
+    /// The value that it fills.
+    pub id: String,
+    /// Its label.
+    pub label: String,
+    /// Whether its text stays hidden.
+    pub secret: bool,
 }
 
 /// A failure in a pane.
@@ -771,74 +430,77 @@ pub struct RouteHelp {
 pub struct ErrorBox {
     /// What failed.
     pub title: String,
-    /// Why.
+    /// Why, and what helps.
     pub detail: String,
-    /// The recovery action.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub recovery: Option<Action>,
+    /// The login that helps, which goes with the first action.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub fields: Vec<LoginField>,
+    /// What to do about it, the best first.
+    pub actions: Vec<Action>,
 }
 
-/// The add button of a browse pane.
+impl ErrorBox {
+    /// A failure that the user can only read.
+    #[must_use]
+    pub fn new(title: impl Into<String>, detail: impl Into<String>) -> Self {
+        Self {
+            title: title.into(),
+            detail: detail.into(),
+            fields: Vec::new(),
+            actions: Vec::new(),
+        }
+    }
+}
+
+/// The button that saves a choice. Its text says what it will do: the webview puts the numbers into
+/// the text that fits.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
-pub struct AddButton {
-    /// Its text.
-    pub label: String,
-    /// Its text with the number of ticked symbols: `{count}` stands for the number.
-    pub counted_label: String,
-    /// Whether it can be chosen.
-    pub enabled: bool,
-    /// Why it cannot.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub reason: Option<String>,
-    /// Why it cannot while nothing is ticked.
-    pub no_selection_reason: String,
-    /// What choosing it does: `browse.add` with the pane's own request; the webview adds the ticked
-    /// keys and the write toggle as its values (specification 25 §5.4 and §11.2).
+pub struct SaveButton {
+    /// Saves the choice; the webview adds the changed keys as `add` and `remove`, and `writable`.
     pub action: Action,
+    /// Why it waits while nothing changed.
+    pub unchanged: String,
+    /// For one new entry, and for `{count}`.
+    pub add: [String; 2],
+    /// For one that goes, and for `{count}`.
+    pub remove: [String; 2],
+    /// For `{add}` new ones and `{remove}` that go.
+    pub both: String,
 }
 
-/// A toggle of a browse pane.
+/// A switch of a pane.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct Toggle {
     /// Its text.
     pub label: String,
-    /// Whether it can be changed.
-    pub enabled: bool,
-    /// Why it cannot.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub reason: Option<String>,
+    /// What it applies to.
+    pub help: String,
 }
 
-/// The search box of a browse pane (specification 25 §5.4; the old panels' search, word for word).
+/// The search box of a pane.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct SearchBox {
     /// The text the empty box shows.
     pub placeholder: String,
     /// The text shown when nothing matches.
     pub no_match: String,
+    /// How many matches are shown at once.
+    pub most: usize,
+    /// The text shown when there are more.
+    pub more: String,
 }
 
-/// The typed ADS port of a browse pane: its toggle, its field and the action that browses the typed
-/// port (specification 25 §5.4 and its lines 880-883).
+/// The field for a port that the pane does not show yet.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct PortInput {
-    /// The toggle's text while the field is hidden.
-    pub show_label: String,
-    /// The toggle's text while the field is shown.
-    pub hide_label: String,
+    /// The heading that opens it.
+    pub title: String,
     /// The field's label.
     pub label: String,
-    /// The text the empty field shows.
-    pub placeholder: String,
-    /// `Browse this port`: a `browse.port` action that takes the typed text as its `port` value.
-    pub browse: Action,
-}
-
-/// The details of a connection, under a disclosure.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
-pub struct Details {
-    /// The disclosure's text.
-    pub summary: String,
-    /// The facts.
-    pub rows: Vec<Row>,
+    /// Its help.
+    pub help: String,
+    /// The usual ports with what runs there.
+    pub suggestions: Vec<FieldOption>,
+    /// Reads the port; the webview adds the typed text as `port`.
+    pub read: Action,
 }

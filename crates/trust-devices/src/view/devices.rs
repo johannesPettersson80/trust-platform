@@ -17,9 +17,11 @@ use trust_runtime::fleet_topology::{FleetEndpointChild, FleetLink};
 use super::connections::{self, row};
 use super::health;
 use super::list;
+use super::runtimes;
+use super::states;
 use super::types::{
-    Action, ArrowAt, Computer, Connection, Device, DeviceKind, Emphasis, HoverCard, Inspector,
-    ItemId, Link, MeshBus, MeshDrop, Op, Pill, Row, Section, Tone, UiOp,
+    ArrowAt, Computer, Connection, Device, DeviceKind, HoverCard, Inspector, ItemId, Link, MeshBus,
+    MeshDrop, Pill, Row, Section, Tone,
 };
 use crate::texts::connections::{protocol_name, ROW_LAST_SEEN, ROW_RESPONSE_TIME};
 use crate::texts::devices as texts;
@@ -74,6 +76,10 @@ pub(crate) fn graph(topology: &Topology, computers: &[Computer], now_ms: u64) ->
     let systems = Systems {
         links: &topology.links,
         endpoints: &endpoints,
+        connections: connections
+            .iter()
+            .map(|connection| (connection.id.as_str(), *connection))
+            .collect(),
         names: &names,
         now_ms,
     };
@@ -113,9 +119,13 @@ pub(crate) fn graph(topology: &Topology, computers: &[Computer], now_ms: u64) ->
     }
 }
 
-/// The first link that reaches a node.
+/// A saved project can name the same system as a live connection. Use a
+/// proven link for the card and its measurements when available (§5.13).
 fn first_link<'a>(links: &'a [FleetLink], id: &str) -> Option<&'a FleetLink> {
-    links.iter().find(|link| link.to == id || link.from == id)
+    links
+        .iter()
+        .filter(|link| link.to == id || link.from == id)
+        .min_by_key(|link| !health::link_proven(&link.status))
 }
 
 /// The node at the other end of a link from `id`.
@@ -209,19 +219,26 @@ pub(crate) fn link_arrow(direction: &str) -> ArrowAt {
     }
 }
 
-/// The status pill of a link: its product word and tone, pulsing only while it is connected.
-fn status_pill(status: &str) -> Pill {
-    Pill {
-        word: graph::health_word(status),
-        tone: health::tone_of(status),
-        live: status.trim().eq_ignore_ascii_case("connected"),
+/// The state of what a link or a bus reaches: what `health` proves, and until it proves anything
+/// the state of the connection that reaches it, which knows whether its runtime runs.
+fn state_of(health: &str, connection: Option<&Connection>) -> Pill {
+    match connection {
+        Some(connection) if !health::link_proven(health) => connection.state.clone(),
+        _ => states::connection(states::Reported {
+            protocol: "",
+            role: "",
+            health,
+            runs: None,
+            simulator: false,
+            lost: false,
+        }),
     }
 }
 
 /// A point-to-point link (`link`): solid only while its status proves it, in its status's tone,
 /// with its protocol, its arrow, its lock, and its status and detail on hover.
 pub(crate) fn link(link: &FleetLink) -> Link {
-    let status = status_pill(&link.status);
+    let status = state_of(&link.status, None);
     Link {
         id: ItemId(
             link.id
@@ -272,6 +289,7 @@ struct Seen {
 struct Systems<'a> {
     links: &'a [FleetLink],
     endpoints: &'a BTreeMap<&'a str, &'a Endpoint>,
+    connections: BTreeMap<&'a str, &'a Connection>,
     names: &'a BTreeMap<&'a str, &'a str>,
     now_ms: u64,
 }
@@ -320,8 +338,11 @@ impl Systems<'_> {
         let name = device_label(system.id, system.name, self.links);
         let presents = presents(system.id, self.links);
         let link = first_link(self.links, system.id);
-        let status = link.map(|link| status_pill(&link.status));
         let far = link.map(|link| far_end(link, system.id));
+        let status = link.map(|link| {
+            let connection = far.and_then(|far| self.connections.get(far).copied());
+            state_of(&link.status, connection)
+        });
         let live = far
             .and_then(|far| self.endpoints.get(far))
             .and_then(|endpoint| endpoint.live.as_ref());
@@ -362,17 +383,27 @@ impl Systems<'_> {
                 kind: kind.to_owned(),
                 title: name.clone(),
                 health: status.clone(),
+                about: None,
+                problem: None,
+                tiles: Vec::new(),
                 primary: Vec::new(),
-                secondary: vec![focus(&id)],
+                secondary: Vec::new(),
                 sections: vec![Section {
                     heading: None,
                     rows: system_rows(system, &presents, status.as_ref(), &seen),
                 }],
                 edit: None,
+                settings: false,
+                activity: false,
             },
             kind: system.kind,
             name,
             presents,
+            address: Some(system.address.to_owned()).filter(|address| !address.is_empty()),
+            detail: link
+                .and_then(|link| link.detail.as_deref())
+                .map(runtimes::clean_detail)
+                .filter(|detail| !detail.is_empty()),
             status,
             last_seen: seen.last_seen,
             response_time: seen.response_time,
@@ -456,11 +487,7 @@ fn subdevice(child: &FleetEndpointChild, endpoint: &Endpoint, connection: &Conne
         str::to_owned,
     );
     let health = child.health.trim();
-    let status = Pill {
-        word: graph::health_word(health),
-        tone: health::tone_of(health),
-        live: health.eq_ignore_ascii_case("connected"),
-    };
+    let status = state_of(health, Some(connection));
     let detail = child.detail.trim();
     let facts = [
         (texts::ROW_MODEL, model.map(str::to_owned)),
@@ -474,14 +501,15 @@ fn subdevice(child: &FleetEndpointChild, endpoint: &Endpoint, connection: &Conne
         .into_iter()
         .filter_map(|(label, value)| value.map(|value| row(label, value)))
         .collect();
-    rows.push(Row {
-        tone: Some(status.tone),
-        ..row(graph::ROW_STATE, status.word.as_str())
-    });
     if !detail.is_empty() {
         rows.push(row(graph::ROW_DETAIL, detail));
     }
-    let hover = rows.clone();
+    // The panel's head shows the state; the hover card has no head.
+    let mut hover = vec![Row {
+        tone: Some(status.tone),
+        ..row(graph::ROW_STATE, status.word.as_str())
+    }];
+    hover.extend(rows.iter().cloned());
     rows.push(row(texts::ROW_BUS, connection.name.as_str()));
     Device {
         list: list::cells(
@@ -505,17 +533,24 @@ fn subdevice(child: &FleetEndpointChild, endpoint: &Endpoint, connection: &Conne
             kind: graph::KIND_DEVICE.to_owned(),
             title: name.clone(),
             health: Some(status.clone()),
+            about: None,
+            problem: None,
+            tiles: Vec::new(),
             primary: Vec::new(),
-            secondary: vec![focus(&id)],
+            secondary: Vec::new(),
             sections: vec![Section {
                 heading: None,
                 rows,
             }],
             edit: None,
+            settings: false,
+            activity: false,
         },
         kind: DeviceKind::SubDevice,
         name,
         presents,
+        address: None,
+        detail: Some(detail.to_owned()).filter(|detail| !detail.is_empty()),
         status: Some(status),
         last_seen: None,
         response_time: None,
@@ -523,20 +558,6 @@ fn subdevice(child: &FleetEndpointChild, endpoint: &Endpoint, connection: &Conne
         dimmed: false,
         hidden: false,
         id,
-    }
-}
-
-fn focus(id: &ItemId) -> Action {
-    Action {
-        id: "focus".to_owned(),
-        label: graph::FOCUS.to_owned(),
-        enabled: true,
-        reason: None,
-        emphasis: Emphasis::Secondary,
-        confirm: None,
-        op: Op::Ui {
-            ui: UiOp::Focus { item: id.clone() },
-        },
     }
 }
 
@@ -626,7 +647,7 @@ fn mesh_bus(
                 },
             ),
             hover_text: peers.is_empty().then(|| {
-                texts::status_and_detail(&graph::health_word(&endpoint.health), &endpoint.detail)
+                texts::status_and_detail(&state_of(&endpoint.health, None).word, &endpoint.detail)
             }),
         })
         .collect();
@@ -635,7 +656,7 @@ fn mesh_bus(
         proven: !draft && health::link_proven(&link.status),
         tone: drop_tone(draft, &link.status),
         hover_text: Some(texts::status_and_detail(
-            &graph::health_word(&link.status),
+            &state_of(&link.status, None).word,
             link.detail.as_deref().unwrap_or_default(),
         )),
     }));

@@ -19,33 +19,69 @@
     },
     "discover": {
       "id": "discover",
-      "label": "Discover",
+      "label": "Search for devices",
       "enabled": true,
       "emphasis": "secondary",
       "op": {
-        "kind": "ui",
-        "ui": {
-          "kind": "open",
-          "pane": {
-            "kind": "discover"
-          }
+        "kind": "search",
+        "request": {
+          "origin": "this_host",
+          "verb": "start"
         }
       }
     },
-    "add_host_slot": {
-      "id": "add_host",
-      "label": "Add host",
-      "enabled": true,
-      "emphasis": "secondary",
-      "op": {
-        "kind": "ui",
-        "ui": {
-          "kind": "open",
-          "pane": {
-            "kind": "add"
+    "slot": {
+      "label": "Add a computer or a chip",
+      "word": "Computer or chip",
+      "actions": [
+        {
+          "id": "computer",
+          "label": "Raspberry Pi or Linux computer",
+          "enabled": true,
+          "emphasis": "secondary",
+          "op": {
+            "kind": "rust",
+            "action": "form.open",
+            "payload": {
+              "setup": "computer"
+            }
+          }
+        },
+        {
+          "id": "chip.esp32c6",
+          "label": "ESP32-C6",
+          "enabled": true,
+          "emphasis": "secondary",
+          "op": {
+            "kind": "rust",
+            "action": "form.open",
+            "payload": {
+              "prefill": {
+                "chip": "esp32c6"
+              },
+              "setup": "chip"
+            }
+          }
+        },
+        {
+          "id": "runtime.connect",
+          "label": "Runtime you already have",
+          "enabled": true,
+          "emphasis": "secondary",
+          "op": {
+            "kind": "rust",
+            "action": "form.open",
+            "payload": {
+              "setup": "connect"
+            }
           }
         }
-      }
+      ]
+    },
+    "edit": {
+      "edit": "Edit",
+      "done": "Done",
+      "help": "Show where you can add something"
     },
     "view_switch": {
       "topology": "Topology",
@@ -64,13 +100,15 @@
     ]
   },
   "summary": {
-    "text": "1 computer · 6 runtimes · 1 connection · 1 running · 1 fault · 0 warnings",
+    "text": "1 of 6 runtimes running",
     "computers": 1,
     "runtimes": 6,
     "connections": 1,
     "running": 1,
-    "faults": 1,
-    "warnings": 0,
+    "faults": 0,
+    "warnings": 1,
+    "faults_text": "0 faults",
+    "warnings_text": "1 warning",
     "open_issues": {
       "id": "open_issues",
       "label": "Issues",
@@ -90,21 +128,22 @@
   "issues": {
     "button": {
       "text": "1 issue",
-      "tone": "error",
-      "faults": 1,
-      "warnings": 0
+      "tone": "warning",
+      "faults": 0,
+      "warnings": 1
     },
     "groups": [
       {
-        "item": "managed:cell5",
+        "item": "trust-fleet-v1:WyJydW50aW1lIiwicGFuZWwiLG51bGwsIm1hbmFnZWQ6Y2VsbDUiXQ",
         "item_name": "cell5",
         "issues": [
           {
-            "id": "runtime:managed:cell5",
-            "severity": "error",
-            "severity_word": "Fault",
-            "severity_tone": "error",
-            "text": "cell5: Status unavailable — refresh before starting.",
+            "id": "item:trust-fleet-v1:WyJydW50aW1lIiwicGFuZWwiLG51bGwsIm1hbmFnZWQ6Y2VsbDUiXQ",
+            "severity": "warning",
+            "severity_word": "Warning",
+            "severity_tone": "warning",
+            "text": "It did not answer in time",
+            "detail": "It is asked again by itself.",
             "show": {
               "id": "show",
               "label": "Show",
@@ -114,7 +153,7 @@
                 "kind": "ui",
                 "ui": {
                   "kind": "focus",
-                  "item": "managed:cell5"
+                  "item": "trust-fleet-v1:WyJydW50aW1lIiwicGFuZWwiLG51bGwsIm1hbmFnZWQ6Y2VsbDUiXQ"
                 }
               }
             }
@@ -145,16 +184,20 @@
   },
   "search": {
     "query": "",
-    "placeholder": "Search devices, connections, signals, issues",
-    "matches": 0
+    "placeholder": "Find a device, connection, signal or issue",
+    "matches": 0,
+    "hits": []
   },
   "networks": [],
   "computers": [
     {
       "id": "trust-fleet-v1:WyJob3N0IiwiaG9zdDpsaW5lLXBjIl0",
       "kind": "computer",
+      "here": true,
       "heading": "This computer",
       "platform": "Linux x86_64",
+      "caption": "Linux x86_64",
+      "short": "Linux x86_64",
       "reachability": {
         "word": "Reachable",
         "tone": "ok",
@@ -164,7 +207,7 @@
       "containers": [],
       "runtimes": [
         {
-          "id": "trust-fleet-v1:WyJydW50aW1lIiwiaG9zdDpsaW5lLXBjIixudWxsLCJSRVNPVVJDRSJd",
+          "id": "trust-fleet-v1:WyJydW50aW1lIiwicGFuZWwiLG51bGwsInNpbXVsYXRvciJd",
           "name": "Simulator",
           "icon": "simulator",
           "state": {
@@ -172,14 +215,22 @@
             "tone": "neutral",
             "live": false
           },
+          "started": false,
           "run_target": true,
           "look": "normal",
+          "sub": "No hardware needed",
           "connections": [
             {
-              "id": "trust-fleet-v1:WyJlbmRwb2ludCIsImhvc3Q6bGluZS1wYyIsbnVsbCwiUkVTT1VSQ0UiLCJlbmRwb2ludDpSRVNPVVJDRTpzaW11bGF0ZWQiXQ",
+              "id": "trust-fleet-v1:WyJlbmRwb2ludCIsInBhbmVsIixudWxsLCJzaW11bGF0b3IiLCJlbmRwb2ludDpzaW11bGF0b3I6c2ltdWxhdGVkIl0",
               "protocol": "simulated",
               "protocol_name": "Simulated I/O",
               "name": "Simulated I/O",
+              "state": {
+                "word": "Not running",
+                "tone": "neutral",
+                "live": false
+              },
+              "detail": "Start the Simulator to connect it.",
               "dot": "neutral",
               "live": false,
               "role_word": "I/O",
@@ -202,63 +253,43 @@
                   },
                   {
                     "label": "State",
-                    "value": "Configured",
+                    "value": "Not running",
                     "wide": false
                   },
                   {
                     "label": "Detail",
-                    "value": "runtime is not running.",
+                    "value": "Start the Simulator to connect it.",
                     "wide": false
                   }
                 ]
               },
               "inspector": {
-                "breadcrumb": "Devices & Connections / I/O · endpoint",
-                "kind": "I/O · endpoint",
+                "breadcrumb": "Devices & Connections / Simulated I/O",
+                "kind": "Simulated on the Simulator",
                 "title": "Simulated I/O",
                 "health": {
-                  "word": "Configured",
+                  "word": "Not running",
                   "tone": "neutral",
                   "live": false
                 },
-                "primary": [],
-                "secondary": [
+                "about": "Start the Simulator to connect it.",
+                "tiles": [],
+                "primary": [
                   {
-                    "id": "focus",
-                    "label": "Focus",
+                    "id": "start",
+                    "label": "Start Simulator",
                     "enabled": true,
-                    "emphasis": "secondary",
+                    "emphasis": "primary",
                     "op": {
-                      "kind": "ui",
-                      "ui": {
-                        "kind": "focus",
-                        "item": "trust-fleet-v1:WyJlbmRwb2ludCIsImhvc3Q6bGluZS1wYyIsbnVsbCwiUkVTT1VSQ0UiLCJlbmRwb2ludDpSRVNPVVJDRTpzaW11bGF0ZWQiXQ"
+                      "kind": "host",
+                      "effect": {
+                        "kind": "start_simulator"
                       }
                     }
                   }
                 ],
-                "sections": [
-                  {
-                    "rows": [
-                      {
-                        "label": "Protocol",
-                        "value": "Simulated I/O",
-                        "wide": false
-                      },
-                      {
-                        "label": "Role",
-                        "value": "I/O",
-                        "wide": false
-                      },
-                      {
-                        "label": "State",
-                        "value": "Configured · runtime is not running.",
-                        "tone": "neutral",
-                        "wide": false
-                      }
-                    ]
-                  }
-                ]
+                "secondary": [],
+                "sections": []
               },
               "dimmed": false,
               "hidden": false,
@@ -266,15 +297,73 @@
                 "kind": "connection",
                 "cells": {
                   "belongs_to": "Simulator",
-                  "detail": "runtime is not running.",
+                  "detail": "Start the Simulator to connect it.",
                   "kind": "Connection",
                   "name": "Simulated I/O",
-                  "state": "Configured",
+                  "state": "Not running",
                   "type": "Simulated I/O"
                 }
               }
             }
           ],
+          "branches": [
+            {
+              "id": "trust-fleet-v1:WyJydW50aW1lIiwicGFuZWwiLG51bGwsInNpbXVsYXRvciJd#simulated",
+              "protocol": "simulated",
+              "label": "Simulated",
+              "connection": "trust-fleet-v1:WyJlbmRwb2ludCIsInBhbmVsIixudWxsLCJzaW11bGF0b3IiLCJlbmRwb2ludDpzaW11bGF0b3I6c2ltdWxhdGVkIl0",
+              "wire": {
+                "proven": false,
+                "live": false,
+                "tone": "neutral",
+                "arrow": "none",
+                "secure": false
+              },
+              "cards": [
+                {
+                  "item": "trust-fleet-v1:WyJlbmRwb2ludCIsInBhbmVsIixudWxsLCJzaW11bGF0b3IiLCJlbmRwb2ludDpzaW11bGF0b3I6c2ltdWxhdGVkIl0",
+                  "connection": "trust-fleet-v1:WyJlbmRwb2ludCIsInBhbmVsIixudWxsLCJzaW11bGF0b3IiLCJlbmRwb2ludDpzaW11bGF0b3I6c2ltdWxhdGVkIl0",
+                  "protocol": "simulated",
+                  "name": "Simulated I/O",
+                  "state": {
+                    "word": "Not running",
+                    "tone": "neutral",
+                    "live": false
+                  },
+                  "marks": [],
+                  "wire": {
+                    "proven": false,
+                    "live": false,
+                    "tone": "neutral",
+                    "arrow": "none",
+                    "secure": false
+                  },
+                  "dimmed": false,
+                  "hidden": false
+                }
+              ],
+              "chain": false,
+              "summary": {
+                "word": "1 device",
+                "tone": "neutral",
+                "live": false
+              },
+              "folded": false
+            }
+          ],
+          "services": [],
+          "next": {
+            "id": "start",
+            "label": "Start",
+            "enabled": true,
+            "emphasis": "primary",
+            "op": {
+              "kind": "host",
+              "effect": {
+                "kind": "start_simulator"
+              }
+            }
+          },
           "hover": {
             "title": "Simulator",
             "rows": [
@@ -290,20 +379,22 @@
               },
               {
                 "label": "Detail",
-                "value": "Stopped — start the simulator to run it.",
+                "value": "Runs your program on this computer. No hardware needed.",
                 "wide": false
               }
             ]
           },
           "inspector": {
             "breadcrumb": "Devices & Connections / Runtime",
-            "kind": "Runtime",
+            "kind": "Simulator on this computer",
             "title": "Simulator",
             "health": {
               "word": "Stopped",
               "tone": "neutral",
               "live": false
             },
+            "about": "Runs your program on this computer. No hardware needed.",
+            "tiles": [],
             "primary": [
               {
                 "id": "start",
@@ -329,74 +420,9 @@
                     "kind": "open_live_values"
                   }
                 }
-              },
-              {
-                "id": "debug",
-                "label": "Debug",
-                "enabled": true,
-                "emphasis": "secondary",
-                "op": {
-                  "kind": "host",
-                  "effect": {
-                    "kind": "debug"
-                  }
-                }
-              },
-              {
-                "id": "deploy",
-                "label": "Deploy",
-                "enabled": false,
-                "reason": "Deploy is not available for this target yet.",
-                "emphasis": "quiet",
-                "op": {
-                  "kind": "rust",
-                  "action": "runtime.deploy",
-                  "payload": {
-                    "runtime": "trust-fleet-v1:WyJydW50aW1lIiwiaG9zdDpsaW5lLXBjIixudWxsLCJSRVNPVVJDRSJd"
-                  }
-                }
               }
             ],
             "secondary": [
-              {
-                "id": "set_run_target",
-                "label": "Set as run target",
-                "enabled": true,
-                "emphasis": "secondary",
-                "op": {
-                  "kind": "host",
-                  "effect": {
-                    "kind": "set_run_target",
-                    "id": "simulator"
-                  }
-                }
-              },
-              {
-                "id": "settings",
-                "label": "Settings",
-                "enabled": true,
-                "emphasis": "secondary",
-                "op": {
-                  "kind": "host",
-                  "effect": {
-                    "kind": "open_runtime_settings"
-                  }
-                }
-              },
-              {
-                "id": "identify",
-                "label": "Identify",
-                "enabled": false,
-                "reason": "Identify is unavailable until the runtime answers.",
-                "emphasis": "quiet",
-                "op": {
-                  "kind": "rust",
-                  "action": "runtime.identify",
-                  "payload": {
-                    "runtime": "trust-fleet-v1:WyJydW50aW1lIiwiaG9zdDpsaW5lLXBjIixudWxsLCJSRVNPVVJDRSJd"
-                  }
-                }
-              },
               {
                 "id": "logs",
                 "label": "Logs",
@@ -408,46 +434,11 @@
                     "kind": "open_debug_log"
                   }
                 }
-              },
-              {
-                "id": "focus",
-                "label": "Focus",
-                "enabled": true,
-                "emphasis": "secondary",
-                "op": {
-                  "kind": "ui",
-                  "ui": {
-                    "kind": "focus",
-                    "item": "trust-fleet-v1:WyJydW50aW1lIiwiaG9zdDpsaW5lLXBjIixudWxsLCJSRVNPVVJDRSJd"
-                  }
-                }
               }
             ],
             "sections": [
               {
-                "rows": [
-                  {
-                    "label": "State",
-                    "value": "Stopped · Stopped — start the simulator to run it.",
-                    "tone": "neutral",
-                    "wide": false
-                  },
-                  {
-                    "label": "Run target",
-                    "value": "Selected",
-                    "wide": false
-                  },
-                  {
-                    "label": "Address",
-                    "value": "Local control socket",
-                    "wide": false
-                  },
-                  {
-                    "label": "Connections",
-                    "value": "1",
-                    "wide": false
-                  }
-                ]
+                "rows": []
               }
             ]
           },
@@ -463,75 +454,66 @@
                   "kind": "open",
                   "pane": {
                     "kind": "add",
-                    "runtime": "trust-fleet-v1:WyJydW50aW1lIiwiaG9zdDpsaW5lLXBjIixudWxsLCJSRVNPVVJDRSJd"
+                    "runtime": "trust-fleet-v1:WyJydW50aW1lIiwicGFuZWwiLG51bGwsInNpbXVsYXRvciJd"
                   }
                 }
               }
             },
             {
-              "id": "set_run_target",
-              "label": "Set as run target",
+              "id": "start",
+              "label": "Start",
               "enabled": true,
-              "emphasis": "secondary",
+              "emphasis": "primary",
               "op": {
                 "kind": "host",
                 "effect": {
-                  "kind": "set_run_target",
-                  "id": "simulator"
+                  "kind": "start_simulator"
                 }
               }
             },
             {
-              "id": "settings",
-              "label": "Settings",
-              "enabled": true,
-              "emphasis": "secondary",
+              "id": "live_values",
+              "label": "Live Values",
+              "enabled": false,
+              "reason": "Start the simulator to see its live values.",
+              "emphasis": "quiet",
               "op": {
                 "kind": "host",
                 "effect": {
-                  "kind": "open_runtime_settings"
-                }
-              }
-            },
-            {
-              "id": "focus",
-              "label": "Focus",
-              "enabled": true,
-              "emphasis": "secondary",
-              "op": {
-                "kind": "ui",
-                "ui": {
-                  "kind": "focus",
-                  "item": "trust-fleet-v1:WyJydW50aW1lIiwiaG9zdDpsaW5lLXBjIixudWxsLCJSRVNPVVJDRSJd"
+                  "kind": "open_live_values"
                 }
               }
             }
           ],
-          "slots": [
-            {
-              "id": "add_connection",
-              "label": "Add connection",
-              "enabled": true,
-              "emphasis": "secondary",
-              "op": {
-                "kind": "ui",
-                "ui": {
-                  "kind": "open",
-                  "pane": {
-                    "kind": "add",
-                    "runtime": "trust-fleet-v1:WyJydW50aW1lIiwiaG9zdDpsaW5lLXBjIixudWxsLCJSRVNPVVJDRSJd"
+          "slot": {
+            "label": "Connect a device to the Simulator",
+            "word": "Device",
+            "actions": [
+              {
+                "id": "add_connection",
+                "label": "Connect a device to the Simulator",
+                "enabled": true,
+                "emphasis": "secondary",
+                "op": {
+                  "kind": "ui",
+                  "ui": {
+                    "kind": "open",
+                    "pane": {
+                      "kind": "add",
+                      "runtime": "trust-fleet-v1:WyJydW50aW1lIiwicGFuZWwiLG51bGwsInNpbXVsYXRvciJd"
+                    }
                   }
                 }
               }
-            }
-          ],
+            ]
+          },
           "dimmed": false,
           "hidden": false,
           "list": {
             "kind": "runtime",
             "cells": {
               "belongs_to": "This computer",
-              "detail": "Stopped — start the simulator to run it.",
+              "detail": "Runs your program on this computer. No hardware needed.",
               "kind": "Runtime",
               "name": "Simulator",
               "state": "Stopped",
@@ -540,7 +522,7 @@
           }
         },
         {
-          "id": "trust-fleet-v1:WyJydW50aW1lIiwiaG9zdDpsaW5lLXBjIixudWxsLCJjZWxsMSIsInRjcDovLzEyNy4wLjAuMTo5OTAyIl0",
+          "id": "trust-fleet-v1:WyJydW50aW1lIiwicGFuZWwiLG51bGwsIm1hbmFnZWQ6Y2VsbDEiXQ",
           "name": "cell1",
           "icon": "computer",
           "state": {
@@ -548,15 +530,18 @@
             "tone": "ok",
             "live": true
           },
+          "started": true,
           "cycle": "4.2 ms",
           "address": "127.0.0.1:9902",
           "run_target": false,
           "look": "normal",
           "empty_hint": {
             "title": "No devices yet",
-            "text": "Use + Add to add one, or Discover to scan the network."
+            "text": "Use + Add to add one, or Search for devices."
           },
           "connections": [],
+          "branches": [],
+          "services": [],
           "hover": {
             "title": "cell1",
             "rows": [
@@ -574,23 +559,31 @@
                 "label": "Connections",
                 "value": "0",
                 "wide": false
-              },
-              {
-                "label": "Detail",
-                "value": "Running (managed local runtime).",
-                "wide": false
               }
             ]
           },
           "inspector": {
             "breadcrumb": "Devices & Connections / Runtime",
-            "kind": "Runtime",
+            "kind": "truST runtime on this computer",
             "title": "cell1",
             "health": {
               "word": "Running",
               "tone": "ok",
               "live": true
             },
+            "tiles": [
+              {
+                "label": "Cycle",
+                "value": "4.2 ms",
+                "note": "Longest 4.9 ms"
+              },
+              {
+                "label": "Up for",
+                "value": "6 h 14 min",
+                "note": "No faults",
+                "tone": "ok"
+              }
+            ],
             "primary": [
               {
                 "id": "stop",
@@ -598,24 +591,27 @@
                 "enabled": true,
                 "emphasis": "secondary",
                 "op": {
-                  "kind": "rust",
-                  "action": "runtime.managed_stop",
-                  "payload": {
+                  "kind": "host",
+                  "effect": {
+                    "kind": "managed",
                     "name": "cell1",
-                    "runtime": "trust-fleet-v1:WyJydW50aW1lIiwiaG9zdDpsaW5lLXBjIixudWxsLCJjZWxsMSIsInRjcDovLzEyNy4wLjAuMTo5OTAyIl0"
+                    "action": "stop"
                   }
                 }
               },
               {
                 "id": "live_values",
                 "label": "Live Values",
-                "enabled": false,
-                "reason": "Start this runtime to see its live values.",
-                "emphasis": "quiet",
+                "enabled": true,
+                "emphasis": "secondary",
                 "op": {
                   "kind": "host",
                   "effect": {
-                    "kind": "open_live_values"
+                    "kind": "open_live_values",
+                    "connect": {
+                      "endpoint": "tcp://127.0.0.1:9902",
+                      "label": "cell1"
+                    }
                   }
                 }
               },
@@ -627,22 +623,13 @@
                 "op": {
                   "kind": "host",
                   "effect": {
-                    "kind": "debug",
-                    "endpoint": "tcp://127.0.0.1:9902"
-                  }
-                }
-              },
-              {
-                "id": "deploy",
-                "label": "Deploy",
-                "enabled": false,
-                "reason": "Deploy is not available for this target yet.",
-                "emphasis": "quiet",
-                "op": {
-                  "kind": "rust",
-                  "action": "runtime.deploy",
-                  "payload": {
-                    "runtime": "trust-fleet-v1:WyJydW50aW1lIiwiaG9zdDpsaW5lLXBjIixudWxsLCJjZWxsMSIsInRjcDovLzEyNy4wLjAuMTo5OTAyIl0"
+                    "kind": "control",
+                    "target": {
+                      "id": "cell1",
+                      "endpoint": "tcp://127.0.0.1:9902",
+                      "label": "cell1"
+                    },
+                    "control": "debug"
                   }
                 }
               }
@@ -657,19 +644,30 @@
                   "kind": "host",
                   "effect": {
                     "kind": "set_run_target",
-                    "id": "cell1"
+                    "target": {
+                      "id": "cell1",
+                      "endpoint": "tcp://127.0.0.1:9902",
+                      "label": "cell1"
+                    }
                   }
                 }
               },
               {
-                "id": "settings",
-                "label": "Settings",
+                "id": "restart",
+                "label": "Restart",
                 "enabled": true,
                 "emphasis": "secondary",
+                "confirm": {
+                  "text": "Restart cell1? Its program stops and its outputs take their stop state, then it starts again with the saved settings. RETAIN variables keep their values.",
+                  "confirm": "Restart",
+                  "cancel": "Cancel"
+                },
                 "op": {
                   "kind": "host",
                   "effect": {
-                    "kind": "open_runtime_settings"
+                    "kind": "managed",
+                    "name": "cell1",
+                    "action": "restart"
                   }
                 }
               },
@@ -682,7 +680,7 @@
                   "kind": "rust",
                   "action": "runtime.identify",
                   "payload": {
-                    "runtime": "trust-fleet-v1:WyJydW50aW1lIiwiaG9zdDpsaW5lLXBjIixudWxsLCJjZWxsMSIsInRjcDovLzEyNy4wLjAuMTo5OTAyIl0"
+                    "runtime": "trust-fleet-v1:WyJydW50aW1lIiwicGFuZWwiLG51bGwsIm1hbmFnZWQ6Y2VsbDEiXQ"
                   }
                 }
               },
@@ -692,24 +690,11 @@
                 "enabled": true,
                 "emphasis": "secondary",
                 "op": {
-                  "kind": "rust",
-                  "action": "runtime.managed_logs",
-                  "payload": {
+                  "kind": "host",
+                  "effect": {
+                    "kind": "managed",
                     "name": "cell1",
-                    "runtime": "trust-fleet-v1:WyJydW50aW1lIiwiaG9zdDpsaW5lLXBjIixudWxsLCJjZWxsMSIsInRjcDovLzEyNy4wLjAuMTo5OTAyIl0"
-                  }
-                }
-              },
-              {
-                "id": "focus",
-                "label": "Focus",
-                "enabled": true,
-                "emphasis": "secondary",
-                "op": {
-                  "kind": "ui",
-                  "ui": {
-                    "kind": "focus",
-                    "item": "trust-fleet-v1:WyJydW50aW1lIiwiaG9zdDpsaW5lLXBjIixudWxsLCJjZWxsMSIsInRjcDovLzEyNy4wLjAuMTo5OTAyIl0"
+                    "action": "logs"
                   }
                 }
               }
@@ -718,46 +703,10 @@
               {
                 "rows": [
                   {
-                    "label": "State",
-                    "value": "Running · Running (managed local runtime).",
-                    "tone": "ok",
-                    "wide": false
-                  },
-                  {
-                    "label": "Run target",
-                    "value": "Not selected",
-                    "wide": false
-                  },
-                  {
-                    "label": "Cycle",
-                    "value": "4.2 ms · max 4.9 ms",
-                    "wide": false
-                  },
-                  {
                     "label": "Address",
                     "value": "127.0.0.1:9902",
                     "wide": false,
                     "copy": "127.0.0.1:9902"
-                  },
-                  {
-                    "label": "Up for",
-                    "value": "6 h 14 min",
-                    "wide": false
-                  },
-                  {
-                    "label": "Faults",
-                    "value": "0 faults",
-                    "wide": false
-                  },
-                  {
-                    "label": "Access",
-                    "value": "Admin · may write and force",
-                    "wide": false
-                  },
-                  {
-                    "label": "Connections",
-                    "value": "0",
-                    "wide": false
                   }
                 ]
               }
@@ -775,8 +724,56 @@
                   "kind": "open",
                   "pane": {
                     "kind": "add",
-                    "runtime": "trust-fleet-v1:WyJydW50aW1lIiwiaG9zdDpsaW5lLXBjIixudWxsLCJjZWxsMSIsInRjcDovLzEyNy4wLjAuMTo5OTAyIl0"
+                    "runtime": "trust-fleet-v1:WyJydW50aW1lIiwicGFuZWwiLG51bGwsIm1hbmFnZWQ6Y2VsbDEiXQ"
                   }
+                }
+              }
+            },
+            {
+              "id": "stop",
+              "label": "Stop",
+              "enabled": true,
+              "emphasis": "secondary",
+              "op": {
+                "kind": "host",
+                "effect": {
+                  "kind": "managed",
+                  "name": "cell1",
+                  "action": "stop"
+                }
+              }
+            },
+            {
+              "id": "live_values",
+              "label": "Live Values",
+              "enabled": true,
+              "emphasis": "secondary",
+              "op": {
+                "kind": "host",
+                "effect": {
+                  "kind": "open_live_values",
+                  "connect": {
+                    "endpoint": "tcp://127.0.0.1:9902",
+                    "label": "cell1"
+                  }
+                }
+              }
+            },
+            {
+              "id": "debug",
+              "label": "Debug",
+              "enabled": true,
+              "emphasis": "secondary",
+              "op": {
+                "kind": "host",
+                "effect": {
+                  "kind": "control",
+                  "target": {
+                    "id": "cell1",
+                    "endpoint": "tcp://127.0.0.1:9902",
+                    "label": "cell1"
+                  },
+                  "control": "debug"
                 }
               }
             },
@@ -789,54 +786,37 @@
                 "kind": "host",
                 "effect": {
                   "kind": "set_run_target",
-                  "id": "cell1"
-                }
-              }
-            },
-            {
-              "id": "settings",
-              "label": "Settings",
-              "enabled": true,
-              "emphasis": "secondary",
-              "op": {
-                "kind": "host",
-                "effect": {
-                  "kind": "open_runtime_settings"
-                }
-              }
-            },
-            {
-              "id": "focus",
-              "label": "Focus",
-              "enabled": true,
-              "emphasis": "secondary",
-              "op": {
-                "kind": "ui",
-                "ui": {
-                  "kind": "focus",
-                  "item": "trust-fleet-v1:WyJydW50aW1lIiwiaG9zdDpsaW5lLXBjIixudWxsLCJjZWxsMSIsInRjcDovLzEyNy4wLjAuMTo5OTAyIl0"
-                }
-              }
-            }
-          ],
-          "slots": [
-            {
-              "id": "add_connection",
-              "label": "Add connection",
-              "enabled": true,
-              "emphasis": "secondary",
-              "op": {
-                "kind": "ui",
-                "ui": {
-                  "kind": "open",
-                  "pane": {
-                    "kind": "add",
-                    "runtime": "trust-fleet-v1:WyJydW50aW1lIiwiaG9zdDpsaW5lLXBjIixudWxsLCJjZWxsMSIsInRjcDovLzEyNy4wLjAuMTo5OTAyIl0"
+                  "target": {
+                    "id": "cell1",
+                    "endpoint": "tcp://127.0.0.1:9902",
+                    "label": "cell1"
                   }
                 }
               }
             }
           ],
+          "slot": {
+            "label": "Connect a device to cell1",
+            "word": "Device",
+            "actions": [
+              {
+                "id": "add_connection",
+                "label": "Connect a device to cell1",
+                "enabled": true,
+                "emphasis": "secondary",
+                "op": {
+                  "kind": "ui",
+                  "ui": {
+                    "kind": "open",
+                    "pane": {
+                      "kind": "add",
+                      "runtime": "trust-fleet-v1:WyJydW50aW1lIiwicGFuZWwiLG51bGwsIm1hbmFnZWQ6Y2VsbDEiXQ"
+                    }
+                  }
+                }
+              }
+            ]
+          },
           "dimmed": false,
           "hidden": false,
           "list": {
@@ -844,7 +824,6 @@
             "cells": {
               "address": "127.0.0.1:9902",
               "belongs_to": "This computer",
-              "detail": "Running (managed local runtime).",
               "kind": "Runtime",
               "name": "cell1",
               "state": "Running",
@@ -853,7 +832,7 @@
           }
         },
         {
-          "id": "managed:cell2",
+          "id": "trust-fleet-v1:WyJydW50aW1lIiwicGFuZWwiLG51bGwsIm1hbmFnZWQ6Y2VsbDIiXQ",
           "name": "cell2",
           "icon": "computer",
           "state": {
@@ -861,21 +840,33 @@
             "tone": "neutral",
             "live": false
           },
+          "started": false,
           "address": "127.0.0.1:9903",
           "run_target": false,
           "look": "normal",
           "connections": [],
+          "branches": [],
+          "services": [],
+          "next": {
+            "id": "start",
+            "label": "Start",
+            "enabled": true,
+            "emphasis": "primary",
+            "op": {
+              "kind": "host",
+              "effect": {
+                "kind": "managed",
+                "name": "cell2",
+                "action": "start"
+              }
+            }
+          },
           "hover": {
             "title": "cell2",
             "rows": [
               {
                 "label": "State",
                 "value": "Stopped",
-                "wide": false
-              },
-              {
-                "label": "Mode",
-                "value": "Managed",
                 "wide": false
               },
               {
@@ -887,23 +878,19 @@
                 "label": "Connections",
                 "value": "0",
                 "wide": false
-              },
-              {
-                "label": "Detail",
-                "value": "Choose Start to run this program.",
-                "wide": false
               }
             ]
           },
           "inspector": {
             "breadcrumb": "Devices & Connections / Runtime",
-            "kind": "Runtime",
+            "kind": "truST runtime on this computer",
             "title": "cell2",
             "health": {
               "word": "Stopped",
               "tone": "neutral",
               "live": false
             },
+            "tiles": [],
             "primary": [
               {
                 "id": "start",
@@ -911,11 +898,11 @@
                 "enabled": true,
                 "emphasis": "primary",
                 "op": {
-                  "kind": "rust",
-                  "action": "runtime.managed_start",
-                  "payload": {
+                  "kind": "host",
+                  "effect": {
+                    "kind": "managed",
                     "name": "cell2",
-                    "runtime": "managed:cell2"
+                    "action": "start"
                   }
                 }
               },
@@ -928,35 +915,11 @@
                 "op": {
                   "kind": "host",
                   "effect": {
-                    "kind": "open_live_values"
-                  }
-                }
-              },
-              {
-                "id": "debug",
-                "label": "Debug",
-                "enabled": false,
-                "reason": "Debug is unavailable until the target is reachable.",
-                "emphasis": "quiet",
-                "op": {
-                  "kind": "host",
-                  "effect": {
-                    "kind": "debug",
-                    "endpoint": "tcp://127.0.0.1:9903"
-                  }
-                }
-              },
-              {
-                "id": "deploy",
-                "label": "Deploy",
-                "enabled": false,
-                "reason": "Deploy is not available for this target yet.",
-                "emphasis": "quiet",
-                "op": {
-                  "kind": "rust",
-                  "action": "runtime.deploy",
-                  "payload": {
-                    "runtime": "managed:cell2"
+                    "kind": "open_live_values",
+                    "connect": {
+                      "endpoint": "tcp://127.0.0.1:9903",
+                      "label": "cell2"
+                    }
                   }
                 }
               }
@@ -971,33 +934,11 @@
                   "kind": "host",
                   "effect": {
                     "kind": "set_run_target",
-                    "id": "cell2"
-                  }
-                }
-              },
-              {
-                "id": "settings",
-                "label": "Settings",
-                "enabled": true,
-                "emphasis": "secondary",
-                "op": {
-                  "kind": "host",
-                  "effect": {
-                    "kind": "open_runtime_settings"
-                  }
-                }
-              },
-              {
-                "id": "identify",
-                "label": "Identify",
-                "enabled": false,
-                "reason": "Identify is unavailable until the runtime answers.",
-                "emphasis": "quiet",
-                "op": {
-                  "kind": "rust",
-                  "action": "runtime.identify",
-                  "payload": {
-                    "runtime": "managed:cell2"
+                    "target": {
+                      "id": "cell2",
+                      "endpoint": "tcp://127.0.0.1:9903",
+                      "label": "cell2"
+                    }
                   }
                 }
               },
@@ -1007,24 +948,11 @@
                 "enabled": true,
                 "emphasis": "secondary",
                 "op": {
-                  "kind": "rust",
-                  "action": "runtime.managed_logs",
-                  "payload": {
+                  "kind": "host",
+                  "effect": {
+                    "kind": "managed",
                     "name": "cell2",
-                    "runtime": "managed:cell2"
-                  }
-                }
-              },
-              {
-                "id": "focus",
-                "label": "Focus",
-                "enabled": true,
-                "emphasis": "secondary",
-                "op": {
-                  "kind": "ui",
-                  "ui": {
-                    "kind": "focus",
-                    "item": "managed:cell2"
+                    "action": "logs"
                   }
                 }
               }
@@ -1033,31 +961,10 @@
               {
                 "rows": [
                   {
-                    "label": "State",
-                    "value": "Stopped · Choose Start to run this program.",
-                    "tone": "neutral",
-                    "wide": false
-                  },
-                  {
-                    "label": "Run target",
-                    "value": "Not selected",
-                    "wide": false
-                  },
-                  {
-                    "label": "Mode",
-                    "value": "Managed",
-                    "wide": false
-                  },
-                  {
                     "label": "Address",
                     "value": "127.0.0.1:9903",
                     "wide": false,
                     "copy": "127.0.0.1:9903"
-                  },
-                  {
-                    "label": "Connections",
-                    "value": "0",
-                    "wide": false
                   }
                 ]
               }
@@ -1075,7 +982,38 @@
                   "kind": "open",
                   "pane": {
                     "kind": "add",
-                    "runtime": "managed:cell2"
+                    "runtime": "trust-fleet-v1:WyJydW50aW1lIiwicGFuZWwiLG51bGwsIm1hbmFnZWQ6Y2VsbDIiXQ"
+                  }
+                }
+              }
+            },
+            {
+              "id": "start",
+              "label": "Start",
+              "enabled": true,
+              "emphasis": "primary",
+              "op": {
+                "kind": "host",
+                "effect": {
+                  "kind": "managed",
+                  "name": "cell2",
+                  "action": "start"
+                }
+              }
+            },
+            {
+              "id": "live_values",
+              "label": "Live Values",
+              "enabled": false,
+              "reason": "Start this runtime to see its live values.",
+              "emphasis": "quiet",
+              "op": {
+                "kind": "host",
+                "effect": {
+                  "kind": "open_live_values",
+                  "connect": {
+                    "endpoint": "tcp://127.0.0.1:9903",
+                    "label": "cell2"
                   }
                 }
               }
@@ -1089,54 +1027,37 @@
                 "kind": "host",
                 "effect": {
                   "kind": "set_run_target",
-                  "id": "cell2"
-                }
-              }
-            },
-            {
-              "id": "settings",
-              "label": "Settings",
-              "enabled": true,
-              "emphasis": "secondary",
-              "op": {
-                "kind": "host",
-                "effect": {
-                  "kind": "open_runtime_settings"
-                }
-              }
-            },
-            {
-              "id": "focus",
-              "label": "Focus",
-              "enabled": true,
-              "emphasis": "secondary",
-              "op": {
-                "kind": "ui",
-                "ui": {
-                  "kind": "focus",
-                  "item": "managed:cell2"
-                }
-              }
-            }
-          ],
-          "slots": [
-            {
-              "id": "add_connection",
-              "label": "Add connection",
-              "enabled": true,
-              "emphasis": "secondary",
-              "op": {
-                "kind": "ui",
-                "ui": {
-                  "kind": "open",
-                  "pane": {
-                    "kind": "add",
-                    "runtime": "managed:cell2"
+                  "target": {
+                    "id": "cell2",
+                    "endpoint": "tcp://127.0.0.1:9903",
+                    "label": "cell2"
                   }
                 }
               }
             }
           ],
+          "slot": {
+            "label": "Connect a device to cell2",
+            "word": "Device",
+            "actions": [
+              {
+                "id": "add_connection",
+                "label": "Connect a device to cell2",
+                "enabled": true,
+                "emphasis": "secondary",
+                "op": {
+                  "kind": "ui",
+                  "ui": {
+                    "kind": "open",
+                    "pane": {
+                      "kind": "add",
+                      "runtime": "trust-fleet-v1:WyJydW50aW1lIiwicGFuZWwiLG51bGwsIm1hbmFnZWQ6Y2VsbDIiXQ"
+                    }
+                  }
+                }
+              }
+            ]
+          },
           "dimmed": false,
           "hidden": false,
           "list": {
@@ -1144,7 +1065,6 @@
             "cells": {
               "address": "127.0.0.1:9903",
               "belongs_to": "This computer",
-              "detail": "Choose Start to run this program.",
               "kind": "Runtime",
               "name": "cell2",
               "state": "Stopped",
@@ -1153,7 +1073,7 @@
           }
         },
         {
-          "id": "managed:cell3",
+          "id": "trust-fleet-v1:WyJydW50aW1lIiwicGFuZWwiLG51bGwsIm1hbmFnZWQ6Y2VsbDMiXQ",
           "name": "cell3",
           "icon": "computer",
           "state": {
@@ -1161,21 +1081,19 @@
             "tone": "neutral",
             "live": false
           },
+          "started": false,
           "address": "127.0.0.1:9904",
           "run_target": false,
           "look": "pending",
           "connections": [],
+          "branches": [],
+          "services": [],
           "hover": {
             "title": "cell3",
             "rows": [
               {
                 "label": "State",
                 "value": "Starting",
-                "wide": false
-              },
-              {
-                "label": "Mode",
-                "value": "Managed",
                 "wide": false
               },
               {
@@ -1187,23 +1105,19 @@
                 "label": "Connections",
                 "value": "0",
                 "wide": false
-              },
-              {
-                "label": "Detail",
-                "value": "Starting managed local runtime…",
-                "wide": false
               }
             ]
           },
           "inspector": {
             "breadcrumb": "Devices & Connections / Runtime",
-            "kind": "Runtime",
+            "kind": "truST runtime on this computer",
             "title": "cell3",
             "health": {
               "word": "Starting",
               "tone": "neutral",
               "live": false
             },
+            "tiles": [],
             "primary": [
               {
                 "id": "start",
@@ -1212,11 +1126,11 @@
                 "reason": "Wait until the runtime has started or stopped.",
                 "emphasis": "quiet",
                 "op": {
-                  "kind": "rust",
-                  "action": "runtime.managed_start",
-                  "payload": {
+                  "kind": "host",
+                  "effect": {
+                    "kind": "managed",
                     "name": "cell3",
-                    "runtime": "managed:cell3"
+                    "action": "start"
                   }
                 }
               },
@@ -1229,35 +1143,11 @@
                 "op": {
                   "kind": "host",
                   "effect": {
-                    "kind": "open_live_values"
-                  }
-                }
-              },
-              {
-                "id": "debug",
-                "label": "Debug",
-                "enabled": false,
-                "reason": "Debug is unavailable until the target is reachable.",
-                "emphasis": "quiet",
-                "op": {
-                  "kind": "host",
-                  "effect": {
-                    "kind": "debug",
-                    "endpoint": "tcp://127.0.0.1:9904"
-                  }
-                }
-              },
-              {
-                "id": "deploy",
-                "label": "Deploy",
-                "enabled": false,
-                "reason": "Deploy is not available for this target yet.",
-                "emphasis": "quiet",
-                "op": {
-                  "kind": "rust",
-                  "action": "runtime.deploy",
-                  "payload": {
-                    "runtime": "managed:cell3"
+                    "kind": "open_live_values",
+                    "connect": {
+                      "endpoint": "tcp://127.0.0.1:9904",
+                      "label": "cell3"
+                    }
                   }
                 }
               }
@@ -1272,33 +1162,11 @@
                   "kind": "host",
                   "effect": {
                     "kind": "set_run_target",
-                    "id": "cell3"
-                  }
-                }
-              },
-              {
-                "id": "settings",
-                "label": "Settings",
-                "enabled": true,
-                "emphasis": "secondary",
-                "op": {
-                  "kind": "host",
-                  "effect": {
-                    "kind": "open_runtime_settings"
-                  }
-                }
-              },
-              {
-                "id": "identify",
-                "label": "Identify",
-                "enabled": false,
-                "reason": "Identify is unavailable until the runtime answers.",
-                "emphasis": "quiet",
-                "op": {
-                  "kind": "rust",
-                  "action": "runtime.identify",
-                  "payload": {
-                    "runtime": "managed:cell3"
+                    "target": {
+                      "id": "cell3",
+                      "endpoint": "tcp://127.0.0.1:9904",
+                      "label": "cell3"
+                    }
                   }
                 }
               },
@@ -1308,24 +1176,11 @@
                 "enabled": true,
                 "emphasis": "secondary",
                 "op": {
-                  "kind": "rust",
-                  "action": "runtime.managed_logs",
-                  "payload": {
+                  "kind": "host",
+                  "effect": {
+                    "kind": "managed",
                     "name": "cell3",
-                    "runtime": "managed:cell3"
-                  }
-                }
-              },
-              {
-                "id": "focus",
-                "label": "Focus",
-                "enabled": true,
-                "emphasis": "secondary",
-                "op": {
-                  "kind": "ui",
-                  "ui": {
-                    "kind": "focus",
-                    "item": "managed:cell3"
+                    "action": "logs"
                   }
                 }
               }
@@ -1334,31 +1189,10 @@
               {
                 "rows": [
                   {
-                    "label": "State",
-                    "value": "Starting · Starting managed local runtime…",
-                    "tone": "neutral",
-                    "wide": false
-                  },
-                  {
-                    "label": "Run target",
-                    "value": "Not selected",
-                    "wide": false
-                  },
-                  {
-                    "label": "Mode",
-                    "value": "Managed",
-                    "wide": false
-                  },
-                  {
                     "label": "Address",
                     "value": "127.0.0.1:9904",
                     "wide": false,
                     "copy": "127.0.0.1:9904"
-                  },
-                  {
-                    "label": "Connections",
-                    "value": "0",
-                    "wide": false
                   }
                 ]
               }
@@ -1376,7 +1210,39 @@
                   "kind": "open",
                   "pane": {
                     "kind": "add",
-                    "runtime": "managed:cell3"
+                    "runtime": "trust-fleet-v1:WyJydW50aW1lIiwicGFuZWwiLG51bGwsIm1hbmFnZWQ6Y2VsbDMiXQ"
+                  }
+                }
+              }
+            },
+            {
+              "id": "start",
+              "label": "Updating…",
+              "enabled": false,
+              "reason": "Wait until the runtime has started or stopped.",
+              "emphasis": "quiet",
+              "op": {
+                "kind": "host",
+                "effect": {
+                  "kind": "managed",
+                  "name": "cell3",
+                  "action": "start"
+                }
+              }
+            },
+            {
+              "id": "live_values",
+              "label": "Live Values",
+              "enabled": false,
+              "reason": "Start this runtime to see its live values.",
+              "emphasis": "quiet",
+              "op": {
+                "kind": "host",
+                "effect": {
+                  "kind": "open_live_values",
+                  "connect": {
+                    "endpoint": "tcp://127.0.0.1:9904",
+                    "label": "cell3"
                   }
                 }
               }
@@ -1390,54 +1256,37 @@
                 "kind": "host",
                 "effect": {
                   "kind": "set_run_target",
-                  "id": "cell3"
-                }
-              }
-            },
-            {
-              "id": "settings",
-              "label": "Settings",
-              "enabled": true,
-              "emphasis": "secondary",
-              "op": {
-                "kind": "host",
-                "effect": {
-                  "kind": "open_runtime_settings"
-                }
-              }
-            },
-            {
-              "id": "focus",
-              "label": "Focus",
-              "enabled": true,
-              "emphasis": "secondary",
-              "op": {
-                "kind": "ui",
-                "ui": {
-                  "kind": "focus",
-                  "item": "managed:cell3"
-                }
-              }
-            }
-          ],
-          "slots": [
-            {
-              "id": "add_connection",
-              "label": "Add connection",
-              "enabled": true,
-              "emphasis": "secondary",
-              "op": {
-                "kind": "ui",
-                "ui": {
-                  "kind": "open",
-                  "pane": {
-                    "kind": "add",
-                    "runtime": "managed:cell3"
+                  "target": {
+                    "id": "cell3",
+                    "endpoint": "tcp://127.0.0.1:9904",
+                    "label": "cell3"
                   }
                 }
               }
             }
           ],
+          "slot": {
+            "label": "Connect a device to cell3",
+            "word": "Device",
+            "actions": [
+              {
+                "id": "add_connection",
+                "label": "Connect a device to cell3",
+                "enabled": true,
+                "emphasis": "secondary",
+                "op": {
+                  "kind": "ui",
+                  "ui": {
+                    "kind": "open",
+                    "pane": {
+                      "kind": "add",
+                      "runtime": "trust-fleet-v1:WyJydW50aW1lIiwicGFuZWwiLG51bGwsIm1hbmFnZWQ6Y2VsbDMiXQ"
+                    }
+                  }
+                }
+              }
+            ]
+          },
           "dimmed": false,
           "hidden": false,
           "list": {
@@ -1445,7 +1294,6 @@
             "cells": {
               "address": "127.0.0.1:9904",
               "belongs_to": "This computer",
-              "detail": "Starting managed local runtime…",
               "kind": "Runtime",
               "name": "cell3",
               "state": "Starting",
@@ -1454,7 +1302,7 @@
           }
         },
         {
-          "id": "managed:cell4",
+          "id": "trust-fleet-v1:WyJydW50aW1lIiwicGFuZWwiLG51bGwsIm1hbmFnZWQ6Y2VsbDQiXQ",
           "name": "cell4",
           "icon": "computer",
           "state": {
@@ -1462,21 +1310,19 @@
             "tone": "neutral",
             "live": false
           },
+          "started": false,
           "address": "127.0.0.1:9905",
           "run_target": false,
           "look": "pending",
           "connections": [],
+          "branches": [],
+          "services": [],
           "hover": {
             "title": "cell4",
             "rows": [
               {
                 "label": "State",
                 "value": "Stopping",
-                "wide": false
-              },
-              {
-                "label": "Mode",
-                "value": "Managed",
                 "wide": false
               },
               {
@@ -1488,23 +1334,19 @@
                 "label": "Connections",
                 "value": "0",
                 "wide": false
-              },
-              {
-                "label": "Detail",
-                "value": "Stopping managed local runtime…",
-                "wide": false
               }
             ]
           },
           "inspector": {
             "breadcrumb": "Devices & Connections / Runtime",
-            "kind": "Runtime",
+            "kind": "truST runtime on this computer",
             "title": "cell4",
             "health": {
               "word": "Stopping",
               "tone": "neutral",
               "live": false
             },
+            "tiles": [],
             "primary": [
               {
                 "id": "stop",
@@ -1513,11 +1355,11 @@
                 "reason": "Wait until the runtime has started or stopped.",
                 "emphasis": "quiet",
                 "op": {
-                  "kind": "rust",
-                  "action": "runtime.managed_stop",
-                  "payload": {
+                  "kind": "host",
+                  "effect": {
+                    "kind": "managed",
                     "name": "cell4",
-                    "runtime": "managed:cell4"
+                    "action": "stop"
                   }
                 }
               },
@@ -1530,35 +1372,11 @@
                 "op": {
                   "kind": "host",
                   "effect": {
-                    "kind": "open_live_values"
-                  }
-                }
-              },
-              {
-                "id": "debug",
-                "label": "Debug",
-                "enabled": false,
-                "reason": "Debug is unavailable until the target is reachable.",
-                "emphasis": "quiet",
-                "op": {
-                  "kind": "host",
-                  "effect": {
-                    "kind": "debug",
-                    "endpoint": "tcp://127.0.0.1:9905"
-                  }
-                }
-              },
-              {
-                "id": "deploy",
-                "label": "Deploy",
-                "enabled": false,
-                "reason": "Deploy is not available for this target yet.",
-                "emphasis": "quiet",
-                "op": {
-                  "kind": "rust",
-                  "action": "runtime.deploy",
-                  "payload": {
-                    "runtime": "managed:cell4"
+                    "kind": "open_live_values",
+                    "connect": {
+                      "endpoint": "tcp://127.0.0.1:9905",
+                      "label": "cell4"
+                    }
                   }
                 }
               }
@@ -1573,33 +1391,11 @@
                   "kind": "host",
                   "effect": {
                     "kind": "set_run_target",
-                    "id": "cell4"
-                  }
-                }
-              },
-              {
-                "id": "settings",
-                "label": "Settings",
-                "enabled": true,
-                "emphasis": "secondary",
-                "op": {
-                  "kind": "host",
-                  "effect": {
-                    "kind": "open_runtime_settings"
-                  }
-                }
-              },
-              {
-                "id": "identify",
-                "label": "Identify",
-                "enabled": false,
-                "reason": "Identify is unavailable until the runtime answers.",
-                "emphasis": "quiet",
-                "op": {
-                  "kind": "rust",
-                  "action": "runtime.identify",
-                  "payload": {
-                    "runtime": "managed:cell4"
+                    "target": {
+                      "id": "cell4",
+                      "endpoint": "tcp://127.0.0.1:9905",
+                      "label": "cell4"
+                    }
                   }
                 }
               },
@@ -1609,24 +1405,11 @@
                 "enabled": true,
                 "emphasis": "secondary",
                 "op": {
-                  "kind": "rust",
-                  "action": "runtime.managed_logs",
-                  "payload": {
+                  "kind": "host",
+                  "effect": {
+                    "kind": "managed",
                     "name": "cell4",
-                    "runtime": "managed:cell4"
-                  }
-                }
-              },
-              {
-                "id": "focus",
-                "label": "Focus",
-                "enabled": true,
-                "emphasis": "secondary",
-                "op": {
-                  "kind": "ui",
-                  "ui": {
-                    "kind": "focus",
-                    "item": "managed:cell4"
+                    "action": "logs"
                   }
                 }
               }
@@ -1635,31 +1418,10 @@
               {
                 "rows": [
                   {
-                    "label": "State",
-                    "value": "Stopping · Stopping managed local runtime…",
-                    "tone": "neutral",
-                    "wide": false
-                  },
-                  {
-                    "label": "Run target",
-                    "value": "Not selected",
-                    "wide": false
-                  },
-                  {
-                    "label": "Mode",
-                    "value": "Managed",
-                    "wide": false
-                  },
-                  {
                     "label": "Address",
                     "value": "127.0.0.1:9905",
                     "wide": false,
                     "copy": "127.0.0.1:9905"
-                  },
-                  {
-                    "label": "Connections",
-                    "value": "0",
-                    "wide": false
                   }
                 ]
               }
@@ -1677,7 +1439,39 @@
                   "kind": "open",
                   "pane": {
                     "kind": "add",
-                    "runtime": "managed:cell4"
+                    "runtime": "trust-fleet-v1:WyJydW50aW1lIiwicGFuZWwiLG51bGwsIm1hbmFnZWQ6Y2VsbDQiXQ"
+                  }
+                }
+              }
+            },
+            {
+              "id": "stop",
+              "label": "Updating…",
+              "enabled": false,
+              "reason": "Wait until the runtime has started or stopped.",
+              "emphasis": "quiet",
+              "op": {
+                "kind": "host",
+                "effect": {
+                  "kind": "managed",
+                  "name": "cell4",
+                  "action": "stop"
+                }
+              }
+            },
+            {
+              "id": "live_values",
+              "label": "Live Values",
+              "enabled": false,
+              "reason": "Start this runtime to see its live values.",
+              "emphasis": "quiet",
+              "op": {
+                "kind": "host",
+                "effect": {
+                  "kind": "open_live_values",
+                  "connect": {
+                    "endpoint": "tcp://127.0.0.1:9905",
+                    "label": "cell4"
                   }
                 }
               }
@@ -1691,54 +1485,37 @@
                 "kind": "host",
                 "effect": {
                   "kind": "set_run_target",
-                  "id": "cell4"
-                }
-              }
-            },
-            {
-              "id": "settings",
-              "label": "Settings",
-              "enabled": true,
-              "emphasis": "secondary",
-              "op": {
-                "kind": "host",
-                "effect": {
-                  "kind": "open_runtime_settings"
-                }
-              }
-            },
-            {
-              "id": "focus",
-              "label": "Focus",
-              "enabled": true,
-              "emphasis": "secondary",
-              "op": {
-                "kind": "ui",
-                "ui": {
-                  "kind": "focus",
-                  "item": "managed:cell4"
-                }
-              }
-            }
-          ],
-          "slots": [
-            {
-              "id": "add_connection",
-              "label": "Add connection",
-              "enabled": true,
-              "emphasis": "secondary",
-              "op": {
-                "kind": "ui",
-                "ui": {
-                  "kind": "open",
-                  "pane": {
-                    "kind": "add",
-                    "runtime": "managed:cell4"
+                  "target": {
+                    "id": "cell4",
+                    "endpoint": "tcp://127.0.0.1:9905",
+                    "label": "cell4"
                   }
                 }
               }
             }
           ],
+          "slot": {
+            "label": "Connect a device to cell4",
+            "word": "Device",
+            "actions": [
+              {
+                "id": "add_connection",
+                "label": "Connect a device to cell4",
+                "enabled": true,
+                "emphasis": "secondary",
+                "op": {
+                  "kind": "ui",
+                  "ui": {
+                    "kind": "open",
+                    "pane": {
+                      "kind": "add",
+                      "runtime": "trust-fleet-v1:WyJydW50aW1lIiwicGFuZWwiLG51bGwsIm1hbmFnZWQ6Y2VsbDQiXQ"
+                    }
+                  }
+                }
+              }
+            ]
+          },
           "dimmed": false,
           "hidden": false,
           "list": {
@@ -1746,7 +1523,6 @@
             "cells": {
               "address": "127.0.0.1:9905",
               "belongs_to": "This computer",
-              "detail": "Stopping managed local runtime…",
               "kind": "Runtime",
               "name": "cell4",
               "state": "Stopping",
@@ -1755,29 +1531,27 @@
           }
         },
         {
-          "id": "managed:cell5",
+          "id": "trust-fleet-v1:WyJydW50aW1lIiwicGFuZWwiLG51bGwsIm1hbmFnZWQ6Y2VsbDUiXQ",
           "name": "cell5",
           "icon": "computer",
           "state": {
-            "word": "Status unavailable",
-            "tone": "error",
+            "word": "No answer",
+            "tone": "warning",
             "live": false
           },
+          "started": false,
           "address": "127.0.0.1:9906",
           "run_target": false,
-          "look": "normal",
+          "look": "pending",
           "connections": [],
+          "branches": [],
+          "services": [],
           "hover": {
             "title": "cell5",
             "rows": [
               {
                 "label": "State",
-                "value": "Status unavailable",
-                "wide": false
-              },
-              {
-                "label": "Mode",
-                "value": "Managed",
+                "value": "No answer",
                 "wide": false
               },
               {
@@ -1792,20 +1566,27 @@
               },
               {
                 "label": "Detail",
-                "value": "Status unavailable — refresh before starting.",
+                "value": "It did not answer in time",
                 "wide": false
               }
             ]
           },
           "inspector": {
             "breadcrumb": "Devices & Connections / Runtime",
-            "kind": "Runtime",
+            "kind": "truST runtime on this computer",
             "title": "cell5",
             "health": {
-              "word": "Status unavailable",
-              "tone": "error",
+              "word": "No answer",
+              "tone": "warning",
               "live": false
             },
+            "problem": {
+              "tone": "warning",
+              "title": "It did not answer in time",
+              "text": "It is asked again by itself.",
+              "fix": []
+            },
+            "tiles": [],
             "primary": [
               {
                 "id": "start",
@@ -1814,11 +1595,11 @@
                 "reason": "Status unavailable — refresh before starting.",
                 "emphasis": "quiet",
                 "op": {
-                  "kind": "rust",
-                  "action": "runtime.managed_start",
-                  "payload": {
+                  "kind": "host",
+                  "effect": {
+                    "kind": "managed",
                     "name": "cell5",
-                    "runtime": "managed:cell5"
+                    "action": "start"
                   }
                 }
               },
@@ -1831,35 +1612,11 @@
                 "op": {
                   "kind": "host",
                   "effect": {
-                    "kind": "open_live_values"
-                  }
-                }
-              },
-              {
-                "id": "debug",
-                "label": "Debug",
-                "enabled": false,
-                "reason": "Debug is unavailable until the target is reachable.",
-                "emphasis": "quiet",
-                "op": {
-                  "kind": "host",
-                  "effect": {
-                    "kind": "debug",
-                    "endpoint": "tcp://127.0.0.1:9906"
-                  }
-                }
-              },
-              {
-                "id": "deploy",
-                "label": "Deploy",
-                "enabled": false,
-                "reason": "Deploy is not available for this target yet.",
-                "emphasis": "quiet",
-                "op": {
-                  "kind": "rust",
-                  "action": "runtime.deploy",
-                  "payload": {
-                    "runtime": "managed:cell5"
+                    "kind": "open_live_values",
+                    "connect": {
+                      "endpoint": "tcp://127.0.0.1:9906",
+                      "label": "cell5"
+                    }
                   }
                 }
               }
@@ -1874,33 +1631,11 @@
                   "kind": "host",
                   "effect": {
                     "kind": "set_run_target",
-                    "id": "cell5"
-                  }
-                }
-              },
-              {
-                "id": "settings",
-                "label": "Settings",
-                "enabled": true,
-                "emphasis": "secondary",
-                "op": {
-                  "kind": "host",
-                  "effect": {
-                    "kind": "open_runtime_settings"
-                  }
-                }
-              },
-              {
-                "id": "identify",
-                "label": "Identify",
-                "enabled": false,
-                "reason": "Identify is unavailable until the runtime answers.",
-                "emphasis": "quiet",
-                "op": {
-                  "kind": "rust",
-                  "action": "runtime.identify",
-                  "payload": {
-                    "runtime": "managed:cell5"
+                    "target": {
+                      "id": "cell5",
+                      "endpoint": "tcp://127.0.0.1:9906",
+                      "label": "cell5"
+                    }
                   }
                 }
               },
@@ -1910,24 +1645,11 @@
                 "enabled": true,
                 "emphasis": "secondary",
                 "op": {
-                  "kind": "rust",
-                  "action": "runtime.managed_logs",
-                  "payload": {
+                  "kind": "host",
+                  "effect": {
+                    "kind": "managed",
                     "name": "cell5",
-                    "runtime": "managed:cell5"
-                  }
-                }
-              },
-              {
-                "id": "focus",
-                "label": "Focus",
-                "enabled": true,
-                "emphasis": "secondary",
-                "op": {
-                  "kind": "ui",
-                  "ui": {
-                    "kind": "focus",
-                    "item": "managed:cell5"
+                    "action": "logs"
                   }
                 }
               }
@@ -1936,31 +1658,10 @@
               {
                 "rows": [
                   {
-                    "label": "State",
-                    "value": "Status unavailable · Status unavailable — refresh before starting.",
-                    "tone": "error",
-                    "wide": false
-                  },
-                  {
-                    "label": "Run target",
-                    "value": "Not selected",
-                    "wide": false
-                  },
-                  {
-                    "label": "Mode",
-                    "value": "Managed",
-                    "wide": false
-                  },
-                  {
                     "label": "Address",
                     "value": "127.0.0.1:9906",
                     "wide": false,
                     "copy": "127.0.0.1:9906"
-                  },
-                  {
-                    "label": "Connections",
-                    "value": "0",
-                    "wide": false
                   }
                 ]
               }
@@ -1978,7 +1679,39 @@
                   "kind": "open",
                   "pane": {
                     "kind": "add",
-                    "runtime": "managed:cell5"
+                    "runtime": "trust-fleet-v1:WyJydW50aW1lIiwicGFuZWwiLG51bGwsIm1hbmFnZWQ6Y2VsbDUiXQ"
+                  }
+                }
+              }
+            },
+            {
+              "id": "start",
+              "label": "Start",
+              "enabled": false,
+              "reason": "Status unavailable — refresh before starting.",
+              "emphasis": "quiet",
+              "op": {
+                "kind": "host",
+                "effect": {
+                  "kind": "managed",
+                  "name": "cell5",
+                  "action": "start"
+                }
+              }
+            },
+            {
+              "id": "live_values",
+              "label": "Live Values",
+              "enabled": false,
+              "reason": "Start this runtime to see its live values.",
+              "emphasis": "quiet",
+              "op": {
+                "kind": "host",
+                "effect": {
+                  "kind": "open_live_values",
+                  "connect": {
+                    "endpoint": "tcp://127.0.0.1:9906",
+                    "label": "cell5"
                   }
                 }
               }
@@ -1992,54 +1725,37 @@
                 "kind": "host",
                 "effect": {
                   "kind": "set_run_target",
-                  "id": "cell5"
-                }
-              }
-            },
-            {
-              "id": "settings",
-              "label": "Settings",
-              "enabled": true,
-              "emphasis": "secondary",
-              "op": {
-                "kind": "host",
-                "effect": {
-                  "kind": "open_runtime_settings"
-                }
-              }
-            },
-            {
-              "id": "focus",
-              "label": "Focus",
-              "enabled": true,
-              "emphasis": "secondary",
-              "op": {
-                "kind": "ui",
-                "ui": {
-                  "kind": "focus",
-                  "item": "managed:cell5"
-                }
-              }
-            }
-          ],
-          "slots": [
-            {
-              "id": "add_connection",
-              "label": "Add connection",
-              "enabled": true,
-              "emphasis": "secondary",
-              "op": {
-                "kind": "ui",
-                "ui": {
-                  "kind": "open",
-                  "pane": {
-                    "kind": "add",
-                    "runtime": "managed:cell5"
+                  "target": {
+                    "id": "cell5",
+                    "endpoint": "tcp://127.0.0.1:9906",
+                    "label": "cell5"
                   }
                 }
               }
             }
           ],
+          "slot": {
+            "label": "Connect a device to cell5",
+            "word": "Device",
+            "actions": [
+              {
+                "id": "add_connection",
+                "label": "Connect a device to cell5",
+                "enabled": true,
+                "emphasis": "secondary",
+                "op": {
+                  "kind": "ui",
+                  "ui": {
+                    "kind": "open",
+                    "pane": {
+                      "kind": "add",
+                      "runtime": "trust-fleet-v1:WyJydW50aW1lIiwicGFuZWwiLG51bGwsIm1hbmFnZWQ6Y2VsbDUiXQ"
+                    }
+                  }
+                }
+              }
+            ]
+          },
           "dimmed": false,
           "hidden": false,
           "list": {
@@ -2047,10 +1763,10 @@
             "cells": {
               "address": "127.0.0.1:9906",
               "belongs_to": "This computer",
-              "detail": "Status unavailable — refresh before starting.",
+              "detail": "It did not answer in time",
               "kind": "Runtime",
               "name": "cell5",
-              "state": "Status unavailable",
+              "state": "No answer",
               "type": "Runtime on a computer"
             }
           }
@@ -2095,6 +1811,7 @@
           "tone": "ok",
           "live": true
         },
+        "tiles": [],
         "primary": [],
         "secondary": [
           {
@@ -2113,26 +1830,51 @@
         ],
         "sections": [
           {
+            "heading": "Runtimes",
             "rows": [
               {
-                "label": "Address",
-                "value": "127.0.0.1",
+                "label": "Simulator",
+                "value": "Stopped",
+                "tone": "neutral",
                 "wide": false
               },
               {
-                "label": "State",
-                "value": "Reachable",
+                "label": "cell1",
+                "value": "Running",
                 "tone": "ok",
                 "wide": false
               },
               {
-                "label": "Runtimes",
-                "value": "6",
+                "label": "cell2",
+                "value": "Stopped",
+                "tone": "neutral",
                 "wide": false
               },
               {
-                "label": "Connections",
-                "value": "1",
+                "label": "cell3",
+                "value": "Starting",
+                "tone": "neutral",
+                "wide": false
+              },
+              {
+                "label": "cell4",
+                "value": "Stopping",
+                "tone": "neutral",
+                "wide": false
+              },
+              {
+                "label": "cell5",
+                "value": "No answer",
+                "tone": "warning",
+                "wide": false
+              }
+            ]
+          },
+          {
+            "rows": [
+              {
+                "label": "Address",
+                "value": "127.0.0.1",
                 "wide": false
               },
               {
@@ -2149,24 +1891,25 @@
           }
         ]
       },
-      "slots": [
-        {
-          "id": "set_up_runtime",
-          "label": "Set up runtime",
-          "enabled": true,
-          "emphasis": "secondary",
-          "op": {
-            "kind": "ui",
-            "ui": {
-              "kind": "open",
-              "pane": {
-                "kind": "add",
-                "host": "trust-fleet-v1:WyJob3N0IiwiaG9zdDpsaW5lLXBjIl0"
+      "slot": {
+        "label": "Add a runtime on this computer",
+        "word": "Runtime",
+        "actions": [
+          {
+            "id": "add_runtime",
+            "label": "Runtime on this computer",
+            "enabled": true,
+            "emphasis": "secondary",
+            "op": {
+              "kind": "rust",
+              "action": "form.open",
+              "payload": {
+                "setup": "local"
               }
             }
           }
-        }
-      ],
+        ]
+      },
       "dimmed": false,
       "hidden": false,
       "list": {
@@ -2185,98 +1928,96 @@
   "devices": [],
   "links": [],
   "mesh": [],
-  "usb": {
-    "heading": "",
-    "items": []
+  "shared": [],
+  "peers": [],
+  "shelf": {
+    "open": false,
+    "title": "Found around this computer",
+    "cards": [],
+    "known_heading": "On the canvas already",
+    "actions": [
+      {
+        "id": "options",
+        "label": "Options",
+        "enabled": true,
+        "emphasis": "quiet",
+        "op": {
+          "kind": "ui",
+          "ui": {
+            "kind": "open",
+            "pane": {
+              "kind": "search_options"
+            }
+          }
+        }
+      }
+    ],
+    "close": {
+      "id": "close",
+      "label": "Close",
+      "enabled": true,
+      "emphasis": "quiet",
+      "op": {
+        "kind": "search",
+        "request": {
+          "verb": "close"
+        }
+      }
+    },
+    "put_aside": "Not now"
   },
   "add": {
-    "title": "Add device or connection",
+    "title": "Add to line1",
     "target": {
-      "id": "trust-fleet-v1:WyJydW50aW1lIiwiaG9zdDpsaW5lLXBjIixudWxsLCJSRVNPVVJDRSJd",
+      "id": "trust-fleet-v1:WyJydW50aW1lIiwicGFuZWwiLG51bGwsInNpbXVsYXRvciJd",
       "name": "Simulator"
     },
     "runtime_choices": [
       {
-        "id": "trust-fleet-v1:WyJydW50aW1lIiwiaG9zdDpsaW5lLXBjIixudWxsLCJSRVNPVVJDRSJd",
+        "id": "trust-fleet-v1:WyJydW50aW1lIiwicGFuZWwiLG51bGwsInNpbXVsYXRvciJd",
         "name": "Simulator"
       },
       {
-        "id": "trust-fleet-v1:WyJydW50aW1lIiwiaG9zdDpsaW5lLXBjIixudWxsLCJjZWxsMSIsInRjcDovLzEyNy4wLjAuMTo5OTAyIl0",
+        "id": "trust-fleet-v1:WyJydW50aW1lIiwicGFuZWwiLG51bGwsIm1hbmFnZWQ6Y2VsbDEiXQ",
         "name": "cell1"
       },
       {
-        "id": "managed:cell2",
+        "id": "trust-fleet-v1:WyJydW50aW1lIiwicGFuZWwiLG51bGwsIm1hbmFnZWQ6Y2VsbDIiXQ",
         "name": "cell2"
       },
       {
-        "id": "managed:cell3",
+        "id": "trust-fleet-v1:WyJydW50aW1lIiwicGFuZWwiLG51bGwsIm1hbmFnZWQ6Y2VsbDMiXQ",
         "name": "cell3"
       },
       {
-        "id": "managed:cell4",
+        "id": "trust-fleet-v1:WyJydW50aW1lIiwicGFuZWwiLG51bGwsIm1hbmFnZWQ6Y2VsbDQiXQ",
         "name": "cell4"
       },
       {
-        "id": "managed:cell5",
+        "id": "trust-fleet-v1:WyJydW50aW1lIiwicGFuZWwiLG51bGwsIm1hbmFnZWQ6Y2VsbDUiXQ",
         "name": "cell5"
       }
     ],
-    "discover": {
-      "id": "discover",
-      "label": "Discover devices and runtimes",
-      "enabled": true,
-      "emphasis": "secondary",
-      "op": {
-        "kind": "ui",
-        "ui": {
-          "kind": "open",
-          "pane": {
-            "kind": "discover"
-          }
-        }
-      }
-    },
-    "discover_help": "Scan first when hardware is already on the network.",
-    "found_heading": "Found on the network",
-    "found": [],
+    "found_heading": "Found around this computer",
     "runtimes": {
       "label": "Runtimes",
       "advanced": false,
       "entries": [
         {
-          "protocol": "runtime.connect",
-          "title": "Connect existing runtime",
+          "protocol": "computer",
+          "title": "Raspberry Pi or Linux computer",
           "badge": "Computer",
-          "purpose": "Use a runtime already running on another computer or controller.",
+          "purpose": "truST is installed there from here, over SSH.",
           "action": {
-            "id": "runtime.connect",
-            "label": "Connect existing runtime",
+            "id": "computer",
+            "label": "Raspberry Pi or Linux computer",
             "enabled": true,
             "emphasis": "secondary",
             "op": {
               "kind": "rust",
               "action": "form.open",
               "payload": {
-                "setup": "connect"
-              }
-            }
-          }
-        },
-        {
-          "protocol": "runtime.local",
-          "title": "Run a runtime on this computer",
-          "badge": "Computer",
-          "purpose": "Create a managed runtime project here, then select it as the Target and click Start.",
-          "action": {
-            "id": "runtime.local",
-            "label": "Run a runtime on this computer",
-            "enabled": true,
-            "emphasis": "secondary",
-            "op": {
-              "kind": "rust",
-              "action": "form.open",
-              "payload": {
-                "setup": "local"
+                "setup": "computer"
               }
             }
           }
@@ -2293,81 +2034,92 @@
             "emphasis": "secondary",
             "op": {
               "kind": "rust",
-              "action": "runtime.install_chip",
+              "action": "form.open",
               "payload": {
-                "chip": "esp32c6"
+                "prefill": {
+                  "chip": "esp32c6"
+                },
+                "setup": "chip"
               }
             }
           }
         },
         {
-          "protocol": "chip.stm32u5a9",
-          "title": "STM32U5A9",
-          "badge": "Chip",
-          "purpose": "truST firmware · USB",
+          "protocol": "runtime.local",
+          "title": "Runtime on this computer",
+          "badge": "Computer",
+          "purpose": "Runs your program here, without extra hardware.",
           "action": {
-            "id": "chip.stm32u5a9",
-            "label": "STM32U5A9",
+            "id": "runtime.local",
+            "label": "Runtime on this computer",
             "enabled": true,
             "emphasis": "secondary",
             "op": {
               "kind": "rust",
-              "action": "runtime.install_chip",
+              "action": "form.open",
               "payload": {
-                "chip": "stm32u5a9"
+                "setup": "local"
               }
             }
           }
         },
         {
-          "protocol": "runtime.ssh",
-          "title": "Install over SSH",
+          "protocol": "runtime.connect",
+          "title": "Runtime you already have",
           "badge": "Computer",
-          "purpose": "Install on another computer over SSH.",
+          "purpose": "Connect to it by its address.",
           "action": {
-            "id": "runtime.ssh",
-            "label": "Install over SSH",
-            "enabled": false,
-            "reason": "Available in a later release.",
-            "emphasis": "quiet",
+            "id": "runtime.connect",
+            "label": "Runtime you already have",
+            "enabled": true,
+            "emphasis": "secondary",
             "op": {
               "kind": "rust",
-              "action": "runtime.install_ssh",
-              "payload": {}
-            }
-          }
-        },
-        {
-          "protocol": "runtime.docker",
-          "title": "Run in Docker",
-          "badge": "Computer",
-          "purpose": "Run the runtime as a container.",
-          "action": {
-            "id": "runtime.docker",
-            "label": "Run in Docker",
-            "enabled": false,
-            "reason": "Available in a later release.",
-            "emphasis": "quiet",
-            "op": {
-              "kind": "rust",
-              "action": "runtime.run_docker",
-              "payload": {}
+              "action": "form.open",
+              "payload": {
+                "setup": "connect"
+              }
             }
           }
         }
       ]
     },
-    "groups": [],
+    "groups": [
+      {
+        "label": "Simulation",
+        "advanced": false,
+        "entries": [
+          {
+            "protocol": "plant",
+            "title": "Simulated plant",
+            "badge": "PLANT",
+            "purpose": "A tank, a heater or a drive that your program controls without any hardware.",
+            "action": {
+              "id": "plant",
+              "label": "Simulated plant",
+              "enabled": true,
+              "emphasis": "secondary",
+              "op": {
+                "kind": "ui",
+                "ui": {
+                  "kind": "open",
+                  "pane": {
+                    "kind": "plant",
+                    "runtime": "trust-fleet-v1:WyJydW50aW1lIiwicGFuZWwiLG51bGwsInNpbXVsYXRvciJd"
+                  }
+                }
+              }
+            }
+          }
+        ]
+      }
+    ],
     "quick_starts": [],
     "catalog_state": "No device or connection types are available.",
     "close_label": "Close"
   },
   "list": {
     "columns": [
-      {
-        "id": "kind",
-        "label": "Kind"
-      },
       {
         "id": "name",
         "label": "Name"
@@ -2407,6 +2159,156 @@
       {
         "id": "identity",
         "label": "Identity"
+      }
+    ],
+    "rows": [
+      {
+        "item": "trust-fleet-v1:WyJydW50aW1lIiwicGFuZWwiLG51bGwsInNpbXVsYXRvciJd",
+        "symbol": {
+          "kind": "runtime",
+          "icon": "simulator"
+        },
+        "state": {
+          "word": "Stopped",
+          "tone": "neutral",
+          "live": false
+        },
+        "cells": {
+          "belongs_to": "This computer",
+          "detail": "Runs your program on this computer. No hardware needed.",
+          "kind": "Runtime",
+          "name": "Simulator",
+          "state": "Stopped",
+          "type": "Simulator"
+        },
+        "dimmed": false
+      },
+      {
+        "item": "trust-fleet-v1:WyJlbmRwb2ludCIsInBhbmVsIixudWxsLCJzaW11bGF0b3IiLCJlbmRwb2ludDpzaW11bGF0b3I6c2ltdWxhdGVkIl0",
+        "symbol": {
+          "kind": "protocol",
+          "protocol": "simulated"
+        },
+        "state": {
+          "word": "Not running",
+          "tone": "neutral",
+          "live": false
+        },
+        "cells": {
+          "belongs_to": "Simulator",
+          "detail": "Start the Simulator to connect it.",
+          "kind": "Connection",
+          "name": "Simulated I/O",
+          "state": "Not running",
+          "type": "Simulated"
+        },
+        "dimmed": false
+      },
+      {
+        "item": "trust-fleet-v1:WyJydW50aW1lIiwicGFuZWwiLG51bGwsIm1hbmFnZWQ6Y2VsbDEiXQ",
+        "symbol": {
+          "kind": "runtime",
+          "icon": "computer"
+        },
+        "state": {
+          "word": "Running",
+          "tone": "ok",
+          "live": true
+        },
+        "cells": {
+          "address": "127.0.0.1:9902",
+          "belongs_to": "This computer",
+          "kind": "Runtime",
+          "name": "cell1",
+          "state": "Running",
+          "type": "Runtime on a computer"
+        },
+        "dimmed": false
+      },
+      {
+        "item": "trust-fleet-v1:WyJydW50aW1lIiwicGFuZWwiLG51bGwsIm1hbmFnZWQ6Y2VsbDIiXQ",
+        "symbol": {
+          "kind": "runtime",
+          "icon": "computer"
+        },
+        "state": {
+          "word": "Stopped",
+          "tone": "neutral",
+          "live": false
+        },
+        "cells": {
+          "address": "127.0.0.1:9903",
+          "belongs_to": "This computer",
+          "kind": "Runtime",
+          "name": "cell2",
+          "state": "Stopped",
+          "type": "Runtime on a computer"
+        },
+        "dimmed": false
+      },
+      {
+        "item": "trust-fleet-v1:WyJydW50aW1lIiwicGFuZWwiLG51bGwsIm1hbmFnZWQ6Y2VsbDMiXQ",
+        "symbol": {
+          "kind": "runtime",
+          "icon": "computer"
+        },
+        "state": {
+          "word": "Starting",
+          "tone": "neutral",
+          "live": false
+        },
+        "cells": {
+          "address": "127.0.0.1:9904",
+          "belongs_to": "This computer",
+          "kind": "Runtime",
+          "name": "cell3",
+          "state": "Starting",
+          "type": "Runtime on a computer"
+        },
+        "dimmed": false
+      },
+      {
+        "item": "trust-fleet-v1:WyJydW50aW1lIiwicGFuZWwiLG51bGwsIm1hbmFnZWQ6Y2VsbDQiXQ",
+        "symbol": {
+          "kind": "runtime",
+          "icon": "computer"
+        },
+        "state": {
+          "word": "Stopping",
+          "tone": "neutral",
+          "live": false
+        },
+        "cells": {
+          "address": "127.0.0.1:9905",
+          "belongs_to": "This computer",
+          "kind": "Runtime",
+          "name": "cell4",
+          "state": "Stopping",
+          "type": "Runtime on a computer"
+        },
+        "dimmed": false
+      },
+      {
+        "item": "trust-fleet-v1:WyJydW50aW1lIiwicGFuZWwiLG51bGwsIm1hbmFnZWQ6Y2VsbDUiXQ",
+        "symbol": {
+          "kind": "runtime",
+          "icon": "computer"
+        },
+        "state": {
+          "word": "No answer",
+          "tone": "warning",
+          "live": false
+        },
+        "cells": {
+          "address": "127.0.0.1:9906",
+          "belongs_to": "This computer",
+          "detail": "It did not answer in time",
+          "kind": "Runtime",
+          "name": "cell5",
+          "state": "No answer",
+          "type": "Runtime on a computer"
+        },
+        "dimmed": false
       }
     ]
   },

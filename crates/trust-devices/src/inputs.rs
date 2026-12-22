@@ -4,26 +4,33 @@
 //!
 //! - The project's own runtime is the target that serves the panel's live data
 //!   (`Gathered::live_primary`); the other configured targets and the managed runtimes are its
-//!   peers, in their configured order.
-//! - A target without an answer before the gather's deadline gives no report this round: it is
-//!   never drawn as unreachable, and a managed runtime that did not answer is `Status
-//!   unavailable` (specification 25 §5.1 and §6.5).
+//!   peers, in their configured order. A run target that is lost keeps its last picture, and one
+//!   that never answered is drawn from the project's configuration, or by its address beside a
+//!   simulator that runs the project.
+//! - A target without an answer before the gather's deadline reads `No answer` this round, never
+//!   unreachable or stopped (specification 25 §5.1 and §6.5).
 //! - The simulator's state comes from the debug session. A start failure that only says the
 //!   local simulator or runtime is stopped is the neutral stopped state, not a failure, and its
 //!   socket path is never shown (specification 25 §5.6).
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
+use std::path::PathBuf;
+use std::time::Duration;
 
 use serde_json::{json, Value};
+use trust_runtime::config::fleet_manifest::{runtime_project_path, FleetStartFailure};
 use trust_runtime_client::TargetProbe;
 
 use crate::controller::Installed;
+use crate::found::Around;
 use crate::gather::{Gathered, LiveData, Reach, TargetReport};
-use crate::request::{DebugFailure, DebugSessionKind, HostFacts, RunMode};
+use crate::request::{
+    DebugFailure, DebugSessionKind, HostFacts, HostTransition, Installation, RunMode,
+};
 use crate::targets::TargetOrigin;
 use crate::texts::graph as texts;
 use crate::topology::{
-    ConfiguredDevice, ManagedRuntime, ManagedState, RuntimeReport, Session, Simulator,
+    self, ConfiguredDevice, ManagedRuntime, ManagedState, RuntimeReport, Session, Simulator,
     SimulatorState, TopologyInputs, TopologyIssue,
 };
 use crate::view::status::RuntimeStatus;
@@ -46,6 +53,8 @@ pub(crate) struct Facts {
     pub(crate) mode: RunMode,
     /// The simulator's lifecycle, with whether a start failure blocks it.
     pub(crate) simulator: SimulatorState,
+    /// Whether the simulator runs the program of another project of the workspace.
+    pub(crate) simulates_another: bool,
     /// Whether the last start of the simulator failed.
     pub(crate) simulator_failed: bool,
     /// The message of the simulator's failed start, which the banner and the issues list show.
@@ -60,12 +69,30 @@ pub(crate) struct Facts {
     pub(crate) separate_project: bool,
     /// Each runtime's `status` answer, by the control endpoint it answered on.
     pub(crate) statuses: BTreeMap<String, RuntimeStatus>,
-    /// The control endpoint of the extension's own simulator, which the canvas's node of the
-    /// simulator does not name (specification 25 §5.1): its `status` answer is looked up by it.
-    pub(crate) simulator_endpoint: Option<String>,
+    /// The control endpoints of the runtimes that the user added by their address.
+    pub(crate) added_endpoints: Vec<String>,
+    /// The control endpoint of the runtime that VS Code is connected to.
+    pub(crate) connected: Option<String>,
+    /// The computers that get truST at this moment.
+    pub(crate) installs: Vec<Installation>,
+    /// The control endpoints whose first answer has not arrived in time, so nothing is known of them.
+    pub(crate) late: BTreeSet<String>,
+    /// How long ago each target that does not answer now last answered, by its control endpoint.
+    pub(crate) silent_for: BTreeMap<String, Duration>,
+    /// The names that the user gave, by control endpoint.
+    pub(crate) labels: BTreeMap<String, String>,
+    /// The open project's folder.
+    pub(crate) project_folder: Option<PathBuf>,
+    /// The project folder of each managed runtime, by its name.
+    pub(crate) managed_folders: BTreeMap<String, PathBuf>,
     /// The truST version of these tools, which a runtime's version is compared with
     /// (specification 34 TARGET-05).
     pub(crate) tool_version: &'static str,
+    /// What VS Code does to a runtime of this computer at this moment.
+    pub(crate) transitions: Vec<HostTransition>,
+    /// Why the last start of a runtime of the project failed, by the name of the managed runtime, or
+    /// by none for the simulator.
+    pub(crate) failed_starts: BTreeMap<Option<String>, FleetStartFailure>,
 }
 
 /// The truST version of these tools. The tests pin it to their fixtures' release, so that their
@@ -88,7 +115,12 @@ pub(crate) struct ProjectTarget {
 /// computer's runtimes report, when the caller knows it; without it, the host of the project's
 /// configuration and else the simulator's own report stand for this computer
 /// (`topology::merge`).
-pub(crate) fn read(gathered: &Gathered, host: &HostFacts, this_computer: Option<&str>) -> Inputs {
+pub(crate) fn read(
+    gathered: &Gathered,
+    host: &HostFacts,
+    this_computer: Option<&str>,
+    around: &Around,
+) -> Inputs {
     let mut issues = Vec::new();
     let project = match &gathered.project.topology {
         Some(Ok(topology)) => Some(topology.clone()),
@@ -101,46 +133,92 @@ pub(crate) fn read(gathered: &Gathered, host: &HostFacts, this_computer: Option<
     if let Err(error) = &gathered.project.managed {
         issues.push(project_issue(texts::managed_runtimes_unavailable(error)));
     }
-    let primary = gathered.live_primary();
-    let simulator = simulator(gathered, host, primary);
+    let computers = gathered.project.computers.clone().unwrap_or_else(|error| {
+        issues.push(project_issue(texts::computers_unavailable(&error)));
+        Vec::new()
+    });
+    for error in gathered.plants.saved.values().filter_map(|plants| plants.as_ref().err()) {
+        issues.push(project_issue(crate::texts::plants::unreadable(error)));
+    }
+    let live = gathered.live_primary();
+    let simulator = simulator(gathered, host, live);
+    let of = |origin: TargetOrigin| {
+        gathered
+            .targets
+            .iter()
+            .find(|report| report.target.origin == origin)
+    };
+    let run_target = of(TargetOrigin::Project);
+    // The run target that answers, or that keeps its last picture, comes first.
+    let lost =
+        run_target.filter(|report| !report.reach.answered() && report.live.topology.is_some());
+    let primary = lost.or(live);
+    let is_primary =
+        |report: &TargetReport| primary.is_some_and(|primary| std::ptr::eq(primary, report));
+    // A run target that never answered stands beside a simulator that runs the project; without
+    // one, the project's configuration stands for it.
+    let unseen = run_target.filter(|report| {
+        !report.reach.answered() && lost.is_none() && (live.is_some() || project.is_none())
+    });
+    let beside =
+        of(TargetOrigin::Simulator).filter(|report| report.reach.answered() && !is_primary(report));
+    let statuses = statuses(gathered);
     let topology = TopologyInputs {
         project,
         primary: primary.and_then(runtime_report),
-        peers: gathered
-            .targets
-            .iter()
-            .filter(|report| {
-                matches!(
-                    report.target.origin,
-                    TargetOrigin::Managed | TargetOrigin::Configured
-                )
-            })
+        peers: beside
+            .into_iter()
+            .chain(unseen)
+            .chain(gathered.targets.iter().filter(|report| match report.target.origin {
+                TargetOrigin::Managed | TargetOrigin::Configured => true,
+                // Nobody asked for it to be there: it is while it runs.
+                TargetOrigin::Own => report.reach.answered(),
+                TargetOrigin::Project | TargetOrigin::Simulator => false,
+            }))
             .filter_map(runtime_report)
             .collect(),
         managed: gathered
             .targets
             .iter()
-            .filter_map(managed_runtime)
+            .filter_map(|report| managed_runtime(gathered, report))
             .collect(),
         session: Session {
-            attached_endpoint: host
-                .debug_session
-                .as_ref()
-                .filter(|session| session.kind == DebugSessionKind::Attach && !session.starting)
-                .and_then(|session| session.endpoint.clone()),
-            run_target: host.run_target.clone(),
+            attached_endpoint: host.connected_endpoint().map(str::to_owned),
+            run_target: match host.run_target.as_deref() {
+                Some(topology::PROJECT_RUN_TARGET) => {
+                    let own = of(TargetOrigin::Project).or_else(|| of(TargetOrigin::Own));
+                    own.map(|report| report.target.endpoint.clone())
+                }
+                _ => host.run_target.clone(),
+            },
         },
         this_computer: this_computer.map(str::to_owned),
         simulator,
+        computers,
+        announced: around.announced(&statuses),
     };
     let facts = Facts {
         mode: host.settings.mode,
         simulator: topology.simulator.state,
+        simulates_another: host.simulates_another(gathered.project.chosen.as_deref()),
         simulator_failed: topology.simulator.failure.is_some(),
         simulator_failure: topology.simulator.failure.clone(),
-        // The panel's gather asks the simulator for no status, so it has no speed words to name;
-        // the canvas sends its latest read (specification 25 §5.15).
-        simulator_speed_text: String::new(),
+        simulator_speed_text: of(TargetOrigin::Simulator)
+            .and_then(|report| match &report.reach {
+                Reach::Probe(TargetProbe::Reachable(status)) => {
+                    status.get("simulation_speed_text")?.as_str()
+                }
+                _ => None,
+            })
+            .unwrap_or_default()
+            .to_owned(),
+        transitions: host.transitions.clone(),
+        failed_starts: host
+            .failed_starts
+            .iter()
+            .filter(|failed| Some(&failed.project) == gathered.project.chosen.as_ref())
+            .map(|failed| (failed.managed.clone(), failed.failure.clone()))
+            .collect(),
         separate_project: false,
         project_target: gathered
             .targets
@@ -150,9 +228,50 @@ pub(crate) fn read(gathered: &Gathered, host: &HostFacts, this_computer: Option<
                 endpoint: report.target.endpoint.clone(),
                 reach: report.reach.clone(),
             }),
-        statuses: statuses(gathered),
-        // The panel's node of the simulator keeps its endpoint, so its answer is looked up by it.
-        simulator_endpoint: None,
+        statuses,
+        added_endpoints: host.settings.additional_endpoints.clone(),
+        installs: host.installs.clone(),
+        connected: host.connected_endpoint().map(str::to_owned),
+        late: gathered
+            .targets
+            .iter()
+            .filter(|report| {
+                matches!(report.reach, Reach::Unanswered) && report.live.topology.is_none()
+            })
+            .map(|report| report.target.endpoint.trim().to_owned())
+            .collect(),
+        silent_for: gathered
+            .targets
+            .iter()
+            .filter_map(|report| {
+                Some((
+                    report.target.endpoint.trim().to_owned(),
+                    report.live.silent_for?,
+                ))
+            })
+            .collect(),
+        labels: gathered
+            .targets
+            .iter()
+            .filter_map(|report| {
+                Some((
+                    report.target.endpoint.trim().to_owned(),
+                    report.target.label.clone()?,
+                ))
+            })
+            .collect(),
+        project_folder: gathered.project.chosen.clone(),
+        managed_folders: gathered
+            .targets
+            .iter()
+            .filter_map(|report| report.target.managed.as_ref())
+            .map(|managed| {
+                (
+                    managed.runtime.name.clone(),
+                    runtime_project_path(&managed.fleet_root, &managed.runtime.path),
+                )
+            })
+            .collect(),
         tool_version: TOOL_VERSION,
     };
     Inputs {
@@ -183,7 +302,15 @@ fn runtime_report(report: &TargetReport) -> Option<RuntimeReport> {
                 .and_then(|report| report.control_status.clone())
                 .unwrap_or_else(|| json!({})),
         ),
-        Reach::Managed(_) | Reach::Unanswered => return None,
+        Reach::Managed(_) => return None,
+        // The project's own list draws a managed runtime, whatever it answers.
+        Reach::Unanswered if report.target.managed.is_some() && report.live.topology.is_none() => {
+            return None;
+        }
+        // One that showed itself before and says nothing now is lost, whether its network refuses
+        // the question or swallows it: its card reads the same in both, and keeps its picture.
+        // One that never did is on the canvas too, as [`Facts::late`].
+        Reach::Unanswered => TargetProbe::Unreachable,
     };
     let LiveData {
         topology,
@@ -200,24 +327,34 @@ fn runtime_report(report: &TargetReport) -> Option<RuntimeReport> {
     })
 }
 
-fn managed_runtime(report: &TargetReport) -> Option<ManagedRuntime> {
+fn managed_runtime(gathered: &Gathered, report: &TargetReport) -> Option<ManagedRuntime> {
     let managed = report.target.managed.as_ref()?;
     let endpoint = report.target.endpoint.trim();
     Some(ManagedRuntime {
         name: managed.runtime.name.clone(),
         control_endpoint: (!endpoint.is_empty()).then(|| endpoint.to_owned()),
         state: report.managed_state().unwrap_or(ManagedState::Unavailable),
+        ports: match &report.reach {
+            Reach::Managed(status) => status.ports,
+            Reach::Probe(_) | Reach::Unanswered => None,
+        },
+        project: gathered
+            .project
+            .managed_topologies
+            .get(&managed.runtime.name)
+            .cloned(),
     })
 }
 
 /// The local simulator, from the debug session: starting while its launch starts, running while
-/// it runs without a failure, else not started. The connections it draws while nothing reports
+/// it runs this project without a failure, else not started. The connections it draws while nothing reports
 /// the project's runtime come from the catalog of the runtime that serves the live data.
 fn simulator(gathered: &Gathered, host: &HostFacts, primary: Option<&TargetReport>) -> Simulator {
+    let another = host.simulates_another(gathered.project.chosen.as_deref());
     let launch = host
         .debug_session
         .as_ref()
-        .filter(|session| session.kind == DebugSessionKind::Launch);
+        .filter(|session| session.kind == DebugSessionKind::Launch && !another);
     let failure = launch
         .and_then(|session| session.failure.as_ref())
         .filter(|failure| !is_neutral_stop(failure))
@@ -248,9 +385,10 @@ fn simulator(gathered: &Gathered, host: &HostFacts, primary: Option<&TargetRepor
             .map(|report| report.target.endpoint.clone()),
         state,
         failure,
-        io_values: !host.io_state.is_empty(),
+        io_values: !host.io_state.is_empty() && !another,
         devices,
         runs_project: host.settings.mode == RunMode::Simulate,
+        nothing_to_run: gathered.project.chosen.is_none() && launch.is_none(),
     }
 }
 

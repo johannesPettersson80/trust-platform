@@ -1,11 +1,11 @@
-//! The ten scenarios of the golden views (design §4.3, B4): each a gather and the extension's
+//! The scenarios of the golden views: each a gather and the extension's
 //! facts, as runtimes answer them, projected at `NOW_MS`.
 
 use serde_json::{json, Value};
 use trust_runtime_client::{AuthFailure, TargetProbe};
 
 use super::fixtures::{
-    answered, configured_project, endpoint, gathered, host, managed, no_project, probed, project,
+    answered, configured_project, endpoint, gathered, host, managed, open_project, probed, project,
     report, request, runtime, status, stopped_browsable_project, unanswered, with_simulator,
     CONFIGURED_CONTROL, NOW_MS, SIMULATOR,
 };
@@ -49,6 +49,23 @@ pub(super) fn all() -> Vec<(&'static str, DevicesView)> {
             "servers_and_ads_client",
             super::graph_scenarios::servers_and_ads_client(),
         ),
+        (
+            "computers_of_the_user",
+            super::plant_scenario::computers_of_the_user(),
+        ),
+        ("simulated_plants", super::plants::simulated_plants()),
+        (
+            "shelf_by_itself",
+            super::shelf_scenario::by_itself(),
+        ),
+        (
+            "shelf_while_searching",
+            super::shelf_scenario::while_searching(),
+        ),
+        (
+            "shelf_after_a_search",
+            super::shelf_scenario::after_a_search(),
+        ),
     ]
 }
 
@@ -62,7 +79,7 @@ fn view(
 
 /// A workspace without a truST project: one stopped simulator on this computer.
 fn empty_project() -> DevicesView {
-    view(no_project(), Vec::new(), host(RunMode::Simulate, ""))
+    view(open_project(), Vec::new(), host(RunMode::Simulate, ""))
 }
 
 /// The project's runtime, configured and not running, in the simulator that is stopped.
@@ -187,7 +204,7 @@ fn runtimes_with_a_chip() -> DevicesView {
 /// A runtime on another computer refused the stored token.
 fn auth_failed_peer() -> DevicesView {
     view(
-        no_project(),
+        open_project(),
         vec![probed(
             TargetOrigin::Configured,
             "tcp://192.168.10.44:5680",
@@ -241,7 +258,7 @@ fn managed_runtimes() -> DevicesView {
 /// The ported `fleetTopology()`: a runtime with a mesh peer and a shared MQTT broker.
 fn mesh() -> DevicesView {
     view(
-        no_project(),
+        open_project(),
         vec![answered(
             TargetOrigin::Configured,
             "tcp://192.168.77.10:5680",
@@ -281,7 +298,7 @@ fn ethercat() -> DevicesView {
 /// A configured runtime where nothing answers.
 fn unreachable_peer() -> DevicesView {
     view(
-        no_project(),
+        open_project(),
         vec![probed(
             TargetOrigin::Configured,
             "10.0.0.9:5510",
@@ -295,7 +312,7 @@ fn unreachable_peer() -> DevicesView {
 /// One runtime at `tcp://192.168.10.20:5680` on another computer.
 fn peer_with(runtime: Value) -> DevicesView {
     view(
-        no_project(),
+        open_project(),
         vec![answered(
             TargetOrigin::Configured,
             "tcp://192.168.10.20:5680",

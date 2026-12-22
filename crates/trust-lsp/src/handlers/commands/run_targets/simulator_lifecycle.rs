@@ -212,12 +212,12 @@ impl State {
                 }
                 if command.as_deref() == Some("failed") {
                     return self.fail(classify(
-                        "Start debugging did not launch a Simulator session.",
+                        "VS Code did not start the Simulator's debug session.",
                     ));
                 }
                 if timed_out && !installing {
                     return self.fail(classify(
-                        "Timed out waiting for the Simulator debug session.",
+                        "The Simulator did not start in time.",
                     ));
                 }
                 return json!({"operation":"wait"});

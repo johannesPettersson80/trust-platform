@@ -1,6 +1,5 @@
 //! The texts of the issues list and its button, the banner, the summary strip and the protocol
-//! filter (specification 25 §5.5, §5.10 and §5.11). Texts ported from the panel's TypeScript
-//! keep its words.
+//! filter (specification 25 §5.5, §5.10 and §5.11).
 
 /// A count with its noun, such as `1 runtime` or `2 runtimes`.
 fn counted(count: usize, noun: &str) -> String {
@@ -25,10 +24,6 @@ pub const INFO: &str = "Info";
 pub const SHOW: &str = "Show";
 /// Starts the simulator again after a failed start.
 pub const RETRY: &str = "Retry";
-/// Opens the simulator's debug log.
-pub const OPEN_LOGS: &str = "Open logs";
-/// The simulator, in the text of its start failure.
-pub const SIMULATOR: &str = "Simulator";
 
 /// The issues button: the number of faults and warnings.
 #[must_use]
@@ -36,52 +31,34 @@ pub fn issue_count(count: usize) -> String {
     counted(count, "issue")
 }
 
-/// An issue of an item: its name and what is wrong, such as `MQTT broker: Broker connection
-/// refused.`.
-#[must_use]
-pub fn item_issue(name: &str, text: &str) -> String {
-    format!("{name}: {text}")
-}
-
-// ---- the banner (specification 25 §5.10 and §5.16) ----
-
-/// The banner while the drawn simulator is stopped.
-pub const SIMULATOR_IS_STOPPED: &str = "Simulator is stopped.";
-/// The banner while the drawn simulator runs.
-pub const SIMULATOR_RUNNING: &str = "Simulator running.";
-/// Starts the simulator from the banner.
-pub const START_SIMULATOR: &str = "Start simulator";
-/// Stops the simulator from the banner.
-pub const STOP_SIMULATOR: &str = "Stop simulator";
-
-/// The banner's part about the other runtimes' reports that could not be read.
-#[must_use]
-pub fn peer_topology_degraded(problems: &str) -> String {
-    format!("Peer topology degraded: {problems}")
-}
+/// The start of the simulator failed.
+pub const SIMULATOR_FAILED: &str = "The simulator did not start";
 
 // ---- the summary strip (specification 25 §5.11) ----
 
-/// The summary strip, such as `1 computer · 2 runtimes · 3 connections · 2 running · 0 faults ·
-/// 1 warning`.
+/// How many of the runtimes run, such as `2 of 3 runtimes running`.
 #[must_use]
-pub fn summary(
-    computers: usize,
-    runtimes: usize,
-    connections: usize,
-    running: usize,
-    faults: usize,
-    warnings: usize,
-) -> String {
-    [
-        counted(computers, "computer"),
-        counted(runtimes, "runtime"),
-        counted(connections, "connection"),
-        format!("{running} running"),
-        counted(faults, "fault"),
-        counted(warnings, "warning"),
-    ]
-    .join(" · ")
+pub fn summary(runtimes: usize, running: usize) -> String {
+    match (runtimes, running) {
+        (0, _) => "No runtime yet".to_owned(),
+        (1, 0) => "Runtime stopped".to_owned(),
+        (1, _) => "1 runtime running".to_owned(),
+        (_, 0) => format!("{runtimes} runtimes, none running"),
+        _ if running == runtimes => format!("{running} runtimes running"),
+        _ => format!("{running} of {runtimes} runtimes running"),
+    }
+}
+
+/// The faults of the issues list.
+#[must_use]
+pub fn faults(count: u32) -> String {
+    counted(usize::try_from(count).unwrap_or(usize::MAX), "fault")
+}
+
+/// The warnings of the issues list.
+#[must_use]
+pub fn warnings(count: u32) -> String {
+    counted(usize::try_from(count).unwrap_or(usize::MAX), "warning")
 }
 
 // ---- the protocol filter (specification 25 §5.5) ----

@@ -1,5 +1,5 @@
 //! Nodes drawn without a report of their own, the managed runtimes and the session's marks
-//! (specification 25 §5.6), ported from `network-canvas.test.ts`.
+//! (specification 25 §5.6).
 
 use std::collections::BTreeSet;
 
@@ -20,6 +20,8 @@ fn managed(name: &str, endpoint: &str, state: ManagedState) -> ManagedRuntime {
         name: name.to_owned(),
         control_endpoint: Some(endpoint.to_owned()),
         state,
+        ports: None,
+        project: None,
     }
 }
 
@@ -60,9 +62,11 @@ fn unreachable_peer_is_unknown_never_green_or_stopped() {
         .iter()
         .find(|host| host.id == "fleet:10.0.0.9:5510")
         .expect("an unreachable configured peer should still appear (synthesized)");
-    assert_eq!(host.hostname, "cell1");
+    // Nobody told the computer's name; the runtime keeps the name that the user gave it.
+    assert_eq!(host.hostname, "Computer 10.0.0.9");
     assert_eq!(host.origin, HostOrigin::Unanswered);
     let cell = &host.runtimes[0];
+    assert_eq!(cell.name, "cell1");
     // Configured and not reachable: whether it is stopped or only unreachable is unknown.
     assert_eq!(
         cell.health, "unknown",
@@ -420,6 +424,53 @@ fn live_managed_runtime_keeps_the_stopped_project_runtime() {
         project.health, "configured_policy",
         "project runtime remains visible with an honest stopped state"
     );
+}
+
+/// Specification 25 §5.6: a runtime that this computer manages can also be the user's run target, so that
+/// its address is asked twice. Catches the second card that Stop left on the canvas, drawn from the
+/// runtime's last answer beside the one of its project.
+#[test]
+fn a_silent_managed_runtime_is_drawn_once_from_its_project() {
+    let picture = |health: &str| {
+        let mut report = cell1_report("connected", "");
+        report["hosts"][0]["runtimes"][0]["endpoints"] = json!([{
+            "id": "endpoint:cell1:modbus_tcp", "kind": "field", "protocol": "modbus_tcp",
+            "name": "Meter", "role": "owned_driver", "health": health, "detail": "", "owned": true,
+            "supports_test": true,
+        }]);
+        report
+    };
+    let last_answer = |label: &str| RuntimeReport {
+        topology: Some(Ok(picture("connected"))),
+        ..unanswered(CELL1, label, TargetProbe::Unreachable)
+    };
+    for (state, health) in [
+        (ManagedState::Stopped, "configured_policy"),
+        (ManagedState::Stopping, "configured_policy"),
+        // Nobody knows whether it runs, so nobody knows how its devices are.
+        (ManagedState::Unavailable, "runtime_unreachable"),
+    ] {
+        for (primary, peers) in [
+            (Some(last_answer("cell1")), Vec::new()),
+            (None, vec![last_answer("As somebody called it")]),
+        ] {
+            let merged = topology::merge(&TopologyInputs {
+                primary,
+                peers,
+                managed: vec![ManagedRuntime {
+                    project: Some(picture("configured_policy")),
+                    ..managed("cell1", CELL1, state)
+                }],
+                ..TopologyInputs::default()
+            });
+            let drawn: Vec<(&str, &str)> = merged
+                .runtimes()
+                .filter(|runtime| runtime.control_endpoint.as_deref() == Some(CELL1))
+                .map(|runtime| (runtime.name.as_str(), runtime.endpoints[0].health.as_str()))
+                .collect();
+            assert_eq!(drawn, [("cell1", health)], "{state:?}");
+        }
+    }
 }
 
 /// A runtime never also appears as an external system; unrelated systems stay, and every link

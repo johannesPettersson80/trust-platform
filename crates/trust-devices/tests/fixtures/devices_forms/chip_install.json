@@ -1,0 +1,90 @@
+{
+  "id": "chip.install~146babf2b5ae1e1f",
+  "protocol": "chip.install~146babf2b5ae1e1f",
+  "title": "Install truST on the ESP32-C6",
+  "breadcrumb": "Devices & Connections / Runtime setup",
+  "owner_line": "",
+  "purpose": "Connect the chip to this computer with a USB cable. truST replaces the firmware that is on it. A truST program and settings that it already has stay.",
+  "runtime_choices": [],
+  "sections": [
+    {
+      "collapsed": false,
+      "fields": [
+        {
+          "id": "name",
+          "label": "Name",
+          "required": false,
+          "kind": "text",
+          "value": "",
+          "options": [],
+          "help": "What the chip is called in your network. Letters, digits and hyphens.",
+          "placeholder": "filling-line",
+          "forget_after_post": false
+        },
+        {
+          "id": "wifi",
+          "label": "Wi-Fi network",
+          "required": false,
+          "kind": "text",
+          "value": "",
+          "options": [],
+          "help": "Leave it empty to use the chip over the USB cable only.",
+          "forget_after_post": false
+        },
+        {
+          "id": "password",
+          "label": "Wi-Fi password",
+          "required": false,
+          "kind": "secret",
+          "value": "",
+          "options": [],
+          "help": "Leave it empty for an open network.",
+          "forget_after_post": false
+        }
+      ]
+    },
+    {
+      "heading": "More settings",
+      "collapsed": true,
+      "fields": [
+        {
+          "id": "reset",
+          "label": "Forget what the chip has stored",
+          "required": false,
+          "kind": "boolean",
+          "value": false,
+          "options": [],
+          "help": "Its settings, its access token and its pairings. Use it when the token is lost. The program stays.",
+          "forget_after_post": false
+        },
+        {
+          "id": "folder",
+          "label": "Firmware folder",
+          "required": false,
+          "kind": "text",
+          "value": "",
+          "options": [],
+          "help": "Leave it empty for the firmware that came with truST.",
+          "forget_after_post": false
+        }
+      ]
+    }
+  ],
+  "buttons": [
+    {
+      "id": "add_runtime",
+      "label": "Install truST",
+      "enabled": true,
+      "emphasis": "primary",
+      "op": {
+        "kind": "rust",
+        "action": "chip.install",
+        "payload": {
+          "chip": "esp32c6",
+          "form": "chip.install~146babf2b5ae1e1f",
+          "port": "/dev/ttyACM0"
+        }
+      }
+    }
+  ]
+}

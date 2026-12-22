@@ -1,6 +1,6 @@
 //! The summary of a connection's settings (specification 25 §5.2, §5.4 and §5.9): one row for
 //! each field of the protocol's catalog entry that the protocol's summary shows and that its
-//! `visible_when` does not hide, under its product label, with lists, points and allowed clients
+//! `visible_when` does not hide, under the label of its form, with lists, points and allowed clients
 //! in words. A secret field says only whether it is set, and a key that names a secret is left
 //! out of every list.
 
@@ -10,11 +10,11 @@ use super::{row, servers};
 use crate::panes::forms::{self, CatalogField, CatalogProtocol};
 use crate::texts::connections as texts;
 use crate::texts::graph;
+use crate::topology::Endpoint;
 use crate::view::types::Row;
 
 /// The fields that the ADS server's summary shows (specification 25 §5.4).
-const ADS_SERVER_SUMMARY: [&str; 10] = [
-    "enabled",
+const ADS_SERVER_SUMMARY: [&str; 9] = [
     "listen",
     "ams_net_id",
     "ads_port",
@@ -27,8 +27,7 @@ const ADS_SERVER_SUMMARY: [&str; 10] = [
 ];
 
 /// The fields that the OPC UA server's summary shows.
-const OPCUA_SERVER_SUMMARY: [&str; 8] = [
-    "enabled",
+const OPCUA_SERVER_SUMMARY: [&str; 7] = [
     "listen",
     "endpoint_path",
     "namespace_uri",
@@ -49,17 +48,27 @@ fn value_of<'a>(field: &'a CatalogField, params: Option<&'a Value>) -> Option<&'
         .or(Some(&field.default))
 }
 
+/// Whether the program stops when the device fails, as its setting `on_error` says.
+pub(super) fn stops_the_program(endpoint: &Endpoint, schema: Option<&CatalogProtocol>) -> bool {
+    endpoint.health == "error"
+        && schema
+            .and_then(|schema| schema.field("on_error"))
+            .and_then(|field| value_of(field, endpoint.params.as_ref()))
+            .is_some_and(|policy| policy == "fault")
+}
+
 /// Whether the summary of `protocol` shows the field `field`: the servers show their allowlists,
-/// every other protocol all its fields.
+/// every other protocol all its fields. A connection that is turned off says so in its state.
 pub(super) fn summary_fields(protocol: &str, field: &str) -> bool {
     match protocol {
+        _ if field == "enabled" => false,
         "ads_server" => ADS_SERVER_SUMMARY.contains(&field),
         "opcua" => OPCUA_SERVER_SUMMARY.contains(&field),
         _ => true,
     }
 }
 
-/// The rows of the settings: each shown field with a value, under its product label.
+/// The rows of the settings: each shown field with a value, under the label of its form.
 pub(super) fn summary_rows(
     protocol: &str,
     schema: &CatalogProtocol,
@@ -81,99 +90,10 @@ pub(super) fn summary_rows(
             let wide = value.contains('\n');
             Some(Row {
                 wide,
-                ..row(&field_label(protocol, field), value)
+                ..row(&field.label, value)
             })
         })
         .collect()
-}
-
-/// The product label of a field (specification 25 §5.2 and §5.8): `Connections`, `Writes enabled`,
-/// the ADS server's `Exposed globals` and the OPC UA server's `Published variables`, `Enabled`,
-/// `Connection file` or `Config file`, `Polling`, and else the form's label without the
-/// `OPC UA client` or `OPC UA server` it starts with.
-pub(super) fn field_label(protocol: &str, field: &CatalogField) -> String {
-    let fixed = match (protocol, field.id.as_str()) {
-        (_, "connections") => Some(texts::LABEL_CONNECTIONS),
-        (_, "writes_enabled") => Some(texts::LABEL_WRITES_ENABLED),
-        ("ads_server", "expose") => Some(texts::LABEL_EXPOSED_GLOBALS),
-        ("opcua", "expose") => Some(texts::LABEL_PUBLISHED_VARIABLES),
-        _ => None,
-    };
-    if let Some(fixed) = fixed {
-        return fixed.to_owned();
-    }
-    let id = field.id.to_ascii_lowercase();
-    let label = field.label.to_ascii_lowercase();
-    if starts_with_enable(&id, is_separator) || starts_with_enable(&label, char::is_whitespace) {
-        return texts::LABEL_ENABLED.to_owned();
-    }
-    if names_config_path(&id) || label.contains("config path") {
-        let label = if protocol == "opcua_client" {
-            texts::LABEL_CONNECTION_FILE
-        } else {
-            texts::LABEL_CONFIG_FILE
-        };
-        return label.to_owned();
-    }
-    if names_poll_interval(&id) || label.contains("poll interval") {
-        return texts::LABEL_POLLING.to_owned();
-    }
-    let label = without_phrase(&field.label, "opc ua client");
-    let label = without_phrase(&label, "opc ua server");
-    graph::capitalized(&label.split_whitespace().collect::<Vec<_>>().join(" "))
-}
-
-fn is_separator(character: char) -> bool {
-    character == '_' || character == '-' || character.is_whitespace()
-}
-
-/// Whether `text` starts with `enable` and then a character that `separator` accepts.
-fn starts_with_enable(text: &str, separator: fn(char) -> bool) -> bool {
-    text.strip_prefix("enable")
-        .and_then(|rest| rest.chars().next())
-        .is_some_and(separator)
-}
-
-/// Whether a key ends with `config path`, with or without one separator between the words, as a
-/// word of its own.
-fn names_config_path(id: &str) -> bool {
-    let Some(rest) = id.strip_suffix("path") else {
-        return false;
-    };
-    let rest = rest.strip_suffix(is_separator).unwrap_or(rest);
-    rest.strip_suffix("config")
-        .is_some_and(|before| before.is_empty() || before.ends_with(is_separator))
-}
-
-/// Whether a key names a poll interval, with or without one separator between the words.
-fn names_poll_interval(id: &str) -> bool {
-    id.match_indices("poll").any(|(at, word)| {
-        let rest = &id[at + word.len()..];
-        rest.strip_prefix(is_separator)
-            .unwrap_or(rest)
-            .starts_with("interval")
-    })
-}
-
-/// `label` without the first `phrase` (in lower case) that starts a word and is followed by white
-/// space, and without that white space, ignoring case.
-fn without_phrase(label: &str, phrase: &str) -> String {
-    let lower = label.to_ascii_lowercase();
-    let mut from = 0;
-    while let Some(found) = lower[from..].find(phrase) {
-        let at = from + found;
-        let rest = &label[at + phrase.len()..];
-        let spaces = rest.len() - rest.trim_start().len();
-        let starts_word = label[..at]
-            .chars()
-            .next_back()
-            .is_none_or(|before| !(before.is_ascii_alphanumeric() || before == '_'));
-        if starts_word && spaces > 0 {
-            return format!("{}{}", &label[..at], &rest[spaces..]);
-        }
-        from = at + 1;
-    }
-    label.to_owned()
 }
 
 /// The summary value of a field of the protocol `schema`: lists, points and allowed clients in

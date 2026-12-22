@@ -1,11 +1,11 @@
 //! The devices and systems at the other end of the connections, the links and the mesh bus
-//! (specification 25 §5.7 and §5.13), ported from `network-canvas.test.ts` with its texts.
+//! (specification 25 §5.7 and §5.13).
 
 use serde_json::{json, Value};
 
 use super::peers::{
-    connection, device, endpoint_of, external_of, link_of, link_with, pairs, peer_view, plain,
-    topology_of,
+    connection, device, endpoint_of, external_of, link_of, link_of_protocol, link_with, pairs,
+    peer_view, plain, topology_of,
 };
 use crate::topology::tests::fixtures::fleet_topology;
 use crate::view::devices::link_arrow;
@@ -85,16 +85,26 @@ fn link_is_solid_only_for_connected_degraded_error() {
         vec![external_of("external:ads", "ads server", "ads")],
     );
     let view = peer_view(topology, None, plain());
-    for (word, proven, tone) in [
-        ("Pending", false, Tone::Neutral),
-        ("Connected", true, Tone::Ok),
-        ("Degraded", true, Tone::Warning),
-        ("Configured", false, Tone::Neutral),
-        ("Error", true, Tone::Error),
-    ] {
-        let link = link_with(&view, word);
-        assert_eq!((link.proven, link.tone), (proven, tone), "{word}");
-    }
+    // Until a link's own status proves anything, it is in the state of the connection that it
+    // leaves.
+    let drawn: Vec<(&str, bool, Tone)> = view
+        .links
+        .iter()
+        .map(|link| {
+            let status = link.status.as_ref().expect("a link's state");
+            (status.word.as_str(), link.proven, link.tone)
+        })
+        .collect();
+    assert_eq!(
+        drawn,
+        [
+            ("Not connected", false, Tone::Neutral),
+            ("Connected", true, Tone::Ok),
+            ("Warning", true, Tone::Warning),
+            ("Not connected", false, Tone::Neutral),
+            ("Fault", true, Tone::Error),
+        ]
+    );
 }
 
 #[test]
@@ -192,7 +202,7 @@ fn mesh_draft_unless_every_peer_proven() {
         (
             true,
             Tone::Warning,
-            Some("Degraded — Mesh peer latency is elevated.")
+            Some("Warning — Mesh peer latency is elevated.")
         )
     );
     let error = drop_of(bus, &connection(&view, "Mesh (error)").id);
@@ -201,7 +211,7 @@ fn mesh_draft_unless_every_peer_proven() {
         (
             true,
             Tone::Error,
-            Some("Error — Mesh peer authentication failed.")
+            Some("Fault — Mesh peer authentication failed.")
         )
     );
 
@@ -214,7 +224,7 @@ fn mesh_draft_unless_every_peer_proven() {
         (
             true,
             Tone::Warning,
-            Some("Degraded — tcp/192.168.77.11:7447")
+            Some("Warning — tcp/192.168.77.11:7447")
         ),
         "the configured peer keeps its status and detail on the shared fabric"
     );
@@ -354,7 +364,7 @@ fn link_arrow_follows_direction_and_lock_follows_secure() {
             Some("Connected — 10.0.0.9:502")
         )
     );
-    let mqtt = link_with(&view, "Configured");
+    let mqtt = link_of_protocol(&view, "MQTT");
     assert_eq!(
         (mqtt.arrow, mqtt.secure),
         (ArrowAt::None, false),
@@ -413,7 +423,7 @@ fn subdevices_are_device_cards_of_their_bus() {
             .status
             .as_ref()
             .map(|status| (status.word.as_str(), status.tone)),
-        Some(("Degraded", Tone::Warning))
+        Some(("Warning", Tone::Warning))
     );
     assert_eq!(
         pairs(&drive.inspector.sections[0]),
@@ -421,7 +431,6 @@ fn subdevices_are_device_cards_of_their_bus() {
             ("Model", "A6-EC400"),
             ("Slot", "2"),
             ("Channels", "8"),
-            ("State", "Degraded"),
             ("Detail", "Following error."),
             ("Bus", "EtherCAT bus"),
         ]
@@ -436,7 +445,7 @@ fn subdevices_are_device_cards_of_their_bus() {
         .collect();
     assert_eq!(
         issues,
-        [("Servo drive: Following error.", Severity::Warning)],
+        [("Following error", Severity::Warning)],
         "the device's warning is listed once, under it"
     );
 }

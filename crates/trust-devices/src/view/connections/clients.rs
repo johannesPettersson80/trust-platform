@@ -1,0 +1,169 @@
+//! A device that the program reads variables of (specification 25 §5.13): an OPC UA server, a
+//! `TwinCAT` or S7 controller, or an EtherNet/IP device. Its panel says how the program gets there
+//! and which variables it uses, each with its value while the program runs.
+
+use serde_json::Value;
+use trust_runtime::opcua::{classify_opcua_client_error_message, OpcUaClientErrorCode};
+
+use super::fields::scalar;
+use super::live::Live;
+use super::row;
+use crate::browse::twincat;
+use crate::texts::browse::port_title;
+use crate::texts::connections as texts;
+use crate::topology::Endpoint;
+use crate::view::types::{Row, Section, Tone};
+
+/// The most variables that the panel lists; the choice of the variables shows them all.
+const MOST_SHOWN: usize = 12;
+
+/// Why an OPC UA server lets nobody in, and what helps, when the reason is that it does not know
+/// truST's certificate yet.
+pub(super) fn does_not_know_trust(endpoint: &Endpoint) -> Option<(&'static str, &'static str)> {
+    let refused = endpoint.protocol.trim() == "opcua_client"
+        && classify_opcua_client_error_message(&endpoint.detail)
+            == OpcUaClientErrorCode::ClientCertRefused;
+    refused.then_some((texts::TRUST_REFUSED, texts::LET_TRUST_IN))
+}
+
+/// Whether `endpoint` is a device whose variables the project lists.
+pub(super) fn reads_variables(endpoint: &Endpoint) -> bool {
+    matches!(
+        endpoint.protocol.trim(),
+        "opcua_client" | "ads" | "s7" | "enip"
+    )
+}
+
+/// Every variable that a device fills with its place on the device, for the search: the panel lists
+/// only the first ones.
+pub(crate) fn signals(params: Option<&Value>) -> impl Iterator<Item = (&str, Option<&str>)> {
+    params
+        .and_then(|params| params["points"].as_array())
+        .into_iter()
+        .flatten()
+        .filter_map(|point| {
+            let source = ["node_id", "symbol", "address", "tag"]
+                .into_iter()
+                .find_map(|key| point[key].as_str());
+            Some((point["var"].as_str()?, source))
+        })
+}
+
+/// How the program gets there, and the variables that it uses.
+pub(super) fn sections(endpoint: &Endpoint, live: &Live) -> Vec<Section> {
+    let Some(params) = endpoint.params.as_ref() else {
+        return Vec::new();
+    };
+    let mut way = match endpoint.protocol.trim() {
+        "opcua_client" => vec![
+            row(texts::ROW_SECURITY, security(params)),
+            row(texts::ROW_LOGIN, login(params)),
+        ],
+        "ads" => controller(params),
+        _ => plc(params),
+    };
+    let points: Vec<&Value> = params["points"].as_array().into_iter().flatten().collect();
+    if points.is_empty() {
+        way.push(row(texts::ROW_VARIABLES, texts::NO_VARIABLES));
+    }
+    // A reason that all of them share is the device's own, which its panel gives already.
+    let lost = live.device_lost();
+    let mut variables: Vec<Row> = points
+        .iter()
+        .map(|point| variable(point, live, lost))
+        .collect();
+    // What needs attention stands first.
+    variables.sort_by_key(|row| row.tone.is_none());
+    variables.truncate(MOST_SHOWN);
+    if points.len() > MOST_SHOWN {
+        variables.push(row(
+            texts::MORE,
+            texts::variables(points.len() - MOST_SHOWN),
+        ));
+    }
+    vec![
+        Section {
+            heading: None,
+            rows: way,
+        },
+        Section {
+            heading: Some(texts::ROW_VARIABLES.to_owned()),
+            rows: variables,
+        },
+    ]
+}
+
+/// A variable with its value while the program runs, else its type, or why it has no value. None has
+/// one while the device is `lost`.
+fn variable(point: &Value, live: &Live, lost: bool) -> Row {
+    let name = scalar(point.get("var"));
+    let name = name.strip_prefix("global.").unwrap_or(&name);
+    if lost {
+        return row(name, texts::NO_VALUE);
+    }
+    if let Some(problem) = live.problem(name) {
+        return Row {
+            tone: Some(Tone::Warning),
+            wide: true,
+            ..row(name, problem)
+        };
+    }
+    let value = live
+        .value(name)
+        .map_or_else(|| scalar(point.get("type")), str::to_owned);
+    row(name, value)
+}
+
+fn security(params: &Value) -> &'static str {
+    match params["security_mode"].as_str() {
+        Some("sign_and_encrypt") => texts::ENCRYPTED,
+        Some("sign") => texts::SIGNED,
+        _ => texts::NOT_ENCRYPTED,
+    }
+}
+
+/// How the program signs in. A report never names the user, only that there is one.
+fn login(params: &Value) -> &'static str {
+    match params["auth"].as_str() {
+        Some("username") => texts::WITH_LOGIN,
+        _ => texts::NO_LOGIN,
+    }
+}
+
+/// Where a Siemens or Rockwell PLC stands behind its address, and how often it is asked.
+fn plc(params: &Value) -> Vec<Row> {
+    let mut rows = Vec::new();
+    if let Some(slot) = params["slot"].as_u64() {
+        rows.push(row(texts::ROW_SLOT, slot.to_string()));
+    } else if let (Some(local), Some(remote)) =
+        (params["local_tsap"].as_u64(), params["remote_tsap"].as_u64())
+    {
+        // As the tools of Siemens write them: two bytes, such as `10.02`.
+        let tsap = |tsap: u64| format!("{:02X}.{:02X}", tsap >> 8 & 0xFF, tsap & 0xFF);
+        rows.push(row(
+            texts::ROW_TSAPS,
+            format!("{}, {}", tsap(local), tsap(remote)),
+        ));
+    }
+    if let Some(cycle) = params["cycle_ms"].as_u64() {
+        rows.push(row(texts::ROW_READS_EVERY, format!("{cycle} ms")));
+    }
+    rows
+}
+
+fn controller(params: &Value) -> Vec<Row> {
+    let Some(params) = params.as_object() else {
+        return Vec::new();
+    };
+    let security = if twincat::text(params, &["transport"]) == Some("plain") {
+        texts::NOT_ENCRYPTED
+    } else {
+        texts::ENCRYPTED
+    };
+    let mut rows = vec![row(texts::ROW_ADS_PORT, port_title(twincat::port(params)))];
+    if let Some(net_id) = twincat::text(params, &["target_net_id"]) {
+        rows.push(row(texts::ROW_AMS_NET_ID, net_id));
+    }
+    rows.push(row(texts::ROW_SECURITY, security));
+    rows
+}

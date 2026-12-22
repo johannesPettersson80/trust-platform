@@ -199,15 +199,27 @@ pub fn confirm_cold_restart(target: &str) -> String {
     )
 }
 
-/// The confirmation of a Download: the saved project, built for the target, replaces the
-/// installed program, and the program stays stopped (specification 25 §6.1).
+/// The confirmation of a Download: the saved project, built for the target, `replaces` the
+/// installed program, and the program stays stopped (specification 25 §6.1). A target without a
+/// program loses nothing, so only files that the build leaves out are worth a question there.
 #[must_use]
-pub fn confirm_download(target: &str, project: &str, unsaved: usize) -> String {
-    format!(
-        "Download project {project} to {target}? It replaces the installed program, and the \
-         program stays stopped.{}",
-        unsaved_note(unsaved)
-    )
+pub fn confirm_download(
+    target: &str,
+    project: &str,
+    replaces: bool,
+    unsaved: usize,
+) -> Option<String> {
+    let note = unsaved_note(unsaved);
+    if replaces {
+        Some(format!(
+            "Download project {project} to {target}? It replaces the installed program, and the \
+             program stays stopped.{note}"
+        ))
+    } else if unsaved > 0 {
+        Some(format!("Download project {project} to {target}?{note}"))
+    } else {
+        None
+    }
 }
 
 /// The confirmation of an Online Change: the saved project, built for the target, replaces the
@@ -398,3 +410,9 @@ pub fn downloaded(sequence: u64, sha256: &str) -> String {
     let short = sha256.get(..12).unwrap_or(sha256);
     format!("Downloaded: installed program #{sequence} ({short}). Start runs it.")
 }
+
+/// A restart that started the program again.
+pub const RESTARTED: &str = "Restarted with the saved settings.";
+/// A restart whose program did not stop.
+pub const RESTART_DID_NOT_STOP: &str =
+    "The program has not stopped yet, so it was not started again. Start it once it is stopped.";

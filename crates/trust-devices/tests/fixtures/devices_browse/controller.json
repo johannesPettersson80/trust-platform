@@ -1,0 +1,138 @@
+{
+  "close_label": "Close",
+  "hint": "Tick what the program should use. truST declares each one as a variable of the program.",
+  "id": "browse",
+  "kind": "ads_tags",
+  "loading": true,
+  "parts": [
+    {
+      "id": "851",
+      "nodes": [
+        {
+          "access": "Read only",
+          "children": [],
+          "key": "851:MAIN.Count",
+          "name": "MAIN.Count",
+          "path": "MAIN.Count",
+          "select_label": "Use MAIN.Count",
+          "selectable": true,
+          "type_label": "DINT",
+          "used": false
+        },
+        {
+          "children": [],
+          "key": "851:MAIN.Speed",
+          "name": "MAIN.Speed",
+          "path": "MAIN.Speed",
+          "select_label": "Use MAIN.Speed",
+          "selectable": true,
+          "type_label": "REAL",
+          "used": false
+        }
+      ],
+      "note": "2 variables",
+      "title": "PLC 1 (port 851)"
+    },
+    {
+      "empty_text": "Reading…",
+      "id": "852",
+      "nodes": [],
+      "title": "PLC 2 (port 852)"
+    }
+  ],
+  "port": {
+    "help": "Each port of a TwinCAT controller has variables of its own.",
+    "label": "ADS port",
+    "read": {
+      "emphasis": "secondary",
+      "enabled": true,
+      "id": "read_port",
+      "label": "Read",
+      "op": {
+        "action": "browse.port",
+        "kind": "rust",
+        "payload": {
+          "pane": "browse",
+          "request": {
+            "kind": "symbols",
+            "open": [],
+            "seq": 3,
+            "session": "dc-golden",
+            "source": {
+              "connection_name": "Press",
+              "found": "found:1",
+              "protocol": "ads",
+              "runtime": "runtime:line",
+              "target": {
+                "host": "192.168.10.9",
+                "target_net_id": "5.23.91.12.1.1"
+              }
+            },
+            "trust_server_certificate": false
+          },
+          "runtime": "runtime:line"
+        }
+      }
+    },
+    "suggestions": [
+      {
+        "label": "I/O",
+        "value": "301"
+      },
+      {
+        "label": "Motion",
+        "value": "501"
+      }
+    ],
+    "title": "Another port"
+  },
+  "save": {
+    "action": {
+      "emphasis": "primary",
+      "enabled": true,
+      "id": "save",
+      "label": "Save",
+      "op": {
+        "action": "browse.save",
+        "kind": "rust",
+        "payload": {
+          "pane": "browse",
+          "request": {
+            "kind": "symbols",
+            "open": [],
+            "seq": 3,
+            "session": "dc-golden",
+            "source": {
+              "connection_name": "Press",
+              "found": "found:1",
+              "protocol": "ads",
+              "runtime": "runtime:line",
+              "target": {
+                "host": "192.168.10.9",
+                "target_net_id": "5.23.91.12.1.1"
+              }
+            },
+            "trust_server_certificate": false
+          },
+          "runtime": "runtime:line"
+        }
+      }
+    },
+    "add": [
+      "Add 1 variable",
+      "Add {count} variables"
+    ],
+    "both": "Add {add}, remove {remove}",
+    "remove": [
+      "Remove 1 variable",
+      "Remove {count} variables"
+    ],
+    "unchanged": "Tick something to use it, or untick it to stop using it."
+  },
+  "subtitle": "Press",
+  "title": "Choose variables",
+  "write": {
+    "help": "For the variables that you tick now.",
+    "label": "The program may change them"
+  }
+}

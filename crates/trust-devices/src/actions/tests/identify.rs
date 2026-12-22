@@ -25,6 +25,7 @@ const TOKEN: &str = "token-1";
 /// sends it.
 fn identify_request(payload: Value) -> ActRequest {
     ActRequest {
+        wait: false,
         session: "dc-test".to_owned(),
         op: ActOp {
             action: "runtime.identify".to_owned(),
@@ -83,6 +84,7 @@ fn silent(endpoint: &str) -> TargetReport {
             label: Some("line".to_owned()),
             managed: None,
             events: false,
+            plants: None,
         },
         reach: Reach::Probe(TargetProbe::Unreachable),
         live: LiveData::default(),
@@ -96,6 +98,8 @@ fn seen(targets: Vec<TargetReport>) -> (Sessions, DevicesView) {
         chosen: None,
         topology: None,
         managed: Ok(Vec::new()),
+        managed_topologies: std::collections::BTreeMap::new(),
+        computers: Ok(Vec::new()),
         catalog: offline_comm_schema_json(None),
     };
     let gathered = fx::gathered(inputs, targets);

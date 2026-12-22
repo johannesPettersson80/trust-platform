@@ -295,14 +295,15 @@ fn debugging_disabled_and_attach() {
 }
 
 /// The kind of a lifecycle failure from its text, with the extension's message. Catches a missing
-/// executable reported as a failed start without the hint to install the tools.
+/// executable shown as the operating system's code, and a reason that is replaced by a guess because
+/// one of its words also occurs in another failure.
 #[test]
-fn a_failure_kind_from_its_text() {
+fn a_failure_keeps_its_reason() {
     for (detail, kind, message) in [
         (
-            "spawn trust-runtime ENOENT",
+            "spawn /opt/trust/bin/trust-debug ENOENT",
             "missing_binary",
-            "Required runtime/debug binary was not found.",
+            "trust-debug was not found.",
         ),
         (
             "EADDRINUSE: address already in use",
@@ -310,14 +311,20 @@ fn a_failure_kind_from_its_text() {
             "The runtime port is already in use.",
         ),
         (
-            "EACCES: permission denied",
+            "EACCES: permission denied, open '/plant/line/.trust-runtime/retain.bin'",
             "workspace_permission",
-            "The workspace or runtime path is not writable.",
+            "This computer refused the access: EACCES: permission denied, open \
+             '/plant/line/.trust-runtime/retain.bin'",
         ),
         (
-            "debug session timed out",
-            "stale_runtime",
-            "A stale runtime or debug session blocked startup.",
+            "The PROGRAM type Main was not found in this workspace.",
+            "failed_spawn",
+            "The PROGRAM type Main was not found in this workspace.",
+        ),
+        (
+            "The Simulator did not start in time.",
+            "failed_spawn",
+            "The Simulator did not start in time.",
         ),
         (
             "something else broke",

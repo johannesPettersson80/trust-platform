@@ -24,8 +24,7 @@ async fn experimental() -> Value {
 /// credential that the extension would not refuse under a verbose trace because the language
 /// server does not name it: Devices & Connections' runtime token (`token`) or a protocol form's
 /// password (the review of #247), a project's `runtime.toml` text, the simulator control's new
-/// control token, or a socket block's traffic, which may hold a protocol's passwords; and a
-/// capture's answer named as well, which would refuse a save that sends no credential.
+/// control token, or a password in the traffic of a connection.
 #[tokio::test]
 async fn the_initialize_answer_names_the_credentials_that_cross_the_channel() {
     let experimental = experimental().await;
@@ -39,7 +38,7 @@ async fn the_initialize_answer_names_the_credentials_that_cross_the_channel() {
             ],
             "answers": [
                 { "command": "trust-lsp.simulatorControl", "action": "create" },
-                { "command": "trust-lsp.devicesTraffic", "action": "read" },
+                { "command": "trust-lsp.devicesTraffic" },
             ],
         })
     );
@@ -81,5 +80,37 @@ async fn every_secret_field_of_the_setup_schema_is_a_named_credential() {
             named.contains(&key),
             "{field} is a named credential: {named:?}"
         );
+    }
+}
+
+/// Specification 25 §6.4: the settings of Devices & Connections send a password under a name of its
+/// own, and a runtime's form sends its token under another, both announced. Catches a password that
+/// a verbose trace of the language server writes into its log.
+#[tokio::test]
+async fn the_settings_and_the_forms_send_a_credential_under_an_announced_name() {
+    let experimental = experimental().await;
+    let named = experimental["credentials"]["fields"]
+        .as_array()
+        .expect("the fields")
+        .clone();
+    let change = json!({ "document": "io.toml", "id": "[]", "op": "set", "secret": "pump-1234" });
+    let request = json!({ "session": "dc", "mode": "save", "changes": [change] });
+    serde_json::from_value::<crate::config_documents::settings::SettingsRequest>(request)
+        .expect("a password travels as `secret`");
+    let form = trust_devices::panes::forms::setup_form(
+        trust_devices::panes::forms::RuntimeSetup::Connect,
+        &trust_devices::panes::forms::FormRequest::default(),
+        &trust_devices::panes::forms::Site::default(),
+    );
+    let secrets: Vec<&str> = form
+        .sections
+        .iter()
+        .flat_map(|section| &section.fields)
+        .filter(|field| field.kind == trust_devices::view::types::FieldKind::Secret)
+        .map(|field| field.id.as_str())
+        .collect();
+    assert_eq!(secrets, ["token"]);
+    for field in secrets.into_iter().chain(["secret"]) {
+        assert!(named.contains(&json!(field)), "{field} is announced");
     }
 }

@@ -1,0 +1,373 @@
+//! The settings of an item of Devices & Connections (specification 25 §5.9): what the files of its
+//! project hold for it, as one tree from the files' own readers, and one save that changes only
+//! what the user edited.
+//!
+//! - `open` answers the settings as they are on disk.
+//! - `preview` answers them with the user's changes, and what a reader would refuse. Nothing is
+//!   written.
+//! - `save` checks every file with its reader, writes all of them or none, and keeps what it
+//!   replaced for `Undo`.
+
+mod chip;
+mod documents;
+mod fields;
+mod places;
+mod tree;
+
+#[cfg(test)]
+mod coverage;
+#[cfg(test)]
+mod tests;
+
+use std::path::PathBuf;
+
+use serde::{Deserialize, Serialize};
+use serde_json::{json, Value};
+use sha2::{Digest, Sha256};
+use trust_devices::engine::{DevicesEngine, SCHEMA_VERSION};
+use trust_devices::request::HostFacts;
+use trust_devices::settings::{SettingsOwner, SettingsScope};
+use trust_devices::undo::Texts;
+use trust_devices::view::types::{Action, Confirm};
+use trust_runtime::control::{with_declarations, write_project_files};
+
+use documents::Document;
+use places::Section;
+use tree::Node;
+
+/// One request of the settings.
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct SettingsRequest {
+    /// The panel's session, which knows the item.
+    session: String,
+    /// The item; absent for the project itself.
+    #[serde(default)]
+    item: Option<String>,
+    mode: Mode,
+    /// The texts that the changes were made on, as the last answer named them.
+    #[serde(default)]
+    revision: Option<String>,
+    #[serde(default)]
+    changes: Vec<Change>,
+    /// The folder of the package registry, which the user chose in VS Code's own dialog.
+    #[serde(default)]
+    registry_root: Option<PathBuf>,
+    /// What only VS Code knows: the access token of a chip whose own settings these are.
+    #[serde(default)]
+    host: HostFacts,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "snake_case")]
+enum Mode {
+    Open,
+    Preview,
+    Save,
+}
+
+/// One change of one setting.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct Change {
+    /// The file.
+    document: String,
+    /// The setting's path in it, as the answer named it.
+    id: String,
+    /// `set`, `add` or `remove`.
+    op: String,
+    /// The new value, or the name of a new entry.
+    #[serde(default)]
+    value: Option<String>,
+    /// The new value of a credential, under a name of its own so that no trace shows it.
+    #[serde(default)]
+    secret: Option<String>,
+}
+
+// The value of a change can be a credential, whatever the sender calls it.
+impl std::fmt::Debug for Change {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(formatter, "{} {} {}", self.op, self.document, self.id)
+    }
+}
+
+impl Change {
+    fn text(&self) -> &str {
+        self.secret
+            .as_deref()
+            .or(self.value.as_deref())
+            .unwrap_or_default()
+    }
+}
+
+/// Why a change was not taken.
+#[derive(Debug, Serialize)]
+pub(super) struct Problem {
+    /// The file.
+    document: String,
+    /// The setting, when the reason can mean no other.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    id: Option<String>,
+    /// The reason.
+    text: String,
+}
+
+impl Problem {
+    /// Calls the setting by the name that the user sees beside the reason.
+    fn name_it(&mut self, sections: &[Section]) {
+        let node = self.id.as_ref().and_then(|id| {
+            sections
+                .iter()
+                .filter(|section| section.document == self.document)
+                .find_map(|section| Node::find(&section.nodes, id))
+        });
+        if let Some(node) = node {
+            self.text = trust_devices::words::with_name(&self.text, &node.key, &node.label);
+        }
+    }
+}
+
+/// The settings of an item.
+#[derive(Serialize)]
+struct Answer {
+    schema_version: u32,
+    /// The item's name.
+    title: String,
+    /// `project`, `runtime` or `connection`.
+    owner: &'static str,
+    /// Who uses a saved change, and when.
+    effect: String,
+    /// The texts that the values are from.
+    revision: String,
+    sections: Vec<Section>,
+    /// The files that could not be read, or the changes that a reader refuses.
+    problems: Vec<Problem>,
+    /// Whether the changes were written.
+    saved: bool,
+    /// The item that these settings are of from now on, when a save gave it another name.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    item: Option<String>,
+    /// What puts the saved changes into use.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    next: Vec<Action>,
+    /// Whether the user can choose the folder of the package registry.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    choose_registry: bool,
+    /// The question before a save that stops a program.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    asks: Option<Confirm>,
+    /// The setting whose new value is the access token of a chip from now on, and the chip's address.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    new_token: Option<NewToken>,
+}
+
+/// The access token that a chip takes from now on. VS Code still has what was typed: no answer holds a
+/// credential.
+#[derive(Debug, Serialize)]
+struct NewToken {
+    endpoint: String,
+    /// The setting that holds it, as its change names it.
+    id: String,
+}
+
+/// Answers one request.
+pub(crate) fn answer(devices: &DevicesEngine, request: &SettingsRequest) -> Value {
+    let answered = devices
+        .settings_scope(&request.session, request.item.as_deref())
+        .and_then(|scope| match &scope.owner {
+            SettingsOwner::Chip { endpoint, model } => {
+                chip::perform(request, &scope, endpoint, model)
+            }
+            _ => perform(devices, request, &scope),
+        });
+    match answered {
+        Ok(answer) => {
+            serde_json::to_value(answer).unwrap_or_else(|error| refused(&error.to_string()))
+        }
+        Err(message) => refused(&message),
+    }
+}
+
+fn refused(message: &str) -> Value {
+    json!({
+        "schema_version": SCHEMA_VERSION,
+        "error": { "code": "settings", "message": message },
+    })
+}
+
+fn perform(
+    devices: &DevicesEngine,
+    request: &SettingsRequest,
+    scope: &SettingsScope,
+) -> Result<Answer, String> {
+    let project = scope
+        .folder
+        .canonicalize()
+        .map_err(|error| format!("The project folder could not be opened. {error}"))?;
+    let (mut documents, mut problems) = open(scope, &project, request.registry_root.as_deref());
+    let read = revision(&documents);
+    let mut saved = false;
+    let mut renamed = None;
+    if request.mode != Mode::Open {
+        if request.revision.as_ref() != Some(&read) {
+            return Ok(Answer {
+                problems: vec![Problem {
+                    document: String::new(),
+                    id: None,
+                    text: CHANGED_MEANWHILE.to_owned(),
+                }],
+                ..show(scope, &documents, read)
+            });
+        }
+        let place = places::place_by_name(scope, &documents);
+        let edited = edit(&mut documents, &request.changes);
+        match edited {
+            Err(refused) => problems.extend(refused),
+            Ok(files) if request.mode == Mode::Save => {
+                if !documents.iter().all(Document::is_current) {
+                    return Err(CHANGED_MEANWHILE.to_owned());
+                }
+                // The program declares the variables that a client's points name.
+                let files = with_declarations(&project, files);
+                let before = Texts::read(files.iter().map(|(path, _)| path.clone()));
+                write_project_files(&files)
+                    .map_err(|reason| format!("The settings were not saved. {reason}"))?;
+                if let Some(step) = before.changed() {
+                    devices.keep_undo(&request.session, step);
+                }
+                let (after, found) = open(scope, &project, request.registry_root.as_deref());
+                renamed = request
+                    .item
+                    .as_deref()
+                    .zip(place)
+                    .and_then(|(item, place)| places::renamed(scope, item, place, &after));
+                (documents, problems) = (after, found);
+                saved = true;
+            }
+            Ok(_) => {}
+        }
+    }
+    let revision = if saved { revision(&documents) } else { read };
+    let (scope, item) = match &renamed {
+        Some((scope, item)) => (scope, Some(item.clone())),
+        None => (scope, None),
+    };
+    let shown = show(scope, &documents, revision);
+    for problem in &mut problems {
+        problem.name_it(&shown.sections);
+    }
+    Ok(Answer {
+        problems,
+        saved,
+        item,
+        next: if saved {
+            scope.next.iter().cloned().collect()
+        } else {
+            Vec::new()
+        },
+        ..shown
+    })
+}
+
+/// The file was written by someone else between two requests.
+const CHANGED_MEANWHILE: &str =
+    "The file changed while you were editing. This is what it says now. Your changes are still \
+     here: check them and save again.";
+
+fn show(scope: &SettingsScope, documents: &[Document], revision: String) -> Answer {
+    Answer {
+        schema_version: SCHEMA_VERSION,
+        title: scope.title.clone(),
+        owner: match scope.owner {
+            SettingsOwner::Project => "project",
+            SettingsOwner::Runtime => "runtime",
+            SettingsOwner::Chip { .. } => "chip",
+            SettingsOwner::Connection { .. } => "connection",
+        },
+        effect: scope.effect.clone(),
+        revision,
+        sections: places::sections(scope, documents),
+        problems: Vec::new(),
+        saved: false,
+        item: None,
+        next: Vec::new(),
+        choose_registry: scope.owner == SettingsOwner::Project,
+        asks: None,
+        new_token: None,
+    }
+}
+
+/// The files of `scope`. One that cannot be read is a problem of its own and hides no other.
+fn open(
+    scope: &SettingsScope,
+    project: &std::path::Path,
+    registry: Option<&std::path::Path>,
+) -> (Vec<Document>, Vec<Problem>) {
+    let mut documents = Vec::new();
+    let mut problems = Vec::new();
+    for name in places::documents(scope) {
+        // Few projects are a registry too, and only the user knows where another one is.
+        if name == documents::REGISTRY && registry.is_none() && !project.join(name).exists() {
+            continue;
+        }
+        match Document::open(project, name, registry) {
+            Ok(document) => documents.push(document),
+            Err(text) => problems.push(Problem {
+                document: name.to_owned(),
+                id: None,
+                text,
+            }),
+        }
+    }
+    (documents, problems)
+}
+
+/// Identifies the texts that a user's changes were made on.
+fn revision(documents: &[Document]) -> String {
+    let mut hash = Sha256::new();
+    for document in documents {
+        document.identify(&mut hash);
+    }
+    hex::encode(hash.finalize())
+}
+
+/// Makes `changes` in the documents and answers the files with their new texts. Every file is
+/// checked, so that one save shows every refusal at once.
+fn edit(
+    documents: &mut [Document],
+    changes: &[Change],
+) -> Result<Vec<(PathBuf, Option<String>)>, Vec<Problem>> {
+    let mut files = Vec::new();
+    let mut problems = Vec::new();
+    if let Some(change) = changes.iter().find(|change| {
+        !documents
+            .iter()
+            .any(|document| document.name == change.document)
+    }) {
+        return Err(vec![Problem {
+            document: change.document.clone(),
+            id: None,
+            text: "This file is not part of these settings.".to_owned(),
+        }]);
+    }
+    for document in documents {
+        let own: Vec<&Change> = changes
+            .iter()
+            .filter(|change| change.document == document.name)
+            .collect();
+        if own.is_empty() {
+            continue;
+        }
+        let edited = document.apply(&own).and_then(|()| document.edited(&own));
+        match edited {
+            Ok(Some(text)) => files.push((document.path.clone(), Some(text))),
+            Ok(None) => {}
+            Err(problem) => problems.push(problem),
+        }
+    }
+    if problems.is_empty() {
+        Ok(files)
+    } else {
+        Err(problems)
+    }
+}

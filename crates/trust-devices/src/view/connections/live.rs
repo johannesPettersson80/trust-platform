@@ -53,6 +53,10 @@ pub(super) fn connector_rows(connector: Option<&ConnectorStatus>) -> Vec<Row> {
 pub(super) struct Live {
     /// The live values, each with the name of its signal.
     values: Vec<(String, String)>,
+    /// The variables whose value is not current, each with the reason.
+    problems: Vec<(String, String)>,
+    /// How many variables are reported.
+    reported: usize,
     /// How long ago it was last seen.
     pub(super) last_seen: Option<String>,
     /// Its response time.
@@ -79,33 +83,39 @@ impl Live {
         if values.is_empty() {
             values = reported_values(live);
         }
-        values.truncate(MAX_VALUES);
         Self {
             values,
+            problems: point_texts(live, "problem"),
+            reported: points(live).count(),
             last_seen: last_seen(live, now_ms),
             response_time: response_time(live),
         }
     }
 
-    /// The live rows: each value under the name of its signal, then the last time seen and the
-    /// response time.
-    pub(super) fn rows(&self) -> Vec<Row> {
-        let mut rows: Vec<Row> = self
-            .values
+    /// Each live value under the name of its signal.
+    pub(super) fn value_rows(&self) -> Vec<Row> {
+        self.values
             .iter()
+            .take(MAX_VALUES)
             .map(|(signal, value)| row(signal, value.as_str()))
-            .collect();
-        rows.extend(
-            self.last_seen
-                .as_deref()
-                .map(|seen| row(texts::ROW_LAST_SEEN, seen)),
-        );
-        rows.extend(
-            self.response_time
-                .as_deref()
-                .map(|time| row(texts::ROW_RESPONSE_TIME, time)),
-        );
-        rows
+            .collect()
+    }
+
+    /// The live value of the program's variable `name`.
+    pub(super) fn value(&self, name: &str) -> Option<&str> {
+        of_variable(&self.values, name)
+    }
+
+    /// Why the value of the program's variable `name` is not current.
+    pub(super) fn problem(&self, name: &str) -> Option<&str> {
+        of_variable(&self.problems, name)
+    }
+
+    /// Whether no variable has a current value, and all for the same reason.
+    pub(super) fn device_lost(&self) -> bool {
+        self.reported > 0
+            && self.problems.len() == self.reported
+            && self.problems.iter().all(|(_, problem)| *problem == self.problems[0].1)
     }
 
     /// The live values in one line, for the list.
@@ -113,11 +123,19 @@ impl Live {
         (!self.values.is_empty()).then(|| {
             self.values
                 .iter()
+                .take(MAX_VALUES)
                 .map(|(signal, value)| format!("{signal}: {value}"))
                 .collect::<Vec<_>>()
                 .join(", ")
         })
     }
+}
+
+fn of_variable<'a>(entries: &'a [(String, String)], variable: &str) -> Option<&'a str> {
+    entries
+        .iter()
+        .find(|(name, _)| name.strip_prefix("global.").unwrap_or(name) == variable)
+        .map(|(_, text)| text.as_str())
 }
 
 /// How long ago live evidence was last seen, at the time `now_ms`.
@@ -142,10 +160,8 @@ fn reported_values(live: Option<&Value>) -> Vec<(String, String)> {
         Some(Value::Object(object)) => {
             if let Some(sample) = object.get("sample").and_then(Value::as_array) {
                 sample.iter().filter_map(sample_value).collect()
-            } else if let Some(connections) = object.get("connections").and_then(Value::as_array) {
-                connections.iter().flat_map(point_values).collect()
             } else {
-                Vec::new()
+                point_texts(live, "value")
             }
         }
         Some(Value::String(text)) => vec![(texts::ROW_VALUE.to_owned(), text.trim().to_owned())],
@@ -171,22 +187,29 @@ fn sample_value(entry: &Value) -> Option<(String, String)> {
     (!signal.is_empty() && !value.is_empty()).then_some((signal, value))
 }
 
-/// The values that the points of a client connection report.
-fn point_values(connection: &Value) -> Vec<(String, String)> {
-    connection
-        .get("points")
-        .and_then(Value::as_array)
+/// The points of the client connections in live evidence.
+fn points(live: Option<&Value>) -> impl Iterator<Item = &Value> {
+    live.and_then(|live| live["value"]["connections"].as_array())
         .into_iter()
         .flatten()
-        .filter_map(|point| {
-            let name = scalar(point.get("var"));
-            let signal = if name.is_empty() {
-                scalar(point.get("node_id"))
-            } else {
-                name
-            };
-            let value = scalar(point.get("value"));
-            (!signal.is_empty() && !value.is_empty()).then_some((signal, value))
-        })
+        .filter_map(|connection| connection["points"].as_array())
+        .flatten()
+}
+
+/// The program's variable of a point, or the node when a report has no name.
+fn point_name(point: &Value) -> String {
+    let name = scalar(point.get("var"));
+    if name.is_empty() {
+        scalar(point.get("node_id"))
+    } else {
+        name
+    }
+}
+
+/// What the points of client connections report under `key`.
+fn point_texts(live: Option<&Value>, key: &str) -> Vec<(String, String)> {
+    points(live)
+        .map(|point| (point_name(point), scalar(point.get(key))))
+        .filter(|(name, text)| !name.is_empty() && !text.is_empty())
         .collect()
 }

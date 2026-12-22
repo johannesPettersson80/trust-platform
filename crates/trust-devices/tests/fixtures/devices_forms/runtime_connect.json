@@ -1,35 +1,36 @@
 {
   "id": "runtime.connect",
   "protocol": "runtime.connect",
-  "title": "Connect existing runtime",
+  "title": "Runtime you already have",
   "breadcrumb": "Devices & Connections / Runtime setup",
   "owner_line": "",
-  "purpose": "Add a truST runtime that is already running on another computer or controller. truST checks the address before it is shown as connected.",
+  "purpose": "Shows a runtime that already runs, on another computer or a controller, on this canvas.",
   "runtime_choices": [],
   "sections": [
     {
+      "collapsed": false,
       "fields": [
         {
           "id": "endpoint",
-          "label": "Runtime address",
+          "label": "Address",
           "required": true,
           "required_mark": " *",
           "kind": "text",
           "value": "",
           "options": [],
-          "help": "Host name or IP plus port. For USB use serial:///dev/ttyACM0 or serial://COM5. Also accepts tcp://host:port, tls://host:port and unix:///path/to/socket.",
-          "placeholder": "10.0.0.5:5680",
+          "help": "Its name or IP address. The port is 9901 unless you add another one, such as 192.168.0.20:5000.",
+          "placeholder": "192.168.0.20",
           "forget_after_post": false
         },
         {
           "id": "token",
-          "label": "Runtime auth token (optional)",
+          "label": "Token",
           "required": false,
           "kind": "secret",
           "value": "",
           "options": [],
-          "help": "Paste the token configured for that runtime. Leave this empty when the runtime does not require one. VS Code stores it securely and never shows it on the canvas.",
-          "placeholder": "Optional",
+          "help": "It is auth_token under [runtime.control] in the runtime's runtime.toml. VS Code keeps it in the secret store of this computer.",
+          "placeholder": "Only when the runtime asks for one",
           "forget_after_post": false
         }
       ]
@@ -38,7 +39,7 @@
   "buttons": [
     {
       "id": "add_runtime",
-      "label": "Add runtime",
+      "label": "Connect",
       "enabled": true,
       "emphasis": "primary",
       "op": {
@@ -50,5 +51,5 @@
       }
     }
   ],
-  "note": "If you do not know the address, use Discover instead."
+  "note": "You do not know the address? Search for devices finds the runtimes in your network."
 }

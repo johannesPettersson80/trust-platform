@@ -1,209 +1,196 @@
-//! The browse panes' projection (design §4.3 B8 and D5b; specification 25 §5.4 and §11.2): from the
-//! typed answer of the origin that owns the connection, the named connection and what it already has,
-//! to the contract's [`BrowseView`](crate::view::types::BrowseView).
-//!
-//! This module is pure: it reads no socket, file or clock. The rules it holds are the ported
-//! TypeScript behaviours, named per function:
-//!
-//! - [`capability`]: which protocol offers a browse, and of what kind (`W/browseActions.ts:18-35`).
-//! - the tree projection: the raw protocol identity of a leaf, its access label, and whether the
-//!   connection already has it (`W/opcuaClientModel.ts:81-106`; specification 25 §11.2).
-//! - the `Add` button: its action (`browse.add` with the pane's own request) and the ladder of
-//!   reasons it cannot be chosen (`W/BrowseTagsPanel.tsx:95-153`).
-//! - the error box: one human title, one recovery (`W/opcuaClientModel.ts:157-203`).
-//! - the search box, the connection's details and the typed port: their texts come from
-//!   [`texts::browse`](crate::texts::browse), which keeps the words of the panels they replace.
-//! - the ADS tag browser's ports: `ads`, one card per ADS port.
+//! The choice of what the program uses of a device (specification 25 §5.4 and §11.2): from what the
+//! device answered and what the project already uses to the pane that the webview draws. This module
+//! reads no socket, file or clock.
 
-mod ads;
+mod help;
+
+use std::collections::HashSet;
 
 use serde_json::{json, Map, Value};
 
-use crate::actions::plans::global_name;
-use crate::browse::{Browsed, BrowsedError, BrowsedNode};
+use crate::browse::used::{self, Used};
+use crate::browse::{data_type, Answer, Below, Browsed, BrowsedNode, Resolved};
 use crate::request::BrowseRequest;
 use crate::texts::browse as texts;
 use crate::view::types::{
-    Action, AddButton, BrowseKind, BrowseView, Details, Emphasis, ErrorBox, ItemId, Op, Pane,
-    PortInput, Row, SearchBox, Toggle, TreeNode, UiOp,
+    Action, BrowseKind, BrowsePart, BrowseView, Emphasis, ErrorBox, FieldOption, ItemId, Op, Pane,
+    PortInput, SaveButton, SearchBox, Toggle, TreeNode, UiOp,
 };
 
-/// The other ports of the same connection that the session has browsed: each port, with its answer
-/// once the run finished, or `None` while it runs (design §1.5; specification 25 §5.4).
-pub(crate) type CachedPort = (u16, Option<Result<Browsed, String>>);
+/// The pane's identity: one choice is open at a time.
+pub(crate) const PANE: &str = "browse";
 
-/// What one browse pane is projected from: the named connection and the request that opened it.
-#[derive(Debug, Clone, Copy)]
-pub(crate) struct Browse<'a> {
-    /// What the pane browses.
-    pub(crate) kind: BrowseKind,
-    /// The connection's protocol.
-    pub(crate) protocol: &'a str,
-    /// The connection's own name, drawn as the pane's subtitle.
-    pub(crate) name: &'a str,
-    /// The connection's configuration, which tells what it already has.
-    pub(crate) params: &'a Map<String, Value>,
-    /// The runtime that owns the connection, for a recovery that reopens its form.
-    pub(crate) runtime: Option<&'a ItemId>,
-    /// The ADS port this browse read, for the card it belongs to (design §3.3 J55).
-    pub(crate) port: u16,
-    /// The request that opened the pane.
-    pub(crate) request: &'a BrowseRequest,
-    /// The other ports of this connection that the session holds (design §3.3 J55).
-    pub(crate) cached: &'a [CachedPort],
-}
+/// How many entries a list may have before it needs a search.
+const EASY_TO_SEE: usize = 8;
+/// How many matches of a search the pane draws; more than that nobody reads.
+const MOST_MATCHES: usize = 200;
 
-/// What a protocol offers as a browse (`browseAction`, `W/browseActions.ts:18-35`).
+/// What a protocol offers as a choice.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct Capability {
     /// What the pane shows.
     pub(crate) kind: BrowseKind,
-    /// The `comm.browse_symbols` kind the origin is asked for.
+    /// The `comm.browse_symbols` kind that the device is asked for.
     pub(crate) wire_kind: &'static str,
-    /// Whether it browses the project's own globals rather than a remote origin.
+    /// Whether it shows the program's own variables instead of a device's.
     pub(crate) local: bool,
 }
 
-/// The browse that `protocol` offers, or `None` when it offers none.
+/// The choice that `protocol` offers, or `None` when it offers none.
 #[must_use]
 pub(crate) fn capability(protocol: &str) -> Option<Capability> {
-    match protocol {
-        "opcua_client" => Some(Capability {
-            kind: BrowseKind::Nodes,
-            wire_kind: "nodes",
-            local: false,
-        }),
-        "ethercat" => Some(Capability {
-            kind: BrowseKind::Channels,
-            wire_kind: "channels",
-            local: false,
-        }),
-        "ads" => Some(Capability {
-            kind: BrowseKind::AdsTags,
-            wire_kind: "symbols",
-            local: false,
-        }),
-        "opcua" | "ads_server" => Some(Capability {
-            kind: BrowseKind::Expose,
-            wire_kind: "symbols",
-            local: true,
-        }),
-        _ => None,
-    }
+    let (kind, wire_kind, local) = match protocol {
+        "opcua_client" => (BrowseKind::Nodes, "nodes", false),
+        "ethercat" => (BrowseKind::Channels, "channels", false),
+        "ads" => (BrowseKind::AdsTags, "symbols", false),
+        "opcua" | "ads_server" => (BrowseKind::Expose, "symbols", true),
+        _ => return None,
+    };
+    Some(Capability {
+        kind,
+        wire_kind,
+        local,
+    })
 }
 
-/// The pane kind of a browse that names no browsable connection: what the request asked for.
+/// The kind that a request's word stands for: the way back from [`Capability::wire_kind`].
 #[must_use]
-pub(crate) fn kind_of_request(kind: &str) -> BrowseKind {
-    match kind.trim().to_ascii_lowercase().as_str() {
+pub(crate) fn kind_of_request(word: &str) -> BrowseKind {
+    match word {
         "nodes" => BrowseKind::Nodes,
         "channels" => BrowseKind::Channels,
         _ => BrowseKind::Expose,
     }
 }
 
-/// The pane's identity, by protocol. The ADS route action's payload names it, so that its result
-/// returns to the pane that started it (design §4.3 B7 and B8; specification 25 §5.4).
+/// Opens the choice of what the program uses of the connection `id`.
 #[must_use]
-pub(super) fn pane_id(protocol: &str) -> String {
-    format!("browse:{protocol}")
-}
-
-/// The pane's title, by kind.
-#[must_use]
-fn title(kind: BrowseKind) -> &'static str {
-    match kind {
-        BrowseKind::Nodes => texts::NODES_TITLE,
-        BrowseKind::Channels => texts::CHANNELS_TITLE,
-        BrowseKind::Expose => texts::EXPOSE_TITLE,
-        BrowseKind::AdsTags => texts::ADS_TITLE,
+pub(crate) fn of_connection(id: &ItemId, name: &str, capability: Capability) -> Pane {
+    Pane::Browse {
+        request: json!({
+            "source": { "connection": id, "connection_name": name },
+            "kind": capability.wire_kind,
+        }),
     }
 }
 
-/// The `Add` button's label, by kind.
-#[must_use]
-fn add_label(kind: BrowseKind) -> &'static str {
-    match kind {
-        BrowseKind::Nodes => texts::NODES_ADD,
-        BrowseKind::Channels => texts::CHANNELS_ADD,
-        BrowseKind::Expose => texts::EXPOSE_ADD,
-        BrowseKind::AdsTags => texts::ADS_ADD,
+/// A device that a search found, or that answered at an address that the user typed.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct Found<'a> {
+    /// Its identity.
+    pub(crate) id: &'a str,
+    /// Its name.
+    pub(crate) name: &'a str,
+    /// The protocol of the connection that it would become.
+    pub(crate) protocol: &'a str,
+    /// How it is reached.
+    pub(crate) target: &'a Value,
+    /// The runtime whose program would use it.
+    pub(crate) runtime: Option<&'a str>,
+}
+
+impl Found<'_> {
+    /// Opens the choice of its variables, with `port` of a controller first.
+    #[must_use]
+    pub(crate) fn choose(&self, port: Option<u16>) -> Pane {
+        let mut request = json!({
+            "source": {
+                "found": self.id,
+                "connection_name": self.name,
+                "protocol": self.protocol,
+                "target": self.target,
+            },
+            "kind": capability(self.protocol).map_or("symbols", |choice| choice.wire_kind),
+        });
+        if let Some(runtime) = self.runtime {
+            request["source"]["runtime"] = json!(runtime);
+        }
+        if let Some(port) = port {
+            request["port"] = json!(port);
+        }
+        Pane::Browse { request }
     }
 }
 
-/// The whole pane for `data` and the origin's `answer`: `None` while the browse still runs, the
-/// origin's error, or its tree (design §1.5, §4.3 B8).
+/// What one pane is drawn from.
+#[derive(Clone, Copy)]
+pub(crate) struct Browse<'a> {
+    /// The device.
+    pub(crate) resolved: &'a Resolved,
+    /// The request that opened the pane.
+    pub(crate) request: &'a BrowseRequest,
+    /// What each port of the device answered; a device without ports has one answer.
+    pub(crate) answers: &'a [(u16, Answer)],
+}
+
+/// The pane, as far as the device has answered.
 #[must_use]
-pub(crate) fn view(data: Browse<'_>, answer: Option<&Result<Browsed, String>>) -> BrowseView {
-    let tags = data.kind == BrowseKind::AdsTags;
-    // An ADS failure — a typed wire error or an unreached origin — belongs to the port that
-    // reported it, never to the whole pane.
-    let error = if tags { None } else { error_box(&data, answer) };
-    let tree = match answer {
-        Some(Ok(browsed)) if browsed.error.is_none() && !tags => project_tree(&browsed.tree, &data),
-        _ => Vec::new(),
+pub(crate) fn view(data: &Browse<'_>) -> BrowseView {
+    let Resolved {
+        kind,
+        protocol,
+        name,
+        ..
+    } = data.resolved;
+    let kind = *kind;
+    let used = used::of(data.resolved);
+    let parts: Vec<BrowsePart> = data
+        .answers
+        .iter()
+        .map(|(port, answer)| part(data, &used, *port, answer))
+        .collect();
+    let entries: Vec<&TreeNode> = parts.iter().flat_map(|part| entries(&part.nodes)).collect();
+    let can_choose = entries.iter().any(|entry| entry.selectable);
+    let can_change = match kind {
+        BrowseKind::Nodes | BrowseKind::AdsTags => entries
+            .iter()
+            .any(|entry| entry.selectable && entry.access.is_none()),
+        BrowseKind::Expose => protocol == "ads_server",
+        BrowseKind::Channels => false,
     };
-    let reason = ladder(answer);
-    let (ports, port_suggestions, port_help) = if tags {
-        (
-            ads::ports(&data, answer),
-            ads::suggestions(),
-            texts::ADS_PORT_HELP.to_owned(),
-        )
-    } else {
-        (Vec::new(), Vec::new(), String::new())
-    };
-    let responding = ads::responding_ports(data.params);
-    let write_toggle = if tags {
-        Toggle {
-            label: texts::ALLOW_WRITES_NEW_TAGS.to_owned(),
-            enabled: true,
-            reason: None,
-        }
-    } else {
-        Toggle {
-            label: texts::ALLOW_WRITES.to_owned(),
-            enabled: reason.is_none(),
-            reason: reason.clone(),
-        }
-    };
+    let loading = data
+        .answers
+        .iter()
+        .any(|(_, answer)| answer.as_ref().is_none_or(is_being_read));
     BrowseView {
-        id: pane_id(data.protocol),
-        breadcrumb: texts::BREADCRUMB.to_owned(),
-        title: title(data.kind).to_owned(),
-        subtitle: data.name.to_owned(),
-        kind: data.kind,
-        loading: answer.is_none(),
+        id: PANE.to_owned(),
+        title: texts::title(kind).to_owned(),
+        subtitle: name.clone(),
+        kind,
+        loading,
         close_label: texts::CLOSE.to_owned(),
-        added_label: texts::ADDED_LABEL.to_owned(),
-        access_tooltip: texts::ACCESS_TOOLTIP.to_owned(),
-        added_aria_label: texts::ADDED_ARIA_LABEL.to_owned(),
-        search: search(tags, answer),
-        empty_text: empty_text(tags, answer),
-        tree,
-        port_summary: tags.then(|| texts::port_summary(&responding, ports.len())),
-        ports,
-        port_suggestions,
-        port_help,
-        port_input: tags.then(|| port_input(&data, answer.is_none())),
-        details: tags.then(|| details(&data)),
-        error,
-        add: (!tags).then(|| add_button(&data, reason)),
-        write_toggle,
-        done_label: tags.then(|| texts::DONE.to_owned()),
-        notice: None,
+        hint: can_choose.then(|| texts::hint(kind).to_owned()),
+        search: (entries.len() > EASY_TO_SEE).then(|| SearchBox {
+            placeholder: texts::find(kind).to_owned(),
+            no_match: if parts.iter().any(|part| waits(&part.nodes)) {
+                texts::NOTHING_FOUND_YET
+            } else {
+                texts::NOTHING_FOUND
+            }
+            .to_owned(),
+            most: MOST_MATCHES,
+            more: texts::MORE_MATCHES.to_owned(),
+        }),
+        port: (kind == BrowseKind::AdsTags).then(|| port_input(data)),
+        error: None,
+        again: (!loading).then(|| {
+            read_again(data, data.resolved.port, "read_again", texts::READ_AGAIN, false)
+        }),
+        write: (can_choose && can_change).then(|| Toggle {
+            label: texts::writable(kind).to_owned(),
+            help: texts::WRITABLE_HELP.to_owned(),
+        }),
+        save: can_choose.then(|| save(data)),
+        parts,
     }
 }
 
-/// The pane of a browse that never reached the origin: the failure is the whole answer.
+/// The pane of a choice that names no device that can be asked.
 #[must_use]
 pub(crate) fn failure(request: &BrowseRequest, kind: BrowseKind, error: ErrorBox) -> BrowseView {
-    let reason = texts::RESOLVE_ERROR.to_owned();
-    let tags = kind == BrowseKind::AdsTags;
     BrowseView {
-        id: format!("browse:{}", request.source.connection().unwrap_or_default()),
-        breadcrumb: texts::BREADCRUMB.to_owned(),
-        title: title(kind).to_owned(),
+        id: PANE.to_owned(),
+        title: texts::title(kind).to_owned(),
         subtitle: request
             .source
             .connection_name()
@@ -212,433 +199,437 @@ pub(crate) fn failure(request: &BrowseRequest, kind: BrowseKind, error: ErrorBox
         kind,
         loading: false,
         close_label: texts::CLOSE.to_owned(),
-        added_label: texts::ADDED_LABEL.to_owned(),
-        access_tooltip: texts::ACCESS_TOOLTIP.to_owned(),
-        added_aria_label: texts::ADDED_ARIA_LABEL.to_owned(),
+        hint: None,
         search: None,
-        empty_text: None,
-        tree: Vec::new(),
-        ports: Vec::new(),
-        port_suggestions: Vec::new(),
-        port_help: String::new(),
-        port_input: None,
-        port_summary: None,
-        details: None,
+        parts: Vec::new(),
+        port: None,
         error: Some(error),
-        add: (!tags).then(|| AddButton {
-            label: add_label(kind).to_owned(),
-            counted_label: texts::add_with_count(add_label(kind)),
-            enabled: false,
-            reason: Some(reason.clone()),
-            no_selection_reason: texts::NO_SELECTION.to_owned(),
-            // Disabled, so the action is never posted: it carries no request.
-            action: Action {
-                id: "add".to_owned(),
-                label: add_label(kind).to_owned(),
-                enabled: false,
-                reason: Some(reason.clone()),
-                emphasis: Emphasis::Primary,
-                confirm: None,
-                op: Op::Rust {
-                    action: "browse.add".to_owned(),
-                    payload: Value::Null,
-                },
-            },
-        }),
-        write_toggle: Toggle {
-            label: texts::ALLOW_WRITES.to_owned(),
-            enabled: false,
-            reason: Some(reason),
-        },
-        done_label: tags.then(|| texts::DONE.to_owned()),
-        notice: None,
+        again: None,
+        write: None,
+        save: None,
     }
 }
 
-/// Why `Add` cannot be chosen, in today's ladder order (`W/BrowseTagsPanel.tsx:95-153`), or `None`
-/// when it can. The tick boxes are the webview's own state, so the last rung is
-/// [`AddButton.no_selection_reason`](crate::view::types::AddButton): the webview disables `Add`
-/// with that reason while nothing is ticked.
-fn ladder(answer: Option<&Result<Browsed, String>>) -> Option<String> {
-    match answer {
-        Some(Err(_)) => Some(texts::RESOLVE_ERROR.to_owned()),
-        Some(Ok(browsed)) if browsed.error.is_some() => Some(texts::RESOLVE_ERROR.to_owned()),
-        Some(Ok(browsed)) if browsed.tree.is_empty() => Some(texts::NO_SYMBOLS.to_owned()),
-        Some(Ok(_)) => None,
-        None => Some(texts::WAIT_FOR_RESULTS.to_owned()),
+/// Whether a group that the user opened is still being read.
+fn is_being_read(answer: &Result<Browsed, String>) -> bool {
+    fn reading(nodes: &[BrowsedNode]) -> bool {
+        nodes
+            .iter()
+            .any(|node| node.below == Below::Reading || reading(&node.children))
+    }
+    answer.as_ref().is_ok_and(|browsed| reading(&browsed.tree))
+}
+
+/// The entries of `nodes`, without the groups that hold them.
+fn entries(nodes: &[TreeNode]) -> Vec<&TreeNode> {
+    nodes
+        .iter()
+        .flat_map(|node| {
+            if node.is_group() {
+                entries(&node.children)
+            } else {
+                vec![node]
+            }
+        })
+        .collect()
+}
+
+/// Whether the node `id` says something about the server instead of its machine: it is one of the
+/// nodes that OPC UA gives every server.
+fn is_about_the_server(id: Option<&str>) -> bool {
+    id.is_some_and(|id| !id.starts_with("ns="))
+}
+
+/// Whether a group of the machine itself waits to be opened. What a server says about itself always
+/// does.
+fn waits(nodes: &[TreeNode]) -> bool {
+    nodes.iter().any(|node| {
+        (node.open.is_some() && !is_about_the_server(node.open.as_deref()))
+            || waits(&node.children)
+    })
+}
+
+/// How many variables a group may open with when nobody asked for them.
+const MOST_AT_ONCE: usize = 40;
+
+/// Opens the way to the first variables, so that the user sees at once what there is to tick: the
+/// pane never starts with closed groups alone, unless each of them is a long list. Answers whether
+/// variables are to be seen in `nodes`.
+fn show_first(nodes: &mut [TreeNode]) -> bool {
+    if nodes.iter().any(|node| !node.is_group()) {
+        return nodes.len() <= MOST_AT_ONCE;
+    }
+    let seen = |node: &mut TreeNode| node.unfolded && show_first(&mut node.children);
+    if nodes.iter_mut().any(seen) {
+        return true;
+    }
+    for node in nodes {
+        if !node.children.is_empty() && node.open.is_none() && show_first(&mut node.children) {
+            node.unfolded = true;
+            return true;
+        }
+    }
+    false
+}
+
+/// Opens the groups that lead to what the project uses, and one that is the machine's only group.
+/// Answers whether the project uses anything in `nodes`.
+fn unfold(nodes: &mut [TreeNode]) -> bool {
+    let alone = nodes
+        .iter()
+        .filter(|node| !is_about_the_server(node.open.as_deref()))
+        .count()
+        == 1;
+    let mut any_used = false;
+    for node in nodes {
+        let used = node.used || unfold(&mut node.children);
+        node.unfolded = !node.children.is_empty() && node.open.is_none() && (used || alone);
+        any_used |= used;
+    }
+    any_used
+}
+
+/// What one port of the device answered, or the whole device when it has no ports.
+fn part(data: &Browse<'_>, used: &[Used], port: u16, answer: &Answer) -> BrowsePart {
+    let Resolved { kind, name, .. } = data.resolved;
+    let kind = *kind;
+    let tags = kind == BrowseKind::AdsTags;
+    let mut part = BrowsePart {
+        id: port.to_string(),
+        title: tags.then(|| texts::port_title(port)),
+        note: None,
+        nodes: Vec::new(),
+        empty_text: None,
+        hint: None,
+        route: None,
+        error: None,
+    };
+    let browsed = match answer {
+        None => {
+            part.empty_text = Some(if tags {
+                texts::READING.to_owned()
+            } else {
+                texts::reading(kind, name)
+            });
+            return part;
+        }
+        Some(Err(message)) => {
+            part.error = Some(help::failed(data, port, message));
+            return part;
+        }
+        Some(Ok(browsed)) => browsed,
+    };
+    if let Some(route) = browsed.route.as_ref().filter(|route| route.missing) {
+        part.route = Some(help::route(data, port, route.plan.as_ref()));
+        return part;
+    }
+    if let Some(error) = &browsed.error {
+        part.error = Some(help::problem(data, port, error));
+        return part;
+    }
+    part.nodes = Entries { data, used, port }.of(browsed);
+    let count = entries(&part.nodes).len();
+    part.note = tags.then(|| texts::count(count));
+    part.empty_text = part
+        .nodes
+        .is_empty()
+        .then(|| texts::nothing_offered(kind).to_owned());
+    let more = waits(&part.nodes).then(|| texts::READ_WHEN_OPENED.to_owned());
+    let hints: Vec<String> = browsed.warnings.iter().cloned().chain(more).collect();
+    part.hint = (!hints.is_empty()).then(|| hints.join(" "));
+    part
+}
+
+/// What turns the device's answer into the entries of one part.
+struct Entries<'a> {
+    data: &'a Browse<'a>,
+    used: &'a [Used],
+    port: u16,
+}
+
+impl Entries<'_> {
+    fn kind(&self) -> BrowseKind {
+        self.data.resolved.kind
+    }
+
+    /// The entries in the device's order, what an OPC UA server says about itself after its machine,
+    /// and last the ones that the project uses and the device does not show.
+    fn of(&self, browsed: &Browsed) -> Vec<TreeNode> {
+        let mut shown = HashSet::new();
+        let (about, own): (Vec<&BrowsedNode>, Vec<&BrowsedNode>) =
+            browsed.tree.iter().partition(|node| {
+                self.kind() == BrowseKind::Nodes && is_about_the_server(node.node_id.as_deref())
+            });
+        let mut nodes = self.nodes(own.into_iter().chain(about), &mut shown);
+        if let ([all], BrowseKind::Expose) = (nodes.as_mut_slice(), self.kind()) {
+            // One group that holds every variable of the program says nothing.
+            nodes = std::mem::take(&mut all.children);
+        }
+        let gone: Vec<TreeNode> = self
+            .used
+            .iter()
+            .filter(|used| self.is_of_port(&used.key) && !shown.contains(&used.key))
+            .map(gone)
+            .collect();
+        if !gone.is_empty() {
+            let heading = if waits(&nodes) {
+                texts::USED_ELSEWHERE
+            } else {
+                texts::gone(self.kind())
+            };
+            nodes.push(TreeNode {
+                children: gone,
+                ..group("gone", heading, "")
+            });
+        }
+        if !unfold(&mut nodes) {
+            show_first(&mut nodes);
+        }
+        nodes
+    }
+
+    fn is_of_port(&self, key: &str) -> bool {
+        self.kind() != BrowseKind::AdsTags
+            || used::tag_of(key).is_some_and(|(port, _)| port == self.port)
+    }
+
+    fn nodes<'n>(
+        &self,
+        nodes: impl IntoIterator<Item = &'n BrowsedNode>,
+        shown: &mut HashSet<String>,
+    ) -> Vec<TreeNode> {
+        let mut projected: Vec<TreeNode> = nodes
+            .into_iter()
+            .filter_map(|node| {
+                let entry = node
+                    .is_entry(self.kind())
+                    .then(|| self.entry(node, shown))
+                    .flatten();
+                let children = self.nodes(&node.children, shown);
+                let (open, note) = match &node.below {
+                    Below::Read => (None, None),
+                    Below::Unread => (node.node_id.clone(), None),
+                    Below::Reading => (None, Some(texts::READING.to_owned())),
+                    Below::Refused(reason) => (None, Some(reason.clone())),
+                };
+                if children.is_empty() && open.is_none() && note.is_none() {
+                    return entry;
+                }
+                // A variable that holds others is the first in its own group.
+                Some(TreeNode {
+                    children: entry.into_iter().chain(children).collect(),
+                    open,
+                    note,
+                    ..group(&node.path, &node.name, &node.path)
+                })
+            })
+            .collect();
+        // A controller lists its symbols in the order of its memory.
+        if self.kind() == BrowseKind::AdsTags {
+            projected.sort_by(|left, right| left.name.cmp(&right.name));
+        }
+        projected
+    }
+
+    fn entry(&self, node: &BrowsedNode, shown: &mut HashSet<String>) -> Option<TreeNode> {
+        let key = used::key(self.kind(), self.port, node)?;
+        shown.insert(key.clone());
+        let used = self.used.iter().find(|used| used.key == key);
+        let rule = (self.kind() == BrowseKind::Expose && used.is_none())
+            .then(|| used::rule_of(self.data.resolved, &key))
+            .flatten();
+        let type_label = if self.kind() == BrowseKind::Nodes {
+            data_type(node).map(str::to_owned)
+        } else {
+            node.data_type.clone().or_else(|| node.type_label.clone())
+        };
+        let unreadable = self.kind() == BrowseKind::Nodes && type_label.is_none();
+        let reason = if unreadable {
+            Some(texts::TYPE_NOT_READABLE.to_owned())
+        } else {
+            rule.as_deref().map(texts::published_by)
+        };
+        let path = match self.kind() {
+            BrowseKind::Expose => used::global_name(&node.path),
+            _ => &node.path,
+        };
+        Some(TreeNode {
+            name: node.name.clone(),
+            path: path.to_owned(),
+            type_label,
+            access: self.access(node, &key),
+            // What is used can always be given up.
+            selectable: used.is_some() || reason.is_none(),
+            select_label: Some(texts::use_this(path)),
+            used: used.is_some() || rule.is_some(),
+            variable: used.and_then(|used| used.variable.clone()),
+            reason,
+            children: Vec::new(),
+            unfolded: false,
+            open: None,
+            note: None,
+            key,
+        })
+    }
+
+    fn access(&self, node: &BrowsedNode, key: &str) -> Option<String> {
+        let resolved = self.data.resolved;
+        let access = match self.kind() {
+            BrowseKind::Nodes | BrowseKind::AdsTags => {
+                (node.writable == Some(false)).then_some(texts::READ_ONLY)
+            }
+            BrowseKind::Expose if resolved.protocol == "ads_server" => resolved
+                .connections
+                .iter()
+                .flat_map(|connection| used::texts(&connection.params, "writable"))
+                .any(|name| used::global_name(&name) == key)
+                .then_some(texts::CAN_BE_CHANGED),
+            BrowseKind::Channels | BrowseKind::Expose => None,
+        };
+        access.map(str::to_owned)
     }
 }
 
-/// The `Add` button of an OPC UA, `EtherCAT` or expose pane: its label, its counted label, its reason
-/// and the `browse.add` action that adds the ticked keys (specification 25 §5.4 and §11.2).
-fn add_button(data: &Browse<'_>, reason: Option<String>) -> AddButton {
-    let label = add_label(data.kind).to_owned();
-    let enabled = reason.is_none();
-    AddButton {
-        counted_label: texts::add_with_count(&label),
+fn group(key: &str, name: &str, path: &str) -> TreeNode {
+    TreeNode {
+        key: format!("group:{key}"),
+        name: name.to_owned(),
+        path: path.to_owned(),
+        type_label: None,
+        access: None,
+        selectable: false,
+        select_label: None,
+        used: false,
+        variable: None,
+        reason: None,
+        children: Vec::new(),
+        unfolded: false,
+        open: None,
+        note: None,
+    }
+}
+
+fn gone(used: &Used) -> TreeNode {
+    TreeNode {
+        key: used.key.clone(),
+        selectable: true,
+        select_label: Some(texts::use_this(&used.source)),
+        used: true,
+        variable: used.variable.clone(),
+        ..group("", &used.source, &used.source)
+    }
+}
+
+fn save(data: &Browse<'_>) -> SaveButton {
+    let Resolved { kind, refusal, .. } = data.resolved;
+    SaveButton {
         action: Action {
-            id: "add".to_owned(),
-            label: label.clone(),
-            enabled,
-            reason: reason.clone(),
+            id: "save".to_owned(),
+            label: texts::SAVE.to_owned(),
+            enabled: refusal.is_none(),
+            reason: refusal.clone(),
             emphasis: Emphasis::Primary,
             confirm: None,
             op: Op::Rust {
-                action: "browse.add".to_owned(),
-                payload: json!({ "pane": pane_id(data.protocol), "request": request_body(data) }),
+                action: "browse.save".to_owned(),
+                payload: payload(data),
             },
         },
-        label,
-        enabled,
-        reason,
-        no_selection_reason: texts::NO_SELECTION.to_owned(),
+        unchanged: texts::NOTHING_CHANGED.to_owned(),
+        add: texts::add(*kind),
+        remove: texts::remove(*kind),
+        both: texts::both(*kind).to_owned(),
     }
 }
 
-/// The search box: an ADS pane always has one; another pane has one once its origin answered a tree
-/// (`W/BrowseTagsPanel.tsx:241`).
-fn search(tags: bool, answer: Option<&Result<Browsed, String>>) -> Option<SearchBox> {
-    if tags {
-        return Some(SearchBox {
-            placeholder: texts::SEARCH_TAGS.to_owned(),
-            no_match: texts::NO_MATCH_TAGS.to_owned(),
-        });
-    }
-    match answer {
-        Some(Ok(browsed)) if browsed.error.is_none() => Some(SearchBox {
-            placeholder: texts::SEARCH_SYMBOLS.to_owned(),
-            no_match: texts::NO_MATCH_SYMBOLS.to_owned(),
-        }),
-        _ => None,
-    }
-}
-
-/// What a pane shows instead of its tree: its loading, its failure or its empty tree
-/// (`W/BrowseTagsPanel.tsx:287-306`). An ADS pane shows its text per port instead.
-fn empty_text(tags: bool, answer: Option<&Result<Browsed, String>>) -> Option<String> {
-    if tags {
-        return None;
-    }
-    match answer {
-        None => Some(texts::LOADING_SYMBOLS.to_owned()),
-        Some(Err(_)) => Some(texts::RESOLVE_ERROR_ABOVE.to_owned()),
-        Some(Ok(browsed)) if browsed.error.is_some() => Some(texts::RESOLVE_ERROR_ABOVE.to_owned()),
-        Some(Ok(browsed)) if browsed.tree.is_empty() => Some(texts::NO_SYMBOLS_FOUND.to_owned()),
-        Some(Ok(_)) => None,
-    }
-}
-
-/// The typed ADS port: its toggle and field texts, and `Browse this port`, which posts the typed text
-/// as its `port` value and is disabled while the pane's own browse runs (`AdsMultiPortTagBrowser.tsx:
-/// 322-364`).
-fn port_input(data: &Browse<'_>, loading: bool) -> PortInput {
+fn port_input(data: &Browse<'_>) -> PortInput {
     PortInput {
-        show_label: texts::PORT_INPUT_SHOW.to_owned(),
-        hide_label: texts::PORT_INPUT_HIDE.to_owned(),
-        label: texts::PORT_INPUT_LABEL.to_owned(),
-        placeholder: texts::PORT_INPUT_PLACEHOLDER.to_owned(),
-        browse: Action {
-            id: "browse_port".to_owned(),
-            label: texts::BROWSE_THIS_PORT.to_owned(),
-            enabled: !loading,
-            reason: loading.then(|| texts::PORT_WAIT.to_owned()),
-            emphasis: Emphasis::Primary,
+        title: texts::ANOTHER_PORT.to_owned(),
+        label: texts::PORT.to_owned(),
+        help: texts::PORT_HELP.to_owned(),
+        suggestions: texts::PORTS
+            .iter()
+            .filter(|(port, _)| !data.answers.iter().any(|(shown, _)| shown == port))
+            .map(|(port, name)| FieldOption {
+                value: port.to_string(),
+                label: (*name).to_owned(),
+            })
+            .collect(),
+        read: Action {
+            id: "read_port".to_owned(),
+            label: texts::READ.to_owned(),
+            enabled: true,
+            reason: None,
+            emphasis: Emphasis::Secondary,
             confirm: None,
             op: Op::Rust {
                 action: "browse.port".to_owned(),
-                payload: json!({ "pane": pane_id(data.protocol), "request": request_body(data) }),
+                payload: payload(data),
             },
         },
     }
 }
 
-/// The connection's details: its AMS Net ID and its host (`AdsMultiPortTagBrowser.tsx:248-254`).
-fn details(data: &Browse<'_>) -> Details {
-    Details {
-        summary: texts::CONNECTION_DETAILS.to_owned(),
-        rows: vec![
-            plain_row(
-                texts::AMS_NET_ID,
-                present_text(data.params, &["ams_net_id", "target_net_id"])
-                    .unwrap_or_else(|| texts::UNKNOWN_AMS_NET_ID.to_owned()),
-            ),
-            plain_row(
-                texts::HOST,
-                present_text(data.params, &["host", "ip"])
-                    .unwrap_or_else(|| texts::UNKNOWN_HOST.to_owned()),
-            ),
-        ],
-    }
+/// What every action of the pane says of the choice that it belongs to.
+fn payload(data: &Browse<'_>) -> Value {
+    json!({
+        "pane": PANE,
+        "runtime": data.resolved.runtime,
+        "request": request(data, false, data.request.port),
+    })
 }
 
-/// A row without a tone, a copy button or a full width.
-fn plain_row(label: &str, value: String) -> Row {
-    Row {
-        label: label.to_owned(),
-        value,
-        tone: None,
-        wide: false,
-        copy: None,
-    }
-}
-
-/// The trimmed text of the first of `keys` that is present (not null) in `params`, when it is a
-/// non-empty string: the reading of `target.a ?? target.b` in the panel this replaces.
-pub(super) fn present_text(params: &Map<String, Value>, keys: &[&str]) -> Option<String> {
-    let value = keys
-        .iter()
-        .find_map(|key| params.get(*key).filter(|value| !value.is_null()))?;
-    value
-        .as_str()
-        .map(str::trim)
-        .filter(|text| !text.is_empty())
-        .map(str::to_owned)
-}
-
-/// The `devicesBrowse` body of the pane's own request, as the panel sends it (design §1.4.1): the
-/// session, the number, the source, the kind, the port and the trust flag. The host facts are left
-/// out, as the webview leaves them out of a request.
-fn request_body(data: &Browse<'_>) -> Value {
-    let mut body = json!({
+/// The request that opens this choice again.
+fn request(data: &Browse<'_>, trust: bool, port: Option<u16>) -> Value {
+    let mut request = json!({
         "session": data.request.session,
         "seq": data.request.seq,
-        "source": source_body(data),
+        "source": source(data),
         "kind": data.request.kind,
-        "trust_server_certificate": data.request.trust_server_certificate,
+        "open": data.request.open,
+        "trust_server_certificate": trust,
     });
-    if let Some(port) = data.request.port {
-        body["port"] = json!(port);
+    if let Some(port) = port {
+        request["port"] = json!(port);
     }
-    body
+    request
 }
 
-/// One error box for a browse's error (`error_box`), or `None` while it runs or answered a tree.
-fn error_box(data: &Browse<'_>, answer: Option<&Result<Browsed, String>>) -> Option<ErrorBox> {
-    match answer {
-        Some(Ok(browsed)) => browsed.error.as_ref().map(|error| classify(data, error)),
-        Some(Err(message)) => Some(ErrorBox {
-            title: texts::browse_failed(data.protocol),
-            detail: message.clone(),
-            recovery: None,
-        }),
-        None => None,
+/// The device that the choice belongs to: the connection of the project, or what a search found.
+fn source(data: &Browse<'_>) -> Value {
+    let asked = &data.request.source;
+    if let Some(connection) = asked.connection() {
+        return json!({ "connection": connection, "connection_name": data.resolved.name });
     }
+    let target = asked.target().cloned().unwrap_or_else(Map::new);
+    let mut source = json!({
+        "found": asked.found(),
+        "connection_name": data.resolved.name,
+        "protocol": data.resolved.protocol,
+        "target": target,
+    });
+    if let Some(runtime) = &asked.runtime {
+        source["runtime"] = json!(runtime);
+    }
+    source
 }
 
-/// One human error box for a typed protocol error and its one recovery action
-/// (`classifyOpcuaBrowseError`, `W/opcuaClientModel.ts:157-203`).
-fn classify(data: &Browse<'_>, error: &BrowsedError) -> ErrorBox {
-    match error.code.as_str() {
-        "cert_untrusted" => ErrorBox {
-            title: texts::CERT_UNTRUSTED_TITLE.to_owned(),
-            detail: texts::CERT_UNTRUSTED_DETAIL.to_owned(),
-            recovery: Some(trust_recovery(data)),
-        },
-        "auth_required" => ErrorBox {
-            title: texts::AUTH_REQUIRED_TITLE.to_owned(),
-            detail: texts::AUTH_REQUIRED_DETAIL.to_owned(),
-            recovery: credentials_recovery(data),
-        },
-        "unsupported_security_profile" => ErrorBox {
-            title: texts::UNSUPPORTED_SECURITY_TITLE.to_owned(),
-            detail: texts::UNSUPPORTED_SECURITY_DETAIL.to_owned(),
-            recovery: None,
-        },
-        "endpoint_unreachable" => ErrorBox {
-            title: texts::UNREACHABLE_TITLE.to_owned(),
-            detail: texts::UNREACHABLE_DETAIL.to_owned(),
-            recovery: None,
-        },
-        "browse_denied" => ErrorBox {
-            title: texts::BROWSE_DENIED_TITLE.to_owned(),
-            detail: texts::BROWSE_DENIED_DETAIL.to_owned(),
-            recovery: None,
-        },
-        _ => ErrorBox {
-            title: texts::browse_failed(data.protocol),
-            detail: if error.message.is_empty() {
-                texts::browse_failed(data.protocol)
-            } else {
-                error.message.clone()
-            },
-            recovery: None,
-        },
-    }
-}
-
-/// The recovery that browses the server again with its certificate trusted (`useBrowseSession`'s
-/// `trustCertificate`, `W/useBrowseSession.ts:186-201`): it reopens the pane with the same target
-/// and the trust flag set (design §3.3 J50).
-fn trust_recovery(data: &Browse<'_>) -> Action {
+/// The action that opens this choice again and asks the device anew.
+fn read_again(data: &Browse<'_>, port: u16, id: &str, label: &str, trust: bool) -> Action {
+    let port = (data.resolved.kind == BrowseKind::AdsTags).then_some(port);
     Action {
-        id: "trust_certificate".to_owned(),
-        label: texts::TRUST_CERTIFICATE.to_owned(),
+        id: id.to_owned(),
+        label: label.to_owned(),
         enabled: true,
         reason: None,
-        emphasis: Emphasis::Primary,
+        emphasis: Emphasis::Secondary,
         confirm: None,
         op: Op::Ui {
             ui: UiOp::Open {
                 pane: Pane::Browse {
-                    request: browse_body(data, true, data.request.port),
+                    request: request(data, trust, port),
                 },
             },
         },
     }
-}
-
-/// The recovery that reopens the connection's form with the failed target filled in
-/// (`onEditBrowseCredentials`, `W/NetworkCanvasApp.tsx:519-533`; specification 25 §5.4 and §5.13:709-711).
-/// `None` when the pane knows no runtime to open the form on.
-fn credentials_recovery(data: &Browse<'_>) -> Option<Action> {
-    let runtime = data.runtime?;
-    let mut prefill = data.params.clone();
-    prefill.insert(
-        "trust_server_certificate".to_owned(),
-        Value::Bool(data.request.trust_server_certificate),
-    );
-    Some(Action {
-        id: "edit_credentials".to_owned(),
-        label: texts::EDIT_CREDENTIALS.to_owned(),
-        enabled: true,
-        reason: None,
-        emphasis: Emphasis::Primary,
-        confirm: None,
-        op: Op::Rust {
-            action: "form.open".to_owned(),
-            payload: json!({
-                "protocol": data.protocol,
-                "runtime": runtime.0,
-                "prefill": Value::Object(prefill),
-            }),
-        },
-    })
-}
-
-/// The `devicesBrowse` body that reopens the pane with the trust flag `trust` and reads `port`.
-/// The webview attaches its own host facts, as it does for every request, so they are not carried
-/// here.
-fn browse_body(data: &Browse<'_>, trust: bool, port: Option<u16>) -> Value {
-    let mut body = json!({
-        "session": data.request.session,
-        "seq": data.request.seq.saturating_add(1),
-        "source": source_body(data),
-        "kind": data.request.kind,
-        "trust_server_certificate": trust,
-    });
-    if let Some(port) = port {
-        body["port"] = json!(port);
-    }
-    body
-}
-
-/// The `source` a reopened browse names: its connection and name, or the found device's card, its
-/// protocol and its own target (design §4.3 B8, line 261).
-fn source_body(data: &Browse<'_>) -> Value {
-    match (
-        data.request.source.connection(),
-        data.request.source.found(),
-    ) {
-        (Some(connection), _) => json!({ "connection": connection, "connection_name": data.name }),
-        (None, Some(found)) => {
-            let mut source = json!({ "found": found, "protocol": data.protocol });
-            if let Some(runtime) = &data.request.source.runtime {
-                source["runtime"] = json!(runtime);
-            }
-            if let Some(target) = data.request.source.target() {
-                source["target"] = Value::Object(target.clone());
-            }
-            source
-        }
-        (None, None) => json!({}),
-    }
-}
-
-/// The projected tree of `nodes`, in browse order.
-fn project_tree(nodes: &[BrowsedNode], data: &Browse<'_>) -> Vec<TreeNode> {
-    nodes.iter().map(|node| project_node(node, data)).collect()
-}
-
-/// One projected node: its selection key keeps the raw protocol identity, so leaves with equal
-/// names or paths stay distinct (specification 25 §11.2; `W/opcuaClientModel.ts:81-106`).
-fn project_node(node: &BrowsedNode, data: &Browse<'_>) -> TreeNode {
-    let leaf = node.children.is_empty();
-    let selectable = leaf && (data.kind != BrowseKind::Nodes || node.node_id.is_some());
-    TreeNode {
-        key: node.key().to_owned(),
-        name: node.name.clone(),
-        path: node.path.clone(),
-        type_label: node.data_type.clone().or_else(|| node.type_label.clone()),
-        access: if leaf { access_of(node) } else { None },
-        selectable,
-        select_label: selectable.then(|| texts::select_label(&node.path)),
-        added: if leaf {
-            added(node, data.kind, data.params)
-        } else {
-            false
-        },
-        action: None,
-        children: project_tree(&node.children, data),
-    }
-}
-
-/// A leaf's access label: `read/write` when the origin reported it writable, else `read-only`; a
-/// group, or a leaf without the flag, carries none (specification 25 §5.4).
-pub(super) fn access_of(node: &BrowsedNode) -> Option<String> {
-    match node.writable {
-        Some(true) => Some("read/write".to_owned()),
-        Some(false) => Some("read-only".to_owned()),
-        None => None,
-    }
-}
-
-/// Whether the connection already has this leaf: its OPC UA point, its selected `EtherCAT`
-/// channel, or its exposed global (specification 25 §11.2).
-fn added(node: &BrowsedNode, kind: BrowseKind, params: &Map<String, Value>) -> bool {
-    match kind {
-        BrowseKind::Nodes => node
-            .node_id
-            .as_deref()
-            .is_some_and(|node_id| opcua_points(params).iter().any(|point| point == node_id)),
-        BrowseKind::Channels => selected_channels(params)
-            .iter()
-            .any(|channel| channel == &node.path),
-        BrowseKind::Expose => expose_names(params)
-            .iter()
-            .any(|name| name == &global_name(&node.path)),
-        BrowseKind::AdsTags => false,
-    }
-}
-
-/// The `node_id` of every OPC UA point of the connection's configuration.
-fn opcua_points(params: &Map<String, Value>) -> Vec<String> {
-    params
-        .get("points")
-        .and_then(Value::as_array)
-        .into_iter()
-        .flatten()
-        .filter_map(|point| point.get("node_id").and_then(Value::as_str))
-        .map(str::to_owned)
-        .collect()
-}
-
-/// The `EtherCAT` channels the connection's configuration selected.
-fn selected_channels(params: &Map<String, Value>) -> Vec<String> {
-    strings(params.get("selected_channels"))
-}
-
-/// The globals the connection's server exposes, without the `global.` prefix.
-fn expose_names(params: &Map<String, Value>) -> Vec<String> {
-    strings(params.get("expose"))
-}
-
-/// The strings of `value`, ignoring everything else.
-fn strings(value: Option<&Value>) -> Vec<String> {
-    value
-        .and_then(Value::as_array)
-        .into_iter()
-        .flatten()
-        .filter_map(Value::as_str)
-        .map(str::to_owned)
-        .collect()
 }

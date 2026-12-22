@@ -115,6 +115,8 @@ fn pressed(
         chosen: None,
         topology: None,
         managed: Ok(Vec::new()),
+        managed_topologies: std::collections::BTreeMap::new(),
+        computers: Ok(Vec::new()),
         catalog: offline_comm_schema_json(None),
     };
     let gathered = fx::gathered(inputs, vec![report]);
@@ -145,6 +147,7 @@ fn pressed(
         panic!("{id} is a Rust action: {:?}", action.op);
     };
     let mut request = ActRequest {
+        wait: false,
         session: "dc-test".to_owned(),
         op: ActOp {
             action: action.clone(),

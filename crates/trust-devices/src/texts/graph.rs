@@ -1,6 +1,6 @@
 //! The texts of the graph: computers, runtimes and their states and details, the topology's
 //! issues, the actions and their reasons, the list and the toolbar (specification 25 §5.1, §5.2,
-//! §5.5, §5.6, §5.11 and §5.12, §6.1). Texts ported from the panel's TypeScript keep its words.
+//! §5.5, §5.6, §5.11 and §5.12, §6.1).
 
 /// The breadcrumb of every inspector starts with the panel's title.
 pub const PANEL: &str = "Devices & Connections";
@@ -21,6 +21,8 @@ pub fn health_word(token: &str) -> String {
         "unavailable" => STATUS_UNAVAILABLE,
         "configured_policy" => "Configured",
         "disabled" => "Disabled",
+        "idle" => super::states::NOT_USED_YET,
+        "refused" => super::states::CHECK_SETTINGS,
         "not_configured" => "Not configured",
         "runtime_unreachable" => "Runtime unreachable",
         "auth_failed" => AUTHENTICATION_FAILED,
@@ -63,6 +65,8 @@ pub const READY: &str = "Ready";
 pub const STARTING: &str = "Starting";
 /// The state of a runtime that is stopping.
 pub const STOPPING: &str = "Stopping";
+/// The state of a runtime that stops and starts again.
+pub const RESTARTING: &str = "Restarting";
 /// A status that could not be read (specification 25 §5.10 and §6.5).
 pub const STATUS_UNAVAILABLE: &str = "Status unavailable";
 /// A runtime that refused the token.
@@ -79,13 +83,6 @@ pub const CONNECTING: &str = "Connecting";
 pub const UNKNOWN: &str = "Unknown";
 /// The simulator, as a mode and as a runtime's name.
 pub const SIMULATOR: &str = "Simulator";
-
-/// The mode of a simulation that runs off real time, with the speed words its runtime gives
-/// (specification 35 B9.2): `Simulation ×10`, `Simulation ×7 of ×10`.
-#[must_use]
-pub fn simulation_at(speed: &str) -> String {
-    format!("Simulation {speed}")
-}
 
 /// The word of a connector's lifecycle state (specification 25 §5.5).
 pub const CONNECTOR_READY: &str = "Ready";
@@ -119,6 +116,8 @@ pub const CONFIDENCE_UNAVAILABLE: &str = "Not verified";
 
 /// A computer that the panel reached.
 pub const REACHABLE: &str = "Reachable";
+/// A controller answered but did not accept the credentials.
+pub const LOGIN_REQUIRED: &str = "Login required";
 /// A computer that the panel could not reach.
 pub const UNREACHABLE: &str = "Unreachable";
 
@@ -131,8 +130,6 @@ pub const UNREACHABLE_PEER_DETAIL: &str =
 pub const AUTH_MISSING_DETAIL: &str = "No auth token provided — this runtime requires one.";
 /// The detail of a runtime that rejected the token.
 pub const AUTH_REJECTED_DETAIL: &str = "Auth token rejected — check it and try again.";
-/// The name of a configured runtime without a label that did not answer.
-pub const UNNAMED_PEER: &str = "runtime";
 /// The detail of the simulator while it runs.
 pub const SIMULATOR_RUNNING_DETAIL: &str = "● Running";
 /// The detail of the simulator while it starts.
@@ -143,14 +140,6 @@ pub const SIMULATOR_STOPPED_DETAIL: &str = "Stopped — start the simulator to r
 pub const CONNECTED: &str = "Connected";
 /// The detail of a local connection without live evidence yet.
 pub const PENDING_PROOF: &str = "Pending proof";
-/// The detail of the canvas's draft of the connection that its add form sets up.
-pub const DRAFT_SETUP: &str = "Draft setup";
-/// The name of the first device that the canvas draws on the simulator when the user asks for one.
-pub const FIRST_RUN_DEVICE: &str = "Drive A";
-/// The detail of that device until the simulator reports I/O values.
-pub const WAITING_FOR_RUNTIME_IO: &str = "Waiting for runtime I/O";
-/// The canvas's summary word for the drawn simulator while it does not run.
-pub const SIMULATOR_STOPPED_SUMMARY: &str = "Simulator stopped";
 /// The detail of a managed runtime that runs.
 pub const MANAGED_RUNNING_DETAIL: &str = "Running (managed local runtime).";
 /// The detail of a managed runtime that is stopped.
@@ -199,15 +188,34 @@ pub fn managed_runtimes_unavailable(reason: &str) -> String {
     format!("Managed runtimes unavailable: {reason}")
 }
 
+/// The issue of a list of computers that cannot be read.
+#[must_use]
+pub fn computers_unavailable(reason: &str) -> String {
+    format!("The computers of this project could not be read: {reason}")
+}
+
 // ---- computers (specification 25 §5.5 and §5.12) ----
 
 /// The heading of the computer the panel runs on.
 pub const THIS_COMPUTER: &str = "This computer";
 
+/// What the heading of a computer without a name starts with, before its address.
+const COMPUTER: &str = "Computer ";
+
+/// A computer's heading inside a sentence, where an address says by itself whose it is.
+#[must_use]
+pub(super) fn spoken_computer(heading: &str) -> &str {
+    if heading == THIS_COMPUTER {
+        PLACE_THIS_COMPUTER
+    } else {
+        heading.strip_prefix(COMPUTER).unwrap_or(heading)
+    }
+}
+
 /// The heading of another computer, by its address or host name.
 #[must_use]
 pub fn computer_at(address: &str) -> String {
-    format!("Computer {address}")
+    format!("{COMPUTER}{address}")
 }
 
 /// The heading of a chip: its name and, when known, its address.
@@ -279,6 +287,30 @@ pub fn placed_name(name: &str, place: &str) -> String {
     format!("{name} ({place})")
 }
 
+/// The runtime at `endpoint` stands on the canvas already.
+#[must_use]
+pub fn runtime_already_shown(endpoint: &str) -> String {
+    format!("{endpoint} is on the canvas already.")
+}
+
+/// Nothing answers at the address that was typed.
+#[must_use]
+pub fn nothing_answers(endpoint: &str) -> String {
+    format!("Nothing answers at {endpoint}.")
+}
+
+/// The runtime `name` was created on this computer.
+#[must_use]
+pub fn runtime_created(name: &str) -> String {
+    format!("Created {name}. Start it to run your program on it.")
+}
+
+/// The runtime `name` could not be created; the tool's own reason follows.
+#[must_use]
+pub fn runtime_not_created(name: &str) -> String {
+    format!("{name} was not created.")
+}
+
 /// Why a runtime cannot be added under `name`: a runtime of the panel already has it, and names
 /// are unique in Devices & Connections (specification 25 §5.1).
 #[must_use]
@@ -295,22 +327,17 @@ pub const KIND_DEVICE: &str = "Device";
 
 /// The row of a state.
 pub const ROW_STATE: &str = "State";
-/// The row of the run target.
-pub const ROW_RUN_TARGET: &str = "Run target";
-/// The row of the mode.
-pub const ROW_MODE: &str = "Mode";
+/// The row of a simulation that runs off real time, with the speed words of its runtime
+/// (specification 35 B9.2): `×10`, `×7 of ×10`.
+pub const ROW_SPEED: &str = "Speed";
 /// The row of the cycle time.
 pub const ROW_CYCLE: &str = "Cycle";
 /// The row of an address.
 pub const ROW_ADDRESS: &str = "Address";
 /// The row of the truST version.
 pub const ROW_VERSION: &str = "truST version";
-/// The row of the update a runtime and this tool need when their versions differ.
-pub const ROW_UPDATE: &str = "Update";
 /// The row of the up time.
 pub const ROW_UP_FOR: &str = "Up for";
-/// The row of the fault count.
-pub const ROW_FAULTS: &str = "Faults";
 /// The row of the access role and rights.
 pub const ROW_ACCESS: &str = "Access";
 /// The row of the connection count.
@@ -339,26 +366,15 @@ pub const ROW_CPU_LIMIT: &str = "CPU limit";
 pub const ROW_MEMORY_LIMIT: &str = "Memory limit";
 /// The row of a container's mounted paths.
 pub const ROW_MOUNTS: &str = "Mounts";
+/// The row of what the computer of a runtime is, such as its board.
+pub const ROW_HARDWARE: &str = "Hardware";
 /// The row of the container a runtime runs in.
 pub const ROW_CONTAINER: &str = "Container";
-
-/// The run target row of the selected runtime.
-pub const SELECTED: &str = "Selected";
-/// The run target row of another runtime.
-pub const NOT_SELECTED: &str = "Not selected";
-/// The address of a runtime reached through a local control socket, whose path is never shown.
-pub const LOCAL_CONTROL_SOCKET: &str = "Local control socket";
 
 /// The cycle time of a card, such as `4.2 ms`.
 #[must_use]
 pub fn milliseconds(text: &str) -> String {
     format!("{text} ms")
-}
-
-/// The cycle row: the last cycle time and the longest.
-#[must_use]
-pub fn cycle_with_maximum(last: &str, max: &str) -> String {
-    format!("{last} ms · max {max} ms")
 }
 
 /// The fault count.
@@ -429,32 +445,6 @@ pub fn capitalized(word: &str) -> String {
     })
 }
 
-/// The mode word of a runtime report's mode token; empty for a token that names no mode but a
-/// state (specification 25 §5.2).
-#[must_use]
-pub fn mode_word(mode: &str) -> String {
-    let mode = mode.trim().to_ascii_lowercase();
-    match mode.as_str() {
-        "simulate" | "simulator" => SIMULATOR.to_owned(),
-        "managed" => "Managed".to_owned(),
-        "remote" => "Remote".to_owned(),
-        "attached" => "Attached".to_owned(),
-        "local" => "Local".to_owned(),
-        ""
-        | "stopped"
-        | "running"
-        | "connected"
-        | "online"
-        | "pending"
-        | "degraded"
-        | "error"
-        | "auth_failed"
-        | "runtime_unreachable"
-        | "unknown" => String::new(),
-        _ => title_case(&mode),
-    }
-}
-
 // ---- actions and their reasons (specification 25 §5.1, §5.11, §5.12 and §6.1) ----
 
 /// Starts a process or a program.
@@ -466,17 +456,49 @@ pub const CONNECT: &str = "Connect";
 /// Closes the session.
 pub const DISCONNECT: &str = "Disconnect";
 /// Asks for a runtime's token.
-pub const SET_AUTH_TOKEN: &str = "Set auth token";
+pub const SET_AUTH_TOKEN: &str = "Enter token";
+/// Where nothing can be kept for the user.
+pub const NO_DATA_FOLDER: &str = "This computer gives truST no folder to keep the certificate in.";
+/// Keeps the certificate of a runtime that this computer has not met.
+pub const TRUST_RUNTIME: &str = "Trust this runtime";
+/// Reads a runtime that did not answer again.
+pub const TRY_AGAIN: &str = "Try again";
+/// Gives a runtime its address.
+pub const ENTER_ADDRESS: &str = "Enter its address";
+/// Stops a program and starts it again.
+pub const RESTART: &str = "Restart";
+/// Takes a runtime that the user added off the canvas.
+pub const REMOVE_RUNTIME: &str = "Remove from the canvas";
+/// The answer that removes it.
+pub const REMOVE: &str = "Remove";
+
+/// The question before a restart.
+#[must_use]
+pub fn confirm_restart(name: &str) -> String {
+    format!(
+        "Restart {name}? Its program stops and its outputs take their stop state, then it starts \
+         again with the saved settings. RETAIN variables keep their values."
+    )
+}
+
+/// The question before a runtime is removed.
+#[must_use]
+pub fn confirm_remove_runtime(name: &str) -> String {
+    format!("Remove {name} from the canvas? It keeps running, and you can add it again.")
+}
+
 /// The simulator's start in progress.
 pub const STARTING_ELLIPSIS: &str = "Starting…";
+/// The button of a runtime that stops.
+pub const STOPPING_ELLIPSIS: &str = "Stopping…";
+/// The button of a runtime that stops and starts again.
+pub const RESTARTING_ELLIPSIS: &str = "Restarting…";
 /// A managed runtime's start or stop in progress.
 pub const UPDATING_ELLIPSIS: &str = "Updating…";
 /// Opens Live Values.
 pub const LIVE_VALUES: &str = "Live Values";
 /// Starts debugging.
 pub const DEBUG: &str = "Debug";
-/// Deploys the project.
-pub const DEPLOY: &str = "Deploy";
 /// Selects the runtime without connecting.
 pub const SET_AS_RUN_TARGET: &str = "Set as run target";
 /// Opens the runtime settings.
@@ -492,16 +514,8 @@ pub const IDENTIFY: &str = "Identify";
 pub const IDENTIFY_UNREACHABLE: &str = "Identify is unavailable until the runtime answers.";
 /// The context menu's entry that opens `+ Add` for the runtime.
 pub const ADD_DEVICE_OR_CONNECTION_MENU: &str = "Add device or connection…";
-/// The Edit slot of a runtime.
-pub const ADD_CONNECTION: &str = "Add connection";
-/// The Edit slot of a computer.
-pub const SET_UP_RUNTIME: &str = "Set up runtime";
-/// The Edit slot after the computers.
-pub const ADD_HOST: &str = "Add host";
 /// The toolbar's add action.
 pub const ADD: &str = "+ Add";
-/// The toolbar's search action.
-pub const DISCOVER: &str = "Discover";
 /// Opens the issues list from the summary strip.
 pub const OPEN_ISSUES: &str = "Issues";
 /// The word of the canvas view in the toolbar's switch (specification 25 §5.11).
@@ -509,40 +523,20 @@ pub const VIEW_TOPOLOGY: &str = "Topology";
 /// The word of the table view in the toolbar's switch (specification 25 §5.14).
 pub const VIEW_LIST: &str = "List";
 
-/// Deploy stays disabled until a real backend exists (specification 25 §6.1).
-pub const DEPLOY_UNAVAILABLE: &str = "Deploy is not available for this target yet.";
-/// Debug of a runtime that does not answer (the sidebar's text).
-pub const DEBUG_UNREACHABLE: &str = "Debug is unavailable until the target is reachable.";
-/// Debug of a runtime whose debugging is turned off.
-pub const DEBUG_DISABLED: &str = "Debugging is turned off on this runtime.";
-/// Connect without a control endpoint (specification 25 §5.1).
-pub const CONNECT_WITHOUT_ENDPOINT: &str =
-    "This runtime has no control endpoint. Add its address with Connect existing runtime.";
-/// Connect to a runtime that does not answer (specification 25 §5.1).
-pub const CONNECT_UNREACHABLE: &str =
-    "Not reachable — check that the runtime is running and that its address is right.";
-/// The detail of a runtime whose status nothing reads, as no control endpoint is in use.
-pub const STATUS_WITHOUT_ENDPOINT: &str =
-    "No control endpoint is in use, so its status is not read.";
-/// The detail of a runtime that did not answer before the gather's deadline.
-pub const STATUS_UNANSWERED: &str = "It did not answer in time; it is asked again.";
-/// The detail of the project's configured runtime whose status nothing asked this round.
-pub const STATUS_NOT_READ: &str = "Its status has not been read.";
-/// Connect to a runtime that has not answered in time.
-pub const CONNECT_UNANSWERED: &str =
-    "Status unavailable — the runtime did not answer in time; it is asked again.";
 /// Start of a managed runtime whose status is unavailable (specification 25 §5.1 and §6.5).
 pub const MANAGED_UNAVAILABLE: &str = "Status unavailable — refresh before starting.";
 /// The lifecycle action of a managed runtime that is starting or stopping.
 pub const MANAGED_UPDATING: &str = "Wait until the runtime has started or stopped.";
+/// Why a runtime that starts, stops or restarts can be asked for nothing.
+pub const READY_IN_A_MOMENT: &str = "It is ready in a moment.";
+/// The simulator's place on its card: it needs none.
+pub const NO_HARDWARE_NEEDED: &str = "No hardware needed";
 /// The lifecycle action of the simulator while it starts.
 pub const SIMULATOR_STARTING: &str = "Wait until the simulator has started.";
 /// Live Values of the simulator before it runs.
 pub const LIVE_VALUES_START_SIMULATOR: &str = "Start the simulator to see its live values.";
 /// Live Values of a managed runtime that is not connected.
 pub const LIVE_VALUES_START_RUNTIME: &str = "Start this runtime to see its live values.";
-/// Live Values of another runtime that is not connected.
-pub const LIVE_VALUES_CONNECT: &str = "Connect to this runtime to see its live values.";
 /// Set as run target of a runtime without a control endpoint.
 pub const RUN_TARGET_WITHOUT_ENDPOINT: &str =
     "This runtime has no control endpoint to select as the run target.";
@@ -555,6 +549,12 @@ pub fn role_needed(action: &str, required: &str, role: &str) -> String {
         capitalized(required),
         capitalized(role)
     )
+}
+
+/// Why a certificate could not be kept.
+#[must_use]
+pub fn certificate_not_kept(file: &str, error: &std::io::Error) -> String {
+    format!("The certificate could not be kept in {file}: {error}")
 }
 
 /// The refusal of an Identify for a runtime that did not answer the last round: nothing is sent.
@@ -570,12 +570,6 @@ pub fn identifying(name: &str, seconds: u64) -> String {
     format!("Identifying {name}: its identify output blinks for {seconds} seconds.")
 }
 
-/// The drawer of a socket block's `Diagnose` without a runtime to ask (specification 25 §5.13).
-#[must_use]
-pub fn diagnose_unanswered(link: &str) -> String {
-    format!("No runtime to diagnose {link}: start or connect the block's runtime.")
-}
-
 /// What the program actions are called in their reasons.
 pub const STARTING_THE_PROGRAM: &str = "Starting the program";
 /// What the program actions are called in their reasons.
@@ -584,22 +578,21 @@ pub const STOPPING_THE_PROGRAM: &str = "Stopping the program";
 /// The hint of a runtime without connections (specification 25 §5.12).
 pub const NO_DEVICES_YET: &str = "No devices yet";
 /// What the hint suggests.
-pub const NO_DEVICES_HINT: &str = "Use + Add to add one, or Discover to scan the network.";
+pub const NO_DEVICES_HINT: &str = "Use + Add to add one, or Search for devices.";
 
 // ---- the toolbar and the parts the later views fill ----
 
 /// The placeholder of the search (specification 25 §5.11).
-pub const SEARCH_PLACEHOLDER: &str = "Search devices, connections, signals, issues";
-/// The title of the add dialog (specification 25 §5.4).
-pub const ADD_DIALOG_TITLE: &str = "Add device or connection";
-/// The heading of the finds of the last search in the add dialog (`AddDialog.tsx:124`).
-pub const FOUND_ON_THE_NETWORK: &str = "Found on the network";
-/// The accessible name of the add dialog's close button (`AddDialog.tsx`).
+pub const SEARCH_PLACEHOLDER: &str = "Find a device, connection, signal or issue";
+/// The title of the add window (specification 25 §5.4).
+pub const ADD_DIALOG_TITLE: &str = "Add a device or connection";
+/// The title of the add window for the open project (specification 25 §5.4).
+#[must_use]
+pub fn add_to(project: &str) -> String {
+    format!("Add to {project}")
+}
+/// The accessible name of the add dialog's close button.
 pub const ADD_DIALOG_CLOSE: &str = "Close";
-/// The search entry of the add dialog (specification 25 §5.14).
-pub const DISCOVER_DEVICES_AND_RUNTIMES: &str = "Discover devices and runtimes";
-/// Its help (specification 25 §5.14).
-pub const DISCOVER_HELP: &str = "Scan first when hardware is already on the network.";
 /// The project bar without a truST project in the workspace.
 pub const NO_PROJECT: &str = "No truST project";
 /// The first group of the add dialog (specification 25 §5.9 and §5.14).
@@ -607,8 +600,6 @@ pub const RUNTIMES_GROUP: &str = "Runtimes";
 
 // ---- the list (specification 25 §5.14) ----
 
-/// The list's column of the item kind.
-pub const COLUMN_KIND: &str = "Kind";
 /// The list's column of the name.
 pub const COLUMN_NAME: &str = "Name";
 /// The list's column of the state.
@@ -650,10 +641,4 @@ pub fn update_advice(advice: &trust_runtime_client::VersionAdvice) -> String {
             format!("Update truST on this computer to {runtime}")
         }
     }
-}
-
-/// The notice of a socket block's capture saved to `file`, `bytes` long (specification 25 §5.15).
-#[must_use]
-pub fn capture_saved(link: &str, file: &str, bytes: usize) -> String {
-    format!("Saved the traffic of {link} to {file}, {bytes} bytes.")
 }

@@ -71,6 +71,19 @@ fn managed_status_unavailable_on_malformed_status() {
         .error
         .as_deref()
         .is_some_and(|error| error.contains("not a control response")));
+    // Neither program is the runtime that this project would start there: its port is in use, and a
+    // free one is offered. Catches a card that only says `No answer`.
+    for (name, endpoint) in [("garbled", &garbled.endpoint), ("refused", &refused.endpoint)] {
+        let Reach::Managed(status) = &managed(name).reach else {
+            panic!("a managed status");
+        };
+        let port = status
+            .ports
+            .and_then(|ports| ports.control)
+            .expect("the port of its control endpoint");
+        assert!(endpoint.ends_with(&format!(":{}", port.taken)), "{endpoint}");
+        assert_ne!(port.free, port.taken);
+    }
 
     // The running runtime's live data is read with the token of its runtime.toml, and its fleet
     // root is the chosen project.

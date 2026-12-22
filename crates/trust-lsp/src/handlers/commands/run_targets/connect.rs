@@ -12,9 +12,9 @@
 //!   (`label`), which names that runtime while it has no session (§6.9).
 //!   `problem` is trust-runtime's reason why the workspace's own runtime has no endpoint now
 //!   (specification 11 §6.8.0a).
-//! - `failure` `{ detail }`: the kind of the failure that the text `detail` of a start, a stop or an
-//!   attach names, with the message the extension shows: a missing executable, a port in use, a
-//!   folder that cannot be written, a stale runtime or session, else a failed start.
+//! - `failure` `{ detail }`: the failure that the text `detail` of a start, a stop or an attach
+//!   tells, with the message the extension shows: that text, or a sentence for an error code of the
+//!   operating system.
 //! - `failure` `{ request: "ioState", detail? }`: the kind of a failed I/O state request of Live
 //!   Values (§4.4), `detail` its text, none when there is no session to ask: no session, a lost
 //!   connection, else a failed request.
@@ -38,6 +38,8 @@ use crate::state::ServerState;
 const STATUS_TIMEOUT: Duration = Duration::from_millis(1000);
 /// The wait of Connect's probe.
 const PROBE_TIMEOUT: Duration = Duration::from_millis(400);
+/// A start whose port another program holds.
+pub(in crate::handlers::commands) const PORT_IN_USE: &str = "The runtime port is already in use.";
 /// The remedy of a runtime that does not answer: Devices & Connections, to start or diagnose it.
 pub(in crate::handlers::commands) const OPEN_DEVICES: &str = "openDevices";
 /// The remedy of a runtime that refuses the token: a token stored for its endpoint.
@@ -347,39 +349,30 @@ fn not_reachable(endpoint: &str) -> String {
     format!("Runtime is not reachable at {}.", sentence_label(endpoint))
 }
 
-/// The kind of the failure that `detail` names, with the extension's message for it.
+/// The failure of a start that `detail` tells. Its words are what the user reads: only the codes of
+/// the operating system, which no user knows, become a sentence. Nothing is read into the other
+/// words, as a guess from them would hide the reason (specification 25 §5.10).
 pub(super) fn classify(detail: &str) -> Value {
-    let lower = detail.to_lowercase();
-    let has = |needle: &str| lower.contains(needle);
-    let (kind, message) = if has("enoent")
-        || has("not found")
-        || has("trust-runtime")
-        || has("trust-debug")
-        || has("binary")
-    {
-        (
-            "missing_binary",
-            "Required runtime/debug binary was not found.".to_owned(),
-        )
-    } else if has("eaddrinuse") || has("address already in use") || (has("port") && has("in use")) {
-        (
-            "port_conflict",
-            "The runtime port is already in use.".to_owned(),
-        )
-    } else if has("eacces") || has("permission") || has("read-only") || has("workspace") {
+    let detail = detail.trim();
+    let names = |code: &str| {
+        detail
+            .split(|letter: char| !letter.is_ascii_alphanumeric())
+            .any(|word| word == code)
+    };
+    let (kind, message) = if names("ENOENT") {
+        let program = detail
+            .strip_prefix("spawn ")
+            .and_then(|rest| rest.strip_suffix(" ENOENT"))
+            .map_or("truST's runtime", |program| {
+                program.rsplit(['/', '\\']).next().unwrap_or(program)
+            });
+        ("missing_binary", format!("{program} was not found."))
+    } else if names("EADDRINUSE") || detail == PORT_IN_USE {
+        ("port_conflict", PORT_IN_USE.to_owned())
+    } else if names("EACCES") || names("EPERM") || names("EROFS") {
         (
             "workspace_permission",
-            "The workspace or runtime path is not writable.".to_owned(),
-        )
-    } else if has("timeout")
-        || has("timed out")
-        || has("stale")
-        || has("zombie")
-        || has("already running")
-    {
-        (
-            "stale_runtime",
-            "A stale runtime or debug session blocked startup.".to_owned(),
+            format!("This computer refused the access: {detail}"),
         )
     } else if detail.is_empty() {
         ("failed_spawn", "Runtime failed to start.".to_owned())

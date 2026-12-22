@@ -707,7 +707,7 @@ impl LanguageServer for StLanguageServer {
 
     async fn execute_command(&self, params: ExecuteCommandParams) -> Result<Option<Value>> {
         // The namespace move applies its edit through the client, the Devices & Connections
-        // commands hand their work to their own blocking thread (design §1.5), and a simulator
+        // commands hand their work to their own blocking thread, and a simulator
         // journey runs on a thread of its own and tells the client its end (specification 43, AT-08).
         if params.command == "trust-lsp.moveNamespace"
             || params.command == HMI_AGENT_RUN_JOURNEY_COMMAND

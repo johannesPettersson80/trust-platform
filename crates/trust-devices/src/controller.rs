@@ -14,11 +14,13 @@ use crate::texts::{controller as texts, graph};
 use crate::view::status::{ProgramControl, ProgramState, RuntimeStatus};
 
 pub mod names;
+mod panel;
 mod sending;
 mod speed;
 #[cfg(test)]
 mod tests;
 
+pub(crate) use panel::{program_bar, program_expected, ProgramBar};
 pub use sending::Sending;
 pub use speed::{speed_request, SpeedRow};
 
@@ -320,12 +322,16 @@ impl Control {
     }
 }
 
-/// A program command awaiting confirmation from an external controller.
+/// What happens to a runtime at this moment, until it has reached the state that was asked for.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
-pub(crate) enum Transition {
+pub enum Transition {
+    /// It starts.
     Starting,
+    /// It stops.
     Stopping,
+    /// It stops and starts again.
+    Restarting,
 }
 
 /// The bar of one target.
@@ -637,54 +643,6 @@ pub fn bar(facts: &Facts<'_>) -> Bar {
     bar
 }
 
-/// The program's `Start` (or `Resume`) and `Stop` of a runtime that the extension does not launch
-/// and that answered `status` with its endpoint's credential, as Devices & Connections offers them
-/// (specification 25 §5.1): the bar's own two controls, decided from that answer as the bar decides
-/// them for a connected runtime. A stopped runtime's `program.active` distinguishes a program
-/// that can start from an empty store.
-#[must_use]
-pub(crate) fn program_controls(name: &str, status: &RuntimeStatus) -> [Control; 2] {
-    let facts = Facts {
-        owner: Owner::Session,
-        name,
-        endpoint: None,
-        process: Process::Unavailable,
-        connected: true,
-        status: None,
-        installed: status.installed.clone(),
-        debugging: false,
-        saved_change: false,
-        project: "",
-        unsaved: 0,
-        gate: Gate::default(),
-        absent: None,
-        failure: None,
-        kind: TargetKind::Runtime,
-    };
-    let phase = Phase::of(&facts, Some(status));
-    [
-        start(&facts, phase, Some(status)),
-        stop(&facts, phase, Some(status)),
-    ]
-}
-
-/// A control acts only while the runtime reports the same controller, state, hold and installed
-/// program.
-#[must_use]
-pub(crate) fn program_expected(status: &RuntimeStatus) -> Value {
-    let mut expected = json!({
-        "state": status.state.map(ProgramState::word),
-        "held": status.hold.is_some(),
-    });
-    if let Some(runtime_id) = &status.runtime_id {
-        expected["runtimeId"] = json!(runtime_id);
-    }
-    if status.installed != Installed::Unknown {
-        expected["installed"] = status.installed.identity();
-    }
-    expected
-}
-
 /// `control`, disabled with the compile gate's `reason` when it would run.
 fn gated(control: Control, reason: Option<&str>) -> Control {
     match reason {
@@ -894,14 +852,17 @@ fn download(facts: &Facts<'_>, phase: Phase, status: Option<&RuntimeStatus>) -> 
         Phase::NoProgram | Phase::Stopped if facts.installed == Installed::Unavailable => {
             download.off(texts::INSTALLED_UNVERIFIED)
         }
-        Phase::NoProgram | Phase::Stopped => download
-            .sends("program.install", None)
-            .asks(texts::confirm_download(
-                facts.name,
-                facts.project,
-                facts.unsaved,
-            ))
-            .within(status, texts::INSTALLING_A_PROGRAM),
+        Phase::NoProgram | Phase::Stopped => {
+            let download = download.sends("program.install", None);
+            let replaces = phase == Phase::Stopped;
+            let question =
+                texts::confirm_download(facts.name, facts.project, replaces, facts.unsaved);
+            match question {
+                Some(question) => download.asks(question),
+                None => download,
+            }
+            .within(status, texts::INSTALLING_A_PROGRAM)
+        }
         _ => download.off(texts::DOWNLOAD_STOP_FIRST),
     }
 }

@@ -1,4 +1,4 @@
-//! The browse entry of the connection inspector (design D5c R10; `W/browseActions.ts:18-35`): the
+//! The browse entry of the connection inspector (specification 25 §5.8): the
 //! browse that each protocol offers, the request it opens, and what a remote browse needs first.
 
 use serde_json::{json, Value};
@@ -45,16 +45,20 @@ fn browse_request(browse: &Action) -> &Value {
     body
 }
 
-/// Catches an inspector that offers no browse, a wrong label or origin kind, a browse placed
-/// before the other actions, and a request that carries the session or seq itself.
+/// Specification 25 §5.4: a device that offers a choice has its button after the other ones, in the
+/// words of what is chosen. The program that uses a server's variables belongs to the project, so
+/// a runtime whose project is elsewhere does not offer them here.
 #[test]
-fn the_inspector_offers_the_browse_of_its_protocol() {
+fn a_device_offers_the_choice_of_its_protocol() {
+    let mut bus = driver("ethercat", "EtherCAT bus");
+    bus["supports_test"] = json!(true);
     let mut client = driver("opcua_client", "OPC UA client");
-    client["supports_test"] = json!(true);
+    client["params"] = json!({ "connections": [
+        { "name": "Boiler house", "endpoint_url": "opc.tcp://10.0.0.5:4840" },
+    ] });
     let topology = topology_of(
         vec![
-            driver("ads", "ADS PLC"),
-            driver("ethercat", "EtherCAT bus"),
+            bus,
             client,
             served("opcua", "OPC UA server"),
             served("ads_server", "ADS server"),
@@ -66,66 +70,42 @@ fn the_inspector_offers_the_browse_of_its_protocol() {
     );
     let view = peer_view(topology, None, plain());
     for (name, label, kind) in [
-        ("ADS PLC", "Manage tags", "symbols"),
-        ("EtherCAT bus", "Browse channels", "channels"),
-        ("OPC UA client", "Browse nodes", "nodes"),
-        ("OPC UA server", "Choose globals", "symbols"),
-        ("ADS server", "Choose globals", "symbols"),
+        ("EtherCAT bus", "Choose channels", "channels"),
+        ("OPC UA server", "Choose what to publish", "symbols"),
+        ("ADS server", "Choose what to publish", "symbols"),
     ] {
         let conn = connection(&view, name);
         let actions = &conn.inspector.primary;
         let browse = action(actions, "browse");
-        assert_eq!(browse.label, label, "{name} offers {label}");
-        assert_eq!(
-            browse.emphasis,
-            Emphasis::Secondary,
-            "{name} shows the entry as secondary"
-        );
-        assert!(
-            browse.enabled,
-            "{name} browses from its answering runtime or its own globals"
-        );
+        assert_eq!(browse.label, label, "{name}");
+        assert_eq!((browse.emphasis, browse.enabled), (Emphasis::Secondary, true), "{name}");
         assert_eq!(
             actions.last().map(|last| last.id.as_str()),
             Some("browse"),
-            "{name} lists the browse after its other actions"
+            "{name} lists the choice after its other actions"
         );
-        let body = browse_request(browse);
-        assert_eq!(body["kind"], kind, "{name} asks the origin for {kind}");
-        assert_eq!(body["trust_server_certificate"], false);
-        assert_eq!(body["source"]["connection"], conn.id.as_str());
-        assert_eq!(body["source"]["connection_name"], name);
         assert_eq!(
-            body.as_object().map(serde_json::Map::len),
-            Some(3),
-            "the body holds three keys; the extension adds session and seq"
+            browse_request(browse),
+            &json!({
+                "source": { "connection": conn.id.as_str(), "connection_name": name },
+                "kind": kind,
+            }),
+            "the panel adds its session and the number of the request"
         );
     }
-    for name in ["Modbus meter", "MQTT broker"] {
+    for name in ["Modbus meter", "MQTT broker", "Boiler house"] {
         let actions = &connection(&view, name).inspector.primary;
         assert!(
             actions.iter().all(|action| action.id != "browse"),
-            "{name} offers no browse"
+            "{name} offers no choice"
         );
     }
-    let ids: Vec<&str> = connection(&view, "OPC UA client")
-        .inspector
-        .primary
-        .iter()
-        .map(|action| action.id.as_str())
-        .collect();
-    let test_at = ids.iter().position(|id| *id == "test");
-    let browse_at = ids.iter().position(|id| *id == "browse");
-    assert!(
-        matches!((test_at, browse_at), (Some(test), Some(browse)) if test < browse),
-        "the browse follows Test: {ids:?}"
-    );
 }
 
-/// Catches a remote browse that is enabled while its runtime is stopped, a missing or invented
-/// reason, and a project's own globals that wait for a runtime.
+/// Specification 25 §5.4. Catches a device of the open project that cannot be read before the program
+/// runs, although this computer reaches it as the program will.
 #[test]
-fn a_remote_browse_needs_its_runtime_and_says_so() {
+fn a_device_of_a_project_here_is_browsed_before_anything_runs() {
     let view = project_view(
         &gathered(
             stopped_browsable_project(),
@@ -135,25 +115,17 @@ fn a_remote_browse_needs_its_runtime_and_says_so() {
         None,
         NOW_MS,
     );
-    for name in ["ADS PLC", "EtherCAT bus", "OPC UA client"] {
+    for (name, label) in [
+        ("Press", "Choose variables"),
+        ("Boiler house", "Choose variables"),
+        ("EtherCAT bus", "Choose channels"),
+        ("OPC UA server", "Choose what to publish"),
+    ] {
         let browse = action(&connection(&view, name).inspector.primary, "browse");
-        assert!(
-            !browse.enabled,
-            "{name} cannot browse while its runtime is stopped"
-        );
         assert_eq!(
-            browse.reason.as_deref(),
-            Some("Start or connect the runtime, then Browse again to load symbols."),
-            "{name} says what to do"
+            (browse.label.as_str(), browse.enabled, browse.reason.as_deref()),
+            (label, true, None),
+            "{name}"
         );
     }
-    let globals = action(
-        &connection(&view, "OPC UA server").inspector.primary,
-        "browse",
-    );
-    assert!(
-        globals.enabled,
-        "the project's own globals open without a runtime"
-    );
-    assert_eq!(globals.reason, None);
 }

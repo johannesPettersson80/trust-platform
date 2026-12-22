@@ -5,7 +5,7 @@
 use serde_json::{json, Value};
 use trust_runtime::control::offline_comm_schema_json;
 
-use super::fixtures::{answered, gathered, host, no_project, request, status, NOW_MS};
+use super::fixtures::{answered, gathered, host, open_project, request, status, NOW_MS};
 use crate::gather::{ProjectInputs, TargetReport};
 use crate::request::{HostFacts, RunMode, ViewOptions};
 use crate::targets::TargetOrigin;
@@ -19,7 +19,7 @@ pub(super) const PEER: &str = "tcp://192.168.77.10:5680";
 pub(super) fn with_catalog() -> ProjectInputs {
     ProjectInputs {
         catalog: offline_comm_schema_json(None),
-        ..no_project()
+        ..open_project()
     }
 }
 
@@ -201,6 +201,14 @@ pub(super) fn link_with<'a>(view: &'a DevicesView, word: &str) -> &'a Link {
         .unwrap_or_else(|| panic!("a link whose status reads {word}"))
 }
 
+/// The link of the protocol called `label`.
+pub(super) fn link_of_protocol<'a>(view: &'a DevicesView, label: &str) -> &'a Link {
+    view.links
+        .iter()
+        .find(|link| link.protocol_label == label)
+        .unwrap_or_else(|| panic!("a link of {label}"))
+}
+
 /// The labels and values of a section's rows.
 pub(super) fn pairs(section: &Section) -> Vec<(&str, &str)> {
     section
@@ -217,12 +225,4 @@ pub(super) fn value<'a>(sections: &'a [Section], label: &str) -> Option<&'a str>
         .flat_map(|section| &section.rows)
         .find(|row| row.label == label)
         .map(|row| row.value.as_str())
-}
-
-/// The section headed `heading`.
-pub(super) fn headed<'a>(sections: &'a [Section], heading: &str) -> &'a Section {
-    sections
-        .iter()
-        .find(|section| section.heading.as_deref() == Some(heading))
-        .unwrap_or_else(|| panic!("a section headed {heading}"))
 }

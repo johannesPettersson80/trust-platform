@@ -1,59 +1,37 @@
-//! The runtime actions of `act` (design §4.3 B7), one test per requirement. Every expected effect
-//! is written out, taken from the ported TypeScript (`localRuntime.ts`, `fleetActions.ts`,
-//! `useDiscoverPane.ts`) and the specification 25 lines named in each test. The managed lifecycle
-//! runs behind a fake [`Fleet`] seam, so no process is started.
+//! The runtime actions of `act` (specification 25 §5.2 and §5.14), one test per requirement. Every
+//! expected effect is written out. A new runtime on this computer is scaffolded behind a fake
+//! [`Fleet`], so no process is started.
 
-use std::fs;
 use std::path::{Path, PathBuf};
 use std::time::Instant;
 
 use serde_json::{json, Map, Value};
 
 use crate::actions::{act_with, Fleet};
+use crate::fake_runtime::{FakeRuntime, Reply, Script};
 use crate::request::{ActOp, ActRequest, HostFacts};
 use crate::session::Sessions;
-use crate::test_project::{runtime_toml, TempFolder};
 use crate::view::types::{
-    FieldError, HostEffect, ItemId, OperationDone, Refresh, Secret, SettingTarget, Tone,
+    FieldError, HostEffect, ItemId, ManagedAction, Op, Refresh, SettingTarget,
 };
 
 /// The `trust-runtime` executable that the requests name.
 const TRUST_RUNTIME: &str = "/opt/trust-runtime/trust-runtime";
 
-/// A [`Fleet`] that answers with canned JSON instead of running a process.
+/// A [`Fleet`] that gives `answer` instead of running a process.
 struct FakeFleet {
-    start: Result<Value, String>,
-    stop: Result<Value, String>,
+    answer: Result<Value, String>,
 }
 
 impl Default for FakeFleet {
     fn default() -> Self {
         Self {
-            start: Ok(Value::Null),
-            stop: Ok(Value::Null),
-        }
-    }
-}
-
-impl FakeFleet {
-    /// A fake whose Start answers `answer`.
-    fn starting(answer: Value) -> Self {
-        Self {
-            start: Ok(answer),
-            ..Self::default()
+            answer: Err("the fake does not scaffold projects".to_owned()),
         }
     }
 }
 
 impl Fleet for FakeFleet {
-    fn start(&self, _executable: &Path, _fleet_root: &Path, _name: &str) -> Result<Value, String> {
-        self.start.clone()
-    }
-
-    fn stop(&self, _executable: &Path, _fleet_root: &Path, _name: &str) -> Result<Value, String> {
-        self.stop.clone()
-    }
-
     fn add(
         &self,
         _executable: &Path,
@@ -61,13 +39,14 @@ impl Fleet for FakeFleet {
         _name: &str,
         _template: &str,
     ) -> Result<Value, String> {
-        Err("the fake does not scaffold projects".to_owned())
+        self.answer.clone()
     }
 }
 
 /// A request that performs `action` with `payload`, no form values and no host facts.
 fn request(action: &str, payload: Value) -> ActRequest {
     ActRequest {
+        wait: false,
         session: "dc-test".to_owned(),
         op: ActOp {
             action: action.to_owned(),
@@ -79,187 +58,42 @@ fn request(action: &str, payload: Value) -> ActRequest {
     }
 }
 
-#[test]
-fn connect_also_selects_the_run_target() {
-    // Specification 25:304 "Successful Connect also selects the runtime"; design §3.3 I9.
-    let mut panel = Sessions::default();
-    let session = panel.session("dc-test", Instant::now());
-    let reply = act_with(
-        session,
-        &request(
-            "runtime.connect",
-            json!({
-                "runtime": "trust-fleet-v1:cell",
-                "endpoint": "tcp://192.168.10.31:5680",
-                "label": "cell1 (this computer)",
-            }),
-        ),
-        &FakeFleet::default(),
-    );
-
-    assert!(reply.ok);
-    assert_eq!(
-        reply.effects,
-        vec![
-            HostEffect::Attach {
-                endpoint: "tcp://192.168.10.31:5680".to_owned(),
-                label: "cell1 (this computer)".to_owned(),
-            },
-            HostEffect::SetRunTarget {
-                id: "tcp://192.168.10.31:5680".to_owned(),
-            },
-        ]
-    );
+/// The payload that adds a runtime without asking it, for addresses that no test may ask.
+fn anyway() -> Value {
+    json!({ "form": "runtime.connect", "anyway": true })
 }
 
 #[test]
-fn managed_start_imports_the_token_before_attach() {
-    // Design §4.3 B7: "On success it returns the effects StoreSecret (the token from
-    // read_control_auth_token), then Attach, then SetRunTarget"; specification 25:858-860.
-    let folder = TempFolder::new("managed-start");
-    let project = folder.join("cell1");
-    fs::create_dir_all(&project).expect("create the runtime's folder");
-    fs::write(
-        project.join("runtime.toml"),
-        runtime_toml("cell1", "tcp://127.0.0.1:9901", Some("token-1")),
-    )
-    .expect("write runtime.toml");
-    let fleet = FakeFleet::starting(json!({
-        "status": "running",
-        "control_endpoint": "tcp://127.0.0.1:9901",
-        "path": project.display().to_string(),
-        "message": "Runtime started.",
-    }));
-    let mut panel = Sessions::default();
-    let session = panel.session("dc-test", Instant::now());
-    let mut act_request = request(
-        "runtime.managed_start",
-        json!({ "runtime": "trust-fleet-v1:cell1", "name": "cell1" }),
-    );
-    act_request.project = Some(folder.path.clone());
-    act_request.host.runtime_executable = Some(PathBuf::from(TRUST_RUNTIME));
-
-    let reply = act_with(session, &act_request, &fleet);
-    assert!(reply.pending.is_some());
-    let done = session.take_operations_done();
-
-    assert_eq!(done.len(), 1);
-    assert_eq!(
-        done[0].effects,
-        vec![
-            HostEffect::StoreSecret {
-                endpoint: "tcp://127.0.0.1:9901".to_owned(),
-                token: Secret("token-1".to_owned()),
-            },
-            HostEffect::Attach {
-                endpoint: "tcp://127.0.0.1:9901".to_owned(),
-                label: "cell1 (this computer)".to_owned(),
-            },
-            HostEffect::SetRunTarget {
-                id: "cell1".to_owned(),
-            },
-        ]
-    );
-}
-
-#[test]
-fn lifecycle_success_requires_the_terminal_state() {
-    // Specification 25:292-294 "starting, stopping, missing, and unknown states are not success".
-    let fleet = FakeFleet::starting(json!({
-        "status": "starting",
-        "control_endpoint": "tcp://127.0.0.1:9901",
-        "path": "cell1",
-        "message": "Runtime process started, but the control endpoint is not reachable yet.",
-    }));
-    let mut panel = Sessions::default();
-    let session = panel.session("dc-test", Instant::now());
-    let mut act_request = request(
-        "runtime.managed_start",
-        json!({ "runtime": "trust-fleet-v1:cell1", "name": "cell1" }),
-    );
-    act_request.project = Some(PathBuf::from("/fleet"));
-    act_request.host.runtime_executable = Some(PathBuf::from(TRUST_RUNTIME));
-
-    let reply = act_with(session, &act_request, &fleet);
-    assert!(reply.pending.is_some());
-    let done = session.take_operations_done();
-
-    assert_eq!(done.len(), 1);
-    let notice = done[0]
-        .notice
-        .as_ref()
-        .expect("the failed Start reports its notice");
-    assert_ne!(notice.tone, Tone::Ok);
-    assert_eq!(notice.detail.as_deref(), Some("starting"));
-    assert_eq!(done[0].effects, Vec::<HostEffect>::new());
-}
-
-#[test]
-fn a_slow_action_reports_its_result_exactly_once() {
-    // Design §1.4.1: a slow action answers `pending`; its result arrives once, in
-    // `operations_done` of a later request (design §1.5).
-    let fleet = FakeFleet::starting(json!({
-        "status": "running",
-        "control_endpoint": "tcp://127.0.0.1:9901",
-        "path": "cell1",
-        "message": "Runtime started.",
-    }));
-    let mut panel = Sessions::default();
-    let session = panel.session("dc-test", Instant::now());
-    let mut act_request = request(
-        "runtime.managed_start",
-        json!({ "runtime": "trust-fleet-v1:cell1", "name": "cell1" }),
-    );
-    act_request.project = Some(PathBuf::from("/fleet"));
-    act_request.host.runtime_executable = Some(PathBuf::from(TRUST_RUNTIME));
-
-    let reply = act_with(session, &act_request, &fleet);
-    let pending = reply
-        .pending
-        .clone()
-        .expect("a slow action answers with a pending operation");
-
-    assert_eq!(reply.effects, Vec::<HostEffect>::new());
-    assert_eq!(reply.refresh, Refresh::Soon);
-    assert_eq!(pending.text, "Starting…");
-    assert_eq!(pending.pane, "inspector:trust-fleet-v1:cell1");
-
-    let done = session.take_operations_done();
-    assert_eq!(done.len(), 1);
-    assert_eq!(done[0].operation, pending.operation);
-    assert_eq!(session.take_operations_done(), Vec::<OperationDone>::new());
-}
-
-#[test]
-fn add_host_normalizes_host_port_to_tcp() {
-    // Specification 25:332 "Host:port normalizes to a control endpoint"; design §3.2 J21.
+fn add_host_completes_a_typed_address_to_a_control_endpoint() {
+    // Specification 25 §5.2 and specification 11, 6.8.0b: a machine's address becomes its control
+    // endpoint, encrypted on another computer, `tcp://` on this one; an endpoint stays as typed.
     let cases: [(&str, Option<(&str, &str)>); 5] = [
         (
             "10.0.0.9:502",
             Some((
-                "tcp://10.0.0.9:502",
-                "trust-fleet-v1:WyJydW50aW1lIiwiZmxlZXQ6dGNwOi8vMTAuMC4wLjk6NTAyIixudWxsLCJmbGVldDp0Y3A6Ly8xMC4wLjAuOTo1MDI6cnVudGltZSJd",
+                "tls://10.0.0.9:502",
+                "trust-fleet-v1:WyJydW50aW1lIiwicGFuZWwiLG51bGwsImF0OnRsczovLzEwLjAuMC45OjUwMiJd",
             )),
         ),
         (
             "[::1]:5680",
             Some((
                 "tcp://[::1]:5680",
-                "trust-fleet-v1:WyJydW50aW1lIiwiZmxlZXQ6dGNwOi8vWzo6MV06NTY4MCIsbnVsbCwiZmxlZXQ6dGNwOi8vWzo6MV06NTY4MDpydW50aW1lIl0",
+                "trust-fleet-v1:WyJydW50aW1lIiwicGFuZWwiLG51bGwsImF0OnRjcDovL1s6OjFdOjU2ODAiXQ",
             )),
         ),
         (
             "tcp://10.0.0.9:502",
             Some((
                 "tcp://10.0.0.9:502",
-                "trust-fleet-v1:WyJydW50aW1lIiwiZmxlZXQ6dGNwOi8vMTAuMC4wLjk6NTAyIixudWxsLCJmbGVldDp0Y3A6Ly8xMC4wLjAuOTo1MDI6cnVudGltZSJd",
+                "trust-fleet-v1:WyJydW50aW1lIiwicGFuZWwiLG51bGwsImF0OnRjcDovLzEwLjAuMC45OjUwMiJd",
             )),
         ),
         (
             "unix:///tmp/trust.sock",
             Some((
                 "unix:///tmp/trust.sock",
-                "trust-fleet-v1:WyJydW50aW1lIiwiZmxlZXQ6dW5peDovLy90bXAvdHJ1c3Quc29jayIsbnVsbCwiZmxlZXQ6dW5peDovLy90bXAvdHJ1c3Quc29jazpydW50aW1lIl0",
+                "trust-fleet-v1:WyJydW50aW1lIiwicGFuZWwiLG51bGwsImF0OnVuaXg6Ly8vdG1wL3RydXN0LnNvY2siXQ",
             )),
         ),
         ("/not/an/address", None),
@@ -267,7 +101,7 @@ fn add_host_normalizes_host_port_to_tcp() {
     for (typed, expected) in cases {
         let mut panel = Sessions::default();
         let session = panel.session("dc-test", Instant::now());
-        let mut act_request = request("runtime.add_host", json!({ "form": "runtime.connect" }));
+        let mut act_request = request("runtime.add_host", anyway());
         act_request
             .values
             .insert("endpoint".to_owned(), json!(typed));
@@ -279,13 +113,13 @@ fn add_host_normalizes_host_port_to_tcp() {
             assert_eq!(
                 reply.effects,
                 vec![
-                    HostEffect::Select {
-                        item: ItemId(runtime.to_owned()),
-                    },
                     HostEffect::WriteSetting {
                         key: "trust.runtime.fleetEndpoints".to_owned(),
                         value: json!([endpoint]),
                         target: SettingTarget::Workspace,
+                    },
+                    HostEffect::Select {
+                        item: ItemId(runtime.to_owned()),
                     },
                 ],
                 "{typed}"
@@ -299,7 +133,7 @@ fn add_host_normalizes_host_port_to_tcp() {
                     .map(|notice| notice.field_errors.clone()),
                 Some(vec![FieldError {
                     field: "endpoint".to_owned(),
-                    message: "Host name or IP plus port. For USB use serial:///dev/ttyACM0 or serial://COM5. Also accepts tcp://host:port, tls://host:port and unix:///path/to/socket."
+                    message: "Type a name or an IP address, for example 192.168.0.20 or 192.168.0.20:9901."
                         .to_owned(),
                 }]),
                 "{typed}"
@@ -315,7 +149,7 @@ fn a_tls_fleet_entry_needs_a_host_and_a_port() {
     let mut panel = Sessions::default();
     let session = panel.session("dc-test", Instant::now());
     let mut add = |typed: &str| {
-        let mut input = request("runtime.add_host", json!({ "form": "runtime.connect" }));
+        let mut input = request("runtime.add_host", anyway());
         input.values.insert("endpoint".to_owned(), json!(typed));
         act_with(session, &input, &FakeFleet::default())
     };
@@ -343,14 +177,13 @@ fn a_tls_fleet_entry_needs_a_host_and_a_port() {
 
 #[test]
 fn add_host_stores_the_label_and_selects_the_runtime() {
-    // Ported from `fleetActions.ts:17-52` (`addHost`): a label is stored against the normalised
-    // endpoint, and with no token the new runtime is focused. Design §3.3 I73, specification
-    // 25:330-334.
+    // Specification 25 §5.2: a label is stored against the normalised endpoint, and with no token
+    // the new runtime is focused.
     let mut panel = Sessions::default();
     let session = panel.session("dc-test", Instant::now());
     let mut act_request = request(
         "runtime.add_host",
-        json!({ "form": "runtime.connect", "label": "Line 2" }),
+        json!({ "form": "runtime.connect", "label": "Line 2", "anyway": true }),
     );
     act_request
         .values
@@ -363,28 +196,28 @@ fn add_host_stores_the_label_and_selects_the_runtime() {
         reply.effects,
         vec![
             HostEffect::StoreLabel {
-                endpoint: "tcp://10.0.0.5:9901".to_owned(),
+                endpoint: "tls://10.0.0.5:9901".to_owned(),
                 label: "Line 2".to_owned(),
-            },
-            HostEffect::Select {
-                item: ItemId(
-                    "trust-fleet-v1:WyJydW50aW1lIiwiZmxlZXQ6dGNwOi8vMTAuMC4wLjU6OTkwMSIsbnVsbCwiZmxlZXQ6dGNwOi8vMTAuMC4wLjU6OTkwMTpydW50aW1lIl0"
-                        .to_owned()
-                ),
             },
             HostEffect::WriteSetting {
                 key: "trust.runtime.fleetEndpoints".to_owned(),
-                value: json!(["tcp://10.0.0.5:9901"]),
+                value: json!(["tls://10.0.0.5:9901"]),
                 target: SettingTarget::Workspace,
+            },
+            HostEffect::Select {
+                item: ItemId(
+                    "trust-fleet-v1:WyJydW50aW1lIiwicGFuZWwiLG51bGwsImF0OnRsczovLzEwLjAuMC41Ojk5MDEiXQ"
+                        .to_owned()
+                ),
             },
         ]
     );
 }
 
+/// Specification 25 §5.2: an address that is on the canvas already is shown there, and not written
+/// a second time. Catches a second card for one runtime.
 #[test]
-fn add_host_of_a_known_endpoint_only_says_so() {
-    // Ported from `fleetActions.ts:39-45`: an endpoint already in `trust.runtime.fleetEndpoints`
-    // is not written again; the panel only says that it is there. Design §3.2 J21.
+fn an_address_that_is_shown_already_is_shown_again() {
     let mut panel = Sessions::default();
     let session = panel.session("dc-test", Instant::now());
     let mut act_request = request("runtime.add_host", json!({ "form": "runtime.connect" }));
@@ -399,20 +232,183 @@ fn add_host_of_a_known_endpoint_only_says_so() {
     assert_eq!(reply.refresh, Refresh::Now);
     assert_eq!(
         reply.notice.as_ref().map(|notice| notice.text.as_str()),
-        Some("tcp://10.0.0.5:9901 is already in the fleet.")
+        Some("10.0.0.5:9901 is on the canvas already.")
     );
-    assert!(
-        !reply
-            .effects
-            .iter()
-            .any(|effect| matches!(effect, HostEffect::WriteSetting { .. })),
-        "an endpoint already in the fleet is not written again"
+    assert!(matches!(
+        reply.effects.as_slice(),
+        [HostEffect::Select { .. }]
+    ));
+}
+
+/// The form's request for the runtime at `endpoint`, with the token `token`.
+fn connect_request(endpoint: &str, token: Option<&str>) -> ActRequest {
+    let mut input = request("runtime.add_host", json!({ "form": "runtime.connect" }));
+    input.values.insert("endpoint".to_owned(), json!(endpoint));
+    if let Some(token) = token {
+        input.values.insert("token".to_owned(), json!(token));
+    }
+    input
+}
+
+/// Specification 25 §5.2 and §6.4: a runtime that asks for its token says so beside that field, and
+/// a wrong token is named as one; nothing is stored before the runtime accepted it. The right one
+/// adds the runtime and stores the token, which the answer never repeats. Catches a form that
+/// closes on a runtime that then only reads "authentication failed".
+#[test]
+fn a_runtime_that_wants_its_token_says_so_in_the_form() {
+    let runtime = FakeRuntime::start(Script::running().answer_in_turn(
+        "status",
+        vec![
+            Reply::Refuse("missing_auth_token"),
+            Reply::Refuse("invalid_auth_token"),
+            Reply::Result(json!({ "state": "running" })),
+        ],
+    ));
+    let mut panel = Sessions::default();
+    let session = panel.session("dc-test", Instant::now());
+    for (token, reason) in [
+        (None, "This runtime answers, and asks for its token."),
+        (Some("wrong"), "The runtime does not accept this token."),
+    ] {
+        let reply = act_with(
+            session,
+            &connect_request(&runtime.endpoint, token),
+            &FakeFleet::default(),
+        );
+        assert!(!reply.ok, "{token:?}");
+        assert!(!reply.close_pane, "{token:?}: the form stays open");
+        assert_eq!(reply.effects, Vec::<HostEffect>::new(), "{token:?}");
+        assert_eq!(
+            reply.notice.expect("the reason").field_errors,
+            [FieldError {
+                field: "token".to_owned(),
+                message: reason.to_owned(),
+            }]
+        );
+    }
+
+    let reply = act_with(
+        session,
+        &connect_request(&runtime.endpoint, Some("s3cr3t")),
+        &FakeFleet::default(),
+    );
+    assert!(reply.ok && reply.close_pane);
+    assert_eq!(
+        reply.effects[0],
+        HostEffect::StoreSecret {
+            endpoint: runtime.endpoint.clone(),
+            field: "token".to_owned(),
+        }
+    );
+    let sent = serde_json::to_string(&reply).expect("the reply as JSON");
+    assert!(!sent.contains("s3cr3t"), "{sent}");
+}
+
+/// Specification 25 §5.2: where nothing answers, the form stays open, says what to check and offers
+/// to add the runtime anyway, as the machine may be off now; the offer then adds it. Catches a
+/// typing error that becomes a dead card, and a machine that cannot be added before it is on.
+#[test]
+fn an_address_where_nothing_answers_can_be_added_anyway() {
+    let closed = {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").expect("a port");
+        format!("tcp://{}", listener.local_addr().expect("its address"))
+    };
+    let mut panel = Sessions::default();
+    let session = panel.session("dc-test", Instant::now());
+    let input = connect_request(&closed, None);
+    let reply = act_with(session, &input, &FakeFleet::default());
+    assert!(!reply.ok && !reply.close_pane);
+    assert_eq!(reply.effects, Vec::<HostEffect>::new());
+    let notice = reply.notice.expect("the reason");
+    assert_eq!(notice.pane, "form:runtime.connect");
+    let shown = closed.trim_start_matches("tcp://");
+    assert_eq!(notice.text, format!("Nothing answers at {shown}."));
+    assert_eq!(
+        notice.detail.as_deref(),
+        Some("Is the machine on and in the same network? Is the port right?")
+    );
+    assert_eq!(notice.actions[0].label, "Add it anyway");
+    let Op::Rust { action, payload } = notice.actions[0].op.clone() else {
+        panic!(
+            "the offer is the same action again: {:?}",
+            notice.actions[0].op
+        );
+    };
+
+    let mut again = request(&action, payload);
+    again.values = input.values;
+    let reply = act_with(session, &again, &FakeFleet::default());
+    assert!(reply.ok && reply.close_pane);
+    assert!(reply.effects.contains(&HostEffect::WriteSetting {
+        key: "trust.runtime.fleetEndpoints".to_owned(),
+        value: json!([closed]),
+        target: SettingTarget::Workspace,
+    }));
+}
+
+/// Specification 25 §5.2: a runtime created on this computer is shown and offers its Start; when
+/// the tool refuses, its own words say why. Catches "it may already exist, or needs a newer
+/// trust-runtime", which guesses.
+#[test]
+fn a_created_runtime_is_shown_and_offers_its_start() {
+    let mut panel = Sessions::default();
+    let session = panel.session("dc-test", Instant::now());
+    let mut create = request("runtime.add_local", json!({ "form": "runtime.local" }));
+    create.values.insert("name".to_owned(), json!("cell"));
+    create.project = Some(PathBuf::from("/line"));
+    create.host.runtime_executable = Some(PathBuf::from(TRUST_RUNTIME));
+
+    let reply = act_with(
+        session,
+        &create,
+        &FakeFleet {
+            answer: Ok(json!({ "name": "cell", "path": "runtimes/cell" })),
+        },
+    );
+    let item = "trust-fleet-v1:WyJydW50aW1lIiwicGFuZWwiLG51bGwsIm1hbmFnZWQ6Y2VsbCJd";
+    assert_eq!(
+        reply.effects,
+        [HostEffect::Select {
+            item: ItemId(item.to_owned()),
+        }]
+    );
+    let notice = reply.notice.expect("what happened");
+    assert_eq!(notice.pane, format!("inspector:{item}"));
+    assert_eq!(
+        notice.text,
+        "Created cell. Start it to run your program on it."
+    );
+    assert_eq!(
+        notice.actions[0].op,
+        Op::Host {
+            effect: HostEffect::Managed {
+                name: "cell".to_owned(),
+                action: ManagedAction::Start,
+            },
+        }
+    );
+
+    let refused = act_with(
+        session,
+        &create,
+        &FakeFleet {
+            answer: Err("the folder runtimes/cell exists already".to_owned()),
+        },
+    );
+    assert!(!refused.ok && !refused.close_pane);
+    let notice = refused.notice.expect("the reason");
+    assert_eq!(
+        (notice.text.as_str(), notice.detail.as_deref()),
+        (
+            "cell was not created.",
+            Some("the folder runtimes/cell exists already")
+        )
     );
 }
 
 #[test]
 fn add_local_refuses_a_name_the_fleet_refuses() {
-    // Design §3.2 J22: the name rule is the fleet's own `validate_runtime_name`; a space is not a
+    // The name rule is the fleet's own `validate_runtime_name`; a space is not a
     // folder name.
     let mut panel = Sessions::default();
     let session = panel.session("dc-test", Instant::now());
@@ -459,7 +455,7 @@ fn add_local_refuses_a_name_that_a_runtime_of_the_panel_has() {
             vec![fx::runtime("line", "Line_3", "connected", Vec::new())],
         ),
     );
-    let gathered = fx::gathered(fx::no_project(), vec![report]);
+    let gathered = fx::gathered(fx::open_project(), vec![report]);
     let view = crate::view::project(
         &gathered,
         &fx::request(fx::host(RunMode::Online, "")),
@@ -494,46 +490,6 @@ fn add_local_refuses_a_name_that_a_runtime_of_the_panel_has() {
 }
 
 #[test]
-fn adopt_keeps_the_found_label_and_selects_it() {
-    // Specification 25:89-90 "Adopting a discovered runtime MUST retain its discovered label,
-    // refresh the fleet topology, and select and focus the adopted runtime node"; design §3.2 J36.
-    let mut panel = Sessions::default();
-    let session = panel.session("dc-test", Instant::now());
-    let reply = act_with(
-        session,
-        &request(
-            "runtime.adopt",
-            json!({
-                "runtime": "trust-fleet-v1:conveyor",
-                "endpoint": "tcp://192.168.10.9:5680",
-                "label": "conveyor@conv-node",
-            }),
-        ),
-        &FakeFleet::default(),
-    );
-
-    assert!(reply.ok);
-    assert_eq!(reply.refresh, Refresh::Now);
-    assert_eq!(
-        reply.effects,
-        vec![
-            HostEffect::StoreLabel {
-                endpoint: "tcp://192.168.10.9:5680".to_owned(),
-                label: "conveyor@conv-node".to_owned(),
-            },
-            HostEffect::Select {
-                item: ItemId("trust-fleet-v1:conveyor".to_owned()),
-            },
-            HostEffect::WriteSetting {
-                key: "trust.runtime.fleetEndpoints".to_owned(),
-                value: json!(["tcp://192.168.10.9:5680"]),
-                target: SettingTarget::Workspace,
-            },
-        ]
-    );
-}
-
-#[test]
 fn results_are_addressed_to_the_pane_that_started_them() {
     // Specification 25:890-891 "Results of an action started in the panel appear in the pane that
     // started it".
@@ -552,8 +508,8 @@ fn results_are_addressed_to_the_pane_that_started_them() {
     let from_runtime = act_with(
         session,
         &request(
-            "runtime.connect",
-            json!({ "runtime": "trust-fleet-v1:cell", "endpoint": null, "label": "cell" }),
+            "runtime.remove",
+            json!({ "runtime": "trust-fleet-v1:cell", "endpoint": null }),
         ),
         &FakeFleet::default(),
     );

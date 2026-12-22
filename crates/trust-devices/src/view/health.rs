@@ -6,8 +6,10 @@
 use trust_runtime::connectors::{ConnectorHealth, ConnectorState, DiscoveryConfidence};
 
 use super::types::{Look, Mark, Pill, Tone};
+use crate::texts::computers as computer_texts;
 use crate::texts::graph as texts;
-use crate::topology::{Host, HostOrigin};
+use crate::texts::states;
+use crate::topology::{Host, HostOrigin, RuntimeOrigin};
 
 /// The rolled-up health of a runtime: the worst connection problem, else the runtime's own
 /// state.
@@ -60,7 +62,7 @@ impl Health {
 }
 
 fn is_error(word: &str) -> bool {
-    word == "error"
+    matches!(word, "error" | "refused")
 }
 
 /// An endpoint that cannot reach its runtime degrades the runtime, as the runtime's own report
@@ -142,7 +144,7 @@ pub fn tone_of(word: &str) -> Tone {
     match normalized(word).as_str() {
         "connected" => Tone::Ok,
         "degraded" => Tone::Warning,
-        "error" | "runtime_unreachable" => Tone::Error,
+        "error" | "refused" | "runtime_unreachable" => Tone::Error,
         _ => Tone::Neutral,
     }
 }
@@ -159,43 +161,70 @@ pub fn needs_attention(word: &str) -> bool {
             | "connecting"
             | "configured"
             | "configured_policy"
+            | "closed"
             | "disabled"
+            | "idle"
             | "stopped"
             | "simulate"
     ) && !word.is_empty()
 }
 
-/// Whether a computer is reachable. A computer's state is the machine's reachability, never a
-/// rollup of its runtimes or connections (specification 25 §5.5): this computer is always
-/// reachable, a computer drawn for a target that did not answer is not, and a reported one is
-/// when it reports its architecture or addresses or one of its runtimes runs.
+/// The computer's own evidence of contact (specification 25 §§5.5, 5.9).
+/// A refusal is a reply, even without access to the computer's topology, and so is a certificate.
 #[must_use]
-pub fn host_reachable(host: &Host, runtimes_running: bool) -> bool {
+pub fn host_health(host: &Host, runtimes_running: bool) -> &'static str {
+    let any = |is: fn(&RuntimeOrigin) -> bool| host.all_runtimes().any(|runtime| is(&runtime.origin));
     match host.origin {
-        HostOrigin::ThisComputer => true,
-        HostOrigin::Unanswered => false,
-        HostOrigin::Reported => {
-            !host.arch.trim().is_empty() || !host.ips.is_empty() || runtimes_running
+        HostOrigin::ThisComputer => "connected",
+        // A runtime that only announces itself is there, and nobody has asked it anything.
+        HostOrigin::Kept if host.all_runtimes().next().is_some() => "not_asked",
+        HostOrigin::Kept => "no_runtime",
+        HostOrigin::Reported
+            if !host.arch.trim().is_empty() || !host.ips.is_empty() || runtimes_running =>
+        {
+            "connected"
         }
+        _ if any(|origin| matches!(origin, RuntimeOrigin::AuthFailed(_))) => "auth_failed",
+        _ if any(|origin| matches!(origin, RuntimeOrigin::UnknownCertificate(_))) => "untrusted",
+        HostOrigin::Unanswered | HostOrigin::Reported => "runtime_unreachable",
     }
 }
 
-/// The `Reachable` or `Unreachable` pill of a computer. Not reaching a machine is a warning, not
-/// an error.
+/// The same status appears on the card, in its inspector and in its hover text.
 #[must_use]
-pub fn reachability_pill(reachable: bool) -> Pill {
-    if reachable {
-        Pill {
+pub fn reachability_pill(health: &str) -> Pill {
+    match health {
+        "connected" => Pill {
             word: texts::REACHABLE.to_owned(),
             tone: Tone::Ok,
             live: true,
-        }
-    } else {
-        Pill {
+        },
+        "auth_failed" => Pill {
+            word: texts::LOGIN_REQUIRED.to_owned(),
+            tone: Tone::Warning,
+            live: false,
+        },
+        "untrusted" => Pill {
+            word: states::NOT_TRUSTED.to_owned(),
+            tone: Tone::Warning,
+            live: false,
+        },
+        "not_asked" => Pill {
+            word: states::NOT_ASKED.to_owned(),
+            tone: Tone::Neutral,
+            live: false,
+        },
+        // Nothing was asked there, so nothing is said about how it is.
+        "no_runtime" => Pill {
+            word: computer_texts::NO_RUNTIME_YET.to_owned(),
+            tone: Tone::Neutral,
+            live: false,
+        },
+        _ => Pill {
             word: texts::UNREACHABLE.to_owned(),
             tone: Tone::Warning,
             live: false,
-        }
+        },
     }
 }
 

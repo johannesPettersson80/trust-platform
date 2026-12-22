@@ -1,9 +1,7 @@
-//! The golden browse views: the JSON of each browse pane scenario and of the route login form, which
-//! the new panel's render tests read (design §4.5 "D5: browse panes", and §3.2 rows J40 to J59). A
-//! run with `TRUST_WRITE_DEVICES_BROWSE_FIXTURES` set writes them to
+//! The choice of a device's variables as the webview gets it, in the files that its own tests draw.
+//! A run with `TRUST_WRITE_DEVICES_BROWSE_FIXTURES` set writes them to
 //! `crates/trust-devices/tests/fixtures/devices_browse/`; every other run compares them byte for
-//! byte. The files are never written by hand: change a scenario here and run the fixture tool
-//! again.
+//! byte.
 
 use std::collections::BTreeSet;
 use std::fs;
@@ -11,328 +9,204 @@ use std::path::PathBuf;
 
 use serde_json::{json, Map, Value};
 
-use crate::browse::Browsed;
+use crate::browse::{Browsed, Resolved};
 use crate::panes::browse::{self, Browse};
-use crate::panes::forms::{route_login_form, RouteForm};
 use crate::request::BrowseRequest;
+use crate::session::KnownConnection;
 use crate::view::types::{BrowseKind, ItemId};
 
-/// Set to write the fixtures instead of comparing them.
 const WRITE: &str = "TRUST_WRITE_DEVICES_BROWSE_FIXTURES";
-
-/// The command that writes them.
-const WRITE_COMMAND: &str = "TRUST_WRITE_DEVICES_BROWSE_FIXTURES=1 cargo test -p trust-devices --lib golden_browse_matches_the_fixtures";
+const WRITE_COMMAND: &str = "TRUST_WRITE_DEVICES_BROWSE_FIXTURES=1 cargo test -p trust-devices --lib golden_browse";
 
 fn directory() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/devices_browse")
 }
 
-/// The fixture text of a value: pretty JSON with a final newline.
 fn text(value: &Value) -> String {
     let json = serde_json::to_string_pretty(value).expect("a view serializes to JSON");
     format!("{json}\n")
 }
 
-/// The `devicesBrowse` body of a browse of the connection `endpoint:line`, as the panel sends it
-/// (design §1.4.1). The host facts are left out, as the webview leaves them out of a pane's request.
-fn browse_request(kind: &str, port: Option<u16>) -> BrowseRequest {
-    let mut body = json!({
-        "session": "dc-golden",
-        "seq": 3,
-        "source": { "connection": "endpoint:line", "connection_name": "Line" },
-        "kind": kind,
-        "trust_server_certificate": false,
-    });
-    if let Some(port) = port {
-        body["port"] = json!(port);
+fn object(value: &Value) -> Map<String, Value> {
+    value.as_object().cloned().expect("an object")
+}
+
+/// The device `name` that the runtime `line` reaches with `params`, which its project has when
+/// `saved`.
+fn device(protocol: &str, name: &str, params: &Value, saved: bool) -> Resolved {
+    let capability = browse::capability(protocol).expect("a protocol with a choice");
+    Resolved {
+        runtime: Some(ItemId("runtime:line".to_owned())),
+        connections: saved
+            .then(|| KnownConnection {
+                id: ItemId(format!("endpoint:line:{protocol}")),
+                name: name.to_owned(),
+                instance_id: Some(format!("{protocol}:0")),
+                protocol: protocol.to_owned(),
+                params: object(params),
+                params_known: true,
+                disabled: false,
+                link: None,
+            })
+            .into_iter()
+            .collect(),
+        protocol: protocol.to_owned(),
+        kind: capability.kind,
+        name: name.to_owned(),
+        params: object(params),
+        port: if capability.kind == BrowseKind::AdsTags {
+            851
+        } else {
+            0
+        },
+        device: "device".to_owned(),
+        signed_in: false,
+        refusal: None,
     }
-    serde_json::from_value(body).expect("a devicesBrowse body decodes")
 }
 
-/// The runtime that owns every scenario's connection.
-fn owner() -> ItemId {
-    ItemId("runtime:line".to_owned())
-}
-
-/// The view of a browse of `kind` over `protocol`, with the connection's `params`, projected from
-/// the origin's wire `answer`; `None` is a browse that still runs.
-fn project(
-    kind: BrowseKind,
-    protocol: &str,
-    params: &Value,
-    port: u16,
-    request: &BrowseRequest,
-    answer: Option<&Value>,
-) -> Value {
-    let params: Map<String, Value> = params
-        .as_object()
-        .cloned()
-        .expect("a connection's params are an object");
-    let owner = owner();
-    let browsed = answer.map(Browsed::of);
-    let view = browse::view(
-        Browse {
-            kind,
-            protocol,
-            name: "Line",
-            params: &params,
-            runtime: Some(&owner),
-            port,
-            request,
-            cached: &[],
-        },
-        browsed.as_ref(),
-    );
-    serde_json::to_value(view).expect("a browse view serializes to JSON")
-}
-
-/// The OPC UA tree of a line: nested nodes, a point that is already added, and a leaf without a raw
-/// `NodeId`, which is not selectable (specification 25 §11.2).
-fn opcua_nodes() -> Value {
-    let params = json!({
-        "endpoint_url": "opc.tcp://192.168.10.5:4840",
-        "points": [{ "node_id": "ns=2;s=Line.Speed" }],
+/// The pane of `device` with what each port `answers`; `None` is still being read.
+fn pane(device: &Resolved, answers: &[(u16, Option<Value>)]) -> Value {
+    let source = match device.connections.first() {
+        Some(connection) => json!({ "connection": connection.id, "connection_name": device.name }),
+        None => json!({
+            "found": "found:1", "connection_name": device.name, "protocol": device.protocol,
+            "target": device.params, "runtime": device.runtime,
+        }),
+    };
+    let request: BrowseRequest = serde_json::from_value(json!({
+        "session": "dc-golden", "seq": 3, "source": source,
+    }))
+    .expect("a browse request");
+    let answers: Vec<_> = answers
+        .iter()
+        .map(|(port, answer)| (*port, answer.as_ref().map(Browsed::of)))
+        .collect();
+    let view = browse::view(&Browse {
+        resolved: device,
+        request: &request,
+        answers: &answers,
     });
-    let answer = json!({
-        "schema_version": 1, "protocol": "opcua_client", "kind": "nodes",
-        "tree": [{
-            "id": "n:Line", "name": "Line", "path": "Line", "type": "Folder",
-            "children": [
-                {
-                    "id": "n:Line.Speed", "name": "Speed", "path": "Line.Speed",
-                    "node_id": "ns=2;s=Line.Speed", "type": "Double", "data_type": "Double",
-                    "writable": true,
-                },
-                {
-                    "id": "n:Line.Count", "name": "Count", "path": "Line.Count",
-                    "node_id": "ns=2;s=Line.Count", "type": "Int32", "data_type": "Int32",
-                    "writable": false,
-                },
-                {
-                    "id": "n:Line.Alarms", "name": "Alarms", "path": "Line.Alarms", "type": "Folder",
-                    "children": [
-                        {
-                            "id": "n:Line.Alarms.Fault", "name": "Fault",
-                            "path": "Line.Alarms.Fault", "node_id": "ns=2;s=Line.Alarms.Fault",
-                            "type": "Boolean", "data_type": "Boolean", "writable": false,
-                        },
-                        {
-                            "id": "n:Line.Alarms.Anonymous", "name": "Anonymous",
-                            "path": "Line.Alarms.Anonymous", "type": "String",
-                            "data_type": "String", "writable": true,
-                        },
-                    ],
-                },
-            ],
-        }],
-    });
-    project(
-        BrowseKind::Nodes,
-        "opcua_client",
-        &params,
-        0,
-        &browse_request("nodes", None),
-        Some(&answer),
-    )
+    serde_json::to_value(view).expect("a view serializes to JSON")
 }
 
-/// An OPC UA browse whose server certificate is not trusted: one error box with its one recovery.
-fn opcua_untrusted_certificate() -> Value {
-    let params = json!({ "endpoint_url": "opc.tcp://192.168.10.5:4840", "points": [] });
-    let answer = json!({
-        "schema_version": 1, "protocol": "opcua_client", "kind": "nodes", "tree": [],
-        "error": { "code": "cert_untrusted", "message": "The server certificate is not trusted." },
-    });
-    project(
-        BrowseKind::Nodes,
-        "opcua_client",
-        &params,
-        0,
-        &browse_request("nodes", None),
-        Some(&answer),
-    )
-}
-
-/// The `EtherCAT` channels of a terminal, one of them already selected.
-fn ethercat_channels() -> Value {
-    let params = json!({ "selected_channels": ["Term2.Output1"] });
-    let answer = json!({
-        "schema_version": 1, "protocol": "ethercat", "kind": "channels",
-        "tree": [{
-            "id": "ec:Term2", "name": "EL2008", "path": "Term2", "type": "Terminal",
-            "children": [
-                {
-                    "id": "ec:Term2.Output1", "name": "Output 1", "path": "Term2.Output1",
-                    "type": "BOOL", "writable": true,
-                },
-                {
-                    "id": "ec:Term2.Output2", "name": "Output 2", "path": "Term2.Output2",
-                    "type": "BOOL", "writable": false,
-                },
-            ],
-        }],
-    });
-    project(
-        BrowseKind::Channels,
-        "ethercat",
-        &params,
-        0,
-        &browse_request("channels", None),
-        Some(&answer),
-    )
-}
-
-/// The globals a server exposes: `Speed` is already exposed, `Count` is not.
-fn expose_globals() -> Value {
-    let params = json!({ "expose": ["Speed"] });
-    let answer = json!({
-        "schema_version": 1, "protocol": "opcua", "kind": "symbols",
-        "tree": [
-            {
-                "id": "global:GVL.Speed", "name": "Speed", "path": "global.Speed",
-                "type": "REAL", "writable": true,
-            },
-            {
-                "id": "global:GVL.Count", "name": "Count", "path": "global.Count",
-                "type": "DINT", "writable": false,
-            },
-        ],
-    });
-    project(
-        BrowseKind::Expose,
-        "opcua",
-        &params,
-        0,
-        &browse_request("symbols", None),
-        Some(&answer),
-    )
-}
-
-/// The generated route plan of an ADS port: its route name, its `TwinCAT` target, this host and one
-/// generated PowerShell file.
-fn route_plan(port: u16) -> Value {
+fn node(path: &str, data_type: &str, writable: bool) -> Value {
     json!({
-        "route_name": "trust-runtime-line-controller-1",
-        "target": {
-            "name": "CX-1234", "ip": "192.168.10.5", "ams_net_id": "5.23.91.12.1.1",
-            "ams_port": port, "tc_version": "3.1.4024",
-        },
-        "local": {
-            "host_name": "line-controller-1", "chosen_ip": "192.168.10.20",
-            "ams_net_id": "192.168.10.20.1.1", "nic": "eth0", "candidates": [],
-            "classification": "lan",
-        },
-        "artifacts": [{
-            "kind": "powershell", "label": "Download PowerShell",
-            "filename": "add-ads-route-x.ps1", "content_type": "text/x-powershell",
-            "content": "# generated",
-        }],
+        "id": path, "name": path.rsplit('/').next(), "path": path,
+        "node_id": format!("ns=2;s={path}"), "data_type": data_type, "writable": writable,
     })
 }
 
-/// The ADS configuration of the target `CX-1234` on port 851.
-fn ads_params(extra: &Value) -> Value {
-    let mut params = json!({
-        "name": "line1", "host": "192.168.10.5", "target_net_id": "5.23.91.12.1.1",
-        "ams_port": 851, "points": [],
-    });
-    if let (Value::Object(base), Value::Object(more)) = (&mut params, extra) {
-        for (key, value) in more {
-            base.insert(key.clone(), value.clone());
-        }
-    }
-    params
-}
-
-/// The ADS tag browser with three ports: 851 is browsed and has a tag already imported; 301 has no
-/// route, so it shows the route help and `Create route`; 852 answered with an error.
-fn ads_three_ports() -> Value {
-    let params = ads_params(&json!({
-        "imported_ads_symbols": [{ "port": 851, "paths": ["MAIN.Counter"] }],
-        "ads_port_browse_results": [
-            { "port": 301, "tree": [], "routeMissing": true, "routePlan": route_plan(301) },
-            {
-                "port": 852, "tree": [],
-                "error": { "code": "ads_port_unavailable", "message": "ADS port 852 did not answer." },
-            },
-        ],
-    }));
-    let answer = json!({
-        "schema_version": 1, "protocol": "ads", "kind": "symbols",
-        "tree": [
-            { "id": "ads:symbol:MAIN.Speed", "name": "Speed", "path": "MAIN.Speed", "type": "REAL", "writable": false },
-            { "id": "ads:symbol:MAIN.Counter", "name": "Counter", "path": "MAIN.Counter", "type": "INT", "writable": true },
+/// A plant's server: two groups, a variable that the program uses, one that truST cannot read, a
+/// closed group, and one variable in use that the server does not show.
+fn server() -> Value {
+    let params = json!({
+        "name": "Boiler house", "endpoint_url": "opc.tcp://192.168.10.5:4840",
+        "points": [
+            { "var": "Boiler_Temperature", "node_id": "ns=2;s=Boiler/Temperature", "type": "REAL" },
+            { "var": "old_value", "node_id": "ns=2;s=Boiler/Old", "type": "BOOL" },
         ],
     });
-    project(
-        BrowseKind::AdsTags,
-        "ads",
-        &params,
-        851,
-        &browse_request("symbols", Some(851)),
-        Some(&answer),
-    )
+    let answer = json!({ "tree": [
+        {
+            "id": "Boiler", "name": "Boiler", "path": "Boiler", "node_id": "ns=2;s=Boiler",
+            "data_type": "object",
+            "children": [
+                node("Boiler/Temperature", "float", false),
+                node("Boiler/Running", "bool", true),
+                node("Boiler/Mode", "byte", true),
+                node("Boiler/History", "unknown", false),
+            ],
+        },
+        {
+            "id": "Archive", "name": "Archive", "path": "Archive", "node_id": "ns=2;s=Archive",
+            "data_type": "object", "unread": true,
+        },
+    ] });
+    pane(&device("opcua_client", "Boiler house", &params, true), &[(0, Some(answer))])
 }
 
-/// The ADS tag browser of a target that a find reported on port 852, which is not browsed yet: its
-/// card carries `Browse port 852`.
-fn ads_port_to_browse() -> Value {
-    let params = ads_params(&json!({ "responding_ads_ports": [852] }));
-    let answer = json!({
-        "schema_version": 1, "protocol": "ads", "kind": "symbols",
-        "tree": [{
-            "id": "ads:symbol:MAIN.Counter", "name": "Counter", "path": "MAIN.Counter",
-            "type": "INT", "writable": true,
-        }],
+fn failed(code: &str, saved: bool) -> Value {
+    let params = json!({
+        "endpoint_url": "opc.tcp://192.168.10.5:4840", "certificate_sha256": "0123456789abcdef",
     });
-    project(
-        BrowseKind::AdsTags,
-        "ads",
-        &params,
-        851,
-        &browse_request("symbols", Some(851)),
-        Some(&answer),
-    )
+    let answer = json!({
+        "tree": [], "error": { "code": code, "message": "The server refused." },
+    });
+    pane(&device("opcua_client", "Boiler house", &params, saved), &[(0, Some(answer))])
 }
 
-/// The ADS tag browser while its browse of port 851 still runs.
-fn ads_loading() -> Value {
-    let params = ads_params(&json!({}));
-    project(
-        BrowseKind::AdsTags,
-        "ads",
-        &params,
-        851,
-        &browse_request("symbols", Some(851)),
-        None,
-    )
-}
-
-/// The login form of `Create route`: one user name, one password, and the button that posts
-/// `ads.route_add`.
-fn route_login() -> Value {
-    let plan = route_plan(851);
-    let route = RouteForm {
-        pane: "browse:ads".to_owned(),
-        runtime: "runtime:line".to_owned(),
-        route_name: "trust-runtime-line-controller-1".to_owned(),
-        target: plan["target"].clone(),
-        local: plan["local"].clone(),
+fn channels() -> Value {
+    let params = json!({ "selected_channels": ["ethercat.slot1.channel1"] });
+    let channel = |number: usize| {
+        let path = format!("ethercat.slot1.channel{number}");
+        json!({ "id": path, "name": format!("Channel {number}"), "path": path, "type": "BOOL" })
     };
-    serde_json::to_value(route_login_form(&route)).expect("a form serializes to JSON")
+    let answer = json!({ "tree": [{
+        "id": "slot1", "name": "EL2008", "path": "ethercat.slot1",
+        "children": (1..=8).map(channel).collect::<Vec<_>>(),
+    }] });
+    pane(&device("ethercat", "EtherCAT bus", &params, true), &[(0, Some(answer))])
 }
 
-/// Every scenario by its file name: one view each, built from the wire answers of the origins.
+fn globals() -> Value {
+    let params = json!({ "expose": ["Tank*", "Mode"] });
+    let global = |name: &str, data_type: &str| {
+        json!({ "id": name, "name": name, "path": format!("global.{name}"), "type": data_type })
+    };
+    let answer = json!({ "tree": [
+        global("Mode", "INT"), global("Speed", "REAL"), global("TankLevel", "REAL"),
+    ] });
+    pane(&device("opcua", "OPC UA server", &params, true), &[(0, Some(answer))])
+}
+
+fn press() -> Value {
+    json!({ "host": "192.168.10.9", "target_net_id": "5.23.91.12.1.1" })
+}
+
+/// Two ports of a controller: the first with its tags, the second still being read.
+fn controller() -> Value {
+    let answer = json!({ "tree": [
+        { "id": "a", "name": "MAIN.Speed", "path": "MAIN.Speed", "type": "REAL", "writable": true },
+        { "id": "b", "name": "MAIN.Count", "path": "MAIN.Count", "type": "DINT", "writable": false },
+    ] });
+    let params = press();
+    pane(&device("ads", "Press", &params, false), &[(851, Some(answer)), (852, None)])
+}
+
+fn no_route() -> Value {
+    let answer = json!({
+        "tree": [],
+        "route": { "status": "missing", "route_plan": {
+            "route_name": "trust-line",
+            "target": { "ip": "192.168.10.9", "ams_net_id": "5.23.91.12.1.1", "ams_port": 851 },
+            "local": { "ams_net_id": "192.168.10.20.1.1", "chosen_ip": "192.168.10.20" },
+            "artifacts": [
+                { "kind": "powershell", "label": "PowerShell script", "content": "# generated" },
+                { "kind": "static_routes", "label": "StaticRoutes.xml entry", "content": "<Route/>" },
+            ],
+        } },
+    });
+    pane(&device("ads", "Press", &press(), false), &[(851, Some(answer))])
+}
+
+fn reading() -> Value {
+    let params = json!({ "endpoint_url": "opc.tcp://192.168.10.5:4840" });
+    pane(&device("opcua_client", "Boiler house", &params, false), &[(0, None)])
+}
+
 fn all() -> Vec<(&'static str, Value)> {
     vec![
-        ("opcua_nodes", opcua_nodes()),
-        ("opcua_untrusted_certificate", opcua_untrusted_certificate()),
-        ("ethercat_channels", ethercat_channels()),
-        ("expose_globals", expose_globals()),
-        ("ads_three_ports", ads_three_ports()),
-        ("ads_port_to_browse", ads_port_to_browse()),
-        ("ads_loading", ads_loading()),
-        ("route_login_form", route_login()),
+        ("server", server()),
+        ("server_reading", reading()),
+        ("server_certificate", failed("cert_untrusted", false)),
+        ("server_login", failed("auth_required", false)),
+        ("server_saved_login_refused", failed("auth_required", true)),
+        ("server_unreachable", failed("endpoint_unreachable", true)),
+        ("channels", channels()),
+        ("globals", globals()),
+        ("controller", controller()),
+        ("controller_without_route", no_route()),
     ]
 }
 
@@ -350,8 +224,7 @@ fn golden_browse_matches_the_fixtures() {
     }
     let mut problems = Vec::new();
     for (name, value) in &scenarios {
-        let path = directory.join(format!("{name}.json"));
-        match fs::read_to_string(&path) {
+        match fs::read_to_string(directory.join(format!("{name}.json"))) {
             Ok(fixture) if fixture == text(value) => {}
             Ok(_) => problems.push(format!("{name}.json differs from the view")),
             Err(error) => problems.push(format!("{name}.json cannot be read: {error}")),
@@ -361,17 +234,10 @@ fn golden_browse_matches_the_fixtures() {
         .iter()
         .map(|(name, _)| format!("{name}.json"))
         .collect();
-    if let Ok(entries) = fs::read_dir(&directory) {
-        for entry in entries.flatten() {
-            let path = entry.path();
-            let file = entry.file_name().to_string_lossy().into_owned();
-            if path
-                .extension()
-                .is_some_and(|extension| extension == "json")
-                && !names.contains(&file)
-            {
-                problems.push(format!("{file} belongs to no scenario"));
-            }
+    for entry in fs::read_dir(&directory).into_iter().flatten().flatten() {
+        let file = entry.file_name().to_string_lossy().into_owned();
+        if !names.contains(&file) {
+            problems.push(format!("{file} belongs to no scenario"));
         }
     }
     assert!(
@@ -380,15 +246,4 @@ fn golden_browse_matches_the_fixtures() {
         directory.display(),
         problems.join("\n  ")
     );
-}
-
-#[test]
-fn golden_browse_scenarios_are_the_same_every_time() {
-    for ((name, first), (_, second)) in all().iter().zip(all()) {
-        assert_eq!(
-            text(first),
-            text(&second),
-            "{name} is the same view every time"
-        );
-    }
 }

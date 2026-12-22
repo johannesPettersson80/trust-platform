@@ -5,7 +5,7 @@ use serde_json::json;
 use trust_runtime::connectors::{ConnectorHealth, ConnectorState, DiscoveryConfidence};
 
 use super::fixtures::{
-    answered, gathered, host, managed, no_project, probed, request, runtime_named, status, NOW_MS,
+    answered, gathered, host, managed, open_project, probed, request, runtime_named, status, NOW_MS,
 };
 use crate::gather::ManagedState;
 use crate::request::RunMode;
@@ -122,7 +122,7 @@ fn pending_states_are_dashed_never_green() {
     // pulses.
     let view = project(
         &gathered(
-            no_project(),
+            open_project(),
             vec![
                 managed(
                     "cell1",
@@ -151,7 +151,7 @@ fn pending_states_are_dashed_never_green() {
     for (name, word) in [
         ("cell1", "Starting"),
         ("cell2", "Stopping"),
-        ("cell9", "Unknown"),
+        ("cell9", "Not reachable"),
     ] {
         let runtime = runtime_named(&view, name);
         assert_eq!(runtime.state.word, word, "{name}");
@@ -218,7 +218,7 @@ fn host_reachability_ignores_endpoint_degradation() {
     // connection and a degraded mesh connection.
     let view = project(
         &gathered(
-            no_project(),
+            open_project(),
             vec![answered(
                 TargetOrigin::Project,
                 "tcp://192.168.77.10:5680",
@@ -239,17 +239,24 @@ fn host_reachability_ignores_endpoint_degradation() {
     assert_eq!(computer.reachability.tone, Tone::Ok);
     let runtime = runtime_named(&view, "Line runtime");
     assert_eq!(
-        runtime.state.word, "Degraded",
-        "the runtime carries the degradation"
+        (runtime.state.word.as_str(), runtime.state.tone),
+        ("Running", Tone::Ok),
+        "the runtime's state is its program's, whatever its devices do (specification 25 §5.5)"
     );
-    assert_eq!(runtime.state.tone, Tone::Warning);
+    let problem = runtime.inspector.problem.as_ref().expect("a problem");
+    assert_eq!(
+        (problem.title.as_str(), problem.tone),
+        ("2 devices need attention", Tone::Warning),
+        "its panel names the devices in trouble"
+    );
+    assert_eq!(problem.text.as_deref(), Some("MQTT broker, truST runtime"));
 
     // The search dims for presentation only: the rollup is made before it.
     let mut searching = request(host(RunMode::Online, "tcp://192.168.77.10:5680"));
     searching.view.search = "modbus".to_owned();
     let searched = project(
         &gathered(
-            no_project(),
+            open_project(),
             vec![answered(
                 TargetOrigin::Project,
                 "tcp://192.168.77.10:5680",
@@ -265,6 +272,6 @@ fn host_reachability_ignores_endpoint_degradation() {
     assert_eq!(searched.computers[0].reachability.word, "Reachable");
     assert_eq!(
         runtime_named(&searched, "Line runtime").state.word,
-        "Degraded"
+        "Running"
     );
 }

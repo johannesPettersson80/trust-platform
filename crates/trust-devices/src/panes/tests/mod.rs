@@ -3,7 +3,6 @@
 //! tray's tests are beside it, in `usb/tests.rs`.
 
 mod add;
-mod browse_actions;
 mod forms;
 mod golden;
 mod golden_browse;

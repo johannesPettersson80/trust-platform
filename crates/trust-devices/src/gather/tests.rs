@@ -1,4 +1,4 @@
-//! The gather against scripted runtimes on local ports (design §1.5 and §3.3): parallel targets
+//! The gather against scripted runtimes on local ports: parallel targets
 //! within the deadline, the late answer kept for the next view, the target without an answer,
 //! the project's endpoint in simulate mode and when it is disabled, and the simulator's adoption.
 
@@ -56,6 +56,7 @@ fn with_simulator(mut host: HostFacts, endpoint: &str) -> HostFacts {
     host.simulator = Some(SimulatorFacts {
         endpoint: endpoint.to_string(),
         token: Some(Token::new("simulator-token")),
+        program: None,
     });
     host
 }

@@ -1,13 +1,15 @@
-//! Native tests of the panel's action path (design §4.3 B7).
+//! Native tests of the panel's action path.
 
-mod ads;
-mod ads_tags;
+mod allow;
+mod chips;
+mod computers;
 mod config;
+mod diagnose;
 mod identify;
 mod identity;
 mod live_add;
-mod live_edit;
-mod plans;
+mod plants;
+mod ports;
 mod program;
 mod runtimes;
 mod secrets;

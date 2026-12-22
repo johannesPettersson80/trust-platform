@@ -1,26 +1,37 @@
-//! The actions of a runtime (specification 25 §5.1, §5.11 and §5.12, decision O4): its lifecycle
-//! action by who owns its process, the program's Start and Stop, `Live Values`, `Debug` and
-//! `Deploy`, the smaller actions, the context menu and the Edit slot. Every disabled action
-//! carries its reason.
+//! The actions of a runtime (specification 25 §5.1, §5.11, §5.12 and §6.1, decision O4). The panel
+//! shows what can be done now, the main action first; what is not done every day is under `More`.
+//! Every disabled action carries its reason.
 //!
-//! - The extension owns the simulator's and the managed runtimes' processes: Start and Stop.
-//! - It owns only the session of every other runtime: Connect and Disconnect, and the credential
-//!   recovery after an authentication failure.
-//! - A runtime whose process the extension does not own also offers its program's Start (or
-//!   Resume) and Stop when its `status` reports `program_control` `keeps_control`: it still
-//!   answers after `shutdown`, so `restart` can start it again, as on a chip. The controller bar
-//!   decides both, with its reasons, roles and confirmation (specification 25 §6.1), so that the
-//!   panel and the bar follow one rule set. A runtime whose `shutdown` ends its process, or that
-//!   does not report the field, is never stopped from the panel (decision O4).
+//! - Start and Stop follow what the program does, never how its devices are. The extension owns
+//!   the simulator's and the managed runtimes' processes; every other runtime's program starts and
+//!   stops over its control endpoint, by the controller bar's rules, reasons, roles and
+//!   confirmations (specification 25 §6.1), so that the panel and the bar are one rule set. A
+//!   runtime whose `shutdown` ends its process is never stopped from here (decision O4).
+//! - `Live Values` and `Debug` connect by themselves, so nobody has to know that a session comes
+//!   first; `Connect` and `Disconnect` stay under `More`.
+//! - A runtime that cannot be reached, or asks for a token, offers only what helps. One that nobody
+//!   connected yet opens its form, with the address that is known of it, and never a session: only the
+//!   form can ask for its token and for the trust in its certificate.
+//! - `Restart` stops the program and starts it again, which loads the saved settings of its devices
+//!   (specification 34 STATE-08).
 
-use serde_json::{json, Value};
+use serde_json::{json, Map};
 use trust_runtime::security::required_role_for_control_request;
-use trust_runtime_client::AuthFailure;
+use trust_runtime_client::{AuthFailure, UnknownCertificate};
 
-use super::status::{ProgramControl, RuntimeStatus};
-use super::types::{Action, Confirm, Emphasis, HostEffect, ItemId, Op, Pane, UiOp};
-use crate::controller::{self, Control};
+use super::status::{ProgramState, RuntimeStatus};
+use super::types::{
+    Action, Confirm, Emphasis, HostEffect, ItemId, ManagedAction, Op, Pane, RunTarget,
+    SessionTarget, UiOp,
+};
+use trust_runtime::config::fleet_manifest::FleetStartFailure;
+
+use crate::address;
+use crate::controller::{self, Control, ProgramBar, Transition};
+use crate::found;
+use crate::panes::forms::{self, FormRequest, RuntimeSetup};
 use crate::texts::forms as form_texts;
+use crate::texts::found as found_texts;
 use crate::texts::graph as texts;
 use crate::topology::{ManagedRuntime, ManagedState, SimulatorState};
 
@@ -49,6 +60,8 @@ pub(crate) enum Contact<'a> {
     Unreachable,
     /// It refused the token.
     AuthFailed(AuthFailure),
+    /// It answered with a certificate that this computer does not trust yet.
+    UnknownCertificate(UnknownCertificate),
     /// Its endpoint is missing or turned off.
     NoEndpoint,
     /// It did not answer before the gather's deadline.
@@ -76,11 +89,31 @@ pub(crate) struct Subject<'a> {
     pub(crate) simulator: SimulatorState,
     /// Whether the simulator's last start failed.
     pub(crate) simulator_failed: bool,
+    /// Whether the simulator runs the program of another project, which its next start ends.
+    pub(crate) simulates_another: bool,
     /// Whether the simulator itself reported the runtime.
     pub(crate) simulator_answered: bool,
+    /// The health word that the runtime itself reported.
+    pub(crate) own_word: &'a str,
+    /// Whether the user added it by its address, so that it can be removed again.
+    pub(crate) added: bool,
+    /// What happens to it at this moment.
+    pub(crate) transition: Option<Transition>,
+    /// Why its last start failed, for a managed runtime.
+    pub(crate) failed_start: Option<&'a FleetStartFailure>,
+    /// Whether all that is known of it is that it announces itself in the network.
+    pub(crate) announced: bool,
+    /// The address of its computer, unless that is this one.
+    pub(crate) site: Option<&'a str>,
 }
 
 impl Subject<'_> {
+    /// The bar's controls of a runtime that answered.
+    fn bar(&self) -> Option<ProgramBar> {
+        self.status()
+            .map(|status| controller::program_bar(self.name, status))
+    }
+
     fn payload(&self) -> serde_json::Value {
         json!({ "runtime": self.id.as_str(), "endpoint": self.endpoint })
     }
@@ -135,38 +168,68 @@ fn host(effect: HostEffect) -> Op {
     Op::Host { effect }
 }
 
-fn open_add(runtime: Option<&ItemId>, host: Option<&ItemId>) -> Op {
+fn open_add(runtime: Option<&ItemId>) -> Op {
     Op::Ui {
         ui: UiOp::Open {
             pane: Pane::Add {
                 runtime: runtime.cloned(),
-                host: host.cloned(),
             },
         },
     }
 }
 
-/// The inspector's larger actions: the lifecycle action, the program's Start or Stop, then
-/// `Live Values`, `Debug` and `Deploy` (specification 25 §5.12).
+/// The inspector's larger actions: what helps while the runtime cannot be asked, else the
+/// program's Start or Stop, `Live Values`, the transfer of the project, and `Debug` (specification
+/// 25 §5.12).
 pub(crate) fn primary_actions(subject: &Subject<'_>) -> Vec<Action> {
-    let mut actions = match subject.owner {
-        Owner::Simulator => vec![simulator_action(subject)],
-        Owner::Managed(managed) => vec![managed_action(subject, managed)],
-        Owner::Session => {
-            let mut actions = session_actions(subject);
-            actions.extend(program_actions(subject));
+    if let Some(step) = subject.transition {
+        return vec![moving(step), live_values(subject)];
+    }
+    match subject.owner {
+        // The simulator always runs under the debugger, so it needs no Debug of its own.
+        Owner::Simulator => vec![simulator_action(subject), live_values(subject)],
+        Owner::Managed(managed) => {
+            let mut actions = managed_actions(subject, managed);
+            actions.push(live_values(subject));
+            actions.extend(subject.bar().and_then(|bar| debug(subject, &bar)));
             actions
         }
+        Owner::Session => session_actions(subject),
+    }
+}
+
+/// The button of a runtime that starts, stops or restarts at this moment: it says which, and
+/// nothing can be asked of the runtime until it is done.
+fn moving(step: Transition) -> Action {
+    let (id, label) = match step {
+        Transition::Starting => ("start", texts::STARTING_ELLIPSIS),
+        Transition::Stopping => ("stop", texts::STOPPING_ELLIPSIS),
+        Transition::Restarting => ("restart", texts::RESTARTING_ELLIPSIS),
     };
-    actions.push(live_values(subject));
-    actions.push(debug(subject));
-    actions.push(disabled(
-        "deploy",
-        texts::DEPLOY,
-        texts::DEPLOY_UNAVAILABLE,
-        rust("runtime.deploy", json!({ "runtime": subject.id.as_str() })),
-    ));
-    actions
+    disabled(
+        id,
+        label,
+        texts::READY_IN_A_MOMENT,
+        Op::Ui { ui: UiOp::Refresh },
+    )
+}
+
+/// The confirmation, the role reason and the availability that the bar decided for `control`.
+fn from_bar(id: &str, control: Control, emphasis: Emphasis, op: Op) -> Action {
+    let mut action = match control.reason {
+        Some(reason) if !control.enabled => disabled(id, control.label, reason, op),
+        _ => enabled(id, control.label, emphasis, op),
+    };
+    // A disabled action is never chosen, so it asks nothing.
+    action.confirm = control
+        .confirm
+        .filter(|_| action.enabled)
+        .map(|text| Confirm {
+            text,
+            confirm: control.label.to_owned(),
+            cancel: form_texts::CANCEL.to_owned(),
+        });
+    action
 }
 
 /// Start and Stop of the simulator: Start again after a failed start, `Starting…` while it
@@ -177,7 +240,7 @@ fn simulator_action(subject: &Subject<'_>) -> Action {
             "stop",
             texts::STOP,
             Emphasis::Secondary,
-            host(HostEffect::StopSession),
+            host(HostEffect::StopSimulator),
         );
     }
     if subject.simulator == SimulatorState::Starting && !subject.simulator_failed {
@@ -192,192 +255,315 @@ fn simulator_action(subject: &Subject<'_>) -> Action {
         "start",
         texts::START,
         Emphasis::Primary,
-        host(HostEffect::StartSimulator),
+        host(if subject.simulates_another {
+            HostEffect::RestartSimulator
+        } else {
+            HostEffect::StartSimulator
+        }),
+    )
+}
+
+/// What the extension does with the managed runtime by the one way that the side panel has too.
+fn managed_op(managed: &ManagedRuntime, action: ManagedAction) -> Op {
+    host(HostEffect::Managed {
+        name: managed.name.clone(),
+        action,
+    })
+}
+
+/// `Start` of the managed runtime `name`, which a result offers as the next step.
+pub(crate) fn start_managed(name: &str) -> Action {
+    enabled(
+        "start",
+        texts::START,
+        Emphasis::Primary,
+        host(HostEffect::Managed {
+            name: name.to_owned(),
+            action: ManagedAction::Start,
+        }),
     )
 }
 
 /// Start and Stop of a managed runtime through the fleet lifecycle: `Updating…` while it starts
 /// or stops, and Start disabled while its status is unavailable, which is never shown as stopped
-/// (specification 25 §5.1 and §6.5).
-fn managed_action(subject: &Subject<'_>, managed: &ManagedRuntime) -> Action {
-    let payload = json!({ "runtime": subject.id.as_str(), "name": managed.name });
-    let start = rust("runtime.managed_start", payload.clone());
-    let stop = rust("runtime.managed_stop", payload);
+/// (specification 25 §5.1 and §6.5). While its process runs without its program, the program's own
+/// Start comes first.
+fn managed_actions(subject: &Subject<'_>, managed: &ManagedRuntime) -> Vec<Action> {
+    let start = managed_op(managed, ManagedAction::Start);
+    let stop = managed_op(managed, ManagedAction::Stop);
     match managed.state {
-        ManagedState::Running => enabled("stop", texts::STOP, Emphasis::Secondary, stop),
-        ManagedState::Stopped => enabled("start", texts::START, Emphasis::Primary, start),
-        ManagedState::Starting => disabled(
+        ManagedState::Running => {
+            let mut actions = Vec::new();
+            if let Some(bar) = subject.bar()
+                && bar.start.enabled
+            {
+                actions.push(program_action(subject, &bar, bar.start.clone()));
+            }
+            actions.push(enabled("stop", texts::STOP, Emphasis::Secondary, stop));
+            actions
+        }
+        ManagedState::Stopped => vec![enabled("start", texts::START, Emphasis::Primary, start)],
+        ManagedState::Starting => vec![disabled(
             "start",
             texts::UPDATING_ELLIPSIS,
             texts::MANAGED_UPDATING,
             start,
-        ),
-        ManagedState::Stopping => disabled(
+        )],
+        ManagedState::Stopping => vec![disabled(
             "stop",
             texts::UPDATING_ELLIPSIS,
             texts::MANAGED_UPDATING,
             stop,
-        ),
-        ManagedState::Unavailable => {
-            disabled("start", texts::START, texts::MANAGED_UNAVAILABLE, start)
-        }
+        )],
+        ManagedState::Unavailable => vec![disabled(
+            "start",
+            texts::START,
+            texts::MANAGED_UNAVAILABLE,
+            start,
+        )],
     }
 }
 
-/// Connect and Disconnect. After an authentication failure the credential recovery comes first
-/// and Connect stays as the retry; a runtime without an endpoint, or one that does not answer,
-/// keeps Connect visible but disabled with its reason (specification 25 §5.1).
+/// Keeps the certificate that the runtime at `endpoint` shows, and trusts no other from then on.
+fn trust_certificate(endpoint: &str, certificate: UnknownCertificate) -> Action {
+    enabled(
+        "trust_certificate",
+        texts::TRUST_RUNTIME,
+        if certificate.changed {
+            Emphasis::Danger
+        } else {
+            Emphasis::Primary
+        },
+        Op::Rust {
+            action: "runtime.trust".to_owned(),
+            payload: json!({ "endpoint": endpoint, "certificate": certificate.sum() }),
+        },
+    )
+}
+
+/// What a runtime offers whose process the extension does not own. One that asks for a token takes
+/// the token, one that does not answer is asked again, one that nothing asked is connected; one
+/// that answered is started, stopped, watched, changed and debugged.
 fn session_actions(subject: &Subject<'_>) -> Vec<Action> {
-    let connect = |emphasis| {
-        enabled(
-            "connect",
-            texts::CONNECT,
-            emphasis,
-            rust(
-                "runtime.connect",
-                json!({
-                    "runtime": subject.id.as_str(),
-                    "endpoint": subject.endpoint,
-                    "label": subject.name,
-                }),
-            ),
-        )
-    };
-    let blocked = |reason: &str| {
-        disabled(
-            "connect",
-            texts::CONNECT,
-            reason,
-            rust("runtime.connect", subject.payload()),
-        )
-    };
-    let Some(endpoint) = subject.endpoint else {
-        return vec![blocked(texts::CONNECT_WITHOUT_ENDPOINT)];
-    };
-    if matches!(subject.contact, Contact::AuthFailed(_)) {
-        return vec![
-            enabled(
-                "set_auth_token",
-                texts::SET_AUTH_TOKEN,
-                Emphasis::Primary,
-                host(HostEffect::PromptToken {
-                    endpoint: endpoint.to_owned(),
-                }),
-            ),
-            connect(Emphasis::Secondary),
-        ];
-    }
-    if subject.attached {
-        return vec![enabled(
-            "disconnect",
-            texts::DISCONNECT,
+    match subject.contact {
+        Contact::AuthFailed(_) => subject
+            .endpoint
+            .map(|endpoint| {
+                enabled(
+                    "set_auth_token",
+                    texts::SET_AUTH_TOKEN,
+                    Emphasis::Primary,
+                    host(HostEffect::PromptToken {
+                        endpoint: endpoint.to_owned(),
+                    }),
+                )
+            })
+            .into_iter()
+            .collect(),
+        Contact::UnknownCertificate(certificate) => subject
+            .endpoint
+            .map(|endpoint| trust_certificate(endpoint, certificate))
+            .into_iter()
+            .collect(),
+        Contact::Unreachable | Contact::Unanswered => vec![enabled(
+            "try_again",
+            texts::TRY_AGAIN,
             Emphasis::Secondary,
-            rust("runtime.disconnect", subject.payload()),
-        )];
-    }
-    vec![match subject.contact {
-        Contact::NoEndpoint => blocked(texts::CONNECT_WITHOUT_ENDPOINT),
-        Contact::Unreachable => blocked(texts::CONNECT_UNREACHABLE),
-        Contact::Unanswered => blocked(texts::CONNECT_UNANSWERED),
-        Contact::Answered(_) | Contact::NotAsked | Contact::AuthFailed(_) => {
-            connect(Emphasis::Primary)
+            Op::Ui { ui: UiOp::Refresh },
+        )],
+        Contact::NotAsked | Contact::NoEndpoint => vec![add_to_project(subject)],
+        Contact::Answered(status) => {
+            let bar = controller::program_bar(subject.name, status);
+            if status.has_no_program() {
+                // Before the first download nothing can start, and nothing has a value.
+                let mut download = transfer(subject, &bar);
+                if let Some(download) = download.as_mut().filter(|download| download.enabled) {
+                    download.emphasis = Emphasis::Primary;
+                }
+                return download.into_iter().collect();
+            }
+            // One of Start and Stop applies, both while the program is paused. Where neither may
+            // be used, the one that the program's state asks for says why.
+            let runs = matches!(
+                status.state,
+                Some(ProgramState::Running | ProgramState::Paused | ProgramState::Faulted)
+            );
+            let none = !bar.start.enabled && !bar.stop.enabled;
+            let mut actions = Vec::new();
+            if bar.start.enabled || (none && !runs) {
+                actions.push(program_action(subject, &bar, bar.start.clone()));
+            }
+            if bar.stop.enabled || (none && runs) {
+                actions.push(program_action(subject, &bar, bar.stop.clone()));
+            }
+            actions.push(live_values(subject));
+            actions.extend(transfer(subject, &bar));
+            actions.extend(debug(subject, &bar));
+            actions
         }
-    }]
+    }
 }
 
-/// The program's `Start` (or `Resume`) and `Stop` of a runtime that keeps control after
-/// `shutdown` (decision O4), as the controller bar decides them (specification 25 §5.1 and §6.1):
-/// both in every state, each disabled with the bar's reason when it is not available, and `Stop`
-/// with the bar's confirmation. A runtime whose `shutdown` ends its process would leave nothing to
-/// start again, so it gets neither. Each action names the state it was decided from, and acts only
-/// while the runtime still answers that state.
-fn program_actions(subject: &Subject<'_>) -> Vec<Action> {
-    let Some(status) = subject
-        .status()
-        .filter(|status| status.program_control == ProgramControl::KeepsControl)
-    else {
-        return Vec::new();
+/// `Connect` of a runtime that nobody connected yet: its form, with the address and the name that are known.
+fn add_to_project(subject: &Subject<'_>) -> Action {
+    let known = subject.endpoint.and_then(address::typed);
+    let mut prefill = Map::new();
+    if let Some(endpoint) = &known {
+        prefill.insert("endpoint".to_owned(), json!(endpoint));
+    }
+    prefill.insert("label".to_owned(), json!(subject.name));
+    let (id, label) = if known.is_some() {
+        ("connect", texts::CONNECT)
+    } else {
+        ("enter_address", texts::ENTER_ADDRESS)
     };
-    let expected = controller::program_expected(status);
-    controller::program_controls(subject.name, status)
-        .into_iter()
-        .map(|control| program_action(subject, control, &expected))
-        .collect()
+    enabled(
+        id,
+        label,
+        Emphasis::Primary,
+        forms::opened(&FormRequest {
+            setup: Some(RuntimeSetup::Connect),
+            computer: subject.site.map(str::to_owned),
+            prefill: Some(prefill),
+            ..FormRequest::default()
+        }),
+    )
+}
+
+/// `Connect` of a runtime that answers: VS Code's session with it.
+fn connect(subject: &Subject<'_>) -> Action {
+    enabled(
+        "connect",
+        texts::CONNECT,
+        Emphasis::Secondary,
+        host(HostEffect::Connect {
+            endpoint: subject.endpoint.unwrap_or_default().to_owned(),
+            label: subject.name.to_owned(),
+        }),
+    )
 }
 
 /// The panel's action of one of the bar's program controls: `program_start`, `program_resume` or
-/// `program_stop`, which sends the Rust action of the same name.
-fn program_action(subject: &Subject<'_>, control: Control, expected: &Value) -> Action {
+/// `program_stop`, which sends the Rust action of the same name. It names the state it was decided
+/// from, and acts only while the runtime still answers that state.
+fn program_action(subject: &Subject<'_>, bar: &ProgramBar, control: Control) -> Action {
     let id = format!("program_{}", control.id);
     let op = rust(
         &format!("runtime.{id}"),
         json!({
             "runtime": subject.id.as_str(),
             "endpoint": subject.endpoint,
-            "expected": expected,
+            "expected": bar.expected,
         }),
     );
-    let mut action = match control.reason {
-        Some(reason) if !control.enabled => disabled(&id, control.label, reason, op),
-        _ => {
-            let emphasis = if control.id == "stop" {
-                Emphasis::Secondary
-            } else {
-                Emphasis::Primary
-            };
-            enabled(&id, control.label, emphasis, op)
-        }
+    let emphasis = if control.id == "stop" {
+        Emphasis::Secondary
+    } else {
+        Emphasis::Primary
     };
-    // A disabled action is never chosen, so it asks nothing.
-    action.confirm = control
-        .confirm
-        .filter(|_| action.enabled)
-        .map(|text| Confirm {
-            text,
-            confirm: control.label.to_owned(),
-            cancel: form_texts::CANCEL.to_owned(),
-        });
-    action
+    from_bar(&id, control, emphasis, op)
 }
 
-/// `Live Values` shows the runtime the extension is connected to; another runtime says how to
-/// connect (specification 25 §4.4).
-fn live_values(subject: &Subject<'_>) -> Action {
-    let op = host(HostEffect::OpenLiveValues);
-    if subject.attached {
-        return enabled("live_values", texts::LIVE_VALUES, Emphasis::Secondary, op);
-    }
-    let reason = match subject.owner {
-        Owner::Simulator => texts::LIVE_VALUES_START_SIMULATOR,
-        Owner::Managed(_) => texts::LIVE_VALUES_START_RUNTIME,
-        Owner::Session => texts::LIVE_VALUES_CONNECT,
+/// The transfer of the open project: `Online Change` of a program that runs, else `Download`. The
+/// bar asks its question and sends it once this runtime is the run target.
+fn transfer(subject: &Subject<'_>, bar: &ProgramBar) -> Option<Action> {
+    let target = run_target(subject)?;
+    let control = if bar.online_change.enabled {
+        &bar.online_change
+    } else {
+        &bar.download
     };
-    disabled("live_values", texts::LIVE_VALUES, reason, op)
-}
-
-/// `Debug`: the simulator is launched under the debugger, another runtime is attached at its
-/// endpoint while it answers and its debugging is on.
-fn debug(subject: &Subject<'_>) -> Action {
-    if let Owner::Simulator = subject.owner {
-        let op = host(HostEffect::Debug { endpoint: None });
-        return if subject.simulator == SimulatorState::Starting && !subject.simulator_answered {
-            disabled("debug", texts::DEBUG, texts::DEBUG_UNREACHABLE, op)
-        } else {
-            enabled("debug", texts::DEBUG, Emphasis::Secondary, op)
-        };
-    }
-    let op = host(HostEffect::Debug {
-        endpoint: subject.endpoint.map(str::to_owned),
+    let op = host(HostEffect::Control {
+        target,
+        control: control.id.to_owned(),
     });
-    match subject.status() {
-        Some(status) if status.debug_enabled == Some(false) => {
-            disabled("debug", texts::DEBUG, texts::DEBUG_DISABLED, op)
-        }
-        Some(_) if subject.endpoint.is_some() => {
-            enabled("debug", texts::DEBUG, Emphasis::Secondary, op)
-        }
-        _ => disabled("debug", texts::DEBUG, texts::DEBUG_UNREACHABLE, op),
+    Some(match &control.reason {
+        Some(reason) if !control.enabled => disabled("transfer", control.label, reason, op),
+        _ => enabled("transfer", control.label, Emphasis::Secondary, op),
+    })
+}
+
+/// `Restart`: the program stops and starts again with the saved settings of its devices.
+fn restart(subject: &Subject<'_>) -> Option<Action> {
+    if subject.transition.is_some() {
+        return None;
     }
+    let question = |text: String| Confirm {
+        text,
+        confirm: texts::RESTART.to_owned(),
+        cancel: form_texts::CANCEL.to_owned(),
+    };
+    let ready = |op: Op, confirm: Option<Confirm>| Action {
+        confirm,
+        ..enabled("restart", texts::RESTART, Emphasis::Secondary, op)
+    };
+    match subject.owner {
+        Owner::Simulator => subject
+            .simulator_running()
+            .then(|| ready(host(HostEffect::RestartSimulator), None)),
+        Owner::Managed(managed) => (managed.state == ManagedState::Running).then(|| {
+            ready(
+                managed_op(managed, ManagedAction::Restart),
+                Some(question(texts::confirm_restart(subject.name))),
+            )
+        }),
+        Owner::Session => {
+            let bar = subject.bar()?;
+            bar.restart.enabled.then(|| {
+                ready(
+                    rust(
+                        "runtime.program_restart",
+                        json!({
+                            "runtime": subject.id.as_str(),
+                            "endpoint": subject.endpoint,
+                            "expected": bar.expected,
+                        }),
+                    ),
+                    Some(question(texts::confirm_restart(subject.name))),
+                )
+            })
+        }
+    }
+}
+
+/// `Live Values` of a runtime that runs; it connects first when nothing is connected to it
+/// (specification 25 §4.4).
+fn live_values(subject: &Subject<'_>) -> Action {
+    // VS Code is connected to the simulator while it runs.
+    let first = (!subject.attached && subject.owner != Owner::Simulator)
+        .then_some(subject.endpoint)
+        .flatten()
+        .map(|endpoint| SessionTarget {
+            endpoint: endpoint.to_owned(),
+            label: subject.name.to_owned(),
+        });
+    let op = host(HostEffect::OpenLiveValues { connect: first });
+    let stopped = match subject.owner {
+        Owner::Simulator if !subject.simulator_running() => {
+            Some(texts::LIVE_VALUES_START_SIMULATOR)
+        }
+        Owner::Managed(managed) if managed.state != ManagedState::Running => {
+            Some(texts::LIVE_VALUES_START_RUNTIME)
+        }
+        _ => None,
+    };
+    match stopped {
+        Some(reason) => disabled("live_values", texts::LIVE_VALUES, reason, op),
+        None => enabled("live_values", texts::LIVE_VALUES, Emphasis::Secondary, op),
+    }
+}
+
+/// `Debug` of a runtime that answered, by the bar's rule.
+fn debug(subject: &Subject<'_>, bar: &ProgramBar) -> Option<Action> {
+    Some(from_bar(
+        "debug",
+        bar.debug.clone(),
+        Emphasis::Secondary,
+        host(HostEffect::Control {
+            target: run_target(subject)?,
+            control: bar.debug.id.to_owned(),
+        }),
+    ))
 }
 
 /// The identity that selects the runtime as the run target: `simulator`, a managed runtime's
@@ -390,30 +576,40 @@ pub(crate) fn run_target_id(subject: &Subject<'_>) -> Option<String> {
     }
 }
 
+/// The run target as the extension selects it.
+fn run_target(subject: &Subject<'_>) -> Option<RunTarget> {
+    Some(RunTarget {
+        id: run_target_id(subject)?,
+        endpoint: match subject.owner {
+            Owner::Simulator => None,
+            Owner::Managed(_) => subject.endpoint.map(str::to_owned),
+            Owner::Session => subject.run_target_endpoint.map(str::to_owned),
+        },
+        label: subject.name.to_owned(),
+    })
+}
+
 fn set_as_run_target(subject: &Subject<'_>) -> Action {
-    match run_target_id(subject) {
-        Some(id) => enabled(
+    match run_target(subject) {
+        Some(target) => enabled(
             "set_run_target",
             texts::SET_AS_RUN_TARGET,
             Emphasis::Secondary,
-            host(HostEffect::SetRunTarget { id }),
+            host(HostEffect::SetRunTarget { target }),
         ),
         None => disabled(
             "set_run_target",
             texts::SET_AS_RUN_TARGET,
             texts::RUN_TARGET_WITHOUT_ENDPOINT,
-            host(HostEffect::SetRunTarget { id: String::new() }),
+            host(HostEffect::SetRunTarget {
+                target: RunTarget {
+                    id: String::new(),
+                    endpoint: None,
+                    label: subject.name.to_owned(),
+                },
+            }),
         ),
     }
-}
-
-fn settings() -> Action {
-    enabled(
-        "settings",
-        texts::SETTINGS,
-        Emphasis::Secondary,
-        host(HostEffect::OpenRuntimeSettings),
-    )
 }
 
 /// The seconds that `Identify` asks the runtime to blink its identify output for (specification
@@ -449,99 +645,87 @@ fn identify(subject: &Subject<'_>) -> Action {
     enabled("identify", texts::IDENTIFY, Emphasis::Secondary, op)
 }
 
-fn focus(subject: &Subject<'_>) -> Action {
-    enabled(
-        "focus",
-        texts::FOCUS,
-        Emphasis::Secondary,
-        Op::Ui {
-            ui: UiOp::Focus {
-                item: subject.id.clone(),
-            },
-        },
-    )
-}
-
 /// `Logs`, only where a log backend exists: the simulator's debug log and a managed runtime's
 /// log file (specification 25 §5.1).
 fn logs(subject: &Subject<'_>) -> Option<Action> {
     let op = match subject.owner {
         Owner::Simulator => host(HostEffect::OpenDebugLog),
-        Owner::Managed(managed) => rust(
-            "runtime.managed_logs",
-            json!({ "runtime": subject.id.as_str(), "name": managed.name }),
-        ),
+        Owner::Managed(managed) => managed_op(managed, ManagedAction::Logs),
         Owner::Session => return None,
     };
     Some(enabled("logs", texts::LOGS, Emphasis::Secondary, op))
 }
 
-/// The inspector's smaller actions: `Set as run target`, `Settings`, `Identify`, `Logs` and
-/// `Focus`.
-pub(crate) fn secondary_actions(subject: &Subject<'_>) -> Vec<Action> {
-    let mut actions = vec![set_as_run_target(subject), settings(), identify(subject)];
+/// What is not done every day: `Set as run target` of a runtime that is not it, `Restart`,
+/// `Identify` where the runtime can answer it, `Connect` or `Disconnect`, `Logs`, and `Remove`
+/// where the user added the runtime.
+pub(crate) fn secondary_actions(subject: &Subject<'_>, selected: bool) -> Vec<Action> {
+    let mut actions = Vec::new();
+    if !selected {
+        actions.push(set_as_run_target(subject));
+    }
+    actions.extend(restart(subject));
+    if subject.status().is_some() && subject.owner != Owner::Simulator {
+        actions.push(identify(subject));
+    }
+    if subject.owner == Owner::Session {
+        if subject.attached {
+            actions.push(enabled(
+                "disconnect",
+                texts::DISCONNECT,
+                Emphasis::Secondary,
+                host(HostEffect::Disconnect {
+                    endpoint: subject.endpoint.unwrap_or_default().to_owned(),
+                }),
+            ));
+        } else if subject.status().is_some() {
+            actions.push(connect(subject));
+        }
+    }
     actions.extend(logs(subject));
-    actions.push(focus(subject));
+    if subject.added {
+        actions.push(Action {
+            confirm: Some(Confirm {
+                text: texts::confirm_remove_runtime(subject.name),
+                confirm: texts::REMOVE.to_owned(),
+                cancel: form_texts::CANCEL.to_owned(),
+            }),
+            ..enabled(
+                "remove",
+                texts::REMOVE_RUNTIME,
+                Emphasis::Danger,
+                rust("runtime.remove", subject.payload()),
+            )
+        });
+    }
     actions
 }
 
-/// The right-click menu of a runtime: `Add device or connection…`, which opens `+ Add` for the
-/// runtime without choosing a protocol, `Set as run target`, `Settings` and `Focus`
-/// (specification 25 §5.11).
-pub(crate) fn context_menu(subject: &Subject<'_>) -> Vec<Action> {
-    vec![
-        enabled(
-            "add",
-            texts::ADD_DEVICE_OR_CONNECTION_MENU,
-            Emphasis::Secondary,
-            open_add(Some(subject.id), None),
-        ),
-        set_as_run_target(subject),
-        settings(),
-        focus(subject),
-    ]
-}
-
-/// The Edit slot of a runtime: `Add connection`.
-pub(crate) fn runtime_slots(id: &ItemId) -> Vec<Action> {
-    vec![enabled(
-        "add_connection",
-        texts::ADD_CONNECTION,
+/// The right-click menu of a runtime (specification 25 §5.11): the device it gets next, what its
+/// panel offers first, and `Set as run target`.
+pub(crate) fn context_menu(subject: &Subject<'_>, selected: bool) -> Vec<Action> {
+    let mut actions = vec![enabled(
+        "add",
+        texts::ADD_DEVICE_OR_CONNECTION_MENU,
         Emphasis::Secondary,
-        open_add(Some(id), None),
-    )]
+        open_add(Some(subject.id)),
+    )];
+    actions.extend(primary_actions(subject));
+    if !selected {
+        actions.push(set_as_run_target(subject));
+    }
+    actions
 }
 
-/// The Edit slot of a computer: `Set up runtime`, which opens `+ Add` for another runtime on it
-/// (specification 34 ARCH-15).
-pub(crate) fn computer_slots(id: &ItemId) -> Vec<Action> {
-    vec![enabled(
-        "set_up_runtime",
-        texts::SET_UP_RUNTIME,
-        Emphasis::Secondary,
-        open_add(None, Some(id)),
-    )]
-}
-
-/// The toolbar's actions: `+ Add`, `Discover`, and the Edit slot `Add host`.
-pub(crate) fn toolbar_actions() -> [Action; 3] {
+/// The toolbar's actions: `+ Add` and `Search for devices`.
+pub(crate) fn toolbar_actions() -> [Action; 2] {
     [
-        enabled("add", texts::ADD, Emphasis::Primary, open_add(None, None)),
+        enabled("add", texts::ADD, Emphasis::Primary, open_add(None)),
         enabled(
             "discover",
-            texts::DISCOVER,
+            found_texts::SEARCH,
             Emphasis::Secondary,
-            Op::Ui {
-                ui: UiOp::Open {
-                    pane: Pane::Discover,
-                },
-            },
-        ),
-        enabled(
-            "add_host",
-            texts::ADD_HOST,
-            Emphasis::Secondary,
-            open_add(None, None),
+            found::start_here(),
         ),
     ]
 }

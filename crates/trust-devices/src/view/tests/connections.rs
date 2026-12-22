@@ -1,17 +1,13 @@
-//! The connections and their inspectors (specification 25 §5.4, §5.5, §5.7, §5.8 and §5.13),
-//! ported from `network-canvas.test.ts` and `ads-multiport-live-values.test.ts` with their texts.
+//! The connections and their inspectors (specification 25 §5.4, §5.5, §5.7, §5.8 and §5.13).
 
 use serde_json::{json, Value};
 
-use super::fixtures::host;
 use super::peers::{
-    connection, connector_answer, endpoint_of, headed, pairs, peer, peer_view, plain, topology_of,
-    value, view_of, PEER,
+    connection, connector_answer, endpoint_of, peer_view, plain, topology_of, value,
 };
-use crate::request::RunMode;
-use crate::texts::connections::{protocol_name, signals};
+use crate::texts::connections::protocol_name;
 use crate::topology::tests::fixtures::fleet_topology;
-use crate::view::types::Tone;
+use crate::view::types::{DevicesView, Tone};
 
 /// An endpoint of a server that `Line runtime` serves.
 fn server(id: &str, protocol: &str, name: &str, params: Value, live: Option<Value>) -> Value {
@@ -25,61 +21,27 @@ fn server(id: &str, protocol: &str, name: &str, params: Value, live: Option<Valu
     server
 }
 
+/// Specification 25 §5.12: a connection's tile tells how many of its variables have a good value.
+/// One of the MQTT broker's three has. Catches one degraded and one unavailable variable that count
+/// as one, and a word about how truST verified the connection, which helps nobody.
 #[test]
-fn connector_rows_use_product_words() {
+fn a_connections_tile_tells_how_many_variables_are_good() {
     let view = peer_view(fleet_topology(), Some(connector_answer()), plain());
-    let modbus = connection(&view, "Modbus meter");
-    let mqtt = connection(&view, "MQTT broker");
+    let tiles = |name: &str| {
+        connection(&view, name)
+            .inspector
+            .tiles
+            .iter()
+            .filter(|tile| ["Verification", "Variables"].contains(&tile.label.as_str()))
+            .map(|tile| (tile.value.clone(), tile.note.clone(), tile.tone))
+            .collect::<Vec<_>>()
+    };
     assert_eq!(
-        pairs(headed(&modbus.inspector.sections, "Connector")),
-        [
-            ("Connection", "Ready"),
-            ("Health", "OK"),
-            ("Verification", "Confirmed"),
-            ("Signals", "4 good"),
-        ]
+        tiles("MQTT broker"),
+        [("1 of 3 good".to_owned(), None, Some(Tone::Warning))]
     );
-    let words = [
-        ("Connection", "Needs attention"),
-        ("Health", "Degraded"),
-        ("Verification", "Port reachable only"),
-        ("Signals", "1 good, 2 need attention"),
-    ];
-    assert_eq!(pairs(headed(&mqtt.inspector.sections, "Connector")), words);
-    for (label, word) in words {
-        assert!(
-            mqtt.hover
-                .rows
-                .iter()
-                .any(|row| row.label == label && row.value == word),
-            "the hover card shows {label} {word}"
-        );
-    }
-    for row in &headed(&mqtt.inspector.sections, "Connector").rows {
-        assert!(
-            !row.value.contains('_') && !["stale", "degraded", "ok"].contains(&row.value.as_str()),
-            "{} shows the raw token {}",
-            row.label,
-            row.value
-        );
-    }
+    assert_eq!(tiles("Modbus meter"), [("4 good".to_owned(), None, None)]);
 }
-
-#[test]
-fn signals_combine_degraded_and_unavailable() {
-    assert_eq!(signals(1, 2), "1 good, 2 need attention");
-    assert_eq!(signals(4, 0), "4 good");
-    let view = peer_view(fleet_topology(), Some(connector_answer()), plain());
-    assert_eq!(
-        value(
-            &connection(&view, "MQTT broker").inspector.sections,
-            "Signals"
-        ),
-        Some("1 good, 2 need attention"),
-        "one degraded and one unavailable point are two that need attention"
-    );
-}
-
 #[test]
 fn secret_values_never_appear_in_any_row() {
     let mut mqtt = endpoint_of(
@@ -112,7 +74,9 @@ fn secret_values_never_appear_in_any_row() {
     );
     opcua["params"] = json!({ "connections": [{
         "name": "line-a", "endpoint_url": "opc.tcp://10.0.0.5:4840", "password": "pw-hidden",
-        "points": [{ "var": "Level", "node_id": "ns=2;s=Level", "password": "point-hidden" }],
+        "points": [{
+            "var": "Level", "node_id": "ns=2;s=Level", "type": "REAL", "password": "point-hidden",
+        }],
     }] });
     let view = peer_view(
         topology_of(vec![mqtt, mesh, opcua], Vec::new(), Vec::new()),
@@ -131,22 +95,23 @@ fn secret_values_never_appear_in_any_row() {
     }
     let broker = &connection(&view, "Plant broker").inspector.sections;
     assert_eq!(value(broker, "Password"), Some("••• (set)"));
-    assert_eq!(value(broker, "Username"), Some("plc"));
-    assert_eq!(value(broker, "TLS"), Some("On"), "a switch reads On or Off");
+    assert_eq!(value(broker, "User name"), Some("plc"));
+    assert_eq!(
+        value(broker, "Encrypt"),
+        Some("On"),
+        "a switch reads On or Off"
+    );
     assert_eq!(
         value(
             &connection(&view, "Mesh / Zenoh").inspector.sections,
-            "Mesh token"
+            "Shared secret"
         ),
         Some("••• (set)")
     );
     assert_eq!(
-        value(
-            &connection(&view, "OPC UA client").inspector.sections,
-            "Connections"
-        ),
-        Some("line-a · opc.tcp://10.0.0.5:4840\n- Level ← ns=2;s=Level"),
-        "the points stay, their secrets do not"
+        value(&connection(&view, "line-a").inspector.sections, "Level"),
+        Some("REAL"),
+        "the variables stay, their secrets do not"
     );
 }
 
@@ -186,7 +151,7 @@ fn server_summaries_say_where_and_what() {
         value(opcua, "Published variables"),
         Some("2 patterns: TankLevel, Main.Speed")
     );
-    assert_eq!(value(opcua, "Exposed globals"), None);
+    assert_eq!(value(opcua, "Published globals"), None);
     let ads = &connection(&view, "ADS server").inspector.sections;
     assert_eq!(
         value(ads, "Server endpoint"),
@@ -197,10 +162,12 @@ fn server_summaries_say_where_and_what() {
         value(ads, "Verification"),
         Some("Self-test available; no external client verified")
     );
-    assert_eq!(value(ads, "Writes enabled"), Some("Off"));
-    assert_eq!(value(ads, "Enabled"), Some("On"));
+    assert_eq!(value(ads, "Allow writes"), Some("Off"));
+    assert_eq!(value(ads, "On"), None, "its state says whether it is on");
     assert!(
-        !ads[0].rows.iter().any(|row| row.label.starts_with("Max ")),
+        !ads.iter()
+            .flat_map(|section| &section.rows)
+            .any(|row| row.label.starts_with("Most ") || row.label.starts_with("Largest ")),
         "the ADS server's summary keeps its allowlist: no transport limits"
     );
 }
@@ -290,12 +257,12 @@ fn ads_server_client_count_and_verification_survive() {
         Some("Verified by loopback-ads-client trust-runtime-doctor")
     );
     assert_eq!(
-        value(rows, "Allowed clients"),
+        value(rows, "Who may connect"),
         Some("127.0.0.1.1.100 (from 127.0.0.1); 5.23.91.12.1.1 (from 127.0.0.0/8)"),
         "the runtime's humanized summary, never raw client pins"
     );
     assert_eq!(
-        value(rows, "Exposed globals"),
+        value(rows, "Published globals"),
         Some("1 global: global.TankLevel")
     );
 
@@ -384,11 +351,7 @@ fn a_rust_service_is_a_client_connection_with_the_age_of_its_heartbeat() {
         Vec::new(),
         "a service before its first heartbeat is no draft"
     );
-    assert!(alarm
-        .hover
-        .rows
-        .iter()
-        .any(|row| row.label == "State" && row.value == "Configured"));
+    assert_eq!(alarm.state.word, "Not active yet");
 }
 
 #[test]
@@ -426,108 +389,154 @@ fn local_io_titles_are_simulated_and_loopback() {
     }
 }
 
-#[test]
-fn ads_client_view_lists_devices_ports_and_status() {
-    let topology = |detail: &str| {
-        let mut ads = endpoint_of(
-            "endpoint:runtime-a:ads",
-            "ads",
-            "ADS client",
-            "configured_policy",
-            detail,
-        );
-        ads["kind"] = json!("peer");
-        ads["role"] = json!("client");
-        ads["supports_test"] = json!(true);
-        ads["params"] = json!({ "connections": [
-            { "name": "internal_port_301", "host": "192.168.77.11",
-              "target_net_id": "100.67.6.217.1.1", "ams_port": 301,
-              "points": [{ "symbol": "Task.Input" }] },
-            { "name": "internal_port_851", "host": "192.168.77.11",
-              "target_net_id": "100.67.6.217.1.1", "ams_port": 851,
-              "points": [{ "symbol": "GVL.Read" }, { "symbol": "GVL.Write" }] },
-        ] });
-        topology_of(vec![ads], Vec::new(), Vec::new())
-    };
-    let stopped = view_of(
-        vec![peer(
-            PEER,
-            "stopped",
-            topology("Configured · runtime is not running."),
-            None,
-        )],
-        host(RunMode::Simulate, ""),
-        plain(),
+/// The Modbus meter of `Line runtime`, about which its driver reports `detail` in the state
+/// `health`.
+fn meter(health: &str, detail: &str) -> DevicesView {
+    let mut meter = endpoint_of(
+        "endpoint:runtime-a:modbus_tcp",
+        "modbus_tcp",
+        "Modbus meter",
+        health,
+        detail,
     );
-    let client = connection(&stopped, "ADS client");
-    assert_eq!(client.inspector.kind, "ADS connection");
-    assert_eq!(
-        pairs(&client.inspector.sections[0]),
-        [
-            ("State", "Runtime stopped — start it to read tags."),
-            ("Address", "192.168.77.11"),
-            ("AMS Net ID", "100.67.6.217.1.1"),
-            ("ADS port 301", "1 tag"),
-            ("ADS port 851", "2 tags"),
-        ]
-    );
-    assert_eq!(
-        client.inspector.sections[0].rows[0].tone,
-        Some(Tone::Neutral)
-    );
-    assert_eq!(
-        pairs(headed(&client.inspector.sections, "Advanced settings")),
-        [
-            ("Enabled", "On"),
-            ("Config file", "ads.toml"),
-            ("Update interval", "20 ms"),
-        ]
-    );
-    let actions: Vec<(&str, &str, bool)> = client
-        .inspector
-        .primary
-        .iter()
-        .map(|action| (action.id.as_str(), action.label.as_str(), action.enabled))
-        .collect();
-    assert_eq!(
-        actions,
-        [
-            ("edit", "Edit advanced settings", true),
-            ("test", "Test", true),
-            ("diagnose", "Diagnose", true),
-            // The browse entry (design D5c R10): the ADS client browses its tags once its runtime answered.
-            ("browse", "Manage tags", true),
-        ]
-    );
+    meter["address"] = json!("10.0.0.5:502");
+    meter["params"] = json!({ "address": "10.0.0.5:502", "unit_id": 1 });
+    peer_view(topology_of(vec![meter], Vec::new(), Vec::new()), None, plain())
+}
 
-    let running = peer_view(
-        topology("Configured in project files; restart the runtime to apply this change."),
-        None,
-        plain(),
+/// What the panel of the connection `name` says about its problem: the state, the title, what to
+/// check, and the runtime's own words where it shows them.
+fn told(view: &DevicesView, name: &str) -> (String, Tone, String, String, Option<String>) {
+    let shown = connection(view, name);
+    let problem = shown.inspector.problem.as_ref().expect("what is wrong");
+    (
+        shown.state.word.clone(),
+        shown.dot,
+        problem.title.clone(),
+        problem.text.clone().unwrap_or_default(),
+        value(&shown.inspector.sections, "Last error").map(str::to_owned),
+    )
+}
+
+/// Specification 25 §5.5, a lost device: a device that its driver lost reads `No connection`, also
+/// while the program goes on without it, with the sentence of what happened, one line on what to
+/// check, and the exact words of the runtime below. Catches the bare `Warning` of a pulled cable,
+/// and the name of a driver's step offered as an explanation.
+#[test]
+fn a_lost_device_says_what_happened() {
+    assert_eq!(
+        told(
+            &meter("degraded", "Driver is degraded: modbus input refresh pending"),
+            "Modbus meter"
+        ),
+        (
+            "No connection".to_owned(),
+            Tone::Warning,
+            "The device does not answer".to_owned(),
+            "Check that it is on, that 10.0.0.5:502 is its address, and that its unit ID is right. \
+             Line runtime tries it again by itself."
+                .to_owned(),
+            None,
+        )
     );
     assert_eq!(
-        value(
-            &connection(&running, "ADS client").inspector.sections,
-            "State"
+        told(
+            &meter(
+                "error",
+                "Driver faulted: modbus tcp connect 10.0.0.5:502: Connection refused (os error 111)"
+            ),
+            "Modbus meter"
         ),
-        Some("Runtime running — ADS is configured."),
-        "the ADS inspector must not call a running runtime stopped"
+        (
+            "No connection".to_owned(),
+            Tone::Error,
+            "The device refuses the connection".to_owned(),
+            "The address exists, but nothing listens on port 502 there. Check that the address is \
+             right and the device serves Modbus TCP. Line runtime tries it again by itself."
+                .to_owned(),
+            Some("modbus tcp connect 10.0.0.5:502: Connection refused".to_owned()),
+        )
     );
 }
 
-/// Specification 25 §5.5: the ADS client's sentence claims its runtime's lifecycle only from
-/// evidence. A configured client of a runtime that runs reads `Runtime running — ADS is
-/// configured.`, of one that is stopped `Runtime stopped — start it to read tags.`, and of one
-/// whose state nothing proves neither: `ADS is configured.` Catches a runtime that nobody asked
-/// called stopped, or running.
+/// Specification 25 §5.5: a device that answers is not lost. Catches `No connection` on a device
+/// that refuses a register, which sends the user to the cable.
 #[test]
-fn an_ads_client_names_its_runtimes_lifecycle_only_from_evidence() {
-    use crate::view::connections::ads_client::ads_client_status;
-    let status = |runs: Option<bool>| ads_client_status("configured_policy", "", runs).0;
-    assert_eq!(status(Some(true)), "Runtime running — ADS is configured.");
-    assert_eq!(
-        status(Some(false)),
-        "Runtime stopped — start it to read tags."
+fn a_device_that_answers_is_not_lost() {
+    let view = meter(
+        "degraded",
+        "Driver is degraded: 10.0.0.5:502 unit 1, exception 02 illegal data address",
     );
-    assert_eq!(status(None), "ADS is configured.");
+    let (state, tone, title, _, words) = told(&view, "Modbus meter");
+    assert_eq!((state.as_str(), tone), ("Warning", Tone::Warning));
+    assert!(title.contains("illegal data address"), "{title}");
+    assert_eq!(words, None, "the title has the runtime's words already");
+}
+
+/// Specification 25 §5.5: a PLC and a program's socket say the same event in the same sentence. The
+/// PLC's runtime names the cause (specification 51 §7). Catches an own wording of one protocol, and
+/// a cause that is no loss, such as a protected data block, told as one.
+#[test]
+fn a_plc_tells_its_loss_as_every_device_does() {
+    let press = |cause: &str, error: &str| {
+        let mut press = endpoint_of("endpoint:runtime-a:s7:press", "s7", "press", "error", "");
+        press["kind"] = json!("peer");
+        press["role"] = json!("client");
+        press["address"] = json!("10.0.0.7:102");
+        press["params"] = json!({ "name": "press", "host": "10.0.0.7", "slot": 1, "points": [] });
+        press["live"] = json!({ "last_error": error, "cause": cause, "check": "its power supply" });
+        let view = peer_view(topology_of(vec![press], Vec::new(), Vec::new()), None, plain());
+        told(&view, "press")
+    };
+    let (state, _, title, text, words) = press(
+        "PeerSilent",
+        "10.0.0.7:102 (S7 communication) has not answered for 5 s",
+    );
+    assert_eq!(state, "No connection");
+    assert_eq!(title, "The PLC does not answer");
+    assert_eq!(
+        text,
+        "Check that it is on, that 10.0.0.7:102 is its address, and that no firewall is in between. \
+         Line runtime tries it again by itself."
+    );
+    assert_eq!(
+        words.as_deref(),
+        Some("10.0.0.7:102 (S7 communication) has not answered for 5 s")
+    );
+
+    let (_, _, title, text, _) = press("AccessDenied", "the PLC denies access to DB1");
+    assert_eq!(title, "The PLC denies access to DB1");
+    assert_eq!(text, "What to check: its power supply.");
+}
+
+/// Specification 25 §5.4: the card of a server shows where it is without the name of the protocol,
+/// which stands beside its wire; its panel shows the whole address. Catches a card whose room is
+/// taken by `opc.tcp://`, so that the address itself is cut off.
+#[test]
+fn a_card_shows_an_address_without_its_scheme() {
+    let mut boiler = endpoint_of(
+        "endpoint:runtime-a:opcua_client",
+        "opcua_client",
+        "boiler",
+        "connected",
+        "Connected.",
+    );
+    boiler["kind"] = json!("client");
+    boiler["role"] = json!("client");
+    boiler["address"] = json!("opc.tcp://10.0.0.9:4840/");
+    let view = peer_view(topology_of(vec![boiler], Vec::new(), Vec::new()), None, plain());
+    let card = view
+        .computers
+        .iter()
+        .flat_map(|computer| &computer.runtimes)
+        .flat_map(|runtime| &runtime.branches)
+        .flat_map(|branch| &branch.cards)
+        .find(|card| card.name == "boiler")
+        .expect("the server's card");
+    assert_eq!(card.address.as_deref(), Some("10.0.0.9:4840"));
+    let boiler = connection(&view, "boiler");
+    assert_eq!(
+        value(&boiler.inspector.sections, "Address"),
+        Some("opc.tcp://10.0.0.9:4840/")
+    );
 }

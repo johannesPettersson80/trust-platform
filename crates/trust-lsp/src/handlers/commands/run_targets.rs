@@ -90,9 +90,11 @@ fn run_targets(state: &ServerState, argument: Value) -> Result<Value, String> {
         "select" => selection::select(argument),
         "stop" => selection::stop(argument),
         "hmiTarget" => hmi_target::answer(argument),
-        "managed" | "managedOutcome" | "managedLogs" | "managedStopEndsSession" => {
-            managed::answer(&action, argument)
-        }
+        "managed"
+        | "managedLifecycle"
+        | "managedLogs"
+        | "managedStopEndsSession"
+        | "simulatorChecked" => managed::answer(&state.devices, &action, argument),
         "liveValues" | "speed" => live_values::answer(state, &action, argument),
         "liveIo" => live_io::read(state, argument),
         "liveIoAct" => live_io::act(state, argument),

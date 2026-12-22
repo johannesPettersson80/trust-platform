@@ -1,6 +1,5 @@
 //! The texts of the add dialog and the forms (specification 25 §5.2, §5.4, §5.9 and §5.14).
-//! Texts ported from the panel's TypeScript keep its words. The picker's entries and groups, the
-//! fields' labels and help, the option labels and the list texts come from the communication
+//! The picker's entries and groups, the fields' labels and help, the option labels and the list texts come from the communication
 //! catalog, which the runtime serves (specification 11), not from here.
 
 use super::graph::PANEL;
@@ -33,26 +32,23 @@ pub fn fallback_badge(protocol: &str) -> String {
 
 // ---- the Runtimes group (specification 25 §5.2 and §5.14) ----
 
-/// `Connect existing runtime`.
-pub const CONNECT_EXISTING_RUNTIME: &str = "Connect existing runtime";
+/// The entry for a runtime that runs already.
+pub const CONNECT_EXISTING_RUNTIME: &str = "Runtime you already have";
 /// What it does.
-pub const CONNECT_EXISTING_DETAIL: &str =
-    "Use a runtime already running on another computer or controller.";
-/// `Run a runtime on this computer`.
-pub const RUN_LOCAL_RUNTIME: &str = "Run a runtime on this computer";
+pub const CONNECT_EXISTING_DETAIL: &str = "Connect to it by its address.";
+/// The title of its form for a runtime that was found, whose address is filled in.
+#[must_use]
+pub fn connect_to(runtime: &str) -> String {
+    format!("Connect to {runtime}")
+}
+/// The entry for one more runtime on this computer.
+pub const RUN_LOCAL_RUNTIME: &str = "Runtime on this computer";
 /// What it does.
-pub const RUN_LOCAL_DETAIL: &str =
-    "Create a managed runtime project here, then select it as the Target and click Start.";
-/// The installation over SSH, which comes later.
-pub const INSTALL_OVER_SSH: &str = "Install over SSH";
-/// What it will do.
-pub const INSTALL_OVER_SSH_DETAIL: &str = "Install on another computer over SSH.";
-/// The runtime in a container, which comes later.
-pub const RUN_IN_DOCKER: &str = "Run in Docker";
-/// What it will do.
-pub const RUN_IN_DOCKER_DETAIL: &str = "Run the runtime as a container.";
-/// Why those two are disabled.
-pub const LATER_RELEASE: &str = "Available in a later release.";
+pub const RUN_LOCAL_DETAIL: &str = "Runs your program here, without extra hardware.";
+/// The entry for another computer.
+pub const ANOTHER_COMPUTER: &str = "Raspberry Pi or Linux computer";
+/// What it does.
+pub const ANOTHER_COMPUTER_DETAIL: &str = "truST is installed there from here, over SSH.";
 
 /// A chip's link kinds as an entry of `Runtimes` names them.
 pub const LINK_ETHERNET: &str = "Ethernet";
@@ -118,58 +114,94 @@ pub fn owner_line(runtime: &str) -> String {
     format!("on {runtime}")
 }
 
-/// The heading of the advanced fields, which stay open (specification 25 §5.13).
-pub const ADVANCED: &str = "Advanced";
+/// The heading of the fields that work for nearly everybody as they are, which stay closed until
+/// the user opens them (specification 25 §5.13).
+pub const ADVANCED: &str = "More settings";
 /// The button that saves.
 pub const SAVE: &str = "Save";
-/// The save button of a disabled connection.
-pub const ENABLE: &str = "Enable";
+/// The button that saves a new connection.
+#[must_use]
+pub fn add_to(runtime: &str) -> String {
+    format!("Add to {}", super::spoken(runtime))
+}
+/// What adding a connection does, before the user does it.
+#[must_use]
+pub fn add_note(runtime: &str) -> String {
+    format!(
+        "It is saved in your project and connects when {} starts.",
+        super::spoken(runtime)
+    )
+}
+/// What adding a service does in the simulator, which runs none.
+pub const ADD_NOTE_SIMULATOR: &str = "It is saved in your project. The Simulator does not run it. \
+A runtime does: on this computer, on another one or on a device.";
+/// The save button of a connection that is turned off.
+pub const ENABLE: &str = "Turn on";
 /// The button that closes the form.
 pub const CANCEL: &str = "Cancel";
 /// The button that tests.
 pub const TEST: &str = "Test";
 /// The button that disables a connection.
-pub const DISABLE: &str = "Disable";
+pub const DISABLE: &str = "Turn off";
 /// The button that removes a connection.
 pub const REMOVE: &str = "Remove";
 /// The button that confirms the removal.
-pub const CONFIRM_REMOVE: &str = "Confirm remove";
+pub const CONFIRM_REMOVE: &str = "Remove";
 /// What the removal does.
 pub const REMOVE_CONFIRMATION: &str =
-    "Remove this endpoint from the project? This writes the config file and takes effect after restart.";
-/// The button that applies the form to the running runtime.
-pub const APPLY_TO_RUNNING_RUNTIME: &str = "Apply to running runtime";
-/// The note of a disabled connection.
+    "Remove it from the project? Its settings are deleted from the project's files.";
+/// What a change of a connection did.
+pub const SAVED: &str = "Saved";
+/// What a removal did.
+pub const REMOVED: &str = "Removed";
+/// What turning a connection off did.
+pub const TURNED_OFF: &str = "Turned off";
+/// What turning a connection on did.
+pub const TURNED_ON: &str = "Turned on";
+/// What was done; for a runtime whose project is not here, with the runtime that has it now.
+#[must_use]
+pub fn done(done: &str, runtime: Option<&str>) -> String {
+    let word = if done == REMOVED { "from" } else { "in" };
+    runtime.map_or_else(
+        || format!("{done}."),
+        |runtime| format!("{done} {word} {runtime}."),
+    )
+}
+/// The run target that kept its own settings of a connection that was saved in the project.
+#[must_use]
+pub fn copy_refused(runtime: &str, reason: &str) -> String {
+    let reason = reason.trim();
+    let end = if reason.is_empty() || reason.ends_with('.') {
+        ""
+    } else {
+        "."
+    };
+    format!("{runtime} kept its own settings: {reason}{end} The next Download replaces them.")
+}
+/// The note of a connection that is turned off.
 pub const DISABLED_NOTE: &str =
-    "This endpoint is disabled. Use Enable to turn it back on; restart the runtime to apply the change.";
-/// Why `Test` is disabled.
-pub const TEST_NEEDS_REACHABLE: &str =
-    "Select a reachable online runtime before testing Communication setup.";
-/// Why `Apply to running runtime` is disabled.
-pub const APPLY_NEEDS_REACHABLE: &str =
-    "Select a reachable online runtime before applying Communication setup.";
+    "This connection is turned off. Its settings are kept, and the runtime leaves it out.";
 /// Why a test of an OPC UA client failed: its server did not answer (specification 25 §5.10).
 pub const OPCUA_UNREACHABLE: &str =
-    "OPC UA server is not reachable. Check the endpoint URL, port, and that the server is running.";
+    "The OPC UA server is not reachable. Check its address, and that it is running.";
 /// Why it failed: the server needs valid credentials.
 pub const OPCUA_AUTH_REQUIRED: &str =
-    "The OPC UA server needs valid credentials. Enter the username and password, then test again.";
+    "The server wants a login. Enter the user name and password, then test again.";
 /// Why it failed: the server's certificate is not trusted.
 pub const OPCUA_CERT_UNTRUSTED: &str =
-    "The OPC UA server certificate is not trusted. Use Browse nodes and choose Trust certificate if \
-     this is the expected server.";
+    "The certificate of this server is not trusted yet. Choose variables shows it, and Trust this \
+     server accepts it.";
+/// Why it failed: the server does not accept the certificate of truST.
+pub const OPCUA_CLIENT_REFUSED: &str =
+    "The server does not accept truST yet. Accept truST's certificate in its settings, then test \
+     again.";
 /// Why it failed: the server offers neither the selected security policy nor its mode.
 pub const OPCUA_UNSUPPORTED_SECURITY: &str =
-    "The OPC UA server does not offer the selected security policy and mode. Pick a supported \
-     endpoint and test again.";
+    "The server does not offer this kind of security. Choose another one in the settings, then test \
+     again.";
 /// Why it failed: the server denied access.
 pub const OPCUA_BROWSE_DENIED: &str =
-    "The OPC UA server denied access. Check the selected credentials and permissions.";
-/// `Diagnose`: the checks of the ADS Doctor, which this panel cannot run yet
-/// (specification 25 §5.13).
-pub const DIAGNOSE_NOT_AVAILABLE: &str =
-    "The connection's diagnosis is not available yet. The ADS Doctor checks arrive in a later \
-     release.";
+    "The server does not let this user in. Check the user's rights on the server.";
 /// Why a form's values were not sent: one of them is a secret, and the runtime is reached over
 /// plain TCP from another computer (specification 25 §5.9).
 pub const SECRET_NOT_SENT: &str =
@@ -178,29 +210,12 @@ pub const SECRET_NOT_SENT: &str =
 /// The field error of that secret.
 pub const SECRET_FIELD_NOT_SENT: &str =
     "Secret fields cannot be sent over an untrusted remote plain-TCP channel.";
-/// Why a form of the canvas was not sent: some of its values do not fit their fields, which are
-/// highlighted with the reason (specification 25 §5.9).
-pub const FIX_HIGHLIGHTED_FIELDS: &str = "Fix the highlighted fields and try again.";
-/// A form of an I/O connection whose canvas node names no configured instance, so that nothing is
-/// written (specification 25 §5.9).
-pub const CONNECTION_NOT_IDENTIFIED: &str =
-    "This connection could not be identified. Refresh Devices & Connections and try again.";
-/// A form of a connection of another runtime than the open project's own, which the project's
-/// files do not hold, so that nothing is written (specification 25 §5.9).
-pub const CONNECTION_OF_ANOTHER_RUNTIME: &str =
-    "This connection belongs to another runtime, not to the open project. Open that runtime's project to change it.";
-/// Remove or Disable of a connection that is not saved yet, so that nothing is written
-/// (specification 25 §5.9).
-pub const CONNECTION_NOT_SAVED: &str =
-    "This connection is not saved yet, so there is nothing to remove or disable.";
 /// A form of a protocol that the catalog does not hold.
 pub const NO_NATIVE_SCHEMA: &str =
     "This runtime did not return a native setup schema for this protocol.";
 /// A form without a catalog.
 pub const DEVICE_CATALOG_UNAVAILABLE: &str =
     "Device catalog unavailable (needs a newer trust-runtime).";
-/// A connection action with no project folder to write to.
-pub const NO_PROJECT_FOLDER: &str = "The panel has no project folder to write to.";
 /// A connection action that named no runtime.
 pub const NO_RUNTIME: &str = "The action did not name the runtime.";
 /// A runtime that the panel's session has not shown.
@@ -211,36 +226,13 @@ pub fn runtime_not_shown(runtime: &str) -> String {
 /// A runtime that did not answer while it is not the open project's own runtime.
 #[must_use]
 pub fn runtime_did_not_answer(runtime: &str) -> String {
-    format!("{runtime} did not answer, and it is not this project's runtime, so nothing was saved.")
+    format!(
+        "{runtime} does not answer, and its project is not on this computer, so nothing was saved."
+    )
 }
-/// What the inspector's form of a connection says above its fields while the running runtime runs
-/// other settings for it than the project's files hold (specification 25 §5.9).
-pub const RUNS_OTHER_SETTINGS: &str =
-    "The running runtime runs other settings for this connection than the project's files hold. \
-     Save writes the settings below into the project's files; Apply to running runtime applies them \
-     to the running runtime.";
-/// The draft tile's name while a form adds a connection.
-pub const GHOST_NAME: &str = "New device";
-/// The draft tile's detail.
-pub const GHOST_DETAIL: &str = "Draft: configure and Apply";
 
 // ---- the browse pane's `Create route` login form (specification 25 §5.4, its lines 387-394) ----
 
-/// The breadcrumb of the login form that creates the `TwinCAT` route.
-pub const CREATE_ROUTE_BREADCRUMB: &str = "Devices & Connections / Create route";
-/// What the form does, as `TwinCAT`'s own Add Route does.
-pub const CREATE_ROUTE_PURPOSE: &str =
-    "Create the TwinCAT route from this computer, as TwinCAT's own Add Route does.";
-/// The `TwinCAT` computer's administrator user name.
-pub const TWINCAT_USERNAME: &str = "TwinCAT administrator user name";
-/// The `TwinCAT` computer's administrator password.
-pub const TWINCAT_PASSWORD: &str = "TwinCAT administrator password";
-/// The help under both login fields: the login is used once and never stored.
-pub const TWINCAT_LOGIN_HELP: &str =
-    "The TwinCAT computer's administrator login. It is sent once to create the route and is never stored.";
-/// The note that the login is not kept (specification 25:389-394).
-pub const LOGIN_NOT_STORED: &str =
-    "The login is used only to create this route. truST never stores or shows it again.";
 
 // ---- list editors ----
 
@@ -292,6 +284,14 @@ pub const CHOOSE_LISTED_VALUE: &str = "Choose a listed value.";
 pub const ENTER_JSON_ARRAY: &str = "Enter a JSON array.";
 /// An object field, or a list item, that holds no object.
 pub const ENTER_JSON_OBJECT: &str = "Enter a JSON object.";
+/// A field that must not stay empty, with an example of what it takes when there is one.
+#[must_use]
+pub fn enter(example: Option<&str>) -> String {
+    match example {
+        Some(example) => format!("Type it here, for example {example}."),
+        None => "This cannot stay empty.".to_owned(),
+    }
+}
 /// A text field that holds no text.
 pub const ENTER_TEXT: &str = "Enter text.";
 /// An entry of a list of unsigned numbers, such as a CPU index, that is no such number.
@@ -307,6 +307,12 @@ pub fn item_required(label: &str) -> String {
 #[must_use]
 pub fn item_text(label: &str) -> String {
     format!("Enter text for {label}.")
+}
+
+/// A list item whose number `label` holds no whole number.
+#[must_use]
+pub fn item_number(label: &str) -> String {
+    format!("Enter a whole number for {label}.")
 }
 
 /// A list item whose choice `label` holds none of its options.
@@ -343,38 +349,57 @@ fn listed(labels: &[&str], conjunction: &str) -> String {
 /// The breadcrumb of the runtime setup forms.
 pub const RUNTIME_SETUP_BREADCRUMB: &str = "Devices & Connections / Runtime setup";
 /// What connecting an existing runtime does.
-pub const CONNECT_RUNTIME_PURPOSE: &str = "Add a truST runtime that is already running on another computer or controller. truST checks the address before it is shown as connected.";
+pub const CONNECT_RUNTIME_PURPOSE: &str =
+    "Shows a runtime that already runs, on another computer or a controller, on this canvas.";
 /// The runtime's address.
-pub const RUNTIME_ADDRESS: &str = "Runtime address";
+pub const RUNTIME_ADDRESS: &str = "Address";
 /// Its example.
-pub const RUNTIME_ADDRESS_PLACEHOLDER: &str = "10.0.0.5:5680";
+pub const RUNTIME_ADDRESS_PLACEHOLDER: &str = "192.168.0.20";
 /// Its help.
 pub const RUNTIME_ADDRESS_HELP: &str =
-    "Host name or IP plus port. For USB use serial:///dev/ttyACM0 or serial://COM5. Also accepts tcp://host:port, tls://host:port and unix:///path/to/socket.";
+    "Its name or IP address. The port is 9901 unless you add another one, such as 192.168.0.20:5000.";
+/// The refusal of an address that cannot be read.
+pub const RUNTIME_ADDRESS_WRONG: &str =
+    "Type a name or an IP address, for example 192.168.0.20 or 192.168.0.20:9901.";
 /// The runtime's token.
-pub const RUNTIME_TOKEN: &str = "Runtime auth token (optional)";
+pub const RUNTIME_TOKEN: &str = "Token";
 /// Its placeholder.
-pub const RUNTIME_TOKEN_PLACEHOLDER: &str = "Optional";
+pub const RUNTIME_TOKEN_PLACEHOLDER: &str = "Only when the runtime asks for one";
 /// Its help.
-pub const RUNTIME_TOKEN_HELP: &str = "Paste the token configured for that runtime. Leave this empty when the runtime does not require one. VS Code stores it securely and never shows it on the canvas.";
+pub const RUNTIME_TOKEN_HELP: &str = "It is auth_token under [runtime.control] in the runtime's runtime.toml. VS Code keeps it in the secret store of this computer.";
+/// Why an address with a runtime behind it is refused without a token.
+pub const RUNTIME_WANTS_TOKEN: &str = "This runtime answers, and asks for its token.";
+/// Why the typed token is refused.
+pub const RUNTIME_REFUSES_TOKEN: &str = "The runtime does not accept this token.";
+/// What to check when nothing answers.
+pub const NOTHING_ANSWERS_HELP: &str =
+    "Is the machine on and in the same network? Is the port right?";
+/// The way on when the machine is off now.
+pub const ADD_ANYWAY: &str = "Add it anyway";
 /// The hint to search instead.
-pub const USE_DISCOVER_HINT: &str = "If you do not know the address, use Discover instead.";
-/// The button of both runtime setup forms.
-pub const ADD_RUNTIME: &str = "Add runtime";
+pub const USE_SEARCH_HINT: &str =
+    "You do not know the address? Search for devices finds the runtimes in your network.";
+/// The button that shows a runtime that runs already.
+pub const CONNECT_RUNTIME: &str = "Connect";
+/// The button that creates a runtime on this computer.
+pub const CREATE_RUNTIME: &str = "Create";
 /// The title of the form that runs another runtime on this computer.
-pub const ADD_A_RUNTIME: &str = "Add a runtime";
+pub const ADD_A_RUNTIME: &str = "Runtime on this computer";
 /// What it does.
-pub const LOCAL_RUNTIME_PURPOSE: &str = "A second runtime (PLC) on this host. It's created as its own project; start it to bring it online on the canvas.";
+pub const LOCAL_RUNTIME_PURPOSE: &str =
+    "A controller of its own on this computer. It gets its own folder in your project.";
 /// The new runtime's name.
 pub const RUNTIME_NAME: &str = "Name";
 /// Its example.
 pub const RUNTIME_NAME_PLACEHOLDER: &str = "cell1";
+/// What the name may hold.
+pub const RUNTIME_NAME_HELP: &str = "Letters, digits, - and _.";
 /// The new runtime's template.
-pub const RUNTIME_TEMPLATE: &str = "Template";
-/// The template with the simulator.
-pub const TEMPLATE_SIMULATOR: &str = "Simulator (no hardware)";
+pub const RUNTIME_TEMPLATE: &str = "Inputs and outputs";
+/// The template with the simulated plant.
+pub const TEMPLATE_SIMULATOR: &str = "Simulated";
 /// The template with loopback I/O.
-pub const TEMPLATE_EMPTY: &str = "Empty (loopback I/O)";
+pub const TEMPLATE_EMPTY: &str = "None yet";
 
-/// The mark that a required field carries after its label (`FormView.tsx`, the old `" *"`).
+/// The mark that a required field carries after its label.
 pub const REQUIRED_MARK: &str = " *";

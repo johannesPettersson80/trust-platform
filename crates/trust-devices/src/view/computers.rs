@@ -7,18 +7,22 @@
 //! connections. A container that holds one runtime is the chip on that runtime's card; only a
 //! container of several runtimes is drawn as a frame.
 
-use super::address;
 use super::chips;
-use super::health::{self, runtime_rollup};
-use super::lifecycle;
+use super::health;
+use super::installing;
 use super::list::{self, ComputerCells};
+use super::routes;
 use super::runtimes::{self, Place};
+use super::slots;
 use super::types::{
     Action, Computer, ComputerKind, Container, Emphasis, HoverCard, Inspector, ItemId, Look,
-    Network, Op, Pill, Row, Runtime, Section, UiOp,
+    Network, Op, Pill, Problem, Row, Runtime, Section, Slot, Tone, UiOp,
 };
+use crate::address;
 use crate::inputs::Facts;
+use crate::texts::computers as computer_texts;
 use crate::texts::graph as texts;
+use crate::texts::states;
 use crate::topology::{self, Host, HostOrigin, Topology};
 
 /// Every computer of the topology, in its order: the project's own first.
@@ -36,14 +40,19 @@ pub(crate) fn computers(topology: &Topology, facts: &Facts, now_ms: u64) -> Vec<
                 &shared,
             )
         })
+        .chain(installing::frames(topology, facts))
         .collect()
 }
 
 /// The bands of the computers that share an IPv4 subnet, in the order of their first computer.
-/// A computer without such an address belongs to no band (decision O29).
+/// A computer without such an address belongs to no band (decision O29), and neither does the one
+/// that the user sits at: its frame says `This computer`, whatever network it is on.
 pub(crate) fn networks(topology: &Topology, computers: &[Computer]) -> Vec<Network> {
     let mut networks: Vec<Network> = Vec::new();
     for (host, computer) in topology.hosts.iter().zip(computers) {
+        if topology.this_computer.as_deref() == Some(host.id.as_str()) {
+            continue;
+        }
         let Some(subnet) = address::subnet(host) else {
             continue;
         };
@@ -60,10 +69,19 @@ pub(crate) fn networks(topology: &Topology, computers: &[Computer]) -> Vec<Netwo
     networks
 }
 
-/// The identity of a computer's frame: its host ID, which is global, in the scheme of the
-/// owner-scoped identities so that it never equals another item's.
+/// The identity of a computer's frame, in the scheme of the owner-scoped identities so that it never
+/// equals another item's: its host ID, which is global, or the address that the user put it on the
+/// canvas with, which stays the same whether a runtime there answers or not.
 pub(crate) fn computer_id(host: &Host) -> ItemId {
-    ItemId(topology::encode(&[Some("host"), Some(host.id.as_str())]))
+    host.kept.as_ref().map_or_else(
+        || ItemId(topology::encode(&[Some("host"), Some(host.id.as_str())])),
+        |kept| kept_id(&kept.address),
+    )
+}
+
+/// The identity of the computer that the user put on the canvas with `address`.
+pub(crate) fn kept_id(address: &str) -> ItemId {
+    ItemId(topology::encode(&[Some("computer"), Some(address)]))
 }
 
 /// The chip a host is: the chip that one of its runtimes reports as its platform.
@@ -86,18 +104,39 @@ fn computer(
     let chip = chip_model(host, facts);
     let heading = heading(host, this_computer, chip.as_deref());
     let platform = platform(host, chip.as_deref());
-    let running = host.all_runtimes().any(|runtime| {
-        runtime_rollup(
-            &runtime.health,
-            runtime
-                .endpoints
-                .iter()
-                .map(|endpoint| endpoint.health.as_str()),
-        )
-        .running()
+    let running = host
+        .all_runtimes()
+        .any(|runtime| runtimes::runs(runtime, facts));
+    let here = heading == texts::THIS_COMPUTER;
+    let site = address::reached_at(host).filter(|_| !here);
+    let installation = facts.installs.iter().find(|install| match &install.chip {
+        Some(chip) => installing::is_on(chip, host),
+        None => Some(&install.computer) == site.as_ref(),
     });
-    let reachability = health::reachability_pill(health::host_reachable(host, running));
-    let (cards, containers) = cards(host, &heading, facts, shared);
+    let failure = installation.and_then(|install| install.failure.as_deref());
+    let busy = installation.is_some() && failure.is_none();
+    let pill = |word: &str, tone: Tone, live: bool| Pill {
+        word: word.to_owned(),
+        tone,
+        live,
+    };
+    let reachability = if busy {
+        pill(computer_texts::INSTALLING, Tone::Neutral, true)
+    } else if failure.is_some() && host.origin == HostOrigin::Kept {
+        pill(computer_texts::NOT_INSTALLED, Tone::Error, false)
+    } else if host.origin == HostOrigin::Unanswered && late(host, facts) {
+        pill(states::NO_ANSWER, Tone::Neutral, false)
+    } else {
+        health::reachability_pill(health::host_health(host, running))
+    };
+    let (cards, containers) = cards(
+        host,
+        &heading,
+        hardware(host, chip.as_deref()),
+        site.as_deref(),
+        facts,
+        shared,
+    );
     let counts = (
         cards.len(),
         host.all_runtimes()
@@ -105,6 +144,30 @@ fn computer(
             .sum::<usize>(),
     );
     let address = addresses(host);
+    let caption = {
+        let beside = site.as_deref().filter(|site| !heading.contains(site));
+        texts::joined(&[
+            beside.unwrap_or_default(),
+            platform.as_deref().unwrap_or_default(),
+        ])
+    };
+    let short = {
+        let named = host.kept.as_ref().is_some_and(|kept| !kept.name.trim().is_empty());
+        let heading = (named || platform.is_none()).then_some(heading.as_str());
+        texts::joined(&[
+            heading.unwrap_or_default(),
+            platform.as_deref().unwrap_or_default(),
+        ])
+    };
+    let route = (!here)
+        .then(|| routes::to(host, &reachability, facts))
+        .flatten();
+    let slot = match (&site, chip.is_some() || busy) {
+        (_, true) => None,
+        _ if here => Some(slots::here()),
+        (Some(site), false) => Some(slots::elsewhere(&heading, site)),
+        (None, false) => None,
+    };
     let kind_word = if chip.is_some() {
         texts::KIND_CHIP
     } else {
@@ -136,15 +199,57 @@ fn computer(
             kind: kind_word.to_owned(),
             title: heading.clone(),
             health: Some(reachability.clone()),
-            primary: Vec::new(),
-            secondary: vec![focus(&id)],
-            sections: vec![Section {
-                heading: None,
-                rows: inspector_rows(host, address.as_deref(), &reachability, counts),
-            }],
+            about: if busy {
+                installation.map(|install| install.step.clone())
+            } else {
+                (host.origin == HostOrigin::Kept && cards.is_empty() && failure.is_none())
+                    .then(|| computer_texts::NO_RUNTIME_ABOUT.to_owned())
+            },
+            problem: failure.map(|reason| Problem {
+                tone: Tone::Error,
+                title: computer_texts::INSTALL_FAILED.to_owned(),
+                text: Some(reason.to_owned()),
+                fix: installation
+                    .and_then(|install| Some((install, install.chip.as_ref()?)))
+                    .map(|(install, chip)| installing::after_failure(install, chip))
+                    .unwrap_or_default(),
+            }),
+            tiles: Vec::new(),
+            primary: cards
+                .is_empty()
+                .then(|| offered(slot.as_ref()))
+                .unwrap_or_default(),
+            secondary: site
+                .as_deref()
+                .filter(|_| !busy)
+                .map(|site| own_actions(host, &id, &heading, site, facts))
+                .unwrap_or_default()
+                .into_iter()
+                .chain([focus(&id)])
+                .collect(),
+            sections: [
+                on_it(&cards),
+                Section {
+                    heading: None,
+                    rows: inspector_rows(
+                        host,
+                        address.as_deref(),
+                        route.as_ref().map(|route| route.label.as_str()),
+                    ),
+                },
+            ]
+            .into_iter()
+            .filter(|section| !section.rows.is_empty())
+            .collect(),
             edit: None,
+            settings: false,
+            activity: false,
         },
-        slots: lifecycle::computer_slots(&id),
+        here,
+        route,
+        caption,
+        short,
+        slot,
         id,
         kind: if chip.is_some() {
             ComputerKind::Chip
@@ -153,6 +258,7 @@ fn computer(
         },
         heading,
         platform,
+        chip,
         reachability,
         look: Look::Normal,
         containers,
@@ -162,18 +268,57 @@ fn computer(
     }
 }
 
+/// Whether nothing is known of the computer yet: none of its runtimes answered in time, and none ever
+/// did.
+fn late(host: &Host, facts: &Facts) -> bool {
+    host.all_runtimes().all(|runtime| {
+        let endpoint = runtime.control_endpoint.as_deref().map(str::trim);
+        endpoint.is_some_and(|endpoint| facts.late.contains(endpoint))
+    })
+}
+
+/// What can be added at `slot`, as the buttons of an empty computer's panel, the usual way first.
+fn offered(slot: Option<&Slot>) -> Vec<Action> {
+    let mut actions = slot.map(|slot| slot.actions.clone()).unwrap_or_default();
+    if let Some(first) = actions.first_mut() {
+        first.emphasis = Emphasis::Primary;
+    }
+    actions
+}
+
+/// What the user can do with a computer of their own at `site`: change it or take it off the canvas.
+fn own_actions(
+    host: &Host,
+    id: &ItemId,
+    heading: &str,
+    site: &str,
+    facts: &Facts,
+) -> Vec<Action> {
+    let added: Vec<&str> = host
+        .all_runtimes()
+        .filter_map(|runtime| runtime.control_endpoint.as_deref())
+        .map(str::trim)
+        .filter(|endpoint| facts.added_endpoints.iter().any(|added| added == endpoint))
+        .collect();
+    slots::of_computer(id, heading, site, host.kept.is_some(), &added)
+}
+
 /// The cards of every runtime on the host, side by side: those outside containers, then those in
 /// each container, and the containers.
 fn cards(
     host: &Host,
     heading: &str,
+    hardware: Option<&str>,
+    site: Option<&str>,
     facts: &Facts,
     shared: &runtimes::SharedNames,
 ) -> (Vec<Runtime>, Vec<Container>) {
     let bare = Place {
         computer: heading,
+        hardware,
         container: None,
         container_framed: false,
+        site,
         shared,
     };
     let mut cards: Vec<Runtime> = host
@@ -186,8 +331,10 @@ fn cards(
         let framed = container.runtimes.len() > 1;
         let place = Place {
             computer: heading,
+            hardware,
             container: Some(container.name.as_str()),
             container_framed: framed,
+            site,
             shared,
         };
         cards.extend(
@@ -208,8 +355,9 @@ fn reported(host: &Host) -> bool {
 
 /// The heading of a computer (specification 25 §5.5 and §5.12).
 ///
-/// - A computer drawn for a configured target that did not answer keeps its configured label;
-///   it is never `This computer`.
+/// - A computer that the user put on the canvas has the name that they gave it, else its address.
+/// - A computer that did not answer is headed by its address as one that did; one behind a port of
+///   this computer by its runtime's label, and never `This computer`.
 /// - This computer is `This computer`: the host drawn for it, or the reported host that stands
 ///   for it.
 /// - A chip is headed by the chip's name and address.
@@ -218,13 +366,20 @@ fn reported(host: &Host) -> bool {
 ///   name, and one known only by loopback names is this computer.
 pub(crate) fn heading(host: &Host, this_computer: Option<&str>, chip: Option<&str>) -> String {
     let hostname = host.hostname.trim();
-    match host.origin {
-        HostOrigin::Unanswered => return hostname.to_owned(),
-        HostOrigin::ThisComputer => return texts::THIS_COMPUTER.to_owned(),
-        HostOrigin::Reported => {}
+    let kept = host.kept.as_ref();
+    if let Some(named) = kept.filter(|kept| !kept.name.trim().is_empty()) {
+        return topology::computer_title(named);
     }
     if let Some(model) = chip {
         return texts::chip_heading(model, address::remote_address(host).as_deref());
+    }
+    if let Some(kept) = kept {
+        return topology::computer_title(kept);
+    }
+    match host.origin {
+        HostOrigin::Unanswered | HostOrigin::Kept => return hostname.to_owned(),
+        HostOrigin::ThisComputer => return texts::THIS_COMPUTER.to_owned(),
+        HostOrigin::Reported => {}
     }
     if this_computer == Some(host.id.as_str()) {
         return texts::THIS_COMPUTER.to_owned();
@@ -252,6 +407,13 @@ fn platform(host: &Host, chip: Option<&str>) -> Option<String> {
     }
     let line = texts::joined(&[host.board.as_deref().unwrap_or_default(), &system(host)]);
     (!line.is_empty()).then_some(line)
+}
+
+/// What the computer is, in a few words: the chip or the board.
+fn hardware<'a>(host: &'a Host, chip: Option<&'a str>) -> Option<&'a str> {
+    chip.or(host.board.as_deref())
+        .map(str::trim)
+        .filter(|name| !name.is_empty())
 }
 
 /// The operating system and architecture, such as `Linux aarch64`.
@@ -290,7 +452,7 @@ fn row(label: &str, value: impl Into<String>) -> Row {
 }
 
 /// The facts on hover; `counts` are the runtimes and the connections.
-fn hover_rows(host: &Host, state: &str, (runtimes, connections): (usize, usize)) -> Vec<Row> {
+fn hover_rows(host: &Host, state: &str, counts: (usize, usize)) -> Vec<Row> {
     let mut rows = Vec::new();
     if reported(host) && !host.hostname.trim().is_empty() {
         rows.push(row(texts::ROW_HOST_NAME, host.hostname.trim()));
@@ -300,29 +462,41 @@ fn hover_rows(host: &Host, state: &str, (runtimes, connections): (usize, usize))
         rows.push(row(texts::ROW_SYSTEM, system));
     }
     rows.push(row(texts::ROW_STATE, state));
-    rows.push(row(texts::ROW_RUNTIMES, runtimes.to_string()));
-    rows.push(row(texts::ROW_CONNECTIONS, connections.to_string()));
+    for (label, count) in [
+        (texts::ROW_RUNTIMES, counts.0),
+        (texts::ROW_CONNECTIONS, counts.1),
+    ] {
+        if count > 0 {
+            rows.push(row(label, count.to_string()));
+        }
+    }
     rows
 }
 
-/// The computer's facts, each when it is reported (specification 25 §5.12); `counts` are the
-/// runtimes and the connections.
-fn inspector_rows(
-    host: &Host,
-    address: Option<&str>,
-    reachability: &Pill,
-    (runtimes, connections): (usize, usize),
-) -> Vec<Row> {
+/// The runtimes on the computer, each with its state.
+fn on_it(cards: &[Runtime]) -> Section {
+    Section {
+        heading: Some(texts::ROW_RUNTIMES.to_owned()),
+        rows: cards
+            .iter()
+            .map(|card| Row {
+                tone: Some(card.state.tone),
+                ..row(&card.name, card.state.word.as_str())
+            })
+            .collect(),
+    }
+}
+
+/// The computer's facts, each when it is reported (specification 25 §5.12); `over` is what carries
+/// the control connection to it.
+fn inspector_rows(host: &Host, address: Option<&str>, over: Option<&str>) -> Vec<Row> {
     let mut rows = Vec::new();
     if let Some(address) = address {
         rows.push(row(texts::ROW_ADDRESS, address));
     }
-    rows.push(Row {
-        tone: Some(reachability.tone),
-        ..row(texts::ROW_STATE, reachability.word.as_str())
-    });
-    rows.push(row(texts::ROW_RUNTIMES, runtimes.to_string()));
-    rows.push(row(texts::ROW_CONNECTIONS, connections.to_string()));
+    if let Some(over) = over {
+        rows.push(row(computer_texts::ROW_REACHED_OVER, over));
+    }
     if reported(host) && !host.hostname.trim().is_empty() {
         rows.push(row(texts::ROW_HOST_NAME, host.hostname.trim()));
     }
@@ -402,6 +576,9 @@ fn container_view(container: &topology::Container, framed: bool) -> Container {
             kind: texts::KIND_CONTAINER.to_owned(),
             title: container.name.clone(),
             health: None,
+            about: None,
+            problem: None,
+            tiles: Vec::new(),
             primary: Vec::new(),
             secondary: vec![focus(&id)],
             sections: vec![Section {
@@ -409,6 +586,8 @@ fn container_view(container: &topology::Container, framed: bool) -> Container {
                 rows,
             }],
             edit: None,
+            settings: false,
+            activity: false,
         },
         id,
         name: container.name.clone(),

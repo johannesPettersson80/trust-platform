@@ -1,29 +1,26 @@
 //! The issues, the banner and the summary strip (specification 25 §5.10 and §5.11).
 //!
-//! - Every fault and warning appears once in the issues list, grouped by its item, each with
-//!   `Show` and its recovery action where one exists. A connection or a device on a fieldbus whose
-//!   health word is `error` is a fault and one whose word is `degraded` a warning; a runtime's
-//!   own failure (a failed start, a refused token, a status that cannot be read, a faulted
-//!   program, or an error the runtime reports itself) is a fault; and a report that cannot be
-//!   read is a fault of the item it names, or of no item. A running runtime whose connection
-//!   fails raises nothing of its own: the connection's issue is the one.
-//! - The banner keeps the simulator's failed start with `Retry` and `Open logs`, the reports that
-//!   cannot be read, and, while the panel draws the simulator for the project, `Start simulator`
-//!   or `Stop simulator`.
-//! - The summary strip counts the computers, the runtimes, the connections the filter shows, the
-//!   runtimes that run, and the faults and warnings of the issues list.
+//! - Every fault and warning is in the issues list once, grouped by its item, with its reason, with
+//!   `Show`, and with what helps where something does. They are the problems that the items' own
+//!   panels show, in the same words. A runtime whose device fails raises nothing of its own, also
+//!   when that stopped its program: the device's issue is the one. A change that waits for a restart is in the list as information.
+//! - A report that cannot be read is a fault of the item it names, or of no item.
+//! - The banner is only for what keeps the canvas from showing the project: a file of it that
+//!   cannot be read, or a runtime whose report cannot. A runtime that is stopped is no news.
+//! - The summary strip says how many runtimes run, and counts the faults and warnings.
 
 use std::collections::BTreeMap;
 
-use super::runtimes;
+use super::story as story_of;
 use super::types::{
     Action, Banner, Computer, Device, DeviceKind, Emphasis, HostEffect, Issue, IssueGroup, Issues,
-    IssuesButton, ItemId, Op, Pane, Runtime, RuntimeIcon, Severity, Summary, Tone, UiOp,
+    IssuesButton, ItemId, Op, Pane, Problem, Runtime, RuntimeIcon, Severity, Summary, Tone, UiOp,
 };
 use crate::inputs::Facts;
 use crate::texts::graph;
 use crate::texts::issues as texts;
-use crate::topology::{self, RuntimeOrigin, SimulatorState, Topology, TopologyIssue};
+use crate::texts::story;
+use crate::topology::{Topology, TopologyIssue};
 
 /// One issue with the item it belongs to.
 struct Raised {
@@ -32,12 +29,12 @@ struct Raised {
     issue: Issue,
 }
 
-/// The severity that a health word raises: a fault for `error`, a warning for `degraded`.
-fn severity_of(health: &str) -> Option<Severity> {
-    match health.trim().to_ascii_lowercase().as_str() {
-        "error" => Some(Severity::Error),
-        "degraded" => Some(Severity::Warning),
-        _ => None,
+/// How severe a problem of this tone is.
+fn severity_of(tone: Tone) -> Severity {
+    match tone {
+        Tone::Error => Severity::Error,
+        Tone::Warning => Severity::Warning,
+        Tone::Ok | Tone::Neutral | Tone::Muted => Severity::Info,
     }
 }
 
@@ -93,7 +90,7 @@ fn raised(
     name: &str,
     id: String,
     severity: Severity,
-    text: String,
+    (text, detail): (String, Option<String>),
     recovery: Option<Action>,
 ) -> Raised {
     let (word, tone) = severity_label(severity);
@@ -106,6 +103,7 @@ fn raised(
             severity_word: word.to_owned(),
             severity_tone: tone,
             text,
+            detail,
             show: item.map(show),
             recovery,
         },
@@ -136,7 +134,7 @@ impl<'a> Reports<'a> {
                 name,
                 format!("report:{index}"),
                 Severity::Error,
-                issue.text.clone(),
+                (issue.text.clone(), None),
                 None,
             ));
         }
@@ -151,35 +149,30 @@ pub(crate) fn issues(
     computers: &[Computer],
     devices: &[Device],
 ) -> Issues {
-    let runtimes: BTreeMap<&str, &topology::Runtime> = topology
-        .runtimes()
-        .map(|runtime| (runtime.id.as_str(), runtime))
-        .collect();
     let mut reports = Reports::new(&topology.issues);
     let mut raised_issues = Vec::new();
     for card in computers.iter().flat_map(|computer| &computer.runtimes) {
         reports.take(&card.id, &card.name, &mut raised_issues);
-        if let Some(runtime) = runtimes.get(card.id.as_str()) {
-            raised_issues.extend(runtime_fault(runtime, card, facts));
-        }
+        let own = card.inspector.problem.as_ref();
+        let own = own.filter(|_| story_of::stopped_by(card).is_none());
+        raised_issues.extend(problem_of(&card.id, &card.name, own));
         for connection in &card.connections {
             reports.take(&connection.id, &connection.name, &mut raised_issues);
-            let endpoint = runtimes.get(card.id.as_str()).and_then(|runtime| {
-                runtime
-                    .endpoints
+            let name = &connection.inspector.title;
+            raised_issues.extend(problem_of(
+                &connection.id,
+                name,
+                connection.inspector.problem.as_ref(),
+            ));
+            raised_issues.extend(
+                devices
                     .iter()
-                    .find(|endpoint| endpoint.id == connection.id.as_str())
-            });
-            if let Some(endpoint) = endpoint {
-                raised_issues.extend(item_issue(
-                    &connection.id,
-                    &connection.name,
-                    "fleet",
-                    &endpoint.health,
-                    &endpoint.detail,
-                ));
-                raised_issues.extend(subdevice_issues(endpoint, devices));
-            }
+                    .filter(|device| {
+                        device.kind == DeviceKind::SubDevice
+                            && connection.subdevices.contains(&device.id)
+                    })
+                    .filter_map(device_issue),
+            );
         }
     }
     for device in devices
@@ -200,74 +193,39 @@ pub(crate) fn issues(
     grouped(general)
 }
 
-/// The issue of a connection or of a device on a fieldbus: a fault for `error`, a warning for
-/// `degraded`, with its name and detail.
-fn item_issue(item: &ItemId, name: &str, kind: &str, health: &str, detail: &str) -> Option<Raised> {
-    let severity = severity_of(health)?;
-    let detail = detail.trim();
-    let text = if detail.is_empty() {
-        graph::health_word(health)
-    } else {
-        detail.to_owned()
-    };
+/// The issue of an item with a problem of its own, in the words of its panel.
+fn problem_of(item: &ItemId, name: &str, problem: Option<&Problem>) -> Option<Raised> {
+    let problem = problem?;
     Some(raised(
         Some(item),
         name,
-        format!("{kind}:{}", item.as_str()),
-        severity,
-        texts::item_issue(name, &text),
-        None,
+        format!("item:{}", item.as_str()),
+        severity_of(problem.tone),
+        (problem.title.clone(), problem.text.clone()),
+        problem.fix.first().cloned(),
     ))
 }
 
-/// The issues of the devices on the bus of `endpoint`.
-fn subdevice_issues(endpoint: &topology::Endpoint, devices: &[Device]) -> Vec<Raised> {
-    endpoint
-        .children
-        .iter()
-        .filter_map(|child| {
-            let id = super::devices::subdevice_id(&endpoint.id, &child.id);
-            let device = devices.iter().find(|device| device.id == id)?;
-            item_issue(
-                &device.id,
-                &device.name,
-                "device",
-                &child.health,
-                &child.detail,
-            )
-        })
-        .collect()
-}
-
-/// A runtime's own failure (specification 25 §5.10): its card shows the error tone and that tone
-/// does not only roll up its connections. Its text is the runtime's own detail when the runtime
-/// reports the error, else its state; after a failed start the simulator offers `Retry`, and
-/// after a refused token the runtime offers its credential recovery.
-fn runtime_fault(runtime: &topology::Runtime, card: &Runtime, facts: &Facts) -> Option<Raised> {
-    let own_error = runtime.health.trim().eq_ignore_ascii_case("error");
-    if card.state.tone != Tone::Error || (card.state.word == graph::ERROR && !own_error) {
-        return None;
-    }
-    let detail = runtimes::clean_detail(&runtime.detail);
-    let text = if own_error && !detail.is_empty() {
-        detail
-    } else {
-        card.state.word.clone()
-    };
-    let recovery = card
-        .inspector
-        .primary
-        .iter()
-        .find(|action| action.id == "set_auth_token" && action.enabled)
-        .cloned()
-        .or_else(|| (facts.simulator_failed && card.icon == RuntimeIcon::Simulator).then(retry));
+/// The issue of a device on a fieldbus that reports a fault or a warning.
+fn device_issue(device: &Device) -> Option<Raised> {
+    let state = device
+        .status
+        .as_ref()
+        .filter(|state| matches!(state.tone, Tone::Error | Tone::Warning))?;
     Some(raised(
-        Some(&card.id),
-        &card.name,
-        format!("runtime:{}", card.id.as_str()),
-        Severity::Error,
-        texts::item_issue(&card.name, &text),
-        recovery,
+        Some(&device.id),
+        &device.name,
+        format!("item:{}", device.id.as_str()),
+        severity_of(state.tone),
+        (
+            device
+                .detail
+                .as_deref()
+                .and_then(story::sentence)
+                .unwrap_or_else(|| state.word.clone()),
+            None,
+        ),
+        None,
     ))
 }
 
@@ -278,7 +236,7 @@ fn report_issue(index: usize, issue: &TopologyIssue) -> Raised {
         texts::GENERAL,
         format!("report:{index}"),
         Severity::Error,
-        issue.text.clone(),
+        (issue.text.clone(), None),
         None,
     )
 }
@@ -305,7 +263,10 @@ fn general_issues(topology: &Topology, facts: &Facts, computers: &[Computer]) ->
             texts::GENERAL,
             "runtime:simulator".to_owned(),
             Severity::Error,
-            texts::item_issue(texts::SIMULATOR, failure.trim()),
+            (
+                texts::SIMULATOR_FAILED.to_owned(),
+                Some(failure.trim().to_owned()),
+            ),
             Some(retry()),
         ));
     }
@@ -359,8 +320,8 @@ fn count_u32(count: usize) -> u32 {
     u32::try_from(count).unwrap_or(u32::MAX)
 }
 
-/// The summary strip (specification 25 §5.11): the computers, the runtimes, the connections that
-/// the filter shows, the runtimes that run, and the faults and warnings of the issues list.
+/// The summary strip (specification 25 §5.11): how many runtimes run, and the faults and warnings
+/// of the issues list.
 pub(crate) fn summary(computers: &[Computer], running: usize, issues: &Issues) -> Summary {
     let runtimes: Vec<&Runtime> = computers
         .iter()
@@ -373,22 +334,16 @@ pub(crate) fn summary(computers: &[Computer], running: usize, issues: &Issues) -
         .count();
     let faults = issues.button.faults;
     let warnings = issues.button.warnings;
-    let widen = |count: u32| usize::try_from(count).unwrap_or(usize::MAX);
     Summary {
-        text: texts::summary(
-            computers.len(),
-            runtimes.len(),
-            connections,
-            running,
-            widen(faults),
-            widen(warnings),
-        ),
+        text: texts::summary(runtimes.len(), running),
         computers: count_u32(computers.len()),
         runtimes: count_u32(runtimes.len()),
         connections: count_u32(connections),
         running: count_u32(running),
         faults,
         warnings,
+        faults_text: texts::faults(faults),
+        warnings_text: texts::warnings(warnings),
         open_issues: action(
             "open_issues",
             graph::OPEN_ISSUES,
@@ -400,25 +355,9 @@ pub(crate) fn summary(computers: &[Computer], running: usize, issues: &Issues) -
     }
 }
 
-/// The banner (specification 25 §5.10 and §5.16): the simulator's failed start with `Retry` and
-/// `Open logs`; else the reports that cannot be read; else, while the panel draws the simulator
-/// for the project, whether it is stopped or runs, with `Start simulator` or `Stop simulator`.
-pub(crate) fn banner(topology: &Topology, facts: &Facts) -> Option<Banner> {
-    if let Some(failure) = facts.simulator_failure.as_deref() {
-        return Some(Banner {
-            tone: Tone::Error,
-            text: failure.trim().to_owned(),
-            actions: vec![
-                retry(),
-                action(
-                    "open_logs",
-                    texts::OPEN_LOGS,
-                    Emphasis::Secondary,
-                    host(HostEffect::OpenDebugLog),
-                ),
-            ],
-        });
-    }
+/// The banner (specification 25 §5.10 and §5.16): what keeps the canvas from showing the whole
+/// project, with the reason. Nothing else is worth a line across the canvas.
+pub(crate) fn banner(topology: &Topology) -> Option<Banner> {
     let unread = |project: bool| {
         topology
             .issues
@@ -428,49 +367,14 @@ pub(crate) fn banner(topology: &Topology, facts: &Facts) -> Option<Banner> {
             .collect::<Vec<_>>()
             .join("; ")
     };
-    let peers = unread(false);
-    let problems: Vec<String> = [
-        unread(true),
-        if peers.is_empty() {
-            peers
-        } else {
-            texts::peer_topology_degraded(&peers)
-        },
-    ]
-    .into_iter()
-    .filter(|text| !text.is_empty())
-    .collect();
-    if !problems.is_empty() {
-        return Some(Banner {
-            tone: Tone::Error,
-            text: problems.join("; "),
-            actions: Vec::new(),
-        });
-    }
-    let drawn = topology
-        .runtimes()
-        .any(|runtime| runtime.origin == RuntimeOrigin::SimulatorFallback);
-    match facts.simulator {
-        SimulatorState::NotStarted if drawn => Some(Banner {
-            tone: Tone::Neutral,
-            text: texts::SIMULATOR_IS_STOPPED.to_owned(),
-            actions: vec![action(
-                "start_simulator",
-                texts::START_SIMULATOR,
-                Emphasis::Primary,
-                host(HostEffect::StartSimulator),
-            )],
-        }),
-        SimulatorState::Running if drawn => Some(Banner {
-            tone: Tone::Neutral,
-            text: texts::SIMULATOR_RUNNING.to_owned(),
-            actions: vec![action(
-                "stop_simulator",
-                texts::STOP_SIMULATOR,
-                Emphasis::Secondary,
-                host(HostEffect::StopSession),
-            )],
-        }),
-        _ => None,
-    }
+    let text = [unread(true), unread(false)]
+        .into_iter()
+        .filter(|text| !text.is_empty())
+        .collect::<Vec<_>>()
+        .join("; ");
+    (!text.is_empty()).then(|| Banner {
+        tone: Tone::Error,
+        text,
+        actions: Vec::new(),
+    })
 }

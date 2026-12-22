@@ -1,12 +1,10 @@
 //! The add dialog (specification 25 §5.9 and §5.14): what `+ Add` offers for the runtime it adds
 //! to. Its catalog comes from that runtime when it served one, and else from the tool's own.
 //!
-//! - The target: the selected runtime, else the simulator, else the first runtime shown. A
-//!   runtime's menu and its `Add connection` slot open the dialog for that runtime by selecting
-//!   it.
-//! - `Runtimes` first: connecting a runtime that already runs, running another runtime on this
-//!   computer, one entry per chip of truST's chip files, and the installation over SSH and the
-//!   runtime in Docker, which come later and say so.
+//! - The target: the runtime whose menu or free place opened the dialog, else the selected one, else
+//!   the simulator, else the first runtime shown.
+//! - `Runtimes` first: another computer, one entry per chip of truST's chip files, one more runtime
+//!   on this computer, and a runtime that runs already.
 //! - The catalog's groups in their canonical order, without the empty ones. `discovery` is never
 //!   an entry, and a protocol that no group holds is never dropped: it goes last into the advanced
 //!   `Other choices`.
@@ -16,33 +14,35 @@ use std::collections::BTreeSet;
 
 use serde_json::{json, Map, Value};
 
-use super::forms::{Catalog, CatalogProtocol, FormRequest, RuntimeSetup};
+use super::forms::{self, Catalog, CatalogProtocol, FormRequest, RuntimeSetup};
 use crate::gather::Gathered;
 use crate::inputs::Facts;
+use crate::plants;
 use crate::request::ViewRequest;
 use crate::texts::forms as texts;
 use crate::texts::graph;
-use crate::topology::{self, Topology};
+use crate::texts::plants as plant_texts;
+use crate::topology::{self, RuntimeOrigin, Topology};
 use crate::view::chips;
 use crate::view::lifecycle::Owner;
 use crate::view::runtimes;
+use crate::view::states;
 use crate::view::types::{
-    Action, AddDialog, AddEntry, AddGroup, AdvancedToggle, Emphasis, ItemId, Op, QuickStart,
-    RuntimeRef,
+    Action, AddDialog, AddEntry, AddGroup, AdvancedToggle, Emphasis, ItemId, Op,
+    Pane, QuickStart, RuntimeRef, UiOp,
 };
 
 /// A runtime that the dialog can add to.
-struct Candidate<'a> {
+pub(crate) struct Candidate<'a> {
     /// Its identity and its name as its card shows it.
-    reference: RuntimeRef,
+    pub(crate) reference: RuntimeRef,
     /// The runtime.
     runtime: &'a topology::Runtime,
     /// Whether it is the simulator.
     simulator: bool,
 }
 
-/// The add dialog of the view: for the runtime that `request` selects, else for the simulator,
-/// else for the first runtime of `topology`.
+/// The add dialog of the view, for the runtime that `request` names or selects.
 pub(crate) fn add_dialog(
     topology: &Topology,
     facts: &Facts,
@@ -50,7 +50,8 @@ pub(crate) fn add_dialog(
     request: &ViewRequest,
 ) -> AddDialog {
     let candidates = candidates(topology, facts);
-    let target = add_target(&candidates, request.view.selected.as_deref());
+    let chosen = request.view.adding_to.as_deref();
+    let target = add_target(&candidates, chosen.or(request.view.selected.as_deref()));
     let catalog = Catalog::for_runtime(
         gathered,
         target.and_then(|target| target.runtime.control_endpoint.as_deref()),
@@ -62,14 +63,25 @@ pub(crate) fn add_dialog(
         .iter()
         .map(|candidate| candidate.reference.clone())
         .collect();
+    if let Some(folder) = &facts.project_folder
+        && let Some(name) = folder.file_name()
+    {
+        dialog.title = graph::add_to(&name.to_string_lossy());
+    }
     dialog.runtimes.entries = runtime_entries();
     let Some(catalog) = catalog else {
         dialog.catalog_state = Some(texts::CATALOG_UNAVAILABLE.to_owned());
         return dialog;
     };
-    dialog.groups = groups(&catalog, reference);
+    let serving = serving(&candidates, target).map(|candidate| &candidate.reference);
+    dialog.groups = groups(&catalog, reference, serving);
     if dialog.groups.is_empty() {
         dialog.catalog_state = Some(texts::NO_TYPES.to_owned());
+    }
+    if let Some(target) = target {
+        let simulation = simulation(target, facts);
+        let ordinary = dialog.groups.iter().take_while(|group| !group.advanced);
+        dialog.groups.insert(ordinary.count(), simulation);
     }
     dialog.advanced_toggle = advanced_toggle(&dialog.groups);
     if let Some(target) = target.filter(|target| target.runtime.endpoints.is_empty()) {
@@ -78,12 +90,14 @@ pub(crate) fn add_dialog(
     dialog
 }
 
-/// Every runtime of the topology, in the order of the computers' cards.
-fn candidates<'a>(topology: &'a Topology, facts: &Facts) -> Vec<Candidate<'a>> {
+/// Every runtime that can get a device, in the order of the computers' cards: all but those that only another
+/// one or an announcement speaks of, which nobody has connected yet.
+pub(crate) fn candidates<'a>(topology: &'a Topology, facts: &Facts) -> Vec<Candidate<'a>> {
     topology
         .hosts
         .iter()
         .flat_map(topology::Host::all_runtimes)
+        .filter(|runtime| runtime.origin != RuntimeOrigin::Discovered)
         .map(|runtime| {
             let owner = runtimes::owner(runtime, facts);
             Candidate {
@@ -98,19 +112,33 @@ fn candidates<'a>(topology: &'a Topology, facts: &Facts) -> Vec<Candidate<'a>> {
         .collect()
 }
 
-/// The runtime that the dialog adds to: the selected one, else the simulator, else the first.
-fn add_target<'c, 'a>(
+/// The runtime that the dialog adds to: the `chosen` one, else the simulator, else the first.
+pub(crate) fn add_target<'c, 'a>(
     candidates: &'c [Candidate<'a>],
-    selected: Option<&str>,
+    chosen: Option<&str>,
 ) -> Option<&'c Candidate<'a>> {
-    selected
-        .and_then(|selected| {
+    chosen
+        .and_then(|chosen| {
             candidates
                 .iter()
-                .find(|candidate| candidate.reference.id.as_str() == selected)
+                .find(|candidate| candidate.reference.id.as_str() == chosen)
         })
         .or_else(|| candidates.iter().find(|candidate| candidate.simulator))
         .or_else(|| candidates.first())
+}
+
+/// The runtime that a service is added to: `target`, unless it is the simulator, which serves
+/// nobody, and another runtime does: the run target, else one of this computer.
+fn serving<'c, 'a>(
+    candidates: &'c [Candidate<'a>],
+    target: Option<&'c Candidate<'a>>,
+) -> Option<&'c Candidate<'a>> {
+    let serves = || candidates.iter().filter(|candidate| !candidate.simulator);
+    target
+        .filter(|target| !target.simulator)
+        .or_else(|| serves().find(|candidate| candidate.runtime.run_target))
+        .or_else(|| serves().find(|candidate| candidate.runtime.managed.is_some()))
+        .or(target)
 }
 
 fn enabled(id: &str, label: &str, op: Op) -> Action {
@@ -125,14 +153,6 @@ fn enabled(id: &str, label: &str, op: Op) -> Action {
     }
 }
 
-/// The action that opens the form of `request`.
-fn open_form(request: &FormRequest) -> Op {
-    Op::Rust {
-        action: "form.open".to_owned(),
-        payload: request.payload(),
-    }
-}
-
 fn entry(id: &str, title: &str, badge: &str, purpose: &str, action: Action) -> AddEntry {
     AddEntry {
         protocol: id.to_owned(),
@@ -143,13 +163,14 @@ fn entry(id: &str, title: &str, badge: &str, purpose: &str, action: Action) -> A
     }
 }
 
-/// The entries of `Runtimes` (specification 25 §5.2 and §5.14).
-fn runtime_entries() -> Vec<AddEntry> {
-    let computer = |id: &str, title: &str, purpose: &str, setup: RuntimeSetup| {
-        let op = open_form(&FormRequest {
-            setup: Some(setup),
-            ..FormRequest::default()
-        });
+/// The entry of one more runtime on this computer.
+pub(crate) const LOCAL_RUNTIME: &str = "runtime.local";
+
+/// The entries of `Runtimes` (specification 25 §5.2 and §5.14): another computer, the chips that
+/// truST's firmware can be installed on from here, one more runtime on this computer, and a runtime
+/// that runs already.
+pub(crate) fn runtime_entries() -> Vec<AddEntry> {
+    let computer = |id: &str, title: &str, purpose: &str, op: Op| {
         entry(
             id,
             title,
@@ -158,59 +179,41 @@ fn runtime_entries() -> Vec<AddEntry> {
             enabled(id, title, op),
         )
     };
-    let later = |id: &str, title: &str, purpose: &str, request: &str| {
-        let op = Op::Rust {
-            action: request.to_owned(),
-            payload: json!({}),
-        };
-        let action = Action {
-            enabled: false,
-            reason: Some(texts::LATER_RELEASE.to_owned()),
-            emphasis: Emphasis::Quiet,
-            ..enabled(id, title, op)
-        };
-        entry(id, title, graph::KIND_COMPUTER, purpose, action)
-    };
-    let mut entries = vec![
-        computer(
-            "runtime.connect",
-            texts::CONNECT_EXISTING_RUNTIME,
-            texts::CONNECT_EXISTING_DETAIL,
-            RuntimeSetup::Connect,
-        ),
-        computer(
-            "runtime.local",
-            texts::RUN_LOCAL_RUNTIME,
-            texts::RUN_LOCAL_DETAIL,
-            RuntimeSetup::Local,
-        ),
-    ];
-    entries.extend(chips::all().iter().map(|chip| {
+    let mut entries = vec![computer(
+        "computer",
+        texts::ANOTHER_COMPUTER,
+        texts::ANOTHER_COMPUTER_DETAIL,
+        forms::setup(RuntimeSetup::Computer),
+    )];
+    let installable = chips::all().iter().filter(|chip| chips::installable(chip));
+    entries.extend(installable.map(|chip| {
         let id = format!("chip.{}", chip.identity.name);
-        let op = Op::Rust {
-            action: "runtime.install_chip".to_owned(),
-            payload: json!({ "chip": chip.identity.name }),
-        };
         entry(
             &id,
             &chip.identity.model,
             graph::KIND_CHIP,
             &chip_purpose(&chip.interfaces),
-            enabled(&id, &chip.identity.model, op),
+            enabled(
+                &id,
+                &chip.identity.model,
+                forms::install_on(&chip.identity.name, None),
+            ),
         )
     }));
-    entries.push(later(
-        "runtime.ssh",
-        texts::INSTALL_OVER_SSH,
-        texts::INSTALL_OVER_SSH_DETAIL,
-        "runtime.install_ssh",
-    ));
-    entries.push(later(
-        "runtime.docker",
-        texts::RUN_IN_DOCKER,
-        texts::RUN_IN_DOCKER_DETAIL,
-        "runtime.run_docker",
-    ));
+    entries.extend([
+        computer(
+            LOCAL_RUNTIME,
+            texts::RUN_LOCAL_RUNTIME,
+            texts::RUN_LOCAL_DETAIL,
+            forms::setup(RuntimeSetup::Local),
+        ),
+        computer(
+            "runtime.connect",
+            texts::CONNECT_EXISTING_RUNTIME,
+            texts::CONNECT_EXISTING_DETAIL,
+            forms::setup(RuntimeSetup::Connect),
+        ),
+    ]);
     entries
 }
 
@@ -232,7 +235,18 @@ fn chip_purpose(interfaces: &trust_chips::Interfaces) -> String {
 /// The catalog's groups in their canonical order, each without the protocols the catalog lacks
 /// and left out when empty, then `Other choices` with every protocol that no group holds,
 /// except `discovery` (specification 25 §5.9). The canvas's add picker shows the same groups.
-pub(crate) fn groups(catalog: &Catalog, target: Option<&RuntimeRef>) -> Vec<AddGroup> {
+pub(crate) fn groups(
+    catalog: &Catalog,
+    target: Option<&RuntimeRef>,
+    serving: Option<&RuntimeRef>,
+) -> Vec<AddGroup> {
+    let on = |protocol: &CatalogProtocol| {
+        if states::is_service(&protocol.id) {
+            serving
+        } else {
+            target
+        }
+    };
     let mut placed = BTreeSet::from(["discovery"]);
     let mut groups = Vec::new();
     for group in &catalog.groups {
@@ -242,7 +256,7 @@ pub(crate) fn groups(catalog: &Catalog, target: Option<&RuntimeRef>) -> Vec<AddG
             .filter_map(|id| catalog.protocol(id))
             .map(|protocol| {
                 placed.insert(protocol.id.as_str());
-                protocol_entry(protocol, target)
+                protocol_entry(protocol, on(protocol))
             })
             .collect();
         if !entries.is_empty() {
@@ -257,7 +271,7 @@ pub(crate) fn groups(catalog: &Catalog, target: Option<&RuntimeRef>) -> Vec<AddG
         .protocols
         .iter()
         .filter(|protocol| !placed.contains(protocol.id.as_str()))
-        .map(|protocol| protocol_entry(protocol, target))
+        .map(|protocol| protocol_entry(protocol, on(protocol)))
         .collect();
     if !other.is_empty() {
         groups.push(AddGroup {
@@ -284,7 +298,7 @@ fn protocol_entry(protocol: &CatalogProtocol, target: Option<&RuntimeRef>) -> Ad
             protocol.purpose.clone(),
         ),
     };
-    let op = open_form(&FormRequest {
+    let op = forms::opened(&FormRequest {
         protocol: Some(protocol.id.clone()),
         runtime: target.map(|target| target.id.0.clone()),
         ..FormRequest::default()
@@ -295,6 +309,35 @@ fn protocol_entry(protocol: &CatalogProtocol, target: Option<&RuntimeRef>) -> Ad
         title,
         badge,
         purpose,
+    }
+}
+
+/// What takes the place of the hardware that the program controls (specification 47 §3).
+fn simulation(target: &Candidate<'_>, facts: &Facts) -> AddGroup {
+    let endpoint = target.runtime.control_endpoint.as_deref();
+    let here = runtimes::folder(target.runtime, facts, endpoint).is_some();
+    let open = Op::Ui {
+        ui: UiOp::Open {
+            pane: Pane::Plant {
+                runtime: target.reference.id.clone(),
+                plant: None,
+            },
+        },
+    };
+    AddGroup {
+        label: plant_texts::GROUP.to_owned(),
+        advanced: false,
+        entries: vec![entry(
+            plants::PROTOCOL,
+            plant_texts::PLANT,
+            plant_texts::BADGE,
+            plant_texts::PURPOSE,
+            Action {
+                enabled: here,
+                reason: (!here).then(|| plant_texts::PROJECT_ELSEWHERE.to_owned()),
+                ..enabled(plants::PROTOCOL, plant_texts::PLANT, open)
+            },
+        )],
     }
 }
 
@@ -349,7 +392,7 @@ fn quick_starts(catalog: &Catalog, target: &RuntimeRef) -> Vec<QuickStart> {
                 Value::Object(values) if !values.is_empty() => Some(values),
                 _ => None::<Map<String, Value>>,
             };
-            let op = open_form(&FormRequest {
+            let op = forms::opened(&FormRequest {
                 protocol: Some(protocol.to_owned()),
                 runtime: Some(target.id.0.clone()),
                 prefill,

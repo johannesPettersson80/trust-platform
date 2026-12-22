@@ -34,7 +34,8 @@ fn editor(catalog: &Catalog, protocol: &str, list: &str) -> ListEditor {
         catalog,
         runtime: &runtime,
         runtime_choices: &[],
-        reachable: true,
+        simulator: false,
+        asks: true,
         prefill: None,
         connection: None,
     };
@@ -109,8 +110,8 @@ fn allowed_client_item_round_trips_and_the_parser_accepts_it() {
         shown,
         [
             ("ams_net_id", "AMS Net ID", vec![]),
-            ("source_ip", "Source IP", vec!["source_cidr"]),
-            ("source_cidr", "Source CIDR", vec!["source_ip"]),
+            ("source_ip", "IP address", vec!["source_cidr"]),
+            ("source_cidr", "Network", vec!["source_ip"]),
         ]
     );
     let ads_server = protocol(&catalog, "ads_server");
@@ -131,7 +132,7 @@ fn allowed_client_item_round_trips_and_the_parser_accepts_it() {
     client["ams_net_id"] = json!("5.23.91.12.1.1");
     assert_eq!(
         submit(json!([client]), false),
-        refused("clients", "Enter Source IP or Source CIDR.")
+        refused("clients", "Enter IP address or Network.")
     );
     client["source_ip"] = json!("192.168.10.50");
     let params = submit(json!([client]), false).expect("a filled-in client");
@@ -153,7 +154,7 @@ fn allowed_client_item_round_trips_and_the_parser_accepts_it() {
                        "source_cidr": "192.168.10.0/24" });
     assert_eq!(
         submit(json!([both]), false),
-        refused("clients", "Enter only one of Source IP and Source CIDR.")
+        refused("clients", "Enter only one of IP address and Network.")
     );
     assert!(runtime_validates("ads_server", &form(json!([both]), false)).is_err());
     let neither = json!({ "ams_net_id": "5.23.91.12.1.1" });
@@ -320,4 +321,80 @@ fn cpu_index_item_round_trips_and_the_parser_accepts_it() {
         "the items round-trip as numbers"
     );
     assert_eq!(runtime_validates("realtime_t0", &params), Ok(()));
+}
+
+/// `[[io.drivers]]` of `can` (specification 11 §6.5): a message is entered as the manual of a device
+/// writes it, `0x181`, and its number stands in the file. Catches a form that saves the text, which
+/// the driver refuses, one that sends an empty optional number, and an error that does not say which
+/// of five values it is about.
+#[test]
+fn a_can_message_is_entered_as_the_manual_of_a_device_writes_it() {
+    let catalog = catalog();
+    let messages = editor(&catalog, "can", "receive");
+    let property = |key: &str| {
+        messages
+            .properties
+            .iter()
+            .find(|property| property.key == key)
+            .unwrap_or_else(|| panic!("the property {key}"))
+    };
+    assert_eq!(property("id").kind, FieldKind::Number);
+    assert_eq!(property("id").placeholder.as_deref(), Some("0x181"));
+    assert_eq!(property("extended").kind, FieldKind::Boolean);
+    assert_eq!(messages.item_template["length"], "8", "nearly every message");
+
+    let can = protocol(&catalog, "can");
+    let submit = |message: &Value| {
+        coerce_submission(
+            can,
+            &object(json!({ "line": "can0", "bitrate": "500000", "receive": [message] })),
+        )
+    };
+    let mut message = messages.item_template.clone();
+    assert_eq!(
+        submit(&message),
+        refused("receive", "Message ID is required.")
+    );
+    message["id"] = json!("0x181");
+    message["address"] = json!("%IB16");
+    let params = submit(&message).expect("a filled-in message");
+    assert_eq!(
+        params["receive"],
+        json!([{ "id": 385, "address": "%IB16", "length": 8 }])
+    );
+    assert_eq!(params["bitrate"], json!(500_000));
+    assert_eq!(runtime_validates("can", &params), Ok(()));
+
+    message["extended"] = json!(true);
+    message["timeout_ms"] = json!(" 100 ");
+    let params = submit(&message).expect("a message with everything");
+    assert_eq!(params["receive"][0]["extended"], json!(true));
+    assert_eq!(params["receive"][0]["timeout_ms"], json!(100));
+    assert_eq!(runtime_validates("can", &params), Ok(()));
+
+    message["length"] = json!("eight");
+    assert_eq!(
+        submit(&message),
+        refused("receive", "Enter a whole number for Bytes.")
+    );
+}
+
+/// The bit rates of a CAN bus are a choice whose value is a number in the file. Catches a rate that
+/// is saved as text, and one that no bus runs at.
+#[test]
+fn a_number_with_choices_is_one_of_them() {
+    let catalog = catalog();
+    let can = protocol(&catalog, "can");
+    let submit = |rate: Value| {
+        coerce_submission(can, &object(json!({ "line": "can0", "bitrate": rate })))
+            .map(|params| params["bitrate"].clone())
+    };
+    assert_eq!(submit(json!("250000")), Ok(json!(250_000)));
+    assert_eq!(submit(json!(1_000_000)), Ok(json!(1_000_000)));
+    for rate in [json!("123456"), json!(""), json!("fast")] {
+        assert_eq!(
+            submit(rate).expect_err("no rate of a bus")[0].message,
+            "Choose a listed value."
+        );
+    }
 }

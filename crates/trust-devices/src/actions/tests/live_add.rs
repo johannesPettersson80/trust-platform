@@ -1,6 +1,6 @@
-//! `Apply to running runtime` of the panel's add form adds the device to the running runtime as
-//! the form's Save adds it to the project's files, and selects the connection that it added
-//! (specification 25 §5.9 and §5.14; checklist G554).
+//! The add form's Save on a running runtime whose project is not on this computer: it adds the
+//! device to that runtime and selects the connection that it added (specification 25 §5.9 and
+//! §5.14; checklist G554).
 
 use std::time::Instant;
 
@@ -18,15 +18,14 @@ use crate::view::types::{Form, HostEffect, ItemId, Op};
 
 /// The second Modbus TCP connection, `modbus_tcp:1`, of the project's runtime `line` on
 /// `host:line-pc` that answered at its control endpoint `endpoint`:
-/// `["endpoint","host:line-pc",null,"line","endpoint:line:modbus_tcp:1",endpoint]`.
+/// `["endpoint","panel",null,"at:<endpoint>","endpoint:at:<endpoint>:modbus_tcp:1"]`.
 fn second_coupler(endpoint: &str) -> ItemId {
     ItemId(topology::encode(&[
         Some("endpoint"),
-        Some("host:line-pc"),
+        Some("panel"),
         None,
-        Some("line"),
-        Some("endpoint:line:modbus_tcp:1"),
-        Some(endpoint),
+        Some(&format!("at:{endpoint}")),
+        Some(&format!("endpoint:at:{endpoint}:modbus_tcp:1")),
     ]))
 }
 
@@ -45,16 +44,16 @@ fn add_form(session: &mut Session, runtime: &str, protocol: &str) -> Form {
     reply.form.expect("form.open answers the add form")
 }
 
-/// `Apply to running runtime` of `form` with `values`, as the panel sends it, with the token that
-/// the extension stored for the control endpoint of `runtime`.
-fn apply(form: &Form, values: &Value, runtime: &FakeRuntime) -> ActRequest {
+/// Save of `form` with `values`, as the panel sends it, with the token that the extension stored
+/// for the control endpoint of `runtime`.
+fn save(form: &Form, values: &Value, runtime: &FakeRuntime) -> ActRequest {
     let button = form
         .buttons
         .iter()
-        .find(|button| button.id == "apply_live")
-        .expect("the form's Apply to running runtime button");
+        .find(|button| button.id == "save")
+        .expect("the form's Save button");
     let Op::Rust { action, payload } = &button.op else {
-        panic!("Apply to running runtime performs a Rust action");
+        panic!("Save performs a Rust action");
     };
     let mut pressed = request(action, payload.clone());
     pressed.values = values.as_object().cloned().expect("the form's values");
@@ -74,15 +73,14 @@ fn running(answer: Value) -> FakeRuntime {
 }
 
 #[test]
-fn the_add_forms_apply_adds_a_second_device_and_selects_it() {
-    // Specification 25 §5.9: "The add form's Save and `Apply to running runtime` apply `add` to a
-    // protocol that holds several instances and can be added to"; §5.14: the panel's form column
-    // keeps §5.4 and §5.9, so a successful Apply of the add form closes it and selects the
-    // connection that it added. The running runtime `line` holds one Modbus TCP connection; the add
-    // form applies a second device at 10.0.0.9:502, unit 9, and the runtime answers that it added
+fn the_add_forms_save_adds_a_second_device_and_selects_it() {
+    // Specification 25 §5.9: the add form's Save applies `add` to a protocol that holds several
+    // instances and can be added to; §5.14: a successful Save of the add form closes it and selects
+    // the connection that it added. The running runtime `line` holds one Modbus TCP connection; the add
+    // form saves a second device at 10.0.0.9:502, unit 9, and the runtime answers that it added
     // `modbus_tcp:1`. A wrong implementation sends `upsert` without an instance, which the runtime
     // applies to its first Modbus TCP connection, or leaves the add form open, so that a second
-    // Apply or a Save adds the device again.
+    // Save adds the device again.
     let runtime = running(json!({
         "schema_version": 1, "protocol": "modbus_tcp", "driver": "modbus-tcp", "action": "add",
         "applied": true, "lifecycle_effect": "restart_required", "message": SAVED,
@@ -98,7 +96,7 @@ fn the_add_forms_apply_adds_a_second_device_and_selects_it() {
 
     let reply = act(
         session,
-        apply(
+        save(
             &form,
             &json!({ "address": "10.0.0.9:502", "unit_id": 9 }),
             &runtime,
@@ -118,7 +116,7 @@ fn the_add_forms_apply_adds_a_second_device_and_selects_it() {
     );
     assert_eq!(
         reply.notice.as_ref().map(|notice| notice.text.as_str()),
-        Some(SAVED)
+        Some("Saved in line.")
     );
     assert!(reply.close_pane, "the add form closes");
     assert_eq!(
@@ -130,7 +128,7 @@ fn the_add_forms_apply_adds_a_second_device_and_selects_it() {
 }
 
 #[test]
-fn the_add_form_of_a_server_applies_its_section() {
+fn the_add_form_of_a_server_writes_its_section() {
     // Specification 25 §5.9: a protocol that cannot be added to, such as the OPC UA server that
     // one section of runtime.toml configures, is applied with `upsert`, and its add form closes.
     // A wrong implementation sends `add`, an action that the runtime's catalog does not offer for
@@ -149,7 +147,7 @@ fn the_add_form_of_a_server_applies_its_section() {
 
     let reply = act(
         session,
-        apply(&form, &json!({ "listen": "0.0.0.0:4840" }), &runtime),
+        save(&form, &json!({ "listen": "0.0.0.0:4840" }), &runtime),
     );
 
     assert!(reply.ok, "{reply:?}");

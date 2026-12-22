@@ -1,24 +1,26 @@
 //! The connections of every runtime (specification 25 §5.2, §5.4, §5.5, §5.8 and §5.13). Each
 //! is a pill on its runtime with the protocol, its own name, a status dot, the role word of
 //! today's tiles and the `DRAFT` and `Disabled` marks, and an inspector titled with its name that
-//! keeps today's summaries and adds the connector and live rows.
+//! says what its state means, what is wrong and what helps, and what it is set to.
 //!
 //! - `fields`: the summary of the settings from the catalog of the connection's runtime
 //!   (`forms::Catalog`), with each protocol's allowlist and product labels; a secret only says
 //!   whether it is set.
 //! - `servers`: where a server listens, its clients, what proves it and what it exposes.
-//! - `ads_client`: the ADS client's devices, ports, state and settings.
+//! - `clients`: a device whose variables the program reads: the way there and the variables.
 //! - `live`: the connector rows, the live values, the last time seen and the response time.
 //! - `sockets`: a socket block's link name and latest error.
 //!
 //! `Test` needs the connection's runtime to answer; otherwise it stays visible but disabled with
-//! its reason. An OPC UA client of several connections offers one `Test` for each, naming it.
+//! its reason.
 
-pub(crate) mod ads_client;
+mod clients;
 mod fields;
 mod live;
 mod servers;
 mod sockets;
+
+pub(crate) use clients::signals;
 
 use std::collections::BTreeMap;
 
@@ -28,24 +30,30 @@ use super::devices;
 use super::health;
 use super::lifecycle::Owner;
 use super::list;
+use super::refused;
 use super::runtimes;
+use super::states::{self, Reported};
+use super::story::{self, Evidence};
 use super::types::{
-    Action, BrowseKind, Computer, Connection, Emphasis, HoverCard, Inspector, ItemId, Look, Op,
-    Pane, Pill, Row, Section, Tone, UiOp,
+    Action, Computer, Confirm, Connection, Emphasis, HoverCard, Inspector, ItemId, Look, Op, Pill,
+    Problem, Row, Section, Tone, UiOp,
 };
-use crate::gather::Gathered;
+use crate::address::without_scheme;
 use crate::inputs::Facts;
 use crate::panes::browse as browse_pane;
-use crate::panes::forms::{self, Catalog, CatalogProtocol, FormRequest};
+use crate::panes::forms::{self, Catalog, CatalogProtocol, FormRequest, RuntimeSetup};
 use crate::request::IoValue;
 use crate::texts::browse as browse_texts;
+use crate::texts::cards;
 use crate::texts::connections as texts;
+use crate::texts::forms as form_texts;
 use crate::texts::graph;
+use crate::texts::loss::Loss;
+use crate::texts::story as story_texts;
 use crate::topology::{self, Endpoint, Topology};
 use live::Live;
 
 pub(crate) use live::{last_seen, response_time};
-pub(crate) use sockets::link as socket_link;
 
 /// The protocols of local I/O: no wire leaves them.
 const LOCAL_IO: [&str; 3] = ["gpio", "simulated", "loopback"];
@@ -53,13 +61,17 @@ const LOCAL_IO: [&str; 3] = ["gpio", "simulated", "loopback"];
 /// The protocols whose values are the simulator's process image.
 const PROCESS_IMAGE: [&str; 2] = ["simulated", "loopback"];
 
+/// What a runtime reports about a driver that works.
+const HEALTHY: &str = "Driver is healthy.";
+
+/// The actions of a runtime that let its program run.
+const STARTS: [&str; 3] = ["start", "program_start", "program_resume"];
+
 /// What the connections are drawn from besides the topology.
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct Context<'a> {
     /// What the view reads beside the topology.
     pub(crate) facts: &'a Facts,
-    /// The gather, whose catalogs describe the protocols.
-    pub(crate) gathered: &'a Gathered,
     /// The simulator's current I/O values.
     pub(crate) io_values: &'a [IoValue],
     /// The time of the view, in milliseconds since the Unix epoch.
@@ -68,15 +80,9 @@ pub(crate) struct Context<'a> {
 
 impl<'a> Context<'a> {
     /// The context of one view.
-    pub(crate) fn new(
-        facts: &'a Facts,
-        gathered: &'a Gathered,
-        io_values: &'a [IoValue],
-        now_ms: u64,
-    ) -> Self {
+    pub(crate) fn new(facts: &'a Facts, io_values: &'a [IoValue], now_ms: u64) -> Self {
         Self {
             facts,
-            gathered,
             io_values,
             now_ms,
         }
@@ -84,21 +90,39 @@ impl<'a> Context<'a> {
 }
 
 /// The runtime that a connection belongs to.
-struct Owning {
+pub(crate) struct Owning {
     /// The runtime's identity.
     id: ItemId,
     /// The name its card shows.
     name: String,
-    /// Whether it answered `status` this round.
+    /// Whether a device can be asked from where its program reaches it: the runtime answers, or it
+    /// belongs to this computer, which then asks itself, also before anything was started.
+    asks: bool,
+    /// Whether it answered, so that it can be asked about the connections of its program.
     answers: bool,
     /// Whether its program runs, when its state is proven (`runtimes::runs_known`).
     runs: Option<bool>,
+    /// Whether its program stopped on a fault.
+    faulted: bool,
     /// Whether the simulator owns it, so that the simulator's I/O values are its own.
     simulator: bool,
+    /// Whether its project is on this computer.
+    here: bool,
+    /// How many servers each client of its program has.
+    servers: BTreeMap<String, usize>,
+    /// The runtime's own restart, which puts saved settings into use.
+    restart: Option<Action>,
+    /// The runtime's own start, which connects its devices.
+    start: Option<Action>,
 }
 
 /// Fills every runtime card of `computers` with the connections of its runtime.
-pub(crate) fn fill(computers: &mut [Computer], topology: &Topology, context: &Context<'_>) {
+pub(crate) fn fill(
+    computers: &mut [Computer],
+    topology: &Topology,
+    context: &Context<'_>,
+    catalog_for: impl Fn(&topology::Runtime) -> Option<Catalog>,
+) {
     let runtimes: BTreeMap<&str, &topology::Runtime> = topology
         .runtimes()
         .map(|runtime| (runtime.id.as_str(), runtime))
@@ -113,11 +137,30 @@ pub(crate) fn fill(computers: &mut [Computer], topology: &Topology, context: &Co
         let owning = Owning {
             id: card.id.clone(),
             name: card.name.clone(),
-            answers: runtimes::answers(runtime, context.facts),
+            asks: crate::actions::write::can_ask(card),
+            answers: card.answers && card.control_endpoint.is_some(),
             runs: runtimes::runs_known(runtime, context.facts),
+            faulted: card.started && card.state.tone == Tone::Error,
             simulator: runtimes::owner(runtime, context.facts) == Owner::Simulator,
+            here: card.folder.is_some(),
+            servers: servers_of(runtime),
+            restart: card
+                .inspector
+                .secondary
+                .iter()
+                .find(|action| action.id == "restart")
+                .cloned(),
+            start: card
+                .inspector
+                .primary
+                .iter()
+                .find(|action| action.enabled && STARTS.contains(&action.id.as_str()))
+                .map(|start| Action {
+                    label: texts::start_runtime(&card.name),
+                    ..start.clone()
+                }),
         };
-        let catalog = Catalog::for_runtime(context.gathered, runtime.control_endpoint.as_deref());
+        let catalog = catalog_for(runtime);
         card.connections = runtime
             .endpoints
             .iter()
@@ -126,12 +169,27 @@ pub(crate) fn fill(computers: &mut [Computer], topology: &Topology, context: &Co
     }
 }
 
+/// How many servers each client of `runtime` has.
+fn servers_of(runtime: &topology::Runtime) -> BTreeMap<String, usize> {
+    let mut servers = BTreeMap::new();
+    for endpoint in &runtime.endpoints {
+        let protocol = endpoint.protocol.trim();
+        if topology::is_client(protocol) {
+            *servers.entry(protocol.to_owned()).or_default() += 1;
+        }
+    }
+    servers
+}
+
 /// The name a connection is shown with: `Simulated I/O` and `Loopback I/O` for local I/O, whose
 /// role the band shows (specification 25 §5.7), else its own name or its protocol.
 pub(crate) fn display_name(endpoint: &Endpoint) -> String {
     let protocol = endpoint.protocol.trim().to_ascii_lowercase();
     if PROCESS_IMAGE.contains(&protocol.as_str()) {
         return texts::protocol_name(&protocol);
+    }
+    if let Some(name) = sockets::name(endpoint) {
+        return name;
     }
     let name = endpoint.name.trim();
     if name.is_empty() {
@@ -180,31 +238,6 @@ pub(crate) fn role_word(protocol: &str, role: &str) -> String {
     word.to_owned()
 }
 
-/// The role word as the inspector's kind writes it, such as `Client` or `Pub/Sub`.
-fn role_caption(word: &str) -> String {
-    match word {
-        texts::ROLE_PUB_SUB => texts::CAPTION_PUB_SUB.to_owned(),
-        texts::ROLE_IO => texts::ROLE_IO.to_owned(),
-        texts::ROLE_SAME_HOST => texts::CAPTION_SAME_HOST.to_owned(),
-        _ => {
-            let mut characters = word.chars();
-            characters.next().map_or_else(String::new, |first| {
-                format!("{first}{}", characters.as_str().to_lowercase())
-            })
-        }
-    }
-}
-
-/// The `State` row of a connection: the product word of its health and, when it says more, its
-/// detail.
-fn state_text(health: &str, detail: &str) -> String {
-    runtimes::state_row(
-        &graph::health_word(health),
-        health,
-        &runtimes::clean_detail(detail),
-    )
-}
-
 /// A row without a tone, a copy button or the whole width.
 pub(crate) fn row(label: &str, value: impl Into<String>) -> Row {
     Row {
@@ -245,7 +278,17 @@ fn connection(
     let role = endpoint.role.as_deref().unwrap_or_default().trim();
     let health = endpoint.health.trim();
     let draft = health::draft_like(protocol, role, health);
-    let shown = shown(endpoint);
+    let lost = loss(endpoint);
+    let reported = Reported {
+        protocol,
+        role,
+        health,
+        runs: owning.runs,
+        simulator: owning.simulator,
+        lost: lost.is_some(),
+    };
+    let state = states::connection(reported);
+    let shown = shown(endpoint, &state);
     let schema = catalog.and_then(|catalog| catalog.protocol(protocol));
     let io_values: &[IoValue] =
         if owning.simulator && PROCESS_IMAGE.contains(&protocol) && is_connected(health) {
@@ -255,7 +298,7 @@ fn connection(
         };
     let live = Live::of(endpoint, io_values, context.now_ms);
     let connector = live::connector_rows(endpoint.connector.as_ref());
-    let detail = runtimes::clean_detail(&endpoint.detail);
+    let detail = said(endpoint, reported, lost, &owning.name, schema);
     let values = live.values_cell();
     Connection {
         list: list::cells(
@@ -277,10 +320,14 @@ fn connection(
             title: shown.name.clone(),
             rows: hover_rows(&shown, &connector, &detail),
         },
-        inspector: inspector(endpoint, owning, schema, &shown, &connector, &live),
+        inspector: inspector(endpoint, owning, schema, &shown, (reported, lost), &live),
         protocol: protocol.to_owned(),
         params: endpoint.params.clone(),
+        link: sockets::link(endpoint).filter(|_| owning.answers),
         live: shown.live,
+        address: place(endpoint).map(str::to_owned),
+        state,
+        detail: Some(detail).filter(|detail| !detail.is_empty()),
         marks: health::connection_marks(protocol, role, health),
         look: if draft {
             Look::Draft
@@ -303,82 +350,92 @@ fn connection(
     }
 }
 
+/// How the device got lost, while its runtime reports that something is wrong with it. The runtime
+/// of a PLC or a server says itself whether it is connected; a driver says only what went wrong.
+fn loss(endpoint: &Endpoint) -> Option<Loss> {
+    let protocol = endpoint.protocol.trim();
+    let health = endpoint.health.trim();
+    if clients::does_not_know_trust(endpoint).is_some() {
+        return None;
+    }
+    let own_word = topology::is_client(protocol) || states::is_socket(protocol);
+    if !health.eq_ignore_ascii_case("error")
+        && (own_word || !health.eq_ignore_ascii_case("degraded"))
+    {
+        return None;
+    }
+    let cause = endpoint
+        .live
+        .as_ref()
+        .and_then(|live| live.get("cause")?.as_str());
+    match cause {
+        None | Some("" | "None" | "Other") => Loss::of_words(&own_words(endpoint)),
+        Some(cause) => Loss::of_cause(cause),
+    }
+}
+
+/// What the runtime itself says about a failure.
+fn own_words(endpoint: &Endpoint) -> String {
+    sockets::reason(endpoint).unwrap_or_else(|| endpoint.detail.clone())
+}
+
+/// What a connection has to say beside its state, in one sentence: what it waits for, how its device
+/// got `lost`, else what its runtime reported, unless that only repeats that all is well.
+fn said(
+    endpoint: &Endpoint,
+    reported: Reported<'_>,
+    lost: Option<Loss>,
+    runtime: &str,
+    schema: Option<&CatalogProtocol>,
+) -> String {
+    if let (Some(refusal), "refused") = (&endpoint.refusal, reported.health) {
+        return refused::reason(refusal, schema);
+    }
+    if let Some(about) = story::connection_about(reported, runtime) {
+        return about;
+    }
+    if let Some(lost) = lost {
+        return lost.title(reported.protocol);
+    }
+    let detail = runtimes::clean_detail(&endpoint.detail);
+    if is_connected(&endpoint.health) && detail.eq_ignore_ascii_case(HEALTHY) {
+        String::new()
+    } else {
+        detail
+    }
+}
+
+fn is_disabled(health: &str) -> bool {
+    health.trim().eq_ignore_ascii_case("disabled")
+}
+
 fn is_connected(health: &str) -> bool {
     health.trim().eq_ignore_ascii_case("connected")
 }
 
-/// The tone of a connection's dot: muted for a draft of the add flow, else its health's.
-fn dot_of(endpoint: &Endpoint) -> Tone {
-    let health = endpoint.health.trim();
-    let draft = health::draft_like(
-        endpoint.protocol.trim(),
-        endpoint.role.as_deref().unwrap_or_default().trim(),
-        health,
-    );
-    if draft {
-        Tone::Muted
-    } else {
-        health::tone_of(health)
-    }
-}
-
 /// What `endpoint` shows: its name, its protocol's product name, its role word, the product word
 /// of its health, and its dot, which pulses only while it is connected and no draft.
-fn shown(endpoint: &Endpoint) -> Shown {
+fn shown(endpoint: &Endpoint, state: &Pill) -> Shown {
     let protocol = endpoint.protocol.trim();
     let role = endpoint.role.as_deref().unwrap_or_default().trim();
-    let health = endpoint.health.trim();
     Shown {
         id: ItemId(endpoint.id.clone()),
         name: display_name(endpoint),
         protocol_name: texts::protocol_name(protocol),
         role_word: role_word(protocol, role),
-        state_word: graph::health_word(health),
-        dot: dot_of(endpoint),
-        live: !health::draft_like(protocol, role, health) && is_connected(health),
+        state_word: state.word.clone(),
+        dot: state.tone,
+        live: state.live,
     }
-}
-
-/// The facts a connection shows on hover, as the canvas's hover card shows them too
-/// (specification 25 §5.15): its protocol, role and state, its connector's rows and its detail.
-pub(crate) fn hover_summary(endpoint: &Endpoint) -> Vec<Row> {
-    hover_rows(
-        &shown(endpoint),
-        &live::connector_rows(endpoint.connector.as_ref()),
-        &runtimes::clean_detail(&endpoint.detail),
-    )
-}
-
-/// The role word of a connection and the word its inspector's kind writes, such as `PUB/SUB` and
-/// `Pub/Sub` (specification 25 §5.13), as the canvas shows them too.
-pub(crate) fn role_words(endpoint: &Endpoint) -> (String, String) {
-    let word = role_word(
-        endpoint.protocol.trim(),
-        endpoint.role.as_deref().unwrap_or_default().trim(),
-    );
-    let caption = role_caption(&word);
-    (word, caption)
 }
 
 /// The facts on hover: the protocol, role and state, the connector rows and the detail.
 fn hover_rows(shown: &Shown, connector: &[Row], detail: &str) -> Vec<Row> {
     let mut rows = vec![row(texts::ROW_PROTOCOL, shown.protocol_name.as_str())];
-    rows.extend(role_state_rows(
-        &shown.role_word,
-        &shown.state_word,
-        connector,
-        detail,
-    ));
-    rows
-}
-
-/// The role, state, connector and detail rows of a connection's hover card.
-fn role_state_rows(role_word: &str, state_word: &str, connector: &[Row], detail: &str) -> Vec<Row> {
-    let mut rows = Vec::new();
-    if !role_word.is_empty() {
-        rows.push(row(texts::ROW_ROLE, role_word));
+    if !shown.role_word.is_empty() {
+        rows.push(row(texts::ROW_ROLE, shown.role_word.as_str()));
     }
-    rows.push(row(graph::ROW_STATE, state_word));
+    rows.push(row(graph::ROW_STATE, shown.state_word.as_str()));
     rows.extend(connector.iter().cloned());
     if !detail.is_empty() {
         rows.push(row(graph::ROW_DETAIL, detail));
@@ -386,150 +443,316 @@ fn role_state_rows(role_word: &str, state_word: &str, connector: &[Row], detail:
     rows
 }
 
-/// The role word, its inspector's caption and the hover rows of the connection that the add flow
-/// places before Apply, whose protocol the canvas chooses at the drop: its role, state and detail
-/// rows, as [`hover_summary`] words a connection's (specification 25 §5.13, §5.15).
-pub(crate) fn draft_words(role: &str, health: &str, detail: &str) -> (String, String, Vec<Row>) {
-    let word = role_word("", role);
-    let caption = role_caption(&word);
-    let rows = role_state_rows(
-        &word,
-        &graph::health_word(health),
-        &[],
-        &runtimes::clean_detail(detail),
-    );
-    (word, caption, rows)
-}
-
-/// The connection's inspector: its actions, the summary of its settings, its connector rows and
-/// what its runtime reports live.
+/// The connection's inspector: what its state means here, what is wrong and what helps, its
+/// actions, the facts that matter most, and the summary of its settings.
 fn inspector(
     endpoint: &Endpoint,
     owning: &Owning,
     schema: Option<&CatalogProtocol>,
     shown: &Shown,
-    connector: &[Row],
+    (reported, lost): (Reported<'_>, Option<Loss>),
     live: &Live,
 ) -> Inspector {
     let protocol = endpoint.protocol.trim();
-    let ads_client = protocol == "ads" && schema.is_some();
-    let kind = if ads_client {
-        texts::ADS_CONNECTION.to_owned()
-    } else {
-        texts::connection_kind(
-            &role_caption(&shown.role_word),
-            schema.is_some() && endpoint.kind.trim() == "field",
-        )
-    };
-    let form = schema.map(|_| FormRequest {
+    // The variables of a client belong to the program: only its project changes them.
+    let editable = owning.here || !topology::is_client(protocol);
+    let form = schema.filter(|_| editable).map(|_| FormRequest {
         protocol: Some(protocol.to_owned()),
         runtime: Some(owning.id.as_str().to_owned()),
         connection: Some(shown.id.as_str().to_owned()),
         ..FormRequest::default()
     });
-    let mut sections = match schema {
-        Some(_) if ads_client => ads_client::sections(endpoint, owning.runs),
-        Some(schema) => vec![Section {
-            heading: None,
-            rows: summary_rows(endpoint, schema, &shown.name, shown.dot),
-        }],
-        None => vec![Section {
-            heading: None,
-            rows: plain_rows(&shown.protocol_name, &shown.role_word, endpoint, shown.dot),
-        }],
-    };
-    if !connector.is_empty() {
-        sections.push(Section {
-            heading: Some(texts::SECTION_CONNECTOR.to_owned()),
-            rows: connector.to_vec(),
-        });
-    }
-    let live_rows = live.rows();
-    if !live_rows.is_empty() {
+    let mut sections = Vec::new();
+    let live_rows = live.value_rows();
+    if !live_rows.is_empty() && !clients::reads_variables(endpoint) {
         sections.push(Section {
             heading: Some(texts::SECTION_LIVE_VALUES.to_owned()),
             rows: live_rows,
         });
     }
+    let facts = match schema {
+        _ if clients::reads_variables(endpoint) => clients::sections(endpoint, live),
+        Some(schema) => vec![
+            Section {
+                heading: None,
+                rows: servers::rows(protocol, endpoint.params.as_ref(), endpoint.live.as_ref()),
+            },
+            Section {
+                heading: Some(texts::SETTINGS.to_owned()),
+                rows: fields::summary_rows(protocol, schema, endpoint.params.as_ref()),
+            },
+        ],
+        None => vec![Section {
+            heading: None,
+            rows: sockets::rows(endpoint),
+        }],
+    };
+    let address = endpoint
+        .address
+        .as_deref()
+        .map(str::trim)
+        .filter(|address| !address.is_empty());
+    let mut facts = with_address(facts, address, states::is_service(protocol));
+    if let (Some(first), Some(words)) = (facts.first_mut(), lost.and_then(|_| exact_words(endpoint)))
+    {
+        first.rows.push(words);
+    }
+    sections.extend(facts.into_iter().filter(|section| !section.rows.is_empty()));
+    let state = Pill {
+        word: shown.state_word.clone(),
+        tone: shown.dot,
+        live: shown.live,
+    };
+    let mut primary = actions(
+        endpoint,
+        owning,
+        schema,
+        &shown.id,
+        &shown.name,
+        form.as_ref(),
+    );
+    let helps: Vec<Action> = primary
+        .iter()
+        .chain(owning.restart.as_ref())
+        .cloned()
+        .collect();
+    let evidence = match (clients::does_not_know_trust(endpoint), lost) {
+        // The choice of the variables shows the certificate and saves it as a file.
+        (Some((reason, check)), _) => Evidence {
+            reason: reason.to_owned(),
+            check: Some(check.to_owned()),
+            fix: &["browse"],
+        },
+        (None, Some(lost)) => Evidence {
+            reason: lost.title(protocol),
+            check: Some(what_helps(lost, endpoint, address, owning)),
+            fix: &["diagnose", "test"],
+        },
+        (None, None) => Evidence {
+            reason: sockets::reason(endpoint)
+                .unwrap_or_else(|| runtimes::clean_detail(&endpoint.detail)),
+            check: sockets::check(endpoint),
+            fix: &["diagnose", "test"],
+        },
+    };
+    let problem = story::connection_problem(
+        reported,
+        &state,
+        evidence,
+        address,
+        &owning.name,
+        &helps,
+    );
+    let problem = problem.map(|problem| Problem {
+        text: if owning.faulted && fields::stops_the_program(endpoint, schema) {
+            Some(story_texts::and_stops_the_program(problem.text.as_deref()))
+        } else {
+            problem.text
+        },
+        ..problem
+    });
+    let problem = sockets::missing_entry(endpoint)
+        .map(|(list, entry)| story::not_allowed(list, &entry, &shown.id, &owning.id, owning.here))
+        .or(problem);
+    let problem = endpoint.refusal.as_ref().map_or(problem, |refusal| {
+        Some(refused::connection(
+            refused::reason(refusal, schema),
+            &shown.id,
+            &owning.name,
+            owning.runs,
+        ))
+    });
+    // What the problem offers is not offered a second time below it.
+    if let Some(problem) = &problem {
+        primary.retain(|action| !problem.fix.iter().any(|fix| fix.id == action.id));
+    }
+    let about = story::connection_about(reported, &owning.name);
+    // A device that waits for its runtime offers the start of it: nothing else connects it.
+    if about.is_some() && !is_disabled(reported.health) {
+        if states::left_out(reported) {
+            primary.insert(
+                0,
+                action(
+                    "add_runtime",
+                    story_texts::ADD_A_RUNTIME,
+                    Emphasis::Secondary,
+                    forms::setup(RuntimeSetup::Local),
+                ),
+            );
+        } else if owning.runs == Some(false) {
+            primary.splice(0..0, owning.start.clone());
+        }
+    }
     Inspector {
-        breadcrumb: graph::breadcrumb(&kind),
-        kind,
-        title: shown.name.clone(),
-        health: Some(Pill {
-            word: shown.state_word.clone(),
-            tone: shown.dot,
-            live: shown.live,
-        }),
-        primary: actions(
-            endpoint,
+        breadcrumb: graph::breadcrumb(&shown.protocol_name),
+        kind: cards::at(&cards::what(protocol), &owning.name),
+        title: cards::card_name(&shown.name, protocol, address),
+        health: Some(state),
+        about,
+        problem,
+        tiles: story::connection_tiles(
+            // One that works is seen all the time.
+            live.last_seen.as_deref().filter(|_| !shown.live),
+            live.response_time.as_deref(),
+            endpoint.connector.as_ref(),
+        ),
+        primary,
+        secondary: more(
             owning,
-            schema,
+            schema.filter(|_| editable),
             &shown.id,
             &shown.name,
-            form.as_ref(),
+            protocol,
+            reported,
         ),
-        secondary: vec![focus(&shown.id)],
         sections,
         edit: form.as_ref().map(forms::form_id),
+        settings: false,
+        activity: owning.answers && sockets::link(endpoint).is_some(),
     }
 }
 
-/// The `State` row, in the tone of the connection's dot.
-fn state_row(endpoint: &Endpoint, dot: Tone) -> Row {
-    Row {
-        tone: Some(dot),
-        ..row(
-            graph::ROW_STATE,
-            state_text(&endpoint.health, &endpoint.detail),
-        )
+/// What to check about a device that is `lost`, and that nobody has to connect it again. A program
+/// that the loss stopped connects nothing, and one that opens its sockets through a library
+/// decides itself.
+fn what_helps(
+    lost: Loss,
+    endpoint: &Endpoint,
+    address: Option<&str>,
+    owning: &Owning,
+) -> String {
+    let check = lost.what_helps(endpoint.protocol.trim(), address.map(without_scheme));
+    if owning.faulted || sockets::name(endpoint).is_some() {
+        check
+    } else {
+        format!("{check} {}", story_texts::tries_again(&owning.name))
     }
 }
 
-/// The summary of a connection whose protocol `schema` describes, as the canvas's inspector shows
-/// it too (specification 25 §5.15): the rows of [`summary_rows`] under the connection's display name.
-pub(crate) fn settings_summary(endpoint: &Endpoint, schema: &CatalogProtocol) -> Vec<Row> {
-    summary_rows(endpoint, schema, &display_name(endpoint), dot_of(endpoint))
+/// The exact words of the runtime about a loss, for whoever looks them up. The name that a driver
+/// gives one of its steps says nothing to anybody else, and a socket block lists its own.
+fn exact_words(endpoint: &Endpoint) -> Option<Row> {
+    let words = own_words(endpoint);
+    let words = story_texts::reason_of(&words);
+    let known = words.is_empty()
+        || story_texts::driver_step(words).is_some()
+        || states::is_socket(endpoint.protocol.trim());
+    (!known).then(|| Row {
+        wide: true,
+        ..row(texts::ROW_LAST_ERROR, words)
+    })
 }
 
-/// The summary of a connection whose protocol the catalog does not describe, as the canvas's
-/// inspector shows it too (specification 25 §5.15): the rows of [`plain_rows`].
-pub(crate) fn plain_summary(endpoint: &Endpoint) -> Vec<Row> {
-    let protocol = endpoint.protocol.trim();
-    let role = endpoint.role.as_deref().unwrap_or_default().trim();
-    plain_rows(
-        &texts::protocol_name(protocol),
-        &role_word(protocol, role),
-        endpoint,
-        dot_of(endpoint),
-    )
+/// Where the connection is: its address, or the interface of the computer that it is on, such as
+/// `can0`.
+fn place(endpoint: &Endpoint) -> Option<&str> {
+    let interface = |key: &str| endpoint.params.as_ref()?.get(key)?.as_str();
+    endpoint
+        .address
+        .as_deref()
+        .or_else(|| match endpoint.protocol.as_str() {
+            "can" => interface("line"),
+            "ethercat" => interface("adapter"),
+            _ => None,
+        })
+        .map(str::trim)
+        .filter(|place| !place.is_empty())
 }
 
-/// The rows of a connection whose protocol the catalog does not describe: its protocol's product
-/// name, its role word and its state, in the tone `dot`, then a socket block's link and latest
-/// error.
-fn plain_rows(protocol_name: &str, role_word: &str, endpoint: &Endpoint, dot: Tone) -> Vec<Row> {
-    let mut rows = vec![
-        row(texts::ROW_PROTOCOL, protocol_name),
-        row(texts::ROW_ROLE, role_word),
-        state_row(endpoint, dot),
-    ];
-    rows.extend(sockets::rows(endpoint));
-    rows
-}
-
-/// The summary of a connection whose protocol the catalog describes: its name, where a server
-/// listens and what proves it, its settings, and its state, in the tone `dot`, when it has a
-/// detail.
-fn summary_rows(endpoint: &Endpoint, schema: &CatalogProtocol, name: &str, dot: Tone) -> Vec<Row> {
-    let protocol = endpoint.protocol.trim();
-    let params = endpoint.params.as_ref();
-    let mut rows = vec![row(texts::ROW_NAME, name)];
-    rows.extend(servers::rows(protocol, params, endpoint.live.as_ref()));
-    rows.extend(fields::summary_rows(protocol, schema, params));
-    if !endpoint.detail.trim().is_empty() {
-        rows.push(state_row(endpoint, dot));
+/// `facts` with the device's address first, whole and with its copy button, and nowhere else. A
+/// `service` that says where it is reached needs no second address.
+fn with_address(mut facts: Vec<Section>, address: Option<&str>, service: bool) -> Vec<Section> {
+    let Some(address) = address else {
+        return facts;
+    };
+    for section in facts.iter_mut().filter(|section| section.heading.is_some()) {
+        section.rows.retain(|row| row.value != address);
     }
-    rows
+    let first = facts
+        .first_mut()
+        .filter(|section| section.heading.is_none());
+    let told = facts_tell(first.as_deref(), address, service);
+    let row = Row {
+        copy: Some(address.to_owned()),
+        ..row(graph::ROW_ADDRESS, address)
+    };
+    match first {
+        _ if told => {}
+        Some(first) => first.rows.insert(0, row),
+        None => facts.insert(
+            0,
+            Section {
+                heading: None,
+                rows: vec![row],
+            },
+        ),
+    }
+    facts
+}
+
+/// Whether the first facts say already where the connection is reached.
+fn facts_tell(first: Option<&Section>, address: &str, service: bool) -> bool {
+    first.is_some_and(|section| {
+        section.rows.iter().any(|row| row.value.contains(address))
+            || (service && !section.rows.is_empty())
+    })
+}
+
+/// What is not done every day with a connection: turning it off, and removing it. Both are offered
+/// where the catalog of its runtime allows them.
+fn more(
+    owning: &Owning,
+    schema: Option<&CatalogProtocol>,
+    id: &ItemId,
+    name: &str,
+    protocol: &str,
+    reported: Reported<'_>,
+) -> Vec<Action> {
+    let Some(schema) = schema else {
+        return Vec::new();
+    };
+    let payload = json!({
+        "runtime": owning.id.as_str(),
+        "connection": id.as_str(),
+        "protocol": protocol,
+    });
+    // The servers of a client are on or off together.
+    let (turn_on, turn_off) = match owning.servers.get(protocol) {
+        Some(2..) => texts::turn_all(protocol),
+        _ => (texts::TURN_ON.to_owned(), texts::TURN_OFF.to_owned()),
+    };
+    let mut actions = Vec::new();
+    if is_disabled(reported.health) {
+        actions.push(action(
+            "enable",
+            &turn_on,
+            Emphasis::Primary,
+            rust("connection.enable", payload.clone()),
+        ));
+    } else if schema.allows("disable") {
+        actions.push(action(
+            "disable",
+            &turn_off,
+            Emphasis::Secondary,
+            rust("connection.disable", payload.clone()),
+        ));
+    }
+    if schema.allows("remove") {
+        actions.push(Action {
+            confirm: Some(Confirm {
+                text: texts::confirm_remove(name),
+                confirm: texts::REMOVE.to_owned(),
+                cancel: form_texts::CANCEL.to_owned(),
+            }),
+            ..action(
+                "remove",
+                texts::REMOVE_CONNECTION,
+                Emphasis::Danger,
+                rust("connection.remove", payload),
+            )
+        });
+    }
+    actions
 }
 
 fn action(id: &str, label: &str, emphasis: Emphasis, op: Op) -> Action {
@@ -565,20 +788,9 @@ fn rust(action: &str, payload: Value) -> Op {
     }
 }
 
-fn focus(id: &ItemId) -> Action {
-    action(
-        "focus",
-        graph::FOCUS,
-        Emphasis::Secondary,
-        Op::Ui {
-            ui: UiOp::Focus { item: id.clone() },
-        },
-    )
-}
-
-/// The inspector's larger actions (specification 25 §5.13): `Edit settings` while the catalog
-/// describes the protocol, `Test` while the connection's runtime or the catalog says it can be
-/// tested, `Diagnose` for an ADS client, and the browse that the protocol offers, last.
+/// What a connection's panel offers first (specification 25 §5.13): its settings, `Test` where its
+/// protocol can be tested, `Diagnose` for a connection of a socket block, and the choice of what the
+/// program uses of it.
 fn actions(
     endpoint: &Endpoint,
     owning: &Owning,
@@ -588,121 +800,68 @@ fn actions(
     form: Option<&FormRequest>,
 ) -> Vec<Action> {
     let protocol = endpoint.protocol.trim();
-    let payload = |name: Option<&str>| {
-        let mut payload = json!({
-            "runtime": owning.id.as_str(),
-            "connection": id.as_str(),
-            "protocol": protocol,
-        });
-        if let Some(name) = name {
-            payload["name"] = json!(name);
-        }
-        payload
-    };
     let mut actions = Vec::new();
     if let Some(form) = form {
-        let label = if protocol == "ads" {
-            texts::EDIT_ADVANCED_SETTINGS
-        } else {
-            texts::EDIT_SETTINGS
-        };
+        // Its runtime answers this form. `settings::offer` leads to the project's own files instead
+        // where the project is on this computer.
         actions.push(action(
-            "edit",
-            label,
-            Emphasis::Primary,
+            "settings",
+            texts::SETTINGS,
+            Emphasis::Secondary,
             rust("form.open", form.payload()),
         ));
     }
     if endpoint.supports_test || schema.is_some_and(|schema| schema.supports_test) {
-        let names = if protocol == "opcua_client" {
-            client_connection_names(endpoint.params.as_ref())
-        } else {
-            Vec::new()
-        };
-        if names.len() > 1 {
-            actions.extend(names.iter().enumerate().map(|(index, name)| {
-                needs_runtime(
-                    &format!("test:{index}"),
-                    &texts::test_named(name),
-                    texts::TEST_NEEDS_RUNTIME,
-                    owning.answers,
-                    rust("connection.test", payload(Some(name))),
-                )
-            }));
-        } else {
-            actions.push(needs_runtime(
-                "test",
-                texts::TEST,
-                texts::TEST_NEEDS_RUNTIME,
-                owning.answers,
-                rust(
-                    "connection.test",
-                    payload(names.first().map(String::as_str)),
-                ),
-            ));
-        }
+        actions.push(needs_runtime(
+            "test",
+            texts::TEST,
+            texts::TEST_NEEDS_RUNTIME,
+            owning.asks,
+            rust(
+                "connection.test",
+                json!({
+                    "runtime": owning.id.as_str(),
+                    "connection": id.as_str(),
+                    "protocol": protocol,
+                }),
+            ),
+        ));
     }
-    if protocol == "ads" {
+    if sockets::link(endpoint).is_some() {
         actions.push(needs_runtime(
             "diagnose",
             texts::DIAGNOSE,
-            texts::DIAGNOSE_NEEDS_RUNTIME,
+            texts::LINK_NEEDS_RUNTIME,
             owning.answers,
-            rust("connection.diagnose", payload(None)),
+            rust(
+                "connection.diagnose",
+                json!({ "runtime": owning.id.as_str(), "connection": id.as_str() }),
+            ),
         ));
     }
-    if let Some(browse) = browse_action(endpoint, owning, id, name) {
-        actions.push(browse);
-    }
+    actions.extend(choose(endpoint, owning, id, name));
     actions
 }
 
-/// The browse that the protocol offers the connection (`browseAction`, `W/browseActions.ts:18-35`):
-/// `Manage tags` (the old ADS inspector's label), `Browse channels`, `Browse nodes` or
-/// `Choose globals`. A remote browse needs its runtime to have answered; the globals are the
-/// project's own and always open.
-fn browse_action(endpoint: &Endpoint, owning: &Owning, id: &ItemId, name: &str) -> Option<Action> {
-    let capability = browse_pane::capability(endpoint.protocol.trim())?;
-    let label = match capability.kind {
-        BrowseKind::AdsTags => browse_texts::ENTRY_TAGS,
-        BrowseKind::Channels => browse_texts::ENTRY_CHANNELS,
-        BrowseKind::Nodes => browse_texts::ENTRY_NODES,
-        BrowseKind::Expose => browse_texts::ENTRY_GLOBALS,
-    };
+/// The choice of what the program uses of the device. A device is asked by the runtime that reaches
+/// it; the program's own variables are always there to choose from. The variables of a client are
+/// chosen where its project is.
+fn choose(endpoint: &Endpoint, owning: &Owning, id: &ItemId, name: &str) -> Option<Action> {
+    let protocol = endpoint.protocol.trim();
+    if topology::is_client(protocol) && !owning.here {
+        return None;
+    }
+    let capability = browse_pane::capability(protocol)?;
     let op = Op::Ui {
         ui: UiOp::Open {
-            pane: Pane::Browse {
-                request: json!({
-                    "source": { "connection": id.as_str(), "connection_name": name },
-                    "kind": capability.wire_kind,
-                    "trust_server_certificate": false,
-                }),
-            },
+            pane: browse_pane::of_connection(id, name, capability),
         },
     };
-    Some(if capability.local {
-        action("browse", label, Emphasis::Secondary, op)
-    } else {
-        needs_runtime(
-            "browse",
-            label,
-            browse_texts::NOT_BROWSED,
-            owning.answers,
-            op,
-        )
-    })
-}
-
-/// The names of the client connections that a connection's settings list.
-fn client_connection_names(params: Option<&Value>) -> Vec<String> {
-    params
-        .and_then(|params| params.get("connections"))
-        .and_then(Value::as_array)
-        .into_iter()
-        .flatten()
-        .filter_map(|connection| connection.get("name").and_then(Value::as_str))
-        .map(str::trim)
-        .filter(|name| !name.is_empty())
-        .map(str::to_owned)
-        .collect()
+    Some(needs_runtime(
+        "browse",
+        browse_texts::title(capability.kind),
+        browse_texts::NOT_BROWSED,
+        capability.local || owning.asks,
+        op,
+    ))
 }

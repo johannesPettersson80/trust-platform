@@ -4,7 +4,7 @@
   "title": "Add GPIO",
   "breadcrumb": "Devices & Connections / Add device or connection",
   "owner_line": "on Simulator",
-  "purpose": "Map local Linux/Pi pins to runtime I/O.",
+  "purpose": "Use the pins of the runtime's own board as inputs and outputs.",
   "runtime": {
     "id": "runtime:local",
     "name": "Simulator"
@@ -32,55 +32,8 @@
   ],
   "sections": [
     {
+      "collapsed": false,
       "fields": [
-        {
-          "id": "backend",
-          "label": "Backend",
-          "required": true,
-          "required_mark": " *",
-          "kind": "choice",
-          "value": "libgpiod",
-          "options": [
-            {
-              "value": "libgpiod",
-              "label": "libgpiod"
-            },
-            {
-              "value": "sysfs",
-              "label": "sysfs"
-            }
-          ],
-          "help": "Linux GPIO access backend. libgpiod uses the kernel GPIO character device; sysfs is available for legacy hosts.",
-          "forget_after_post": false
-        },
-        {
-          "id": "chip",
-          "label": "GPIO chip",
-          "required": false,
-          "kind": "text",
-          "value": "/dev/gpiochip0",
-          "options": [],
-          "help": "Linux GPIO character device used by libgpiod, usually /dev/gpiochip0 on Raspberry Pi.",
-          "visible_when": {
-            "field": "backend",
-            "equals": "libgpiod"
-          },
-          "forget_after_post": false
-        },
-        {
-          "id": "sysfs_base",
-          "label": "Sysfs base",
-          "required": false,
-          "kind": "text",
-          "value": "/sys/class/gpio",
-          "options": [],
-          "help": "Legacy sysfs root, usually /sys/class/gpio. Only used when Backend is sysfs.",
-          "visible_when": {
-            "field": "backend",
-            "equals": "sysfs"
-          },
-          "forget_after_post": false
-        },
         {
           "id": "inputs",
           "label": "Inputs",
@@ -93,12 +46,12 @@
             }
           ],
           "options": [],
-          "help": "Input mappings from IEC address to kernel/BCM GPIO line number, e.g. line 17 = GPIO17.",
+          "help": "Which pin each input reads. Line 17 is GPIO17 on a Raspberry Pi.",
           "list": {
             "item_noun": "input",
             "item_title": "Input",
             "add_label": "Add input",
-            "empty_text": "No inputs yet. Add an item below.",
+            "empty_text": "No input yet.",
             "can_add": true,
             "item_kind": "object",
             "item_template": {
@@ -138,12 +91,12 @@
             }
           ],
           "options": [],
-          "help": "Output mappings from IEC address to kernel/BCM GPIO line number, e.g. line 27 = GPIO27.",
+          "help": "Which pin each output switches. Line 27 is GPIO27 on a Raspberry Pi.",
           "list": {
             "item_noun": "output",
             "item_title": "Output",
             "add_label": "Add output",
-            "empty_text": "No outputs yet. Add an item below.",
+            "empty_text": "No output yet.",
             "can_add": true,
             "item_kind": "object",
             "item_template": {
@@ -172,12 +125,66 @@
           "forget_after_post": false
         }
       ]
+    },
+    {
+      "heading": "More settings",
+      "collapsed": true,
+      "fields": [
+        {
+          "id": "backend",
+          "label": "Backend",
+          "required": true,
+          "required_mark": " *",
+          "kind": "choice",
+          "value": "libgpiod",
+          "options": [
+            {
+              "value": "libgpiod",
+              "label": "libgpiod"
+            },
+            {
+              "value": "sysfs",
+              "label": "sysfs"
+            }
+          ],
+          "help": "How the runtime reaches the pins. Only an old Linux needs sysfs.",
+          "forget_after_post": false
+        },
+        {
+          "id": "chip",
+          "label": "GPIO chip",
+          "required": false,
+          "kind": "text",
+          "value": "/dev/gpiochip0",
+          "options": [],
+          "help": "The device file of the pins. It is /dev/gpiochip0 on a Raspberry Pi.",
+          "visible_when": {
+            "field": "backend",
+            "equals": "libgpiod"
+          },
+          "forget_after_post": false
+        },
+        {
+          "id": "sysfs_base",
+          "label": "Sysfs folder",
+          "required": false,
+          "kind": "text",
+          "value": "/sys/class/gpio",
+          "options": [],
+          "help": "Where an old Linux keeps its pins. It is /sys/class/gpio on nearly every one.",
+          "visible_when": {
+            "field": "backend",
+            "equals": "sysfs"
+          },
+          "forget_after_post": false
+        }
+      ]
     }
   ],
   "buttons": [
     {
       "id": "save",
-      "label": "Save",
+      "label": "Add to the Simulator",
       "enabled": true,
       "emphasis": "primary",
       "op": {
@@ -201,25 +208,7 @@
           "kind": "close_inspector"
         }
       }
-    },
-    {
-      "id": "apply_live",
-      "label": "Apply to running runtime",
-      "enabled": true,
-      "emphasis": "secondary",
-      "op": {
-        "kind": "rust",
-        "action": "connection.apply_live",
-        "payload": {
-          "form": "gpio@runtime:local",
-          "protocol": "gpio",
-          "runtime": "runtime:local"
-        }
-      }
     }
   ],
-  "ghost": {
-    "name": "New device",
-    "detail": "Draft: configure and Apply"
-  }
+  "note": "It is saved in your project and connects when the Simulator starts."
 }

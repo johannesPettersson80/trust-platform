@@ -4,7 +4,7 @@
   "title": "Modbus TCP",
   "breadcrumb": "Devices & Connections / Edit Modbus TCP",
   "owner_line": "on Simulator",
-  "purpose": "Read and write register-oriented devices or PLC endpoints.",
+  "purpose": "Read and write the registers of a Modbus TCP device.",
   "runtime": {
     "id": "runtime:local",
     "name": "Simulator"
@@ -12,16 +12,18 @@
   "runtime_choices": [],
   "sections": [
     {
+      "collapsed": false,
       "fields": [
         {
           "id": "address",
-          "label": "Device address",
+          "label": "Address",
           "required": true,
           "required_mark": " *",
           "kind": "text",
           "value": "192.168.1.50:502",
           "options": [],
-          "help": "IP address and TCP port of the Modbus device.",
+          "help": "The device's IP address. Its port is 502 unless you add another.",
+          "placeholder": "192.168.0.10",
           "forget_after_post": false
         },
         {
@@ -32,40 +34,46 @@
           "kind": "number",
           "value": 1,
           "options": [],
-          "help": "Modbus unit/server id.",
+          "help": "The device's Modbus number. Most devices use 1.",
           "forget_after_post": false
-        },
+        }
+      ]
+    },
+    {
+      "heading": "More settings",
+      "collapsed": true,
+      "fields": [
         {
           "id": "input_start",
-          "label": "Input start register",
+          "label": "First input register",
           "required": true,
           "required_mark": " *",
           "kind": "number",
           "value": 0,
           "options": [],
-          "help": "First input register read by the runtime.",
+          "help": "Where the registers start that the runtime reads into its inputs.",
           "forget_after_post": false
         },
         {
           "id": "output_start",
-          "label": "Output start register",
+          "label": "First output register",
           "required": true,
           "required_mark": " *",
           "kind": "number",
           "value": 0,
           "options": [],
-          "help": "First output register written by the runtime.",
+          "help": "Where the registers start that the runtime writes its outputs to.",
           "forget_after_post": false
         },
         {
           "id": "timeout_ms",
-          "label": "Timeout",
+          "label": "Timeout (ms)",
           "required": true,
           "required_mark": " *",
           "kind": "number",
           "value": 500,
           "options": [],
-          "help": "Request timeout in milliseconds.",
+          "help": "How long the runtime waits for an answer.",
           "forget_after_post": false
         },
         {
@@ -78,25 +86,20 @@
           "options": [
             {
               "value": "fault",
-              "label": "Stop with fault"
+              "label": "Stop with a fault"
             },
             {
               "value": "warn",
-              "label": "Warn and continue"
+              "label": "Go on and warn"
             },
             {
               "value": "ignore",
-              "label": "Ignore"
+              "label": "Go on"
             }
           ],
-          "help": "Runtime behavior when the driver cannot read or write.",
+          "help": "What the program does when the device does not answer.",
           "forget_after_post": false
-        }
-      ]
-    },
-    {
-      "heading": "Advanced",
-      "fields": [
+        },
         {
           "id": "vendor_name",
           "label": "Expected vendor name",
@@ -133,7 +136,7 @@
   "buttons": [
     {
       "id": "enable",
-      "label": "Enable",
+      "label": "Turn on",
       "enabled": true,
       "emphasis": "primary",
       "op": {
@@ -197,8 +200,8 @@
       "enabled": true,
       "emphasis": "danger",
       "confirm": {
-        "text": "Remove this endpoint from the project? This writes the config file and takes effect after restart.",
-        "confirm": "Confirm remove",
+        "text": "Remove it from the project? Its settings are deleted from the project's files.",
+        "confirm": "Remove",
         "cancel": "Cancel"
       },
       "op": {
@@ -219,31 +222,7 @@
           "runtime": "runtime:local"
         }
       }
-    },
-    {
-      "id": "apply_live",
-      "label": "Apply to running runtime",
-      "enabled": true,
-      "emphasis": "secondary",
-      "op": {
-        "kind": "rust",
-        "action": "connection.apply_live",
-        "payload": {
-          "connection": "endpoint:meter",
-          "expected_params": {
-            "address": "192.168.1.50:502",
-            "input_start": 0,
-            "on_error": "warn",
-            "output_start": 0,
-            "timeout_ms": 500,
-            "unit_id": 1
-          },
-          "form": "modbus_tcp@runtime:local#endpoint:meter",
-          "protocol": "modbus_tcp",
-          "runtime": "runtime:local"
-        }
-      }
     }
   ],
-  "note": "This endpoint is disabled. Use Enable to turn it back on; restart the runtime to apply the change."
+  "note": "This connection is turned off. Its settings are kept, and the runtime leaves it out."
 }
