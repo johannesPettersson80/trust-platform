@@ -54,10 +54,14 @@ struct Plc {
 }
 
 impl Plc {
+    /// The program after its first scan, in which its link block took its name: whatever the
+    /// connection does first, the block shows it in the scan in which the points show it.
     fn new() -> Self {
         let harness =
             TestHarness::from_sources(&[ALARM, COMM, PROGRAM]).expect("the program builds");
-        Self { harness }
+        let mut plc = Self { harness };
+        plc.scan();
+        plc
     }
 
     /// Starts connection `line1` to the controller at `port` with `points`, each `(var, tag,
