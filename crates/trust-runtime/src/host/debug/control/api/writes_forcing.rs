@@ -410,7 +410,8 @@ impl DebugControl {
     /// (specification 44 §13.3): the variable writes and forces at the cycle start and when a hold
     /// ends; the image writes, the variable forces again and the input and marker forces after the
     /// drivers read the inputs; and the variable forces again and the marker and output forces
-    /// before the outputs reach the drivers. An instance target of another
+    /// before the outputs reach the drivers. [`Self::hold_forces_over_links`] applies the forces
+    /// once more between the last two. An instance target of another
     /// generation than `generation` is refused. Control Studio's task-boundary transactions are no
     /// Live Values: they commit at their task's start ([`Self::commit_parameters`],
     /// [`Self::commit_transfer`]) and are confirmed at its end.
@@ -422,6 +423,51 @@ impl DebugControl {
         time: Duration,
         trace: Recordings<'_>,
     ) -> Result<(), RuntimeError> {
+        self.with_live_values(trace, |queues, sink| match point {
+            CompiledAccessPoint::CycleStart | CompiledAccessPoint::HoldEnd => {
+                apply::compiled_cycle_start(queues, generation, variables, time, sink)
+            }
+            CompiledAccessPoint::AfterInputs => apply::compiled_images(
+                queues,
+                generation,
+                &[IoArea::Input, IoArea::Memory],
+                variables,
+                time,
+                sink,
+            ),
+            // The variable forces again after the scan, with the outputs held, then the marker
+            // and output forces, before the outputs reach the drivers (specification 10 §4.7,
+            // step 6).
+            CompiledAccessPoint::BeforeOutputs => {
+                apply::compiled_before_outputs(queues, generation, variables, time, sink)
+            }
+            // Live Values reach the program at the cycle's boundaries only (specification 44
+            // §13.3); a task's boundaries belong to the services that commit there.
+            CompiledAccessPoint::TaskStart(_) | CompiledAccessPoint::TaskEnd(_) => Ok(()),
+        })
+    }
+
+    /// Applies the active forces once more, when the runtime's links have written what they received
+    /// into the program and before its tasks run, so that the program reads a forced value and not
+    /// the link's (specification 10 §4.7, step 2; specification 44 §13.3).
+    pub(crate) fn hold_forces_over_links(
+        &self,
+        generation: Generation,
+        variables: &mut dyn CompiledVariables,
+        time: Duration,
+    ) -> Result<(), RuntimeError> {
+        self.with_live_values(Recordings::default(), |queues, sink| {
+            apply::compiled_after_links(queues, generation, variables, time, sink)
+        })
+    }
+
+    /// Runs `apply` on the queued writes and the forces, when there are any, and reports the
+    /// requests that it refused.
+    fn with_live_values<'r>(
+        &self,
+        trace: Recordings<'r>,
+        apply: impl FnOnce(&mut LiveValueQueues, &mut RejectedEvents<'r>) -> Result<(), RuntimeError>,
+    ) -> Result<(), RuntimeError> {
         let mut sink = RejectedEvents {
             events: Vec::new(),
             trace,
@@ -432,28 +478,7 @@ impl DebugControl {
             if queues.is_idle() {
                 return Ok(());
             }
-            match point {
-                CompiledAccessPoint::CycleStart | CompiledAccessPoint::HoldEnd => {
-                    apply::compiled_cycle_start(queues, generation, variables, time, &mut sink)
-                }
-                CompiledAccessPoint::AfterInputs => apply::compiled_images(
-                    queues,
-                    generation,
-                    &[IoArea::Input, IoArea::Memory],
-                    variables,
-                    time,
-                    &mut sink,
-                ),
-                // The variable forces again after the scan, with the outputs held, then the marker
-                // and output forces, before the outputs reach the drivers (specification 10 §4.7,
-                // step 6).
-                CompiledAccessPoint::BeforeOutputs => apply::compiled_before_outputs(
-                    queues, generation, variables, time, &mut sink,
-                ),
-                // Live Values reach the program at the cycle's boundaries only (specification 44
-                // §13.3); a task's boundaries belong to the services that commit there.
-                CompiledAccessPoint::TaskStart(_) | CompiledAccessPoint::TaskEnd(_) => Ok(()),
-            }
+            apply(queues, &mut sink)
         };
         // The refusals are reported after the state lock is released, through the normal event
         // path.

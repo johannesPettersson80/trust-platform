@@ -302,8 +302,8 @@ impl CycleHooks for HostedCompiledScan<'_> {
     }
 
     /// The Live Values reach the program through its symbol table (specification 44 §13.3), and
-    /// after them, as on the bytecode engine, the MQTT tags' and the clients' samples after the
-    /// inputs and their outputs after the scan, the clients at the logical time in milliseconds.
+    /// after them the MQTT tags' and the clients' samples after the inputs, over which the forces
+    /// then hold, and their outputs after the scan, the clients at the logical time in milliseconds.
     fn on_compiled_access(
         &mut self,
         point: CompiledAccessPoint,
@@ -465,6 +465,10 @@ impl CycleHooks for HostedCompiledScan<'_> {
                         !recordings.is_empty(),
                     );
                     record_link_writes(&mut recordings, &links.take_written(), &*variables);
+                }
+                // A force holds over what the links wrote (specification 44 §13.3).
+                if let Some(debug) = &self.debug {
+                    debug.hold_forces_over_links(self.generation, variables, now)?;
                 }
                 // A recording keeps the input image as the scan samples it, once everything that
                 // writes it before the program has (specification 48 RU-59).

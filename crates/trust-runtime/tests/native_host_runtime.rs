@@ -8,6 +8,7 @@
 use std::time::{Duration as WallDuration, Instant};
 
 use smol_str::SmolStr;
+use trust_runtime::debug::DebugControl;
 use trust_runtime::harness::SourceFile;
 use trust_runtime::io::IoAddress;
 use trust_runtime::native::{build, Options, Target, Toolchain};
@@ -757,6 +758,84 @@ output_points = [
     assert_eq!(value(&runtime, "P.doubled"), Some(Value::Int(42)));
     assert_eq!(value(&runtime, "P.lamp"), Some(Value::Bool(true)));
     assert_eq!(*driven.lock().expect("the record"), vec![42, 0, 1]);
+}
+
+/// A program whose tag `level` lies at a marker address.
+const TAGGED_MARKER: &str = "
+PROGRAM Main
+VAR
+    level AT %MW0 : INT;
+    doubled : INT;
+END_VAR
+doubled := level * 2;
+END_PROGRAM
+
+CONFIGURATION Plant
+RESOURCE Cpu ON PLC
+    TASK Fast (INTERVAL := T#10ms, PRIORITY := 1);
+    PROGRAM P WITH Fast : Main;
+END_RESOURCE
+END_CONFIGURATION
+";
+
+/// Specification 11 §6.9.2 and specification 44 §13.3: a force holds over a link, a variable's force
+/// and that of the marker address at which the program has it. The driver gives the tag `P.level` 21
+/// in every scan, so the program makes `doubled` 42; forced to 5, by its name or at `%MW0`, it is 5
+/// for the program, which makes 10; released, the program reads the tag's 21 again. Catches a
+/// runtime that writes the tags after the forces, so that the program runs on the broker's value
+/// while every tool shows the forced one.
+#[test]
+fn a_force_holds_over_an_mqtt_tag() {
+    let marker = IoAddress::parse("%MW0").expect("an address");
+    let params: toml::Value = toml::from_str(
+        r#"
+broker = "tcp://127.0.0.1:1883"
+mappings = [{ tag = "P.level", topic = "plant/level", direction = "read" }]
+"#,
+    )
+    .expect("the parameters");
+    for (source, name) in [(TAGGED, "tag-forced"), (TAGGED_MARKER, "marker-forced")] {
+        let mut runtime = CompiledRuntime::load(image(source, name), "Cpu").expect("the image");
+        let debug = DebugControl::new();
+        runtime.set_debug_control(debug.clone());
+        runtime.restart(RestartMode::Cold).expect("the cold start");
+        runtime.reset_task_timing(Duration::ZERO);
+        let (_, links) = trust_runtime::io::resolve_compiled_mqtt_tag_mappings(&runtime, &params)
+            .expect("the tag resolves");
+        runtime.link_mqtt_tags(&links).expect("the tag links");
+        runtime.add_io_driver(
+            "tags",
+            Box::new(TagDriver {
+                driven: std::sync::Arc::default(),
+            }),
+        );
+        let mut doubled = |ms: i64| {
+            runtime.set_current_time(millis(ms));
+            runtime.execute_cycle().expect("a scan");
+            value(&runtime, "P.doubled")
+        };
+        assert_eq!(doubled(10), Some(Value::Int(42)), "{name}: the tag's value");
+
+        if source == TAGGED {
+            debug
+                .try_force_global("P.level", Value::Int(5))
+                .expect("the force is accepted");
+        } else {
+            debug
+                .try_force_io(marker.clone(), Value::Word(5))
+                .expect("the force is accepted");
+        }
+        assert_eq!(
+            doubled(20),
+            Some(Value::Int(10)),
+            "{name}: the forced value"
+        );
+        assert_eq!(doubled(30), Some(Value::Int(10)), "{name}: the force holds");
+
+        debug.release_global("P.level");
+        debug.release_io(&marker);
+        assert_eq!(doubled(40), Some(Value::Int(42)), "{name}: the tag's again");
+    }
 }
 
 /// A program whose scan never ends by itself.

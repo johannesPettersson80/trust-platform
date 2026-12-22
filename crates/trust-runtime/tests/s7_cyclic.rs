@@ -185,3 +185,41 @@ fn a_runtime_that_shuts_down_records_what_its_connection_counted_and_its_end() {
     assert!(after[1].bytes_out.is_some_and(|bytes| bytes > 0));
     assert_eq!(after[1].repeats, None);
 }
+
+/// Specification 11 §6.9.2: a force holds over a cyclic point, so the program reads the forced
+/// value while the CPU gives another. The CPU holds 1234, which the program shows at `%QD0`; forced
+/// to 7, `press1_speed` is 7 for the program too, though the CPU's value goes on to 5678; released,
+/// the program shows 5678. Catches a runtime that writes the point after the forces: Live Values then
+/// show 7 while the program runs on the CPU's value.
+#[test]
+fn a_force_holds_over_a_cyclic_point() {
+    let cpu = FakeCpu::start(Behaviour::default());
+    cpu.set(DATA_BLOCK, 10, &data_block(1234));
+    let mut plc = Plc::new();
+    let debug = DebugControl::new();
+    plc.harness.runtime_mut().set_debug_control(debug.clone());
+    plc.start(cpu.port());
+    plc.scan_until("the CPU's value reaches the output", |plc| {
+        plc.dint("Main.shown") == 1234
+    });
+
+    debug
+        .try_force_global("press1_speed", Value::DInt(7))
+        .expect("the force is accepted");
+    cpu.set(DATA_BLOCK, 10, &data_block(5678));
+    // 300 ms, in which the CPU gives its new value many times.
+    for _ in 0..60 {
+        plc.scan();
+        assert_eq!(
+            (plc.dint("press1_speed"), plc.dint("Main.shown")),
+            (7, 7),
+            "the forced value, for the tools and the program"
+        );
+        thread::sleep(Duration::from_millis(5));
+    }
+
+    debug.release_global("press1_speed");
+    plc.scan_until("the CPU's new value reaches the output", |plc| {
+        plc.dint("Main.shown") == 5678
+    });
+}
