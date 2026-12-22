@@ -15,8 +15,6 @@ use crate::{Area, FaultRecord, INTERFACE_VERSION};
 /// The kernel's side of [`LibApi`]: each method is the function of its name, and gives its
 /// [`result`]. `None` stands for a null pointer that the call may not pass.
 pub trait LibrarySink {
-    /// Finds the member `name` of an instance's own type and writes its number to `out`.
-    fn member(&mut self, instance: u32, name: Option<&[u8]>, out: Option<&mut u32>) -> u32;
     /// Copies a member's bytes into `out`.
     fn read(&mut self, instance: u32, member: u32, out: Option<&mut [u8]>) -> u32;
     /// Writes a member's bytes.
@@ -143,7 +141,6 @@ impl LibCx {
 /// The kernel's functions for library code: each hands its call to the sink that
 /// [`LibEntry::call`] put behind the context. A call without one is misuse.
 pub static LIBRARY_API: LibApi = LibApi {
-    member,
     read,
     write,
     buffer,
@@ -229,8 +226,6 @@ macro_rules! library_function {
     };
 }
 
-library_function!(member(instance: u32, name: *const u8, len: u32, out: *mut u32),
-    sink => sink.member(instance, bytes_at(name, len), answer_to(out)));
 library_function!(read(instance: u32, member: u32, out: *mut u8, len: u32),
     sink => sink.read(instance, member, bytes_to(out, len)));
 library_function!(write(instance: u32, member: u32, bytes: *const u8, len: u32),

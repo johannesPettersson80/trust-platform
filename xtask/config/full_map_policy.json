@@ -4404,7 +4404,7 @@
       },
       {
         "path": "crates/trust-plc-abi/src/kernel/library.rs",
-        "line": 50,
+        "line": 48,
         "owner": "native execution (specification 44)",
         "invariant": "Turning an address into an entry of library code is sound only for the address of an entry of kind 10 to 12 of an admitted image in executable memory that stays mapped; the caller (the kernel's loader after the checks of specification 44 \u00a710.2) promises it.",
         "test_evidence": "cargo test -p trust-plc-abi --lib library (a call of each function through the ABI, null pointers, a call outside an entry); cargo test -p trust-runtime-core --lib library_code.",
@@ -4412,7 +4412,7 @@
       },
       {
         "path": "crates/trust-plc-abi/src/kernel/library.rs",
-        "line": 53,
+        "line": 51,
         "owner": "native execution (specification 44)",
         "invariant": "The address is a function of the module with the LibEntryFn signature, as the caller of from_address promises; a data pointer and a function pointer have the same size on every target of specification 44 \u00a74.4.",
         "test_evidence": "cargo test -p trust-plc-abi --lib library (a call of each function through the ABI, null pointers, a call outside an entry); cargo test -p trust-runtime-core --lib library_code.",
@@ -4420,7 +4420,7 @@
       },
       {
         "path": "crates/trust-plc-abi/src/kernel/library.rs",
-        "line": 92,
+        "line": 90,
         "owner": "native execution (specification 44)",
         "invariant": "Only LibEntry::call calls an entry, with a pointer to its own context, which nothing else uses before the entry returns (specification 44 NX-25); the stand-in keeps no borrow past the call (x86-64, System V calling convention).",
         "test_evidence": "cargo test -p trust-plc-abi --lib library (a call of each function through the ABI, null pointers, a call outside an entry); cargo test -p trust-runtime-core --lib library_code.",
@@ -4428,7 +4428,7 @@
       },
       {
         "path": "crates/trust-plc-abi/src/kernel/library.rs",
-        "line": 101,
+        "line": 99,
         "owner": "native execution (specification 44)",
         "invariant": "Only LibEntry::call calls an entry, with a pointer to its own context, which nothing else uses before the entry returns (specification 44 NX-25); the stand-in keeps no borrow past the call (every other CPU, C calling convention).",
         "test_evidence": "cargo test -p trust-plc-abi --lib library (a call of each function through the ABI, null pointers, a call outside an entry); cargo test -p trust-runtime-core --lib library_code.",
@@ -4436,7 +4436,7 @@
       },
       {
         "path": "crates/trust-plc-abi/src/kernel/library.rs",
-        "line": 165,
+        "line": 162,
         "owner": "native execution (specification 44)",
         "invariant": "Library code calls the kernel's functions with the context of its own entry's call, which is valid for that call (specification 44 NX-25); null is refused before, and only the kernel's own pointer is read, which library code never writes.",
         "test_evidence": "cargo test -p trust-plc-abi --lib library (a call of each function through the ABI, null pointers, a call outside an entry); cargo test -p trust-runtime-core --lib library_code.",
@@ -4444,7 +4444,7 @@
       },
       {
         "path": "crates/trust-plc-abi/src/kernel/library.rs",
-        "line": 171,
+        "line": 168,
         "owner": "native execution (specification 44)",
         "invariant": "LibEntry::call puts a pointer to its own &mut dyn LibrarySink behind cx.kernel for the length of the entry's call and takes it away after it; one call of a family runs at a time (specification 44 NX-25), so nothing else reaches the sink meanwhile.",
         "test_evidence": "cargo test -p trust-plc-abi --lib library (a call of each function through the ABI, null pointers, a call outside an entry); cargo test -p trust-runtime-core --lib library_code.",
@@ -4452,7 +4452,7 @@
       },
       {
         "path": "crates/trust-plc-abi/src/kernel/library.rs",
-        "line": 185,
+        "line": 182,
         "owner": "native execution (specification 44)",
         "invariant": "Library code passes a borrow of its own len bytes for the length of the call (specification 44 NX-25; the SDK gives them as borrows); null with a length that is not 0 is refused before, and no caller keeps the slice past the call.",
         "test_evidence": "cargo test -p trust-plc-abi --lib library (a call of each function through the ABI, null pointers, a call outside an entry); cargo test -p trust-runtime-core --lib library_code.",
@@ -4460,7 +4460,7 @@
       },
       {
         "path": "crates/trust-plc-abi/src/kernel/library.rs",
-        "line": 199,
+        "line": 196,
         "owner": "native execution (specification 44)",
         "invariant": "Library code passes an exclusive borrow of its own len bytes for the length of the call (specification 44 NX-25); null with a length that is not 0 is refused before, and no caller keeps the slice past the call.",
         "test_evidence": "cargo test -p trust-plc-abi --lib library (a call of each function through the ABI, null pointers, a call outside an entry); cargo test -p trust-runtime-core --lib library_code.",
@@ -4468,7 +4468,7 @@
       },
       {
         "path": "crates/trust-plc-abi/src/kernel/library.rs",
-        "line": 207,
+        "line": 204,
         "owner": "native execution (specification 44)",
         "invariant": "out is null or library code's own aligned value, which it lends exclusively for the length of the call (specification 44 NX-25); no caller keeps the borrow past it.",
         "test_evidence": "cargo test -p trust-plc-abi --lib library (a call of each function through the ABI, null pointers, a call outside an entry); cargo test -p trust-runtime-core --lib library_code.",
@@ -4476,7 +4476,7 @@
       },
       {
         "path": "crates/trust-plc-abi/src/kernel/library.rs",
-        "line": 215,
+        "line": 212,
         "owner": "native execution (specification 44)",
         "invariant": "buffer is null or library code's own aligned Buffer, lent for the length of the call (specification 44 NX-25), and is copied at once.",
         "test_evidence": "cargo test -p trust-plc-abi --lib library (a call of each function through the ABI, null pointers, a call outside an entry); cargo test -p trust-runtime-core --lib library_code.",

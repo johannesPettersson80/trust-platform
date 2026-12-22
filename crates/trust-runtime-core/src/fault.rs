@@ -101,8 +101,7 @@ pub struct Misuse {
 
 impl Misuse {
     /// The kernel's functions for library code, by their places (specification 44 NX-25).
-    const FUNCTIONS: [&'static str; 9] = [
-        "member",
+    const FUNCTIONS: [&'static str; 8] = [
         "read",
         "write",
         "buffer",

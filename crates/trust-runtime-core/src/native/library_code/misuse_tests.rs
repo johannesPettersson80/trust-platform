@@ -27,64 +27,54 @@ type WrongCall = (
 /// NX-25: each argument that only faulty library code gives, by its place after the context and its
 /// value; 0 is the value of a null pointer. The family has the instances 0 and 1, the logger 10
 /// members (its number 10 would be its property's alias), of which 8 is the compiler's `__CLASS`,
-/// which `member` never gives, and a queue of 64 bytes. Catches a check left out, one that names
-/// another argument, a wrong call that wrote or staged something, and library code that makes an
-/// object one of another class.
+/// and a queue of 64 bytes. Catches a check left out, one that names another argument, a wrong call
+/// that wrote or staged something, and library code that makes an object one of another class.
 #[test]
 fn each_wrong_argument_is_named() {
-    let cases: [WrongCall; 43] = [
-        (
-            |api| api.member(2, Some(b"Enable"), Some(&mut 0)),
-            (1, 1, 2, None),
-        ),
-        (|api| api.member(0, None, Some(&mut 0)), (1, 2, 0, Some(0))),
-        (
-            |api| api.member(0, Some(b"Enable"), None),
-            (1, 4, 0, Some(0)),
-        ),
-        (|api| api.read(2, 0, Some(&mut [0])), (2, 1, 2, None)),
+    let cases: [WrongCall; 40] = [
+        (|api| api.read(2, 0, Some(&mut [0])), (1, 1, 2, None)),
         (
             |api| api.read(1, 10, Some(&mut [0; 4])),
-            (2, 2, 10, Some(1)),
+            (1, 2, 10, Some(1)),
         ),
-        (|api| api.read(1, 8, Some(&mut [0; 2])), (2, 2, 8, Some(1))),
-        (|api| api.read(1, 0, None), (2, 3, 0, Some(1))),
-        (|api| api.read(1, 2, Some(&mut [0; 3])), (2, 4, 3, Some(1))),
-        (|api| api.write(2, 1, Some(&[1])), (3, 1, 2, None)),
+        (|api| api.read(1, 8, Some(&mut [0; 2])), (1, 2, 8, Some(1))),
+        (|api| api.read(1, 0, None), (1, 3, 0, Some(1))),
+        (|api| api.read(1, 2, Some(&mut [0; 3])), (1, 4, 3, Some(1))),
+        (|api| api.write(2, 1, Some(&[1])), (2, 1, 2, None)),
         // `SockResult` is the logger's alone; then an input, an in-out member and a constant.
-        (|api| api.write(0, 6, Some(&[1; 4])), (3, 2, 6, Some(0))),
-        (|api| api.write(0, 0, Some(&[1])), (3, 2, 0, Some(0))),
-        (|api| api.write(0, 3, Some(&[1; 32])), (3, 2, 3, Some(0))),
-        (|api| api.write(0, 5, Some(&[1; 2])), (3, 2, 5, Some(0))),
-        (|api| api.write(1, 8, Some(&[1, 0])), (3, 2, 8, Some(1))),
-        (|api| api.write(0, 1, None), (3, 3, 0, Some(0))),
-        (|api| api.write(0, 1, Some(&[1; 2])), (3, 4, 2, Some(0))),
-        (|api| api.write(1, 2, Some(&[1; 3])), (3, 4, 3, Some(1))),
+        (|api| api.write(0, 6, Some(&[1; 4])), (2, 2, 6, Some(0))),
+        (|api| api.write(0, 0, Some(&[1])), (2, 2, 0, Some(0))),
+        (|api| api.write(0, 3, Some(&[1; 32])), (2, 2, 3, Some(0))),
+        (|api| api.write(0, 5, Some(&[1; 2])), (2, 2, 5, Some(0))),
+        (|api| api.write(1, 8, Some(&[1, 0])), (2, 2, 8, Some(1))),
+        (|api| api.write(0, 1, None), (2, 3, 0, Some(0))),
+        (|api| api.write(0, 1, Some(&[1; 2])), (2, 4, 2, Some(0))),
+        (|api| api.write(1, 2, Some(&[1; 3])), (2, 4, 3, Some(1))),
         (
             |api| api.buffer(2, 3, Some(&mut Buffer::default())),
-            (4, 1, 2, None),
+            (3, 1, 2, None),
         ),
         // No member; an output; an in-out member that takes no array of bytes.
         (
             |api| api.buffer(1, 10, Some(&mut Buffer::default())),
-            (4, 2, 10, Some(1)),
+            (3, 2, 10, Some(1)),
         ),
         (
             |api| api.buffer(1, 6, Some(&mut Buffer::default())),
-            (4, 2, 6, Some(1)),
+            (3, 2, 6, Some(1)),
         ),
         (
             |api| api.buffer(1, 9, Some(&mut Buffer::default())),
-            (4, 2, 9, Some(1)),
+            (3, 2, 9, Some(1)),
         ),
         (
             |api| api.buffer(1, 8, Some(&mut Buffer::default())),
-            (4, 2, 8, Some(1)),
+            (3, 2, 8, Some(1)),
         ),
-        (|api| api.buffer(1, 3, None), (4, 3, 0, Some(1))),
+        (|api| api.buffer(1, 3, None), (3, 3, 0, Some(1))),
         (
             |api| api.buffer_read(None, 0, Some(&mut [0])),
-            (5, 1, 0, None),
+            (4, 1, 0, None),
         ),
         (
             |api| {
@@ -94,7 +84,7 @@ fn each_wrong_argument_is_named() {
                 };
                 api.buffer_read(Some(other), 0, Some(&mut [0]))
             },
-            (5, 1, 3, None),
+            (4, 1, 3, None),
         ),
         // The client's reference is `NULL`.
         (
@@ -105,7 +95,7 @@ fn each_wrong_argument_is_named() {
                 };
                 api.buffer_read(Some(other), 0, Some(&mut [0]))
             },
-            (5, 1, 3, Some(0)),
+            (4, 1, 3, Some(0)),
         ),
         (
             |api| {
@@ -115,53 +105,53 @@ fn each_wrong_argument_is_named() {
                 };
                 api.buffer_read(Some(other), 0, Some(&mut [0]))
             },
-            (5, 1, 6, Some(1)),
+            (4, 1, 6, Some(1)),
         ),
         (
             |api| api.buffer_read(Some(Buffer { len: 9, ..CHECKED }), 0, Some(&mut [0])),
-            (5, 1, 3, Some(1)),
+            (4, 1, 3, Some(1)),
         ),
         (
             |api| api.buffer_read(Some(CHECKED), 9, Some(&mut [])),
-            (5, 2, 9, Some(1)),
+            (4, 2, 9, Some(1)),
         ),
         (
             |api| api.buffer_read(Some(CHECKED), 0, None),
-            (5, 3, 0, Some(1)),
+            (4, 3, 0, Some(1)),
         ),
         (
             |api| api.buffer_read(Some(CHECKED), 4, Some(&mut [0; 5])),
-            (5, 4, 5, Some(1)),
+            (4, 4, 5, Some(1)),
         ),
-        (|api| api.buffer_write(None, 0, Some(&[1])), (6, 1, 0, None)),
+        (|api| api.buffer_write(None, 0, Some(&[1])), (5, 1, 0, None)),
         (
             |api| api.buffer_write(Some(CHECKED), 9, Some(&[])),
-            (6, 2, 9, Some(1)),
+            (5, 2, 9, Some(1)),
         ),
         (
             |api| api.buffer_write(Some(CHECKED), 0, None),
-            (6, 3, 0, Some(1)),
+            (5, 3, 0, Some(1)),
         ),
         (
             |api| api.buffer_write(Some(CHECKED), 4, Some(&[1; 5])),
-            (6, 4, 5, Some(1)),
+            (5, 4, 5, Some(1)),
         ),
-        (|api| api.stage(2, form::EVENT, Some(&[1])), (7, 1, 2, None)),
-        (|api| api.stage(1, 0, Some(&[1])), (7, 2, 0, Some(1))),
-        (|api| api.stage(1, 5, Some(&[1])), (7, 2, 5, Some(1))),
+        (|api| api.stage(2, form::EVENT, Some(&[1])), (6, 1, 2, None)),
+        (|api| api.stage(1, 0, Some(&[1])), (6, 2, 0, Some(1))),
+        (|api| api.stage(1, 5, Some(&[1])), (6, 2, 5, Some(1))),
         // Only the call that renumbers stages a handle to close.
         (
             |api| api.stage(NO_INSTANCE, form::CLOSE_HANDLE, Some(&[1; 4])),
-            (7, 2, 4, None),
+            (6, 2, 4, None),
         ),
-        (|api| api.stage(1, form::EVENT, None), (7, 3, 0, Some(1))),
+        (|api| api.stage(1, form::EVENT, None), (6, 3, 0, Some(1))),
         // 57 bytes round up to 64, and 8 more do not fit.
         (
             |api| api.stage(1, form::EVENT, Some(&[1; 57])),
-            (7, 4, 57, Some(1)),
+            (6, 4, 57, Some(1)),
         ),
-        (|api| api.continues(2, Some(&mut 0)), (8, 1, 2, None)),
-        (|api| api.continues(1, None), (8, 2, 0, Some(1))),
+        (|api| api.continues(2, Some(&mut 0)), (7, 1, 2, None)),
+        (|api| api.continues(1, None), (7, 2, 0, Some(1))),
     ];
     for (call, (function, argument, value, instance)) in cases {
         let mut memory = Memory::with_buffer(global(116, 8));
@@ -196,7 +186,7 @@ fn a_buffer_is_an_in_out_array_of_bytes_with_open_bounds() {
         let (answer, misused, _) = exchange(&mut memory, |api| {
             api.buffer(1, 3, Some(&mut Buffer::default()))
         });
-        let expected = misuse(4, 2, 3, Some(1));
+        let expected = misuse(3, 2, 3, Some(1));
         assert_eq!((answer, misused), (result::MISUSE, expected));
     }
 }
@@ -231,7 +221,7 @@ fn a_misuse_is_reported_before_the_parts_own_fault() {
     let entry = LibEntry::standing_in::<MisusesAndFaults>();
     let result = family.call(entry, invocation(part::EXCHANGE, 0), Some(program));
 
-    assert_eq!(result.err(), misuse(2, 1, 2, None));
+    assert_eq!(result.err(), misuse(1, 1, 2, None));
 }
 
 /// NX-25: "A call after the first misuse does nothing and is misuse too, so the first one is
@@ -250,11 +240,11 @@ fn after_a_misuse_no_call_does_anything() {
             api.write(1, 2, Some(&[1; 4])),
             api.buffer_write(Some(CHECKED), 0, Some(&[1])),
             api.stage(1, form::EVENT, Some(&[1])),
-            api.member(0, Some(b"Connected"), Some(&mut number)),
+            api.continues(1, Some(&mut number)),
         ]
     });
     assert_eq!(answers, [result::MISUSE; 6]);
-    assert_eq!(misused, misuse(2, 2, 77, Some(1)));
+    assert_eq!(misused, misuse(1, 2, 77, Some(1)));
     assert_eq!(
         (memory.globals.clone(), changes, number),
         (before, vec![], 99)
@@ -263,8 +253,8 @@ fn after_a_misuse_no_call_does_anything() {
     assert_eq!(family.staged().count(), 0);
 }
 
-/// NX-25's table and NX-26: the exchange may call all but `answer` (9), its call that renumbers only
-/// `stage` (7) in form 4 and `continues` (8), Stop and Retire only `stage`, Convert only `continues`,
+/// NX-25's table and NX-26: the exchange may call all but `answer` (8), its call that renumbers only
+/// `stage` (6) in form 4 and `continues` (7), Stop and Retire only `stage`, Convert only `continues`,
 /// and the operation none. A call of another function is misuse by its argument 0. Catches a part that
 /// reaches the program's blocks while the program runs.
 #[test]
@@ -272,13 +262,13 @@ fn each_part_calls_only_its_own_functions() {
     let parts: [((u32, u32), &[u32]); 6] = [
         (
             (part::EXCHANGE, exchange::FIRST_SINCE_START),
-            &[1, 2, 3, 4, 5, 6, 7, 8],
+            &[1, 2, 3, 4, 5, 6, 7],
         ),
-        ((part::EXCHANGE, exchange::RENUMBER), &[7, 8]),
+        ((part::EXCHANGE, exchange::RENUMBER), &[6, 7]),
         ((part::OPERATION, 0), &[]),
-        ((part::LIFECYCLE, lifecycle::STOP), &[7]),
-        ((part::LIFECYCLE, lifecycle::RETIRE), &[7]),
-        ((part::LIFECYCLE, lifecycle::CONVERT), &[8]),
+        ((part::LIFECYCLE, lifecycle::STOP), &[6]),
+        ((part::LIFECYCLE, lifecycle::RETIRE), &[6]),
+        ((part::LIFECYCLE, lifecycle::CONVERT), &[7]),
     ];
     for (called, allowed) in parts {
         let renumbers = called == (part::EXCHANGE, exchange::RENUMBER);
@@ -287,24 +277,23 @@ fn each_part_calls_only_its_own_functions() {
         } else {
             form::EVENT
         };
-        for function in 1..=9 {
+        for function in 1..=8 {
             let mut memory = Memory::with_buffer(global(116, 8));
             let mut area = FamilyMemory::new(&memory.image(), 0).unwrap();
             let (_, misused, _) = as_part(&mut memory, &mut area, called, |api| match function {
-                1 => api.member(1, Some(b"Enable"), Some(&mut 0)),
-                2 => api.read(1, 0, Some(&mut [0])),
-                3 => api.write(1, 1, Some(&[1])),
-                4 => api.buffer(1, 3, Some(&mut Buffer::default())),
-                5 => api.buffer_read(Some(CHECKED), 0, Some(&mut [0])),
-                6 => api.buffer_write(Some(CHECKED), 0, Some(&[1])),
-                7 => api.stage(1, form, Some(&[1; 4])),
-                8 => api.continues(1, Some(&mut 0)),
+                1 => api.read(1, 0, Some(&mut [0])),
+                2 => api.write(1, 1, Some(&[1])),
+                3 => api.buffer(1, 3, Some(&mut Buffer::default())),
+                4 => api.buffer_read(Some(CHECKED), 0, Some(&mut [0])),
+                5 => api.buffer_write(Some(CHECKED), 0, Some(&[1])),
+                6 => api.stage(1, form, Some(&[1; 4])),
+                7 => api.continues(1, Some(&mut 0)),
                 _ => api.answer(Some(&[1])),
             });
             let expected = if allowed.contains(&function) {
                 None
             } else {
-                misuse(function, 0, 0, (function != 9).then_some(1))
+                misuse(function, 0, 0, (function != 8).then_some(1))
             };
             assert_eq!(misused, expected, "{called:?}: {function}");
         }
@@ -325,7 +314,6 @@ fn a_misuse_names_the_function_and_the_argument() {
         .to_string()
     };
     for (function, name) in (1..).zip([
-        "member",
         "read",
         "write",
         "buffer",
@@ -340,11 +328,11 @@ fn a_misuse_names_the_function_and_the_argument() {
             alloc::format!("library code called {name}, which its part may not call")
         );
     }
-    assert_eq!(text(2, 4, 3), "library code misused read: argument 4 is 3");
+    assert_eq!(text(1, 4, 3), "library code misused read: argument 4 is 3");
     assert_eq!(
         text(65_539, 1, 7),
         "library code misused 1.3: argument 1 is 7"
     );
-    let error = misuse(2, 4, 3, None).unwrap().error;
+    let error = misuse(1, 4, 3, None).unwrap().error;
     assert_eq!(error.stable_code().as_str(), "runtime_library_misuse");
 }

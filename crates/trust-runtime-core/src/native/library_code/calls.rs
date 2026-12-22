@@ -22,8 +22,7 @@ use crate::trace::ChangeRef;
 /// The functions of [`LibApi`](trust_plc_abi::library::LibApi), each by its place there, from 1.
 #[derive(Clone, Copy)]
 enum Function {
-    Member = 1,
-    Read,
+    Read = 1,
     Write,
     Buffer,
     BufferRead,
@@ -158,7 +157,7 @@ impl<'a, 'p> Calls<'a, 'p> {
     }
 
     /// The member `number`, argument 2, of the instance `instance`, argument 1. One of the compiler's
-    /// own, which `member` does not find, is none.
+    /// own is none, so that library code cannot make an object one of another class.
     fn found(&mut self, instance: u32, number: u32) -> Result<Member, Wrong> {
         let family = self.family;
         let image = self.program()?.memory.image();
@@ -219,27 +218,6 @@ impl<'a, 'p> Calls<'a, 'p> {
 }
 
 impl LibrarySink for Calls<'_, '_> {
-    fn member(&mut self, instance: u32, name: Option<&[u8]>, out: Option<&mut u32>) -> u32 {
-        self.answer_with(Function::Member, Some(instance), |calls| {
-            let family = calls.family;
-            let image = calls.program()?.memory.image();
-            let (_, types, own) = instance_of(&family, &image, instance)?;
-            let name = name.ok_or(null(2))?;
-            let out = out.ok_or(null(4))?;
-            let members = types.members(&own).map_err(|_| wrong(1, instance))?;
-            let is_named = |member: &MemberDetail| {
-                let known = types.find_string(member.name);
-                known.is_some_and(|known| known.as_bytes().eq_ignore_ascii_case(name))
-                    && !types.is_compilers(member)
-            };
-            let Some((number, _)) = (0..).zip(members).find(|(_, member)| is_named(member)) else {
-                return Ok(result::NONE);
-            };
-            *out = number;
-            Ok(result::DONE)
-        })
-    }
-
     fn read(&mut self, instance: u32, member: u32, out: Option<&mut [u8]>) -> u32 {
         self.answer_with(Function::Read, Some(instance), |calls| {
             let found = calls.found(instance, member)?;

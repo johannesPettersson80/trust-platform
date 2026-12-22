@@ -48,9 +48,11 @@
   pointers count for the rule on recursion (RU-18), no crate's library takes a name by which the
   checks know another crate, and these checks hold for a library of any crate type (RU-20), and
   in-outs and references stand in structures and lists of the crate (RU-29), under the same
-  delegation. 0.23, 23 December 2026: what counts as `unsafe` code and in which files the build looks
-  for it (RU-20, RU-43), which cargo configuration a build takes (RU-10, RU-75), and no copy in the
-  place of a crate that the SDK is built from (RU-12), under the same delegation.
+  delegation. 0.23, 23 December 2026: what counts as `unsafe` code and in which files the build
+  looks for it (RU-20, RU-43), which cargo configuration a build takes (RU-10, RU-75), and no copy
+  in the place of a crate that the SDK is built from (RU-12), under the same delegation. 0.24, 22
+  December 2026: the build finds the members that library code names, and the kernel alone finds a
+  misuse (RU-93, RU-95, RU-97), under the same delegation.
 - **Owns:** Rust as a language of truST projects: Rust functions, function blocks and programs that
   run in the scan; projects written in Rust whose Structured Text configuration is generated
   (Rust-first projects); Rust services that run beside a runtime; the SDK crates; how the build
@@ -442,7 +444,9 @@ impl Family for Sockets {
     but an in-out `ARRAY[*] OF BYTE`.
 
   So a library whose code and declarations disagree fails its build, not its run. These constants
-  are the only way library code names a member.
+  are the only way library code names a member. The build finds the number of each of them in every
+  type that the program's instances have (specification 44 NX-25) and writes these numbers into
+  generated layer 3, so that no scan searches for a name.
 - **Its methods:** `exchange`, `renumber`, `operation`, `stop` and `retire`, and `convert` exactly
   when the family declares `converts_from`. The build refuses a family without one of them, and a
   type with `#[trust_family]` that `families!` does not list.
@@ -461,7 +465,8 @@ at most one mutable borrow of a record at a time, so library code holds no `unsa
 with a context that lends what that call may use, for the call only (NX-25). Every context gives the
 number of instances, their identifiers in the order of NX-24, each instance's kind as its bit, and
 the runtime's monotonic time when the call began; `instances()` walks them all in that order,
-whatever their kinds.
+whatever their kinds. A record can keep an instance's number, and `instance(number)` gives the
+instance back, or none for a number that no instance has.
 
 | Method | The kernel's call | Its context also gives |
 |---|---|---|
@@ -475,21 +480,23 @@ whatever their kinds.
 - **The order across kinds:** the exchange serves its instances in their order, whatever their kinds
   (NX-26), so that two blocks whose buffers overlap see each other's effects as today. A kind's own
   path sits under a test of its bit of `KINDS` (below).
-- **Optional members:** the exchange resolves an optional member through `member` against the
-  instance's own type (NX-25). Result 2 gives `None`, neither a fault nor a misuse, and only a
-  member that is present gives a token with which `read` or `write` reaches it.
+- **Optional members:** `member` gives an optional member as an instance has it, for `read` or
+  `write`, or `None` when the instance's own type does not have it, which is neither a fault nor a
+  misuse.
+- **Records beside calls:** `split` lends the exchange's records and the kernel's functions apart, so
+  that a call passes the bytes of a record on without a copy.
 - **Buffers:** `buffer` gives the kernel's results 8 to 12 (`NULL`, no variable, another generation,
   an area that keeps nothing, outside its area) as a `BufferError`, which the family reports as its
   block's result, as Comm's `NoBuffer` (specification 49 §7), never as a fault. A token is valid
-  during its call only.
-- **Results and faults:** each method returns `Result<(), Fault>`. `cx.fault(code)` makes a fault,
-  which may name an instance and up to three numbers of detail; the generated glue writes it into
-  the call's fault record (specification 44 §8.2), with the instance's number in `stmt`, or
-  `0xFFFF_FFFF` for none (NX-32). A misuse (NX-25) that the SDK sees, such as a member of another
-  kind or a record that does not fit the queue, is latched by the context at its first occurrence,
-  with the function and its argument, and the generated glue then returns `ModuleInternal` whatever
-  the method returns, as the kernel does for a misuse it sees. The kernel's own checks stay the
-  kernel's.
+  during its call only, and no record can keep one.
+- **Results and faults:** each method returns `Result<(), Fault>`. `cx.fault(code, instance, detail)`
+  makes a fault with the instance that it concerns, or none, and three numbers of detail, which the
+  generated glue leaves in the call's fault record (specification 44 §8.2), the instance's number in
+  `stmt`, or `0xFFFF_FFFF` for none (NX-32). A call has one such record, so a method returns the
+  fault that it made last. The SDK hands every call on to the kernel, whose checks
+  find a misuse (NX-25), such as a member of another kind or a record that does not fit the queue.
+  Such a call does nothing and returns an error, and the kernel ends the entry's call with the
+  misuse's fault whatever the method returns.
 - **The kinds as constants:** every method is generic over `const KINDS: u64`, whose bit `k` is set
   when the program has an instance of kind `k`. Generated layer 3 instantiates it with the
   program's set, so code under a test of a kind's bit is linked only when the program has that kind
@@ -537,8 +544,8 @@ whatever their kinds.
 **RU-97. Tests of library code.** A library's author tests a family with their own `cargo`
 (RU-56): `trust_plc::family::test`, with `std`, holds a kernel of its own that runs the family's
 methods on instances that the test declares, with their kinds, members and buffers, and keeps what
-they stage, under specification 44 §8.11's rules. It refuses what the build refuses and latches a
-misuse as RU-95 says, so that a test catches a misuse as the kernel would. Step 3 of specification
+they stage, under specification 44 §8.11's rules. It refuses what the build refuses and ends a call
+with a misuse as the kernel does, naming the function, the argument and the member. Step 3 of specification
 52 adds a `net` of its own for the operation.
 
 ## 5. The rules of Rust in the scan

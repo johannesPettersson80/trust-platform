@@ -422,7 +422,7 @@ fn a_misuse_of_the_kernels_functions_replies_with_the_function_and_the_argument(
     use crate::tests::fake_host::FakeHost;
 
     let error = RuntimeError::LibraryMisuse(Misuse {
-        function: 3,
+        function: 2,
         argument: 2,
         value: 7,
     });

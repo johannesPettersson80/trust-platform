@@ -451,37 +451,6 @@ fn a_part_gives_back_what_it_wrote_or_its_fault() {
     }
 }
 
-/// NX-25: `member` finds a member of the instance's own type by its name, without case, and writes
-/// its place in the type's list from 0, inherited members included; of two of one name the first,
-/// the base's `Enable` (0) and not the logger's own (7). A hidden name, a property and a name that
-/// the type does not have are none, 2, and nothing is written: `SockResult` is the logger's alone.
-#[test]
-fn a_member_is_found_by_its_name() {
-    let mut memory = Memory::new();
-    let mut find = |instance, name: &str| {
-        let mut number = 99;
-        let (answer, misused, _) = exchange(&mut memory, |api| {
-            api.member(instance, Some(name.as_bytes()), Some(&mut number))
-        });
-        assert_eq!(misused, None, "{name}");
-        (answer, number)
-    };
-    assert_eq!(find(0, "Received"), (0, 2));
-    assert_eq!(find(0, "rxBUFFER"), (0, 3));
-    assert_eq!(find(1, "Received"), (0, 2));
-    assert_eq!(find(1, "SockResult"), (0, 6));
-    assert_eq!(find(1, "Enable"), (0, 0));
-    for (instance, name) in [
-        (0, "SockResult"),
-        (1, "__CLASS"),
-        (1, "Total"),
-        (1, "Receive"),
-        (1, ""),
-    ] {
-        assert_eq!(find(instance, name), (2, 99), "{name}");
-    }
-}
-
 /// NX-25, NX-26: a member's bytes are read and written where the instance holds it, and no byte
 /// beside them. `Received` of the logger is the 4 bytes at 44 + 4 = 48. While a trace records, a
 /// write that changes the bytes is a change of kind 1 with the member's path, its type's name and its
@@ -840,7 +809,7 @@ fn records_are_staged_in_their_order_until_the_queue_is_full() {
         ]
     });
     assert_eq!(answers, [0, result::MISUSE]);
-    assert_eq!(misused, misuse(7, 4, 0, Some(0)));
+    assert_eq!(misused, misuse(6, 4, 0, Some(0)));
     let family = area.family();
     let staged = |instance, form, record| Staged {
         instance,
@@ -871,8 +840,8 @@ fn the_call_that_renumbers_stages_only_handles_to_close() {
         misused
     };
     assert_eq!(stage(4, &[9, 0, 0, 0]), None);
-    assert_eq!(stage(4, &[9, 0, 0]), misuse(7, 4, 3, None));
-    assert_eq!(stage(1, &[9, 0, 0, 0]), misuse(7, 2, 1, None));
+    assert_eq!(stage(4, &[9, 0, 0]), misuse(6, 4, 3, None));
+    assert_eq!(stage(1, &[9, 0, 0, 0]), misuse(6, 2, 1, None));
 }
 
 /// NX-25, NX-29: `continues` gives the number of the running program's instance that an instance

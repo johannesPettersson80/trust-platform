@@ -84,7 +84,7 @@ pub mod result {
     /// Not yet: a system family's work is under way, and the operation asks again when the kernel
     /// calls it with the reason that its handle is ready.
     pub const NOT_YET: u32 = 1;
-    /// None: no member of that name, or an instance that continues none.
+    /// None: an instance that continues none.
     pub const NONE: u32 = 2;
     /// The buffer's reference is `NULL` (NX-26).
     pub const BUFFER_NULL: u32 = 8;
@@ -147,13 +147,9 @@ pub struct Buffer {
 
 /// The kernel's functions for library code (specification 44 NX-25). Each takes the call's context
 /// first and returns at once with a [`result`] code; who may call which is NX-25's table, and
-/// any other call is misuse.
+/// any other call is misuse. A member is named by its number, which the build finds.
 #[repr(C)]
 pub struct LibApi {
-    /// Finds a member of an instance's own type by its name, compared without case: the instance,
-    /// the name and its length, and where to write the member's number; [`result::NONE`] when the
-    /// type has no such member. The exchange's.
-    pub member: abi_fn!(*mut LibCx, u32, *const u8, u32, *mut u32 => u32),
     /// Copies a member's bytes: the instance, the member, where to write them and the length,
     /// which is the member's size. The exchange's.
     pub read: abi_fn!(*mut LibCx, u32, u32, *mut u8, u32 => u32),

@@ -1,6 +1,6 @@
 # 44 — Native execution: compiled programs and the kernel
 
-- **Status:** 0.98 (0.1 approved by the owner on 22 October 2026, "implement the checklist"; 0.2 to
+- **Status:** 0.99 (0.1 approved by the owner on 22 October 2026, "implement the checklist"; 0.2 to
   0.9 make exact what the implementation of milestones M1 and M2 decided within that design,
   Appendix B; the kernel interface version 2 of 0.7 approved by the owner on 23 October 2026; the
   release images of 0.10 and the M5 request context chosen by the owner on 23 October 2026; the
@@ -2262,7 +2262,6 @@ pub struct LibCx {
 #[repr(C)] pub struct Buffer { pub instance: u32, pub member: u32, pub len: u32 }
 #[repr(C)]
 pub struct LibApi {
-    pub member: abi_fn!(*mut LibCx, u32, *const u8, u32, *mut u32 => u32),
     pub read: abi_fn!(*mut LibCx, u32, u32, *mut u8, u32 => u32),
     pub write: abi_fn!(*mut LibCx, u32, u32, *const u8, u32 => u32),
     pub buffer: abi_fn!(*mut LibCx, u32, u32, *mut Buffer => u32),
@@ -2276,7 +2275,6 @@ pub struct LibApi {
 
 | Function | Its arguments after the context | What it does | Who may call it |
 |---|---|---|---|
-| `member` | an instance; a name and its length; where to write the member | Finds a member of the instance's own type by its name, compared without case, among the members that the type table gives that type, those it inherits included, each once (§5.8), the first of two with one name, which is its base's. A name that begins with `__`, such as `__CLASS`, is the compiler's: it is not found, and its number is no member to the functions below, so that library code cannot make an object one of another class. A property's alias is no member. It writes the member's number, its place in that list from 0, which holds while the program is installed; 2, none, when there is no such member | the exchange |
 | `read` | an instance; a member; where to write and the length | Copies the member's bytes; the length is the member's size, as a trace records the member (specification 48 Appendix C.6) | the exchange |
 | `write` | an instance; a member; the bytes and their length | Writes a member that is neither an input, an in-out member nor a constant (NX-26) | the exchange |
 | `buffer` | an instance; an in-out member `ARRAY[*] OF BYTE`; where to write the `Buffer` | Checks the variable that the member's reference names (NX-26) | the exchange |
@@ -2285,6 +2283,13 @@ pub struct LibApi {
 | `continues` | an instance; where to write | Writes the number of the running program's instance that the instance continues after an online change (NX-29); 2, none, for an instance that continues none | the exchange; the lifecycle's Convert |
 | `answer` | the answer and its length | Kept for the diagnosis (NX-31) | no part |
 
+- **A member's number** is its place, from 0, in the list of the members that the type table gives
+  the instance's own type, those it inherits included, each once (§5.8), the first of two with one
+  name, which is its base's. A property's alias is no member, and the compiler's own members, whose
+  names begin with `__`, such as `__CLASS`, have no number that these functions take, so that library
+  code cannot make an object one of another class. The build finds the number of each member that a
+  family's code names, in every type that its instances have, and writes it into generated layer 3
+  (specification 48 RU-93), so that no scan searches for a name.
 - **What each part receives** (specification 52 RC-10): the system families go only to the
   operation and to Stop at a stop or a restart (NX-29). `systems` lists the system
   families that the runtime implements, each with its id, its version and its table. The step that
@@ -2295,7 +2300,7 @@ pub struct LibApi {
   - 0: done;
   - 1, not yet: a system family's work is under way, and the operation asks again
     when the kernel calls it with the reason that its handle is ready (NX-27, NX-30);
-  - 2, none: no member of that name, or an instance that continues none;
+  - 2, none: an instance that continues none;
   - 8 to 12: the reference fails a check of `buffer` (NX-26);
   - 256 and above: a cause of a system family, as the step that brings the family lists them.
 - **Misuse:** `0xFFFF_FFFF` means misuse and nothing else. It answers a call that only faulty library
@@ -2309,10 +2314,9 @@ pub struct LibApi {
   function and the argument (NX-32). A call after the first misuse does nothing and is misuse too,
   so the first one is reported.
 - **The detail of a misuse** tells the library's author which call to correct, in three numbers:
-  1. the function: its place in `LibApi`, from 1 (`member` 1, `read` 2, `write` 3, `buffer` 4,
-     `buffer_read` 5, `buffer_write` 6, `stage` 7, `continues` 8, `answer` 9); for a function of a
-     system family, the family's id times 65,536 plus the function's place in the family's table,
-     from 1;
+  1. the function: its place in `LibApi`, from 1 (`read` 1, `write` 2, `buffer` 3, `buffer_read` 4,
+     `buffer_write` 5, `stage` 6, `continues` 7, `answer` 8); for a function of a system family, the
+     family's id times 65,536 plus the function's place in the family's table, from 1;
   2. the wrong argument: its place after the context, from 1; 0 when the part may not call the
      function;
   3. that argument's value when it is a number (an instance, a member, a form, an offset or a
@@ -3580,6 +3584,7 @@ call of library code by a misuse is reported as the runtime error `LibraryMisuse
 | 0.96 | 22 December 2026 | §8.11 NX-33: the hang of an operation. A call that runs when the watchdog is enabled has its timeout from then on, and one that runs when it is disabled has no deadline any more; the supervisor checks the operations also while the resource waits faulted, so that a stop and a restart never wait for ever; the scan that runs when a hang is declared gives its values neither to a link nor to a driver; and the scan thread applies the output policy of a hang without waiting for its next cycle. |
 | 0.97 | 22 December 2026 | §8.11 NX-26: a stepped scan (`cycle.step`) has no exchange point, so no library code runs in it. NX-29: at a stop the outputs take their safe state before the kernel waits for an operation, where the text quiesced first, so that a slow call cannot delay the safe outputs; at a restart the kernel decides the faults that it holds before the restart changes anything; a run ends once, so a program that never exchanged and one that has stopped get no Stop, and the library area is zeroed at its end, also at a stop; a removal, which always follows a stop, needs none of its own. NX-32: a held fault at a restart is applied by the fault policy and the restart is its recovery; a Stop's fault at a restart is an event. NX-33: what the watchdog's action does when a Stop of a restart returns after the supervisor declared it hung, and when a restart is abandoned beside a hung operation. |
 | 0.98 | 22 December 2026 | §8.11 NX-29, as online changes carry library code now: of several instances with one path the first continues the first; Retire comes first for every instance whose path the new program holds and that nothing continues, not only for one of another kind; a program that no exchange point has reached, and one that has stopped, has no run to end, so an online change calls neither Retire nor Stop for it, and the new program's operations wait for the first exchange; and an operation's fault in a program that has faulted already is an event and does not refuse the change that recovers the resource. |
+| 0.99 | 22 December 2026 | §8.11 NX-25: the build finds the numbers of the members that library code names and writes them into generated layer 3 (specification 48 RU-93), so `LibApi` has no function `member` that searched for a name in every scan, and the functions' places move up by one. Interface version 11, which brings library code, is not released yet. |
 | 0.42 | 6 November 2026 | A recursive call that finds no depth left is reported as the runtime error `CallDepthExceeded`, `call depth exceeded`, with its stable code `vm_call_stack_overflow` (§6.4, Appendix A). Before, the kernel reported it through the bytecode engine's fault type, which the deletion of the engine (0.22) had left with this one fault and a text for the others, `invalid bytecode '<detail>'`, that nothing produced any more. The error's text and stable code are unchanged (checklist G61). |
 | 0.41 | 6 November 2026 | Round 2 of the CODESYS vendor conversions of specification 07 §2.10 (`docs/IEC_DEVIATIONS.md` DEV-045), which the type checker accepts under the CODESYS rules, compiled (§6.8): an integer (its low-order 32 bits) and a real to a `TIME` as a count of milliseconds, a `DWORD` to a time of day, and a text to an integer or a bit string by the vendor's parse. The build refused the first three, and parsed a text by the IEC rules. And a `TIME` or an `LTIME` as text, the vendor's text measured on a PFC200 (`T#1s500ms`), which the build refused (NX-09). |
 | 0.40 | 6 November 2026 | The CODESYS vendor conversions of specification 07 §2.4 and §2.7 (`docs/IEC_DEVIATIONS.md` DEV-036), which the type checker accepted under the CODESYS rules since 31 October 2026, compiled (§6.8): a duration to an integer, a time of day to a `DWORD`, a `BOOL` and an enumerated value as text. The build refused the first three, and spelled an enumerated value as its number. `TO_STRING` of a duration stays refused (NX-09) until the vendor's text is measured. |
