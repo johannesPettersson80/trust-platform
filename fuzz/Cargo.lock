@@ -6809,7 +6809,7 @@ dependencies = [
 
 [[package]]
 name = "trust-ads-core"
-version = "0.47.1"
+version = "0.48.0"
 dependencies = [
  "serde",
  "serde_json",
@@ -6818,14 +6818,14 @@ dependencies = [
 
 [[package]]
 name = "trust-ads-server"
-version = "0.47.1"
+version = "0.48.0"
 dependencies = [
  "trust-ads-core",
 ]
 
 [[package]]
 name = "trust-chips"
-version = "0.47.1"
+version = "0.48.0"
 dependencies = [
  "serde",
  "thiserror 2.0.21",
@@ -6834,7 +6834,7 @@ dependencies = [
 
 [[package]]
 name = "trust-devices"
-version = "0.47.1"
+version = "0.48.0"
 dependencies = [
  "base64 0.23.1",
  "serde",
@@ -6847,7 +6847,7 @@ dependencies = [
 
 [[package]]
 name = "trust-enip"
-version = "0.47.1"
+version = "0.48.0"
 
 [[package]]
 name = "trust-fuzz"
@@ -6865,7 +6865,7 @@ dependencies = [
 
 [[package]]
 name = "trust-hir"
-version = "0.47.1"
+version = "0.48.0"
 dependencies = [
  "boxcar",
  "parking_lot",
@@ -6881,7 +6881,7 @@ dependencies = [
 
 [[package]]
 name = "trust-ide"
-version = "0.47.1"
+version = "0.48.0"
 dependencies = [
  "once_cell",
  "rustc-hash 2.1.3",
@@ -6893,11 +6893,11 @@ dependencies = [
 
 [[package]]
 name = "trust-language"
-version = "0.47.1"
+version = "0.48.0"
 
 [[package]]
 name = "trust-lsp"
-version = "0.47.1"
+version = "0.48.0"
 dependencies = [
  "dirs",
  "getrandom 0.4.3",
@@ -6934,11 +6934,11 @@ dependencies = [
 
 [[package]]
 name = "trust-modbus"
-version = "0.47.1"
+version = "0.48.0"
 
 [[package]]
 name = "trust-platform-memory"
-version = "0.47.1"
+version = "0.48.0"
 dependencies = [
  "crc32fast",
  "critical-section",
@@ -6947,14 +6947,14 @@ dependencies = [
 
 [[package]]
 name = "trust-plc-abi"
-version = "0.47.1"
+version = "0.48.0"
 dependencies = [
  "memmap2",
 ]
 
 [[package]]
 name = "trust-plc-decl"
-version = "0.47.1"
+version = "0.48.0"
 dependencies = [
  "proc-macro2",
  "syn 3.0.7",
@@ -6963,7 +6963,7 @@ dependencies = [
 
 [[package]]
 name = "trust-plc-lib"
-version = "0.47.1"
+version = "0.48.0"
 dependencies = [
  "libm",
  "ryu",
@@ -6972,7 +6972,7 @@ dependencies = [
 
 [[package]]
 name = "trust-plcopen"
-version = "0.47.1"
+version = "0.48.0"
 dependencies = [
  "anyhow",
  "crc32fast",
@@ -6984,7 +6984,7 @@ dependencies = [
 
 [[package]]
 name = "trust-runtime"
-version = "0.47.1"
+version = "0.48.0"
 dependencies = [
  "ads",
  "anyhow",
@@ -7089,7 +7089,7 @@ dependencies = [
 
 [[package]]
 name = "trust-runtime-client"
-version = "0.47.1"
+version = "0.48.0"
 dependencies = [
  "base64 0.23.1",
  "crc32fast",
@@ -7105,7 +7105,7 @@ dependencies = [
 
 [[package]]
 name = "trust-runtime-core"
-version = "0.47.1"
+version = "0.48.0"
 dependencies = [
  "crc32fast",
  "critical-section",
@@ -7126,7 +7126,7 @@ dependencies = [
 
 [[package]]
 name = "trust-runtime-services"
-version = "0.47.1"
+version = "0.48.0"
 dependencies = [
  "base64 0.23.1",
  "schemars 1.2.2",
@@ -7140,11 +7140,11 @@ dependencies = [
 
 [[package]]
 name = "trust-s7"
-version = "0.47.1"
+version = "0.48.0"
 
 [[package]]
 name = "trust-signer"
-version = "0.47.1"
+version = "0.48.0"
 dependencies = [
  "ed25519-dalek",
  "getrandom 0.4.3",
@@ -7156,7 +7156,7 @@ dependencies = [
 
 [[package]]
 name = "trust-syntax"
-version = "0.47.1"
+version = "0.48.0"
 dependencies = [
  "drop_bomb",
  "logos",
@@ -7166,21 +7166,21 @@ dependencies = [
 
 [[package]]
 name = "trust-tcads-native"
-version = "0.47.1"
+version = "0.48.0"
 dependencies = [
  "libloading 0.9.0",
 ]
 
 [[package]]
 name = "trust-tia"
-version = "0.47.1"
+version = "0.48.0"
 dependencies = [
  "serde",
 ]
 
 [[package]]
 name = "trust-visual"
-version = "0.47.1"
+version = "0.48.0"
 dependencies = [
  "serde",
  "serde_json",
@@ -7190,7 +7190,7 @@ dependencies = [
 
 [[package]]
 name = "trust-wasm-analysis"
-version = "0.47.1"
+version = "0.48.0"
 dependencies = [
  "rowan",
  "serde",
