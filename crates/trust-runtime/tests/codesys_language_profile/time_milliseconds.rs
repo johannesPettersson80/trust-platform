@@ -49,8 +49,9 @@ END_PROGRAM
 
 // The timers start at 10.9 ms and are read at 13.2 ms, so 2.3 ms pass. A CODESYS program reads whole
 // milliseconds, 10 and 13: each ET is T#3ms, the TON with that PT has reached it, and TIME() is
-// T#13ms. TON_LTIME counts nanoseconds there too, and every timer under the IEC rules. Catches a
-// timer left out, an LTIME cut to milliseconds, and the CODESYS rule applied to an IEC program.
+// T#13ms, as is the AGE of a SERVICE_FRESH whose heartbeat has stood still since its first call at 0.
+// TON_LTIME counts nanoseconds there too, and every block under the IEC rules. Catches a block left
+// out, an LTIME cut to milliseconds, and the CODESYS rule applied to an IEC program.
 #[test]
 fn the_timers_and_time_read_whole_milliseconds() {
     let source = "
@@ -61,7 +62,9 @@ VAR
     hold : TOF;
     pulse : TP;
     long : TON_LTIME;
+    silence : SERVICE_FRESH;
     clock : TIME;
+    age : TIME;
     reached : BOOL;
     delayEt : TIME;
     holdEt : TIME;
@@ -72,6 +75,7 @@ delay(IN := started, PT := T#3ms, Q => reached, ET => delayEt);
 hold(IN := NOT started, PT := T#1s, ET => holdEt);
 pulse(IN := started, PT := T#1s, ET => pulseEt);
 long(IN := started, PT := LTIME#1s, ET => longEt);
+silence(HEARTBEAT := 0, TIMEOUT := T#1s, AGE => age);
 clock := TIME();
 started := TRUE;
 END_PROGRAM
@@ -101,6 +105,7 @@ END_PROGRAM
             ("pulseEt", Value::Time(passed)),
             ("longEt", Value::LTime(exact)),
             ("clock", Value::Time(clock)),
+            ("age", Value::Time(clock)),
             ("reached", Value::Bool(reached)),
         ] {
             assert_eq!(
