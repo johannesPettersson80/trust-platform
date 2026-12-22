@@ -127,20 +127,17 @@ impl Lowerer<'_, '_> {
         if destination.ty != source.ty {
             return Err(self.unsupported(value, "a copy between variables of two types"));
         }
-        if self.model.types.holds_instance(destination.ty) {
-            self.copy_instance(destination, source);
-            return Ok(());
-        }
         if super::is_scalar(&self.info(destination.ty).kind) {
             let scalar = self.load(source);
             self.store_scalar(destination, &scalar);
             return Ok(());
         }
-        self.line(&format!(
-            "Assign::assign({}, {});",
-            destination.reference(),
-            source.reference()
-        ));
+        let copy = self.whole_copy(
+            destination.ty,
+            &destination.reference(),
+            &source.reference(),
+        );
+        self.line(&copy);
         self.after_write(destination);
         Ok(())
     }

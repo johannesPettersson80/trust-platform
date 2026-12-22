@@ -802,7 +802,8 @@ fn frame(
             let value = lowerer.load(&place);
             lowerer.exit = format!("return Ok({value});");
         } else {
-            lowerer.exit = format!("Assign::assign(out, &{variable});\n        return Ok(());");
+            let copy = lowerer.whole_copy(ret, "out", &format!("&{variable}"));
+            lowerer.exit = format!("{copy}\n        return Ok(());");
         }
     }
     for param in params {
@@ -896,7 +897,8 @@ fn frame(
             };
             lowerer.line(&format!("{local}.set({stored});"));
         } else {
-            lowerer.line(&format!("Assign::assign(&{local}, {argument});"));
+            let copy = lowerer.whole_copy(ty, &format!("&{local}"), &argument);
+            lowerer.line(&copy);
         }
     }
     let mut exits = Vec::new();

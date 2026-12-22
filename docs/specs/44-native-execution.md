@@ -1125,8 +1125,9 @@ areas, computed at build; an address outside the configured process image is a b
 A structure may hold a function block or class instance (IEC Table 11 feature 7a), which its
 variable's member path calls and reads (`Line.Feed(Increment := 5)`, `Line.Feed.Total`). A value
 that holds an instance (an instance, or an array or a structure that holds one) is copied whole,
-as the memory it lies in, by an assignment from a variable of its type and by an output of its type
-bound with `=>`: every variable of the target, the internal ones and the hidden state of a standard
+as the memory it lies in, by an assignment from a variable of its type, by an input (an instance
+itself given to a function or a method excepted, which is the caller's, §6.4) and by an output of
+its type bound with `=>`: every variable of the target, the internal ones and the hidden state of a standard
 block (a timer's start, an edge's previous input) included, takes the value of the same variable of
 the source (`Plain::copy_cells`, §6.3). The target stays an instance of its own: a reference or an
 interface that names the source still names the source (`docs/IEC_DECISIONS.md`, "Copy of a function

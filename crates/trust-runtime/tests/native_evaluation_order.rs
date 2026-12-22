@@ -707,6 +707,76 @@ END_PROGRAM
     );
 }
 
+/// A structure that holds a block's instance is given whole, the instance's variables included, as
+/// it was where the call names it: the count 1 and the offset 5 give 15 to the function, and the
+/// count 2 and the offset 5 give 25 to the block, though the later input's function counts and
+/// clears the offset. Catches 20 and 30, the structure after that function, and 0 for the count, an
+/// instance that the copy leaves out.
+#[test]
+fn an_input_that_holds_an_instance_follows_the_order_too() {
+    let source = "
+FUNCTION_BLOCK Counter
+VAR_OUTPUT
+    n : DINT;
+END_VAR
+n := n + 1;
+END_FUNCTION_BLOCK
+
+TYPE Station : STRUCT
+    feed : Counter;
+    offset : DINT;
+END_STRUCT END_TYPE
+
+FUNCTION Reset : DINT
+VAR_IN_OUT
+    s : Station;
+END_VAR
+s.feed();
+s.offset := 0;
+Reset := 0;
+END_FUNCTION
+
+FUNCTION Weigh : DINT
+VAR_INPUT
+    s : Station;
+    extra : DINT;
+END_VAR
+Weigh := s.feed.n * 10 + s.offset + extra;
+END_FUNCTION
+
+FUNCTION_BLOCK Scale
+VAR_INPUT
+    s : Station;
+    extra : DINT;
+END_VAR
+VAR_OUTPUT
+    y : DINT;
+END_VAR
+y := s.feed.n * 10 + s.offset + extra;
+END_FUNCTION_BLOCK
+
+PROGRAM Main
+VAR
+    station : Station;
+    scale : Scale;
+    of_function : DINT;
+    of_block : DINT;
+END_VAR
+station.feed();
+station.offset := 5;
+of_function := Weigh(s := station, extra := Reset(station));
+station.offset := 5;
+scale(s := station, extra := Reset(station), y => of_block);
+END_PROGRAM
+";
+    assert_after_one_scan(
+        source,
+        "instance-inputs",
+        Dialect::Iec,
+        &[("OF_FUNCTION", 15), ("OF_BLOCK", 25)],
+    );
+}
+
 /// The outputs of a call reach their variables in the order of the callee's declaration
 /// (specification 10 §7.5, step 6). `a[0]` and `a[i]` are one element while `i` is 0, so it keeps
 /// `second`, which is declared last: 7. Catches 0, the order of the call, and element 1, which `i`

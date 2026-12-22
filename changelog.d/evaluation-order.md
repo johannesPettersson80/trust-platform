@@ -17,3 +17,5 @@
   input whose function wrote to that input of the instance changed it.
 - An output connected to a property is refused by the build, which says what to write instead.
   Before, the output's value was lost: the property's `SET` never ran.
+- A structure or an array that holds a function block's instance can be given to a function or a
+  method as an input. Before, the build ended with an error of the Rust compiler.
