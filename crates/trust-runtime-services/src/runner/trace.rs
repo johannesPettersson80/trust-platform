@@ -35,7 +35,7 @@ use trust_runtime_core::native::memory::ProgramMemory;
 use trust_runtime_core::native::variables::CompiledVariables;
 use trust_runtime_core::ports::{ControlLink, MonotonicClock, RunnerWait};
 use trust_runtime_core::trace::{
-    readings, ChangeSource, CycleFault, ImageTables, Located, TraceEnd,
+    readings, ChangeRef, ChangeSource, CycleFault, ImageTables, Located, TraceEnd,
 };
 use trust_runtime_core::value::{Duration, Value};
 
@@ -137,6 +137,12 @@ impl SharedTraces<'_> {
         variables: &dyn CompiledVariables,
     ) {
         self.with(|traces| traces.written(source, target, variables));
+    }
+
+    /// What the program's library code wrote ([`ChipTraces::linked`]).
+    #[inline(never)]
+    pub(super) fn linked(&self, change: &ChangeRef<'_>) {
+        self.with(|traces| traces.linked(change));
     }
 
     /// A one-shot write at an address ([`ChipTraces::address_written`]).
@@ -474,6 +480,13 @@ impl ChipTraces {
             .each(|recorder| recorder.written_target(source, target, variables));
     }
 
+    /// What the program's library code wrote at the cycle's exchange point, a change from a link
+    /// (specification 44 NX-26).
+    pub(super) fn linked(&mut self, change: &ChangeRef<'_>) {
+        self.recordings()
+            .each(|recorder| recorder.change(ChangeSource::Link, change));
+    }
+
     /// A one-shot write of `value` at `address`, recorded as the bytes it gives the process image.
     pub(super) fn address_written(
         &mut self,
@@ -765,11 +778,8 @@ where
     /// it (specification 48 RU-59).
     #[inline(never)]
     pub(super) fn trace_scan_end(&self, failed: bool) {
-        if failed
-            && let (Some((code, statement)), Some(memory)) =
-                (self.cycle.last_fault_site(), self.cycle.variables_memory())
-        {
-            let fault = cycle_fault(&memory.image(), code, statement);
+        if failed && let Some(memory) = self.cycle.variables_memory() {
+            let fault = cycle_fault(&memory.image(), self.cycle.raised_fault());
             self.shell.traces().with(|traces| traces.faulted(fault));
         }
         let mut rearm = false;

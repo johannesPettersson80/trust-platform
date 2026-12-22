@@ -31,7 +31,9 @@ use trust_runtime_core::error::RuntimeError;
 use trust_runtime_core::io_address::IoAddress;
 use trust_runtime_core::io_image::{write_flat_image, FlatImages};
 use trust_runtime_core::memory::Generation;
+use trust_runtime_core::native::fault_place::RaisedFault;
 use trust_runtime_core::native::image::BACKGROUND_PRIORITY;
+use trust_runtime_core::native::library_code::FamilyFault;
 use trust_runtime_core::native::program::{ModuleCode, NativeProgram, NoHooks, ScanHooks};
 use trust_runtime_core::native::stop::Stop;
 use trust_runtime_core::native::tool::MethodCallError;
@@ -39,6 +41,7 @@ use trust_runtime_core::native::variables::{CompiledAccessPoint, CompiledVariabl
 use trust_runtime_core::ports::{MonotonicClock, MonotonicInstant, TimeSpan};
 use trust_runtime_core::retain::RetainApplyEvent;
 use trust_runtime_core::retain::{RestartMode, RetainSnapshot};
+use trust_runtime_core::trace::replay::ReplayedFault;
 use trust_runtime_core::value::{Duration, Value};
 use trust_runtime_core::watchdog::{FaultPolicy, WatchdogPolicy};
 
@@ -71,6 +74,8 @@ pub struct CompiledCycle<'i, C, I, K, H = HoldHandle, R = RetainStore> {
     /// The process images as the last completed scan left them.
     images: FlatImages,
     generation: Generation,
+    /// The fault of library code that ended the last cycle (specification 44 NX-32).
+    library_fault: Option<RaisedFault>,
     /// The fault latched since the last restart.
     fault: Option<RuntimeError>,
     /// The platform's count of its allocator operations, when it counts them.
@@ -120,11 +125,12 @@ impl<'i, C: MonotonicClock, I: ProcessIo, K: ModuleCode> CompiledCycle<'i, C, I,
 }
 
 /// The recorded cycle that a replay's scan runs (specification 48 RU-60): its task activations,
-/// each a task's index and logical time, and its input image.
+/// each a task's index and logical time, its input image, and the fault of library code that ended it.
 #[derive(Clone, Copy)]
 struct Replayed<'r> {
     activations: &'r [(usize, Duration)],
     inputs: &'r [u8],
+    fault: Option<&'r ReplayedFault>,
 }
 
 impl<'i, C: MonotonicClock, I: ProcessIo, K: ModuleCode, H: CompiledHold, R: CycleRetain>
@@ -175,6 +181,7 @@ impl<'i, C: MonotonicClock, I: ProcessIo, K: ModuleCode, H: CompiledHold, R: Cyc
             task_index,
             images,
             generation: Generation::FIRST,
+            library_fault: None,
             fault: None,
             operations: None,
             last_allocations: None,
@@ -337,6 +344,20 @@ impl<'i, C: MonotonicClock, I: ProcessIo, K: ModuleCode, H: CompiledHold, R: Cyc
         self.io.write_outputs(&self.program.outputs)
     }
 
+    /// The exchange point of the program's library code in the cycle at `now` (specification 44
+    /// NX-26). A fault ends the cycle before its tasks run (NX-32).
+    fn exchange(
+        &mut self,
+        now: Duration,
+        observer: &mut dyn CycleHooks,
+    ) -> Result<(), RuntimeError> {
+        let clock = self.clock.now().since_origin().as_nanos();
+        let clock = i64::try_from(clock).unwrap_or(i64::MAX);
+        let result = self.program.exchange_point(clock, now, observer);
+        self.library_fault = result.as_ref().err().map(FamilyFault::raised);
+        result.map_err(|fault| fault.fault.error)
+    }
+
     /// The scan of [`ResourceCycle::run_scan`] and, with `replay`, of [`ResourceCycle::replay_scan`]:
     /// the trace's activations and input image (specification 48 RU-60) in place of the tasks due
     /// and the drivers' read.
@@ -351,6 +372,7 @@ impl<'i, C: MonotonicClock, I: ProcessIo, K: ModuleCode, H: CompiledHold, R: Cyc
             return Err(fault.clone());
         }
         self.now = now;
+        self.library_fault = None;
         self.arm();
         let held_before = self.debug.holds.held_at(|| self.clock.now());
         observer.on_compiled_phase(CyclePhase::CycleStart, now, &self.images)?;
@@ -366,6 +388,20 @@ impl<'i, C: MonotonicClock, I: ProcessIo, K: ModuleCode, H: CompiledHold, R: Cyc
             None => self.io.read_inputs(&mut self.program.inputs)?,
         }
         observer.on_compiled_access(CompiledAccessPoint::AfterInputs, now, &mut self.program)?;
+        match replay {
+            // A replay runs no library code: what the exchanges wrote is among its trace's changes,
+            // and the fault that one of them raised ends the scan here again (specification 48
+            // RU-60).
+            Some(replayed) => {
+                if let Some(fault) = replayed.fault {
+                    self.library_fault = Some(fault.raised);
+                    return Err(fault.error.clone());
+                }
+            }
+            None if self.program.exchanges() => self.exchange(now, observer)?,
+            None => {}
+        }
+        observer.on_compiled_access(CompiledAccessPoint::AfterExchange, now, &mut self.program)?;
         let mut phases = TaskPhases {
             observer: &mut *observer,
             now,
@@ -498,6 +534,7 @@ impl<C: MonotonicClock, I: ProcessIo, K: ModuleCode, H: CompiledHold, R: CycleRe
         now: Duration,
         activations: &[(usize, Duration)],
         inputs: &[u8],
+        fault: Option<&ReplayedFault>,
         observer: &mut dyn CycleHooks,
     ) -> Result<(), RuntimeError> {
         self.scan_with(
@@ -507,6 +544,7 @@ impl<C: MonotonicClock, I: ProcessIo, K: ModuleCode, H: CompiledHold, R: CycleRe
             Some(Replayed {
                 activations,
                 inputs,
+                fault,
             }),
         )
     }
@@ -597,6 +635,7 @@ impl<C: MonotonicClock, I: ProcessIo, K: ModuleCode, H: CompiledHold, R: CycleRe
     ) -> Result<Vec<RetainApplyEvent>, RuntimeError> {
         let generation = self.generation.next().ok_or(RuntimeError::Overflow)?;
         self.restore_outputs();
+        self.library_fault = None;
         let events = match (mode, source) {
             (RestartMode::Cold, _) => {
                 self.program.cold_start(Duration::ZERO)?;
@@ -763,9 +802,9 @@ impl<C: MonotonicClock, I: ProcessIo, K: ModuleCode, H: CompiledHold, R: CycleRe
         self.program.display_path(path)
     }
 
-    fn last_fault_site(&self) -> Option<(u32, u32)> {
-        let fault = self.program.last_fault();
-        Some((fault.code, fault.stmt))
+    fn raised_fault(&self) -> RaisedFault {
+        self.library_fault
+            .unwrap_or_else(|| self.program.raised_fault())
     }
 
     /// The program's memory between scans, with the sources of its statement table, once the loop
@@ -913,6 +952,8 @@ impl<H: CompiledHold> ScanHooks for TaskPhases<'_, '_, H> {
 
 mod change;
 mod debug;
+#[cfg(test)]
+mod library_tests;
 #[cfg(test)]
 mod loop_tests;
 #[cfg(test)]

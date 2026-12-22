@@ -60,6 +60,12 @@ impl LibEntry {
         Self(function)
     }
 
+    /// The entry of `S`, a kernel's own stand-in for library code in its tests, as safe code.
+    #[must_use]
+    pub fn standing_in<S: StandIn>() -> Self {
+        Self(standing_in::<S>)
+    }
+
     /// Calls the entry with `sink` behind `cx.kernel` for the length of the call, where the
     /// functions of [`LIBRARY_API`] find it, and returns 0 or the code of the fault it ended with.
     pub fn call(self, cx: &mut LibCx, sink: &mut dyn LibrarySink) -> u32 {
@@ -69,6 +75,30 @@ impl LibEntry {
         cx.kernel = core::ptr::null_mut();
         code
     }
+}
+
+/// Library code that a kernel stands in with in its tests ([`LibEntry::standing_in`]).
+pub trait StandIn {
+    /// One call: what the entry does with its context, and the code that it returns.
+    fn call(cx: &mut LibCx) -> u32;
+}
+
+/// The entry of `S`, in the calling convention of [`LibEntryFn`].
+#[cfg(target_arch = "x86_64")]
+#[allow(unsafe_code)]
+extern "sysv64" fn standing_in<S: StandIn>(cx: *mut LibCx) -> u32 {
+    // SAFETY: only `LibEntry::call` calls an entry, with its own context, which nothing else uses
+    // before the entry returns.
+    S::call(unsafe { &mut *cx })
+}
+
+/// The entry of `S`, in the calling convention of [`LibEntryFn`].
+#[cfg(not(target_arch = "x86_64"))]
+#[allow(unsafe_code)]
+extern "C" fn standing_in<S: StandIn>(cx: *mut LibCx) -> u32 {
+    // SAFETY: only `LibEntry::call` calls an entry, with its own context, which nothing else uses
+    // before the entry returns.
+    S::call(unsafe { &mut *cx })
 }
 
 impl LibCx {

@@ -3189,7 +3189,8 @@ and then every active variable force; after the drivers read the inputs, before 
 them, the queued image writes, then every active variable force again, then the forces of the input
 and marker images, so that a forced input holds over the physical one; then, once the runtime's
 links have written what they received into the program (the MQTT tags, the ADS, OPC UA, S7 and
-EtherNet/IP clients, and the blocks of the Comm library), every active variable force and the forces
+EtherNet/IP clients, the blocks of the Comm library, and library code at its exchange point,
+§8.11 NX-26), every active variable force and the forces
 of the input and marker images once more, so that the program reads a forced value and not the
 link's; and after the scan, before the outputs reach the drivers and the snapshot, every active
 variable force again, which writes a forced variable bound to an output out to that output as well,

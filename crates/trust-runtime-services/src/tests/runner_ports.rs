@@ -52,6 +52,7 @@ use trust_runtime_core::cycle::CycleHooks;
 use trust_runtime_core::error::RuntimeError;
 use trust_runtime_core::io_address::IoAddress;
 use trust_runtime_core::memory::Generation;
+use trust_runtime_core::native::fault_place::RaisedFault;
 use trust_runtime_core::native::image::{
     type_kind, AreaRecord, CodeImage, EntryKind, EntryRecord, FileRecord, ImageWriter,
     IoBindRecord, MemoryFigure, RetainRecord, SectionId, StmtRecord, StringPool, SymbolRecord,
@@ -1038,8 +1039,8 @@ impl ResourceCycle for ScriptedCycle<'_> {
         self.cycle.display_path(path)
     }
 
-    fn last_fault_site(&self) -> Option<(u32, u32)> {
-        self.cycle.last_fault_site()
+    fn raised_fault(&self) -> RaisedFault {
+        self.cycle.raised_fault()
     }
 }
 

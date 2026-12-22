@@ -22,6 +22,7 @@ pub(super) fn first_aligned(bytes: &[u8]) -> usize {
 }
 
 /// The memory of a program's library code: one allocation, zeroed before the program's first cycle.
+#[derive(Default)]
 pub struct LibraryArea {
     /// The area, after the bytes that bring it to a multiple of 8.
     bytes: Box<[u8]>,
@@ -160,6 +161,11 @@ pub struct Staged<'a> {
 }
 
 impl Family<'_> {
+    /// Empties the family's staging queue, whose records are published.
+    pub(super) fn empty_queue(&mut self) {
+        *self.queue.queued = [0; 4];
+    }
+
     /// The records in the family's staging queue, in the order they were staged.
     pub fn staged(&self) -> impl Iterator<Item = Staged<'_>> {
         let queued = u32::from_ne_bytes(*self.queue.queued) as usize;

@@ -2,22 +2,24 @@
 //! ([`LibraryArea`], NX-23), a call of a part of a family ([`Family::call`], NX-25) and the kernel's
 //! functions that the part may call while it runs.
 
-use alloc::vec::Vec;
-
-use smol_str::SmolStr;
 use trust_plc_abi::kernel::LibEntry;
 use trust_plc_abi::library::{LibCx, NO_INSTANCE};
 use trust_plc_abi::Area;
 
 use super::memory::ProgramMemory;
 use super::program::fault_error;
+use crate::cycle::CycleHooks;
 use crate::error::RuntimeError;
 
 mod area;
 mod calls;
+mod exchange;
+mod names;
 
 pub use area::{Family, LibraryArea, Staged};
 use calls::Calls;
+pub use exchange::{FamilyFault, LibraryCode, Nowhere, Publication};
+pub use names::Names;
 
 /// A call of a part of a family: which part, why and when (NX-25).
 #[derive(Clone, Copy, Debug)]
@@ -39,22 +41,10 @@ pub struct Invocation {
 pub struct Program<'a> {
     /// Its memory, between two scans.
     pub memory: &'a mut dyn ProgramMemory,
-    /// The changes that the exchange makes there, in their order, while a cycle trace records.
-    pub changes: Option<&'a mut Vec<Change>>,
-}
-
-/// A change that an exchange made in the program (NX-26), for the cycle trace.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Change {
-    /// The path of the member written, or of the variable that a buffer's reference names.
-    pub path: SmolStr,
-    /// Its type's name.
-    pub type_name: SmolStr,
-    /// The offset in a buffer of the first byte written: a change of kind 8. `None` for a member, a
-    /// change of kind 1.
-    pub offset: Option<u32>,
-    /// The bytes written.
-    pub bytes: Vec<u8>,
+    /// Room for the names of what the exchange changes there.
+    pub names: &'a mut Names,
+    /// The cycle's observer, which gets each change while a cycle trace records.
+    pub hooks: &'a mut dyn CycleHooks,
 }
 
 /// What a part gave back.
@@ -74,6 +64,8 @@ pub struct Returned {
 pub struct LibraryFault {
     /// The number in its family of the instance that the fault concerns; `None` for the family.
     pub instance: Option<u32>,
+    /// Its code (specification 44 §8.6): `ModuleInternal` for a misuse.
+    pub code: u32,
     /// What happened: [`RuntimeError::LibraryMisuse`] for a misuse of the kernel's functions.
     pub error: RuntimeError,
 }
@@ -125,6 +117,7 @@ fn returned(cx: &LibCx, code: u32, instances: u32) -> Result<Returned, LibraryFa
     if code != 0 {
         return Err(LibraryFault {
             instance: Some(cx.fault.stmt).filter(|&number| number < instances),
+            code,
             error: fault_error(&cx.fault, code, 0),
         });
     }

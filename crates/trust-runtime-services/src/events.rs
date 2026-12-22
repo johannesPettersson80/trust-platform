@@ -11,6 +11,7 @@ use alloc::boxed::Box;
 use alloc::collections::VecDeque;
 use alloc::format;
 use alloc::string::String;
+use alloc::vec;
 use alloc::vec::Vec;
 
 use serde_json::json;
@@ -19,6 +20,7 @@ use trust_runtime_core::error::RuntimeError;
 use trust_runtime_core::fault::{FaultMessage, FaultRecord, FaultSite, NO_TASK};
 use trust_runtime_core::io_address::IoAddress;
 use trust_runtime_core::native::change::CarriedValueEvent;
+use trust_runtime_core::native::fault_place::FaultPlace;
 use trust_runtime_core::retain::RetainApplyEvent;
 use trust_runtime_core::sockets::history::Record as SocketRecord;
 use trust_runtime_core::value::{Duration, Value};
@@ -253,7 +255,7 @@ impl RuntimeEvent {
     #[must_use]
     pub fn fault(error: &RuntimeError, time: Duration) -> Self {
         Self::fault_with_record(
-            FaultRecord::latch(error, FaultSite::NONE, NO_TASK, time),
+            FaultRecord::latch(error, FaultSite::None, NO_TASK, time),
             error,
             time,
         )
@@ -271,8 +273,8 @@ impl RuntimeEvent {
     }
 
     /// A fault event for `error` that the program raised at `site`, at logical `time`
-    /// (specification 34 MEM-05): a reply names the site's POU, file and line while the site's
-    /// generation runs (specification 11, the fault entry). [`FaultSite::NONE`] names none.
+    /// (specification 34 MEM-05): a reply names the site while the site's generation runs
+    /// (specification 11, the fault entry).
     #[must_use]
     pub fn program_fault(error: &RuntimeError, site: FaultSite, time: Duration) -> Self {
         Self::fault_with_record(FaultRecord::latch(error, site, NO_TASK, time), error, time)
@@ -387,16 +389,46 @@ pub fn runtime_event_to_json(event: RuntimeEvent) -> serde_json::Value {
     runtime_event_to_json_placed(event, &|_| None)
 }
 
-/// The place in the program's sources that a reply names for a fault's site (specification 11,
-/// the fault entry): the POU's display name, the statement's file and its first line.
+/// The place of a fault that a reply and the log name (specification 11, the fault entry), as the
+/// members of the fault's entry.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct NamedPlace {
-    /// The display name of the POU that holds the statement.
-    pub pou: String,
-    /// The statement's source file, as the image's file table names it.
-    pub file: String,
-    /// The statement's first line, counted from 1.
-    pub line: u32,
+pub struct NamedPlace(Vec<(&'static str, serde_json::Value)>);
+
+impl NamedPlace {
+    /// Adds the place's members to the fault's `entry`.
+    pub fn name(self, entry: &mut serde_json::Value) {
+        for (member, value) in self.0 {
+            entry[member] = value;
+        }
+    }
+}
+
+impl From<FaultPlace<'_>> for NamedPlace {
+    fn from(place: FaultPlace<'_>) -> Self {
+        Self(match place {
+            FaultPlace::Statement { pou, file, line } => vec![
+                ("pou", pou.into()),
+                ("file", file.into()),
+                ("line", line.into()),
+            ],
+            FaultPlace::Library {
+                library,
+                family,
+                part,
+                instance,
+            } => {
+                let mut members = vec![
+                    ("library", library.into()),
+                    ("family", family.into()),
+                    ("part", part.name().into()),
+                ];
+                if let Some((block, path)) = instance {
+                    members.extend([("block", block.into()), ("instance", path.into())]);
+                }
+                members
+            }
+        })
+    }
 }
 
 /// The JSON form of `event`, as [`runtime_event_to_json`] gives it, with a fault's place: `place`
@@ -484,13 +516,10 @@ pub fn runtime_event_to_json_placed(
                 "error": fault.render(message.as_ref()),
                 "time_ns": time.as_nanos(),
             });
-            let found = (fault.site != FaultSite::NONE)
-                .then(|| place(fault.site))
-                .flatten();
-            if let Some(found) = found {
-                entry["pou"] = json!(found.pou);
-                entry["file"] = json!(found.file);
-                entry["line"] = json!(found.line);
+            if fault.site != FaultSite::None
+                && let Some(found) = place(fault.site)
+            {
+                found.name(&mut entry);
             }
             entry
         }

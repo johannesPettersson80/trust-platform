@@ -11,6 +11,7 @@ use trust_runtime_core::error::RuntimeError;
 use trust_runtime_core::io_address::IoAddress;
 use trust_runtime_core::io_image::FlatImages;
 use trust_runtime_core::memory::Generation;
+use trust_runtime_core::native::fault_place::RaisedFault;
 use trust_runtime_core::native::tool::MethodCallError;
 use trust_runtime_core::ports::{MonotonicInstant, TimeSpan};
 use trust_runtime_core::retain::RestartMode;
@@ -257,10 +258,10 @@ impl<Y: ResourceCycle> ResourceCycle for Program<Y> {
         }
     }
 
-    fn last_fault_site(&self) -> Option<(u32, u32)> {
+    fn raised_fault(&self) -> RaisedFault {
         match self {
-            Self::Installed(cycle) => cycle.last_fault_site(),
-            Self::Missing(_) => None,
+            Self::Installed(cycle) => cycle.raised_fault(),
+            Self::Missing(_) => RaisedFault::None,
         }
     }
 }

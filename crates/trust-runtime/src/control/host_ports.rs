@@ -518,16 +518,12 @@ impl RecordsPort for ControlState {
     /// 11, the fault entry); a fault of a program that a restart or an online change replaced names
     /// none.
     fn fault_place(&self, site: FaultSite) -> Option<NamedPlace> {
-        if site.generation != self.debug.generation() {
+        if site.generation() != Some(self.debug.generation()) {
             return None;
         }
         let admitted = self.debug.program_image()?;
         let image = admitted.image();
-        fault_place(&image, site).map(|place| NamedPlace {
-            pou: place.pou.to_string(),
-            file: place.file.to_string(),
-            line: place.line,
-        })
+        fault_place(&image, site).map(NamedPlace::from)
     }
 
     fn control_mode_label(&self) -> Option<String> {

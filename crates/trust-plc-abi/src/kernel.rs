@@ -326,13 +326,26 @@ impl InPlace {
     #[must_use]
     #[allow(unsafe_code)]
     pub fn entry(&self, offset: u32) -> Option<Entry> {
-        let offset = usize::try_from(offset)
-            .ok()
-            .filter(|offset| *offset < self.module.len())?;
         // SAFETY: as the caller of `new` promised, the module is the executable code of an admitted
         // image, unchanged, and `offset` is the offset of one of its entry points from its first
         // byte, inside the module.
-        Some(unsafe { Entry::from_address(self.module.as_ptr().wrapping_add(offset)) })
+        self.address(offset)
+            .map(|address| unsafe { Entry::from_address(address) })
+    }
+
+    /// The entry of library code `offset` bytes into the code, or `None` past the module: one whose
+    /// kind in the image's entry table is 10 to 12 (specification 44 §5.4).
+    #[must_use]
+    #[allow(unsafe_code)]
+    pub fn library_entry(&self, offset: u32) -> Option<LibEntry> {
+        // SAFETY: as for `entry`, and `offset` is the offset of an entry of library code.
+        self.address(offset)
+            .map(|address| unsafe { LibEntry::from_address(address) })
+    }
+
+    fn address(&self, offset: u32) -> Option<*const u8> {
+        let offset = usize::try_from(offset).ok()?;
+        (offset < self.module.len()).then(|| self.module.as_ptr().wrapping_add(offset))
     }
 }
 
@@ -366,13 +379,27 @@ impl Executable {
     #[must_use]
     #[allow(unsafe_code)]
     pub fn entry(&self, offset: u32) -> Option<Entry> {
-        let offset = usize::try_from(offset)
-            .ok()
-            .filter(|offset| *offset < self.map.len())?;
         // SAFETY: the mapping holds the code of a module the kernel admitted, executable and
         // unchanged since it was made executable, and `offset` is the offset of one of its entry
         // points from its first byte, inside the mapping.
-        Some(unsafe { Entry::from_address(self.map.as_ptr().add(offset)) })
+        self.address(offset)
+            .map(|address| unsafe { Entry::from_address(address) })
+    }
+
+    /// The entry of library code `offset` bytes into the code, or `None` past it, as
+    /// [`Self::entry`] gives the others: one whose kind in the image's entry table is 10 to 12
+    /// (specification 44 §5.4).
+    #[must_use]
+    #[allow(unsafe_code)]
+    pub fn library_entry(&self, offset: u32) -> Option<LibEntry> {
+        // SAFETY: as for `entry`, and `offset` is the offset of an entry of library code.
+        self.address(offset)
+            .map(|address| unsafe { LibEntry::from_address(address) })
+    }
+
+    fn address(&self, offset: u32) -> Option<*const u8> {
+        let offset = usize::try_from(offset).ok()?;
+        (offset < self.map.len()).then(|| self.map.as_ptr().wrapping_add(offset))
     }
 }
 
@@ -381,7 +408,7 @@ mod icache;
 mod library;
 mod stops;
 
-pub use library::{LibEntry, LibrarySink, LIBRARY_API};
+pub use library::{LibEntry, LibrarySink, StandIn, LIBRARY_API};
 pub use stops::{
     area_address, call_with_sink, frames, read_area, stop_to_sink, with_debugger, write_area,
     FrameView, Frames, StopSink, MAX_FRAMES,

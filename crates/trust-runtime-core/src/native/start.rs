@@ -17,6 +17,7 @@ use super::image::{
     RustPouRecord, SectionId, Shape, StmtRecord, SymbolRecord, TaskRecord, AREA_HAS_INIT,
     BIND_OFFSET_SHIFT, NONE,
 };
+use super::library_code::LibraryCode;
 use super::program::{
     process_image, slot, AdmittedImage, Binding, ImageBytes, Memory, ModuleCode, NativeProgram,
     NativeTask, HIERARCHICAL_SLOT,
@@ -87,6 +88,10 @@ impl<'i, C: ModuleCode> NativeProgram<'i, C> {
         let mut warm = None;
         let mut exit = None;
         for (index, entry) in entries_table.iter().enumerate() {
+            if entry.is_library_code() {
+                entries.push(None);
+                continue;
+            }
             let Some(function) = code.entry(entry.code_offset) else {
                 return Err(Refusal::Entry(entry.code_offset));
             };
@@ -97,7 +102,7 @@ impl<'i, C: ModuleCode> NativeProgram<'i, C> {
             } else if entry.kind == EntryKind::Exit as u32 {
                 exit = Some(index);
             }
-            entries.push(function);
+            entries.push(Some(function));
         }
         let mut lengths = [0usize; 7];
         for area in image.table::<AreaRecord>().map_err(table_error)?.iter() {
@@ -183,6 +188,7 @@ impl<'i, C: ModuleCode> NativeProgram<'i, C> {
         } else {
             Vec::new()
         };
+        let library = LibraryCode::new(&image, &code)?;
         let mut program = Self {
             bytes,
             shape,
@@ -213,6 +219,7 @@ impl<'i, C: ModuleCode> NativeProgram<'i, C> {
             started: false,
             ran: false,
             cycle_interval: Duration::ZERO,
+            library,
         };
         // The module keeps the records through every activation's context; their buffer never
         // moves, as the records are never added to (specification 44 §8.2).

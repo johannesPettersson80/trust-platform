@@ -12,23 +12,35 @@ use base64::engine::general_purpose::STANDARD;
 use base64::Engine as _;
 use serde_json::{json, Value as Json};
 use trust_runtime_core::deployment::ControlMode;
+use trust_runtime_core::native::program::ModuleCode;
 use trust_runtime_core::native::KERNEL_FUNCTIONS;
-use trust_runtime_core::trace::{decode, Change, ChangeKind, ChangeSource, CycleFault, TraceEnd};
+use trust_runtime_core::trace::{
+    decode, Change, ChangeKind, ChangeSource, CycleFault, CycleFaultSite, TraceEnd,
+};
 
-use super::tests::{cycle_with, image_of, Cycle};
+use super::tests::{cycle_with, image_of, Clock, Cycle, Drivers};
+use super::CompiledCycle;
 use crate::runner::Runner;
 use crate::tests::runner_platform::TestPlatform;
 use crate::tests::runner_ports::{ms, TestClock, TestLink, TestWait};
 
-type Loop<'i> = Runner<TestLink, TestWait, Cycle<'i>, TestPlatform, TestClock>;
+type Loop<'i, K> =
+    Runner<TestLink, TestWait, CompiledCycle<'i, Clock, Drivers, K>, TestPlatform, TestClock>;
 
-/// The loop of the image `bytes` on `platform`, its link and its wait, after its first pass, which
-/// runs the scan due at power-on, and a recording of 5 cycles that starts after that scan.
-fn recording(bytes: &[u8], platform: TestPlatform) -> (Loop<'_>, TestLink, TestWait) {
+/// The cycle of the image `bytes`, whose debugger the loop can use.
+fn debugged(bytes: &[u8]) -> Cycle<'_> {
+    cycle_with(bytes, Vec::new(), &KERNEL_FUNCTIONS).0
+}
+
+/// The loop of `cycle` on `platform`, its link and its wait, after its first pass, which runs the
+/// scan due at power-on, and a recording of 5 cycles that starts after that scan.
+pub(super) fn recording<K: ModuleCode>(
+    cycle: CompiledCycle<'_, Clock, Drivers, K>,
+    platform: TestPlatform,
+) -> (Loop<'_, K>, TestLink, TestWait) {
     let clock = TestClock::default();
     let link = TestLink::new(4_096, clock.clone());
     let wait = TestWait::new(clock.clone());
-    let (cycle, _, _) = cycle_with(bytes, Vec::new(), &KERNEL_FUNCTIONS);
     let mut runner = Runner::new(link.clone(), wait.clone(), cycle, platform, clock, 64);
     runner.run_pass().expect("the test wait does not fail");
     link.send(&json!({"id": 1, "type": "trace.record", "params": {"cycles": 5}}));
@@ -42,8 +54,8 @@ fn recording(bytes: &[u8], platform: TestPlatform) -> (Loop<'_>, TestLink, TestW
 /// Sends each request at its time, in milliseconds, and runs passes until the last one is
 /// answered; returns the replies by their request's number. The loop runs no more passes than it
 /// needs, so that no scan after the last request runs.
-fn exchange(
-    runner: &mut Loop<'_>,
+pub(super) fn exchange<K: ModuleCode>(
+    runner: &mut Loop<'_, K>,
     link: &TestLink,
     wait: &TestWait,
     requests: Vec<(u64, Json)>,
@@ -69,7 +81,11 @@ fn exchange(
 
 /// Sends `request` now and runs passes until it is answered; returns the reply. A faulted loop
 /// takes it at its next poll.
-fn ask(runner: &mut Loop<'_>, link: &TestLink, request: &Json) -> Json {
+pub(super) fn ask<K: ModuleCode>(
+    runner: &mut Loop<'_, K>,
+    link: &TestLink,
+    request: &Json,
+) -> Json {
     link.send(request);
     for _ in 0..12 {
         runner.run_pass().expect("the test wait does not fail");
@@ -85,11 +101,34 @@ fn ask(runner: &mut Loop<'_>, link: &TestLink, request: &Json) -> Json {
 }
 
 /// The reply to request `id`.
-fn reply(replies: &[Json], id: u64) -> &Json {
+pub(super) fn reply(replies: &[Json], id: u64) -> &Json {
     replies
         .iter()
         .find(|reply| reply["id"] == id)
         .unwrap_or_else(|| panic!("a reply to request {id}: {replies:?}"))
+}
+
+/// The file of the trace 1, whose `trace.read` answered `state`, read part by part.
+pub(super) fn file_of<K: ModuleCode>(
+    runner: &mut Loop<'_, K>,
+    link: &TestLink,
+    state: &Json,
+) -> Vec<u8> {
+    let bytes = usize::try_from(state["bytes"].as_u64().expect("an ended trace's bytes"))
+        .expect("a trace of a few kilobytes");
+    let mut file = Vec::new();
+    while file.len() < bytes {
+        let request = json!(
+            {"id": 10, "type": "trace.read", "params": {"trace": 1, "offset": file.len()}});
+        let part = ask(runner, link, &request);
+        let data = part["result"]["data"].as_str().map_or_else(
+            || panic!("a part: {part}"),
+            |data| STANDARD.decode(data).expect("a part's data is base64"),
+        );
+        assert!(!data.is_empty(), "a part short of the file's end: {part}");
+        file.extend_from_slice(&data);
+    }
+    file
 }
 
 #[test]
@@ -107,7 +146,7 @@ fn a_scan_the_debugger_holds_ends_a_recording_paused_with_the_cycles_before() {
         control_mode: ControlMode::Debug,
         ..TestPlatform::default()
     };
-    let (mut runner, link, wait) = recording(&bytes, platform);
+    let (mut runner, link, wait) = recording(debugged(&bytes), platform);
     let replies = exchange(
         &mut runner,
         &link,
@@ -145,7 +184,7 @@ fn a_faulted_scan_is_a_recordings_last_cycle_with_its_fault() {
     // Catches a faulted scan not recorded (1 cycle), recorded without its fault or at another
     // statement, and a recording that the fault does not end.
     let bytes = image_of(40, true);
-    let (mut runner, link, wait) = recording(&bytes, TestPlatform::default());
+    let (mut runner, link, wait) = recording(debugged(&bytes), TestPlatform::default());
     let replies = exchange(
         &mut runner,
         &link,
@@ -167,22 +206,7 @@ fn a_faulted_scan_is_a_recordings_last_cycle_with_its_fault() {
     assert_eq!(state["reason"], json!("faulted"), "{replies:?}");
     assert_eq!(state["cycles"], json!(2), "{replies:?}");
 
-    let bytes = usize::try_from(state["bytes"].as_u64().expect("an ended trace's bytes"))
-        .expect("a trace of a few kilobytes");
-    let mut file = Vec::new();
-    while file.len() < bytes {
-        let part = ask(
-            &mut runner,
-            &link,
-            &json!({"id": 10, "type": "trace.read", "params": {"trace": 1, "offset": file.len()}}),
-        );
-        let data = part["result"]["data"].as_str().map_or_else(
-            || panic!("a part: {part}"),
-            |data| STANDARD.decode(data).expect("a part's data is base64"),
-        );
-        assert!(!data.is_empty(), "a part short of the file's end: {part}");
-        file.extend_from_slice(&data);
-    }
+    let file = file_of(&mut runner, &link, state);
     let trace = decode(&file).expect("the served file decodes").trace;
     assert_eq!(trace.meta.end, TraceEnd::Faulted);
     assert_eq!(trace.cycles.len(), 2);
@@ -202,8 +226,10 @@ fn a_faulted_scan_is_a_recordings_last_cycle_with_its_fault() {
         trace.cycles[1].fault,
         Some(CycleFault {
             code: 1,
-            pou: 0,
-            statement: 1
+            site: CycleFaultSite::Scan {
+                pou: 0,
+                statement: 1
+            },
         })
     );
 }

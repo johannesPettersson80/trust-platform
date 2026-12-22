@@ -5,8 +5,8 @@ use alloc::vec;
 use alloc::vec::Vec;
 
 use super::{
-    section, Activation, ChangeKind, ChangeSource, Cycle, CycleFault, ImageTables, IoArea, Located,
-    Meta, Trace, FORMAT_VERSION, HEADER_BYTES, MAGIC, SECTION_ENTRY_BYTES,
+    section, Activation, ChangeKind, ChangeSource, Cycle, CycleFault, CycleFaultSite, ImageTables,
+    IoArea, Located, Meta, Trace, HEADER_BYTES, MAGIC, SECTION_ENTRY_BYTES,
 };
 use crate::crc32;
 
@@ -69,8 +69,15 @@ pub fn encode_records(
         (section::IMAGE_TYPES, &image.types),
         (section::IMAGE_STRINGS, &image.strings),
     ];
+    if let Some(library) = &image.library {
+        sections.extend([
+            (section::IMAGE_FAMILIES, library.families.as_slice()),
+            (section::IMAGE_KINDS, &library.kinds),
+            (section::IMAGE_INSTANCES, &library.instances),
+        ]);
+    }
     sections.extend(records.iter().map(|record| (section::CYCL, *record)));
-    assemble(&sections)
+    assemble(image.format_version(), &sections)
 }
 
 /// The start state from its parts (C.5): each area's id and bytes, and the forces in effect as
@@ -154,10 +161,17 @@ pub fn encode_cycle_parts(parts: &CycleParts<'_>, out: &mut Vec<u8>) {
     put_block(out, parts.inputs);
     put_block(out, parts.outputs);
     if let Some(fault) = parts.fault {
-        put_u32(out, fault.code);
-        put_u32(out, fault.pou);
-        put_u32(out, fault.statement);
-        put_u32(out, 0);
+        let (first, second, site) = match fault.site {
+            CycleFaultSite::Scan { pou, statement } => (pou, statement, 0),
+            CycleFaultSite::Library {
+                part,
+                family,
+                instance,
+            } => (family, instance, part as u32),
+        };
+        for word in [fault.code, first, second, site] {
+            put_u32(out, word);
+        }
     }
 }
 
@@ -486,8 +500,9 @@ const fn kind_code(change: &ChangeRef<'_>) -> u8 {
     }
 }
 
-/// The header, the section table and the sections, each at a multiple of 8 bytes (C.1, C.2).
-fn assemble(sections: &[(u32, &[u8])]) -> Vec<u8> {
+/// The header, for a file of the format version `version`, the section table and the sections, each
+/// at a multiple of 8 bytes (C.1, C.2).
+fn assemble(version: u16, sections: &[(u32, &[u8])]) -> Vec<u8> {
     let table_end = HEADER_BYTES + SECTION_ENTRY_BYTES * sections.len();
     let mut offsets = Vec::with_capacity(sections.len());
     let mut end = table_end;
@@ -497,7 +512,7 @@ fn assemble(sections: &[(u32, &[u8])]) -> Vec<u8> {
     }
     let mut out = Vec::with_capacity(end);
     // The header's CRC-32 is filled in below, once the table is written.
-    out.extend_from_slice(&header(end, sections.len(), 0));
+    out.extend_from_slice(&header(version, end, sections.len(), 0));
     for ((id, bytes), offset) in sections.iter().zip(&offsets) {
         out.extend_from_slice(&section_entry(
             *id,
@@ -515,14 +530,20 @@ fn assemble(sections: &[(u32, &[u8])]) -> Vec<u8> {
     out
 }
 
-/// The file's header (C.1) for a file of `total_len` bytes with `section_count` sections, its
-/// section table right after it, and the CRC-32 `header_crc` of bytes 12 to the table's end.
+/// The file's header (C.1) for a file of the format version `version` and `total_len` bytes with
+/// `section_count` sections, its section table right after it, and the CRC-32 `header_crc` of bytes
+/// 12 to the table's end.
 #[must_use]
-pub fn header(total_len: usize, section_count: usize, header_crc: u32) -> [u8; HEADER_BYTES] {
+pub fn header(
+    version: u16,
+    total_len: usize,
+    section_count: usize,
+    header_crc: u32,
+) -> [u8; HEADER_BYTES] {
     let mut out = [0; HEADER_BYTES];
     out[..8].copy_from_slice(&MAGIC);
     out[8..12].copy_from_slice(&header_crc.to_le_bytes());
-    out[12..14].copy_from_slice(&FORMAT_VERSION.to_le_bytes());
+    out[12..14].copy_from_slice(&version.to_le_bytes());
     out[16..24].copy_from_slice(&(total_len as u64).to_le_bytes());
     out[24..28].copy_from_slice(&count(section_count).to_le_bytes());
     out[32..40].copy_from_slice(&(HEADER_BYTES as u64).to_le_bytes());

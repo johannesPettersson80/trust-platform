@@ -374,6 +374,7 @@ impl CycleHooks for HostedCompiledScan<'_> {
                 Ok(())
             }
             CompiledAccessPoint::AfterInputs => self.take_from_links(variables, now, now_ms),
+            CompiledAccessPoint::AfterExchange => self.end_the_exchange(variables, now, now_ms),
             CompiledAccessPoint::BeforeOutputs => {
                 capture_output_tags(self.tags, self.extra, &*variables)?;
                 if let Some(s7) = self.s7.as_deref_mut() {
@@ -393,6 +394,17 @@ impl CycleHooks for HostedCompiledScan<'_> {
             }
             CompiledAccessPoint::HoldEnd => Ok(()),
         }
+    }
+
+    fn records_changes(&self) -> bool {
+        self.trace.is_some() || self.flight.is_some()
+    }
+
+    /// What the program's library code wrote is a link's change of this cycle (specification 44
+    /// NX-26).
+    fn on_library_change(&mut self, change: &ChangeRef<'_>) {
+        recordings(&mut self.trace, &mut self.flight)
+            .each(|recorder| recorder.change(ChangeSource::Link, change));
     }
 
     fn on_rust_times_fresh(&mut self) {
@@ -415,11 +427,11 @@ impl CycleHooks for HostedCompiledScan<'_> {
 }
 
 impl HostedCompiledScan<'_> {
-    /// What the links give the program once the drivers have read the inputs, before the program
-    /// samples them, at the logical time `now`, `now_ms` milliseconds: the values of their points
-    /// and tags, and what their blocks show. The forces then hold over it, and a recording keeps
-    /// the input image. Everything the runtime writes into the program here is a change of this
-    /// cycle for a recording (specification 48 RU-59).
+    /// What the links give the program once the drivers have read the inputs, before its library
+    /// code exchanges, at the logical time `now`, `now_ms` milliseconds: the values of the tags and
+    /// points of MQTT, ADS, OPC UA and S7, and what the S7 and the socket blocks show. Everything
+    /// the runtime writes into the program here and in [`Self::end_the_exchange`] is a change of
+    /// this cycle for a recording (specification 48 RU-59).
     fn take_from_links(
         &mut self,
         variables: &mut dyn CompiledVariables,
@@ -478,6 +490,19 @@ impl HostedCompiledScan<'_> {
                 }
             }
         }
+        Ok(())
+    }
+
+    /// What the services write once the program's library code has exchanged (specification 44
+    /// NX-26), before the program samples its inputs: the EtherNet/IP values and what its message
+    /// blocks and the `Comm.Link` blocks show. The forces then hold over everything that the links
+    /// and the library code wrote, and a recording keeps the input image.
+    fn end_the_exchange(
+        &mut self,
+        variables: &mut dyn CompiledVariables,
+        now: Duration,
+        now_ms: u64,
+    ) -> Result<(), RuntimeError> {
         // The EtherNet/IP connections give their values and qualities to the program's
         // globals, and its `Comm.EnipMessage` blocks start and finish their messages
         // (specification 50 §5 item 4, §6); what their links recorded goes into the event
@@ -527,7 +552,8 @@ impl HostedCompiledScan<'_> {
             );
             record_link_writes(&mut recordings, &links.take_written(), &*variables);
         }
-        // A force holds over what the links wrote (specification 44 §13.3).
+        // A force holds over what the links and the library code wrote (specification 44 §13.3,
+        // NX-26).
         if let Some(debug) = &self.debug {
             debug.hold_forces_over_links(self.generation, variables, now)?;
         }

@@ -9,7 +9,7 @@ use trust_runtime_core::error::RuntimeError;
 use trust_runtime_core::io_address::IoAddress;
 use trust_runtime_core::native::image::Image;
 use trust_runtime_core::native::reflect::Located as NativeLocated;
-use trust_runtime_core::trace::{decode, Change, ChangeKind, IoArea, Trace};
+use trust_runtime_core::trace::{decode, Change, ChangeKind, CycleFaultSite, IoArea, Trace};
 use trust_runtime_core::value::Value;
 
 use super::*;
@@ -46,6 +46,7 @@ pub(super) fn image() -> ImageTables {
         symbols: vec![4],
         types: vec![5],
         strings: vec![0],
+        library: None,
     }
 }
 
@@ -236,8 +237,10 @@ fn a_faulted_cycle_is_the_last_and_holds_its_fault() {
     recorder.inputs(&[0x05, 0x80]);
     let fault = CycleFault {
         code: 3,
-        pou: 12,
-        statement: 345,
+        site: CycleFaultSite::Scan {
+            pou: 12,
+            statement: 345,
+        },
     };
     assert!(recorder.end_cycle(Some(fault)));
     assert_eq!(recorder.begin_cycle(ms(20), 2), Begin::Ended);

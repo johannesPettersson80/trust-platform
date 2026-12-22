@@ -15,9 +15,10 @@ use alloc::vec::Vec;
 use smol_str::SmolStr;
 use trust_runtime_core::deployment::sha256;
 use trust_runtime_core::io_image::PreparedIoBinding;
+use trust_runtime_core::native::fault_place::RaisedFault;
 use trust_runtime_core::native::image::{Image, SectionId, StmtRecord, SymbolRecord, TaskRecord};
 use trust_runtime_core::native::memory::type_name;
-use trust_runtime_core::trace::{CycleFault, ImageTables, Located};
+use trust_runtime_core::trace::{CycleFault, CycleFaultSite, ImageTables, LibraryTables, Located};
 use trust_runtime_core::value::Duration;
 
 use super::requests::{RecordRequest, TraceName, TraceRefusal, TraceStarted, TraceState, Until};
@@ -260,6 +261,15 @@ impl Program<'_> {
             symbols: section(SectionId::Symbols)?,
             types: section(SectionId::Types)?,
             strings: section(SectionId::Strings)?,
+            library: if self.image.has_library_code() {
+                Some(LibraryTables {
+                    families: section(SectionId::Families)?,
+                    kinds: section(SectionId::Kinds)?,
+                    instances: section(SectionId::Instances)?,
+                })
+            } else {
+                None
+            },
         })
     }
 
@@ -273,6 +283,9 @@ impl Program<'_> {
             SectionId::Symbols,
             SectionId::Types,
             SectionId::Strings,
+            SectionId::Families,
+            SectionId::Kinds,
+            SectionId::Instances,
         ]
         .into_iter()
         .map(|id| self.image.section_bytes(id).len())
@@ -281,8 +294,8 @@ impl Program<'_> {
 
     /// The fault record a trace keeps of a faulted scan ([`cycle_fault`]).
     #[must_use]
-    pub fn cycle_fault(&self, code: u32, statement: u32) -> CycleFault {
-        cycle_fault(self.image, code, statement)
+    pub fn cycle_fault(&self, raised: RaisedFault) -> CycleFault {
+        cycle_fault(self.image, raised)
     }
 }
 
@@ -410,27 +423,40 @@ impl TraceSession {
 #[cfg(test)]
 mod tests;
 
-/// The fault record a trace keeps of a faulted scan of the program of `image` (Appendix C, C.6):
-/// the code `code` and the statement `statement` of the kernel's record of the fault the program
-/// raised (specification 44 §8.6), with the POU that holds the statement, and zeros for a fault from
-/// outside the program, such as a deadline's, of which the kernel keeps no record (code 0).
+/// The record that a trace keeps of the fault `raised`, which ended a scan of the program of `image`
+/// (Appendix C, C.6): a statement's with the POU that holds it, and zeros for a fault from outside the
+/// program, such as a deadline's.
 #[must_use]
-pub fn cycle_fault(image: &Image<'_>, code: u32, statement: u32) -> CycleFault {
-    if code == 0 {
-        return CycleFault {
-            code: 0,
-            pou: 0,
-            statement: 0,
-        };
-    }
-    let pou = image
-        .table::<StmtRecord>()
-        .ok()
-        .and_then(|statements| statements.get(statement))
-        .map_or(0, |record| u32::from(record.pou));
-    CycleFault {
-        code,
-        pou,
-        statement,
-    }
+pub fn cycle_fault(image: &Image<'_>, raised: RaisedFault) -> CycleFault {
+    let (code, site) = match raised {
+        RaisedFault::None => (
+            0,
+            CycleFaultSite::Scan {
+                pou: 0,
+                statement: 0,
+            },
+        ),
+        RaisedFault::Statement { code, statement } => {
+            let pou = image
+                .table::<StmtRecord>()
+                .ok()
+                .and_then(|statements| statements.get(statement))
+                .map_or(0, |record| u32::from(record.pou));
+            (code, CycleFaultSite::Scan { pou, statement })
+        }
+        RaisedFault::Library {
+            code,
+            part,
+            family,
+            instance,
+        } => (
+            code,
+            CycleFaultSite::Library {
+                part,
+                family,
+                instance: instance.unwrap_or(u32::MAX),
+            },
+        ),
+    };
+    CycleFault { code, site }
 }

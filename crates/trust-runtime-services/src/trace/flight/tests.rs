@@ -5,7 +5,9 @@
 use alloc::vec;
 
 use trust_runtime_core::deployment::sha256;
-use trust_runtime_core::trace::{decode, ChangeKind, ChangeSource, Trace, TraceEnd, TraceOrigin};
+use trust_runtime_core::trace::{
+    decode, ChangeKind, ChangeSource, CycleFaultSite, Trace, TraceEnd, TraceOrigin,
+};
 
 use super::super::requests::TraceState;
 use super::super::tests::{identity, image, ms, read_in_parts, sizes, WRITE};
@@ -37,8 +39,10 @@ fn cycle(flight: &mut FlightRecorder, at: i64, fault: Option<CycleFault>) -> Fli
 fn fault() -> CycleFault {
     CycleFault {
         code: 4,
-        pou: 1,
-        statement: 7,
+        site: CycleFaultSite::Scan {
+            pou: 1,
+            statement: 7,
+        },
     }
 }
 

@@ -15,7 +15,7 @@
 //!
 //! Every expected value is worked out from the specification.
 
-use alloc::string::ToString;
+use alloc::string::{String, ToString};
 use alloc::vec;
 use alloc::vec::Vec;
 
@@ -32,6 +32,7 @@ use crate::native::image::{
     sample_with_library, type_kind, Image, KindRecord, Library, LibraryType, MEMBER_ALIAS, NONE,
     SYMBOL_CONSTANT, SYMBOL_INPUT, SYMBOL_IN_OUT, SYMBOL_OUTPUT,
 };
+use crate::trace::ChangeRef;
 use crate::value::Value;
 
 /// `INT` and `UDINT` in the sample's types, and the types of these tests after them.
@@ -208,6 +209,55 @@ fn invocation(part: u32, call: u32) -> Invocation {
     }
 }
 
+/// A change that a cycle's observer got: the variable's path and its type's name, the offset of a
+/// part of it, and the bytes.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(super) struct Change {
+    pub(super) path: String,
+    type_name: String,
+    offset: Option<u32>,
+    bytes: Vec<u8>,
+}
+
+impl Change {
+    pub(super) fn of(change: &ChangeRef<'_>) -> Self {
+        let (path, type_name, offset, bytes) = match *change {
+            ChangeRef::VariableWrite {
+                path,
+                type_name,
+                value,
+            } => (path, type_name, None, value),
+            ChangeRef::PartWrite {
+                path,
+                type_name,
+                offset,
+                bytes,
+            } => (path, type_name, Some(offset), bytes),
+            ref other => panic!("no change of library code: {other:?}"),
+        };
+        Self {
+            path: path.into(),
+            type_name: type_name.into(),
+            offset,
+            bytes: bytes.to_vec(),
+        }
+    }
+}
+
+/// The observer of a cycle that a trace records.
+#[derive(Default)]
+struct Recording(Vec<Change>);
+
+impl CycleHooks for Recording {
+    fn records_changes(&self) -> bool {
+        true
+    }
+
+    fn on_library_change(&mut self, change: &ChangeRef<'_>) {
+        self.0.push(Change::of(change));
+    }
+}
+
 /// What a part's calls did: their answer, the first misuse and the changes recorded.
 type Done<T> = (T, Option<LibraryFault>, Vec<Change>);
 
@@ -219,10 +269,14 @@ fn as_part<T>(
     calls: impl FnOnce(&mut dyn LibrarySink) -> T,
 ) -> Done<T> {
     let family = area.family(&memory.image(), 0).expect("the family");
-    let mut changes = Vec::new();
+    let mut names = Names::new(&memory.image()).expect("the names");
+    let room = |names: &Names| (names.path.capacity(), names.type_name.capacity());
+    let reserved = room(&names);
+    let mut recording = Recording::default();
     let program = Program {
         memory,
-        changes: Some(&mut changes),
+        names: &mut names,
+        hooks: &mut recording,
     };
     let program = (part == part::EXCHANGE && call & exchange::RENUMBER == 0).then_some(program);
     let mut sink = Calls::new(
@@ -234,7 +288,8 @@ fn as_part<T>(
     );
     let answer = calls(&mut sink);
     let misuse = sink.misuse;
-    (answer, misuse, changes)
+    assert_eq!(room(&names), reserved, "a scan makes no room for a name");
+    (answer, misuse, recording.0)
 }
 
 /// What `calls` do as an exchange of a new library area.
@@ -250,7 +305,11 @@ fn misuse(function: u32, argument: u32, value: i64, instance: Option<u32>) -> Op
         argument,
         value,
     });
-    Some(LibraryFault { instance, error })
+    Some(LibraryFault {
+        instance,
+        code: FaultCode::ModuleInternal as u32,
+        error,
+    })
 }
 
 /// The checked buffer of the logger, whose reference names the 8 bytes of `Weigher.Bytes`.
@@ -365,7 +424,11 @@ fn a_part_gives_back_what_it_wrote_or_its_fault() {
         };
         assert_eq!(
             returned(&cx, code, 2),
-            Err(LibraryFault { instance, error })
+            Err(LibraryFault {
+                instance,
+                code,
+                error
+            })
         );
     }
 }
@@ -541,6 +604,53 @@ fn a_buffers_bytes_are_read_and_written_from_an_offset() {
         bytes: bytes.to_vec(),
     };
     assert_eq!(changes, [change(&[1, 2, 3]), change(&[1])]);
+}
+
+/// Specification 34 MEM-09: the room for the names of a change is made when the program is
+/// installed, for its longest path and type name. Here `Weigher`'s last member is
+/// `Telegrams2 : ARRAY[-10..-9] OF ARRAY[0..3] OF BYTE`: `Weigher.Telegrams2[-10][3]` takes 8 + 10 +
+/// 5 + 3 = 26 bytes, one more than `Weigher.Logger.SockResult`. The longest type name is
+/// `ARRAY[0..9223372036854775807] OF BYTE`, 37 bytes. A buffer that is one of the inner arrays has
+/// that array's path. Catches a room measured by the upper bound alone, whose index is the shorter
+/// one, and a write into an inner array recorded as one into the whole variable.
+#[test]
+fn the_names_of_a_change_have_their_room_before_the_program_runs() {
+    let rows = |library: &mut Library| {
+        blocks(library);
+        let array = |lower, upper, element, size| LibraryType {
+            name: "",
+            kind: type_kind::ARRAY,
+            base: element,
+            size,
+            bounds: vec![(lower, upper)],
+            ..LibraryType::default()
+        };
+        library.types.push(array(0, 3, BYTE, 4));
+        library.types.push(array(-10, -9, UDP_SOCKET + 1, 8));
+        library.types[(STATION - TCP_CLIENT) as usize].members[2] =
+            ("Telegrams2", UDP_SOCKET + 2, 116, 0);
+    };
+    let mut memory = Memory::with_buffer(global(120, 4));
+    memory.image = sample_with_library(rows, None);
+    let names = Names::new(&memory.image()).unwrap();
+    assert_eq!(
+        (names.path.capacity(), names.type_name.capacity()),
+        (26, 37)
+    );
+
+    let buffer = Buffer { len: 4, ..CHECKED };
+    let (answer, misused, changes) = exchange(&mut memory, |api| {
+        api.buffer_write(Some(buffer), 1, Some(&[5]))
+    });
+
+    assert_eq!((answer, misused), (0, None));
+    let change = Change {
+        path: "Weigher.Telegrams2[-9]".into(),
+        type_name: "ARRAY[0..3] OF BYTE".into(),
+        offset: Some(1),
+        bytes: vec![5],
+    };
+    assert_eq!(changes, [change]);
 }
 
 /// A call, and the misuse that it is: the function's place, the wrong argument, its value and the

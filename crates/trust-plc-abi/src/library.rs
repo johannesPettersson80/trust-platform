@@ -99,8 +99,8 @@ pub mod result {
     pub const BUFFER_OUTSIDE: u32 = 12;
     /// The first cause of a system family; the step that brings the family lists its causes.
     pub const FIRST_CAUSE: u32 = 256;
-    /// Misuse, which only faulty library code makes: the kernel ends the call with
-    /// `ModuleInternal`, whatever the entry returns.
+    /// Misuse, which only faulty library code makes: the kernel ends the call with the fault
+    /// `LibraryMisuse`, whatever the entry returns (NX-32).
     pub const MISUSE: u32 = 0xFFFF_FFFF;
 }
 

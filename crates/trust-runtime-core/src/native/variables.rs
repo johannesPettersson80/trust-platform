@@ -680,6 +680,10 @@ pub enum CompiledAccessPoint {
     /// input, and a forced variable that the program binds to an input or a marker address, hold
     /// over the physical input.
     AfterInputs,
+    /// After the exchange point of the program's library code (specification 44 NX-26), before the
+    /// tasks: what a computer's services write after the families, and the input image that a cycle
+    /// trace keeps. A replay, which runs no library code, reaches it too.
+    AfterExchange,
     /// After the scan, before the outputs reach the drivers and the snapshot: the variable forces
     /// again, with the outputs held ([`ProgramMemory::hold_outputs`]), so that a forced variable
     /// bound to an output reaches its output whatever the program wrote; then the forces of the

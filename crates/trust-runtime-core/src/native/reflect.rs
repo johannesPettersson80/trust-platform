@@ -471,13 +471,7 @@ impl ArrayShape {
     /// The number of elements.
     #[must_use]
     pub fn count(&self) -> usize {
-        self.dimensions
-            .iter()
-            .try_fold(1usize, |count, (lower, upper)| {
-                let length = upper.checked_sub(*lower)?.checked_add(1)?;
-                count.checked_mul(usize::try_from(length).ok()?)
-            })
-            .unwrap_or(0)
+        element_count(self.dimensions.iter().copied())
     }
 
     /// The indices of the element at `position` in row-major order, the last dimension moving
@@ -498,6 +492,16 @@ impl ArrayShape {
         }
         indices
     }
+}
+
+/// The number of elements of an array of `dimensions`, each its lower and upper bound.
+fn element_count(mut dimensions: impl Iterator<Item = (i64, i64)>) -> usize {
+    dimensions
+        .try_fold(1usize, |count, (lower, upper)| {
+            let length = upper.checked_sub(lower)?.checked_add(1)?;
+            count.checked_mul(usize::try_from(length).ok()?)
+        })
+        .unwrap_or(0)
 }
 
 /// The shape of the array type `type_index`, through its aliases; `None` for a type that is no
@@ -864,3 +868,4 @@ mod leaves;
 mod paths;
 pub use leaves::walk_variables;
 pub use paths::{byte_array_at, path_of};
+pub(crate) use paths::{longest_names, write_byte_array_path};

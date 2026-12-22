@@ -16,7 +16,7 @@ fn the_fault_record_is_copy_and_at_most_56_bytes() {
             lower: 0,
             upper: 10,
         },
-        site: FaultSite {
+        site: FaultSite::Statement {
             pou: 7,
             statement: 9,
             generation: Generation(3),
@@ -41,7 +41,7 @@ fn the_fault_record_is_copy_and_at_most_56_bytes() {
 #[test]
 fn the_time_field_keeps_the_millisecond_and_does_not_wrap() {
     let error = RuntimeError::DivisionByZero;
-    let site = FaultSite {
+    let site = FaultSite::Statement {
         pou: 1,
         statement: 2,
         generation: Generation(3),
@@ -96,7 +96,7 @@ fn the_time_field_does_not_wrap_within_a_century() {
     );
 
     let error = RuntimeError::DivisionByZero;
-    let site = FaultSite {
+    let site = FaultSite::Statement {
         pou: 1,
         statement: 2,
         generation: Generation(3),

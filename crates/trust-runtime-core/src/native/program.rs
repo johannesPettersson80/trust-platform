@@ -14,13 +14,14 @@ use alloc::vec::Vec;
 use core::cell::Cell;
 
 use smol_str::SmolStr;
-use trust_plc_abi::kernel::{call_with_sink, Entry, InPlace};
+use trust_plc_abi::kernel::{call_with_sink, Entry, InPlace, LibEntry};
 use trust_plc_abi::{Cx, FaultCode, FaultRecord, RustTime};
 
 use super::image::{
     EntryKind, EntryRecord, Image, Shape, StmtRecord, SymbolRecord, BACKGROUND_PRIORITY,
     BIND_TIME_MILLIS, NONE, SYMBOL_PROGRAM,
 };
+use super::library_code::LibraryCode;
 use super::memory::{read_place, retained_place, symbol_place, write_by_symbol, write_place};
 use super::retain;
 use super::stop::{arm_bits, HeldScan, Stop};
@@ -40,12 +41,23 @@ pub trait ModuleCode {
     /// The entry point whose first instruction is `offset` bytes into `CODE`; `None` when the
     /// platform cannot reach it.
     fn entry(&self, offset: u32) -> Option<Entry>;
+
+    /// The entry of library code (specification 44 §5.4, kinds 10 to 12) whose first instruction is
+    /// `offset` bytes into `CODE`; `None` when the platform cannot reach it, as by default one that
+    /// runs no library code.
+    fn library_entry(&self, _offset: u32) -> Option<LibEntry> {
+        None
+    }
 }
 
 /// The code of a device that executes the image where it lies.
 impl ModuleCode for InPlace {
     fn entry(&self, offset: u32) -> Option<Entry> {
         InPlace::entry(self, offset)
+    }
+
+    fn library_entry(&self, offset: u32) -> Option<LibEntry> {
+        InPlace::library_entry(self, offset)
     }
 }
 
@@ -271,7 +283,9 @@ pub struct NativeProgram<'i, C> {
     pub(super) shape: Shape,
     pub(super) code: C,
     pub(super) areas: [Memory; 7],
-    pub(super) entries: Vec<Entry>,
+    /// The program's entries by their index in `ENTRY`; none for one of library code, which
+    /// [`LibraryCode`] calls.
+    pub(super) entries: Vec<Option<Entry>>,
     pub(super) cold: Option<usize>,
     pub(super) warm: Option<usize>,
     /// The exit entry, which leaves the instances before their memory is started again or replaced
@@ -332,6 +346,8 @@ pub struct NativeProgram<'i, C> {
     /// activations read as the task's interval (specification 44 §8.2); zero until the resource
     /// gives it ([`NativeProgram::set_cycle_interval`]).
     pub(super) cycle_interval: Duration,
+    /// The code of its block families, with its memory (specification 44 §8.11).
+    pub(super) library: LibraryCode,
 }
 
 /// The address of the value of hierarchical `address` in its slot: its first byte, a bit at bit 0.
@@ -1002,7 +1018,7 @@ impl<'i, C: ModuleCode> NativeProgram<'i, C> {
         budget: u32,
         hooks: Option<&mut dyn ScanHooks>,
     ) -> Result<(), RuntimeError> {
-        let Some(function) = self.entries.get(entry).copied() else {
+        let Some(function) = self.entries.get(entry).copied().flatten() else {
             return Err(RuntimeError::InvalidExecutionState);
         };
         for (index, memory) in self.areas.iter_mut().enumerate() {
@@ -1260,6 +1276,7 @@ pub fn fault_error(record: &FaultRecord, code: u32, budget: u32) -> RuntimeError
 }
 
 mod assertions;
+mod library;
 mod online_change;
 mod replay;
 mod rust_times;
