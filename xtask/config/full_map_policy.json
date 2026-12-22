@@ -4604,7 +4604,7 @@
       },
       {
         "path": "crates/trust-plc-abi/src/module.rs",
-        "line": 59,
+        "line": 60,
         "owner": "native execution (specification 44)",
         "invariant": "The view is created only after checking that the area is at least size_of::<T>() bytes, its base non-null and aligned for T; T: Plain makes every bit pattern a value that changes only through cells; the 's lifetime cannot outlive the entry call, during which the kernel keeps the area in place and writes nothing.",
         "test_evidence": "cargo test -p trust-plc-abi (layouts, views, budget, breakpoint stop, fault records); every generated module runs through these sites in the pasteurizer runs of specification 44 \u00a714.1.",
@@ -4612,7 +4612,7 @@
       },
       {
         "path": "crates/trust-plc-abi/src/module.rs",
-        "line": 389,
+        "line": 390,
         "owner": "native execution (specification 44)",
         "invariant": "The elements of an open array, or the bytes of a string that a reference to its bytes names, are viewed only after checking that the reference is not NULL and of the current generation, and that count elements of size_of::<T>() bytes at its offset lie inside an existing area, or inside the variables of a call that runs, or a value a Rust POU lends to one (module/calls.rs), and are aligned for T (specification 44 \u00a77.3); T: Plain makes every bit pattern a value of T, and the 's lifetime of the entry call makes the shared view of an area sound as for view; a call's variables lie on the stack of a function that waits for the code that uses the view, which no function of a module gives back to its caller.",
         "test_evidence": "cargo test -p trust-plc-abi (text_bytes_tests among them); cargo test -p trust-runtime --test var_vla --test pointer_to_open_array --test codesys_language_profile.",
@@ -4620,7 +4620,7 @@
       },
       {
         "path": "crates/trust-plc-abi/src/module.rs",
-        "line": 397,
+        "line": 398,
         "owner": "native execution (specification 44)",
         "invariant": "A reference's target is viewed only after checking that the reference is not NULL and of the current generation, and that size_of::<T>() bytes at its offset lie inside an existing area, or inside the variables of a call that runs, or a value a Rust POU lends to one (module/calls.rs), and are aligned for T; a dereference also checks that the reference spans exactly those bytes, or, for a reference to a string's bytes, that they lie in the string's bytes from its byte and T is a byte or an array of bytes, and an instance view that the instance holds the expected class id (specification 44 \u00a76.4, \u00a77.3); T: Plain makes every bit pattern of those bytes a value of T, and the 's lifetime of the entry call makes the shared view of an area sound as for view; a call's variables lie on the stack of a function that waits for the code that uses the view, which no function of a module gives back to its caller.",
         "test_evidence": "cargo test -p trust-plc-abi (layouts, views, budget, breakpoint stop, fault records); every generated module runs through these sites in the pasteurizer runs of specification 44 \u00a714.1.",
@@ -4628,7 +4628,7 @@
       },
       {
         "path": "crates/trust-plc-abi/src/module.rs",
-        "line": 517,
+        "line": 518,
         "owner": "native execution (specification 44)",
         "invariant": "The kernel calls an entry point with its own non-null context, valid and used by nothing else until the call returns (specification 44 \u00a78.3); null is refused before.",
         "test_evidence": "cargo test -p trust-plc-abi (layouts, views, budget, breakpoint stop, fault records); every generated module runs through these sites in the pasteurizer runs of specification 44 \u00a714.1.",
@@ -4636,7 +4636,7 @@
       },
       {
         "path": "crates/trust-plc-abi/src/module.rs",
-        "line": 632,
+        "line": 633,
         "owner": "native execution (specification 44)",
         "invariant": "index is below breakpoint_bytes and the kernel keeps breakpoint_bytes readable bytes at breakpoints for the call (specification 44 \u00a713.2); null is refused before.",
         "test_evidence": "cargo test -p trust-plc-abi (layouts, views, budget, breakpoint stop, fault records); every generated module runs through these sites in the pasteurizer runs of specification 44 \u00a714.1.",
@@ -4644,7 +4644,7 @@
       },
       {
         "path": "crates/trust-plc-abi/src/module.rs",
-        "line": 637,
+        "line": 638,
         "owner": "native execution (specification 44)",
         "invariant": "The kernel's function table is a static that outlives every call; null is refused before.",
         "test_evidence": "cargo test -p trust-plc-abi (layouts, views, budget, breakpoint stop, fault records); every generated module runs through these sites in the pasteurizer runs of specification 44 \u00a714.1.",
@@ -4652,7 +4652,7 @@
       },
       {
         "path": "crates/trust-plc-abi/src/module.rs",
-        "line": 657,
+        "line": 658,
         "owner": "native execution (specification 44)",
         "invariant": "The kernel's function table is a static that outlives every call; null is refused before.",
         "test_evidence": "cargo test -p trust-plc-abi (layouts, views, budget, breakpoint stop, fault records); every generated module runs through these sites in the pasteurizer runs of specification 44 \u00a714.1.",
@@ -4660,7 +4660,7 @@
       },
       {
         "path": "crates/trust-plc-abi/src/module.rs",
-        "line": 680,
+        "line": 681,
         "owner": "native execution (specification 44)",
         "invariant": "The kernel's function table is a static that outlives every call; null is refused before.",
         "test_evidence": "cargo test -p trust-runtime --lib runtime_clock_source (CURRENT_DT reads the wall clock through the table).",
@@ -4668,7 +4668,7 @@
       },
       {
         "path": "crates/trust-plc-abi/src/module.rs",
-        "line": 702,
+        "line": 703,
         "owner": "native execution (specification 44)",
         "invariant": "The kernel's function table is a static that outlives every call; null is refused before.",
         "test_evidence": "cargo test -p trust-plc-abi (a_debug_image_notes_a_rust_pou_call_in_the_record_of_its_number); cargo test -p trust-runtime --test native_rust_budget.",
@@ -4676,7 +4676,7 @@
       },
       {
         "path": "crates/trust-plc-abi/src/module.rs",
-        "line": 731,
+        "line": 732,
         "owner": "native execution (specification 44)",
         "invariant": "The kernel keeps rust_pous records at rust_times for the program's life, built once when the program is made and never grown, and touches none during a call; the index is below their count, which is checked before, as null is.",
         "test_evidence": "cargo test -p trust-plc-abi (a_debug_image_notes_a_rust_pou_call_in_the_record_of_its_number); cargo test -p trust-runtime --test native_rust_budget.",
@@ -4684,7 +4684,7 @@
       },
       {
         "path": "crates/trust-plc-abi/src/module/kernel_calls.rs",
-        "line": 19,
+        "line": 20,
         "owner": "native execution (specification 44)",
         "invariant": "The volatile read takes a function pointer out of a reference to its entry in the kernel's table: a reference names a valid, aligned and initialized value, which stays borrowed for the read, and a function pointer is Copy.",
         "test_evidence": "cargo test -p trust-runtime --test native_rust_module_rules (a_function_with_the_code_of_a_kernel_call_is_followed, a_step_function_that_reaches_a_variable_or_the_clock_is_no_recursion); every generated module that stops at a statement, reads a REAL or a clock runs through it.",
@@ -4704,6 +4704,86 @@
         "owner": "native execution (specification 44)",
         "invariant": "The pointer is null or names a whole Call record on the stack of a call, a call_with_own or a lend that has not returned: in a module Call::linked alone writes Cx::frame, with a pointer to a record that outlives the body it runs, and puts the outer pointer back before it returns; the kernel starts every entry with null.",
         "test_evidence": "cargo test -p trust-plc-abi --lib calls_tests (a reference ends with its call, a caller's variable, a fault, lent values, the kernel's frames); cargo test -p trust-runtime --test native_call_references.",
+        "review_date": "2026-12-22"
+      },
+      {
+        "path": "crates/trust-plc-abi/src/module/library.rs",
+        "line": 77,
+        "owner": "native execution (specification 44)",
+        "invariant": "Records::of found the block aligned for the shared record and long enough for it; the block stays borrowed for 'c, and any bytes are a value of a State type.",
+        "test_evidence": "cargo test -p trust-plc-abi --lib module::library (records at their places, refused blocks, each call through the ABI, faults), also under Miri; the compile_fail examples of RecordsMut and run (two borrows of records, a borrow kept past the call).",
+        "review_date": "2026-12-22"
+      },
+      {
+        "path": "crates/trust-plc-abi/src/module/library.rs",
+        "line": 87,
+        "owner": "native execution (specification 44)",
+        "invariant": "place gives the place of an instance's record inside the block that Records::of checked; the block stays borrowed for 'c, and any bytes are a value of a State type.",
+        "test_evidence": "cargo test -p trust-plc-abi --lib module::library (records at their places, refused blocks, each call through the ABI, faults), also under Miri; the compile_fail examples of RecordsMut and run (two borrows of records, a borrow kept past the call).",
+        "review_date": "2026-12-22"
+      },
+      {
+        "path": "crates/trust-plc-abi/src/module/library.rs",
+        "line": 97,
+        "owner": "native execution (specification 44)",
+        "invariant": "Records::of found count records of STEP bytes from FIRST on in the block, and the number is at most count - 1, so the place lies inside the block.",
+        "test_evidence": "cargo test -p trust-plc-abi --lib module::library (records at their places, refused blocks, each call through the ABI, faults), also under Miri; the compile_fail examples of RecordsMut and run (two borrows of records, a borrow kept past the call).",
+        "review_date": "2026-12-22"
+      },
+      {
+        "path": "crates/trust-plc-abi/src/module/library.rs",
+        "line": 188,
+        "owner": "native execution (specification 44)",
+        "invariant": "As for Records::shared; RecordsMut::of borrowed the block mutably for 'c, and the mutable borrow of self keeps any other record from being lent beside this one.",
+        "test_evidence": "cargo test -p trust-plc-abi --lib module::library (records at their places, refused blocks, each call through the ABI, faults), also under Miri; the compile_fail examples of RecordsMut and run (two borrows of records, a borrow kept past the call).",
+        "review_date": "2026-12-22"
+      },
+      {
+        "path": "crates/trust-plc-abi/src/module/library.rs",
+        "line": 197,
+        "owner": "native execution (specification 44)",
+        "invariant": "As for Records::record; RecordsMut::of borrowed the block mutably for 'c, and the mutable borrow of self keeps any other record from being lent beside this one.",
+        "test_evidence": "cargo test -p trust-plc-abi --lib module::library (records at their places, refused blocks, each call through the ABI, faults), also under Miri; the compile_fail examples of RecordsMut and run (two borrows of records, a borrow kept past the call).",
+        "review_date": "2026-12-22"
+      },
+      {
+        "path": "crates/trust-plc-abi/src/module/library.rs",
+        "line": 293,
+        "owner": "native execution (specification 44)",
+        "invariant": "The pointer is to the local area, whose bytes, those between its fields too, become zeros in their place, so that the kernel is lent bytes that all hold a value.",
+        "test_evidence": "cargo test -p trust-plc-abi --lib module::library (records at their places, refused blocks, each call through the ABI, faults), also under Miri; the compile_fail examples of RecordsMut and run (two borrows of records, a borrow kept past the call).",
+        "review_date": "2026-12-22"
+      },
+      {
+        "path": "crates/trust-plc-abi/src/module/library.rs",
+        "line": 305,
+        "owner": "native execution (specification 44)",
+        "invariant": "The area holds the zeros it started with or the bytes that the kernel wrote, and every bit pattern is a value of a Plain type.",
+        "test_evidence": "cargo test -p trust-plc-abi --lib module::library (records at their places, refused blocks, each call through the ABI, faults), also under Miri; the compile_fail examples of RecordsMut and run (two borrows of records, a borrow kept past the call).",
+        "review_date": "2026-12-22"
+      },
+      {
+        "path": "crates/trust-plc-abi/src/module/library.rs",
+        "line": 325,
+        "owner": "native execution (specification 44)",
+        "invariant": "The pointer is to the local area, whose bytes, those between its fields too, become zeros in their place, which are a value of a Plain type.",
+        "test_evidence": "cargo test -p trust-plc-abi --lib module::library (records at their places, refused blocks, each call through the ABI, faults), also under Miri; the compile_fail examples of RecordsMut and run (two borrows of records, a borrow kept past the call).",
+        "review_date": "2026-12-22"
+      },
+      {
+        "path": "crates/trust-plc-abi/src/module/library.rs",
+        "line": 494,
+        "owner": "native execution (specification 44)",
+        "invariant": "The kernel calls an entry of library code with its own LibCx, non-null (checked), valid and used by nothing else until the entry returns (specification 44 NX-25).",
+        "test_evidence": "cargo test -p trust-plc-abi --lib module::library (records at their places, refused blocks, each call through the ABI, faults), also under Miri; the compile_fail examples of RecordsMut and run (two borrows of records, a borrow kept past the call).",
+        "review_date": "2026-12-22"
+      },
+      {
+        "path": "crates/trust-plc-abi/src/module/library.rs",
+        "line": 507,
+        "owner": "native execution (specification 44)",
+        "invariant": "For a context of this interface version (checked) the kernel gives the state block, which it lends to nothing else, the instances' kinds and the running program's block with their lengths, and its table of functions, all valid and unchanged until the entry returns (specification 44 NX-25).",
+        "test_evidence": "cargo test -p trust-plc-abi --lib module::library (records at their places, refused blocks, each call through the ABI, faults), also under Miri; the compile_fail examples of RecordsMut and run (two borrows of records, a borrow kept past the call).",
         "review_date": "2026-12-22"
       },
       {
@@ -4844,6 +4924,13 @@
         "invariant": "The Plain contract of the area types (specification 44 \u00a76.3): the unsafe trait declaration and its implementations for cells of integers, floats and RefValue, arrays of Plain, Str and WStr, and plain_struct!'s implementation for a #[repr(C)] structure whose ZEROED value names each field's <$ty as Plain>::ZEROED, which fails the build for a field that is not Plain. No other unsafe code lives in the file.",
         "test_evidence": "cargo test -p trust-plc-abi (layouts, views, budget, breakpoint stop, fault records); every generated module runs through these sites in the pasteurizer runs of specification 44 \u00a714.1.",
         "review_date": "2026-10-22"
+      },
+      {
+        "path_prefix": "crates/trust-plc-abi/src/state.rs",
+        "owner": "native execution (specification 44)",
+        "invariant": "The State contract of the records of library code (specification 48 RU-94): the unsafe trait declaration, whose types have a value for every bit pattern, no padding, no cell, reference or pointer and an alignment of 8 at most; its implementations for integers, reals, the transparent u32 Handle, () and arrays of State; and as_bytes, which reads the bytes of such a value, all of them initialized, while it is borrowed. The derive of trust-plc-macros implements it for #[repr(C)] structures whose fields and size it checks. No other unsafe code lives in the file.",
+        "test_evidence": "cargo test -p trust-plc-abi --lib module::library (records at their places and as bytes), also under Miri.",
+        "review_date": "2026-12-22"
       },
       {
         "path_prefix": "crates/trust-plc-abi/src/kernel/icache.rs",

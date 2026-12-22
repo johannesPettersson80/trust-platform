@@ -132,6 +132,18 @@ pub struct System {
     pub table: *const c_void,
 }
 
+/// Something that a system family opened for library code, such as a socket (specification 44 NX-30):
+/// a number that no other open handle of the runtime has. 0 is no handle, so that a zeroed record
+/// holds none.
+#[repr(transparent)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Handle(pub u32);
+
+impl Handle {
+    /// No handle.
+    pub const NONE: Self = Self(0);
+}
+
 /// A buffer that [`LibApi::buffer`] checked, valid during the call that received it only
 /// (specification 44 NX-26).
 #[repr(C)]

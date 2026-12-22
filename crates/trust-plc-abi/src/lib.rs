@@ -29,14 +29,19 @@ mod open;
 mod plain;
 mod reference;
 mod st_call;
+mod state;
 mod strings;
 
+/// The core library for the macros, by a name that no crate that uses them can give another.
+#[doc(hidden)]
+pub use ::core as __core;
 pub use any_place::{Access, AnyPlace, Reach, REACH};
 pub use fault::{exception_code, Fault, FaultCode, FaultRecord};
 pub use open::{Open, OpenRef};
 pub use plain::Plain;
 pub use reference::RefValue;
 pub use st_call::StructuredTextCall;
+pub use state::State;
 pub use strings::{Str, StrView, WStr, WStrView};
 
 /// The version of this interface. A module carries the version it was built against in its image's

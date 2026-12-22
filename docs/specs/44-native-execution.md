@@ -2584,7 +2584,8 @@ and none can fail the swap.
   its connections as they were, but for the fault and hang rules above.
 
 **NX-30. Handles.** A system family that opens something for library code, such as a socket, gives
-it a handle: a number that no other open handle of the runtime has.
+it a handle: a number that no other open handle of the runtime has. 0 is no handle, so that a zeroed
+record (NX-23) holds none.
 - **The registry:** the kernel keeps, for each handle, its system family, its owner and the policy
   that it was opened under (specification 52 RC-13). The owner is the program's installation with the
   family and the instance, or with no instance for a family's own handle, such as a listener that

@@ -3,6 +3,7 @@
 
 mod calls;
 mod kernel_calls;
+pub mod library;
 
 use core::marker::PhantomData;
 
