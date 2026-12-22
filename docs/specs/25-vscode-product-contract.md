@@ -3376,6 +3376,15 @@ The HMI Builder editor and its pages are specified in
   failed run with its own text.
 - Import into a nonempty target and export over an existing file require
   explicit confirmation before mutation.
+- The export command sends the selected project, file and adapter to Rust
+  with `--json --if-exists ask`. Rust checks the paths and reports either
+  `confirm_overwrite` for an existing regular XML file or `exported`
+  with the completed report. Only an explicit Overwrite answer authorizes
+  a repeat with `--if-exists replace`. A refusal or dismissal leaves all
+  files untouched. Rust creates the parent directory during publication,
+  checks the paths again on a repeat and retains the Siemens adapter's
+  refusal to replace an existing SCL bundle. The extension presents the
+  summary and opens the returned absolute artifact paths.
 - Successful import and export preserve the selected project/file identity and
   complete atomically from the extension user's perspective.
 - PLCopen interchange carries Structured Text bodies. A POU with a Ladder (LD),

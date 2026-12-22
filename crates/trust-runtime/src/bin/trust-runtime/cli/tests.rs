@@ -214,7 +214,9 @@ mod tests {
                     output,
                     target,
                     json,
+                    if_exists,
                 } => {
+                    assert_eq!(if_exists, None);
                     assert_eq!(project, Some(PathBuf::from("project")));
                     assert_eq!(output, Some(PathBuf::from("out.xml")));
                     assert_eq!(target, PlcopenExportTargetArg::Generic);
