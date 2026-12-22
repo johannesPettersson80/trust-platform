@@ -14,6 +14,10 @@ use runtime_process::{hold_for, stderr_text, ExampleRuntime, Runtime, CLIMB, WAI
 #[path = "runtime_ctl_journeys/web_ui_complete_project.rs"]
 mod web_ui_complete_project;
 
+/// The event store and the log tell what a program's start recorded.
+#[path = "runtime_ctl_journeys/start_events.rs"]
+mod start_events;
+
 /// The journeys' `ctl` asks a read again when its reply ran out, and nothing else.
 #[path = "runtime_ctl_journeys/ctl_retry.rs"]
 mod ctl_retry;

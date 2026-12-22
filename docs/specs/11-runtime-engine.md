@@ -4623,7 +4623,11 @@ every other event, to the callers that drain it or listen to it. A debug control
 attached buffers events for callers that drain them directly, such as embedders
 and the debugger. That buffer keeps the newest 1,024 events, drops the oldest
 beyond that bound and counts every dropped event, so the caller can tell that it
-missed events (specification 34 §11.1).
+missed events (specification 34 §11.1). An event sender that is attached later
+first receives the buffered events, in their order. The launcher attaches its
+event store once the program has started, so the store and the log also hold
+what the start recorded: the retained values that a warm start dropped or
+migrated, and the `connected` of a link that opened before the first scan.
 
 Historian query parameters are strict objects. `historian.query` permits only
 `variable`, `since_ms`, and `limit`; `historian.alerts` permits only `limit`.
