@@ -195,14 +195,18 @@ impl Lowerer<'_, '_> {
             }
             Frame::Function => {}
         }
-        // A global by its name, or by the qualified name of the global of a namespace that
-        // trust-hir resolved the name to (IEC §6.9).
-        let qualified = self.qualified_name(node);
-        let global = self.model.global(name).or_else(|| {
-            qualified
-                .as_deref()
-                .and_then(|name| self.model.global(name))
-        });
+        self.outer_place(node, name)
+    }
+
+    /// The global variable `node` names, or the access path of the name `name`: first the global of
+    /// a namespace that trust-hir resolved `node` to (IEC §6.9), then the one named `name`. The
+    /// body's own variables do not count: a name with its namespace in front is never one of them
+    /// (specification 09 §1.3).
+    fn outer_place(&mut self, node: &SyntaxNode, name: &str) -> Result<Place, NativeError> {
+        let global = self
+            .qualified_name(node)
+            .and_then(|qualified| self.model.global(&qualified))
+            .or_else(|| self.model.global(name));
         if let Some(global) = global {
             let area = if global.retained { "w.r" } else { "w.g" };
             return Ok(Place {
@@ -417,7 +421,7 @@ impl Lowerer<'_, '_> {
         };
         let name = call::ident(&member);
         if self.namespace_qualified(node) {
-            return self.name_place(node, &name);
+            return self.outer_place(node, &name);
         }
         if let Some(instance) = self.named_program_instance(&base)? {
             return self.program_member_place(node, instance, &name);

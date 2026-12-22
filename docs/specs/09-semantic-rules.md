@@ -33,6 +33,8 @@ This specification defines semantic rules and error conditions for trust-hir.
   the local's member and never the namespace's (IEC 61131-3 §6.5.2.2: declarations are local to
   their POU; §6.9.3: a namespace's elements are reached by preceding its name). A nested
   namespace found first hides nothing.
+- A name with its namespace in front is the namespace's element, whatever else has its last name:
+  `GVals.Value` is neither a local `Value` nor a global `Value` of no namespace.
 - No shadowing within same scope (error: duplicate declaration)
 - Class members are accessed via THIS when shadowed
 
