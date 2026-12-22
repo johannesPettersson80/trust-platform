@@ -1,6 +1,6 @@
 # 44 — Native execution: compiled programs and the kernel
 
-- **Status:** 0.86 (0.1 approved by the owner on 22 October 2026, "implement the checklist"; 0.2 to
+- **Status:** 0.87 (0.1 approved by the owner on 22 October 2026, "implement the checklist"; 0.2 to
   0.9 make exact what the implementation of milestones M1 and M2 decided within that design,
   Appendix B; the kernel interface version 2 of 0.7 approved by the owner on 23 October 2026; the
   release images of 0.10 and the M5 request context chosen by the owner on 23 October 2026; the
@@ -3080,15 +3080,18 @@ compiled program's instance identity, resolved in the generation the request nam
 queued variable writes are applied at the cycle start, before the program runs, in arrival order,
 and then every active variable force; after the drivers read the inputs, before the program samples
 them, the queued image writes, then every active variable force again, then the forces of the input
-and marker images, so that a forced input holds over the physical one; and after the scan, before
-the outputs reach the drivers and the snapshot, every active variable force again, which writes a
-forced variable bound to an output out to that output as well, its area and the output image the
-scan published, so that it reaches the output whatever the program wrote to it during the scan,
-every leaf of it but a `TIME` that whole unsigned 32-bit milliseconds cannot hold, whose output
-keeps what the scan published, while the input image keeps what the inputs and their forces gave
-the scan; then the forces of the
-marker and output images, which hold over it and so that a forced marker
-reads its forced value between scans (specification 10 §4.7, step 6; specification 11 §6.9.2). A
+and marker images, so that a forced input holds over the physical one; then, once the runtime's
+links have written what they received into the program (the MQTT tags, the ADS, OPC UA, S7 and
+EtherNet/IP clients, and the blocks of the Comm library), every active variable force and the forces
+of the input and marker images once more, so that the program reads a forced value and not the
+link's; and after the scan, before the outputs reach the drivers and the snapshot, every active
+variable force again, which writes a forced variable bound to an output out to that output as well,
+its area and the output image the scan published, so that it reaches the output whatever the program
+wrote to it during the scan, every leaf of it but a `TIME` that whole unsigned 32-bit milliseconds
+cannot hold, whose output keeps what the scan published, while the input image keeps what the inputs
+and their forces gave the scan; then the forces of the marker and output images, which hold over it
+and so that a forced marker reads its forced value between scans (specification 10 §4.7, step 6;
+specification 11 §6.9.2). A
 write between scans or while the program runs does not reach the output image before a scan
 publishes it. A variable that the program binds to an input or a marker address (§5.6;
 IEC 61131-3 §6.5.5.3: the declared name and the address name one location) takes that address's
@@ -3388,6 +3391,7 @@ the runtime error `RustFault`, `Rust fault <number> (<first>, <second>)`, stable
 | 0.84 | 18 December 2026 | §8.11 NX-29: how an online change carries library code. Library code runs only while the change is prepared: the copy of the same version's state or Convert, the new exchange's renumbering call (bit 2), Retire of the instances that nothing continues and Stop of the families that the new program lacks, which change nothing outside the new program and the running program's queues, so that any fault refuses the change. The swap runs no library code: the kernel publishes what was staged with the traffic it covers, closes the handles of what nothing continues and the shared handles that renumbering staged, and passes the others to their new owners. NX-25, NX-26, NX-27, NX-28, NX-32 and NX-33 follow. With it, interface version 10 is complete. |
 | 0.85 | 22 December 2026 | §7.3: references to a call's own variables, which IEC 61131-3 §6.6.1.4.1 (a `VAR_IN_OUT` given a variable of `VAR` or `VAR_TEMP`) and `ADR`, `REF=` and a `REFERENCE TO` input take and which ended the scan with `ReferenceLifetime` before: they hold from the start of the call to its end, and a dereference after it is that fault. The reference's area is 8, its number is given once in 2^48, and the module finds the variable through the call records in `Cx::frame`, which a release image links for such a call too. `Cx::next_number` holds the next number, so the kernel interface is version 10, and that of library code, not built yet, becomes version 11. §6.4, §6.5, §7.1, §8.2, §8.11, §12.2, §12.3 and §13.2 follow. `p[i]` moves by the bytes that an element takes, as it always did; the text said `SIZEOF(T)`, which is less for a string (specification 29 §1). |
 | 0.86 | 22 December 2026 | §6.2, §7.3: a member of a `STRUCT OVERLAP`, or an element of an array in one, has an address (`ADR`, `REF`, `REF=`, a `VAR_IN_OUT`), which the build refused before, so that `SysSockInetAddr(ip, ADR(addr.sin_addr.ulAddr))` builds: the backing is aligned to the largest power of two, 8 at most, that divides its bytes, and the member is the variable at its bytes (specification 02 §3.6). `SIZEOF`, the members' offsets in the backing and the layout on a wire stay. An array of texts, of unions or of packed structures no longer binds a `POINTER TO BYTE`, which reached the bytes of its storage, the texts' lengths and the padding among them, instead of the bytes that `SIZEOF` counts; `ADR` of a structure binds one, a pointer to an integer or a bit string binds one of the same size, and a pointer to a pointer gives the pointer behind it where that is wanted (specification 02 §4.4). A pointer to a `STRING` given as one to bytes names the string's bytes and no longer its length, and a pointer to bytes taken from a row of an array of arrays reaches the whole array. |
+| 0.87 | 22 December 2026 | §13.3: the forces are applied once more after the runtime's links have written what they received into the program, before its tasks run, so that a force holds over a link as it holds over a physical input (specification 10 §4.7, step 2: the runtime's inputs, then the forces). Before, the links wrote after the forces: every tool showed the forced value of an MQTT tag, of an ADS, OPC UA, S7 or EtherNet/IP point or of an output of a block of the Comm library, while the program ran on the link's. |
 | 0.42 | 6 November 2026 | A recursive call that finds no depth left is reported as the runtime error `CallDepthExceeded`, `call depth exceeded`, with its stable code `vm_call_stack_overflow` (§6.4, Appendix A). Before, the kernel reported it through the bytecode engine's fault type, which the deletion of the engine (0.22) had left with this one fault and a text for the others, `invalid bytecode '<detail>'`, that nothing produced any more. The error's text and stable code are unchanged (checklist G61). |
 | 0.41 | 6 November 2026 | Round 2 of the CODESYS vendor conversions of specification 07 §2.10 (`docs/IEC_DEVIATIONS.md` DEV-045), which the type checker accepts under the CODESYS rules, compiled (§6.8): an integer (its low-order 32 bits) and a real to a `TIME` as a count of milliseconds, a `DWORD` to a time of day, and a text to an integer or a bit string by the vendor's parse. The build refused the first three, and parsed a text by the IEC rules. And a `TIME` or an `LTIME` as text, the vendor's text measured on a PFC200 (`T#1s500ms`), which the build refused (NX-09). |
 | 0.40 | 6 November 2026 | The CODESYS vendor conversions of specification 07 §2.4 and §2.7 (`docs/IEC_DEVIATIONS.md` DEV-036), which the type checker accepted under the CODESYS rules since 31 October 2026, compiled (§6.8): a duration to an integer, a time of day to a `DWORD`, a `BOOL` and an enumerated value as text. The build refused the first three, and spelled an enumerated value as its number. `TO_STRING` of a duration stays refused (NX-09) until the vendor's text is measured. |

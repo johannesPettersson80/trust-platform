@@ -1,10 +1,11 @@
 //! A replay's writes of part of a variable (specification 49 §11; specification 48 RU-60, "Each
-//! cycle", and Appendix C, C.6 kind 8).
+//! cycle", and Appendix C, C.6 kind 8), and its forces over what a link wrote.
 
 use trust_runtime_core::trace::{encode, Change, ChangeKind, ChangeSource, Trace};
 use trust_runtime_services::simulator_replay::ReplayReport;
 
 use super::super::trace::{ended_trace, record_cycles};
+use crate::debug::DebugControl;
 use crate::harness::TestHarness;
 use crate::value::{Duration, Value};
 
@@ -163,4 +164,80 @@ fn a_part_write_the_build_does_not_take_is_noted_once_and_skipped() {
             "a write of part of P1.rx reaches past its end: it is skipped",
         ]
     );
+}
+
+const ALARM: &str = include_str!("../../../../../../libraries/alarm/src/alarm.st");
+const COMM: &str = include_str!("../../../../../../libraries/comm/src/comm.st");
+
+/// A program that gives at `%QX0.0` whether it reads its link as known, and counts its scans in
+/// `%QB1`.
+const READS_LINK: &str = "
+USING Comm;
+
+PROGRAM Main
+VAR
+    line : Link;
+    known AT %QX0.0 : BOOL;
+    scans AT %QB1 : USINT;
+END_VAR
+line(Name := 'mqtt:1');
+known := line.Known;
+scans := scans + 1;
+END_PROGRAM
+
+CONFIGURATION Plant
+RESOURCE Probe ON PLC
+    TASK Fast (INTERVAL := T#10ms, PRIORITY := 1);
+    PROGRAM P1 WITH Fast : Main;
+END_RESOURCE
+END_CONFIGURATION
+";
+
+/// A harness of [`READS_LINK`] with Live Values, whose runtime has the link `mqtt:1`.
+fn reads_link() -> (TestHarness, DebugControl) {
+    let mut harness = TestHarness::from_sources(&[ALARM, COMM, READS_LINK]).expect("compiles");
+    let debug = DebugControl::new();
+    harness.runtime_mut().set_debug_control(debug.clone());
+    harness.runtime_mut().add_disabled_link("mqtt:1");
+    (harness, debug)
+}
+
+#[test]
+fn a_force_holds_over_a_links_write_in_a_replay_as_in_the_recording() {
+    // Specification 11 §6.9.2 and specification 48 RU-60, "Each cycle": the recorded program reads
+    // the forced value of its link's output, and the replay, which applies the link's writes before
+    // the cycle and the force at its start, gives the same outputs. The runtime has the link
+    // `mqtt:1`, so it writes `Known` TRUE before each scan; the force of FALSE set before the second
+    // recorded cycle holds over that write. Worked by hand, (`%QX0.0`, `%QB1`) is (1, 2) in the first
+    // recorded cycle, the second scan, and (0, 3) and (0, 4) in the next two. Catches a runtime that
+    // writes the links after the forces: its program then reads TRUE, and a replay of its trace
+    // reports a difference that no change of the program caused.
+    let (mut recorder, debug) = reads_link();
+    recorder.cycle();
+    let traces = record_cycles(recorder.runtime_mut(), 3);
+    for cycle in 0..3 {
+        if cycle == 1 {
+            debug
+                .try_force_global("P1.line.Known", Value::Bool(false))
+                .expect("the force is accepted");
+        }
+        recorder.advance_time(Duration::from_millis(10));
+        recorder.cycle();
+    }
+    let trace = ended_trace(&traces);
+    let outputs: Vec<(u8, u8)> = trace
+        .cycles
+        .iter()
+        .map(|cycle| (cycle.outputs[0], cycle.outputs[1]))
+        .collect();
+    assert_eq!(outputs, [(1, 2), (0, 3), (0, 4)]);
+
+    let (mut replayer, _debug) = reads_link();
+    let report = replayer
+        .runtime_mut()
+        .replay_trace(&encode(&trace))
+        .expect("a replay");
+    assert_eq!(report.cycles, 3);
+    assert_eq!(report.first_difference, None, "{report:?}");
+    assert_eq!(report.notes, Vec::<String>::new());
 }

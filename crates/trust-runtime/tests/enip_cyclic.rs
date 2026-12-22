@@ -22,8 +22,8 @@ use trust_runtime_services::events::EnipRecord;
 const ALARM: &str = include_str!("../../../libraries/alarm/src/alarm.st");
 const COMM: &str = include_str!("../../../libraries/comm/src/comm.st");
 
-/// The program: the globals the points bind, with a quality for each but `setpoint`, and a link
-/// block that shows the connection `line1`.
+/// The program: the globals the points bind, with a quality for each but `setpoint`, a link block
+/// that shows the connection `line1`, and `seen`, the `speed` that the program reads.
 const PROGRAM: &str = r#"
 VAR_GLOBAL
     speed : DINT;
@@ -36,10 +36,15 @@ VAR_GLOBAL
 END_VAR
 
 PROGRAM Main
+VAR_EXTERNAL
+    speed : DINT;
+END_VAR
 VAR
     line : Comm.Link;
+    seen : DINT;
 END_VAR
     line(Name := 'enip:line1');
+    seen := speed;
 END_PROGRAM
 "#;
 
@@ -161,6 +166,41 @@ fn a_read_point_gives_its_global_the_tags_value_and_a_good_quality() {
 
     controller.set_bytes("Line1_Speed", dints(&[99]));
     plc.scan_until("the new value arrives", |plc| plc.dint("speed") == 99);
+}
+
+/// Specification 11 §6.9.2: a force holds over a cyclic point, so the program reads the forced
+/// value while the controller gives another: with 1234 in the controller, `speed` forced to 7 is 7
+/// for the program too, though the controller's value goes on to 99; released, the program reads 99.
+/// Catches a runtime that writes the point after the forces: Live Values then show 7 while the
+/// program runs on the controller's value.
+#[test]
+fn a_force_holds_over_a_read_point() {
+    let controller = Controller::start(0);
+    controller.add("Line1_Speed", dint(), 4, dints(&[1234]), true);
+    let mut plc = Plc::new();
+    let debug = DebugControl::new();
+    plc.harness.runtime_mut().set_debug_control(debug.clone());
+    plc.start(controller.port(), &[("speed", "Line1_Speed", "read")])
+        .expect("the connection starts");
+    plc.scan_until("the value arrives", |plc| plc.dint("Main.seen") == 1234);
+
+    debug
+        .try_force_global("speed", Value::DInt(7))
+        .expect("the force is accepted");
+    controller.set_bytes("Line1_Speed", dints(&[99]));
+    // 300 ms, in which the controller gives its new value many times.
+    for _ in 0..60 {
+        plc.scan();
+        assert_eq!(
+            (plc.dint("speed"), plc.dint("Main.seen")),
+            (7, 7),
+            "the forced value, for the tools and the program"
+        );
+        thread::sleep(Duration::from_millis(5));
+    }
+
+    debug.release_global("speed");
+    plc.scan_until("the new value arrives", |plc| plc.dint("Main.seen") == 99);
 }
 
 /// Catches a write point whose value is not sent after the connection, one whose change is not

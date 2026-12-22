@@ -8754,9 +8754,12 @@ program wrote to it during the scan. A forced variable that the program binds
 to an input or a marker address (`AT %IW0`) is written at that address as well
 once the drivers have read the inputs, so that the program reads its forced
 value, not the physical input, until the force is released; a force of the
-address itself holds over it (specification 44 §13.3). Release
-removes the force without writing a replacement value; normal program and I/O
-evaluation determine the value at the next scan.
+address itself holds over it (specification 44 §13.3). A force holds over a
+link in the same way: a variable that the runtime writes from another device or
+program, such as a tag, a cyclic point or an output of a block of the Comm
+library, has its forced value when the program reads it, whatever the link
+gave. Release removes the force without writing a replacement value; normal
+program and I/O evaluation determine the value at the next scan.
 
 A write to a variable that reaches the queue while another write to the same
 target is still queued replaces it in place: the earlier value is never applied,
