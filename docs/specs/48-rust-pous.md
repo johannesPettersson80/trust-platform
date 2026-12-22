@@ -523,8 +523,8 @@ whatever their kinds.
   + renumber
   ```
 
-  and at least `queued(largest)`. A family whose queue or largest record passes `0xFFFF_FFFF` bytes
-  is refused.
+  and at least `queued(largest)`. A family whose queue passes `0xFFFF_FFFF` bytes, or whose largest
+  record passes `0x0FFF_FFFF` (specification 44 NX-28), is refused.
 
 **RU-97. Tests of library code.** A library's author tests a family with their own `cargo`
 (RU-56): `trust_plc::family::test`, with `std`, holds a kernel of its own that runs the family's
