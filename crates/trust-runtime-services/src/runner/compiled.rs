@@ -386,8 +386,8 @@ impl<'i, C: MonotonicClock, I: ProcessIo, K: ModuleCode, H: CompiledHold, R: Cyc
             .map(|(before, after)| {
                 u64::from(after.wrapping_sub(before).wrapping_sub(observer_operations))
             });
-        // The program's outputs are published, not yet committed: a failure from here on restores
-        // the image the drivers last took, so a safe state starts from it (specification 10 §4.7).
+        // The program's outputs are published, not yet committed: the fault of a failure from here on
+        // restores the image that the drivers last took (specification 10 §4.7).
         let outcome = phases
             .error
             .map_or(result, Err)
@@ -395,16 +395,16 @@ impl<'i, C: MonotonicClock, I: ProcessIo, K: ModuleCode, H: CompiledHold, R: Cyc
         // What the scan's calls changed in a debug image's Rust POU records, a faulted scan's too
         // (specification 48 RU-49).
         self.program.report_rust_times(now, observer);
-        match outcome {
-            Ok(()) => {
-                self.committed.clone_from(&self.program.outputs);
-                observer.on_compiled_phase(CyclePhase::CycleEnd, now, &self.images)
-            }
-            Err(error) => {
-                self.program.outputs.clone_from(&self.committed);
-                Err(error)
-            }
-        }
+        outcome?;
+        self.committed.clone_from(&self.program.outputs);
+        observer.on_compiled_phase(CyclePhase::CycleEnd, now, &self.images)
+    }
+
+    /// Takes the program's outputs back to the image that the drivers last took: what was written
+    /// since and not committed goes, so that a safe state changes only the outputs that it names
+    /// (specification 11 §6.6) and a restart goes on from what the drivers hold (§6.7).
+    fn restore_outputs(&mut self) {
+        self.program.take_outputs(&self.committed);
     }
 }
 
@@ -506,7 +506,10 @@ impl<C: MonotonicClock, I: ProcessIo, K: ModuleCode, H: CompiledHold, R: CycleRe
         )
     }
 
+    /// The fault may have ended a cycle at any place after a write to the outputs, also by a panic,
+    /// which passes the scan's own code.
     fn latch_fault(&mut self, fault: RuntimeError) {
+        self.restore_outputs();
         self.fault = Some(fault);
     }
 
@@ -529,20 +532,20 @@ impl<C: MonotonicClock, I: ProcessIo, K: ModuleCode, H: CompiledHold, R: CycleRe
     }
 
     /// As trust-runtime applies `[[io.safe_state]]`: each safe value is written into the output
-    /// image, and the drivers then drive that image.
+    /// image that the drivers last took, and the drivers then drive that image. It is the committed
+    /// output image from now on, which the reads between scans answer from (specification 11, "Safe
+    /// state in the reads") and which a restart carries over; the inputs and the memory stay the last
+    /// completed scan's.
     fn apply_safe_outputs(&mut self) -> Result<Vec<(IoAddress, Value)>, RuntimeError> {
         if self.settings.safe_outputs.is_empty() {
             return Ok(Vec::new());
         }
         for (address, value) in &self.settings.safe_outputs {
-            write_flat_image(&mut self.program.outputs, address, value.clone())?;
+            write_flat_image(&mut self.committed, address, value.clone())?;
         }
-        // The safe image is the committed output image from now on, which the reads between scans
-        // answer from (specification 11, "Safe state in the reads"); the inputs and the memory stay
-        // the last completed scan's.
-        self.committed.clone_from(&self.program.outputs);
-        self.images.outputs.clone_from(&self.program.outputs);
-        self.io.write_safe_outputs(&self.program.outputs)?;
+        self.restore_outputs();
+        self.images.outputs.clone_from(&self.committed);
+        self.io.write_safe_outputs(&self.committed)?;
         Ok(self.settings.safe_outputs.clone())
     }
 
@@ -580,13 +583,15 @@ impl<C: MonotonicClock, I: ProcessIo, K: ModuleCode, H: CompiledHold, R: CycleRe
     /// changes (specification 44 §11); a cycle without a checkpoint store restores the empty
     /// checkpoint, as an engine cycle does, and so keeps the retained values the program holds, as
     /// a warm restart from memory does (IEC 61131-3 §6.5.6.1). A restart that completes clears the
-    /// latched fault and installs the next generation.
+    /// latched fault and installs the next generation. It goes on from the outputs that the drivers
+    /// hold (specification 11 §6.7), without those that a stepped scan has written, which drives none.
     fn restart(
         &mut self,
         mode: RestartMode,
         source: RetainSource,
     ) -> Result<Vec<RetainApplyEvent>, RuntimeError> {
         let generation = self.generation.next().ok_or(RuntimeError::Overflow)?;
+        self.restore_outputs();
         let events = match (mode, source) {
             (RestartMode::Cold, _) => {
                 self.program.cold_start(Duration::ZERO)?;

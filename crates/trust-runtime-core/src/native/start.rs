@@ -256,6 +256,16 @@ impl<'i, C: ModuleCode> NativeProgram<'i, C> {
         Ok(())
     }
 
+    /// Takes `image` as the output process image: what the drivers hold. The output area, from which
+    /// each scan fills the image, takes it too: a restart carries the area over, and its first scan
+    /// drives from it what no variable of the program is located at (specification 11 §6.7).
+    pub fn take_outputs(&mut self, image: &[u8]) {
+        self.outputs.clear();
+        self.outputs.extend_from_slice(image);
+        let length = image.len().min(self.areas[1].len);
+        self.areas[1].write(0, &image[..length]);
+    }
+
     /// A cold restart: every variable takes its starting memory, the retained ones too, the
     /// cold-start initialization runs, the task timing starts again at `now`
     /// ([`Self::reset_task_timing`]), and the variables located at `%M` are published into the

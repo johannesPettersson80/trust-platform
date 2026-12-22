@@ -3072,7 +3072,11 @@ meet the variables again at the next scan:
 - a variable located at `%Q` shows its initial or retained value in the output
   image when the first scan after the restart completes (end-of-cycle output
   synchronization, section 6.4). Until then the image, and the outputs that the
-  drivers hold, keep the values of the last completed scan, as after a fault;
+  drivers hold, keep the values of the last completed scan, as after a fault, or
+  of a safe state that was driven since. An output that no variable of the
+  program is located at, such as one that only a tool has written, goes on from
+  that image: it does not take what a cycle wrote that then failed, nor what it
+  was before the safe state;
 - a variable located at `%I` takes the sampled input image at the start of every
   scan (section 6.4), so its initial value is visible only until the first scan
   starts. IEC 61131-3 Ed.3 §6.5.6.2 and the note to §6.5.5.3 leave the

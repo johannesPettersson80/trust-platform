@@ -753,6 +753,165 @@ fn the_safe_outputs_are_driven_from_the_output_image() {
     assert_eq!(cycle.images().outputs, vec![0]);
 }
 
+/// An observer that writes `%QX0.2` after the inputs, as a queued write is applied, and what its links
+/// then do. No variable of the program is located there.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Links {
+    Work,
+    Fail,
+    Panic,
+}
+
+impl CycleHooks for Links {
+    fn on_compiled_access(
+        &mut self,
+        point: CompiledAccessPoint,
+        _now: Duration,
+        variables: &mut dyn trust_runtime_core::native::variables::CompiledVariables,
+    ) -> Result<(), RuntimeError> {
+        if point != CompiledAccessPoint::AfterInputs {
+            return Ok(());
+        }
+        let address = IoAddress::parse("%QX0.2").expect("the address parses");
+        variables.write_image(&address, Value::Bool(true))?;
+        assert_ne!(*self, Self::Panic, "the links' own fault");
+        if *self == Self::Fail {
+            return Err(RuntimeError::IoDriver("no answer".into()));
+        }
+        Ok(())
+    }
+}
+
+/// Runs the scans at 10 and 20 ms, after which the drivers hold `%QB0` = 2#10.
+fn run_two_scans(cycle: &mut impl ResourceCycle) {
+    for time in [10, 20] {
+        cycle
+            .run_scan(Duration::from_millis(time), None, &mut Phases::default())
+            .expect("the scan runs");
+    }
+}
+
+/// Runs a cycle at 30 ms that applies a write of `%QX0.2` and fails before the program runs, and
+/// latches its fault, as the resource loops do.
+fn fail_before_the_tasks(cycle: &mut impl ResourceCycle, mut links: Links) {
+    let scan = std::panic::AssertUnwindSafe(|| {
+        cycle.run_scan(Duration::from_millis(30), None, &mut links)
+    });
+    let fault = match std::panic::catch_unwind(scan) {
+        Ok(result) => result.expect_err("the links fail"),
+        Err(_) => RuntimeError::ResourcePanic("the links' own fault".into()),
+    };
+    cycle.latch_fault(fault);
+}
+
+#[test]
+fn a_cycle_that_fails_before_its_tasks_leaves_no_queued_write_in_the_safe_outputs() {
+    // Specification 11 §6.6: a fault before the output commit restores the outputs that the drivers
+    // last took before the safe values are applied, so every output that the safe state does not name
+    // keeps its last committed value. The scans at 10 and 20 ms leave `%QB0` = 2#10 with the drivers;
+    // the safe state names `%QX0.0` alone, so the drivers get 2#10 again. Catches a queued write that
+    // reaches an output in a cycle that never ran (2#110).
+    let bytes = image(0);
+    for links in [Links::Fail, Links::Panic] {
+        let address = IoAddress::parse("%QX0.0").expect("the address parses");
+        let (mut cycle, driven, _) = cycle(&bytes, vec![(address, Value::Bool(false))]);
+        run_two_scans(&mut cycle);
+        assert_eq!(driven.borrow().outputs.last(), Some(&vec![0b10]));
+        fail_before_the_tasks(&mut cycle, links);
+        cycle.apply_safe_outputs().expect("the safe outputs drive");
+        assert_eq!(driven.borrow().safe, [vec![0b10]], "{links:?}");
+    }
+}
+
+#[test]
+fn a_restart_does_not_drive_the_write_of_a_cycle_that_failed() {
+    // Specification 11 §6.7: a restart goes on from the output image that the drivers hold. Without a
+    // safe state nothing is driven between the fault and the restarted program's first scan, which
+    // gives the drivers 2#10 as the scans before the fault did. Until then a read of the outputs answers
+    // with them, and Identify hands them to the drivers with its bit. Catches a write that a failed cycle
+    // applied and that Identify or the restarted program's first scan drives (2#110).
+    let bytes = image(0);
+    for links in [Links::Fail, Links::Panic] {
+        let (mut cycle, driven, _) = cycle(&bytes, Vec::new());
+        run_two_scans(&mut cycle);
+        fail_before_the_tasks(&mut cycle, links);
+        assert_eq!(cycle.program().outputs, [0b10], "{links:?}");
+        cycle
+            .restart(RestartMode::Warm, RetainSource::Memory)
+            .expect("the restart completes");
+        run_two_scans(&mut cycle);
+        let driven = driven.borrow();
+        assert_eq!(driven.outputs.last(), Some(&vec![0b10]), "{links:?}");
+    }
+}
+
+#[test]
+fn an_output_that_the_safe_state_switched_off_stays_off_after_a_restart() {
+    // Specification 11 §6.7: a restart goes on from the output image that the drivers hold, after a
+    // safe state from the safe one. The cycle at 25 ms, whose task is not due, applies a tool's write
+    // of `%QX0.2`, so the drivers get 2#110; the safe state of a stop names that output, so they get
+    // 2#10, which Identify hands them again and which the restarted program's scans leave so. Catches
+    // an output that comes on again by itself, when Identify blinks or when the program starts.
+    let bytes = image(0);
+    let address = IoAddress::parse("%QX0.2").expect("the address parses");
+    let (mut cycle, driven, _) = cycle(&bytes, vec![(address, Value::Bool(false))]);
+    run_two_scans(&mut cycle);
+    cycle
+        .run_scan(Duration::from_millis(25), None, &mut Links::Work)
+        .expect("the scan runs");
+    assert_eq!(driven.borrow().outputs.last(), Some(&vec![0b110]));
+    cycle.apply_safe_outputs().expect("the safe outputs drive");
+    assert_eq!(driven.borrow().safe, [vec![0b10]]);
+    assert_eq!(cycle.program().outputs, [0b10]);
+    cycle
+        .restart(RestartMode::Cold, RetainSource::Memory)
+        .expect("the restart completes");
+    run_two_scans(&mut cycle);
+    assert_eq!(driven.borrow().outputs.last(), Some(&vec![0b10]));
+}
+
+#[test]
+fn a_restart_does_not_drive_the_write_of_a_stepped_scan() {
+    // Specification 11 §6.7 and §6.8.1, "Stepped scans": a stepped scan drives nothing, so an output
+    // that its request writes is none that the drivers hold. They hold 2#10 after the scans at 10 and
+    // 20 ms, and get it again from the program that starts after the step. Catches an output that a test
+    // on the stopped program wrote and that comes on with the program's next start (2#110).
+    let bytes = image(0);
+    let address = IoAddress::parse("%QX0.2").expect("the address parses");
+    let (mut cycle, driven, _) = cycle(&bytes, Vec::new());
+    run_two_scans(&mut cycle);
+    let mut request = step(10, Some(RestartMode::Cold), Vec::new(), &[]);
+    request.direct_inputs = vec![("%QX0.2".into(), address.clone(), Value::Bool(true))];
+    request.watch_direct = vec![("%QX0.2".into(), address)];
+    let stepped = cycle.step(&request, Duration::ZERO, None);
+    let stepped = stepped.expect("the step runs");
+    assert_eq!(stepped.direct, [("%QX0.2".into(), Value::Bool(true))]);
+    cycle
+        .restart(RestartMode::Cold, RetainSource::Memory)
+        .expect("the restart completes");
+    run_two_scans(&mut cycle);
+    assert_eq!(driven.borrow().outputs.last(), Some(&vec![0b10]));
+}
+
+#[test]
+fn a_stop_before_a_restarted_programs_first_scan_drives_what_the_drivers_last_took() {
+    // Specification 34 STATE-02 and specification 11 §6.6: the safe state changes only the outputs
+    // that it names. The scans at 10 and 20 ms leave `%QB0` = 2#10 with the drivers. The restarted
+    // program starts with `%QX0.3` TRUE, which no scan has given the drivers when the stop comes, so
+    // they get 2#10 again. Catches a stop that drives the starting value of a program that never ran
+    // (2#1010).
+    let bytes = image(0);
+    let address = IoAddress::parse("%QX0.0").expect("the address parses");
+    let (mut cycle, driven, _) = cycle(&bytes, vec![(address, Value::Bool(false))]);
+    run_two_scans(&mut cycle);
+    cycle
+        .restart(RestartMode::Cold, RetainSource::Memory)
+        .expect("the restart completes");
+    cycle.program.outputs[0] |= 0b1000;
+    cycle.apply_safe_outputs().expect("the safe outputs drive");
+    assert_eq!(driven.borrow().safe, [vec![0b10]]);
+}
+
 #[test]
 fn a_cold_restart_starts_from_the_starting_memory() {
     // Specification 44 §6.7 and IEC 61131-3 §6.5.6.2: a cold restart gives every variable its
