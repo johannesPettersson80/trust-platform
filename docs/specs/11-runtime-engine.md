@@ -2526,12 +2526,19 @@ Overrun policy (default): if a periodic task misses its deadline, the missed act
   location prefix `Q`). Loading `io.toml` refuses any other entry, naming its
   index and its address (`io.safe_state[1].address '%IX0.0' is not an output:
   a safe-state entry names an output (%Q)`; a wildcard such as `%Q*` `is a
-  wildcard: a safe-state entry names one output (%Q)`), so that
+  wildcard: a safe-state entry names one output (%Q)`; a hierarchical address
+  such as `%QX1.2.3`, whose value no driver takes (specification 44 §5.6), `is a
+  hierarchical address: a safe-state entry names an output that a driver takes,
+  such as %QX1.2`; an address that reaches past the 16,777,216 bytes that an
+  output image can have `is past the end of the largest output image`), so that
   `trust-runtime validate`, the start, a deployment and every save of
   `io.toml` refuse it. An input or memory address is no output that a driver
   drives, so its safe value would leave the intended output at its last
   value. (16 December 2026, checklist G592: `%IX0.0`, a typo for `%QX0.0`,
-  loaded and deployed, and a safe halt wrote the input image instead.)
+  loaded and deployed, and a safe halt wrote the input image instead. 22 December
+  2026, checklist G892: an address that no output image holds loaded too, and the
+  next stop or fault then failed to write the safe state as a whole, so that no
+  output took its safe value.)
 
 **Debug and resource pause interaction:**
 - The watchdog measures active cycle execution, not operator dwell time at a
