@@ -246,3 +246,50 @@ fn a_socket_forgets_its_senders_when_it_closes() {
         "the sender of a datagram that this opening took"
     );
 }
+
+/// Specification 49 §6 item 1 with §4 items 2 to 4: a list that no longer allows the socket's port
+/// closes it, and once the list allows the port again the socket opens again and takes the datagram
+/// `hi`, before a scan has seen any of it. A send that the scan then hands over was for the socket
+/// that closed: the one that is open takes nothing of it, and gives its datagram only once a scan
+/// has seen it open. The send that comes after that is the first one that arrives.
+///
+/// Catches a socket that sends what the program asked of the one before it, which the program is
+/// told has failed, and a datagram that shows before the socket that received it.
+#[test]
+fn a_socket_that_opened_since_the_last_scan_takes_no_send_and_gives_no_datagram() {
+    let peer = UdpSocket::bind(("127.0.0.1", 0)).expect("the test's socket");
+    peer.set_read_timeout(Some(Duration::from_secs(10)))
+        .expect("a read timeout");
+    let peer_port = peer.local_addr().expect("its address").port();
+    let allow = Arc::new(AllowList::default());
+    let mut network = Network::default();
+    let (connection, port) = socket_on_a_listed_port(&mut network, &allow);
+    let until = |what: &str, done: &dyn Fn() -> bool| {
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while !done() {
+            assert!(Instant::now() < deadline, "{what} within 10 s");
+            std::thread::sleep(Duration::from_millis(5));
+        }
+    };
+    let open = || connection.shared.lock().open;
+
+    allow.set(SocketAllowList::default());
+    until("the list closes the socket", &|| !open());
+    allow.set(listening(port));
+    until("the socket opens again", &open);
+    peer.send_to(b"hi", ("127.0.0.1", port))
+        .expect("the test's datagram");
+    until("the datagram arrives", &|| held(&connection) == (1, 2));
+
+    let to_peer = |id, bytes: &[u8]| {
+        connection.send_to(id, bytes.to_vec(), "127.0.0.1".to_string(), peer_port);
+    };
+    to_peer(0, b"old");
+    assert!(!connection.receive_datagram(|_| true));
+    let _ = connection.take_happened(u64::MAX);
+    assert!(connection.receive_datagram(|datagram| datagram.data == b"hi"));
+    to_peer(1, b"new");
+    let mut arrived = [0; 8];
+    let count = peer.recv(&mut arrived).expect("a datagram within 10 s");
+    assert_eq!(&arrived[..count], b"new");
+}

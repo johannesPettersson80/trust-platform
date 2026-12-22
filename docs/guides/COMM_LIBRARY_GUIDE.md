@@ -218,6 +218,10 @@ How the block works:
 - `Received` counts the bytes of the latest write only, so a program that keeps them copies them
   before the next scan. A message longer than `RxBuffer` arrives over several scans.
 - One send at a time: a rising edge of `Send` while `Busy` fails with `SendBusy`.
+- The end of a connection shows before the next one, even when the block has connected again by the
+  next scan: `Connected` is FALSE for at least one scan, with the cause in `ErrorID`. So a program
+  starts its protocol anew at each rising edge of `Connected`. A send that it asked for on the old
+  connection ends with that cause and never goes to the new one.
 - A dead connection shows within `KeepAlive` plus 15 s, 45 s by default. A connection that has
   carried nothing for `KeepAlive` is probed every 5 s; when the peer has answered nothing three
   times, or has acknowledged no sent byte for that long, the connection is lost with
@@ -477,7 +481,9 @@ How the block works:
 - A client that closes its connection, or whose connection is lost, frees the block for the
   next. `Error` then says how the connection ended, `ClosedByPeer`, `ConnectionLost` or
   `PeerSilent`, with the client's address and port, until the next client connects or a send is
-  done. `Enable` FALSE closes the client's connection without an error, and a changed
+  done. `Connected` is FALSE for at least one scan between two clients, also when the next one
+  connects at once, and a send that the program meant for one client never goes to the next.
+  `Enable` FALSE closes the client's connection without an error, and a changed
   `LocalHost` or `Port` closes it and listens on the new address.
 - A port listens while an enabled block gives it. It stops listening when the last such block is
   switched off or moves to another address, and when the program stops or restarts.

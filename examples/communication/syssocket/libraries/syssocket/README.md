@@ -22,8 +22,8 @@ every scan, up to 4,096 bytes a scan, and one datagram a scan on a datagram sock
 before `SysSockClose` still goes to the network.
 
 The runtime does the network's work between the scans and writes two outputs, `SockResult` and
-`SockWrites`, into the blocks of the layer, and into a server's also `SockClient`, the number of its
-client, by which `SysSockAccept` answers the clients in the order in which they connected. The
+`SockWrites`, into the blocks of the layer, and into a TCP block also `SockConnection`, the number of
+its connection, by which `SysSockAccept` answers the clients in the order in which they connected. The
 mapping from a block's state and error to a CODESYS result code is Rust
 (`trust_runtime_core::sockets::codesys`), the same on every runtime. The files under `src/` are
 Structured Text that runs inside the scan and only reads those outputs, moves bytes and calls the

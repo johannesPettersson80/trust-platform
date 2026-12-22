@@ -85,9 +85,9 @@ STRUCT
     PeerAddr : INADDR;
     (* For a slot waiting for a client, the listener's slot. *)
     Owner : INT;
-    (* The number of a server's client, which the runtime counts in the order in which they connect;
+    (* The number of the slot's connection, which the runtime counts in the order in which they open;
        0 before the slot has one (§14 item 2). *)
-    Client : ULINT;
+    Connection : ULINT;
     Backlog : INT;
     (* The block's SockWrites that the layer has taken. *)
     Seen : UDINT;
@@ -116,8 +116,8 @@ END_STRUCT
 END_TYPE
 
 (* The three blocks of a slot: truST's own, each with the two outputs that the runtime writes with
-   every write of the block, a server's also with the number of its client, and the input that keeps
-   received bytes in the runtime (§14 item 2). Their bodies are the Comm library's. *)
+   every write of the block, a TCP block also with the number of its connection, and the input that
+   keeps received bytes in the runtime (§14 item 2). Their bodies are the Comm library's. *)
 FUNCTION_BLOCK TcpBlock EXTENDS Comm.TcpClient
 VAR_INPUT
     SockHold : BOOL;
@@ -125,6 +125,7 @@ END_VAR
 VAR_OUTPUT
     SockResult : UDINT;
     SockWrites : UDINT;
+    SockConnection : ULINT;
 END_VAR
     SUPER(RxBuffer := RxBuffer, TxBuffer := TxBuffer);
 END_FUNCTION_BLOCK
@@ -136,7 +137,7 @@ END_VAR
 VAR_OUTPUT
     SockResult : UDINT;
     SockWrites : UDINT;
-    SockClient : ULINT;
+    SockConnection : ULINT;
 END_VAR
     SUPER(RxBuffer := RxBuffer, TxBuffer := TxBuffer);
 END_FUNCTION_BLOCK

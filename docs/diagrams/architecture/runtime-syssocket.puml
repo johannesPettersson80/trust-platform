@@ -11,14 +11,14 @@ title truST Runtime: the SysSocket layer of the CODESYS profile (specification 4
 
 package "Authoring Artifacts" as authoring #LightYellow {
     artifact "CODESYS program\nSysSockCreate, SysSockConnect, SysSockSend,\nSysSockRecv, SysSockSendTo, SysSockAccept,\nSysSockGetHostByName, ... with or without\ntheir namespace (SysSocket.SysSockSend)" as codesysProgram
-    artifact "libraries/syssocket/src\ntypes.st: the types, constants and codes in the\nnamespaces SysTypes, SysSocket and CmpErrors\nshort_names.st: each name without a namespace\nslots.st: the 16 slots and TcpBlock,\nServerBlock, UdpBlock (SockResult, SockWrites, SockHold)\nengine.st, addresses.st, readiness.st\nstream_calls.st, datagram_calls.st, misc_calls.st\nlookup.st: the addresses that stand for names" as syssocketSt
+    artifact "libraries/syssocket/src\ntypes.st: the types, constants and codes in the\nnamespaces SysTypes, SysSocket and CmpErrors\nshort_names.st: each name without a namespace\nslots.st: the 16 slots and TcpBlock,\nServerBlock, UdpBlock (SockResult, SockWrites,\nSockConnection, SockHold)\nengine.st, addresses.st, readiness.st\nstream_calls.st, datagram_calls.st, misc_calls.st\nlookup.st: the addresses that stand for names" as syssocketSt
     artifact "runtime.toml\n[runtime.sockets] connect / listen" as runtimeToml
 }
 
 package "Compiled Program" as program #LightGreen {
     component "SysSock functions (Structured Text)\nnever wait, never touch the network: they read\nwhat the runtime wrote into the slot's block,\nmove bytes between the program's buffer and\nthe slot's, and call the block" as sysCalls
     component "Global tables, namespace SysSocket\nTags (a handle points at one byte), Info,\nTcp, Srv, Udp (the blocks), Rx, Tx, Hold" as slotTables
-    component "Blocks of the Comm library, derived\nComm.TcpClient, Comm.TcpServer, Comm.UdpSocket\nwith SockResult, SockWrites and SockHold;\nlinks tcp:SysSocket.Tcp[n], tcp_server:SysSocket.Srv[n],\nudp:SysSocket.Udp[n]" as socketBlocks
+    component "Blocks of the Comm library, derived\nComm.TcpClient, Comm.TcpServer, Comm.UdpSocket\nwith SockResult, SockWrites, SockConnection\n(TCP) and SockHold;\nlinks tcp:SysSocket.Tcp[n], tcp_server:SysSocket.Srv[n],\nudp:SysSocket.Udp[n]" as socketBlocks
 }
 
 package "trust-runtime-core::sockets" as core #PaleTurquoise {
@@ -28,7 +28,7 @@ package "trust-runtime-core::sockets" as core #PaleTurquoise {
 
 package "trust-runtime::runtime::socket_subsystem" as subsystem #LightCyan {
     component "SocketSubsystem\nfinds the blocks in the program's tables,\nruns them after the inputs of each scan" as socketSubsystem
-    component "block_io.rs\nwrites a block's outputs, SockResult\nand SockWrites (a count of the writes)\nwhen the block was called, and no bytes\nwhile its SockHold is TRUE" as blockIo
+    component "block_io.rs\nwrites a block's outputs, SockResult,\nSockWrites (a count of the writes) and\nSockConnection (the connection's number)\nwhen the block was called, and no bytes\nwhile its SockHold is TRUE" as blockIo
     component "connection.rs and the network thread\nthe sockets themselves: connect, listen,\naccept, send, receive, between the scans" as networkThread
 }
 
@@ -41,7 +41,7 @@ cloud "Peers\n(devices, other runtimes)" as peers #LightGray
 codesysProgram --> sysCalls : calls
 syssocketSt --> sysCalls : declares
 syssocketSt --> slotTables : declares
-sysCalls --> slotTables : reads SockResult, SockWrites;\nmoves bytes; sets the block's inputs
+sysCalls --> slotTables : reads SockResult, SockWrites,\nSockConnection; moves bytes; sets the block's inputs
 slotTables --> socketBlocks : one block of each kind per slot
 runtimeToml --> socketSubsystem : set_socket_allow_list
 socketSubsystem --> blockIo : each scan

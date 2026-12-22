@@ -236,6 +236,12 @@ listen = [2000, "192.168.10.5:2222"]
      the resource started, or since an online change. So no output and no byte is overwritten
      before the program has seen it, and a block that is not called keeps what it last showed.
    - Every output changes only then, but `Busy`, which the block sets itself (item 4).
+   - **A write shows the end of a connection before what came after it.** When the connection that
+     the last write showed has ended, the write shows that end: `Connected` is FALSE, and `Error` is
+     TRUE with the end's cause. Another connection that has opened since shows at the write after it,
+     with its bytes, whether it is open still or has ended too, and so does an attempt that failed
+     since. So a program that starts its protocol anew at each rising edge of `Connected` never takes
+     one connection for another, and it always sees why a connection ended.
 3. **Receiving:** each write puts into `RxBuffer`, from its first element, the bytes that arrived
    since the last write, as many as `RxBuffer` holds, and sets `Received` to their number.
    - Bytes that do not fit wait, in order, for the next write.
@@ -261,7 +267,9 @@ listen = [2000, "192.168.10.5:2222"]
    connection although the block's last write showed `Connected` comes from a program that could
    not know: the connection ended after that write. It ends with the end's cause instead of
    `NotConnected`, as a send that the end interrupts does, so that `ErrorID` and `LastError` keep
-   why the connection ended. A request that passes with a
+   why the connection ended. It ends so too when another connection has opened since: what the
+   program asks belongs to the connection that the last write showed, and no later one gets it.
+   A request that passes with a
    `TxLength` of 0 sends nothing and is done at once. Otherwise the runtime sends that many bytes of
    `TxBuffer`, from its first element:
    - at once, without waiting to gather more (no Nagle delay), as a PLC protocol's requests need;
@@ -322,7 +330,8 @@ listen = [2000, "192.168.10.5:2222"]
      order of the walk, that is enabled on that address and port and has no client.
    - The writes before one scan show the clients that had connected when the first of them began,
      and none that came later. So no scan shows a client without those that came before it,
-     whichever blocks have them.
+     whichever blocks have them. Only a block that has yet to show the end of its client before
+     (§4 item 2) shows its new one a write later.
    - A client that finds no such block is closed at once and recorded as `turned_away` (§8
      item 2) by the link of the first block, in the order of the walk, that is enabled on that
      address and port. So one link records the clients a port turns away, and one throttle
@@ -352,7 +361,7 @@ listen = [2000, "192.168.10.5:2222"]
    enabled again (§14 item 8).
    - `Connected` goes FALSE, `ClientHost` and `ClientPort` become empty and 0, and `State`
      `Connecting`, as the block listens again (item 3), or `Failed` while its port cannot listen
-     (item 1).
+     (item 1). One write shows this also when the next client is there already (§4 item 2).
    - A connection the client closed or that was lost shows its cause, as a `TcpClient`'s does:
      `Error` is TRUE with `ClosedByPeer`, `ConnectionLost`, `PeerSilent` or `Other`, and
      `LastError` says how it ended, with the client's address and port. `Error` stays TRUE until
@@ -420,6 +429,10 @@ listen = [2000, "192.168.10.5:2222"]
      (§3 item 1).
    - The runtime acts on the inputs as the block's last call left them, and before its first call
      the block does nothing (§4 item 1).
+   - To its block an open socket is what a connection is to a `TcpClient` (§4 items 2 to 4). The end
+     of a socket shows before the socket that opened again, a datagram never comes before the write
+     that shows its socket open, and what the program asked of a socket that has closed goes to no
+     later one.
 2. **Receiving:** each write (§4 item 2) puts into `RxBuffer`, from its first element, the oldest
    datagram not yet written.
    - It writes one datagram per write and never splits one across scans. A datagram longer than
@@ -1323,8 +1336,9 @@ checks its destination with the one rule of §3 item 1 and §6 item 3, whatever 
      same on every runtime (§10 item 3), and the core's tests prove it. A recording keeps the
      layer's outputs as it keeps the others (§11).
    - **A block of the layer sends, receives and closes as a CODESYS program expects of a socket**,
-     whose buffers are the operating system's there. The runtime knows such a block by its two
-     outputs, and treats it in four ways that it does not treat the Comm library's own blocks:
+     whose buffers are the operating system's there. The runtime knows such a block by its output
+     `SockResult`; in any other block a member with a name of the layer's is the program's own. It
+     treats a block of the layer in four ways that it does not treat the Comm library's own blocks:
      - *Sends follow one another.* The requests of one scan are one request, of the last one's
        `TxLength`, and the runtime takes it while earlier ones are still on their way, which go to
        the network in their order (§4 item 4 refuses it with `SendBusy`). `Busy` is TRUE while 64
@@ -1339,18 +1353,19 @@ checks its destination with the one rule of §3 item 1 and §6 item 3, whatever 
        request gone to the network, or at the first one 5 s after, when the rest end as `Aborted`
        (§4 item 1). Until then the block shows the state that it had, and then `State` as
        `Disabled`.
-   - **A server block of the layer serves one client only**, which the runtime knows from its two
-     outputs: when its client's connection ends the port does not give it the next client, and
-     it is free for one only once it has been switched off and on again (§5 item 2, item 8). From
-     its client on the block is that client's socket and shows nothing further of its port, so
-     that a port that can no longer listen does not hide how the client's connection ended. The
-     rule is the port's, in the portable core (`sockets::server`), so that a socket of the program
-     never takes the connection of the one before it, whatever the layer has done since.
-   - **The runtime numbers the clients.** Every connection of the program's blocks takes the next
-     number, from 1, as it opens, and a server block of the layer shows its client's in a third
-     output, `SockClient`: 0 before it has one, and the same number after the client has left,
-     until the block is switched off. So the layer knows that a client was there, also one that
-     came and left between two writes, and which of two came first (item 8).
+   - **A server block of the layer serves one client only**: when its client's connection ends the
+     port does not give it the next client, and it is free for one only once it has been switched
+     off and on again (§5 item 2, item 8). From its client on the block is that client's socket and
+     shows nothing further of its port, so that a port that can no longer listen does not hide how
+     the client's connection ended. The rule is the port's, in the portable core
+     (`sockets::server`), so that a socket of the program never takes the connection of the one
+     before it, whatever the layer has done since.
+   - **The runtime numbers the connections.** Every connection and every UDP socket of the program's
+     blocks takes the next number, from 1, as it opens. A client or server block of the layer shows
+     that of its connection in a third output, `SockConnection`: 0 before it has one, and the same
+     number after the connection has ended, until the block is switched off. So the layer knows that a
+     connection was there, also one that opened and ended between two writes, and which of two clients
+     came first (item 8).
    - **Structured Text owns only what the call's own arguments decide, which no step between the
      scans can answer in time:** the checks of a call's address family, type, protocol, size,
      pointers and flags, the copying of bytes, the gathering of one scan's sends, the bookkeeping of
@@ -1560,9 +1575,13 @@ checks its destination with the one rule of §3 item 1 and §6 item 3, whatever 
      `ERR_SOCK_WOULDBLOCK`. Each later call with the same address and port answers by the block's
      write: `ERR_SOCK_WOULDBLOCK` while it connects, `ERR_OK` once it is connected, on each call,
      and the code of the failure when it failed (item 6), which the call repeats until the
-     program closes the socket. The block connects once: the layer sets `RetryTime` to `T#24h` and
-     disables the block when it fails, so that a failed connect is not tried again behind the
-     program's back, and gives `Timeout` as `T#30s`. A call with another address or port
+     program closes the socket. A connection that opened and ended before a write showed it did
+     not fail: the call answers `ERR_OK` while a `SysSockRecv` may still find bytes of a connection
+     that has ended, as an operating system does, and the code of its end after that. The block
+     connects once: the layer sets `RetryTime` to a hundred years (`T#36500d`) and disables the block
+     when it fails, so that the runtime neither tries a failed connect again nor makes a connection
+     that has ended anew behind the program's back, however long its last bytes wait to be read. It
+     gives `Timeout` as `T#30s`. A call with another address or port
      answers `ERR_SOCK_ISCONNECTED`, and changes nothing. A stream socket that was bound to a
      local port other than 0 answers `ERR_NOT_SUPPORTED`: a `Comm.TcpClient` connects from a port
      that the network chooses. The address is the numbers of `sin_addr`, written as the dotted
@@ -1632,7 +1651,7 @@ checks its destination with the one rule of §3 item 1 and §6 item 3, whatever 
    client going to the first pending slot, the others turned away, §5 item 1), and takes
    another when one is taken or none is free yet.
    - `SysSockAccept` on a listener answers the handle of the pending slot whose client has the
-     lowest number (`SockClient`, item 2), one that has left again included. So a program accepts
+     lowest number (`SockConnection`, item 2), one that has left again included. So a program accepts
      its clients in the order in which they connected, as an operating system's `accept()` gives
      them, whichever slots they have. The call fills `pSockAddr` with the client (`ClientHost` and
      `ClientPort`) and `pdiSockAddrSize`, answers `ERR_OK`, and makes the slot a socket of the

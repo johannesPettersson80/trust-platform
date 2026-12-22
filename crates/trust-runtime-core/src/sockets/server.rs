@@ -93,12 +93,6 @@ impl<B: PartialEq> Port<B> {
             })
     }
 
-    /// Whether `block` is enabled on the port.
-    #[must_use]
-    pub fn contains(&self, block: &B) -> bool {
-        self.members.iter().any(|member| member.block == *block)
-    }
-
     /// The blocks enabled on the port, in the order of the walk.
     pub fn blocks(&self) -> impl Iterator<Item = &B> {
         self.members.iter().map(|member| &member.block)

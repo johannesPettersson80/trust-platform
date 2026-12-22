@@ -29,11 +29,10 @@ VAR
     first : ULINT;
 END_VAR
     NextClient := 0;
-    first := 0;
     FOR w := 1 TO SlotCount DO
         IF Info[w].Kind = SlotKind#Waiting AND Info[w].Owner = l AND NOT Info[w].Closing THEN
-            IF Info[w].Client <> 0 AND (first = 0 OR Info[w].Client < first) THEN
-                first := Info[w].Client;
+            IF Info[w].WasConnected AND (NextClient = 0 OR Info[w].Connection < first) THEN
+                first := Info[w].Connection;
                 NextClient := w;
             END_IF;
         END_IF;

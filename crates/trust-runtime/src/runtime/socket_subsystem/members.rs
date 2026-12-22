@@ -53,10 +53,10 @@ pub(super) struct Members {
     pub(super) last_error: Option<Located>,
     pub(super) state: Option<Located>,
     /// The SysSocket layer's outputs and its input, which only the layer's derived blocks have,
-    /// `SockClient` the server's alone (specification 49 §14 item 2).
+    /// `SockConnection` its TCP blocks alone (specification 49 §14 item 2).
     pub(super) sock_result: Option<Located>,
     pub(super) sock_writes: Option<Located>,
-    pub(super) sock_client: Option<Located>,
+    pub(super) sock_connection: Option<Located>,
     pub(super) sock_hold: Option<Located>,
     pub(super) calls: Option<Located>,
     pub(super) send_requests: Option<Located>,
@@ -64,9 +64,12 @@ pub(super) struct Members {
 }
 
 impl Members {
-    /// The members of the block at `at`, compared without case.
+    /// The members of the block at `at`, compared without case. In a block without `SockResult`, a
+    /// member with another name of the layer's is the program's own (§14 item 2).
     pub(super) fn of<P: ProgramRead + ?Sized>(program: &P, at: &Located) -> Self {
         let member = |name: &str| program.member(at, name);
+        let sock_result = member("SockResult");
+        let of_layer = |name: &str| sock_result.as_ref().and_then(|_| member(name));
         Self {
             enable: member("Enable"),
             host: member("Host"),
@@ -94,10 +97,10 @@ impl Members {
             error_id: member("ErrorID"),
             last_error: member("LastError"),
             state: member("State"),
-            sock_result: member("SockResult"),
-            sock_writes: member("SockWrites"),
-            sock_client: member("SockClient"),
-            sock_hold: member("SockHold"),
+            sock_writes: of_layer("SockWrites"),
+            sock_connection: of_layer("SockConnection"),
+            sock_hold: of_layer("SockHold"),
+            sock_result,
             calls: member("Calls"),
             send_requests: member("SendRequests"),
             send_length: member("SendLength"),
@@ -130,7 +133,7 @@ impl Members {
             ("State", self.state),
             ("SockResult", self.sock_result),
             ("SockWrites", self.sock_writes),
-            ("SockClient", self.sock_client),
+            ("SockConnection", self.sock_connection),
         ]
     }
 

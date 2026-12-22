@@ -496,6 +496,18 @@ fn free_port() -> u16 {
         .port()
 }
 
+/// Waits until nothing listens on `port`. A test connects to a port that its program closed and
+/// opens again only after this: Linux drops a connection without telling its client when the port
+/// closes just before the last step of the connection's handshake, so a client that came at that
+/// moment would wait for a server for ever.
+fn until_closed(port: u16) {
+    let until = Instant::now() + Duration::from_secs(10);
+    while TcpStream::connect(("127.0.0.1", port)).is_ok() {
+        assert!(Instant::now() < until, "the port closes within 10 s");
+        thread::sleep(Duration::from_millis(5));
+    }
+}
+
 /// A free UDP port.
 // port-retry-ok: `on_free_ports` runs the test again on a fresh port when this one was taken
 fn free_udp_port() -> u16 {

@@ -250,6 +250,48 @@ fn a_block_new_to_a_port_shows_its_listening_or_its_failure_at_once() {
     });
 }
 
+/// Specification 49 §5 item 1 and §14 item 2: a block that serves one client only has had its
+/// client when its port stops listening, which it does not follow then. An online change makes it a
+/// block of the Comm library, which follows its port: it shows why the port cannot listen. Catches a
+/// block that goes on showing how its last client left, as if the port still listened for the next.
+#[test]
+fn a_block_that_follows_its_port_again_shows_why_the_port_cannot_listen() {
+    on_free_ports(|| {
+        let port = free_port();
+        let allow = shared(allowing(&[port]));
+        let mut network = Network::default();
+        let mut listeners = Listeners::default();
+        let block = Connection::serving(&network, timing());
+        let other = Connection::serving(&network, timing());
+        listeners.set([
+            ("127.0.0.1", port, &block, NO_RETRY, true),
+            ("127.0.0.1", port, &other, NO_RETRY, false),
+        ]);
+        listeners.start(&mut network, &allow);
+        listening(&block, port)?;
+        drop(Client::connect(("127.0.0.1", port)).expect("the client connects"));
+        events_until(&block, |event| matches!(event, Event::Ended(..)));
+        allow.set(SocketAllowList::default());
+        events_until(&other, failed_with(Cause::NotAllowed));
+        assert!(
+            block.take_events().is_empty(),
+            "it does not follow the port"
+        );
+
+        listeners.set([
+            ("127.0.0.1", port, &block, NO_RETRY, false),
+            ("127.0.0.1", port, &other, NO_RETRY, false),
+        ]);
+        let shown = block.take_events();
+        assert!(
+            matches!(&shown[..], [Event::Failed(failure)] if failure.cause() == Cause::NotAllowed),
+            "the port's failure, once: {shown:?}"
+        );
+        assert!(other.take_events().is_empty(), "the other block knew");
+        Ok(())
+    });
+}
+
 /// Specification 49 §3 item 5: a changed list applies at once, and an open connection stays open.
 /// Catches a port that goes on listening after the list no longer allows it, and one that closes
 /// its clients' connections with it.

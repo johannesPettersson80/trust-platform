@@ -173,9 +173,10 @@ END_VAR
     IF Info[n].Failed THEN
         Info[n].PendingError := 0;
         SysSockConnect := Info[n].FailCode;
-    ELSIF Info[n].Gone THEN
+    ELSIF Info[n].Ended AND Info[n].HoldLen = Info[n].HoldPos THEN
         SysSockConnect := Info[n].EndCode;
-    ELSIF Info[n].Connected THEN
+    ELSIF Info[n].Connected OR Info[n].Gone THEN
+        (* A connection that has ended may still have bytes for the program. *)
         SysSockConnect := Errors.ERR_OK;
     ELSE
         SysSockConnect := Errors.ERR_SOCK_WOULDBLOCK;

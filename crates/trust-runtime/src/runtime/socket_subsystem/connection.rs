@@ -103,8 +103,8 @@ pub(super) struct Network {
 struct Counts {
     /// The cycle the scans are at, which each piece of a connection's traffic takes (§8 item 3).
     cycle: AtomicU64,
-    /// How many connections of the program's blocks have opened, which gives each its number (§14
-    /// item 2).
+    /// How many connections and UDP sockets of the program's blocks have opened, which gives each
+    /// its number (§14 item 2).
     opened: AtomicU64,
 }
 
@@ -129,8 +129,8 @@ impl Network {
         self.counts.cycle.store(cycle, Ordering::Relaxed);
     }
 
-    /// How many connections of the program's blocks have opened. The blocks written before a scan
-    /// show those that had when the first write began (§5 item 1).
+    /// How many connections and UDP sockets of the program's blocks have opened. The blocks written
+    /// before a scan show those that had when the first write began (§4 item 3, §5 item 1).
     pub(super) fn opened(&self) -> u64 {
         self.counts.opened.load(Ordering::Acquire)
     }
@@ -192,7 +192,7 @@ struct State {
     /// The number of the open connection or of the last one, 0 before the first (§14 item 2).
     number: u64,
     /// The number of the connection that the scan has seen open: it takes the bytes of that one
-    /// only (§4 item 3).
+    /// only (§4 item 3), and hands its sends to that one only (§4 item 4).
     seen: u64,
     /// The sends the scan handed over, each with its number, in order, until the connection takes
     /// them.
@@ -312,11 +312,11 @@ impl Shared {
         self.counts.cycle.load(Ordering::Relaxed)
     }
 
-    /// Notes in `state` that a connection between `ends` opened, with the next number of all the
-    /// blocks' connections (§14 item 2).
-    fn opened(&self, state: &mut State, ends: Ends) {
+    /// Notes in `state` `event`, that a connection or a UDP socket opened, with the next number of
+    /// all those of the blocks (§14 item 2).
+    fn opened(&self, state: &mut State, event: Event) {
         state.number = self.counts.opened.fetch_add(1, Ordering::AcqRel) + 1;
-        state.event(Event::Connected(ends));
+        state.event(event);
     }
 
     fn closing(&self) -> bool {
@@ -436,13 +436,12 @@ impl Connection {
         self.shared.lock().timing = timing;
     }
 
-    /// Hands `bytes` to the open connection as send `id`, behind the sends it has. A connection that
-    /// ended before the send
-    /// reached it takes nothing: its block notes the end, which ends the send with its cause (§4
-    /// item 4), and the next connection never sends it.
+    /// Hands `bytes` to the connection that the scan has seen open as send `id`, behind the sends it
+    /// has. A connection that ended before the send reached it takes nothing, and neither does one
+    /// that opened since: the block notes the end, which ends the send with its cause (§4 item 4).
     pub(super) fn send(&self, id: u32, bytes: Vec<u8>) {
         let mut state = self.shared.lock();
-        if state.open {
+        if state.open && state.number == state.seen {
             state.outgoing.push_back((id, bytes));
             drop(state);
             self.shared.wake.notify_one();
@@ -530,8 +529,8 @@ impl Connection {
         last
     }
 
-    /// The number of the connection that the scan has seen open last, a server's client that has
-    /// left included; 0 before the first (§14 item 2).
+    /// The number of the connection that the scan has seen open last, one that has ended included; 0
+    /// before the first (§14 item 2).
     pub(super) fn seen(&self) -> u64 {
         self.shared.lock().seen
     }
@@ -790,7 +789,7 @@ fn begin<'a>(
     // not taken are dropped (§4 item 3).
     state.incoming.clear();
     state.carried = Carried::default();
-    shared.opened(&mut state, ends);
+    shared.opened(&mut state, Event::Connected(ends));
     drop(state);
     Some(Begun {
         ends,

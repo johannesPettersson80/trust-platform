@@ -117,9 +117,10 @@ impl Connection {
         connection
     }
 
-    /// Hands `bytes` to the open socket as send `id`, to `host` and `port`, behind the sends it has.
-    /// A socket that closed before the send reached it takes nothing: its block notes the end, which
-    /// ends the send with its cause (§4 item 4).
+    /// Hands `bytes` to the socket that the scan has seen open as send `id`, to `host` and `port`,
+    /// behind the sends it has. A socket that closed before the send reached it takes nothing, and
+    /// neither does one that opened since: its block notes the end, which ends the send with its
+    /// cause (§4 item 4).
     pub(in crate::runtime::socket_subsystem) fn send_to(
         &self,
         id: u32,
@@ -128,7 +129,7 @@ impl Connection {
         port: u16,
     ) {
         let mut state = self.shared.lock();
-        if state.open {
+        if state.open && state.number == state.seen {
             state.outgoing_datagrams.push_back(Outgoing {
                 id,
                 bytes,
@@ -150,12 +151,16 @@ impl Connection {
     }
 
     /// Offers the oldest datagram that arrived to `deliver`, and drops it when that gives true;
-    /// whether it did (§6 item 2).
+    /// whether it did (§6 item 2). The datagrams of a socket that the scan has not seen open wait
+    /// ([`Self::take_happened`]).
     pub(in crate::runtime::socket_subsystem) fn receive_datagram(
         &self,
         deliver: impl FnOnce(&Datagram) -> bool,
     ) -> bool {
         let mut state = self.shared.lock();
+        if state.number != state.seen {
+            return false;
+        }
         let Some(datagram) = state.datagrams.front() else {
             return false;
         };
@@ -239,7 +244,7 @@ async fn exchange(
         state.datagrams.clear();
         state.datagram_bytes = 0;
         state.carried = Carried::default();
-        state.event(Event::Opened(local));
+        shared.opened(&mut state, Event::Opened(local));
     }
     let mut changes = allow.changes();
     let mut buffer = vec![0u8; usize::from(u16::MAX) + 1];

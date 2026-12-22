@@ -221,20 +221,20 @@ impl Group {
     }
 
     /// Sets the port's blocks, in the order of the walk, with their `RetryTime` and whether each
-    /// serves one client only. A block new to the port shows what the port did (§8 item 2), and
-    /// wakes the port's task once the scan takes what it did (§8 item 3). After a failure, the
+    /// serves one client only. A block that did not follow the port before shows what the port did
+    /// (§8 item 2), and wakes the port's task once the scan takes what it did (§8 item 3): one new to
+    /// the port, or one that served one client only and no longer does. After a failure, the
     /// blocks now on the port give when it tries again (§5 item 1): each block shows that time,
     /// and the port's task waits for it. Gives that time, none while the port has not failed.
     fn set(&self, blocks: Vec<Member>) -> Option<std::time::Instant> {
         let mut state = self.lock();
         let before = state.next_attempt();
-        let joined: Vec<Served> = blocks
-            .iter()
-            .filter(|(served, _, _)| !state.port.contains(served))
-            .map(|(served, _, _)| served.clone())
-            .collect();
+        let followed: Vec<Served> = state.port.followers().cloned().collect();
         state.port.set(blocks);
-        for served in joined {
+        for served in state.port.followers() {
+            if followed.contains(served) {
+                continue;
+            }
             served.0.lock().port_wake = Some(Arc::clone(&self.wake));
             match &state.status {
                 Status::Starting => {}
@@ -460,13 +460,11 @@ fn start(
             let local = local_address(&stream);
             let ended = os_errors::other("set the connection's options", &error);
             let mut block = served.0.lock();
-            served.0.opened(
-                &mut block,
-                Ends {
-                    local,
-                    peer: client,
-                },
-            );
+            let ends = Ends {
+                local,
+                peer: client,
+            };
+            served.0.opened(&mut block, Event::Connected(ends));
             block.event(Event::Ended(ended, Carried::default()));
             None
         }

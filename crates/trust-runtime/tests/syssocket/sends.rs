@@ -3,14 +3,14 @@
 //! while the program does not read, and a last one in the scan that closes the socket.
 
 use std::io::{Read, Write};
-use std::net::{TcpListener, TcpStream};
+use std::net::{Shutdown, TcpListener, TcpStream};
 use std::time::{Duration, Instant};
 
 use trust_runtime::value::Value;
 use trust_runtime_core::sockets::history::Kind;
 
 use super::stream::connected;
-use super::{entry, err, pattern_bytes, Call, Plc, SLOT_COUNT};
+use super::{entry, err, pattern_bytes, Call, Plc, LOOPBACK, SLOT_COUNT};
 
 /// A program whose handle 0 is a client of a server of the test, and the server's side of the
 /// connection.
@@ -257,6 +257,45 @@ fn a_full_hold_gives_every_byte_before_the_end_of_the_connection() {
     assert_eq!(plc.receive(0, 10), (err::CLOSED, 0), "then the end");
     plc.load_pattern(5);
     assert_eq!(plc.call(Call::Send), (err::CLOSED, 0));
+}
+
+/// Catches a connection that the layer takes for a failed attempt because it opened and ended before
+/// a write showed it (item 2, and item 7 for `SysSockConnect`), and whose bytes behind the first
+/// 4,096 are lost: the server sends 5,000 bytes and closes while the program runs no scan. The
+/// connect answers `ERR_OK`, reads give the 5,000 bytes in order and then `ERR_SOCK_CLOSED`
+/// (16#211), which the connect answers too from then on.
+#[test]
+fn a_connection_that_ended_before_a_write_showed_it_gives_all_its_bytes() {
+    let server = TcpListener::bind(("127.0.0.1", 0)).expect("the test's server");
+    let port = server.local_addr().expect("its address").port();
+    let mut plc = Plc::new(&[entry(port)], &[]);
+    assert_eq!(plc.create(0, 1), (err::OK, 0));
+    plc.non_blocking(0);
+    plc.address(LOOPBACK, port);
+    assert_eq!(plc.call(Call::Connect).0, err::WOULDBLOCK);
+    // The runtime connects before the scan after the call, and that one's writes show nothing yet.
+    plc.idle(1);
+    let (mut peer, _) = server.accept().expect("the program's connection");
+    let data = pattern_bytes(5000);
+    peer.write_all(&data).expect("5,000 bytes");
+    peer.shutdown(Shutdown::Write).expect("the last byte");
+    // The runtime closes its side once it has all of them.
+    assert_eq!(peer.read(&mut [0; 1]).expect("the runtime's end"), 0);
+
+    assert_eq!(plc.call_until_ready(Call::Connect).0, err::OK);
+    assert!(
+        !plc.bool("SysSocket.Info[1].Connected"),
+        "no write showed the connection open"
+    );
+    let mut taken = Vec::new();
+    while taken.len() < data.len() {
+        let (code, count) = plc.receive(0, 2000);
+        assert_eq!(code, err::OK, "after {} bytes", taken.len());
+        taken.extend(plc.bytes("Main.rxbuf", usize::try_from(count).expect("a count")));
+    }
+    assert!(taken == data, "all 5,000 bytes, in order");
+    assert_eq!(plc.receive(0, 10), (err::CLOSED, 0), "then the end");
+    assert_eq!(plc.call(Call::Connect).0, err::CLOSED);
 }
 
 /// Catches a close that a peer which reads nothing keeps open for ever (D18), and one that does not

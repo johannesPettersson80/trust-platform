@@ -9,7 +9,7 @@ use trust_runtime::value::Value;
 use trust_runtime_core::sockets::history::Kind;
 use trust_runtime_core::sockets::SocketAllowList;
 
-use super::{calls, err, free_port, on_free_ports, Call, Plc, Taken, LOOPBACK};
+use super::{calls, err, free_port, on_free_ports, until_closed, Call, Plc, Taken, LOOPBACK};
 
 /// Makes handle `slot`, a stream socket that the program created, a listener on `port` of every
 /// interface, backlog `backlog`: non-blocking, bind, listen.
@@ -310,13 +310,96 @@ fn a_slot_whose_server_was_refused_before_answers_no_client_that_never_was() {
     });
 }
 
+/// Catches a client that no accept ever gives, and whose slot waits for ever, because it came to a
+/// library that did not know the numbers yet and an online change brought this one (§14 items 2 and
+/// 8). Worked by hand for a listener whose clients wait in slots 2 and 3: the first client sends the
+/// 5 bytes `quick` and leaves, and the program takes its end from the runtime without accepting it;
+/// slot 2 then has no number, as such a change leaves it. A second client comes, sends `slow` and
+/// stays. The program accepts the first, which came before the change, with its bytes, and then the
+/// second with its own.
+#[test]
+fn a_client_from_before_the_numbers_is_accepted_before_those_that_have_one() {
+    on_free_ports(|| {
+        let port = free_port();
+        let mut plc = Plc::new(&[], &[port.to_string()]);
+        listening(&mut plc, port, 2)?;
+        let mut quick = client(port);
+        quick.write_all(b"quick").expect("the first client's bytes");
+        drop(quick);
+        calls::select_until_ready(&mut plc, 0);
+        let until = std::time::Instant::now() + Duration::from_secs(10);
+        while !plc.bool("SysSocket.Info[2].Ended") || plc.bool("SysSocket.Info[2].Enabled") {
+            assert!(std::time::Instant::now() < until, "its end within 10 s");
+            calls::select(&mut plc, 0, 0);
+        }
+        // The runtime writes no number into the block that the layer has switched off.
+        calls::select(&mut plc, 0, 0);
+        calls::select(&mut plc, 0, 0);
+        plc.set("SysSocket.Info[2].Connection", Value::ULInt(0));
+
+        let mut slow = client(port);
+        slow.write_all(b"slow").expect("the second client's bytes");
+        for (target, bytes) in [(1, b"quick".as_slice()), (2, b"slow")] {
+            plc.set("slot", Value::Int(0));
+            plc.set("target", Value::Int(target));
+            assert_eq!(plc.call_until_ready(Call::Accept).0, err::OK);
+            let count = i32::try_from(bytes.len()).expect("a few bytes");
+            assert_eq!(plc.receive(target, 10), (err::OK, count));
+            assert_eq!(plc.bytes("Main.rxbuf", bytes.len()), bytes);
+        }
+        Ok(())
+    });
+}
+
+/// Catches a client that is accepted before an older one because it has left: the layer switches the
+/// block of such a client off, and the block then shows no number (§14 items 2 and 8). On a listener
+/// of backlog 2 a first client connects and stays, and a second sends the 4 bytes `late` and leaves.
+/// The program asks with `SysSockSelect` until the second's block is off and shows the number 0. It
+/// then accepts the first, by its own port, and after it the second, with its bytes.
+#[test]
+fn a_client_that_has_left_is_accepted_after_an_older_one_that_stays() {
+    on_free_ports(|| {
+        let port = free_port();
+        let mut plc = Plc::new(&[], &[port.to_string()]);
+        listening(&mut plc, port, 2)?;
+        let stays = client(port);
+        let mut leaves = client(port);
+        leaves
+            .write_all(b"late")
+            .expect("the second client's bytes");
+        drop(leaves);
+        let until = std::time::Instant::now() + Duration::from_secs(10);
+        let switched_off = |plc: &Plc| {
+            [2, 3].iter().any(|slot| {
+                plc.bool(&format!("SysSocket.Info[{slot}].Ended"))
+                    && !plc.bool(&format!("SysSocket.Info[{slot}].Enabled"))
+                    && plc.word(&format!("SysSocket.Srv[{slot}].State")).0 == "Disabled"
+            })
+        };
+        while !switched_off(&plc) {
+            assert!(std::time::Instant::now() < until, "its end within 10 s");
+            calls::select(&mut plc, 0, 0);
+        }
+        // The layer takes what the block showed last, the number 0.
+        calls::select(&mut plc, 0, 0);
+
+        assert_eq!(accepted(&mut plc, 0, 1), address_of(&stays));
+        plc.set("slot", Value::Int(0));
+        plc.set("target", Value::Int(2));
+        assert_eq!(plc.call_until_ready(Call::Accept).0, err::OK);
+        assert_eq!(plc.receive(2, 10), (err::OK, 4));
+        assert_eq!(plc.bytes("Main.rxbuf", 4), b"late");
+        Ok(())
+    });
+}
+
 /// Catches a client that is lost with its bytes, or that holds up the one after it, when the port
-/// stops listening between two of the program's calls (§14 items 2 and 8), and an end that is the
-/// port's failure instead of the connection's: on a listener of backlog 2 a first client sends the 5
-/// bytes `quick` and leaves, and a second connects and stays; the list then no longer allows the
-/// port. The program, which made no call meanwhile, accepts the first, without an address as it has
-/// left, reads its 5 bytes and then `ERR_SOCK_CLOSED` (16#211), and accepts the second with its own
-/// port; the next accept answers the port's refusal, `ERR_SECURITY_CHECKS_FAILED` (16#39).
+/// stops listening between two of the program's calls (§14 items 2 and 8): on a listener of backlog
+/// 2 a first client sends the 5 bytes `quick` and leaves, and a second connects and stays; the list
+/// then no longer allows the port. The program, which made no call meanwhile, accepts the first,
+/// without an address as it has left, reads its 5 bytes and then `ERR_SOCK_CLOSED` (16#211), and
+/// accepts the second with its own port; the next accept answers the port's refusal,
+/// `ERR_SECURITY_CHECKS_FAILED` (16#39).
 #[test]
 fn the_clients_of_a_port_that_can_no_longer_listen_are_all_accepted() {
     on_free_ports(|| {
@@ -331,14 +414,7 @@ fn the_clients_of_a_port_that_can_no_longer_listen_are_all_accepted() {
         plc.harness
             .runtime_mut()
             .set_socket_allow_list(SocketAllowList::default());
-        let until = std::time::Instant::now() + Duration::from_secs(10);
-        while TcpStream::connect(("127.0.0.1", port)).is_ok() {
-            assert!(
-                std::time::Instant::now() < until,
-                "the port stops listening within 10 s"
-            );
-            std::thread::sleep(Duration::from_millis(5));
-        }
+        until_closed(port);
         std::thread::sleep(Duration::from_millis(100));
 
         assert_eq!(accepted(&mut plc, 0, 1), (0, 0), "the client that left");

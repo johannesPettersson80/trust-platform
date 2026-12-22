@@ -1,7 +1,7 @@
 //! The outputs that the runtime writes into a block of the SysSocket layer (specification 49 §14
 //! items 2 and 6): `SockResult`, the code of the block's state and latest error, `SockWrites`, how
-//! many times the runtime has written the block, and a server's `SockClient`, the number of its
-//! client. A block that is not derived with them is written as before.
+//! many times the runtime has written the block, and a TCP block's `SockConnection`, the number of
+//! its connection. A block that is not derived with them is written as before.
 
 use std::io::{Read, Write};
 use std::net::{TcpListener, TcpStream};
@@ -12,7 +12,7 @@ use trust_runtime::harness::TestHarness;
 use trust_runtime::value::Value;
 use trust_runtime_core::sockets::{ConnectEntry, ListenEntry, SocketAllowList};
 
-use super::{err, free_port, on_free_ports, Taken, ALARM, COMM};
+use super::{err, free_port, on_free_ports, until_closed, Taken, ALARM, COMM};
 
 /// A block derived as the layer derives its own, and a plain one, each called while `go` says so.
 /// Windows reports a refused connection only after it has tried it again, about 2 s, so an attempt
@@ -197,11 +197,16 @@ fn an_online_change_keeps_the_counter_of_the_writes() {
     assert_eq!(udint(&harness, "p.SockWrites"), 4);
 }
 
-/// A block that a project derives for itself with an input of the layer's name, and no output of it.
+/// A block that a project derives for itself with an input and two outputs of the layer's names, and
+/// without `SockResult`.
 const OWN_BLOCK: &str = r#"
 FUNCTION_BLOCK Own EXTENDS Comm.TcpClient
 VAR_INPUT
     SockHold : BOOL;
+END_VAR
+VAR_OUTPUT
+    SockWrites : UDINT := 77;
+    SockConnection : ULINT := 78;
 END_VAR
     SUPER(RxBuffer := RxBuffer, TxBuffer := TxBuffer);
 END_FUNCTION_BLOCK
@@ -221,9 +226,10 @@ END_PROGRAM
 
 /// Catches a rule of the layer applied to a block that is none of its own (§14 item 2, which the
 /// output `SockResult` decides): `Own` has an input `SockHold`, which is TRUE, and no `SockResult`;
-/// it gets the 5 bytes that the server sends.
+/// it gets the 5 bytes that the server sends. Its outputs `SockWrites` and `SockConnection`, which
+/// the project gave the values 77 and 78, keep them.
 #[test]
-fn an_input_named_sockhold_holds_no_bytes_of_a_project_s_own_block() {
+fn members_of_a_project_s_own_block_with_the_layers_names_stay_its_own() {
     let server = TcpListener::bind(("127.0.0.1", 0)).expect("the test's server");
     let port = server.local_addr().expect("its address").port();
     let mut harness = allowed_to(&[ALARM, COMM, OWN_BLOCK], port);
@@ -239,6 +245,11 @@ fn an_input_named_sockhold_holds_no_bytes_of_a_project_s_own_block() {
         scan(&mut harness);
     }
     assert_eq!(udint(&harness, "total"), 5);
+    assert_eq!(udint(&harness, "p.SockWrites"), 77);
+    assert_eq!(
+        harness.get_output("p.SockConnection"),
+        Some(Value::ULInt(78))
+    );
 }
 
 /// A program whose block `p` is of the type that `block` names, and which asks for two sends in one
@@ -312,7 +323,7 @@ FUNCTION_BLOCK ServerProbe EXTENDS Comm.TcpServer
 VAR_OUTPUT
     SockResult : UDINT;
     SockWrites : UDINT;
-    SockClient : ULINT;
+    SockConnection : ULINT;
 END_VAR
     SUPER(RxBuffer := RxBuffer, TxBuffer := TxBuffer);
 END_FUNCTION_BLOCK
@@ -330,7 +341,7 @@ END_PROGRAM
 "#;
 
 /// Runs scans, 5 ms apart, until the server has a client that connects to `port`, which it then
-/// gives: `Taken` when another socket held the port.
+/// gives: `Taken` when another socket held the port. The port must not be closing ([`until_closed`]).
 fn served(harness: &mut TestHarness, port: u16) -> Result<TcpStream, Taken> {
     let until = Instant::now() + Duration::from_secs(10);
     let mut client = None;
@@ -338,7 +349,12 @@ fn served(harness: &mut TestHarness, port: u16) -> Result<TcpStream, Taken> {
         if udint(harness, "s.SockResult") == err::ADDRINUSE {
             return Err(Taken(port));
         }
-        assert!(Instant::now() < until, "a client within 10 s");
+        assert!(
+            Instant::now() < until,
+            "a client within 10 s: {:?}, client {client:?}",
+            ["State", "Error", "LastError", "SockResult", "SockWrites"]
+                .map(|name| harness.get_output(&format!("s.{name}")))
+        );
         if client.is_none() {
             client = TcpStream::connect(("127.0.0.1", port)).ok();
         }
@@ -355,7 +371,7 @@ fn served(harness: &mut TestHarness, port: u16) -> Result<TcpStream, Taken> {
 /// it is connected and after it has left, 0 follows once the block is switched off, and the second
 /// is number 2.
 #[test]
-fn sockclient_is_the_clients_number_until_the_block_is_switched_off() {
+fn sockconnection_is_the_clients_number_until_the_block_is_switched_off() {
     on_free_ports(|| {
         let port = free_port();
         let mut harness =
@@ -364,7 +380,7 @@ fn sockclient_is_the_clients_number_until_the_block_is_switched_off() {
         harness
             .runtime_mut()
             .set_socket_allow_list(SocketAllowList::new(Vec::new(), vec![entry]));
-        let number = |harness: &TestHarness| harness.get_output("s.SockClient");
+        let number = |harness: &TestHarness| harness.get_output("s.SockConnection");
         harness.set_input("port", Value::UInt(port));
         harness.set_input("enable", true);
         scan(&mut harness);
@@ -387,6 +403,7 @@ fn sockclient_is_the_clients_number_until_the_block_is_switched_off() {
             scan(&mut harness);
         }
         assert_eq!(number(&harness), Some(Value::ULInt(0)), "switched off");
+        until_closed(port);
         harness.set_input("enable", true);
         let _second = served(&mut harness, port)?;
         assert_eq!(number(&harness), Some(Value::ULInt(2)));

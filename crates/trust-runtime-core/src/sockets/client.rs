@@ -243,9 +243,11 @@ pub struct Client {
     connected: bool,
     /// `Connected` as the last write showed it.
     shown_connected: bool,
-    /// The cause of the connection's end, when the end came after a write that showed the
-    /// connection open: a request the program made meanwhile ends with it (§4 item 4).
+    /// The end of the connection that the last write showed open, until the next write shows it (§4
+    /// item 2): what the program asked of that connection meanwhile ends with it (§4 item 4).
     unseen_end: Option<Failure>,
+    /// Whether another connection has opened since that end.
+    opened_since: bool,
     /// The latest failure, until a connection opens or a send is done.
     error: Option<Failure>,
     /// The latest failure, kept after the block recovers: its text is the block's `LastError`
@@ -278,6 +280,7 @@ impl Default for Client {
             connected: false,
             shown_connected: false,
             unseen_end: None,
+            opened_since: false,
             error: None,
             latest: None,
             changed: false,
@@ -405,12 +408,14 @@ impl Client {
     pub fn note(&mut self, event: Event) {
         match event {
             Event::Connected(ends) if self.target.is_some() => {
+                self.opened_since = true;
                 self.connected = true;
                 self.state = LinkState::Connected;
                 self.error = None;
                 self.peer = self.serves().then_some(ends.peer);
             }
             Event::Opened(_) if self.target.is_some() => {
+                self.opened_since = true;
                 self.connected = true;
                 self.state = LinkState::Connected;
                 self.error = None;
@@ -422,15 +427,12 @@ impl Client {
                 self.down(LinkState::Failed, failure);
             }
             Event::Ended(failure, _) if self.target.is_some() => {
-                if self.shown_connected {
+                // The end of a connection that no write showed is not that of the one shown.
+                if self.shown_connected && self.unseen_end.is_none() {
                     self.unseen_end = Some(failure.clone());
+                    self.opened_since = false;
                 }
-                let state = if self.serves() {
-                    LinkState::Connecting
-                } else {
-                    LinkState::Failed
-                };
-                self.down(state, failure);
+                self.down(self.ended_state(), failure);
             }
             // The port listens again after it failed: the failure ends (§5 item 1). A client's end
             // keeps its error until the next client (§5 item 2).
@@ -454,6 +456,22 @@ impl Client {
         }
     }
 
+    /// The state after a connection's end: a server listens again (§5 item 3).
+    fn ended_state(&self) -> LinkState {
+        if self.serves() {
+            LinkState::Connecting
+        } else {
+            LinkState::Failed
+        }
+    }
+
+    /// Whether the next write brings no bytes: it shows the end of the connection that the last one
+    /// showed, and the bytes that wait are those of another that opened since (§4 item 2).
+    #[must_use]
+    pub const fn holds_bytes(&self) -> bool {
+        self.opened_since && self.unseen_end.is_some()
+    }
+
     /// How many sends took their number after send `id`: those in progress once it ends, as sends
     /// end in their order.
     const fn sends_after(&self, id: u32) -> u32 {
@@ -469,11 +487,11 @@ impl Client {
     /// item 4: a send in progress, no open connection, a `TxBuffer` out of reach, a `TxLength`
     /// larger than `TxBuffer`, whose elements `tx` counts once the first two checks passed; for a
     /// UDP socket then a `TxLength` larger than a datagram carries (§6 item 3). A refusal shows at
-    /// the next write. A request that finds the connection ended since a write
-    /// that showed it open ends with the end's cause instead of `NotConnected`. After an online
-    /// change, the requests wait until the program calls the block again, which binds its buffers
-    /// (§4 items 5 and 6). What a scan asked of a block of the SysSocket layer is one request, of
-    /// the last `TxLength` (§14 item 2).
+    /// the next write. What the program asked of a connection that has ended since the write that
+    /// showed it ends with that end, all of it, which the next write shows, so that no later
+    /// connection gets any. After an online change, the requests wait until the program calls the
+    /// block again, which binds its buffers (§4 items 5 and 6). What a scan asked of a block of the
+    /// SysSocket layer is one request, of the last `TxLength` (§14 item 2).
     pub fn take_request(
         &mut self,
         inputs: &Inputs,
@@ -488,20 +506,19 @@ impl Client {
         if inputs.requests == self.taken {
             return None;
         }
-        self.taken = if self.sys_socket {
+        self.taken = if self.sys_socket || self.unseen_end.is_some() {
             inputs.requests
         } else {
             self.taken.wrapping_add(1)
         };
+        if self.unseen_end.is_some() {
+            return Some(Request::Settled);
+        }
         let length = usize::try_from(inputs.tx_length).unwrap_or(usize::MAX);
         let refusal = if self.sending >= self.most_sends() {
             Some(Failure::send_busy())
         } else if !self.connected {
-            Some(
-                self.unseen_end
-                    .clone()
-                    .unwrap_or_else(Failure::not_connected),
-            )
+            Some(Failure::not_connected())
         } else {
             match tx() {
                 Err(why) => Some(Failure::no_buffer(BufferName::Tx, why.why())),
@@ -552,12 +569,29 @@ impl Client {
 
     /// The outputs a write puts into the block, `received` bytes having been written into its
     /// `RxBuffer`: `Done` shows a send done since the last write for this write only, and a block
-    /// of the SysSocket layer so a send that failed while it stayed open (§14 item 2).
+    /// of the SysSocket layer so a send that failed while it stayed open (§14 item 2). The end of
+    /// the connection that the last write showed comes before what came after it (§4 item 2).
     pub fn write(&mut self, inputs: &Inputs, received: u32) -> Outputs {
         self.written = Some(inputs.calls);
         self.changed = false;
-        self.shown_connected = self.connected;
-        self.unseen_end = None;
+        let end = self.unseen_end.take();
+        self.shown_connected = self.connected && end.is_none();
+        if let Some(end) = end {
+            return Outputs {
+                connected: false,
+                received,
+                busy: false,
+                done: core::mem::take(&mut self.done),
+                error: true,
+                error_id: end.cause(),
+                last_error: end.text().to_string(),
+                state: match self.target {
+                    Some(_) => self.ended_state(),
+                    None => LinkState::Disabled,
+                },
+                client: None,
+            };
+        }
         let error = self.error.as_ref().map(Failure::cause);
         if self.sys_socket && self.connected {
             self.error = None;

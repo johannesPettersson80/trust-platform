@@ -23,6 +23,12 @@
   `SysSocket` library made after a refused one could also answer a client that never was.
 - A TCP block's `Received` bytes never show before `Connected`. In rare scans they came one scan
   early.
+- A `Comm.TcpServer` whose client leaves shows it, with the cause in `ErrorID`, also when the next
+  client connects before the next scan. Before, `Connected` stayed TRUE, and a send that the program
+  asked for the first client could go to the second. A `Comm.TcpClient` that connects again within
+  one scan shows the lost connection in the same way.
+- A connection that `SysSockConnect` made and that ended before the next scan gives the program every
+  byte that it brought. Before, the call answered a failure, and bytes could be lost.
 - A program that sends in every scan and never reads its `SysSocket` socket goes on sending when its
   peer sends more than the library holds. Before, it stopped.
 - The README and the extension's page said that all CODESYS socket code runs unchanged. It does with

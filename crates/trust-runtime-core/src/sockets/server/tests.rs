@@ -101,15 +101,13 @@ fn a_port_waits_the_shortest_retry_time_of_its_blocks() {
     assert!(port.is_empty());
 }
 
-/// Catches a port that tells a block of its listening twice, misses a block that joined, or tells
-/// a block that left, as the runtime tells a block new to the port what the port did (§8 item 2).
+/// Catches a port that misses a block that joined, keeps one that left, or has them in another
+/// order than the walk's (§5 item 1).
 #[test]
 fn a_port_knows_its_blocks_in_the_order_of_the_walk() {
     let mut port = port(&["A", "B"]);
-    assert!(port.contains(&"A") && port.contains(&"B"));
-    assert!(!port.contains(&"C"), "C never joined");
+    assert_eq!(port.blocks().copied().collect::<Vec<_>>(), ["A", "B"]);
     port.set([("B", FIVE_SECONDS, false), ("C", FIVE_SECONDS, false)]);
-    assert!(!port.contains(&"A"), "A left");
     assert_eq!(port.blocks().copied().collect::<Vec<_>>(), ["B", "C"]);
 }
 

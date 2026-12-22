@@ -142,13 +142,13 @@ END_VAR
                        SockHold := Info[n].Held, RxBuffer := Rx[n], TxBuffer := Tx[n]);
             ELSE
                 Tcp[n](Enable := Info[n].Enabled, Host := Info[n].PeerHost, Port := Info[n].PeerPort,
-                       Timeout := T#30s, RetryTime := T#24h, KeepAlive := Info[n].KeepAlive,
+                       Timeout := T#30s, RetryTime := T#36500d, KeepAlive := Info[n].KeepAlive,
                        TxLength := length, Send := send, SockHold := Info[n].Held,
                        RxBuffer := Rx[n], TxBuffer := Tx[n]);
             END_IF;
         SlotKind#Datagram:
             Udp[n](Enable := Info[n].Enabled, LocalHost := Info[n].BindHost, LocalPort := Info[n].BindPort,
-                   RetryTime := T#24h, RemoteHost := Info[n].PeerHost, RemotePort := Info[n].PeerPort,
+                   RetryTime := T#36500d, RemoteHost := Info[n].PeerHost, RemotePort := Info[n].PeerPort,
                    TxLength := length, Send := send, SockHold := Info[n].Held,
                    RxBuffer := Rx[n], TxBuffer := Tx[n]);
         SlotKind#Listener:
@@ -258,9 +258,9 @@ END_VAR
     Info[n].Busy := busy;
     Info[n].Failing := state = LinkState#Failed;
     Info[n].Result := result;
-    (* A server's client that came and left between two writes was never shown connected: its number
+    (* A connection that opened and ended between two writes was never shown connected: its number
        tells that it was there. *)
-    IF connected OR Info[n].Client <> 0 THEN
+    IF connected OR Info[n].Connection <> 0 THEN
         Info[n].WasConnected := TRUE;
     END_IF;
     IF connected AND result <> 0 THEN
@@ -390,11 +390,14 @@ END_VAR
                     Info[n].ClientHost := Srv[n].ClientHost;
                     Info[n].ClientPort := Srv[n].ClientPort;
                 END_IF;
-                IF Srv[n].SockClient <> 0 THEN
-                    Info[n].Client := Srv[n].SockClient;
+                IF Srv[n].SockConnection <> 0 THEN
+                    Info[n].Connection := Srv[n].SockConnection;
                 END_IF;
                 TakeStream(n, Srv[n].Connected, Srv[n].Received, Srv[n].Busy, Srv[n].State, Srv[n].SockResult);
             ELSE
+                IF Tcp[n].SockConnection <> 0 THEN
+                    Info[n].Connection := Tcp[n].SockConnection;
+                END_IF;
                 TakeStream(n, Tcp[n].Connected, Tcp[n].Received, Tcp[n].Busy, Tcp[n].State, Tcp[n].SockResult);
             END_IF;
         SlotKind#Datagram:
