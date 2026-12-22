@@ -4616,7 +4616,7 @@ from outside the program, such as a watchdog's, a fault of an image without a st
 change has replaced name no place. A fault of library code (specification 44 §8.11, NX-32)
 names its place, in a release image too, by `"library"`, the library's name, `"family"`, the
 block family's name, and `"part"`, `exchange`, `operation` or `lifecycle`, and for a
-fault that concerns an instance by `"block"`, its type, and `"instance"`, its path, in place of
+fault that concerns an instance by `"block"`, its kind's type, and `"instance"`, its path, in place of
 `pou`, `file` and `line`. The `runtime_fault` line of `trust-runtime run`'s log names
 the same place with the same members, `pou`, `file` and `line`, or a library fault's `library`,
 `family`, `part`, `block` and `instance`, beside its `error` and `time_ms`.
