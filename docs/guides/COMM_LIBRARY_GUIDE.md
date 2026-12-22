@@ -814,7 +814,6 @@ VAR
     Socket : RTS_IEC_HANDLE;
     Device : SOCKADDRESS;
     DeviceAddress : STRING := '10.0.1.7';
-    DeviceNumber : UDINT;
     NonBlocking : DINT := 1;
     Result : RTS_IEC_RESULT;
     Request : ARRAY[0..0] OF BYTE := [16#54];
@@ -829,8 +828,7 @@ END_VAR
             SysSockIoctl(Socket, SOCKET_FIONBIO, ADR(NonBlocking));
             Device.sin_family := SOCKET_AF_INET;
             Device.sin_port := SysSockHtons(4001);
-            SysSockInetAddr(DeviceAddress, ADR(DeviceNumber));
-            Device.sin_addr.ulAddr := DeviceNumber;
+            SysSockInetAddr(DeviceAddress, ADR(Device.sin_addr.ulAddr));
             State := 1;
         1: (* Each call asks how the connection is going: ERR_SOCK_WOULDBLOCK means not yet. *)
             Result := SysSockConnect(Socket, ADR(Device), SIZEOF(Device));
@@ -954,7 +952,6 @@ VAR
     Local : SOCKADDRESS;
     Transmitter : SOCKADDRESS;
     TransmitterAddress : STRING := '10.0.1.7';
-    TransmitterNumber : UDINT;
     Sender : SOCKADDRESS;
     NonBlocking : DINT := 1;
     Result : RTS_IEC_RESULT;
@@ -974,8 +971,7 @@ END_VAR
             SysSockBind(Socket, ADR(Local), SIZEOF(Local));
             Transmitter.sin_family := SOCKET_AF_INET;
             Transmitter.sin_port := SysSockHtons(4002);
-            SysSockInetAddr(TransmitterAddress, ADR(TransmitterNumber));
-            Transmitter.sin_addr.ulAddr := TransmitterNumber;
+            SysSockInetAddr(TransmitterAddress, ADR(Transmitter.sin_addr.ulAddr));
             State := 1;
         1: (* The socket opens between two scans, so the first sends may answer ERR_SOCK_WOULDBLOCK. *)
             Taken := SysSockSendTo(Socket, ADR(Request), SIZEOF(Request), SOCKET_MSG_NONE,
@@ -1036,11 +1032,6 @@ it has no rule for.
 - The library's tables, `SlotCount`, `BatchSize` and `HoldSize` at the top of
   `libraries/syssocket/src/slots.st`, keep the sizes. A chip with less memory takes a project with
   smaller values.
-- `SysSockInetAddr` writes the address where its second argument points. Give it the address of a
-  `UDINT` variable, `ADR(DeviceNumber)`, and store that number in `sin_addr.ulAddr`, as the two
-  programs above do. The build does not take the address of `sin_addr.ulAddr` itself, a member of a
-  `STRUCT OVERLAP`, yet, and refuses `ADR(Device.sin_addr.ulAddr)` with `a member of a STRUCT
-  OVERLAP as a VAR_IN_OUT or a reference` (specification 44, NX-09).
 - The three `SysSockFd*` calls take their `SOCKET_FD_SET` as `VAR_IN_OUT`, where CODESYS has a
   `REFERENCE TO` input, since a function does not write a field through an input (specification 02,
   section 4.4). A call `SysSockFdZero(fds)` is written as in CODESYS.

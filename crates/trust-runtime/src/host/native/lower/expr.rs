@@ -359,18 +359,14 @@ impl Lowerer<'_, '_> {
         }
         // An array where a pointer to a byte is wanted names its bytes from the first, and the
         // pointer reaches all of them (specification 02 §4.4; docs/IEC_DEVIATIONS.md DEV-039):
-        // trust-hir takes the binding under the CODESYS profile only, for plain data.
+        // trust-hir takes the binding under the CODESYS profile only, for an array held in the bytes
+        // that `SIZEOF` counts.
         if kind == "POINTER"
             && let Some(target) = target
             && self.is_byte(target)
             && matches!(self.info(place.ty).kind, Kind::Array { .. })
-            && !place.is_overlap_region()
         {
-            let bytes = format!(
-                "w.areas.refer(cx, {}, abi::RefValue::POINTER)?",
-                place.reference()
-            );
-            return Ok(self.bind(&bytes));
+            return Ok(self.pointer_to_array(&place));
         }
         // A reference to a function block or class instance names the instance, so that its
         // class can be asked (§6.4).
@@ -379,8 +375,8 @@ impl Lowerer<'_, '_> {
         } else {
             kind
         };
-        let variable = self.as_type(node, &place, target.unwrap_or(place.ty))?;
-        let fresh = format!("w.areas.refer(cx, {variable}, abi::RefValue::{kind})?");
+        let named = self.as_type(variable, &place, target.unwrap_or(place.ty))?;
+        let fresh = format!("w.areas.refer(cx, {named}, abi::RefValue::{kind})?");
         let reference = self.keep_text_bytes(&place, fresh);
         let reference = self.bind(&reference);
         match array {

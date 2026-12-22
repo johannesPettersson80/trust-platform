@@ -206,6 +206,25 @@ pub mod ov {
         pub fn in_region(region: Region<'a>, offset: usize) -> Self {
             Self::new(region.bytes(offset, core::mem::size_of::<T>()))
         }
+
+        /// The bytes that the member takes.
+        #[inline]
+        pub fn bytes(&self) -> &'a [Cell<u8>] {
+            self.bytes
+        }
+    }
+
+    /// The variable of type `T` that lies at `bytes`, all the bytes of a member or an element of a
+    /// backing, for a reference to it or an in-out (specification 44 §7.3). The build lets through
+    /// only a member whose address the alignment of `T` divides.
+    #[inline]
+    pub fn variable<'s, T: super::Plain>(
+        cx: &mut super::Cx,
+        areas: &super::Areas<'s>,
+        bytes: &[Cell<u8>],
+    ) -> super::R<&'s T> {
+        let reference = areas.refer_elements(cx, bytes, super::abi::RefValue::VARIABLE)?;
+        areas.deref(cx, &reference)
     }
 
     /// A `BOOL` member: one bit of a byte, read and written as a stored `BOOL`, 0 or 1.

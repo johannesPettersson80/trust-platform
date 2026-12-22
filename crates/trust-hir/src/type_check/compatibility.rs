@@ -2,10 +2,6 @@ use super::*;
 use crate::semantic::SemanticOutcome;
 use crate::types::{is_accuracy_preserving_implicit_conversion, ArrayDimensionExt};
 
-/// How many levels of arrays and structures a check for plain data walks into: a recursive type is
-/// refused elsewhere, and one this deep holds none.
-const MAX_PLAIN_DATA_NESTING: u32 = 32;
-
 impl<'a> TypeChecker<'a> {
     pub(super) fn resolve_alias_type(&self, type_id: TypeId) -> TypeId {
         self.symbols.resolve_alias_type(type_id)
@@ -214,8 +210,9 @@ impl<'a> TypeChecker<'a> {
     /// plain `POINTER TO BYTE` at the string's base address (the vendor
     /// `MemCopy` copy-loop idiom) — diagnosing the implicit conversion
     /// with a warning. A `POINTER TO BYTE` also takes the address of an
-    /// array of plain data, which reaches the array's bytes from the first
-    /// (the vendor buffer idiom, specification 02 §4.4). Element/record-
+    /// array, which reaches the array's bytes from the first (the vendor
+    /// buffer idiom, specification 02 §4.4), when a running program holds
+    /// its elements in the bytes that `SIZEOF` counts. Element/record-
     /// boundary mismatches outside these forms keep the error.
     pub(crate) fn is_pointer_target_lenient_binding(&self, target: TypeId, source: TypeId) -> bool {
         // Only the CODESYS profile lenient-binds these vendor pointer
@@ -247,35 +244,12 @@ impl<'a> TypeChecker<'a> {
                     Some(Type::Byte)
                 )
             }
+            // An unresolved element type is reported where it is declared.
             (Type::Byte, Type::Array { element, .. }) => {
-                self.holds_plain_data(*element, MAX_PLAIN_DATA_NESTING)
+                matches!(self.symbols.type_by_id(*element), Some(Type::Unknown))
+                    || self.symbols.held_as_counted(*element)
             }
             _ => false,
-        }
-    }
-
-    /// Whether a value of `type_id` holds plain data only: no reference, pointer, interface or
-    /// function block or class instance at any depth. A program may write the bytes of such a value
-    /// through a pointer to bytes (specification 02 §4.4); the bytes of a reference or an instance
-    /// name variables and classes, which no program may forge. `depth` bounds the walk through
-    /// nested types.
-    fn holds_plain_data(&self, type_id: TypeId, depth: u32) -> bool {
-        let Some(depth) = depth.checked_sub(1) else {
-            return false;
-        };
-        match self.symbols.type_by_id(self.resolve_alias_type(type_id)) {
-            Some(Type::Array { element, .. }) => self.holds_plain_data(*element, depth),
-            Some(Type::Struct { fields, .. }) => fields
-                .iter()
-                .all(|field| self.holds_plain_data(field.type_id, depth)),
-            Some(Type::Union { variants, .. }) => variants
-                .iter()
-                .all(|variant| self.holds_plain_data(variant.type_id, depth)),
-            // An enumeration and a subrange are integers, and an unresolved type is reported
-            // where it is declared.
-            Some(Type::Enum { .. } | Type::Subrange { .. } | Type::Unknown) => true,
-            Some(ty) => ty.is_elementary(),
-            None => false,
         }
     }
 

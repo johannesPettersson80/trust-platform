@@ -388,13 +388,6 @@ impl<'a> Lowerer<'_, 'a> {
                 };
                 self.note_referred(&arg.value);
                 let place = self.place(&arg.value)?;
-                if place.is_overlap_member() {
-                    return Err(self.unsupported(
-                        &arg.value,
-                        "a member of a STRUCT OVERLAP as a VAR_IN_OUT or a reference, which no \
-                         reference can name apart from the members that share its bits",
-                    ));
-                }
                 if !self.same_text_family(place.ty, ty) {
                     return Err(self.unsupported(&arg.value, "a variable of another type"));
                 }

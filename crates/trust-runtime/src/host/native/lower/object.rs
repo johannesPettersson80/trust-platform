@@ -116,20 +116,18 @@ impl<'a> Lowerer<'_, 'a> {
         })
     }
 
-    /// The reference to `place` as a variable of type `ty`: itself, or its part of a base type
-    /// that lies first in it (IEC §6.6.8.3).
+    /// The reference to `place`, which `node` names, as a variable of type `ty`: itself, its part of
+    /// a base type that lies first in it (IEC §6.6.8.3), or the variable at the bytes of a member of
+    /// a `STRUCT OVERLAP` (`overlap`).
     pub(super) fn as_type(
-        &self,
+        &mut self,
         node: &SyntaxNode,
         place: &Place,
         ty: Ty,
     ) -> Result<String, NativeError> {
         if place.is_overlap_member() {
-            return Err(self.unsupported(
-                node,
-                "a member of a STRUCT OVERLAP as a VAR_IN_OUT or a reference, which no reference \
-                 can name apart from the members that share its bits",
-            ));
+            let variable = self.member_variable(node, place)?;
+            return self.as_type(node, &variable, ty);
         }
         if place.is_text_view() {
             return Err(self.unsupported(node, "a string in-out where its variable is wanted"));

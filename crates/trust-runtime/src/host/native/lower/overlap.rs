@@ -2,11 +2,13 @@
 //! example `Com_data`; specification 02 §3.6): a region of the backing's bytes in the layout of its
 //! type's region type (`Types::region`), whose members and elements are views of those bytes. A
 //! whole structure or array is copied into a region, and out of it, member by member between its own
-//! type and its region type; a region of the same layout has its bytes copied.
+//! type and its region type; a region of the same layout has its bytes copied. A reference to a
+//! member and an in-out reach it as the variable that lies at its bytes (specification 44 §7.3).
 
 use trust_syntax::syntax::{SyntaxKind, SyntaxNode};
 
-use super::{Lowerer, Place};
+use super::call::ident;
+use super::{unparenthesized, Lowerer, Place};
 use crate::native::types::{Elem, Kind, Ty};
 use crate::native::NativeError;
 
@@ -60,6 +62,101 @@ impl Lowerer<'_, '_> {
         })
     }
 
+    /// The variable that lies at the bytes of `place`, the view of the member or element `node` of an
+    /// overlap's backing, for a reference to it or an in-out (specification 02 §3.6). The build
+    /// refuses a bit of a byte, a structure, whose layout in the backing is not that of its type, and
+    /// a value whose address its alignment does not divide in every place that holds the overlap.
+    pub(super) fn member_variable(
+        &mut self,
+        node: &SyntaxNode,
+        place: &Place,
+    ) -> Result<Place, NativeError> {
+        let info = self.info(place.ty).clone();
+        let refused = if place.is_overlap_bit() {
+            Some("it is one bit of a byte".to_string())
+        } else if self.model.types.natural(place.ty).is_some() {
+            Some("a structure lies there in the layout of its SIZEOF".to_string())
+        } else if self.member_alignment(node) < info.align {
+            let align = info.align;
+            Some(format!(
+                "its address and the bytes of the STRUCT OVERLAP must be multiples of {align}"
+            ))
+        } else {
+            None
+        };
+        if let Some(why) = refused {
+            return Err(NativeError::Compile(format!(
+                "{}: the member {} of a STRUCT OVERLAP has no address for a reference or a \
+                 VAR_IN_OUT: {why} (specification 02 §3.6)",
+                self.src.at(node),
+                node.text().to_string().trim(),
+            )));
+        }
+        let bytes = if place.is_overlap_region() {
+            format!("bytes(0, {})", info.size)
+        } else {
+            "bytes()".to_string()
+        };
+        let expr = self.bind(&format!(
+            "ov::variable::<{}>(cx, &w.areas, {}.{bytes})?",
+            info.rust, place.expr
+        ));
+        Ok(Place {
+            expr,
+            ty: place.ty,
+            is_ref: true,
+        })
+    }
+
+    /// The largest power of two, 8 at most, that divides the address of `node`, a member or an
+    /// element in an overlap's backing, wherever the outermost overlap is held.
+    fn member_alignment(&mut self, node: &SyntaxNode) -> u32 {
+        self.backed(node).map_or(1, |(_, align)| align)
+    }
+
+    /// The type of `node` in a backing and what [`Self::member_alignment`] gives for it; `None` for
+    /// a variable that lies in no overlap.
+    fn backed(&mut self, node: &SyntaxNode) -> Option<(Ty, u32)> {
+        let node = unparenthesized(node);
+        let mut children = node.children();
+        let base = children.next()?;
+        match node.kind() {
+            SyntaxKind::FieldExpr => {
+                let name = ident(&children.next()?);
+                let (holder, align) = match self.backed(&base) {
+                    Some(held) => held,
+                    None => {
+                        let ty = self.type_of(&base).ok()?;
+                        // A reference where its structure is wanted (DEV-031).
+                        let ty = match self.info(ty).kind {
+                            Kind::Ref {
+                                target,
+                                pointer: false,
+                            } => target,
+                            _ => ty,
+                        };
+                        (ty, self.info(ty).align)
+                    }
+                };
+                let Kind::Overlap { members, .. } = &self.info(holder).kind else {
+                    return None;
+                };
+                let member = members
+                    .iter()
+                    .find(|member| member.name.eq_ignore_ascii_case(&name))?;
+                Some((member.ty, align.min(power_of_two_in(member.offset))))
+            }
+            SyntaxKind::IndexExpr => {
+                let (array, align) = self.backed(&base)?;
+                let Kind::Array { elem, .. } = self.info(array).kind else {
+                    return None;
+                };
+                Some((elem, align.min(power_of_two_in(self.info(elem).size))))
+            }
+            _ => None,
+        }
+    }
+
     /// `place := value` for `place`, a region: a value of the same layout has its bytes copied, a
     /// value of the region type's own type is copied in member by member.
     pub(super) fn store_region(
@@ -69,20 +166,25 @@ impl Lowerer<'_, '_> {
     ) -> Result<(), NativeError> {
         let natural = self.model.types.natural(place.ty);
         let source = self.region_source(value, place.ty, natural)?;
+        self.copy_into_region(place, &source);
+        Ok(())
+    }
+
+    /// Copies `source`, a value of the type of the region `place` or of its own type, into it.
+    pub(super) fn copy_into_region(&mut self, place: &Place, source: &Place) {
         let same_bytes = source.ty == place.ty
             && (source.is_overlap_region()
                 || matches!(self.info(place.ty).kind, Kind::Overlap { .. }));
         if same_bytes {
             let size = self.info(place.ty).size;
-            let from = bytes(&source, size);
+            let from = bytes(source, size);
             self.line(&format!(
                 "ov::copy({}.bytes(0, {size}), {from});",
                 place.expr
             ));
         } else {
-            self.copy_region(&place.expr, &source, place.ty, true);
+            self.copy_region(&place.expr, source, place.ty, true);
         }
-        Ok(())
     }
 
     /// The value of the region `place` as a value of `ty`, its region type's own type: a temporary
@@ -243,6 +345,11 @@ fn bytes(place: &Place, size: u32) -> String {
     } else {
         format!("&({}).B[..]", place.expr)
     }
+}
+
+/// The largest power of two, 8 at most, that divides `bytes`; 8 for 0.
+fn power_of_two_in(bytes: u32) -> u32 {
+    1 << bytes.trailing_zeros().min(3)
 }
 
 /// The elements of a dimension from `lower` to `upper`.

@@ -10,7 +10,7 @@ use std::collections::HashMap;
 
 use smol_str::SmolStr;
 use trust_hir::symbols::ParamDirection;
-use trust_hir::types::TypeRegistry;
+use trust_hir::types::{overlap_alignment, TypeRegistry};
 use trust_hir::{Type, TypeId};
 use trust_runtime_core::native::image::{
     SYMBOL_CONSTANT, SYMBOL_INPUT, SYMBOL_INSTANCE, SYMBOL_IN_OUT, SYMBOL_OUTPUT,
@@ -654,9 +654,9 @@ impl<'a> Types<'a> {
 
     /// A `STRUCT OVERLAP`: each member at the bits its relative address names, a `BOOL` one bit
     /// and every other value whole bytes from a byte on, over a backing of the bytes up to the end
-    /// of the last member, aligned to 1 (specification 02 §3.6; specification 34 MEM-12). A
-    /// structure, an overlap or an array is the bytes of its own layout ([`Self::region`]); a
-    /// string is refused (IEC §6.4.4.7.1).
+    /// of the last member, aligned so that its members have addresses (`overlap_alignment`;
+    /// specification 02 §3.6; specification 34 MEM-12). A structure, an overlap or an array is the
+    /// bytes of its own layout ([`Self::region`]); a string is refused (IEC §6.4.4.7.1).
     fn overlap(
         &mut self,
         reserved: Ty,
@@ -722,7 +722,7 @@ impl<'a> Types<'a> {
             TypeInfo {
                 kind: Kind::Overlap { members, bits },
                 size,
-                align: 1,
+                align: u32::try_from(overlap_alignment(size.into())).unwrap_or(1),
                 name: name.clone(),
                 rust: format!("S_{}", mangle(name)),
             },

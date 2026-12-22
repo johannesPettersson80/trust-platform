@@ -67,18 +67,6 @@ impl Lowerer<'_, '_> {
         index: &SyntaxNode,
     ) -> Result<Place, NativeError> {
         let wide = matches!(self.info(text.ty).kind, Kind::WStr(_));
-        if text.is_overlap_member() || text.is_overlap_region() {
-            return Err(self.unsupported(
-                node,
-                if wide {
-                    "a code unit of a WSTRING in a STRUCT OVERLAP, which no reference can name \
-                     apart from the members that share its bytes"
-                } else {
-                    "a byte of a string in a STRUCT OVERLAP, which no reference can name apart \
-                     from the members that share its bytes"
-                },
-            ));
-        }
         let (refer, elem) = if wide {
             ("refer_text_units", Elem::Word)
         } else {

@@ -1,6 +1,6 @@
 # 44 — Native execution: compiled programs and the kernel
 
-- **Status:** 0.85 (0.1 approved by the owner on 22 October 2026, "implement the checklist"; 0.2 to
+- **Status:** 0.86 (0.1 approved by the owner on 22 October 2026, "implement the checklist"; 0.2 to
   0.9 make exact what the implementation of milestones M1 and M2 decided within that design,
   Appendix B; the kernel interface version 2 of 0.7 approved by the owner on 23 October 2026; the
   release images of 0.10 and the M5 request context chosen by the owner on 23 October 2026; the
@@ -988,7 +988,7 @@ the kernel interface.
 | `ARRAY` (§6.4.4.5) | `[T; n]`, nested for several dimensions | n × size | bounds checked (§6.5) |
 | `ARRAY[*]` (§6.5.3) | a parameter: `abi::Open`, the caller's elements and bounds; a reference or a pointer to one: `abi::OpenRef<R>` | a reference 16 + 16 × R | indexed against the bounds it carries; no variable holds one itself (specification 03 §6) |
 | `STRUCT` (§6.4.4.6) | `#[repr(C)] struct` with explicit padding fields | §7.2 | |
-| `STRUCT OVERLAP` (§6.4.4.7) | a byte-backed `#[repr(C)]` struct with bit accessors; a member that is a structure or an array is an `ov::Region` of the bytes in its region type's layout, whose members and elements are views, copied member by member as a whole (§6.4.4.7.1) | §7.2 | |
+| `STRUCT OVERLAP` (§6.4.4.7) | a byte-backed `#[repr(C)]` struct with bit accessors, aligned to the largest power of two, 8 at most, that divides its bytes; a member that is a structure or an array is an `ov::Region` of the bytes in its region type's layout, whose members and elements are views, copied member by member as a whole (§6.4.4.7.1); a member that a reference names is the variable at its bytes (§7.3) | §7.2 | |
 | `UNION` (specification 02 §3.7) | a struct holding each variant as a member | | as MEM-12 keeps it |
 | `REF_TO T` (§6.4.4.10), interface reference | `Ref` (§7.3) | 16 | its value is `NULL`, `REF` of a variable, a variable or a dereference that holds one, or a call's result of its type, wherever a reference goes (IEC §6.4.4.10.3, Table 12; §7.3) |
 | `POINTER TO T` (extension) | `Ref` with kind pointer | 16 | |
@@ -1468,6 +1468,8 @@ the first index and the last index, before any read or write, and a `NULL` point
 index by `i` elements, from the string's first element to its capacity. Under the CODESYS profile
 `ADR(a)` of an array bound to a `POINTER TO BYTE` is a pointer to the array's first byte with the
 array's bytes as its extent (docs/IEC_DEVIATIONS.md DEV-039), which `p[i]` reaches byte by byte.
+The binding takes only an array that its storage holds in the bytes of its `SIZEOF` (specification
+02 §4.4), which trust-hir decides by the storage's layout (§7.2).
 
 Under the CODESYS profile `ADR` of a `STRING` where a pointer to a `BYTE` or a `CHAR`, or to a
 one-dimensional array of them, is wanted names the string's bytes (docs/IEC_DEVIATIONS.md DEV-039)
@@ -1494,6 +1496,18 @@ through what an earlier, longer text left, or to the capacity; a byte written af
 the text as it was. A 0 that a text holds of its own, from a literal's `$00`, does not end it: the
 text keeps its length, where CODESYS ends it at that 0. An online change makes such a reference
 `NULL` (§12.2).
+
+**References to a member of a `STRUCT OVERLAP`** (specification 02 §3.6). `REF`, `ADR`, `REF=` and an
+in-out reach a member, or an element of an array in one, as the variable that lies at the bytes it
+takes of the backing. The module takes a reference to those bytes, as it takes one to an array's
+elements (`Areas::refer_elements`), and dereferences it as the member's type, which checks its extent
+and its alignment (`Areas::deref`). The build lets only a member through whose address its alignment
+divides in every place that holds the structure: it works out the alignment from that of the
+outermost overlap (§6.2), the offsets of the members on the way and the bytes of the elements of
+each array on the way. It refuses any other member, a `BOOL` that is a bit, and a structure whose
+layout in the backing is not that of its type. A pointer to an element of an array in a backing
+reaches the whole array, as any `ADR(a[k])` does, and a `POINTER TO BYTE` takes the array's bytes
+from the backing.
 
 **References to a call's own variables.** A call's own variables are the result, the inputs, the
 outputs and the `VAR` of a function or a method, and the `VAR_TEMP` of any POU: they exist from the
@@ -3360,6 +3374,7 @@ the runtime error `RustFault`, `Rust fault <number> (<first>, <second>)`, stable
 | 0.83 | 18 December 2026 | §8.11 (NX-22 to NX-34): library code, interface version 10 (specification 52 §10 step 2): the block families, kinds and instances in `FAMILIES`, `KINDS` and `INSTANCES` and the walk that finds them; the library area; `LibCx` and the kernel's functions; the exchange point, its recorded writes and buffer checks; the operation on the communication worker or the chip's loop; staging and publication; Stop; handles; faults and their report and trace; hangs, budgets and stacks; the checks. The next part of step 2 completes the online-change contract that interface version 10 needs (NX-29); step 3 specifies the kept diagnosis entry before its use (NX-31). §5.3, §5.4, §7.1, §8.2, §8.3, §10.2, §10.4 and §12.3 refer to it. |
 | 0.84 | 18 December 2026 | §8.11 NX-29: how an online change carries library code. Library code runs only while the change is prepared: the copy of the same version's state or Convert, the new exchange's renumbering call (bit 2), Retire of the instances that nothing continues and Stop of the families that the new program lacks, which change nothing outside the new program and the running program's queues, so that any fault refuses the change. The swap runs no library code: the kernel publishes what was staged with the traffic it covers, closes the handles of what nothing continues and the shared handles that renumbering staged, and passes the others to their new owners. NX-25, NX-26, NX-27, NX-28, NX-32 and NX-33 follow. With it, interface version 10 is complete. |
 | 0.85 | 22 December 2026 | §7.3: references to a call's own variables, which IEC 61131-3 §6.6.1.4.1 (a `VAR_IN_OUT` given a variable of `VAR` or `VAR_TEMP`) and `ADR`, `REF=` and a `REFERENCE TO` input take and which ended the scan with `ReferenceLifetime` before: they hold from the start of the call to its end, and a dereference after it is that fault. The reference's area is 8, its number is given once in 2^48, and the module finds the variable through the call records in `Cx::frame`, which a release image links for such a call too. `Cx::next_number` holds the next number, so the kernel interface is version 10, and that of library code, not built yet, becomes version 11. §6.4, §6.5, §7.1, §8.2, §8.11, §12.2, §12.3 and §13.2 follow. `p[i]` moves by the bytes that an element takes, as it always did; the text said `SIZEOF(T)`, which is less for a string (specification 29 §1). |
+| 0.86 | 22 December 2026 | §6.2, §7.3: a member of a `STRUCT OVERLAP`, or an element of an array in one, has an address (`ADR`, `REF`, `REF=`, a `VAR_IN_OUT`), which the build refused before, so that `SysSockInetAddr(ip, ADR(addr.sin_addr.ulAddr))` builds: the backing is aligned to the largest power of two, 8 at most, that divides its bytes, and the member is the variable at its bytes (specification 02 §3.6). `SIZEOF`, the members' offsets in the backing and the layout on a wire stay. An array of texts, of unions or of packed structures no longer binds a `POINTER TO BYTE`, which reached the bytes of its storage, the texts' lengths and the padding among them, instead of the bytes that `SIZEOF` counts (specification 02 §4.4). |
 | 0.42 | 6 November 2026 | A recursive call that finds no depth left is reported as the runtime error `CallDepthExceeded`, `call depth exceeded`, with its stable code `vm_call_stack_overflow` (§6.4, Appendix A). Before, the kernel reported it through the bytecode engine's fault type, which the deletion of the engine (0.22) had left with this one fault and a text for the others, `invalid bytecode '<detail>'`, that nothing produced any more. The error's text and stable code are unchanged (checklist G61). |
 | 0.41 | 6 November 2026 | Round 2 of the CODESYS vendor conversions of specification 07 §2.10 (`docs/IEC_DEVIATIONS.md` DEV-045), which the type checker accepts under the CODESYS rules, compiled (§6.8): an integer (its low-order 32 bits) and a real to a `TIME` as a count of milliseconds, a `DWORD` to a time of day, and a text to an integer or a bit string by the vendor's parse. The build refused the first three, and parsed a text by the IEC rules. And a `TIME` or an `LTIME` as text, the vendor's text measured on a PFC200 (`T#1s500ms`), which the build refused (NX-09). |
 | 0.40 | 6 November 2026 | The CODESYS vendor conversions of specification 07 §2.4 and §2.7 (`docs/IEC_DEVIATIONS.md` DEV-036), which the type checker accepted under the CODESYS rules since 31 October 2026, compiled (§6.8): a duration to an integer, a time of day to a `DWORD`, a `BOOL` and an enumerated value as text. The build refused the first three, and spelled an enumerated value as its number. `TO_STRING` of a duration stays refused (NX-09) until the vendor's text is measured. |

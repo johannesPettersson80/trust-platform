@@ -639,9 +639,30 @@ END_TYPE
   backing bits. A write through one field is observed through every overlapping
   field according to its declared type and target byte order.
 - An `OVERLAP` structure is aligned to 1: it is held as the bytes of its
-  backing, so it lies at the next byte wherever it is held, as a member of
-  another structure too, and its `SIZEOF` is the end of its last field
-  (specification 29 §1).
+  backing, so `SIZEOF` counts it from the next byte wherever it is held, as a
+  member of another structure too, and its own `SIZEOF` is the end of its last
+  field (specification 29 §1).
+- A field of an `OVERLAP` structure has an address as any variable has: `ADR`,
+  `REF` and `REF=` take it, and a `VAR_IN_OUT` takes the field, so that
+  `SysSockInetAddr(ip, ADR(addr.sin_addr.ulAddr))` works as in CODESYS. A write
+  through it is a write of the field, read through every field that shares its
+  bits. This holds for a field, and for an element of an array in one, that
+  - is a value of an elementary type, an enumeration, a subrange or an `OVERLAP`
+    structure, or an array of such values; and
+  - lies at a multiple of its alignment wherever the structure is held. A
+    running program holds an `OVERLAP` structure at a multiple of the largest
+    power of two, 8 at most, that divides its `SIZEOF` (specification 34
+    MEM-12), and that is the alignment of a field of such a type too; the
+    alignment of any other field is that of specification 29 §1.
+
+  An IPv4 address laid out as a `UDINT`, two `UINT`s and four `BYTE`s over 4
+  bytes meets this for each of its fields. A `UDINT` at `%B2` does not, nor does
+  a `UDINT` at `%B0` of a structure of 5 bytes.
+- The build refuses the address of any other field and says why: a `BOOL` field
+  is one bit of a byte whose other bits are not its own, not every processor
+  reads a value that lies at another address, and a structure without `OVERLAP`
+  lies in the backing in the layout of its `SIZEOF`, which a variable of its
+  type need not have.
 - A field of an `OVERLAP` structure may be a structure, another `OVERLAP`
   structure or an array (IEC 61131-3 Ed.3 §6.4.4.7.1, whose example `Com_data`
   overlaps two structures). It lies in the backing as the bytes of its own
@@ -924,10 +945,16 @@ extension boundary. They are product behavior, not IEC reference requirements:
   assignment and as a call's argument, as CODESYS code passes a buffer: the pointer points at the
   array's first byte and reaches its bytes, `SIZEOF(a)` of them, so `p[i]` is the array's byte `i`
   (`docs/IEC_DEVIATIONS.md` DEV-039). As DEV-039's other bindings, the binding is silent from an
-  `ADR` and a warning from another pointer to the array. The array's elements are of a type that
-  holds no reference, pointer, interface or function block or class instance at any depth, whose
-  bytes a program may write; any other array stays a type error, as does the binding under the other
-  profiles.
+  `ADR` and a warning from another pointer to the array. The array's elements are of a type whose
+  bytes a program may write and which a running program holds in the bytes that `SIZEOF` counts
+  (specification 34 MEM-12): a value of an elementary type but a text, an enumeration, a subrange,
+  an `OVERLAP` structure, and an array or a structure of such values that lie in it where `SIZEOF`
+  counts them. Any other array stays a type error, as does the binding under the other profiles: one
+  of elements that hold a reference, a pointer, an interface or an instance, which no program may
+  forge; a text, whose length lies beside its characters; a union, of which every variant is held;
+  or a structure whose fields the program holds elsewhere than its pack mode or their relative
+  addresses put them. The bytes of a packed or relatively addressed structure are those of an array
+  of `BYTE` over it in an `OVERLAP` structure (§3.6), whose address binds a `POINTER TO BYTE`.
 
 ## 5. Type Conversion Rules (Figures 11-12, Section 6.4.2)
 

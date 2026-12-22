@@ -287,7 +287,8 @@ fn a_pointer_takes_one_integer_index_and_only_a_pointer_is_indexed() {
 }
 
 /// The program of the array-address tests: `{body}` runs in `Main` with a function `Send` that takes
-/// a `POINTER TO BYTE`, arrays of plain data and of data that is not, and the pointers.
+/// a `POINTER TO BYTE`, arrays whose bytes `SIZEOF` counts and arrays of other data, and the
+/// pointers.
 fn buffer_program(body: &str) -> String {
     format!(
         r#"
@@ -302,6 +303,60 @@ TYPE Holder :
 STRUCT
     target : REF_TO INT;
 END_STRUCT
+END_TYPE
+
+TYPE Colour : (Red, Green); END_TYPE
+
+TYPE Four :
+STRUCT OVERLAP
+    number AT %B0 : UDINT;
+    raw AT %B0 : ARRAY[0..3] OF BYTE;
+END_STRUCT
+END_TYPE
+
+TYPE Placed :
+STRUCT
+    id : UDINT;
+    value : Four;
+END_STRUCT
+END_TYPE
+
+TYPE Shifted :
+STRUCT
+    id : BYTE;
+    value : Four;
+END_STRUCT
+END_TYPE
+
+{{attribute 'pack_mode' := '1'}}
+TYPE Tight :
+STRUCT
+    low : INT;
+    high : INT;
+END_STRUCT
+END_TYPE
+
+{{attribute 'pack_mode' := '1'}}
+TYPE Packed :
+STRUCT
+    kind : BYTE;
+    value : DINT;
+END_STRUCT
+END_TYPE
+
+TYPE Located :
+STRUCT
+    kind AT %B0 : BYTE;
+    value AT %B1 : BYTE;
+    late AT %B4 : BYTE;
+END_STRUCT
+END_TYPE
+
+TYPE Either :
+UNION
+    number : DINT;
+    raw : ARRAY[0..3] OF BYTE;
+END_UNION
 END_TYPE
 
 FUNCTION_BLOCK Counter
@@ -323,7 +378,16 @@ VAR
     words : ARRAY[0..9] OF INT;
     headers : ARRAY[0..1] OF Header;
     matrix : ARRAY[0..1, 0..2] OF REAL;
+    colours : ARRAY[0..1] OF Colour;
+    overlaps : ARRAY[0..1] OF Four;
+    placed : ARRAY[0..1] OF Placed;
+    tight : ARRAY[0..1] OF Tight;
     names : ARRAY[0..1] OF STRING[8];
+    wide_names : ARRAY[0..1] OF WSTRING[8];
+    unions : ARRAY[0..1] OF Either;
+    shifted : ARRAY[0..1] OF Shifted;
+    packed : ARRAY[0..1] OF Packed;
+    located : ARRAY[0..1] OF Located;
     pointers : ARRAY[0..1] OF POINTER TO INT;
     holders : ARRAY[0..1] OF Holder;
     counters : ARRAY[0..1] OF Counter;
@@ -342,12 +406,15 @@ END_PROGRAM
 /// Under the CODESYS profile `ADR(array)` binds a `POINTER TO BYTE`, in an assignment and as a
 /// call's argument, as CODESYS code passes a buffer (specification 02 §4.4,
 /// docs/IEC_DEVIATIONS.md DEV-039): silently from `ADR`, for an array of integers, of structures of
-/// plain data, of reals in two dimensions and of strings. Catches `ADR` of an array refused as a
-/// type mismatch, and a warning where the owner asked for none.
+/// them, of reals in two dimensions, of an enumeration, of overlaps, of structures that hold an
+/// overlap at a multiple of its alignment, and of structures whose pack mode moves no field.
+/// Catches `ADR` of an array refused as a type mismatch, and a warning where the owner asked for
+/// none.
 #[test]
 fn an_arrays_address_binds_a_pointer_to_byte_silently_under_the_codesys_profile() {
     let source = buffer_program(
-        "p := ADR(words);\np := ADR(headers);\np := ADR(matrix);\np := ADR(names);\n\
+        "p := ADR(words);\np := ADR(headers);\np := ADR(matrix);\np := ADR(colours);\n\
+         p := ADR(overlaps);\np := ADR(placed);\np := ADR(tight);\n\
          result := Send(data := ADR(words), size := SIZEOF(words));",
     );
     assert_eq!(check_errors_in(Dialect::Codesys, &source), vec![]);
@@ -387,17 +454,27 @@ fn a_pointer_to_an_array_binds_a_pointer_to_byte_with_a_warning() {
     }
 }
 
-/// An array whose elements hold a pointer, a reference or an instance is no buffer: its bytes are
-/// no data a program may write, so `ADR` of it stays a type mismatch under the CODESYS profile, as
-/// does `ADR(array)` for a pointer to bytes under the IEC profile, where the form is not IEC's, and
-/// a pointer to an array from the address of a byte. Catches an element type that is not looked
-/// into (the structure holding a reference), the profile gate and the reverse binding.
+/// An array is no buffer when its elements hold a pointer, a reference or an instance, whose bytes
+/// are no data a program may write, or when the running program holds other bytes than `SIZEOF`
+/// counts: a text's length lies beside it, a union's variants lie one after the other, an overlap
+/// after a `BYTE` starts at byte 4 where `SIZEOF` counts it at byte 1, and a pack mode and relative
+/// addresses put a field elsewhere. So `ADR` of it stays a type mismatch under the CODESYS profile,
+/// as does `ADR(array)` for a pointer to bytes under the IEC profile, where the form is not IEC's,
+/// and a pointer to an array from the address of a byte. Catches an element type that is not looked
+/// into (the structure holding a reference), a buffer that is sent with a length or padding among
+/// its bytes, the profile gate and the reverse binding.
 #[test]
-fn an_arrays_address_binds_only_plain_data_and_only_under_the_codesys_profile() {
+fn an_arrays_address_binds_only_the_bytes_that_sizeof_counts() {
     for body in [
         "p := ADR(pointers);",
         "p := ADR(holders);",
         "p := ADR(counters);",
+        "p := ADR(names);",
+        "p := ADR(wide_names);",
+        "p := ADR(unions);",
+        "p := ADR(shifted);",
+        "p := ADR(packed);",
+        "p := ADR(located);",
         "wrong := ADR(one);",
     ] {
         let source = buffer_program(body);

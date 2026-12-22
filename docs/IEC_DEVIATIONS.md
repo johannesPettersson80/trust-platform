@@ -964,6 +964,16 @@ re-check them against this rule when touched.
   bytes of a reference must not be forged; any other array keeps the error.
   The conflict is the one above: §6.6.1.6 admits no implicit conversion
   between pointer targets, here an array and a `BYTE`.
+- Round 4 (22 December 2026): an array binds only when a running program holds
+  its elements in the bytes that `SIZEOF` counts (specification 02 §4.4). An
+  array of texts, of unions or of structures whose pack mode or relative
+  addresses put a field elsewhere bound before, and the pointer reached the
+  program's storage: a text's length before its characters, and the padding
+  that `{attribute 'pack_mode' := '1'}` leaves out. So `p[0]` of an
+  `ARRAY[0..1] OF STRING(4)` that holds `'AB'` was 2, and a packed structure
+  went to a socket with its padding. Such an array keeps the error now, where
+  CODESYS binds it. An array of `BYTE` over a packed structure in a
+  `STRUCT OVERLAP` has the bytes CODESYS sends (specification 02 §3.6).
 
 - ID: DEV-040
 - Area: call-argument bindings between a concrete array and a

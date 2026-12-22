@@ -124,6 +124,18 @@ impl Lowerer<'_, '_> {
             ));
             return Ok(());
         }
+        // A structure or an array in an overlap's backing takes a value of its own type (`overlap`).
+        if destination.is_overlap_region()
+            && self
+                .model
+                .types
+                .natural(destination.ty)
+                .unwrap_or(destination.ty)
+                == source.ty
+        {
+            self.copy_into_region(destination, source);
+            return Ok(());
+        }
         if destination.ty != source.ty {
             return Err(self.unsupported(value, "a copy between variables of two types"));
         }

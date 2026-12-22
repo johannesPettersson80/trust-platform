@@ -1350,13 +1350,11 @@ checks its destination with the one rule of §3 item 1 and §6 item 3, whatever 
      the function's name, and `Refusals` counts it. A listener is no such slot for any function:
      it has no block of its own, so a function that works on a block has nothing to do for it, and
      it is never ready for a send.
-   - **What the build does not compile yet** (specification 44 NX-09): the address of a member of
-     a `STRUCT OVERLAP`, so that `SysSockInetAddr(ip, ADR(addr.sin_addr.ulAddr))` stops the build
-     with "a member of a STRUCT OVERLAP as a VAR_IN_OUT or a reference". The program gives the
-     address of a `UDINT` variable and stores the number in `sin_addr.ulAddr`; the guide and the
-     example do. The calls' own forms that CODESYS code uses, a handle compared with
-     `RTS_INVALID_HANDLE` and `sin_port := SysSockHtons(port)` (a `WORD` stored in a `UINT`),
-     build (specification 44 0.74).
+   - **The forms in which CODESYS code writes the calls** build as they are: a handle compared with
+     `RTS_INVALID_HANDLE`, `sin_port := SysSockHtons(port)`, a `WORD` stored in a `UINT`
+     (specification 44 0.74), and `SysSockInetAddr(ip, ADR(addr.sin_addr.ulAddr))`, which writes
+     the number into the socket address itself, a member of a `STRUCT OVERLAP` (specification 02
+     §3.6).
 4. **The calls.** What a call does, as a socket of the table, and what it answers (item 6 gives the
    codes, item 7 what a call answers while the block has nothing yet):
    - `SysSockCreate(af, type, protocol, pResult)` takes a free slot for a stream socket

@@ -580,9 +580,9 @@ impl Lowerer<'_, '_> {
         self.indexed_place(node).map(|(element, _)| element)
     }
 
-    /// The element `node` indexes and, when it lies in a plain array or an array of variable length,
-    /// that array: the end of which a pointer to the element reaches (`ADR(a[k])`, specification 44
-    /// §7.3).
+    /// The element `node` indexes and, when it lies in a plain array, an array in an overlap's
+    /// backing or an array of variable length, that array: the end of which a pointer to the element
+    /// reaches (`ADR(a[k])`, specification 44 §7.3).
     pub(super) fn indexed_place(
         &mut self,
         node: &SyntaxNode,
@@ -626,7 +626,7 @@ impl Lowerer<'_, '_> {
         if array.is_overlap_region() {
             return self
                 .region_element(node, &array, &indices)
-                .map(|e| (e, None));
+                .map(|e| (e, Some(array)));
         }
         let info = self.info(array.ty).clone();
         let Kind::Array { elem, dims } = &info.kind else {

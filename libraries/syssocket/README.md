@@ -45,6 +45,5 @@ The calls the layer does not take (`SysSockRecvMsg`, the second UDP interface, n
 `SysSockPing` and the calls that change the computer's network settings) are not declared, so that a
 program that uses one does not build. Specification 49, section 14 item 10, gives the reasons.
 
-`SysSockInetAddr` writes the address where its second argument points. Give it the address of a
-`UDINT` variable and store the number in `sin_addr.ulAddr`: the build does not take the address of
-a member of a `STRUCT OVERLAP`, so `ADR(addr.sin_addr.ulAddr)` stops it (specification 44, NX-09).
+`SysSockInetAddr` writes the address where its second argument points, so
+`SysSockInetAddr('10.0.1.7', ADR(Device.sin_addr.ulAddr))` completes a `SOCKADDRESS`.
