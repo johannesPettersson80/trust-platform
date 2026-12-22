@@ -6,6 +6,7 @@ use std::io::{Read, Write};
 use std::net::{Shutdown, TcpListener, TcpStream};
 use std::time::{Duration, Instant};
 
+use socket2::SockRef;
 use trust_runtime::value::Value;
 use trust_runtime_core::sockets::history::Kind;
 
@@ -15,10 +16,30 @@ use super::{entry, err, pattern_bytes, Call, Plc, LOOPBACK, SLOT_COUNT};
 /// A program whose handle 0 is a client of a server of the test, and the server's side of the
 /// connection.
 fn client() -> (Plc, TcpStream) {
+    client_of(&TcpListener::bind(("127.0.0.1", 0)).expect("the test's server"))
+}
+
+/// The same, whose server and connection hold few bytes in the computer's own buffers, so that the
+/// sends to a server that does not read wait after some 100 scans. With buffers of several MB, a slow
+/// computer fills them for longer than the 45 s after which a connection is lost whose peer
+/// acknowledges nothing (§8 item 6).
+fn client_of_a_small_server() -> (Plc, TcpStream) {
     let server = TcpListener::bind(("127.0.0.1", 0)).expect("the test's server");
+    let socket = SockRef::from(&server);
+    socket
+        .set_recv_buffer_size(4096)
+        .expect("a small receive buffer");
+    // Linux gives the program's side room for a number of segments, each of 64 KB on this computer.
+    #[cfg(target_os = "linux")]
+    socket.set_tcp_mss(1000).expect("small segments");
+    client_of(&server)
+}
+
+/// A program whose handle 0 is a client of `server`, and the server's side of the connection.
+fn client_of(server: &TcpListener) -> (Plc, TcpStream) {
     let port = server.local_addr().expect("its address").port();
     let mut plc = Plc::new(&[entry(port)], &[]);
-    let peer = connected(&mut plc, &server, port);
+    let peer = connected(&mut plc, server, port);
     (plc, peer)
 }
 
@@ -112,7 +133,7 @@ fn a_scan_takes_4096_bytes_and_the_next_one_the_rest() {
 /// and a send is taken again.
 #[test]
 fn a_peer_that_does_not_read_keeps_sends_back_and_gets_every_accepted_byte() {
-    let (mut plc, mut peer) = client();
+    let (mut plc, mut peer) = client_of_a_small_server();
     plc.load_pattern(4096);
     let until = Instant::now() + Duration::from_secs(60);
     let mut accepted = 0;
@@ -303,12 +324,17 @@ fn a_connection_that_ended_before_a_write_showed_it_gives_all_its_bytes() {
 /// connection ends 5 s later, though the peer never read, and slot 1 is free for a new socket.
 #[test]
 fn a_close_waits_five_seconds_for_a_peer_that_does_not_read() {
-    let (mut plc, _peer) = client();
+    let (mut plc, _peer) = client_of_a_small_server();
     plc.load_pattern(4096);
     let until = Instant::now() + Duration::from_secs(60);
-    while plc.call(Call::Send).0 == err::OK {
+    let kept_back = loop {
+        let (code, _) = plc.call(Call::Send);
+        if code != err::OK {
+            break code;
+        }
         assert!(Instant::now() < until, "the sends are kept back in the end");
-    }
+    };
+    assert_eq!(kept_back, err::WOULDBLOCK);
     assert_eq!(plc.call(Call::Close).0, err::OK);
     let from = Instant::now();
     plc.scan_until("the connection ends", |plc| {
