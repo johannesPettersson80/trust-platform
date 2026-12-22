@@ -52,7 +52,8 @@
   looks for it (RU-20, RU-43), which cargo configuration a build takes (RU-10, RU-75), and no copy
   in the place of a crate that the SDK is built from (RU-12), under the same delegation. 0.24, 22
   December 2026: the build finds the members that library code names, and the kernel alone finds a
-  misuse (RU-93, RU-95, RU-97), under the same delegation.
+  misuse (RU-93, RU-95, RU-97); a member's type names its family and whether it is optional, and a
+  method receives its records and its context apart (RU-93 to RU-95), under the same delegation.
 - **Owns:** Rust as a language of truST projects: Rust functions, function blocks and programs that
   run in the scan; projects written in Rust whose Structured Text configuration is generated
   (Rust-first projects); Rust services that run beside a runtime; the SDK crates; how the build
@@ -388,26 +389,29 @@ pub struct Client;
 
 #[members(kind = Client)]
 impl Client {
-    pub const ENABLE: In<bool> = In::new("Enable");
-    pub const PORT: In<u16> = In::new("Port");
-    pub const CONNECTED: Out<bool> = Out::new("Connected");
-    pub const TX: Buf = Buf::new("TxBuffer");
+    pub const ENABLE: In<Sockets, bool> = In::new("Enable");
+    pub const PORT: In<Sockets, u16> = In::new("Port");
+    pub const CONNECTED: Out<Sockets, bool> = Out::new("Connected");
+    pub const TX: Buf<Sockets> = Buf::new("TxBuffer");
+    pub const RESULT: Optional<Out<Sockets, u32>> = Optional::new("SockResult");
 }
 
 impl Family for Sockets {
     type Shared = Listeners;
     type Instance = Socket;
 
-    fn exchange<const KINDS: u64>(cx: &mut Exchange<'_, Self, KINDS>) -> Result<(), Fault> {
+    fn exchange<const KINDS: u64>(
+        records: &mut RecordsMut<'_, Self>,
+        cx: &mut Exchange<'_, Self>,
+    ) -> Result<(), Fault> {
         for id in cx.instances() {
             if KINDS & Self::CLIENT != 0 && cx.kind(id) == Self::CLIENT {
-                let enabled = cx.read(id, Client::ENABLE)?;
-                cx.record_mut(id).wanted = u8::from(enabled);
+                records.record_mut(id).wanted = u8::from(cx.read(id, Client::ENABLE)?);
             }
         }
         Ok(())
     }
-    // operation, renumber, stop and retire likewise; convert only with `converts_from`.
+    // operation, renumber, stop and retire likewise.
 }
 ```
 
@@ -427,12 +431,14 @@ impl Family for Sockets {
     them from the families and kinds the program instantiates, the highest version of each, as the
     image's needs, which the next part of step 2 of specification 52 records and checks (§7);
   - `#[budget]` and `#[stages]` (RU-96).
-- **Its members:** an `impl` with `#[members(kind = ...)]` names the members of one kind that the
-  exchange uses, each as a constant: `In<T>` for a member it reads, `Out<T>` for an output or an
-  internal variable it also writes (NX-26), with `T` the Rust type of the member's IEC type (§6.2),
-  and `Buf` for an in-out member `ARRAY[*] OF BYTE`, such as Comm's buffers (specification 49 §2
-  item 5). `optional` in place of `new` names a member that only a type derived from the kind has,
-  as SysSocket's blocks have `SockResult` beside Comm's members (specification 52 RC-23). The build
+- **Its members:** an `impl` with `#[members(kind = ...)]`, one for each kind, names the members of
+  the kind that the exchange uses, each as a constant: `In<F, T>` for a member it reads, `Out<F, T>`
+  for an output or an internal variable it also writes (NX-26), with `F` the family and `T` the Rust
+  type of the member's IEC type (§6.2), and `Buf<F>` for an in-out member `ARRAY[*] OF BYTE`, such as
+  Comm's buffers (specification 49 §2 item 5). `Optional<...>` around one of them names a member that
+  only a type derived from the kind has, as SysSocket's blocks have `SockResult` beside Comm's
+  members (specification 52 RC-23): the compiler refuses its use before the code has asked whether
+  the instance has it (RU-95). The build
   reads these declarations from the crate's sources, as it reads a Rust POU's (RU-24), and checks
   them against the library's Structured Text and the program's types. It refuses, naming the
   family, the kind and the member:
@@ -447,12 +453,14 @@ impl Family for Sockets {
   are the only way library code names a member. The build finds the number of each of them in every
   type that the program's instances have (specification 44 NX-25) and writes these numbers into
   generated layer 3, so that no scan searches for a name.
-- **Its methods:** `exchange`, `renumber`, `operation`, `stop` and `retire`, and `convert` exactly
-  when the family declares `converts_from`. The build refuses a family without one of them, and a
-  type with `#[trust_family]` that `families!` does not list.
+- **Its methods:** `exchange`, `renumber`, `operation`, `stop` and `retire`, which the compiler asks
+  of every family. `convert` is the one method of a trait of its own, `Converts`, which a family
+  implements exactly when it declares `converts_from`: the compiler refuses the one without the
+  other. The build refuses a type with `#[trust_family]` that `families!` does not list.
 
 **RU-94. Its records.** `Family::Shared` and `Family::Instance` derive `State` of `trust-plc`, a
-sealed trait that only its derive implements. A `State` type is a `#[repr(C)]` structure whose
+trait that library code implements only through its derive; `()` is the shared record of a family
+that has none. A `State` type is a `#[repr(C)]` structure whose
 fields are integers, `f32`, `f64`, the SDK's `Handle` (a `#[repr(transparent)]` `u32`), fixed
 arrays of these and other `State` types, with no padding anywhere, which the derive checks field by
 field. So any bytes are a value of the type, and bytes that are all zero are the starting state
@@ -462,20 +470,20 @@ Only the interface crate (specification 44 §6.9) turns the kernel's bytes into 
 at most one mutable borrow of a record at a time, so library code holds no `unsafe` (RU-20).
 
 **RU-95. The calls.** Generated layer 3 turns each call of the kernel into a call of one method,
-with a context that lends what that call may use, for the call only (NX-25). Every context gives the
-number of instances, their identifiers in the order of NX-24, each instance's kind as its bit, and
-the runtime's monotonic time when the call began; `instances()` walks them all in that order,
-whatever their kinds. A record can keep an instance's number, and `instance(number)` gives the
-instance back, or none for a number that no instance has.
+with the family's records and a context that lends what that call may use, for the call only (NX-25).
+Every context gives `instances()`, the family's instances in the order of NX-24, whatever their
+kinds; `kind(id)`, an instance's kind as its bit; `now_ns()`, the runtime's monotonic time when the
+call began; and `fault` (below). A record can keep an instance's number, and `instance(number)`
+gives the instance back, or none for a number that no instance has.
 
-| Method | The kernel's call | Its context also gives |
-|---|---|---|
-| `exchange` | the exchange (NX-26), `call` bits 0 and 1 | the records to read and write; `read` of a member and `write` of an `Out`; `buffer`, which binds an instance's `Buf` for the call to a token with its length, read and written by byte ranges; `stage`; `wake`; `continues`, the instance of the running program that an online change continued in an instance, or none; whether this is the first exchange since a start or since an online change; the cycle's logical time |
-| `renumber` | the exchange with `call` bit 2 (NX-26, NX-29) | the new program's records to read and write; `continues`; `close`, which stages a handle of the family's own in form 4 |
-| `operation` | the operation (NX-27) | the records to read and write; the reasons for the call; `deadline` and `more`; the system families |
-| `stop` | the lifecycle's Stop (NX-29) | the records to read; `stage`; at a stop, a restart or a removal, the system families |
-| `retire` | the lifecycle's Retire (NX-29) | the records to read; the instance it retires; `stage` |
-| `convert` | the lifecycle's Convert (NX-29) | the new program's records to read and write; the running program's records as bytes, with their version; `continues` |
+| Method | The kernel's call | Its records | Its context also gives |
+|---|---|---|---|
+| `exchange` | the exchange (NX-26), `call` bits 0 and 1 | to read and write | `read` of a member and `write` of an `Out`; `member` (below); `buffer`, which binds an instance's `Buf` for the call to a token with its length, and `buffer_read` and `buffer_write` of its bytes from an offset; `stage`; `wake`; `continues`, the number of the running program's instance that an online change continued in an instance, or none; `first_since_start` and `first_since_change`; `logical_ns`, the cycle's logical time |
+| `renumber` | the exchange with `call` bit 2 (NX-26, NX-29) | the new program's, to read and write | `continues`; `close`, which stages a handle of the family's own in form 4 |
+| `operation` | the operation (NX-27) | to read and write | `called_for`, whether a reason holds for the call; `run_at`, when it must run next: of the times that one call names, for several instances, the earliest; `more`; the system families |
+| `stop` | the lifecycle's Stop (NX-29) | to read | `stage`; at a stop, a restart or a removal, the system families |
+| `retire` | the lifecycle's Retire (NX-29) | to read | `retired`, the instance it retires; `stage` |
+| `convert`, of `Converts` | the lifecycle's Convert (NX-29) | the new program's, to read and write | `previous`, the running program's records as the types that they had in its version, found by an instance's number; `previous_version`; `continues` |
 
 - **The order across kinds:** the exchange serves its instances in their order, whatever their kinds
   (NX-26), so that two blocks whose buffers overlap see each other's effects as today. A kind's own
@@ -483,8 +491,9 @@ instance back, or none for a number that no instance has.
 - **Optional members:** `member` gives an optional member as an instance has it, for `read` or
   `write`, or `None` when the instance's own type does not have it, which is neither a fault nor a
   misuse.
-- **Records beside calls:** `split` lends the exchange's records and the kernel's functions apart, so
-  that a call passes the bytes of a record on without a copy.
+- **Records beside calls:** a method receives its records and its context apart, so that a call of the
+  kernel passes the bytes of a record on without a copy. The records lend one record at a time to
+  write, and none beside it.
 - **Buffers:** `buffer` gives the kernel's results 8 to 12 (`NULL`, no variable, another generation,
   an area that keeps nothing, outside its area) as a `BufferError`, which the family reports as its
   block's result, as Comm's `NoBuffer` (specification 49 §7), never as a fault. A token is valid
