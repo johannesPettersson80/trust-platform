@@ -185,7 +185,12 @@ where
     fn restart_in_place(&mut self, mode: RestartMode) -> Result<(), RuntimeError> {
         // A recording ends at a restart (specification 48 RU-59).
         self.end_trace(TraceEnd::Restarted);
+        // A fault that its library code holds is the program's that ran, so it comes first
+        // (specification 44 NX-29).
+        let decision = FaultDecision::from_fault_policy(self.cycle.fault_policy());
+        let _ = self.settle_library(decision);
         let events = self.cycle.restart(mode, RetainSource::Memory)?;
+        self.restart_library();
         // A committed restart clears the previous lifecycle's queued writes and forces, as
         // trust-runtime's `begin_lifecycle` does (specification 11 §6.9.2), and its published debug
         // state (specification 11 §6.13.1); a failed one keeps them, as a failed host restart
@@ -388,6 +393,7 @@ where
         let site = self.program_fault_site();
         let reported =
             self.apply_fault_at(error, site, FaultDecision::from_fault_policy(fault_policy));
+        self.record_later_library_faults();
         match cycle_error_action(watchdog, fault_policy, reported) {
             CycleErrorAction::Restart(reason) => self.automatic_restart(&reason),
             CycleErrorAction::WatchdogHalt(error) => {
@@ -426,7 +432,7 @@ where
 
     /// [`Self::apply_fault`] for a fault that the program raised at `site`, which the fault's
     /// event keeps (specification 11, the fault entry).
-    fn apply_fault_at(
+    pub(super) fn apply_fault_at(
         &mut self,
         error: RuntimeError,
         site: FaultSite,
@@ -598,9 +604,10 @@ where
     }
 
     /// A requested stop of a running, paused or faulted program, as trust-runtime stops it: the
-    /// safe outputs and then the retain save, and the resource is Stopped, or Faulted with the first
-    /// failure; the program has then ended. A stop that succeeds keeps the root fault of a faulted
-    /// program in `last_error` until the next start (specification 34 STATE-08).
+    /// safe outputs, the end of its library code and then the retain save, and the resource is Stopped,
+    /// or Faulted with the first failure; the program has then ended. A stop that succeeds keeps the
+    /// root fault of a faulted program in `last_error` until the next start (specification 34
+    /// STATE-08), also one that its library code held until the stop (specification 44 NX-32).
     fn stop(&mut self) {
         // A recording ends when the resource stops (specification 48 RU-59).
         self.end_trace(TraceEnd::ResourceStopped);
@@ -612,8 +619,16 @@ where
             .cycle
             .apply_safe_outputs()
             .map(|outputs| self.note_safe_state(outputs, time));
+        let held = self.settle_library(FaultDecision {
+            action: FaultAction::Halt,
+            apply_safe_state: false,
+        });
+        if held.is_some() {
+            self.shell.resource.set_last_error(held);
+        }
+        let run_end = safe_state.and(self.end_library_run());
         let retain_save = self.cycle.save_retain();
-        let (next, error) = stop_outcome(safe_state, retain_save);
+        let (next, error) = stop_outcome(run_end, retain_save);
         if let Some(error) = error {
             self.shell.resource.set_last_error(Some(error));
         }

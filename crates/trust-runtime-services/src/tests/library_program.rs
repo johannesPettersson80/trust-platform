@@ -1,6 +1,6 @@
 //! A program with library code for the tests of the cycle, of the loop and of a recording's
 //! allocations (specification 44 §8.11): a hand-written debug image, with stand-ins for its body and
-//! for its block family's exchange and operation.
+//! for its block family's exchange, operation and Stop.
 //!
 //! ```text
 //! PROGRAM Main                                    (* the task Fast of 10 ms *)
@@ -18,13 +18,14 @@
 //! VAR_IN_OUT RxBuffer : ARRAY[*] OF BYTE; END_VAR (* member 2, at 8 *)
 //! ```
 
+use alloc::boxed::Box;
 use alloc::vec;
 use alloc::vec::Vec;
 use core::cell::{Cell, RefCell};
 
 use trust_plc_abi::kernel::{Entry, LibEntry, StandIn, LIBRARY_API};
-use trust_plc_abi::library::{form, Buffer, LibCx};
-use trust_plc_abi::module::{run, stmt, GENERATION};
+use trust_plc_abi::library::{form, lifecycle, Buffer, LibCx};
+use trust_plc_abi::module::{fault, run, stmt, GENERATION};
 use trust_plc_abi::{Cx, FaultCode, KernelApi, RefValue, AREA_INSTANCES};
 use trust_runtime_core::native::image::{
     type_kind, AreaRecord, CodeImage, EntryKind, EntryRecord, FamilyRecord, FileRecord, Image,
@@ -55,17 +56,22 @@ entry!(copying, |cx, areas| {
     Ok(())
 });
 
-entry!(nothing, |_, _| Ok(()));
+entry!(starting, |cx, _| {
+    if INIT_FAULTS.get() {
+        return Err(fault(cx, FaultCode::DivisionByZero, 0, 0, 0));
+    }
+    Ok(())
+});
 
-/// The module: the body at code offset 0, the exchange at 8, the operation at 12 and the
-/// initialization at 32.
+/// The module: the body at code offset 0, the exchange at 8, the operation at 12, the lifecycle at 24
+/// and the initialization at 32.
 pub struct Module;
 
 impl ModuleCode for Module {
     fn entry(&self, offset: u32) -> Option<Entry> {
         match offset {
             0 => Some(Entry::from_fn(copying)),
-            32 => Some(Entry::from_fn(nothing)),
+            32 => Some(Entry::from_fn(starting)),
             _ => None,
         }
     }
@@ -74,6 +80,7 @@ impl ModuleCode for Module {
         match offset {
             8 => Some(LibEntry::standing_in::<Counts>()),
             12 => Some(LibEntry::standing_in::<Operates>()),
+            24 => Some(LibEntry::standing_in::<Stops>()),
             _ => None,
         }
     }
@@ -102,7 +109,7 @@ impl StandIn for Counts {
         assert_eq!((answers, writes), ([0; 3], [0; 3]), "each call is done");
         if limit[0] > 100 {
             cx.fault.stmt = 0;
-            return FaultCode::DivisionByZero as u32;
+            return DIVISION_BY_ZERO;
         }
         0
     }
@@ -114,7 +121,19 @@ std::thread_local! {
     /// What the operation asks for: after how many nanoseconds it is to run again, and whether it
     /// has work left.
     pub static ASKS: Cell<(Option<i64>, bool)> = const { Cell::new((None, false)) };
+    /// Whether the operation ends with a division by zero.
+    pub static OPERATION_FAULTS: Cell<bool> = const { Cell::new(false) };
+    /// Whether the initialization that a restart runs ends with a division by zero.
+    pub static INIT_FAULTS: Cell<bool> = const { Cell::new(false) };
+    /// What the Stop does; nothing when none is set.
+    pub static AT_STOP: RefCell<Option<Stopping>> = const { RefCell::new(None) };
 }
+
+/// What a Stop does: it gets the monotonic clock and gives the code of its fault, 0 for none.
+pub type Stopping = Box<dyn FnMut(i64) -> u32>;
+
+/// The code of a division by zero.
+pub const DIVISION_BY_ZERO: u32 = FaultCode::DivisionByZero as u32;
 
 /// The operation: it notes its call and asks for what the test sets. No test needs 1,000 calls, so a
 /// loop that never leaves the operation ends its test there and does not fill the memory.
@@ -131,7 +150,21 @@ impl StandIn for Operates {
             cx.deadline_ns = cx.now_ns + after;
         }
         cx.more = u32::from(more);
-        0
+        if OPERATION_FAULTS.get() {
+            DIVISION_BY_ZERO
+        } else {
+            0
+        }
+    }
+}
+
+/// The lifecycle: its Stop does what the test sets with [`AT_STOP`].
+struct Stops;
+
+impl StandIn for Stops {
+    fn call(cx: &mut LibCx) -> u32 {
+        assert_eq!(cx.call, lifecycle::STOP);
+        AT_STOP.with_borrow_mut(|stop| stop.as_mut().map_or(0, |stop| stop(cx.now_ns)))
     }
 }
 

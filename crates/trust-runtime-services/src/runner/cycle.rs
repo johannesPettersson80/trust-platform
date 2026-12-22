@@ -337,9 +337,20 @@ pub trait ResourceCycle {
         None
     }
 
+    /// Whether a fault is latched, until a restart. The default latches none.
+    fn faulted(&self) -> bool {
+        false
+    }
+
     /// The operations of the program's library code, which the loop runs between the scans where it
     /// polls its network (specification 44 NX-27). The default has none.
     fn operations(&self) -> Option<&Operations> {
+        None
+    }
+
+    /// The same, for the end of the program's run at a stop and at a restart (specification 44
+    /// NX-29), and for the faults that a runtime records as events (NX-32). The default has none.
+    fn operations_mut(&mut self) -> Option<&mut Operations> {
         None
     }
 

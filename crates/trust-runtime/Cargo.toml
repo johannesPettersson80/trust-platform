@@ -149,6 +149,7 @@ trust-test-support.workspace = true
 proptest.workspace = true
 verification-cases.workspace = true
 trust-runtime-core = { workspace = true, default-features = false, features = ["test-support"] }
+trust-runtime-services = { workspace = true, features = ["test-support"] }
 # The Devices & Connections engine integration test drives the panel engine, which depends on this
 # runtime, against a real `trust-runtime`: a dev edge only, so no firmware build resolves it.
 trust-devices.workspace = true

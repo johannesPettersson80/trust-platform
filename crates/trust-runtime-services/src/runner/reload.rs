@@ -165,7 +165,9 @@ where
         if self.loader.is_some() && self.shell.install.newer_container().map_err(scan_failure)? {
             return self.reload(mode);
         }
-        self.cycle.restart(mode, RetainSource::Checkpoint)
+        let events = self.cycle.restart(mode, RetainSource::Checkpoint)?;
+        self.restart_library();
+        Ok(events)
     }
 
     /// Starts the installed program at the device's boot (specification 34 STATE-08): the loop, built

@@ -1,7 +1,8 @@
 //! Library code in the kernel (specification 44 §8.11): the memory of a program's block families
 //! ([`FamilyMemory`], NX-23), a call of a part of a family ([`Family::call`], NX-25) with the
 //! kernel's functions that the part may call while it runs, and an installed program's families
-//! ([`LibraryCode`]): their exchange with the program (NX-26) and their operations (NX-27).
+//! ([`LibraryCode`]): their exchange with the program (NX-26), their operations (NX-27) and the end of
+//! a run (NX-29).
 
 use alloc::vec::Vec;
 
@@ -19,13 +20,17 @@ use crate::error::RuntimeError;
 mod area;
 mod calls;
 mod exchange;
+mod lifecycle;
 mod names;
 mod operation;
 
 pub use area::{Family, FamilyMemory, Staged};
 use calls::Calls;
 pub use exchange::{FamilyFault, Nowhere, Publication};
+pub use lifecycle::{CallWatch, Unwatched};
 pub use names::Names;
+#[cfg(any(test, feature = "test-support"))]
+pub use operation::Idle;
 pub use operation::{OperationCall, OperationEnd};
 
 /// The library code of an installed program: its families, each with its entries and its memory.
@@ -41,6 +46,11 @@ pub struct LibraryCode {
     turn: usize,
     /// The faults of operations that the next quiescing decides, in the order they came (NX-32).
     held: Vec<FamilyFault>,
+    /// The faults that came after the program's, for the runtime's events, in the order they came.
+    later: Vec<FamilyFault>,
+    /// Whether an exchange point has reached the families since the program started, which is what a
+    /// stop or a restart then ends (NX-29).
+    running: bool,
 }
 
 /// One family of an installed program.
@@ -49,12 +59,14 @@ struct FamilyCode {
     memory: Option<FamilyMemory>,
     exchange: LibEntry,
     operation: LibEntry,
+    lifecycle: LibEntry,
     /// Why its operation is to run, one bit each ([`reason`](trust_plc_abi::library::reason)): it
     /// stays until the kernel calls the operation (NX-27).
     reasons: u32,
     /// The deadline that its operation wrote last.
     deadline_ns: Option<i64>,
-    /// Whether a fault ended its operation, which the kernel then calls no more (NX-32).
+    /// Whether the kernel calls its operation no more: a fault ended it (NX-32), a call of it did not
+    /// return and that is decided (NX-33), or the program's run has ended (NX-29).
     ended: bool,
 }
 
@@ -84,6 +96,7 @@ impl LibraryCode {
                 memory: Some(FamilyMemory::new(image, index).map_err(unread)?),
                 exchange: entry(EntryKind::LibraryExchange)?,
                 operation: entry(EntryKind::LibraryOperation)?,
+                lifecycle: entry(EntryKind::LibraryLifecycle)?,
                 reasons: 0,
                 deadline_ns: None,
                 ended: false,
@@ -91,11 +104,15 @@ impl LibraryCode {
         };
         let families = (0..count).map(family).collect::<Result<Vec<_>, _>>()?;
         Ok(Self {
+            // Each family's operation can fault once in a run, so a scan's exchange point allocates
+            // nothing for them.
             held: Vec::with_capacity(families.len()),
+            later: Vec::with_capacity(families.len()),
             families,
             names: Names::new(image).map_err(unread)?,
             first: FIRST_SINCE_START,
             turn: 0,
+            running: false,
         })
     }
 

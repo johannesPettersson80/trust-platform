@@ -167,12 +167,13 @@ fn run_resource_loop_core<C, F>(
             match runner.restart_or_reload(mode) {
                 Ok(()) => {
                     restarts.reset();
-                    faulted::clear_recovered_fault(&supervision, &last_error);
+                    shared.started_again(paused);
                     faulted::restart_ran(&runner, mode);
                 }
                 // A restart that failed halts the resource, whose faulted wait answers from here
                 // on: the resource is faulted before the slot empties, as after any restart.
                 Err(err) => {
+                    let err = failed_restart(&mut runner, err);
                     set_resource_state(&state, ResourceState::Faulted);
                     faulted::restart_ran(&runner, mode);
                     if halt(&mut runner, &shared, &mut restarts, err) == Next::Exit {
@@ -274,6 +275,21 @@ struct LoopShared<'a> {
     supervision: &'a Arc<supervisor::ScanSupervision>,
 }
 
+impl LoopShared<'_> {
+    /// Shows a resource whose program a restart started again: it keeps a pause and has no fault. The
+    /// supervisor had faulted it when a Stop of its library code did not return in time (specification
+    /// 44 NX-33).
+    fn started_again(&self, paused: bool) {
+        faulted::clear_recovered_fault(self.supervision, self.last_error);
+        let state = if paused {
+            ResourceState::Paused
+        } else {
+            ResourceState::Running
+        };
+        set_resource_state(self.state, state);
+    }
+}
+
 /// What the scan loop does after a fault was handled.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Next {
@@ -346,10 +362,6 @@ fn handle_cycle_error<C: Clock + Clone>(
     runner.runtime.end_trace(TraceEnd::Faulted);
     runner.runtime.fault_flight();
     match cycle_error_action(watchdog, runner.runtime.fault_policy(), err) {
-        // No automatic restart runs beside a call that did not return (specification 44 NX-33).
-        CycleErrorAction::Restart(reason) if shared.supervision.operation_is_hung() => {
-            halt(runner, shared, restarts, reason)
-        }
         CycleErrorAction::Restart(reason) => retry_or_wait(runner, shared, restarts, &reason),
         CycleErrorAction::WatchdogHalt(watchdog_err) => {
             let err = runner.runtime.watchdog_fault(watchdog_err);
@@ -542,6 +554,19 @@ fn sleep_one_interval<C: Clock + Clone>(runner: &ResourceRunner<C>, from: Durati
     sleep_unless_hung(runner, deadline);
 }
 
+/// The fault of a running resource whose restart failed with `error`: the watchdog's, when the restart
+/// waited for an operation that did not return (specification 44 NX-33).
+fn failed_restart<C: Clock + Clone>(
+    runner: &mut ResourceRunner<C>,
+    error: RuntimeError,
+) -> RuntimeError {
+    let Some(hang) = runner.runtime.abandoned_restart() else {
+        return error;
+    };
+    runner.runtime.fault_flight();
+    hang
+}
+
 fn try_automatic_restart<C: Clock + Clone>(
     runner: &mut ResourceRunner<C>,
     automatic_restarts: &mut AutomaticRestartLimiter,
@@ -559,7 +584,7 @@ fn try_automatic_restart<C: Clock + Clone>(
         }
     };
     if let Err(restart_err) = runner.restart(crate::RestartMode::Warm) {
-        set_last_error(last_error, restart_err);
+        set_last_error(last_error, failed_restart(runner, restart_err));
         set_resource_state(state, ResourceState::Faulted);
         return false;
     }

@@ -340,18 +340,28 @@ pub(super) fn global(offset: u32, extent: u32) -> RefValue {
 }
 
 /// NX-23, NX-24: before its first call a family's state is all zero, its queue is empty, each
-/// instance has its kind and continues none. Catches records that start with what memory held and
-/// kinds left 0 (both instances are of kind 1).
+/// instance has its kind and continues none; and so it is again after a restart (NX-29). Catches
+/// records that start with what memory held or with the last run's, and kinds left 0 or taken away
+/// (both instances are of kind 1).
 #[test]
 fn a_familys_new_memory_holds_the_kinds_and_nothing_else() {
     let memory = Memory::new();
     let mut area = FamilyMemory::new(&memory.image(), 0).unwrap();
-    let family = area.family();
-    // The shared record of 16 bytes and two records of 8 (the sample's family).
-    assert_eq!(family.state, [0; 32]);
-    assert_eq!(family.kinds, [1u32.to_ne_bytes(); 2]);
-    assert_eq!(family.continues, [NO_INSTANCE.to_ne_bytes(); 2]);
-    assert_eq!(family.staged().count(), 0);
+    for restarted in [false, true] {
+        if restarted {
+            let mut family = area.family();
+            family.state.fill(7);
+            family.continues.fill([0; 4]);
+            assert!(family.queue.stage(0, form::EVENT, &[7]));
+            area.start_again();
+        }
+        let family = area.family();
+        // The shared record of 16 bytes and two records of 8 (the sample's family).
+        assert_eq!(family.state, [0; 32]);
+        assert_eq!(family.kinds, [1u32.to_ne_bytes(); 2]);
+        assert_eq!(family.continues, [NO_INSTANCE.to_ne_bytes(); 2]);
+        assert_eq!(family.staged().count(), 0);
+    }
     assert_eq!(
         FamilyMemory::new(&memory.image(), 1).err(),
         Some(RuntimeError::InvalidBundle(

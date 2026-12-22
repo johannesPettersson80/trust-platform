@@ -35,8 +35,7 @@ use trust_runtime_core::memory::Generation;
 use trust_runtime_core::native::fault_place::RaisedFault;
 use trust_runtime_core::native::image::BACKGROUND_PRIORITY;
 use trust_runtime_core::native::library_code::FamilyFault;
-use trust_runtime_core::native::program::{ModuleCode, NativeProgram, NoHooks, ScanHooks};
-use trust_runtime_core::native::stop::Stop;
+use trust_runtime_core::native::program::{ModuleCode, NativeProgram, NoHooks};
 use trust_runtime_core::native::tool::MethodCallError;
 use trust_runtime_core::native::variables::{CompiledAccessPoint, CompiledVariables};
 use trust_runtime_core::ports::{MonotonicClock, MonotonicInstant, TimeSpan};
@@ -251,6 +250,16 @@ impl<'i, C: MonotonicClock, I: ProcessIo, K: ModuleCode, H: CompiledHold, R: Cyc
         self.library.set_worker(worker);
     }
 
+    /// Test support only: gives the program `library`, which stands in for its library code, as a
+    /// program loaded with it has it before its first cycle.
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn set_library_for_test(
+        &mut self,
+        library: trust_runtime_core::native::library_code::LibraryCode,
+    ) {
+        self.library = Operations::new(library);
+    }
+
     /// This cycle, which counts the allocator operations of each scan's program with
     /// `operations`, the platform's count in 32 bits that wrap, which must allocate nothing
     /// (specification 34, "The allocation count").
@@ -384,6 +393,32 @@ impl<'i, C: MonotonicClock, I: ProcessIo, K: ModuleCode, H: CompiledHold, R: Cyc
         result.map_err(|fault| fault.fault.error)
     }
 
+    /// Restarts the program for [`ResourceCycle::restart`], and gives the retained values that it
+    /// dropped or migrated.
+    fn restart_program(
+        &mut self,
+        mode: RestartMode,
+        source: RetainSource,
+    ) -> Result<Vec<RetainApplyEvent>, RuntimeError> {
+        match (mode, source) {
+            (RestartMode::Cold, _) => {
+                self.program.cold_start(Duration::ZERO)?;
+                Ok(Vec::new())
+            }
+            (RestartMode::Warm, RetainSource::Checkpoint) => {
+                let snapshot = match self.retain.as_mut() {
+                    Some(retain) => retain.recover()?,
+                    None => RetainSnapshot::default(),
+                };
+                self.program.warm_start_from(Duration::ZERO, &snapshot)
+            }
+            (RestartMode::Warm, RetainSource::Memory) => {
+                self.program.warm_start(Duration::ZERO)?;
+                Ok(Vec::new())
+            }
+        }
+    }
+
     /// The scan of [`ResourceCycle::run_scan`] and, with `replay`, of [`ResourceCycle::replay_scan`]:
     /// the trace's activations and input image (specification 48 RU-60) in place of the tasks due
     /// and the drivers' read.
@@ -428,7 +463,7 @@ impl<'i, C: MonotonicClock, I: ProcessIo, K: ModuleCode, H: CompiledHold, R: Cyc
             None => {}
         }
         observer.on_compiled_access(CompiledAccessPoint::AfterExchange, now, &mut self.program)?;
-        let mut phases = TaskPhases {
+        let mut phases = phases::TaskPhases {
             observer: &mut *observer,
             now,
             images: &self.images,
@@ -663,21 +698,12 @@ impl<C: MonotonicClock, I: ProcessIo, K: ModuleCode, H: CompiledHold, R: CycleRe
         let generation = self.generation.next().ok_or(RuntimeError::Overflow)?;
         self.restore_outputs();
         self.library_fault = None;
-        let events = match (mode, source) {
-            (RestartMode::Cold, _) => {
-                self.program.cold_start(Duration::ZERO)?;
-                Vec::new()
-            }
-            (RestartMode::Warm, RetainSource::Checkpoint) => {
-                let snapshot = match self.retain.as_mut() {
-                    Some(retain) => retain.recover()?,
-                    None => RetainSnapshot::default(),
-                };
-                self.program.warm_start_from(Duration::ZERO, &snapshot)?
-            }
-            (RestartMode::Warm, RetainSource::Memory) => {
-                self.program.warm_start(Duration::ZERO)?;
-                Vec::new()
+        let events = match self.restart_program(mode, source) {
+            Ok(events) => events,
+            Err(error) => {
+                // The program is as it was, and its operations run on (specification 44 NX-29).
+                self.library.go_on();
+                return Err(error);
             }
         };
         self.program.copy_images(&mut self.images);
@@ -834,8 +860,16 @@ impl<C: MonotonicClock, I: ProcessIo, K: ModuleCode, H: CompiledHold, R: CycleRe
             .unwrap_or_else(|| self.program.raised_fault())
     }
 
+    fn faulted(&self) -> bool {
+        self.fault.is_some()
+    }
+
     fn operations(&self) -> Option<&Operations> {
         Some(&self.library)
+    }
+
+    fn operations_mut(&mut self) -> Option<&mut Operations> {
+        Some(&mut self.library)
     }
 
     /// The program's memory between scans, with the sources of its statement table, once the loop
@@ -850,147 +884,17 @@ impl<C: MonotonicClock, I: ProcessIo, K: ModuleCode, H: CompiledHold, R: CycleRe
     }
 }
 
-/// The task phases of one scan, forwarded to the loop's observer with the image's task numbered as
-/// the cycle's [`ResourceCycle::tasks`] number it. The first error the observer returns ends the
-/// forwarding and fails the scan once the program returns. With the platform's allocator count,
-/// it counts the observer's own operations, which are not the program's.
-struct TaskPhases<'h, 'o, H> {
-    observer: &'h mut (dyn CycleHooks + 'o),
-    now: Duration,
-    images: &'h FlatImages,
-    task_index: &'h [Option<usize>],
-    error: Option<RuntimeError>,
-    operations: Option<fn() -> u32>,
-    observer_operations: u32,
-    debug: &'h debug::CompiledDebug<H>,
-    /// The library code, whose operations run on while a debugger holds the scan.
-    library: &'h Operations,
-    clock: &'h dyn MonotonicClock,
-}
-
-impl<H> TaskPhases<'_, '_, H> {
-    /// Forwards the phase of image task `task`: `phase` of its index among the cycle's tasks, or
-    /// `background` for the image's background task, which runs the programs outside every task.
-    fn forward(
-        &mut self,
-        task: usize,
-        phase: impl FnOnce(usize) -> CyclePhase,
-        background: Option<CyclePhase>,
-    ) {
-        let phase = match self.task_index.get(task) {
-            Some(Some(index)) => phase(*index),
-            Some(None) => match background {
-                Some(phase) => phase,
-                None => return,
-            },
-            None => return,
-        };
-        self.report(phase);
-    }
-
-    /// Reports `phase` to the observer, unless an earlier phase failed the scan; the observer's
-    /// allocations are counted apart from the program's.
-    fn report(&mut self, phase: CyclePhase) {
-        if self.error.is_some() {
-            return;
-        }
-        let before = self.operations.map(|operations| operations());
-        let result = self
-            .observer
-            .on_compiled_phase(phase, self.now, self.images);
-        if let Some((before, after)) = before.zip(self.operations.map(|operations| operations())) {
-            self.observer_operations = self
-                .observer_operations
-                .wrapping_add(after.wrapping_sub(before));
-        }
-        if let Err(error) = result {
-            self.error = Some(error);
-        }
-    }
-}
-
-impl<H: CompiledHold> ScanHooks for TaskPhases<'_, '_, H> {
-    fn task_overrun(&mut self, task: usize, missed: u64) {
-        self.forward(
-            task,
-            |index| CyclePhase::TaskOverrun { index, missed },
-            None,
-        );
-    }
-
-    fn task_started(&mut self, task: usize) {
-        self.forward(
-            task,
-            CyclePhase::TaskStart,
-            Some(CyclePhase::BackgroundStart),
-        );
-    }
-
-    fn task_finished(&mut self, task: usize) {
-        self.forward(task, CyclePhase::TaskEnd, Some(CyclePhase::BackgroundEnd));
-    }
-
-    fn program_started(&mut self, entry: usize) {
-        self.report(CyclePhase::ProgramStart(entry));
-    }
-
-    fn program_finished(&mut self, entry: usize) {
-        self.report(CyclePhase::ProgramEnd(entry));
-    }
-
-    /// A task's boundary reaches the observer as the access point `TaskStart` or `TaskEnd` of the
-    /// task's number among the cycle's tasks, `None` for the image's background task (specification
-    /// 44 §13.3), unless an earlier phase failed the scan; the observer's allocations are counted
-    /// apart from the program's.
-    fn task_boundary(
-        &mut self,
-        task: usize,
-        start: bool,
-        variables: &mut dyn CompiledVariables,
-    ) -> Result<(), RuntimeError> {
-        if self.error.is_some() {
-            return Ok(());
-        }
-        let Some(index) = self.task_index.get(task).copied() else {
-            return Ok(());
-        };
-        let point = if start {
-            CompiledAccessPoint::TaskStart(index)
-        } else {
-            CompiledAccessPoint::TaskEnd(index)
-        };
-        let before = self.operations.map(|operations| operations());
-        let result = self.observer.on_compiled_access(point, self.now, variables);
-        if let Some((before, after)) = before.zip(self.operations.map(|operations| operations())) {
-            self.observer_operations = self
-                .observer_operations
-                .wrapping_add(after.wrapping_sub(before));
-        }
-        result
-    }
-
-    /// A statement whose bit is set stops (specification 44 §13.2): the debugger decides there,
-    /// and holds the scan while the loop serves the link. The Live Values queued during a hold
-    /// reach the program when it ends, before the statement runs, as at a cycle start; the
-    /// statements are then armed as the debugger gives them for the rest of the scan.
-    fn on_stop(&mut self, stop: &mut Stop<'_>) -> Result<(), RuntimeError> {
-        if self.debug.at_stop(stop, self.library, self.clock)? {
-            self.observer
-                .on_compiled_access(CompiledAccessPoint::HoldEnd, self.now, stop)?;
-        }
-        self.debug.arm_stop(stop);
-        Ok(())
-    }
-}
-
 mod change;
 mod debug;
 #[cfg(test)]
 mod library_tests;
 #[cfg(test)]
+mod lifecycle_tests;
+#[cfg(test)]
 mod loop_tests;
 #[cfg(test)]
 mod operation_tests;
+mod phases;
 #[cfg(test)]
 mod retain_tests;
 #[cfg(test)]

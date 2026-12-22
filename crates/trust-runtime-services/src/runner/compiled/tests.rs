@@ -344,7 +344,7 @@ fn name_tables(writer: &mut ImageWriter, strings: &mut StringPool, debug: bool) 
 #[derive(Default)]
 pub(super) struct Driven {
     pub(super) outputs: Vec<Vec<u8>>,
-    safe: Vec<Vec<u8>>,
+    pub(super) safe: Vec<Vec<u8>>,
 }
 
 /// Drivers with no input, which record what they drive.

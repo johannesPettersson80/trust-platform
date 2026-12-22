@@ -15,7 +15,9 @@ pub struct ResourceRunner<C: Clock + Clone> {
     simulation: LiveSimulation,
     thread_init_hook: Option<Arc<dyn Fn() -> Result<(), RuntimeError> + Send + Sync>>,
     hang_action: crate::watchdog::HangAction,
-    /// The thread that checks the scan and the operations, while the watchdog is enabled.
+    /// The supervision of the thread that the runner runs in, once it is spawned.
+    supervision: Option<Arc<supervisor::ScanSupervision>>,
+    /// The thread that checks the supervision, while the watchdog is enabled.
     hang_supervisor: Option<supervisor::HangSupervisor>,
     program_loader: Option<ProgramLoader>,
     /// Whether the next restart loads the installed program instead of restarting the one in the
@@ -62,6 +64,7 @@ impl<C: Clock + Clone> ResourceRunner<C> {
             simulation: LiveSimulation::default(),
             thread_init_hook: None,
             hang_action: crate::watchdog::HangAction::default(),
+            supervision: None,
             hang_supervisor: None,
             program_loader: None,
             reload_required: false,
@@ -205,9 +208,17 @@ impl<C: Clock + Clone> ResourceRunner<C> {
 
     /// Restart the runtime while preserving the runner's live clock baseline.
     pub fn restart(&mut self, mode: crate::RestartMode) -> Result<(), RuntimeError> {
-        self.runtime.restart(mode)?;
+        let calls = self.library_calls();
+        self.runtime.restart_watched(mode, &calls)?;
         self.recreate_plants();
         self.continue_after_restart();
+        // A Stop of library code that returned only after the supervisor had declared the thread hung:
+        // the watchdog acts on the program that has started again, and its action `restart` is this
+        // restart (specification 44 NX-33).
+        let action = self.runtime.watchdog_policy().action;
+        if calls.declared_hung() && action != crate::watchdog::WatchdogAction::Restart {
+            return Err(self.runtime.watchdog_timeout());
+        }
         Ok(())
     }
 
@@ -376,6 +387,7 @@ impl<C: Clock + Clone> ResourceRunner<C> {
         let (cmd_tx, cmd_rx) = command_channel();
         let mut runner = self;
         runner.command_rx = Some(cmd_rx);
+        runner.supervision = Some(supervision.clone());
         // The exchange the program's `Hmi.Display` calls serve (specification 39, §18 Phase 5): the
         // runtime's own, or a new one that the runtime and the handle share.
         let hmi = runner.runtime.hmi_exchange().unwrap_or_else(|| {

@@ -6,7 +6,8 @@
 use std::sync::{Arc, Mutex};
 use std::time::Duration as StdDuration;
 
-use trust_plc_abi::kernel::StandIn;
+use trust_plc_abi::kernel::{LibEntry, StandIn};
+use trust_runtime_core::native::library_code::Idle;
 use trust_runtime_services::runner::OperationWorker;
 
 use super::{
@@ -17,20 +18,20 @@ use crate::debug::DebugControl;
 use crate::error::RuntimeError;
 use crate::harness::TestHarness;
 use crate::io::{IoAddress, IoDriver, IoSafeState};
-use crate::runtime::communication_worker::stand_ins::{gated, lend, wait_until, Gate};
+use crate::runtime::communication_worker::stand_ins::{gated, install, lend, wait_until, Gate};
 use crate::value::{Duration, Value};
 use crate::watchdog::{FaultPolicy, HangAction, WatchdogAction, WatchdogPolicy};
 use crate::{CompiledRuntime, RestartMode};
 
 /// The program's output, and the safe value of the same output.
-const DRIVEN: u8 = 1;
-const SAFE: u8 = 2;
+pub(super) const DRIVEN: u8 = 1;
+pub(super) const SAFE: u8 = 2;
 
 /// The name of the operation in a message.
 const OPERATION: &str = "operation of the family 'sockets' of the library 'Comm'";
 
 /// A watchdog of 50 ms with `action`.
-fn watchdog(action: WatchdogAction) -> WatchdogPolicy {
+pub(super) fn watchdog(action: WatchdogAction) -> WatchdogPolicy {
     WatchdogPolicy {
         enabled: true,
         timeout: Duration::from_millis(50),
@@ -39,21 +40,21 @@ fn watchdog(action: WatchdogAction) -> WatchdogPolicy {
 }
 
 /// How the resource of a test runs.
-struct Setup<'a> {
-    watchdog: WatchdogPolicy,
-    fault_policy: FaultPolicy,
-    interval: Duration,
-    debug: Option<&'a DebugControl>,
+pub(super) struct Setup<'a> {
+    pub(super) watchdog: WatchdogPolicy,
+    pub(super) fault_policy: FaultPolicy,
+    pub(super) interval: Duration,
+    pub(super) debug: Option<&'a DebugControl>,
     /// Where the operation waits beside whose first call the driver fails at its first image, which
     /// faults the program.
-    fails_beside: Option<&'static Gate>,
+    pub(super) fails_beside: Option<&'static Gate>,
     /// Where the driver waits with its first image, which holds the first scan.
-    waits_at: Option<&'static Gate>,
+    pub(super) waits_at: Option<&'static Gate>,
 }
 
 impl Setup<'_> {
     /// A resource with `watchdog` that scans every 5 ms and is to restart after a fault.
-    fn under(watchdog: WatchdogPolicy) -> Self {
+    pub(super) fn under(watchdog: WatchdogPolicy) -> Self {
         Self {
             watchdog,
             fault_policy: FaultPolicy::Restart,
@@ -91,17 +92,27 @@ impl IoDriver for Outputs {
     }
 }
 
-/// A running resource with a program that drives [`DRIVEN`], a watchdog of 50 ms, and an operation that
-/// stands in for one of its library code.
-struct Resource {
-    handle: ResourceHandle<StdClock>,
-    control: ResourceControl<StdClock>,
+/// A running resource with a program that drives [`DRIVEN`], and with library code that stands in for
+/// the program's own.
+pub(super) struct Resource {
+    pub(super) handle: ResourceHandle<StdClock>,
+    pub(super) control: ResourceControl<StdClock>,
     outputs: Arc<Mutex<Vec<u8>>>,
-    restart: Arc<Mutex<Option<RestartMode>>>,
+    pub(super) restart: Arc<Mutex<Option<RestartMode>>>,
 }
 
 impl Resource {
+    /// The resource whose program has the operation `S`, and a Stop that does nothing.
     fn start<S: StandIn>(setup: Setup<'_>) -> Self {
+        let entries = [
+            LibEntry::standing_in::<S>(),
+            LibEntry::standing_in::<Idle>(),
+        ];
+        Self::with_library(entries, setup)
+    }
+
+    /// The resource whose program has the operation and the Stop `entries`.
+    pub(super) fn with_library([operation, stop]: [LibEntry; 2], setup: Setup<'_>) -> Self {
         let source =
             "PROGRAM Main\nVAR\n Lamps AT %QB0 : BYTE;\nEND_VAR\nLamps := 1;\nEND_PROGRAM\n";
         let mut runtime = TestHarness::from_source(source)
@@ -123,8 +134,7 @@ impl Resource {
         if let Some(debug) = setup.debug {
             runtime.set_debug_control(debug.clone());
         }
-        let operation = lend::<S>(runtime.communication_worker(), OPERATION);
-        runtime.set_operations_for_test(operation);
+        install(&mut runtime, &[operation], &[OPERATION], stop);
         let restart = Arc::new(Mutex::new(None));
         let handle = ResourceRunner::new(runtime, StdClock::new(), setup.interval)
             .with_restart_signal(Arc::clone(&restart))
@@ -138,12 +148,12 @@ impl Resource {
         }
     }
 
-    fn last_output(&self) -> Option<u8> {
+    pub(super) fn last_output(&self) -> Option<u8> {
         self.outputs.lock().expect("the outputs").last().copied()
     }
 
     /// Asks for a warm restart, as the control plane does, and waits until the scan thread took it.
-    fn ask_for_a_restart(&self) {
+    pub(super) fn ask_for_a_restart(&self) {
         *self.restart.lock().expect("the restart signal") = Some(RestartMode::Warm);
         wait_until("the scan thread takes the restart", || {
             self.restart.lock().expect("the restart signal").is_none()
@@ -161,8 +171,12 @@ impl Resource {
         assert_eq!(self.control.send_command(policies), Ok(()));
     }
 
-    fn end(mut self, gate: &Gate) {
+    fn end(self, gate: &Gate) {
         gate.open();
+        self.stop();
+    }
+
+    pub(super) fn stop(mut self) {
         self.handle.stop();
         self.handle.join().expect("the scan thread ends");
     }
@@ -196,8 +210,8 @@ fn a_hung_operation_drives_the_safe_outputs_and_no_restart_runs() {
 gated!(Restarts, RESTARTS);
 
 /// NX-33: no automatic restart runs beside a hung call, though the watchdog's action and the fault
-/// policy ask for one: the resource is faulted with the watchdog's fault itself, not with the limit
-/// of the restarts, and scans no more. Catches three warm restarts that each run library code again.
+/// policy ask for one: the restart is refused with the watchdog's fault, which the resource keeps, and
+/// it scans no more. Catches three warm restarts that each run library code again.
 #[test]
 fn no_automatic_restart_runs_beside_a_hung_operation() {
     let resource = Resource::start::<Restarts>(Setup::under(watchdog(WatchdogAction::Restart)));

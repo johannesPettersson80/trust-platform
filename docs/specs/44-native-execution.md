@@ -1,6 +1,6 @@
 # 44 — Native execution: compiled programs and the kernel
 
-- **Status:** 0.96 (0.1 approved by the owner on 22 October 2026, "implement the checklist"; 0.2 to
+- **Status:** 0.97 (0.1 approved by the owner on 22 October 2026, "implement the checklist"; 0.2 to
   0.9 make exact what the implementation of milestones M1 and M2 decided within that design,
   Appendix B; the kernel interface version 2 of 0.7 approved by the owner on 23 October 2026; the
   release images of 0.10 and the M5 request context chosen by the owner on 23 October 2026; the
@@ -2286,7 +2286,7 @@ pub struct LibApi {
 | `answer` | the answer and its length | Kept for the diagnosis (NX-31) | no part |
 
 - **What each part receives** (specification 52 RC-10): the system families go only to the
-  operation and to Stop at a stop, a restart or a removal (NX-29). `systems` lists the system
+  operation and to Stop at a stop or a restart (NX-29). `systems` lists the system
   families that the runtime implements, each with its id, its version and its table. The step that
   brings a system family gives them (specification 52 RC-12: `net` in step 3). No scan,
   initialization or tool entry receives a `LibCx`, and no part of library code receives a `Cx`.
@@ -2388,7 +2388,10 @@ in form 4, is misuse. The exchange works on the blocks only through
   connection's history (specification 49 §8 item 2).
 
 The exchange's time counts in the cycle, under the watchdog (NX-33). While the debugger holds the
-program, or while the program is faulted, no scan starts, so no exchange runs.
+program, or while the program is faulted, no scan starts, so no exchange runs. A stepped scan
+(`cycle.step`, specification 11 §6.8.1) has no exchange point: it runs a stopped program, whose run has
+ended (NX-29), and samples and drives nothing, so no library code runs in it. The blocks keep what the
+last exchange wrote, or their starting values after the step's restart.
 
 **NX-27. The operation.** The kernel's communication scheduler calls a family's operation outside
 the scans while its program is installed and started: its first call, with reason bit 3, comes after
@@ -2415,12 +2418,12 @@ engine keeps its connections through them (specification 49 §4 item 7).
   reads and writes only its family's state block and calls only the system families, never `LibApi`,
   so what it produces reaches the blocks and the tools through its exchange. It then writes
   `deadline_ns` and `more`.
-- **Quiescing:** at an exchange point, a stop, a restart, a removal and step 4 of an online change,
-  the kernel quiesces the program's operations: it starts no further call of them, waits until the
+- **Quiescing:** at an exchange point, a stop, a restart and step 4 of an online change, the kernel
+  quiesces the program's operations: it starts no further call of them, waits until the
   calls that run have returned or the supervisor has declared one hung (NX-33), and decides the faults of operations that it holds (NX-32) before
   it does anything else. Reasons that came meanwhile stay. The operations run again when the
-  exchange point ends or the change is refused, and never again after a stop, a restart or a
-  removal, nor, for the running program, after an online change's swap.
+  exchange point ends, or when the restart failed or the change is refused, and never again after a
+  stop, in the run that a restart ended, nor, for the running program, after an online change's swap.
 
 **NX-28. Staging and publication.**
 - **Forms:** a staged record has a form: 1 a link's state, for the link registry (specification 42;
@@ -2454,10 +2457,9 @@ engine keeps its connections through them (specification 49 §4 item 7).
   an online change, the kernel removes the links that families staged before and that none staged again, with their
   traffic, whether the program has library code or not. So another program's links do not outlive
   it.
-- **The drain:** at a stop, a restart and the removal of the program, once every family's Stop has
-  returned, the kernel publishes everything that the program's families still hold queued, in the
-  order of `FAMILIES`, with the traffic, at the resource's logical time at the stop, the restart or
-  the removal.
+- **The drain:** at a stop and a restart, once every family's Stop has returned, the kernel publishes
+  everything that the program's families still hold queued, in the order of `FAMILIES`, with the
+  traffic, at the resource's logical time at the stop or the restart.
 - **At an online change's swap** (NX-29), the kernel publishes the same way what the running program's families hold queued, with
   the traffic that those records cover, at the resource's logical time at the swap: an online change
   removes the running program, so its queues end with it (specification 52 RC-27). All traffic of a
@@ -2471,17 +2473,24 @@ engine keeps its connections through them (specification 49 §4 item 7).
 **NX-29. The lifecycle.** The kernel calls a family's lifecycle with its transition in `call`, by
 its number in this list. A program's start calls none: its library area is zero, every family's
 starting state, and the operations' first calls do what a start needs (NX-27).
-1. **Stop:** the resource stops, restarts the program or removes it, also a faulted program, or an
-   online change ends a family that the new program does not have (below). At a stop, the
-   kernel quiesces the operations (NX-27), and after the outputs took their safe state
-   (specification 11 §6.6) it calls the families' Stop in the order of `FAMILIES`. While S7's engine
-   is the runtime's (until step 6 of specification 52), the families stop after it learned of the
-   stop and before it closes its connections, as today's runtime does (specification 51 §5 item 7).
-   A restart stops them only once its own preparation has passed, since a restart that fails leaves
-   the program as it was; the library area is then zeroed. The family ends what its specification
-   says for a stop (for Comm, specification 49 §4 item 7, §5 item 6, §6 item 5 and §8 item 2). At a
-   stop, a restart or a removal of the program, after the last Stop the kernel closes every handle that the families still own (NX-30) and drains
-   (NX-28). A driver's handles follow the drivers' contract instead (specification 52 RC-31).
+1. **Stop:** the resource stops or restarts the program, also a faulted one, or an online change ends
+   a family that the new program does not have (below). A run of the program ends once: a program
+   that no exchange point has reached since it started gets no Stop, nor does one that has stopped
+   already, when it is restarted, replaced or removed.
+   - **At a stop,** the outputs take their safe state first (specification 11 §6.6), so that no wait
+     for an operation delays it. The kernel then quiesces the operations (NX-27), decides the faults
+     that it holds (NX-32) and calls the families' Stop in the order of `FAMILIES`.
+   - **At a restart,** the kernel quiesces the operations and decides the faults that it holds before
+     the restart changes anything, since they are the program's that ran. It stops the families only
+     once the program has started again, since a restart that fails leaves the program as it was, and
+     its operations then run on. The next exchange is the first since the start (NX-26).
+   - **What it ends:** the family ends what its specification says for a stop (for Comm,
+     specification 49 §4 item 7, §5 item 6, §6 item 5 and §8 item 2). While S7's engine is the
+     runtime's (until step 6 of specification 52), the families stop after it learned of the stop and
+     before it closes its connections, as today's runtime does (specification 51 §5 item 7).
+   - **After the last Stop** of a stop or a restart, the kernel closes every handle that the families
+     still own (NX-30), drains (NX-28) and zeroes the library area. A driver's handles follow the
+     drivers' contract instead (specification 52 RC-31).
 2. **Retire:** while an online change is prepared, once for each instance of the running program
    that no instance of the new program continues, with `instance` naming it (below). It stages what
    its specification says an instance that an online change removes ends with (specification 49 §8
@@ -2595,10 +2604,14 @@ lifecycle call outside an online change is the program's fault (specification 11
   recorded, as a scan's stores stay.
 - **The operation's** is held by the kernel. It takes effect at the next quiescing (NX-27): at the
   program's next exchange point, which then calls no exchange, publishes nothing and runs no task,
-  or at an earlier stop, restart, removal or online change, which an online change then refuses. The
-  kernel calls that family's operation no more for the program.
+  or at an earlier stop, restart or online change, which an online change then refuses. At a stop,
+  whose safe state has been applied, it is the root fault that the stopped program keeps
+  (specification 34 STATE-08); at a restart it is applied by the fault policy, its safe state
+  included, and the restart that goes on is its recovery. The kernel calls that family's operation no
+  more for the program.
 - **The lifecycle's:** at Stop outside an online change, the stop goes on and the kernel closes the
-  family's handles; the fault is a failure of the stop (specification 34 STATE-08). At an online change, a fault of any of its
+  family's handles; the fault is a failure of the stop (specification 34 STATE-08). A restart goes on
+  too, as the recovery from it, and the fault is recorded as an event. At an online change, a fault of any of its
   library calls refuses the change: they all run while it is prepared, and the swap runs none
   (NX-29).
 - **The first fault is the program's.** A fault that comes after the program faulted, such as a second
@@ -2633,7 +2646,8 @@ lifecycle call outside an online change is the program's fault (specification 11
   `hang_action` included. Such a call that returns after its deadline, before the supervisor declares
   the thread hung, is a watchdog fault of its part (NX-32). One that returns
   after that declaration keeps the supervisor's fault, and the configured watchdog action applies
-  (specification 11); a Stop that had begun is completed, without rollback, and an online
+  (specification 11); a Stop that had begun is completed, without rollback: at a restart the action
+  applies to the program that has started again, and the action `restart` is that restart. An online
   change that was being prepared is refused. A late call while an online change is prepared
   refuses it (NX-29).
 - **The communication worker:** it publishes a deadline for each call it makes, the call's start plus
@@ -2645,7 +2659,9 @@ lifecycle call outside an online change is the program's fault (specification 11
   detail names the library, the family and the part that did not return, and `hang_action` applies.
   The declaration ends every wait for that call: a quiescing stops waiting (NX-27), an online change
   that waits for it is refused, a restart that waits for it is abandoned with the program installed
-  and Faulted, and a stop goes on. From then on the kernel never reads, copies, converts, zeroes or
+  and Faulted, and a stop goes on. When the abandoned restart was one of a running program, or an
+  automatic one, the watchdog's action applies to the outputs, whatever fault the restart was to
+  recover from. From then on the kernel never reads, copies, converts, zeroes or
   frees what the call can still reach, its family's state block and staging queue and the handles
   that the family owns, and it keeps the module, the context and the resources that the call can
   still use. The supervisor latches the condition apart from any cycle's deadline: no output image is
@@ -3552,6 +3568,7 @@ call of library code by a misuse is reported as the runtime error `LibraryMisuse
 | 0.94 | 23 December 2026 | §5.8: a subrange's detail names its base type by its kind, as the build always wrote it. The runtime read the number as an index into the type table, so that the I/O view, the simulated plants and the MQTT tags took a subrange's variable for one of another type of the program. §8.8: the variables that a computer's links bind by name through an online change (specification 11 §6.7.1). An MQTT tag's address was fixed at the start, so a change of the process image's size was refused; the change now resolves the mappings again. An MQTT tag's variable keeps its own value until a driver gives it one, and an OPC UA point is checked against its global's type, no longer against the value that the global holds at that moment. No image, record or interface changes. |
 | 0.95 | 23 December 2026 | §8.5: a call through a function pointer counts in the call graph as a call of each function that it can reach by its types, read from the module's LLVM code (§4.5), so that the stack bound and the refusal of recursions cover it. Before, neither did: a Rust POU's recursion through a pointer was built and ended the runtime's process. |
 | 0.96 | 22 December 2026 | §8.11 NX-33: the hang of an operation. A call that runs when the watchdog is enabled has its timeout from then on, and one that runs when it is disabled has no deadline any more; the supervisor checks the operations also while the resource waits faulted, so that a stop and a restart never wait for ever; the scan that runs when a hang is declared gives its values neither to a link nor to a driver; and the scan thread applies the output policy of a hang without waiting for its next cycle. |
+| 0.97 | 22 December 2026 | §8.11 NX-26: a stepped scan (`cycle.step`) has no exchange point, so no library code runs in it. NX-29: at a stop the outputs take their safe state before the kernel waits for an operation, where the text quiesced first, so that a slow call cannot delay the safe outputs; at a restart the kernel decides the faults that it holds before the restart changes anything; a run ends once, so a program that never exchanged and one that has stopped get no Stop, and the library area is zeroed at its end, also at a stop; a removal, which always follows a stop, needs none of its own. NX-32: a held fault at a restart is applied by the fault policy and the restart is its recovery; a Stop's fault at a restart is an event. NX-33: what the watchdog's action does when a Stop of a restart returns after the supervisor declared it hung, and when a restart is abandoned beside a hung operation. |
 | 0.42 | 6 November 2026 | A recursive call that finds no depth left is reported as the runtime error `CallDepthExceeded`, `call depth exceeded`, with its stable code `vm_call_stack_overflow` (§6.4, Appendix A). Before, the kernel reported it through the bytecode engine's fault type, which the deletion of the engine (0.22) had left with this one fault and a text for the others, `invalid bytecode '<detail>'`, that nothing produced any more. The error's text and stable code are unchanged (checklist G61). |
 | 0.41 | 6 November 2026 | Round 2 of the CODESYS vendor conversions of specification 07 §2.10 (`docs/IEC_DEVIATIONS.md` DEV-045), which the type checker accepts under the CODESYS rules, compiled (§6.8): an integer (its low-order 32 bits) and a real to a `TIME` as a count of milliseconds, a `DWORD` to a time of day, and a text to an integer or a bit string by the vendor's parse. The build refused the first three, and parsed a text by the IEC rules. And a `TIME` or an `LTIME` as text, the vendor's text measured on a PFC200 (`T#1s500ms`), which the build refused (NX-09). |
 | 0.40 | 6 November 2026 | The CODESYS vendor conversions of specification 07 §2.4 and §2.7 (`docs/IEC_DEVIATIONS.md` DEV-036), which the type checker accepted under the CODESYS rules since 31 October 2026, compiled (§6.8): a duration to an integer, a time of day to a `DWORD`, a `BOOL` and an enumerated value as text. The build refused the first three, and spelled an enumerated value as its number. `TO_STRING` of a duration stays refused (NX-09) until the vendor's text is measured. |

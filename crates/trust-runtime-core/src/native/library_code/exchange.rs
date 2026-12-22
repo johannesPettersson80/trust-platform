@@ -78,7 +78,8 @@ impl LibraryCode {
     /// The watchdog's fault of an operation whose call did not return (NX-33) or the first fault of
     /// an operation since the last quiescing, with which no family exchanges, or else the fault of
     /// the first exchange that ends with one, after which no other does. Nothing is published then,
-    /// and what was staged waits for the drain.
+    /// and what was staged waits for the end of the run ([`Self::end_run`]). The other faults of
+    /// operations wait for [`Self::later_fault`].
     pub fn exchange_point(
         &mut self,
         memory: &mut dyn ProgramMemory,
@@ -86,10 +87,11 @@ impl LibraryCode {
         time: Duration,
         hooks: &mut dyn CycleHooks,
     ) -> Result<(), FamilyFault> {
-        self.decide_operations(hooks)?;
+        self.decide_operations(false)?;
         if !self.exchanges() {
             return Ok(());
         }
+        self.running = true;
         for (index, family) in (0..).zip(&mut self.families) {
             let invocation = Invocation {
                 part: part::EXCHANGE,
@@ -128,15 +130,14 @@ impl LibraryCode {
         Ok(())
     }
 
-    /// The drain of a stop, a restart or a removal of the program, at the resource's logical time
-    /// `time` then (NX-28): the publication of everything that the families still hold.
-    pub fn drain(&mut self, time: Duration, publication: &mut dyn Publication) {
-        self.publish(false, time, publication);
-    }
-
     /// Makes the records of every queue visible, the families in the order of `FAMILIES` and each
     /// one's records in the order they were staged, and empties the queues.
-    fn publish(&mut self, first: bool, time: Duration, publication: &mut dyn Publication) {
+    pub(super) fn publish(
+        &mut self,
+        first: bool,
+        time: Duration,
+        publication: &mut dyn Publication,
+    ) {
         publication.begin(first, time);
         for (index, family) in (0..).zip(&mut self.families) {
             let Some(memory) = &mut family.memory else {

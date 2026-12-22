@@ -2675,7 +2675,9 @@ execution model, not an IEC deviation.
   `clamp(timeout / 4, 1 ms, 100 ms)`. A cycle still running one check interval
   after its deadline is hung. The supervisor then sets the resource to Faulted,
   records `WatchdogTimeout` as `last_error` with the detail that the scan did not
-  return, and applies `runtime.watchdog.hang_action`:
+  return, and applies `runtime.watchdog.hang_action`. A resource that was faulted
+  already, whose library code a stop or a restart ends, keeps its root fault
+  (specification 34 STATE-08):
   - `fault` (default): nothing more. The process keeps serving the control
     plane, `status` reports the fault, and requests that need the scan thread
     (`pause`, `resume`, `restart`, online change) are rejected with the stable

@@ -1,0 +1,72 @@
+//! The watchdog of the calls of library code that the scan thread makes outside a cycle, at a stop and at
+//! a restart (specification 44 NX-33): each has a deadline of its own, which the hang supervisor checks
+//! as it checks a cycle's.
+
+use std::cell::Cell;
+use std::sync::Arc;
+use std::time::{Duration as StdDuration, Instant};
+
+use trust_runtime_core::native::library_code::CallWatch;
+
+use super::supervisor::ScanSupervision;
+use super::{Clock, ResourceRunner};
+use crate::value::Duration;
+
+/// The scan thread's calls of library code at one stop or restart.
+pub(super) struct LibraryCalls {
+    /// None for a runner without a thread of its own, which nothing supervises.
+    supervision: Option<Arc<ScanSupervision>>,
+    /// The longest that a call may take; none with the watchdog disabled.
+    timeout: Option<Duration>,
+    /// The debugger's holds until now: none comes while these calls run.
+    held: StdDuration,
+    started: Cell<Option<Instant>>,
+    declared_hung: Cell<bool>,
+}
+
+impl LibraryCalls {
+    /// Whether the supervisor declared the scan thread hung in one of the calls, which returned after
+    /// all.
+    pub(super) fn declared_hung(&self) -> bool {
+        self.declared_hung.get()
+    }
+}
+
+impl CallWatch for LibraryCalls {
+    fn call_starts(&self) {
+        let now = Instant::now();
+        self.started.set(Some(now));
+        if let (Some(supervision), Some(timeout)) = (&self.supervision, self.timeout) {
+            supervision.publish(now, timeout, self.held);
+        }
+    }
+
+    fn call_returned(&self) -> bool {
+        if let Some(supervision) = &self.supervision
+            && supervision.withdraw()
+        {
+            self.declared_hung.set(true);
+        }
+        let timeout = self.timeout.map(|timeout| timeout.as_nanos());
+        self.started
+            .take()
+            .zip(timeout)
+            .is_some_and(|(started, timeout)| {
+                started.elapsed().as_nanos() > u128::try_from(timeout).unwrap_or(0)
+            })
+    }
+}
+
+impl<C: Clock + Clone> ResourceRunner<C> {
+    /// The watch of the calls of library code at a stop or a restart that begins now.
+    pub(super) fn library_calls(&self) -> LibraryCalls {
+        let watchdog = self.runtime.watchdog_policy();
+        LibraryCalls {
+            supervision: self.supervision.clone(),
+            timeout: watchdog.enabled.then_some(watchdog.timeout),
+            held: self.runtime.debug_watchdog_pause_elapsed(),
+            started: Cell::new(None),
+            declared_hung: Cell::new(false),
+        }
+    }
+}

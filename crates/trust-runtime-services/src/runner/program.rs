@@ -259,9 +259,23 @@ impl<Y: ResourceCycle> ResourceCycle for Program<Y> {
         }
     }
 
+    fn faulted(&self) -> bool {
+        match self {
+            Self::Installed(cycle) => cycle.faulted(),
+            Self::Missing(_) => false,
+        }
+    }
+
     fn operations(&self) -> Option<&Operations> {
         match self {
             Self::Installed(cycle) => cycle.operations(),
+            Self::Missing(_) => None,
+        }
+    }
+
+    fn operations_mut(&mut self) -> Option<&mut Operations> {
+        match self {
+            Self::Installed(cycle) => cycle.operations_mut(),
             Self::Missing(_) => None,
         }
     }

@@ -24,7 +24,7 @@ use std::time::{Duration as StdDuration, Instant};
 use smol_str::SmolStr;
 use trust_runtime_services::ports::SCAN_THREAD;
 
-use super::{recover_mutex_lock, set_last_error, set_resource_state, ResourceState};
+use super::{recover_mutex_lock, set_last_error, ResourceState};
 use crate::debug::DebugControl;
 use crate::error::RuntimeError;
 use crate::runtime::CommunicationWorker;
@@ -122,11 +122,6 @@ impl ScanSupervision {
         self.worker.hung().map(|operation| operation.name)
     }
 
-    /// Whether the call of an operation was declared hung.
-    pub(super) fn operation_is_hung(&self) -> bool {
-        self.worker.hung().is_some()
-    }
-
     /// Clears the scan thread's hung flag. Called when a restart or an online change has succeeded.
     pub(super) fn clear_hung(&self) {
         self.hung.store(false, Ordering::SeqCst);
@@ -156,11 +151,12 @@ impl ScanSupervision {
     }
 
     /// Withdraws the deadline when the cycle ends. A blocked call that has returned is no longer
-    /// hung; the fault it leaves behind is handled by the scan thread's watchdog action.
-    pub(super) fn withdraw(&self) {
+    /// hung; the fault it leaves behind is handled by the scan thread's watchdog action. Returns
+    /// whether the supervisor had declared it hung.
+    pub(super) fn withdraw(&self) -> bool {
         let _gate = recover_mutex_lock(self.gate.lock());
         self.deadline_ns.store(NO_CYCLE, Ordering::SeqCst);
-        self.hung.store(false, Ordering::SeqCst);
+        self.hung.swap(false, Ordering::SeqCst)
     }
 
     /// Active clock reading for `at`: monotonic time since `epoch` minus the debugger pause total.
@@ -200,8 +196,7 @@ impl ScanSupervision {
         }
         *declared = Some(deadline);
         self.hung.store(true, Ordering::SeqCst);
-        set_last_error(&self.last_error, RuntimeError::WatchdogTimeout);
-        set_resource_state(&self.state, ResourceState::Faulted);
+        self.fault_resource();
         // The detail that the scan thread did not return is not part of the stable error
         // variant, so it is reported here rather than in `last_error`.
         eprintln!(
@@ -212,20 +207,25 @@ impl ScanSupervision {
 
     /// Declares the operation hung whose call still runs one check interval after its deadline
     /// (specification 44 NX-33), and faults the resource before anything that waits for the call goes
-    /// on. A resource that is faulted already keeps its root fault (specification 34 STATE-08).
-    /// Returns true when this call declared it.
+    /// on. Returns true when this call declared it.
     pub(super) fn declare_operation_if_overdue(&self) -> bool {
         self.worker.declare_hung(self.check_interval(), |operation| {
-            let mut state = recover_mutex_lock(self.state.lock());
-            if *state != ResourceState::Faulted {
-                set_last_error(&self.last_error, RuntimeError::WatchdogTimeout);
-                *state = ResourceState::Faulted;
-            }
+            self.fault_resource();
             eprintln!(
                 "trust-runtime: {} did not return within its watchdog interval; resource faulted (watchdog timeout)",
                 operation.name
             );
         })
+    }
+
+    /// Faults the resource for a hang. One that is faulted already, such as one whose library code a
+    /// stop ends, keeps its root fault (specification 34 STATE-08).
+    fn fault_resource(&self) {
+        let mut state = recover_mutex_lock(self.state.lock());
+        if *state != ResourceState::Faulted {
+            set_last_error(&self.last_error, RuntimeError::WatchdogTimeout);
+            *state = ResourceState::Faulted;
+        }
     }
 
     fn check_interval(&self) -> StdDuration {

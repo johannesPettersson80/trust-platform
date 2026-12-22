@@ -11,7 +11,6 @@ use trust_plc_abi::library::{part, reason};
 use super::{
     FamilyCode, FamilyFault, FamilyMemory, Invocation, LibraryCode, LibraryFault, Returned,
 };
-use crate::cycle::CycleHooks;
 use crate::error::RuntimeError;
 use crate::fault::LibraryPart;
 
@@ -66,8 +65,8 @@ impl OperationEnd {
 }
 
 impl LibraryFault {
-    /// The watchdog's fault of an operation, which has no code of the module's (NX-32, NX-33).
-    fn overdue() -> Self {
+    /// The watchdog's fault of a part's call, which has no code of the module's (NX-32, NX-33).
+    pub(super) fn overdue() -> Self {
         Self {
             instance: None,
             code: 0,
@@ -158,35 +157,34 @@ impl LibraryCode {
         }
     }
 
-    /// Decides the faults of the quiesced operations (NX-32): the first is the program's, and `hooks`
-    /// get each later one, which changes nothing else.
+    /// Decides the faults of the quiesced operations (NX-32), each once, at an exchange point, at a
+    /// stop and before a restart: the first is the program's, unless the program has `faulted` already,
+    /// and the others wait for [`Self::later_fault`]. The watchdog's fault of an operation whose call did
+    /// not return comes before those that an operation ended with, since the supervisor faulted the
+    /// resource for it before this quiescing ended (NX-33).
     ///
     /// # Errors
     ///
-    /// The watchdog's fault of the operation whose call did not return, for which the supervisor
-    /// faulted the resource before this quiescing ended (NX-33); or else the first fault that an
-    /// operation ended with.
-    pub(super) fn decide_operations(
-        &mut self,
-        hooks: &mut dyn CycleHooks,
-    ) -> Result<(), FamilyFault> {
-        let away = |family: &FamilyCode| family.memory.is_none();
-        if let Some((index, _)) = (0..).zip(&self.families).find(|(_, family)| away(family)) {
-            return Err(FamilyFault::overdue(index));
+    /// The program's fault.
+    pub fn decide_operations(&mut self, faulted: bool) -> Result<(), FamilyFault> {
+        let mut families = (0..).zip(&mut self.families);
+        let hung = families.find(|(_, family)| family.memory.is_none() && !family.ended);
+        if let Some((index, family)) = hung {
+            family.ended = true;
+            self.held.insert(0, FamilyFault::overdue(index));
         }
-        let mut held = self.held.drain(..);
-        let first = held.next();
-        held.for_each(|fault| hooks.on_later_library_fault(&fault));
+        let first = (!faulted && !self.held.is_empty()).then(|| self.held.remove(0));
+        self.later.append(&mut self.held);
         first.map_or(Ok(()), Err)
     }
 }
 
-/// Test support only: an exchange that does nothing.
+/// Test support only: a part that does nothing.
 #[cfg(any(test, feature = "test-support"))]
-struct NoExchange;
+pub struct Idle;
 
 #[cfg(any(test, feature = "test-support"))]
-impl trust_plc_abi::kernel::StandIn for NoExchange {
+impl trust_plc_abi::kernel::StandIn for Idle {
     fn call(_: &mut trust_plc_abi::library::LibCx) -> u32 {
         0
     }
@@ -194,20 +192,23 @@ impl trust_plc_abi::kernel::StandIn for NoExchange {
 
 #[cfg(any(test, feature = "test-support"))]
 impl LibraryCode {
-    /// Test support only: the library code of a family for each of `operations`, without an instance,
-    /// after its program's first exchange point: for the tests of the thread that runs them.
+    /// Test support only: the library code of a family for each of `operations`, without an instance
+    /// and with the Stop `stop`, after its program's first exchange point: for the tests of the
+    /// threads that run them.
     #[must_use]
-    pub fn of_operations(operations: &[LibEntry]) -> Self {
+    pub fn of_operations(operations: &[LibEntry], stop: LibEntry) -> Self {
         let family = |(index, &operation)| FamilyCode {
             memory: Some(FamilyMemory::without_instances(index)),
-            exchange: LibEntry::standing_in::<NoExchange>(),
+            exchange: LibEntry::standing_in::<Idle>(),
             operation,
+            lifecycle: stop,
             reasons: reason::FIRST,
             deadline_ns: None,
             ended: false,
         };
         Self {
             families: (0..).zip(operations).map(family).collect(),
+            running: true,
             ..Self::default()
         }
     }

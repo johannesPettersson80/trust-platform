@@ -30,7 +30,7 @@ use std::time::{Duration as PhysicalDuration, Instant};
 use smol_str::SmolStr;
 use trust_runtime_core::fault::FaultSite;
 use trust_runtime_core::io_image::PreparedIoBinding;
-use trust_runtime_core::native::fault_place::fault_site;
+use trust_runtime_core::native::library_code::{CallWatch, Unwatched};
 use trust_runtime_core::native::live::io_bindings;
 use trust_runtime_core::native::program::AdmittedImage;
 use trust_runtime_core::native::variables::{CompiledVariables, NameError};
@@ -564,7 +564,9 @@ impl CompiledRuntime {
                     .flatten();
                 let site = hung.unwrap_or_else(|| self.program_fault_site());
                 let decision = FaultDecision::from_fault_policy(self.fault_policy);
-                Err(self.apply_fault_at(error, site, decision))
+                let reported = self.apply_fault_at(error, site, decision);
+                self.record_later_library_faults();
+                Err(reported)
             }
         }
     }
@@ -605,8 +607,21 @@ impl CompiledRuntime {
     ///
     /// The fault of the restart; the program is then as it was.
     pub fn restart(&mut self, mode: RestartMode) -> Result<(), RuntimeError> {
+        self.restart_watched(mode, &Unwatched)
+    }
+
+    /// [`Self::restart`] whose calls of library code `watch` times (specification 44 NX-33).
+    ///
+    /// # Errors
+    ///
+    /// As [`Self::restart`].
+    pub(crate) fn restart_watched(
+        &mut self,
+        mode: RestartMode,
+        watch: &dyn CallWatch,
+    ) -> Result<(), RuntimeError> {
         self.end_trace(trust_runtime_core::trace::TraceEnd::Restarted);
-        self.restart_from(mode, RetainSource::Memory)
+        self.restart_from(mode, RetainSource::Memory, watch)
     }
 
     /// Restarts the program, warm with the values of its retain file, cold with its starting
@@ -617,14 +632,18 @@ impl CompiledRuntime {
     /// The fault of the restart or the error of a retain file that does not read; the program is
     /// then as it was.
     pub fn restart_with_retain_store(&mut self, mode: RestartMode) -> Result<(), RuntimeError> {
-        self.restart_from(mode, RetainSource::Checkpoint)
+        self.restart_from(mode, RetainSource::Checkpoint, &Unwatched)
     }
 
     fn restart_from(
         &mut self,
         mode: RestartMode,
         source: RetainSource,
+        watch: &dyn CallWatch,
     ) -> Result<(), RuntimeError> {
+        // A fault that its library code holds is the program's that ran, so it comes first
+        // (specification 44 NX-29).
+        let _ = self.settle_library(FaultDecision::from_fault_policy(self.fault_policy));
         self.refuse_beside_a_hung_operation()?;
         let events = self.cycle.restart(mode, source)?;
         // An in-process restart keeps the logical time and starts the task timing again at it
@@ -637,8 +656,13 @@ impl CompiledRuntime {
         // block connects or listens anew once the program calls it again (specification 49, §4
         // item 7 and §5 item 6). Their links record it (§8 item 2). The S7 connections end with
         // the program's run, and open again with its next scan (specification 51 §5 item 7), as
-        // the sessions of the EtherNet/IP message blocks do: as a stop closes them.
-        self.close_sockets();
+        // the sessions of the EtherNet/IP message blocks do: as a stop closes them. A fault of a
+        // library family's Stop is an event: the restart is the recovery from it (specification 44
+        // NX-32).
+        let _ = self.end_run(watch);
+        if let Some(operations) = self.cycle.operations_mut() {
+            operations.start_again();
+        }
         // The HMI finds the restarted program's blocks again and withdraws the method commands
         // queued for it before the restart (specification 39 §21.2).
         self.hmi.program_changed();
@@ -767,11 +791,7 @@ impl CompiledRuntime {
 
     /// Where the program raised the fault that ended its last scan or call (specification 34 MEM-05).
     fn program_fault_site(&self) -> FaultSite {
-        fault_site(
-            &self.image.image(),
-            self.cycle.raised_fault(),
-            self.cycle.generation(),
-        )
+        self.site_of(self.cycle.raised_fault())
     }
 
     /// [`Self::apply_fault`] for a fault that the program raised at `site`, which the fault's

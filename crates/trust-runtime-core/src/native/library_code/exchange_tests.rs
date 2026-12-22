@@ -1,7 +1,8 @@
 //! The exchange point and the publication (specification 44 NX-26 and NX-28), on the sample image of
 //! the image tests with two families of `Comm`, each with one block of 8 bytes in the global
 //! `Weigher`: `sockets` with `Weigher.Client` at offset 0, and `Comm` with `Weigher.Logger` at 8.
-//! Their exchanges are stand-ins at the code offsets 8 and 20, and their operations at 12 and 28.
+//! Their exchanges are stand-ins at the code offsets 8 and 20, their operations at 12 and 28, and their
+//! lifecycles at 24 and 4.
 //! Every expected value is worked out from the specification.
 
 use alloc::string::String;
@@ -19,7 +20,9 @@ use crate::native::image::{
     sample_with_library, type_kind, EntryRecord, FamilyRecord, Image, KindRecord, Library,
     LibraryType, NONE, SYMBOL_OUTPUT,
 };
+use crate::native::library_code::operation::Idle;
 use crate::native::library_code::tests::Change;
+use crate::native::library_code::Unwatched;
 use crate::native::program::{ModuleCode, Refusal};
 use crate::trace::ChangeRef;
 use crate::value::Value;
@@ -183,15 +186,6 @@ impl StandIn for Faults {
     }
 }
 
-/// An operation that finds nothing to do.
-struct Idle;
-
-impl StandIn for Idle {
-    fn call(_cx: &mut LibCx) -> u32 {
-        0
-    }
-}
-
 /// The module: each entry of library code with its offset.
 struct Code<'a>(&'a [(u32, LibEntry)]);
 
@@ -208,22 +202,31 @@ impl ModuleCode for Code<'_> {
     }
 }
 
-/// The library code of the program of `memory` with the two exchanges and the operation of both.
-pub(in crate::native) fn code_with<First: StandIn, Second: StandIn, Operation: StandIn>(
+/// The library code of the program of `memory` with the two exchanges, and the operation and the
+/// lifecycle of both.
+pub(in crate::native) fn code_with<
+    First: StandIn,
+    Second: StandIn,
+    Operation: StandIn,
+    Lifecycle: StandIn,
+>(
     memory: &Memory,
 ) -> LibraryCode {
     let operation = LibEntry::standing_in::<Operation>();
+    let lifecycle = LibEntry::standing_in::<Lifecycle>();
     let code = [
         (8, LibEntry::standing_in::<First>()),
         (12, operation),
+        (24, lifecycle),
         (20, LibEntry::standing_in::<Second>()),
         (28, operation),
+        (4, lifecycle),
     ];
     LibraryCode::new(&memory.image(), &Code(&code)).expect("each entry is found")
 }
 
 fn code<First: StandIn, Second: StandIn>(memory: &Memory) -> LibraryCode {
-    code_with::<First, Second, Idle>(memory)
+    code_with::<First, Second, Idle, Idle>(memory)
 }
 
 /// The observer of a cycle that a trace records: what was made visible, a line for each call, and
@@ -244,15 +247,6 @@ impl CycleHooks for Notes {
 
     fn on_library_change(&mut self, change: &ChangeRef<'_>) {
         self.1.push(Change::of(change).path);
-    }
-
-    fn on_later_library_fault(&mut self, fault: &FamilyFault) {
-        self.0.push(alloc::format!(
-            "later: {} {:?} {}",
-            fault.family,
-            fault.part,
-            fault.fault.error
-        ));
     }
 
     fn publication(&mut self) -> Option<&mut dyn Publication> {
@@ -337,9 +331,9 @@ fn an_exchange_point_exchanges_with_every_family_and_then_publishes() {
 
 /// NX-26, NX-28 and NX-32: a fault of an exchange ends the exchange point at once and names its
 /// family, its part and its instance. The families after it do not exchange and nothing is
-/// published. What the exchanges wrote stays, and what they staged waits for the drain, which
-/// publishes it once, at its own time. Catches a later family that still runs, records that a faulted
-/// point publishes or loses, and stores that it takes back.
+/// published. What the exchanges wrote stays, and what they staged waits for the drain at the end of
+/// the run, which publishes it once, at its own time. Catches a later family that still runs, records
+/// that a faulted point publishes or loses, and stores that it takes back.
 #[test]
 fn a_fault_of_an_exchange_ends_the_point_and_what_was_staged_waits_for_the_drain() {
     let fault = |family| FamilyFault {
@@ -360,8 +354,11 @@ fn a_fault_of_an_exchange_ends_the_point_and_what_was_staged_waits_for_the_drain
     assert_eq!(result, Err(fault(1)));
     assert!(notes.take().is_empty(), "nothing is published");
     assert_eq!(memory.counts(), (2, 2));
-    let drained = Duration::from_nanos(30);
-    library.drain(drained, &mut notes);
+    let mut end = |library: &mut LibraryCode| {
+        let time = Duration::from_nanos(30);
+        library.end_run(130, time, true, &Unwatched, &mut notes)
+    };
+    assert_eq!(end(&mut library), Ok(()));
     assert_eq!(
         notes.take(),
         [
@@ -373,9 +370,6 @@ fn a_fault_of_an_exchange_ends_the_point_and_what_was_staged_waits_for_the_drain
             "done",
         ]
     );
-    library.drain(drained, &mut notes);
-    assert_eq!(notes.take(), ["at 30", "done"], "each record once");
-
     let mut memory = Memory::new(two_families);
     let mut library = code::<Faults, Reports>(&memory);
     let result = point(&mut library, &mut memory, 20, &mut notes);
@@ -408,14 +402,15 @@ fn the_first_exchange_point_of_a_program_without_library_code_lets_the_older_lin
 }
 
 /// Specification 44 §10.2, step 6: a kernel refuses a program with an entry that its platform cannot
-/// reach, and names it: the first family's exchange at 8, and its operation at 12. Catches a family
-/// whose exchange or operation is left out without a word.
+/// reach, and names it: the first family's exchange at 8, its operation at 12 and its lifecycle at 24.
+/// Catches a family of which a part is left out without a word.
 #[test]
 fn an_entry_that_the_platform_cannot_reach_refuses_the_program() {
     let memory = Memory::new(two_families);
-    let refused = |code| LibraryCode::new(&memory.image(), &Code(code)).err();
+    let refused = |code: &[(u32, LibEntry)]| LibraryCode::new(&memory.image(), &Code(code)).err();
 
     assert_eq!(refused(&[]), Some(Refusal::Entry(8)));
-    let exchange = (8, LibEntry::standing_in::<Reports>());
+    let [exchange, operation] = [8, 12].map(|at| (at, LibEntry::standing_in::<Idle>()));
     assert_eq!(refused(&[exchange]), Some(Refusal::Entry(12)));
+    assert_eq!(refused(&[exchange, operation]), Some(Refusal::Entry(24)));
 }

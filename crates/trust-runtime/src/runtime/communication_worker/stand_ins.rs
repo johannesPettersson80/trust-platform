@@ -5,9 +5,10 @@ use std::sync::{Condvar, Mutex};
 use std::time::{Duration, Instant};
 
 use trust_plc_abi::kernel::{LibEntry, StandIn};
-use trust_runtime_core::native::library_code::LibraryCode;
+use trust_runtime_core::native::library_code::{Idle, LibraryCode};
 
 use super::{CommunicationWorker, HostCode, HostMonotonicClock, OperationWorker};
+use crate::CompiledRuntime;
 
 /// How long a test waits for what must happen, on a loaded machine too.
 pub(crate) const SOON: Duration = Duration::from_secs(20);
@@ -88,10 +89,32 @@ pub(crate) fn lend<S: StandIn>(
     worker: &CommunicationWorker,
     name: &str,
 ) -> Box<dyn OperationWorker> {
-    let clock = HostMonotonicClock::default();
-    let mut program = worker
-        .serving(HostCode::empty().0, clock, vec![name.into()])
-        .expect("the worker starts");
-    program.run(LibraryCode::of_operations(&[LibEntry::standing_in::<S>()]));
+    let mut program = serving(worker, &[name]);
+    program.run(library(&[LibEntry::standing_in::<S>()]));
     program
+}
+
+/// Library code with `operations`, whose Stop does nothing.
+pub(crate) fn library(operations: &[LibEntry]) -> LibraryCode {
+    LibraryCode::of_operations(operations, LibEntry::standing_in::<Idle>())
+}
+
+/// `worker` for the operations of a program that a message calls `names`.
+fn serving(worker: &CommunicationWorker, names: &[&str]) -> Box<dyn OperationWorker> {
+    let names = names.iter().map(|&name| name.into()).collect();
+    worker
+        .serving(HostCode::empty().0, HostMonotonicClock::default(), names)
+        .expect("the worker starts")
+}
+
+/// Gives the program of `runtime` library code that stands in for its own, with `operations`, which a
+/// message calls `names`, and the Stop `stop`.
+pub(crate) fn install(
+    runtime: &mut CompiledRuntime,
+    operations: &[LibEntry],
+    names: &[&str],
+    stop: LibEntry,
+) {
+    let worker = serving(runtime.communication_worker(), names);
+    runtime.set_library_for_test(LibraryCode::of_operations(operations, stop), worker);
 }

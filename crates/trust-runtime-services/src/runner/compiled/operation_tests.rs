@@ -30,24 +30,32 @@ use crate::tests::library_program::{image, program, Module, ASKS, OPERATED};
 use crate::tests::runner_platform::TestPlatform;
 use crate::tests::runner_ports::{ms, TestClock, TestLink, TestWait};
 
-type Loop<'i> =
-    Runner<TestLink, TestWait, CompiledCycle<'i, Clock, Drivers, Module>, TestPlatform, TestClock>;
+/// The cycle of the program of `library_program`.
+pub(super) type Cycle<'i> = CompiledCycle<'i, Clock, Drivers, Module>;
+
+pub(super) type Loop<'i> = Runner<TestLink, TestWait, Cycle<'i>, TestPlatform, TestClock>;
 
 /// The loop of the program in `bytes`, whose debugger it can use, before its first pass, on a clock
 /// that goes on while the loop waits.
 fn device(bytes: &[u8]) -> (Loop<'_>, TestLink, TestWait, Rc<RefCell<Driven>>) {
+    let (cycle, driven, _) = started(program(bytes, &KERNEL_FUNCTIONS), Vec::new());
+    let (runner, link, wait) = device_of(cycle);
+    (runner, link, wait, driven)
+}
+
+/// The loop of `cycle`, as [`device`] gives it.
+pub(super) fn device_of(cycle: Cycle<'_>) -> (Loop<'_>, TestLink, TestWait) {
     let clock = TestClock::default();
     let link = TestLink::new(4_096, clock.clone());
     let wait = TestWait::new(clock.clone());
     wait.advance_time();
-    let (cycle, driven, _) = started(program(bytes, &KERNEL_FUNCTIONS), Vec::new());
     let platform = TestPlatform {
         debug_enabled: true,
         control_mode: ControlMode::Debug,
         ..TestPlatform::default()
     };
     let runner = Runner::new(link.clone(), wait.clone(), cycle, platform, clock, 64);
-    (runner, link, wait, driven)
+    (runner, link, wait)
 }
 
 fn passes(runner: &mut Loop<'_>, count: usize) {
@@ -57,7 +65,7 @@ fn passes(runner: &mut Loop<'_>, count: usize) {
 }
 
 /// The calls of the operation so far: the reasons and the milliseconds of each.
-fn operated() -> Vec<(u32, i64)> {
+pub(super) fn operated() -> Vec<(u32, i64)> {
     OPERATED.with_borrow(|calls| {
         calls
             .iter()
@@ -66,7 +74,7 @@ fn operated() -> Vec<(u32, i64)> {
     })
 }
 
-const AGAIN_AFTER_4_MS: (Option<i64>, bool) = (Some(4_000_000), false);
+pub(super) const AGAIN_AFTER_4_MS: (Option<i64>, bool) = (Some(4_000_000), false);
 
 /// NX-27: on a device the loop runs an operation between the scans, for the first time after the
 /// program's first exchange point and then when its deadline has passed, for which the loop's wait
@@ -154,8 +162,8 @@ impl CycleHooks for Unobserved {}
 /// A computer's worker that runs nothing: it notes what the cycle asks of it, and keeps the library
 /// code meanwhile.
 #[derive(Default)]
-struct Worker {
-    asked: Arc<Mutex<Vec<&'static str>>>,
+pub(super) struct Worker {
+    pub(super) asked: Arc<Mutex<Vec<&'static str>>>,
     hung: Arc<AtomicBool>,
     library: LibraryCode,
 }

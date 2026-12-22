@@ -60,6 +60,7 @@ include!("scheduler/handle_shared.rs");
 
 mod command_queue;
 mod faulted;
+mod library_calls;
 mod stepped;
 mod stopped;
 mod stopping;
@@ -70,6 +71,9 @@ pub use self::trace_commands::{TraceStart, TraceStop};
 
 #[cfg(test)]
 mod tests;
+
+#[cfg(test)]
+mod library_calls_tests;
 
 #[cfg(test)]
 mod operation_hang_tests;

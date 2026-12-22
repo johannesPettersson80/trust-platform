@@ -8,7 +8,7 @@ use trust_plc_abi::kernel::{Executable, LibEntry, StandIn};
 use trust_plc_abi::library::{reason, LibCx};
 use trust_runtime_core::native::library_code::{FamilyFault, LibraryFault};
 
-use super::stand_ins::{gated, wait_until, SOON};
+use super::stand_ins::{gated, library, wait_until, SOON};
 use super::*;
 
 /// A worker, the program whose operations are called `names`, and what tells whether that program's
@@ -65,9 +65,7 @@ impl StandIn for Ticks {
 #[test]
 fn an_operation_runs_between_two_exchange_points_without_the_scan() {
     let (worker, mut program, _) = program(&["ticks"]);
-    program.run(LibraryCode::of_operations(&[
-        LibEntry::standing_in::<Ticks>(),
-    ]));
+    program.run(library(&[LibEntry::standing_in::<Ticks>()]));
     wait_until("the operation ran three times", || {
         TICKS.lock().expect("the calls").len() == 3
     });
@@ -96,9 +94,7 @@ gated!(Held, HELD);
 #[test]
 fn a_quiescing_waits_for_the_call_that_runs_and_starts_no_other() {
     let (_worker, mut program, _) = program(&["held"]);
-    program.run(LibraryCode::of_operations(&[
-        LibEntry::standing_in::<Held>(),
-    ]));
+    program.run(library(&[LibEntry::standing_in::<Held>()]));
     HELD.wait_for_a_call();
 
     let (quiesced, returned) = mpsc::channel();
@@ -135,9 +131,7 @@ fn a_call_that_returns_late_is_the_watchdogs_fault() {
     let faults = |timeout| {
         let (worker, mut program, _) = program(&["slow"]);
         worker.set_timeout(timeout);
-        program.run(LibraryCode::of_operations(&[
-            LibEntry::standing_in::<Slow>(),
-        ]));
+        program.run(library(&[LibEntry::standing_in::<Slow>()]));
         wait_until("the call runs", || worker.shared().lock().running.is_some());
         program.quiesce().held_faults().to_vec()
     };
@@ -170,7 +164,7 @@ gated!(Other, OTHER);
 fn a_call_that_does_not_return_is_declared_and_no_operation_runs_again() {
     let (worker, mut program, _) = program(&["the first", "the other"]);
     worker.set_timeout(Some(Duration::from_millis(10)));
-    program.run(LibraryCode::of_operations(&[
+    program.run(library(&[
         LibEntry::standing_in::<Stuck>(),
         LibEntry::standing_in::<Other>(),
     ]));
@@ -205,9 +199,7 @@ gated!(Unreturned, UNRETURNED);
 fn a_module_stays_mapped_while_a_hung_call_runs_in_it() {
     let (worker, mut program, mapped) = program(&["unreturned"]);
     worker.set_timeout(Some(Duration::from_millis(1)));
-    program.run(LibraryCode::of_operations(&[LibEntry::standing_in::<
-        Unreturned,
-    >()]));
+    program.run(library(&[LibEntry::standing_in::<Unreturned>()]));
     UNRETURNED.wait_for_a_call();
     declare(&worker);
 
@@ -227,9 +219,7 @@ gated!(Unwatched, UNWATCHED);
 #[test]
 fn without_the_watchdog_no_call_is_declared() {
     let (worker, mut program, _) = program(&["unwatched"]);
-    program.run(LibraryCode::of_operations(&[LibEntry::standing_in::<
-        Unwatched,
-    >()]));
+    program.run(library(&[LibEntry::standing_in::<Unwatched>()]));
     UNWATCHED.wait_for_a_call();
     std::thread::sleep(Duration::from_millis(5));
 
@@ -248,8 +238,7 @@ gated!(WatchedLater, WATCHED_LATER);
 #[test]
 fn the_call_that_runs_follows_the_watchdog_and_not_its_timeout() {
     let (worker, mut program, _) = program(&["watched later"]);
-    let operation = LibEntry::standing_in::<WatchedLater>();
-    program.run(LibraryCode::of_operations(&[operation]));
+    program.run(library(&[LibEntry::standing_in::<WatchedLater>()]));
     WATCHED_LATER.wait_for_a_call();
     let deadline = || {
         let state = worker.shared().lock();

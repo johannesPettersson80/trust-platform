@@ -62,6 +62,7 @@ mod held_time;
 mod hold;
 mod host;
 mod install;
+mod lifecycle;
 mod live;
 mod observer;
 mod online_change;

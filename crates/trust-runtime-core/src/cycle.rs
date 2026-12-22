@@ -3,7 +3,7 @@
 
 use crate::error::RuntimeError;
 use crate::io_image::FlatImages;
-use crate::native::library_code::{FamilyFault, Publication};
+use crate::native::library_code::Publication;
 use crate::native::program::RustPouReport;
 use crate::native::variables::{CompiledAccessPoint, CompiledVariables};
 use crate::trace::ChangeRef;
@@ -90,11 +90,6 @@ pub trait CycleHooks {
     /// come in their order, also those before a fault that ends the point (specification 44 NX-32).
     /// The default does nothing.
     fn on_library_change(&mut self, _change: &ChangeRef<'_>) {}
-
-    /// A fault that ended an operation of the program's library code after the program's own fault,
-    /// for the event store: it changes nothing else (specification 44 NX-32). The default does
-    /// nothing.
-    fn on_later_library_fault(&mut self, _fault: &FamilyFault) {}
 
     /// Where this cycle's exchange point makes visible what the library code staged (specification
     /// 44 NX-28). The default is nowhere.

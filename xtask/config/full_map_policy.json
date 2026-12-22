@@ -252,6 +252,14 @@
     },
     {
       "from": "trust-runtime",
+      "to": "trust-runtime-services",
+      "kind": "dev",
+      "status": "allowed",
+      "owner": "runtime test-support",
+      "rationale": "Hosted runtime tests give a program library code that stands in for its own through the services' test-support feature (specification 44 NX-27, NX-29); production consumers keep the normal dependency."
+    },
+    {
+      "from": "trust-runtime",
       "to": "verification-cases",
       "kind": "dev",
       "status": "allowed",

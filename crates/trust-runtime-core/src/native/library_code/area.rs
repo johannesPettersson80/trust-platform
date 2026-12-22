@@ -48,17 +48,24 @@ impl FamilyMemory {
         let (record, parts) = image.family(index).map_err(unread)?;
         let mut memory = Self::zeroed(index, record, &parts);
         let instances = image.table::<InstanceRecord>().map_err(unread)?;
-        let Family {
-            kinds, continues, ..
-        } = memory.family();
+        let kinds = memory.family().kinds;
         for (number, kind) in (record.first_instance..).zip(kinds) {
             let instance = instances
                 .get(number)
                 .ok_or_else(|| damaged("instance table"))?;
             *kind = instance.kind.to_ne_bytes();
         }
-        continues.fill(NO_INSTANCE.to_ne_bytes());
+        memory.start_again();
         Ok(memory)
+    }
+
+    /// Puts the memory into its state before the program's first cycle: the family's state is zero,
+    /// nothing is staged, and no instance continues another.
+    pub(super) fn start_again(&mut self) {
+        let mut family = self.family();
+        family.state.fill(0);
+        family.empty_queue();
+        family.continues.fill(NO_INSTANCE.to_ne_bytes());
     }
 
     /// The memory of the family `index` with the layout `parts`, all zeros.

@@ -1,14 +1,17 @@
-//! A program's library code beside the program (specification 44 NX-26 and NX-27). Between the
+//! A program's library code beside the program (specification 44 NX-26 to NX-29). Between the
 //! program's exchange points the operations of its block families run: on a runtime with one thread,
 //! a chip's or a WebAssembly host's, in the resource loop where it polls its network, also while the
-//! debugger holds a scan; on a computer, on its communication worker.
+//! debugger holds a scan; on a computer, on its communication worker. A stop and a restart end the
+//! program's run.
 
 use alloc::boxed::Box;
+use alloc::vec::Vec;
 use core::cell::RefCell;
 use core::time::Duration;
 
-use trust_runtime_core::native::library_code::LibraryCode;
+use trust_runtime_core::native::library_code::{CallWatch, FamilyFault, LibraryCode, Publication};
 use trust_runtime_core::ports::{MonotonicClock, MonotonicInstant};
+use trust_runtime_core::value;
 
 /// A thread that runs the operations of a program's block families while the program's scans run: a
 /// computer's communication worker.
@@ -32,6 +35,8 @@ pub struct Operations {
     worker: Option<Box<dyn OperationWorker>>,
     /// Whether the worker has the library code.
     lent: bool,
+    /// The faults for [`Self::later_fault`] that the library code had when the worker took it.
+    later: Vec<FamilyFault>,
 }
 
 /// A cycle that goes takes its library code back: no call of it starts any more.
@@ -53,6 +58,7 @@ impl Operations {
             library: RefCell::new(library),
             worker: None,
             lent: false,
+            later: Vec::new(),
         }
     }
 
@@ -89,9 +95,55 @@ impl Operations {
         if let Some(worker) = &mut self.worker
             && library.families() > 0
         {
+            self.later
+                .extend(core::iter::from_fn(|| library.later_fault()));
             worker.run(core::mem::take(library));
             self.lent = true;
         }
+    }
+
+    /// Quiesces the operations for a stop, or before a restart changes the program, and decides the
+    /// faults that ended them (NX-29, NX-32). They run on only after a restart that failed.
+    ///
+    /// # Errors
+    ///
+    /// The program's fault, unless the program has `faulted` already.
+    pub fn settle(&mut self, faulted: bool) -> Result<(), FamilyFault> {
+        self.quiesced().decide_operations(faulted)
+    }
+
+    /// Ends the program's run at the logical time `time`, as [`LibraryCode::end_run`] does, at the
+    /// reading of `clock`, the cycle's.
+    ///
+    /// # Errors
+    ///
+    /// The first fault of a family's Stop, unless the program has `faulted` already.
+    pub fn end_run(
+        &mut self,
+        clock: &dyn MonotonicClock,
+        time: value::Duration,
+        faulted: bool,
+        watch: &dyn CallWatch,
+        publication: &mut dyn Publication,
+    ) -> Result<(), FamilyFault> {
+        let now = nanos(clock.now());
+        self.quiesced()
+            .end_run(now, time, faulted, watch, publication)
+    }
+
+    /// Makes the library code ready for the run that a restart in place begins, once the last one has
+    /// ended.
+    pub fn start_again(&mut self) {
+        self.quiesced().start_again();
+    }
+
+    /// The next fault of library code that came after the one that ended a cycle, or that
+    /// [`Self::settle`] or [`Self::end_run`] returned: it is recorded as an event (NX-32).
+    pub fn later_fault(&mut self) -> Option<FamilyFault> {
+        if self.later.is_empty() {
+            return self.library.get_mut().later_fault();
+        }
+        Some(self.later.remove(0))
     }
 
     /// Runs the operations that are due, in one pass of a loop that polls its network: at most as

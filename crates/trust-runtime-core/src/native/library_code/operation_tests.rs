@@ -14,6 +14,7 @@ use super::*;
 use crate::native::library_code::exchange::tests::{
     code_with, point, two_families, Memory, Notes, Reports, Wakes,
 };
+use crate::native::library_code::Unwatched;
 
 /// What a call of an operation does.
 #[derive(Clone, Copy, Default)]
@@ -68,7 +69,7 @@ fn run(library: &mut LibraryCode, now_ns: i64, most: usize) -> Vec<(u32, u32, i6
 /// their first calls. Its second family gives its operation work at each exchange.
 fn started() -> (Memory, LibraryCode) {
     let mut memory = Memory::new(two_families);
-    let mut library = code_with::<Reports, Wakes, Operation>(&memory);
+    let mut library = code_with::<Reports, Wakes, Operation, Idle>(&memory);
     let first = point(&mut library, &mut memory, 20, &mut Notes::default());
     assert_eq!(first, Ok(()));
     run(&mut library, 0, 2);
@@ -82,7 +83,7 @@ fn started() -> (Memory, LibraryCode) {
 #[test]
 fn an_operation_runs_after_the_first_exchange_point_and_then_with_a_reason() {
     let mut memory = Memory::new(two_families);
-    let mut library = code_with::<Reports, Wakes, Operation>(&memory);
+    let mut library = code_with::<Reports, Wakes, Operation, Idle>(&memory);
     assert_eq!(library.next_operation_ns(), None);
     assert!(library.next_operation(i64::MAX).is_none());
 
@@ -215,12 +216,11 @@ fn a_fault_of_an_operation_ends_the_next_exchange_point() {
 }
 
 /// NX-32: "Of several faults of operations that one quiescing holds, the first raised is the
-/// program's", and the later ones are recorded as events and change nothing else. Catches a second
-/// fault that hides the root one, and one that nobody hears of.
+/// program's", and the later ones wait, each once, for the runtime's events. Catches a second fault that
+/// hides the root one, one that nobody hears of, and one that is told again.
 #[test]
 fn the_first_of_two_faults_of_operations_is_the_programs() {
     let (mut memory, mut library) = started();
-    let mut notes = Notes::default();
     let faults = Does {
         fault: Some(FaultCode::DivisionByZero),
         ..Does::default()
@@ -233,10 +233,11 @@ fn the_first_of_two_faults_of_operations_is_the_programs() {
     library.families[0].reasons = reason::WAKE;
     run(&mut library, 110, 9);
 
-    let result = point(&mut library, &mut memory, 40, &mut notes);
+    let result = point(&mut library, &mut memory, 40, &mut Notes::default());
 
     assert_eq!(result, Err(divided(1)));
-    assert_eq!(notes.take(), ["later: 0 Operation division by zero"]);
+    assert_eq!(library.later_fault(), Some(divided(0)));
+    assert_eq!(library.later_fault(), None);
 }
 
 /// NX-33: a call that returned after its deadline is the watchdog's fault of the operation, with code
@@ -273,9 +274,9 @@ fn a_call_that_returned_after_its_deadline_is_a_watchdogs_fault() {
 
 /// NX-33: at a quiescing that ended because the supervisor declared a call hung, the exchange point
 /// gives the watchdog's fault of that operation, whatever fault of another one is held, and calls no
-/// exchange. The drain publishes what the other families hold and touches nothing of the hung one's.
-/// Catches a program that goes on without the operation, and a kernel that reads the memory that the
-/// call can still reach.
+/// exchange. The end of the run then publishes what the other families hold, touches nothing of the
+/// hung one's and gives its fault no second time. Catches a program that goes on without the operation,
+/// and a kernel that reads the memory that the call can still reach.
 #[test]
 fn a_call_that_did_not_return_ends_the_exchange_point_and_keeps_its_memory() {
     let (mut memory, mut library) = started();
@@ -301,7 +302,12 @@ fn a_call_that_did_not_return_ends_the_exchange_point_and_keeps_its_memory() {
     assert_eq!(result, Err(FamilyFault::overdue(0)));
     assert_eq!(memory.counts(), counts, "no exchange");
     assert_eq!(notes.take(), Vec::<alloc::string::String>::new());
-    library.drain(crate::value::Duration::from_nanos(50), &mut notes);
+    assert_eq!(library.later_fault(), Some(divided(1)));
+    assert_eq!(library.decide_operations(true), Ok(()));
+    assert_eq!(library.later_fault(), None);
+    let time = crate::value::Duration::from_nanos(50);
+    let ended = library.end_run(150, time, true, &Unwatched, &mut notes);
+    assert_eq!(ended, Ok(()));
     assert_eq!(notes.take(), vec!["at 50", "1 Some(0) 1 [9]", "done"]);
     drop(hung);
 }

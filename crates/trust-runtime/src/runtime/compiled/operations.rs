@@ -1,10 +1,13 @@
-//! The operations of a compiled program's library code on a computer (specification 44 NX-27 and
-//! NX-33): the resource's communication worker runs them under the program's watchdog, and a call
-//! that did not return faults the resource for as long as its process runs.
+//! The library code of a compiled program on a computer, beside its cycles. The resource's
+//! communication worker runs its operations under the program's watchdog, and a call that did not
+//! return faults the resource for as long as its process runs (specification 44 NX-27 and NX-33). A stop
+//! and a restart end the program's run (NX-29).
 
 use trust_runtime_core::fault::{FaultSite, LibraryPart};
 use trust_runtime_core::native::fault_place::{fault_site, RaisedFault};
-use trust_runtime_services::runner::ResourceCycle;
+use trust_runtime_core::native::library_code::{CallWatch, FamilyFault, Nowhere};
+use trust_runtime_services::events::RuntimeEvent;
+use trust_runtime_services::runner::{Operations, ResourceCycle};
 
 use super::{CompiledRuntime, HostCycle, PhysicalDuration};
 use crate::error::RuntimeError;
@@ -51,12 +54,15 @@ impl CompiledRuntime {
         Ok(())
     }
 
-    /// Has `operations`, which stand in for those of library code, run beside this program.
+    /// Gives the program `library`, which stands in for its library code and whose operations
+    /// `operations` runs.
     #[cfg(test)]
-    pub(crate) fn set_operations_for_test(
+    pub(crate) fn set_library_for_test(
         &mut self,
+        library: trust_runtime_core::native::library_code::LibraryCode,
         operations: Box<dyn trust_runtime_services::runner::OperationWorker>,
     ) {
+        self.cycle.set_library_for_test(library);
         self.cycle.set_operation_worker(operations);
     }
 
@@ -86,14 +92,78 @@ impl CompiledRuntime {
 
     /// The place of the operation whose call did not return, once the supervisor declared it.
     pub(super) fn hung_operation_site(&self) -> Option<FaultSite> {
-        let raised = RaisedFault::Library {
+        Some(self.site_of(RaisedFault::Library {
             code: 0,
             part: LibraryPart::Operation,
             family: self.worker.hung()?.family,
             instance: None,
-        };
-        let generation = self.cycle.generation();
-        Some(fault_site(&self.image.image(), raised, generation))
+        }))
+    }
+
+    /// The place of a fault that the program raised.
+    pub(super) fn site_of(&self, raised: RaisedFault) -> FaultSite {
+        fault_site(&self.image.image(), raised, self.cycle.generation())
+    }
+
+    /// Quiesces the operations for a stop or a restart, and decides the faults that they ended with.
+    /// The first is the program's, unless the program has faulted already: it is recorded, `decision`
+    /// acts on the outputs, and it comes back as the resource reports it.
+    pub(crate) fn settle_library(&mut self, decision: FaultDecision) -> Option<RuntimeError> {
+        let faulted = self.faulted();
+        let settled = self.cycle.operations_mut()?.settle(faulted);
+        let fault = settled.err().map(|fault| {
+            // It ends the flight recorder's recording (specification 48 RU-59).
+            self.fault_flight();
+            let site = self.site_of(fault.raised());
+            self.apply_fault_at(fault.fault.error, site, decision)
+        });
+        self.record_later_library_faults();
+        fault
+    }
+
+    /// Ends the program's run at a stop, once the outputs are safe, and at a restart, once the program
+    /// has started again: its library code, whose calls `watch` times, and then the connections of its
+    /// blocks ([`Self::close_sockets`]).
+    ///
+    /// # Errors
+    ///
+    /// The first fault of a family's Stop, unless the program has faulted already.
+    pub(crate) fn end_run(&mut self, watch: &dyn CallWatch) -> Result<(), RuntimeError> {
+        // The S7 workers learn of the stop first, for the connections that the families' Stop closes
+        // (specification 44 NX-29).
+        self.s7.begin_stop();
+        let faulted = self.faulted();
+        let time = self.current_time;
+        let ended = self.cycle.operations_mut().map_or(Ok(()), |operations| {
+            operations.end_run(&self.clock, time, faulted, watch, &mut Nowhere)
+        });
+        let result = ended.map_err(|fault| {
+            self.record_library_fault(&fault);
+            fault.fault.error
+        });
+        self.record_later_library_faults();
+        self.close_sockets();
+        result
+    }
+
+    /// Records the faults of library code that came after the program's own, which change nothing else
+    /// (specification 44 NX-32).
+    pub(super) fn record_later_library_faults(&mut self) {
+        while let Some(fault) = self
+            .cycle
+            .operations_mut()
+            .and_then(Operations::later_fault)
+        {
+            self.record_library_fault(&fault);
+        }
+    }
+
+    fn record_library_fault(&self, fault: &FamilyFault) {
+        if let Some(debug) = &self.debug {
+            let site = self.site_of(fault.raised());
+            let event = RuntimeEvent::program_fault(&fault.fault.error, site, self.current_time);
+            debug.push_runtime_event(event);
+        }
     }
 
     /// The watchdog's fault of the operation whose call did not return, raised between two scans;
@@ -102,8 +172,18 @@ impl CompiledRuntime {
         if self.faulted() {
             return None;
         }
+        self.raise_the_hang(FaultDecision::from_fault_policy(self.fault_policy))
+    }
+
+    /// The same fault for a restart that waited for the operation, also when the restart was the recovery
+    /// from another fault. No restart runs any more, so the watchdog's action decides about the outputs,
+    /// and its action `restart` leaves them (specification 44 NX-33).
+    pub(crate) fn abandoned_restart(&mut self) -> Option<RuntimeError> {
+        self.raise_the_hang(self.watchdog.decision())
+    }
+
+    fn raise_the_hang(&mut self, decision: FaultDecision) -> Option<RuntimeError> {
         let site = self.hung_operation_site()?;
-        let decision = FaultDecision::from_fault_policy(self.fault_policy);
         Some(self.apply_fault_at(RuntimeError::WatchdogTimeout, site, decision))
     }
 }

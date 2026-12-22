@@ -38,6 +38,25 @@ fn overdue_published_cycle_is_declared_hung_and_faulted() {
     );
 }
 
+/// Specification 11 §6.6 and specification 34 STATE-08: a resource that is faulted already, such as one
+/// whose library code a stop ends, is hung too and keeps its root fault. Catches a watchdog's fault that
+/// hides why the program had failed.
+#[test]
+fn a_hang_of_a_faulted_resource_keeps_its_root_fault() {
+    let supervision = supervision();
+    *recover_mutex_lock(supervision.state.lock()) = ResourceState::Faulted;
+    set_last_error(&supervision.last_error, RuntimeError::DivisionByZero);
+    let start = Instant::now();
+    std::thread::sleep(StdDuration::from_millis(20));
+    supervision.publish(start, Duration::from_millis(1), StdDuration::ZERO);
+
+    assert!(supervision.declare_hang_if_overdue(no_hold, &mut None));
+
+    assert!(supervision.hung_call().is_some());
+    let fault = recover_mutex_lock(supervision.last_error.lock()).clone();
+    assert_eq!(fault, Some(RuntimeError::DivisionByZero));
+}
+
 #[test]
 fn one_stalled_cycle_is_declared_once() {
     let supervision = supervision();
@@ -73,8 +92,9 @@ fn withdrawn_cycle_is_never_declared_and_clears_hung() {
     let mut declared = None;
     assert!(supervision.declare_hang_if_overdue(no_hold, &mut declared));
 
-    supervision.withdraw();
+    assert!(supervision.withdraw(), "it had been declared hung");
 
+    assert!(!supervision.withdraw(), "it has returned");
     assert!(
         supervision.hung_call().is_none(),
         "a returned call is no longer hung"
@@ -172,7 +192,6 @@ fn an_operation_that_does_not_return_stays_hung_when_the_scan_goes_on() {
         supervision.hung_call().as_deref(),
         Some("operation of the family 'sockets' of the library 'Comm'")
     );
-    assert!(supervision.operation_is_hung());
 }
 
 /// Specification 44 NX-32 and specification 34 STATE-08: the operations run on while the program is
@@ -182,7 +201,7 @@ fn an_operation_that_does_not_return_stays_hung_when_the_scan_goes_on() {
 fn an_operation_that_hangs_beside_a_fault_keeps_the_root_fault() {
     let (supervision, _program) = supervising::<StuckLater>(&STUCK_LATER);
     set_last_error(&supervision.last_error, RuntimeError::DivisionByZero);
-    set_resource_state(&supervision.state, ResourceState::Faulted);
+    *recover_mutex_lock(supervision.state.lock()) = ResourceState::Faulted;
 
     wait_until("the call is declared hung", || {
         supervision.declare_operation_if_overdue()
