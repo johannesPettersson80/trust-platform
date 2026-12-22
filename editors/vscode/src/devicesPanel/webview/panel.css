@@ -1,0 +1,542 @@
+/* Devices & Connections (specification 25 §5.4). Every colour derives from the VS Code theme. A hue
+   names a protocol and a tone names a state; neither is decoration, and each always comes with
+   its word. */
+
+.dc {
+  --bg: var(--vscode-editor-background, #0f1116);
+  --fg: var(--vscode-foreground, #cfd6e0);
+  --card: color-mix(in srgb, var(--fg) 5%, var(--bg));
+  --raised: color-mix(in srgb, var(--fg) 9%, var(--bg));
+  --panel: color-mix(in srgb, var(--fg) 2.5%, var(--bg));
+  --line: color-mix(in srgb, var(--fg) 15%, var(--bg));
+  --line-strong: color-mix(in srgb, var(--fg) 30%, var(--bg));
+  --muted: color-mix(in srgb, var(--fg) 78%, var(--bg));
+  --strong: color-mix(in srgb, var(--fg) 82%, #fff);
+  --accent: var(--vscode-textLink-foreground, #8fb6ff);
+  --focus: var(--vscode-focusBorder, #4a9eff);
+  --ok: #34d399;
+  --warning: #f2c14e;
+  --error: #ff7b72;
+  --neutral: color-mix(in srgb, var(--fg) 60%, var(--bg));
+  --mono: var(--vscode-editor-font-family, ui-monospace, Menlo, monospace);
+  --radius: 14px;
+  --shade: 0 10px 34px rgb(0 0 0 / 0.34);
+
+  --hue-mqtt: #b9a4ff;
+  --hue-ethercat: #35d6c1;
+  --hue-modbus: #f3b04c;
+  --hue-opcua: #5fcbee;
+  --hue-ads: #c0c9d8;
+  --hue-s7: #82c4ff;
+  --hue-enip: #ff9f7f;
+  --hue-can: #dccb5c;
+  --hue-pins: #74e39f;
+  --hue-simulated: #f59ac0;
+  --hue-mesh: #9db1ff;
+  --hue-web: #8fc7ff;
+  --hue-socket: #a9bccf;
+  --hue-computer: #a5adff;
+  --hue-chip: #8fb6ff;
+
+  position: fixed;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  /* Not even a focused control below the edge scrolls the whole panel. */
+  overflow: clip;
+  color-scheme: dark;
+  color: var(--fg);
+  background: var(--bg);
+  font-family: var(--vscode-font-family, system-ui, sans-serif);
+  font-size: var(--vscode-font-size, 13px);
+  line-height: 1.45;
+}
+
+.vscode-light .dc,
+.vscode-high-contrast-light .dc {
+  color-scheme: light;
+  --strong: color-mix(in srgb, var(--fg) 80%, #000);
+  --card: #fff;
+  --panel: color-mix(in srgb, var(--fg) 2%, #fff);
+  --raised: color-mix(in srgb, var(--fg) 6%, var(--bg));
+  --muted: color-mix(in srgb, var(--fg) 84%, var(--bg));
+  --ok: #0f7a4d;
+  --warning: #8a5a00;
+  --error: #c02b2b;
+  --shade: 0 10px 34px rgb(0 0 0 / 0.16);
+
+  --hue-mqtt: #6a45d1;
+  --hue-ethercat: #0b766b;
+  --hue-modbus: #935500;
+  --hue-opcua: #00648f;
+  --hue-ads: #4b5666;
+  --hue-s7: #1d62ad;
+  --hue-enip: #a8411b;
+  --hue-can: #6d6100;
+  --hue-pins: #1b7a43;
+  --hue-simulated: #b0326d;
+  --hue-mesh: #4457c4;
+  --hue-web: #1d62ad;
+  --hue-socket: #48607a;
+  --hue-computer: #4b52c4;
+  --hue-chip: #1f5fbf;
+}
+
+.vscode-high-contrast .dc,
+.vscode-high-contrast-light .dc {
+  --card: var(--bg);
+  --raised: var(--bg);
+  --panel: var(--bg);
+  --line: var(--vscode-contrastBorder, currentColor);
+  --line-strong: var(--vscode-contrastBorder, currentColor);
+  --muted: var(--fg);
+}
+
+.dc *,
+.dc *::before,
+.dc *::after {
+  box-sizing: border-box;
+}
+
+/* What every element starts from. Any class says more. */
+:where(.dc) :is(button, input, select, textarea) {
+  font: inherit;
+  color: inherit;
+}
+
+:where(.dc) :is(h2, h3, h4, p, ul) {
+  margin: 0;
+  padding: 0;
+}
+
+:where(.dc) ul {
+  list-style: none;
+}
+
+.dc :focus {
+  outline: none;
+}
+
+.dc :focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 2px;
+}
+
+.hue-mqtt { --hue: var(--hue-mqtt); }
+.hue-ethercat { --hue: var(--hue-ethercat); }
+.hue-modbus { --hue: var(--hue-modbus); }
+.hue-opcua { --hue: var(--hue-opcua); }
+.hue-ads { --hue: var(--hue-ads); }
+.hue-s7 { --hue: var(--hue-s7); }
+.hue-enip { --hue: var(--hue-enip); }
+.hue-can { --hue: var(--hue-can); }
+.hue-pins { --hue: var(--hue-pins); }
+.hue-simulated { --hue: var(--hue-simulated); }
+.hue-mesh { --hue: var(--hue-mesh); }
+.hue-web { --hue: var(--hue-web); }
+.hue-socket { --hue: var(--hue-socket); }
+.hue-computer { --hue: var(--hue-computer); }
+.hue-chip { --hue: var(--hue-chip); }
+
+[data-tone="ok"] { --tone: var(--ok); }
+[data-tone="warning"] { --tone: var(--warning); }
+[data-tone="error"] { --tone: var(--error); }
+[data-tone="neutral"],
+[data-tone="muted"] { --tone: var(--neutral); }
+
+/* Small parts --------------------------------------------------------------------------------- */
+
+.badge {
+  display: inline-grid;
+  place-items: center;
+  flex: none;
+  color: var(--hue);
+  background: color-mix(in srgb, var(--hue) 17%, transparent);
+}
+
+.badge-s { width: 28px; height: 28px; border-radius: 8px; }
+.badge-m { width: 38px; height: 38px; border-radius: 10px; }
+.badge-l { width: 44px; height: 44px; border-radius: 12px; }
+
+.dot {
+  flex: none;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--tone);
+}
+
+.dot[data-live="true"] {
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--tone) 26%, transparent);
+}
+
+.dot[data-tone="neutral"],
+.dot[data-tone="muted"] {
+  background: transparent;
+  border: 2px solid var(--tone);
+}
+
+.pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  width: fit-content;
+  max-width: 100%;
+  padding: 2px 10px 2px 8px;
+  border-radius: 999px;
+  color: var(--tone);
+  background: color-mix(in srgb, var(--tone) 14%, transparent);
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.pill[data-tone="neutral"],
+.pill[data-tone="muted"] {
+  color: var(--fg);
+}
+
+.button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  min-height: 34px;
+  padding: 0 14px;
+  border: 1px solid var(--line-strong);
+  border-radius: 9px;
+  background: transparent;
+  font-weight: 600;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.button:hover:not(:disabled) {
+  background: var(--raised);
+}
+
+.button.primary {
+  color: var(--bg);
+  background: var(--strong);
+  border-color: var(--strong);
+}
+
+.button.primary:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--strong) 88%, var(--bg));
+}
+
+.button.danger {
+  color: var(--error);
+  border-color: color-mix(in srgb, var(--error) 50%, var(--bg));
+}
+
+.button.accent {
+  color: var(--accent);
+  border-color: color-mix(in srgb, var(--accent) 55%, var(--bg));
+  background: color-mix(in srgb, var(--accent) 12%, transparent);
+}
+
+.button.small {
+  min-height: 26px;
+  padding: 0 10px;
+  border-radius: 7px;
+}
+
+.button:disabled {
+  cursor: default;
+  color: color-mix(in srgb, var(--fg) 62%, var(--bg));
+  border-color: var(--line);
+}
+
+.button.primary:disabled {
+  color: color-mix(in srgb, var(--fg) 70%, var(--bg));
+  background: var(--raised);
+}
+
+.link {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 2px 4px;
+  border: 0;
+  border-radius: 5px;
+  color: var(--accent);
+  background: none;
+  cursor: pointer;
+}
+
+.link:hover:not(:disabled) {
+  text-decoration: underline;
+}
+
+.quiet-icon {
+  display: inline-grid;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+  border: 0;
+  border-radius: 7px;
+  color: var(--muted);
+  background: none;
+  cursor: pointer;
+}
+
+.quiet-icon:hover {
+  color: var(--fg);
+  background: var(--raised);
+}
+
+/* Toolbar ------------------------------------------------------------------------------------- */
+
+.toolbar {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  flex: none;
+  padding: 10px 16px;
+  border-bottom: 1px solid var(--line);
+  background: var(--panel);
+}
+
+.toolbar .spacer {
+  flex: 1;
+}
+
+.project {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  max-width: 240px;
+  min-height: 34px;
+  padding: 0 12px;
+  border: 1px solid var(--line-strong);
+  border-radius: 9px;
+  background: var(--card);
+  font-weight: 700;
+}
+
+.project strong {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.project-menu {
+  position: relative;
+}
+
+button.project {
+  cursor: pointer;
+}
+
+button.project:hover {
+  border-color: var(--neutral);
+}
+
+.project-menu .hits {
+  width: max(100%, 260px);
+}
+
+.project-menu .hit svg {
+  flex: none;
+  color: var(--muted);
+}
+
+.hits hr {
+  margin: 6px 8px;
+  border: 0;
+  border-top: 1px solid var(--line);
+}
+
+.find {
+  position: relative;
+  flex: 0 1 420px;
+  min-width: 160px;
+}
+
+.find-box {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  height: 36px;
+  padding: 0 12px;
+  border: 1px solid var(--line-strong);
+  border-radius: 9px;
+  background: var(--vscode-input-background, var(--card));
+}
+
+.find-box:focus-within {
+  border-color: var(--focus);
+}
+
+.find-box svg {
+  flex: none;
+  color: var(--muted);
+}
+
+.find-box input {
+  flex: 1;
+  min-width: 0;
+  border: 0;
+  background: none;
+}
+
+.find-box input:focus-visible {
+  outline: none;
+}
+
+.find-box input::placeholder {
+  color: var(--muted);
+  opacity: 1;
+}
+
+.find-box kbd {
+  padding: 0 6px;
+  border: 1px solid var(--line-strong);
+  border-radius: 5px;
+  color: var(--muted);
+  font: 11px var(--mono);
+}
+
+.hits {
+  position: absolute;
+  z-index: 30;
+  top: calc(100% + 6px);
+  left: 0;
+  width: max(100%, 380px);
+  max-height: 56vh;
+  overflow: auto;
+  padding: 6px;
+  border: 1px solid var(--line-strong);
+  border-radius: 12px;
+  background: var(--card);
+  box-shadow: var(--shade);
+}
+
+.hits .hit {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  padding: 7px 8px;
+  border: 0;
+  border-radius: 8px;
+  background: none;
+  text-align: left;
+  cursor: pointer;
+}
+
+.hits .hit[aria-selected="true"],
+.hits .hit:hover {
+  background: var(--raised);
+}
+
+.hits .hit span {
+  color: var(--muted);
+}
+
+.hits .none {
+  padding: 10px;
+  color: var(--muted);
+}
+
+.filter {
+  position: relative;
+}
+
+.filter-list {
+  width: 260px;
+}
+
+.filter-list .hit .card-name {
+  flex: 1;
+}
+
+.filter-list input {
+  flex: none;
+  width: 15px;
+  height: 15px;
+  accent-color: var(--accent);
+}
+
+.filter-list .link {
+  margin: 4px 6px 4px;
+}
+
+.button.icon-only {
+  gap: 6px;
+  min-width: 36px;
+  padding: 0 9px;
+}
+
+.segments {
+  display: inline-flex;
+  gap: 2px;
+  padding: 3px;
+  border: 1px solid var(--line-strong);
+  border-radius: 9px;
+}
+
+.segments button {
+  min-height: 28px;
+  padding: 0 12px;
+  border: 0;
+  border-radius: 6px;
+  color: var(--muted);
+  background: none;
+  cursor: pointer;
+}
+
+.segments button[aria-pressed="true"] {
+  color: var(--strong);
+  background: var(--raised);
+  font-weight: 600;
+}
+
+.body {
+  position: relative;
+  display: flex;
+  flex: 1;
+  min-height: 0;
+}
+
+/* Status strip -------------------------------------------------------------------------------- */
+
+.strip {
+  display: flex;
+  align-items: center;
+  gap: 18px;
+  flex: none;
+  height: 28px;
+  padding: 0 16px;
+  border-top: 1px solid var(--line);
+  color: var(--muted);
+  background: var(--panel);
+  font-size: 12px;
+  white-space: nowrap;
+}
+
+.strip span {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+}
+
+.strip button {
+  height: 22px;
+  padding: 0 8px;
+  border: 0;
+  border-radius: 6px;
+  color: var(--tone);
+  background: none;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.strip button:hover {
+  background: var(--raised);
+}
+
+.strip .end {
+  margin-left: auto;
+}

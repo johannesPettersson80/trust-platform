@@ -1,0 +1,10 @@
+[[io.drivers]]
+name = "modbus-tcp"
+# Preserve the register map
+params = { address = "127.0.0.1:502", unit_id = 1, input_start = 0, output_start = 0, timeout_ms = 500, on_error = "fault", input_function = "read_holding_registers", output_function = "write_single_register", input_points = [{address = 10, data_type = "u16", image_offset = 0, scale = 2.0}] }
+[[io.drivers]]
+name = "loopback"
+params = {} # Independent
+[[io.safe_state]]
+address = "%QX0.0"
+value = "FALSE"

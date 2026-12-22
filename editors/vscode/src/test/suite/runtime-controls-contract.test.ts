@@ -7,10 +7,6 @@ import { harness as lifecycleHarness } from "./runtime-lifecycle-observation.tes
 import { projectRequest } from "../../projectRequest";
 import type { SelectedRuntime } from "../../trustHomeModel";
 import {
-  runtimeNodeControlLayout,
-  type RuntimeNodeControl,
-} from "../../networkCanvas/webview/runtimeNodeControls";
-import {
   normalizeIoState,
 } from "../../runtimeLifecycle";
 import { barStatusText, statusRefresher, type StatusBarView } from "../../runtimeControls";
@@ -113,65 +109,6 @@ suite("truST sidebar — selected target", () => {
       "a failed check returns its failure; the session takes the remote name the language server gives it"
     );
   });
-});
-
-suite("Canvas runtime-node controls — honest per-runtime lifecycle (§8 P3b)", () => {
-  test("Devices & Connections wires remote auth recovery through the SecretStorage command", () => {
-    const inspector = loadSource("networkCanvas/webview/NodeInspector.tsx");
-    const panel = loadSource("networkCanvas/networkCanvasPanel.ts");
-    assert.ok(
-      inspector.includes('type: "setRuntimeAuthToken"') &&
-        inspector.includes('case "setAuthToken"') &&
-        inspector.includes("node.data.controls"),
-      "the inspector shows the language server's controls and sends Set auth token as a runtime auth request"
-    );
-    assert.ok(
-      panel.includes('case "setRuntimeAuthToken"') &&
-        panel.includes('"trust-lsp.runtime.setAuthToken"'),
-      "inspector Set auth token must reuse the SecretStorage-backed runtime auth command"
-    );
-  });
-
-  test("S-14: node inspector caps visible secondary actions at two with an overflow disclosure", () => {
-    // The controls the language server gives a stopped managed runtime (trust-devices canvas::fleet).
-    const controls: RuntimeNodeControl[] = [
-      { action: "managedStart", label: "Start", kind: "primary", enabled: true },
-      { action: "setAsRunTarget", label: "Set as run target", kind: "secondary", enabled: true },
-      { action: "openRuntimeLogs", label: "Logs", kind: "secondary", enabled: true },
-      { action: "openRuntimeSettings", label: "Settings", kind: "secondary", enabled: true },
-    ];
-    const layout = runtimeNodeControlLayout(
-      controls,
-      () => undefined,
-      [{ key: "focus", label: "Focus", enabled: true, onClick: () => undefined }],
-      false
-    );
-    assert.strictEqual(layout.primary?.action, "managedStart");
-    assert.strictEqual(layout.visibleSecondary.length, 2);
-    assert.ok(layout.hasOverflow, "managed footer has more secondary actions than can be shown");
-    assert.ok(
-      layout.overflowSecondary.some((item) => item.label === "Focus"),
-      "Focus moves behind the overflow when runtime actions already fill the footer"
-    );
-
-    const inspector = loadSource("networkCanvas/webview/NodeInspector.tsx");
-    const runtimeControlsSource = loadSource("networkCanvas/webview/runtimeNodeControls.ts");
-    assert.ok(
-      runtimeControlsSource.includes("MAX_VISIBLE_RUNTIME_NODE_SECONDARY = 2"),
-      "runtime control layout must cap visible secondary actions at two (S-14)"
-    );
-    assert.ok(
-      inspector.includes("runtimeNodeControlLayout"),
-      "inspector must use the shared runtime control layout, not a separate footer policy"
-    );
-    assert.ok(
-      inspector.includes("runtimeControlLayout.hasOverflow") &&
-        inspector.includes("setShowAllActions") &&
-        inspector.includes("More actions"),
-      "extra secondary actions must collapse behind an overflow disclosure, not a toolbar of buttons"
-    );
-  });
-
 });
 
 suite("truST sidebar — control surface contract", () => {
@@ -456,7 +393,7 @@ suite("truST sidebar — control surface contract", () => {
       source.indexOf("private async applyChanges(")
     );
     const compileIndex = start.indexOf("CHECK_PROGRAM_COMMAND");
-    const launchIndex = start.indexOf("runtimeLifecycleService.startLocalSimulator()");
+    const launchIndex = start.indexOf("runtimeLifecycleService.startLocalSimulator(");
     assert.ok(compileIndex >= 0, "the Simulator's Start must invoke Compile");
     assert.ok(launchIndex >= 0, "the Simulator's Start still launches after a clean Compile");
     assert.ok(
@@ -464,7 +401,7 @@ suite("truST sidebar — control surface contract", () => {
       "Compile must happen before the launch so config/ST failures cannot still start debugging"
     );
     assert.ok(
-      /if \(!compile\.ok\) \{[\s\S]*?return \{ message: summary, failed: true \};/.test(start),
+      /if \(!compile\.ok\) \{[\s\S]*?return \{ message: summary, failed: true, told: [^}]*\};/.test(start),
       "a failed Compile must show its failure and return before the launch"
     );
   });
@@ -614,14 +551,14 @@ suite("truST sidebar — control surface contract", () => {
     );
     const start = view.slice(view.indexOf("private async startSimulator("), view.indexOf("private async applyChanges("));
     assert.ok(
-      start.includes("await runtimeLifecycleService.startLocalSimulator();") &&
+      start.includes("await runtimeLifecycleService.startLocalSimulator(") &&
         !view.includes("withSidebarActionTimeout") &&
         !view.includes("SIDEBAR_ACTION_TIMEOUT_MS") &&
         !view.includes("Start timed out. Check the runtime port or target settings."),
       "sidebar Start must await the authoritative runtime lifecycle, with no shorter timeout of its own"
     );
     assert.ok(
-      /this\.controlMessage = undefined;\s*void this\.render\(\);\s*this\.show\(await performControl\(/.test(view),
+      /this\.controlMessage = undefined;\s*void this\.render\(\);\s*const outcome = await performControl\(/.test(view),
       "a control clears the last control's message before it runs, so a stale failure cannot stay"
     );
   });
@@ -768,7 +705,7 @@ suite("truST sidebar — control surface contract", () => {
   test("managed Stop disconnects Live Values even when fleet stop omits the endpoint", () => {
     const managedSession = loadSource("managedRuntimeSession.ts");
     const actions = loadSource("controllerActions.ts");
-    const canvas = loadSource("networkCanvas/networkCanvasPanel.ts");
+    const canvas = loadSource("devicesPanel/effects.ts");
     assert.ok(
       managedSession.includes('action: "managedStopEndsSession"') &&
         managedSession.includes("stoppedLabel: result.label") &&

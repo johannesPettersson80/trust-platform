@@ -30,11 +30,15 @@ const OPEN_DEVICES = "Open Devices & Connections";
 export interface ControlOutcome {
   readonly message: string;
   readonly failed: boolean;
+  /** Devices & Connections shows why on the runtime's card. */
+  readonly told?: boolean;
 }
 
 /** What the sidebar lends a control: the user's answers, and the Simulator's launch and update, which keep its
  * Compile state. */
 export interface ControlHooks {
+  /** Whether the user stays in the view that asked, so that Live Values does not open over it. */
+  readonly stay?: boolean;
   /** Asks `question`; whether the user chose `action`. */
   confirm(question: string, action: string): Promise<boolean>;
   /** Lets the user choose one item of `control`'s menu. */
@@ -118,7 +122,7 @@ function perform(
     case "disconnect":
       return disconnect(view);
     case "debug":
-      return debug(view);
+      return debug(view, hooks);
     case "endDebug":
       return endDebug(view);
     case "download":
@@ -165,7 +169,7 @@ export async function performInspectorControl(
       await vscode.commands.executeCommand("trust-lsp.debug.openIoPanel");
       return undefined;
     case "debug":
-      return debug(view);
+      return debug(view, {});
     case "endDebug":
       return endDebug(view);
     default:
@@ -281,7 +285,7 @@ async function disconnect(view: ControllerView): Promise<ControlOutcome | undefi
 }
 
 /** Debug: launches the Simulator under the debugger, or attaches a debug session to a runtime that runs. */
-async function debug(view: ControllerView): Promise<ControlOutcome | undefined> {
+async function debug(view: ControllerView, hooks: Pick<ControlHooks, "stay">): Promise<ControlOutcome | undefined> {
   const { target } = view;
   if (target.owner === "simulator") {
     await vscode.commands.executeCommand("trust-lsp.debug.start");
@@ -298,8 +302,15 @@ async function debug(view: ControllerView): Promise<ControlOutcome | undefined> 
   if (!result.ok) {
     return { message: result.failure.message, failed: true };
   }
-  void vscode.commands.executeCommand("trust-lsp.debug.openIoPanel");
+  openLiveValues(hooks);
   return undefined;
+}
+
+/** Live Values beside a program that has just started or is debugged. */
+function openLiveValues(hooks: Pick<ControlHooks, "stay">): void {
+  if (hooks.stay !== true) {
+    void vscode.commands.executeCommand("trust-lsp.debug.openIoPanel");
+  }
 }
 
 /** End Debug: ends the debug session attached to the target; the connection and the program stay as they are. */
@@ -335,7 +346,7 @@ async function own(
     if (!attached.ok) {
       return { message: attached.message ?? "", failed: true };
     }
-    void vscode.commands.executeCommand("trust-lsp.debug.openIoPanel");
+    openLiveValues(hooks);
     return undefined;
   }
   if (control.id === "stop") {

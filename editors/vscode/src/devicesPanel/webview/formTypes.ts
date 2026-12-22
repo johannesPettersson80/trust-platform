@@ -1,19 +1,19 @@
 // The forms contract of the new panel: the form that Rust builds for a connection, for a
-// `Runtimes` entry, or for the Add dialog (design §2.1 and §4.5 "D3: forms and the Add dialog").
+// `Runtimes` entry, or for the Add dialog.
 // The names and the enum spellings are Rust's (`crates/trust-devices/src/view/types/panes.rs`);
 // every value is drawn as given and never recomputed in TypeScript. A form writes the user's
 // `io.toml`, so this mirrors exactly the JSON that `form.open` returns: `Form`, `FormSection`,
 // `FormField`, `FieldKind`, `FieldOption`, `VisibleWhen`, `ListEditor`, `ListProperty`,
-// `GhostTile`, `RuntimeRef` and `RuntimeChoice`; and the result of an action that
+// `RuntimeRef` and `RuntimeChoice`; and the result of an action that
 // `trust-lsp.devicesAct` answers:
 // `ActReply`, `Notice`, `FieldError`, `PendingAction` and `Refresh` (mod.rs). An absent `Option`
 // is omitted, so those fields are optional.
 
-import type { Action, Tone } from "./types";
+import type { Action, PaneRequest, Row, Tone } from "./types";
 
 /**
  * A form, which `form.open` returns (panes.rs `Form`). Rust chooses the title, the breadcrumb, the
- * owner line, the sections and their fields, the buttons and the draft tile.
+ * owner line, the sections and their fields, and the buttons.
  */
 export interface Form {
   /** Its identity, from protocol, runtime and prefill. */
@@ -41,14 +41,14 @@ export interface Form {
   buttons: Action[];
   /** A note, such as that the endpoint is disabled. */
   note?: string;
-  /** The draft tile drawn while the form is open. */
-  ghost?: GhostTile;
 }
 
 /** A section of a form (panes.rs `FormSection`). */
 export interface FormSection {
   /** Its heading; the first section has none. */
   heading?: string;
+  /** Whether it stays closed until the user opens it or one of its fields is refused. */
+  collapsed: boolean;
   /** Its fields. */
   fields: FormField[];
 }
@@ -141,19 +141,13 @@ export interface ListProperty {
   required: boolean;
   /** Its choices. */
   options: FieldOption[];
+  /** An example of what it takes, shown while it is empty. */
+  placeholder?: string;
   /**
    * The properties that an item can set instead of this one, of which it sets exactly one, such as
    * `source_cidr` for `source_ip`.
    */
   alternatives: string[];
-}
-
-/** The draft tile drawn while a form is open (panes.rs `GhostTile`). */
-export interface GhostTile {
-  /** Its name. */
-  name: string;
-  /** Its detail. */
-  detail: string;
 }
 
 /** A runtime named in a dialog or a form (panes.rs `RuntimeRef`). */
@@ -191,10 +185,14 @@ export interface Notice {
   text: string;
   /** More about it. */
   detail?: string;
+  /** What was tried, in its order. */
+  steps?: Row[];
   /** The fields that were refused. */
   field_errors: FieldError[];
   /** What can be done next. */
   actions: Action[];
+  /** The runtime whose next start takes the result over, after which it says nothing new. */
+  until_start?: string;
 }
 
 /** A refused field of a form (mod.rs `FieldError`). */
@@ -219,7 +217,7 @@ export interface PendingAction {
 export type Refresh = "now" | "soon" | "none";
 
 /**
- * The reply to one `trust-lsp.devicesAct` request (design §1.4.1): whether the action succeeded,
+ * The reply to one `trust-lsp.devicesAct` request: whether the action succeeded,
  * the result it shows and what VS Code runs. `effects` are the host's, so they stay opaque here.
  */
 export interface ActReply {
@@ -228,7 +226,7 @@ export interface ActReply {
   /** The result, shown in the pane that started the action (specification 25 §5.13). */
   notice?: Notice;
   /** What VS Code runs; the host runs each exactly as given. */
-  effects: unknown[];
+  effects: { kind: string }[];
   /** Whether the pane that started the action closes. */
   close_pane: boolean;
   /** When the panel gathers again. */
@@ -241,4 +239,6 @@ export interface ActReply {
    * every other action.
    */
   form?: Form;
+  /** The pane that follows, such as the choice of a server's variables after its address. */
+  open?: PaneRequest;
 }

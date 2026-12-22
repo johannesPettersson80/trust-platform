@@ -2,7 +2,7 @@ import * as vscode from "vscode";
 
 import type { CompileGate } from "./compileGate";
 import { listManagedRuntimes, onDidChangeManagedRuntimes } from "./localRuntime";
-import { LatestRefreshCoordinator } from "./networkCanvas/refreshCoordinator";
+import { LatestRefreshCoordinator } from "./refreshCoordinator";
 import { projectRequest } from "./projectRequest";
 import { getControlAuthToken } from "./runtimeAuth";
 import { runtimeLifecycleService, runtimeSessionControlAuthToken, type RuntimeStartFailure } from "./runtimeLifecycle";

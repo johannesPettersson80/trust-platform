@@ -1,37 +1,218 @@
-// The slice of the Rust view-model contract (design §2.1) that the new panel draws: the toolbar,
+// The slice of the Rust view-model contract that the new panel draws: the toolbar,
 // the frames, the connection pills, the devices, the links, the mesh buses, the inspector and the
 // runtime's context menu. The names and the enum spellings are Rust's
 // (`crates/trust-devices/src/view/types/`); every value is drawn as given and never recomputed in
-// TypeScript. Only the fields the panel reads are mirrored here (design §4.5 D1 and D2); fields that
+// TypeScript. Only the fields the panel reads are mirrored here; fields that
 // the small test views omit are optional.
 
 import type { FieldOption } from "./formTypes";
-import type { Point } from "./layout";
+import type { AddDialog } from "./addTypes";
+import type { SearchOptions, Shelf } from "./shelfTypes";
 
 /** The whole panel, as far as the shell mirrors it. */
 export interface DevicesView {
-  /** The toolbar's actions. */
+  /** The version of this contract. */
+  schema_version: number;
+  /** When Rust built the view. */
+  generated_ms: number;
+  /** The toolbar's own actions, such as `Add`. */
   toolbar: Toolbar;
-  /** The computers and chips, each with its runtimes. */
+  /** The project that the panel shows, and the others of the workspace. */
+  project: ProjectBar;
+  /** The strip under the canvas. */
+  summary: Summary;
+  /** A state that the user must know first. */
+  banner?: Banner;
+  /** The issues of the project. */
+  issues: Issues;
+  /** The protocol filter. */
+  filter: Filter;
+  /** The search, as Rust applied it. */
+  search: SearchEcho;
+  /** The networks and the computers on them. */
+  networks: Network[];
+  /** The computers with their runtimes. */
   computers: Computer[];
-  /** The issues button and list. */
-  issues?: Issues;
-  /** The list's columns. */
-  list?: ListView;
+  /** The devices that are items of their own. */
+  devices: Device[];
+  /** The proven and configured links. */
+  links: Link[];
+  /** The mesh buses. */
+  mesh: MeshBus[];
+  /** The systems that several runtimes use. */
+  shared: SharedCard[];
+  /** The lines between two runtimes. */
+  peers: PeerWire[];
+  /** What stands around this computer and is not on the canvas yet. */
+  shelf: Shelf;
+  /** The options of the search, while they are open. */
+  search_options?: SearchOptions;
+  /** What can be added. */
+  add: AddDialog;
+  /** The list view. */
+  list: ListView;
+  /** What to do first, while there is nothing to show. */
+  empty?: EmptyPlant;
 }
 
-/**
- * The toolbar's actions, in the order Rust declares them: `add`, `discover`, `add_host_slot`, and
- * the `Topology`/`List` switch's two words. The keys are Rust field names, so the panel draws the
- * three actions in that order and the switch beside them.
- */
+/** The first steps, while no project is open and no runtime is known. */
+export interface EmptyPlant {
+  title: string;
+  text: string;
+  choices: { title: string; text: string; symbol: ItemSymbol; action: Action }[];
+}
+
+/** What an item is, for its symbol. */
+export type ItemSymbol =
+  | { kind: "runtime"; icon: Runtime["icon"] }
+  | { kind: "computer"; chip: boolean }
+  | { kind: "protocol"; protocol: string };
+
+/** The project that the panel shows. */
+export interface ProjectBar {
+  name: string;
+  root: string;
+  choices: { name: string; root: string; selected: boolean }[];
+}
+
+/** The protocol filter: every protocol of the plant and whether the user hides it. */
+export interface Filter {
+  protocols: { id: string; label: string; count: number; hidden: boolean }[];
+  lines: { text: string; tone: Tone }[];
+}
+
+/** The search that Rust applied, and how many items match. */
+export interface SearchEcho {
+  query: string;
+  placeholder: string;
+  matches: number;
+  /** The answers, the best first. */
+  hits: Hit[];
+}
+
+/** An answer of the search. */
+export interface Hit {
+  item: string;
+  name: string;
+  /** Where it is. */
+  place: string;
+  symbol: ItemSymbol;
+  /** What matched, when it is not the name. */
+  because?: string;
+}
+
+/** A network, and the computers on it. */
+export interface Network {
+  id: string;
+  label: string;
+  computers: string[];
+}
+
+/** One protocol of one runtime: the line from its card and the devices at the line's end. */
+export interface Branch {
+  id: string;
+  protocol: string;
+  /** The word on the line's chip. */
+  label: string;
+  /** The connection that a click on the line shows, when the branch has one. */
+  connection?: string;
+  wire: Wire;
+  cards: Card[];
+  /** Whether the devices are wired one after the other. */
+  chain: boolean;
+  /** What the devices say together. */
+  summary: Pill;
+  /** Whether the branch starts folded. */
+  folded: boolean;
+}
+
+/** A device's card. */
+export interface Card {
+  /** What a click on it shows. */
+  item: string;
+  connection: string;
+  protocol: string;
+  name: string;
+  address?: string;
+  state: Pill;
+  /** The reason, for a device that needs attention. */
+  note?: string;
+  marks: Mark[];
+  wire: Wire;
+  dimmed: boolean;
+  hidden: boolean;
+}
+
+/** How a line is drawn. */
+export interface Wire {
+  proven: boolean;
+  live: boolean;
+  tone: Tone;
+  arrow: ArrowAt;
+  secure: boolean;
+}
+
+/** What a runtime offers to others. */
+export interface Service {
+  item: string;
+  protocol: string;
+  /** Its short name on the card. */
+  label: string;
+  /** Its full name. */
+  name: string;
+  state: Pill;
+  marks: Mark[];
+  dimmed: boolean;
+  hidden: boolean;
+}
+
+/** A system that several runtimes use, drawn once. */
+export interface SharedCard {
+  card: Card;
+  wires: { runtime: string; connection: string; protocol: string; label: string; wire: Wire }[];
+}
+
+/** A line between two runtimes. */
+export interface PeerWire {
+  id: string;
+  from: string;
+  to: string;
+  connection: string;
+  protocol: string;
+  label: string;
+  wire: Wire;
+}
+
+/** A free place of the canvas, and what can be added there. */
+export interface Slot {
+  /** What the place is, for its tooltip: `Add a runtime on Filling line`. */
+  label: string;
+  /** What goes there, in a word: `Runtime`. */
+  word: string;
+  /** One runs at a click, several open a menu. */
+  actions: Action[];
+}
+
+/** The switch that shows every free place. */
+export interface EditSwitch {
+  /** `Edit`. */
+  edit: string;
+  /** `Done`, while they are shown. */
+  done: string;
+  /** What it does. */
+  help: string;
+}
+
+/** The toolbar: what it adds and finds, and the words of its switches. */
 export interface Toolbar {
   /** `+ Add`. */
   add: Action;
-  /** `Discover`. */
+  /** `Search for devices`. */
   discover: Action;
-  /** The Edit slot after the computers: `Add host`. */
-  add_host_slot: Action;
+  /** The free place after the last computer. */
+  slot: Slot;
+  /** The switch that shows every free place. */
+  edit: EditSwitch;
   /** The `Topology`/`List` switch's two words (specification 25 §5.11). */
   view_switch?: ViewSwitch;
 }
@@ -47,7 +228,7 @@ export interface ViewSwitch {
 /**
  * An action that an item offers. The panel draws the fields below and posts the whole action back
  * unchanged; the webview reads `op` only to choose the pane a choice opens, and to send the login of
- * `Create route` with its own action (design §2.1).
+ * `Create route` with its own action.
  */
 export interface Action {
   /** Stable within the item, such as `add`. */
@@ -62,22 +243,42 @@ export interface Action {
   emphasis: Emphasis;
   /** The confirmation of a two-step action. */
   confirm?: Confirm;
-  /** What choosing it does (design §2.1, `Op`). */
+  /** What choosing it does. */
   op: Op;
 }
 
 /**
- * What choosing an action does (design §2.1, `Op`): Rust's action, a search request, a VS Code call, or a view
+ * What choosing an action does: Rust's action, a search request, a VS Code call, or a view
  * change. A search's `request` is the `trust-lsp.devicesSearch` body that Rust gives (specification 25 §2).
  */
 export type Op =
   | { kind: "rust"; action: string; payload: unknown }
   | { kind: "search"; request: unknown }
   | { kind: "host"; effect: { kind: string } }
-  | { kind: "ui"; ui: { kind: string; pane?: { kind: string } } }
+  | { kind: "ui"; ui: UiOp }
   | { kind: "followed"; first: Op; then: Op };
 
 /** How strongly an action is drawn. */
+export type UiOp =
+  | { kind: "focus"; item: string }
+  | { kind: "open"; pane: PaneRequest }
+  | { kind: "close_inspector" }
+  /** Reads every runtime again now. */
+  | { kind: "refresh" }
+  /** Shows the item's settings, and the setting `find` in them. */
+  | { kind: "settings"; item: string; find?: string };
+
+/** The pane that an action opens. */
+export type PaneRequest =
+  | { kind: "add"; runtime?: string; host?: string }
+  | { kind: "form"; form: string }
+  | { kind: "search_options" }
+  | { kind: "filter" }
+  | { kind: "issues" }
+  | { kind: "browse"; request: Record<string, unknown> }
+  /** The window that sets up a simulated plant; without `plant` it adds one. */
+  | { kind: "plant"; runtime: string; plant?: string };
+
 export type Emphasis = "primary" | "secondary" | "danger" | "quiet";
 
 /** The second step of a two-step action. */
@@ -112,48 +313,91 @@ export interface Section {
   rows: Row[];
 }
 
-/** The inspector of an item: every fact and every action of it (design §2.1). */
+/** The inspector of an item: every fact and every action of it. */
 export interface Inspector {
-  /** `Devices & Connections / <kind>`. */
+  /** The path, such as `Devices & Connections / Runtime`. */
   breadcrumb: string;
-  /** The item's kind. */
+  /** The word for the item's kind. */
   kind: string;
-  /** The item's name. */
+  /** The item's own name. */
   title: string;
-  /** The word of its state with the tone of its dot (specification 25 §5.11). */
+  /** The item's state. */
   health?: Pill;
-  /** The larger buttons. */
+  /** One sentence beside the state. */
+  about?: string;
+  /** What is wrong, why, and what helps. */
+  problem?: Problem;
+  /** What the user does with the item most. */
   primary: Action[];
-  /** The smaller buttons. */
+  /** The rest of its actions. */
   secondary: Action[];
-  /** The facts. */
+  /** The few facts that matter most. */
+  tiles?: Tile[];
+  /** All other facts. */
   sections: Section[];
-  /** The form of `Edit settings`. */
+  /** The form that edits it. */
   edit?: string;
+  /** Whether its settings can be edited here. */
+  settings?: boolean;
+  /** Whether its traffic can be read. */
+  activity?: boolean;
+}
+
+/** What is wrong with an item, why, and what helps. */
+export interface Problem {
+  tone: Tone;
+  title: string;
+  text?: string;
+  fix: Action[];
+}
+
+/** A fact that matters most, with what puts it into proportion. */
+export interface Tile {
+  label: string;
+  value: string;
+  note?: string;
+  tone?: Tone;
 }
 
 /** A computer or a chip, drawn as a frame holding its runtimes. */
 export interface Computer {
   /** Its identity. */
   id: string;
+  kind: "computer" | "chip";
+  /** Whether it is the one that the user sits at. */
+  here: boolean;
   /** `This computer`, `Computer <IP>`, a configured label, or the chip name and address. */
   heading: string;
-  /** The board, operating system and architecture, or the chip; drawn on each of its runtime cards. */
+  /** The board, operating system and architecture, or the chip. */
   platform?: string;
+  /** What stands beside its heading: its address and its platform. */
+  caption: string;
+  /** What says where its only runtime runs, under that runtime's name. */
+  short: string;
   /** `Reachable` or `Unreachable`. */
   reachability: Pill;
   /** Every runtime on it. */
   runtimes: Runtime[];
   /** Its inspector: every fact and every action of the computer. */
   inspector: Inspector;
-  /** Its Edit slots: `Set up runtime`. */
-  slots?: Action[];
+  /** The free place beside its runtimes. */
+  slot?: Slot;
+  /** How this computer reaches it, when anybody was asked there. */
+  route?: Route;
   /** Whether the search dims it. */
   dimmed?: boolean;
   /** Whether the filter hides it. */
   hidden?: boolean;
-  /** Its row of the list. */
-  list?: ListCells;
+}
+
+/** How this computer controls another one. */
+export interface Route {
+  /** What carries the control connection, such as `TLS`. */
+  label: string;
+  /** `Connected`, `Reachable`, how many runtimes answer, or why none does. */
+  word: string;
+  /** How its line is drawn. */
+  wire: Wire;
 }
 
 /** A runtime card. */
@@ -162,26 +406,48 @@ export interface Runtime {
   id: string;
   /** Its name. */
   name: string;
+  /** What it runs on, for its symbol. */
+  icon: "simulator" | "computer" | "chip";
   /** Its state. */
   state: Pill;
-  /** Its connections, drawn as pills. */
+  /** Whether its program was started: it runs, is held, or stopped on a fault. */
+  started: boolean;
+  /** The time of its last cycle, while it runs. */
+  cycle?: string;
+  /** Where it is reached. */
+  address?: string;
+  /** Whether Run and Debug use it. */
+  run_target: boolean;
+  /** What stands under its name whatever is around it. */
+  sub?: string;
+  /** The container that it runs in, when the canvas draws no frame for it. */
+  container_chip?: string;
+  /** What to do next while it has no device. */
+  empty_hint?: { title: string; text: string };
+  /** Its connections. */
   connections?: Connection[];
+  /** The wiring under its card. */
+  branches: Branch[];
+  /** What it offers to others. */
+  services: Service[];
+  /** The one step that comes next, which the card itself offers. */
+  next?: Action;
   /** Its inspector: every fact and every action of the runtime. */
   inspector: Inspector;
-  /** Its right-click menu: `Add device or connection…`, `Set as run target`, `Settings` and `Focus`. */
+  /** Its right-click menu. */
   context_menu?: Action[];
-  /** Its Edit slots: `Add connection`. */
-  slots?: Action[];
+  /** The free place under its devices. */
+  slot: Slot;
   /** Whether the search dims it. */
   dimmed?: boolean;
   /** Whether the filter hides it. */
   hidden?: boolean;
-  /** Its row of the list. */
-  list?: ListCells;
 }
 
 /** A status word with its tone. */
 export interface Pill {
+  /** Whether it reports a live state. */
+  live?: boolean;
   /** The word, such as `Running` or `Reachable`. */
   word: string;
   /** Its colour role. */
@@ -196,6 +462,12 @@ export type Look = "normal" | "pending" | "draft";
 
 /** A connection pill on its runtime. */
 export interface Connection {
+  /** Its protocol. */
+  protocol: string;
+  /** Its state in words. */
+  state: Pill;
+  /** The reason for the state. */
+  detail?: string;
   /** Its identity. */
   id: string;
   /** The connection's own name. */
@@ -216,8 +488,6 @@ export interface Connection {
   dimmed?: boolean;
   /** Whether the filter hides it. */
   hidden?: boolean;
-  /** Its row of the list. */
-  list?: ListCells;
 }
 
 /** A mark on a connection pill. */
@@ -241,8 +511,6 @@ export interface Device {
   dimmed?: boolean;
   /** Whether the filter hides it. */
   hidden?: boolean;
-  /** Its row of the list. */
-  list?: ListCells;
 }
 
 /** What a device card shows. */
@@ -303,8 +571,18 @@ export interface MeshDrop {
 export interface Summary {
   /** The line, such as `1 computer · 2 runtimes · 3 connections · 2 running`. */
   text: string;
-  /** Opens the issues list (specification 25 §5.14). */
-  open_issues?: Action;
+  computers: number;
+  runtimes: number;
+  connections: number;
+  running: number;
+  faults: number;
+  warnings: number;
+  /** `1 fault`. */
+  faults_text: string;
+  /** `2 warnings`. */
+  warnings_text: string;
+  /** Opens the issues list. */
+  open_issues: Action;
 }
 
 /** The banner. */
@@ -357,16 +635,31 @@ export interface Issue {
   severity_tone: Tone;
   /** The text. */
   text: string;
+  /** What helps, or the reason. */
+  detail?: string;
   /** `Show`. */
   show?: Action;
   /** The recovery action. */
   recovery?: Action;
 }
 
-/** The list's columns (specification 25 §5.14). */
+/** The list: the plant as a table (specification 25 §5.13). */
 export interface ListView {
   /** The columns, in their order. */
   columns: Column[];
+  /** Every item, in the order of the canvas. */
+  rows: ListRow[];
+}
+
+/** An item's row of the list. */
+export interface ListRow {
+  item: string;
+  symbol: ItemSymbol;
+  state: Pill;
+  /** The text of each column that the item fills, by column key. */
+  cells: Record<string, string>;
+  /** Whether the search dims it. */
+  dimmed: boolean;
 }
 
 /** A column of the list. */
@@ -377,401 +670,164 @@ export interface Column {
   label: string;
 }
 
-/** An item's row of the list, by column key. */
-export interface ListCells {
-  /** The item's kind: `computer`, `chip`, `runtime`, `connection` or `device`. */
-  kind: string;
-  /** The text of each column that the item fills, by column key. */
-  cells: Record<string, string>;
-}
-
 /** Which of the canvas and the list the toolbar's switch shows (specification 25 §5.11). */
 export type PanelView = "topology" | "list";
 
-/**
- * The positions message the panel posts when a drag ends and applies when the host sends it back,
- * such as after the panel opens again (design §4.5 D2). The keys are item identities; storing them
- * per project is the host's job, so the webview keeps nothing itself.
- */
-export interface PositionsMessage {
-  /** The message's kind. */
-  type: "positions";
-  /** Each dragged item's position, by its identity. */
-  positions: Record<string, Point>;
-}
-
-/** The kind of a browse pane, as Rust names it (panes.rs `BrowseKind`). */
+/** What a browse pane shows (panes.rs `BrowseKind`). */
 export type BrowseKind = "nodes" | "channels" | "expose" | "ads_tags";
 
 /**
- * A browse pane, which `trust-lsp.devicesBrowse` returns as `browse` (panes.rs `BrowseView`). Rust
- * gives the tree, the ADS port cards, the search box, the typed port and every text; the webview
- * keeps only the tick boxes, the write toggle, the search text and the open disclosures.
+ * The choice of what the program uses of a device, which `trust-lsp.devicesBrowse` returns
+ * (panes.rs `BrowseView`). What is used starts ticked; the webview keeps what the user changes
+ * until `save`, what they search for and which groups are open.
  */
 export interface BrowseView {
-  /** Its identity: `browse:<protocol>`. */
+  /** Its identity, which the notices of its actions name. */
   id: string;
-  /** Its breadcrumb, above the title. */
-  breadcrumb: string;
-  /** Its title. */
+  /** What the user chooses here. */
   title: string;
-  /** Its subtitle: the connection's name. */
+  /** The device's name. */
   subtitle: string;
-  /** What it browses. */
   kind: BrowseKind;
-  /** Whether the browse still runs. */
+  /** Whether anything is still being read; the webview asks again until it is not. */
   loading: boolean;
-  /** The accessible name of the close button. */
+  /** The accessible name of its close button. */
   close_label: string;
-  /** The word of the mark on a leaf that the project already has. */
-  added_label: string;
-  /** The tooltip of a leaf's access word: `{access} on the device`, with `{access}` replaced here. */
-  access_tooltip: string;
-  /** The accessible name of a leaf's Added mark: `Already added: {path}`, with `{path}` replaced here. */
-  added_aria_label: string;
-  /** The search box, while there is a tree or the ports to search. */
+  /** What a tick means. */
+  hint?: string;
   search?: SearchBox;
-  /** What the pane shows instead of its tree: loading, failure or an empty tree. */
-  empty_text?: string;
-  /** The tree of an OPC UA, EtherCAT or exposed-globals browse. */
-  tree: TreeNode[];
-  /** The ADS port cards, in port order. */
-  ports: AdsPortCard[];
-  /** The suggested ADS ports, each with its name. */
-  port_suggestions: FieldOption[];
-  /** The help under the port suggestions. */
-  port_help: string;
-  /** The typed ADS port: its toggle, its field and the action that browses it. */
-  port_input?: PortInput;
-  /** The ADS port summary line. */
-  port_summary?: string;
-  /** The connection's details, under a disclosure. */
-  details?: Details;
-  /** What failed. */
+  /** The device's entries: one part, or one for each port of a `TwinCAT` controller. */
+  parts: BrowsePart[];
+  /** Reads a port that no part shows. */
+  port?: PortInput;
+  /** Why the device could not be asked at all. */
   error?: ErrorBox;
-  /** `Add`; an ADS pane adds its tags with their own ticks and has none. */
-  add?: AddButton;
-  /** The write toggle. */
-  write_toggle: Toggle;
-  /** The label of the footer button that closes an ADS pane. */
-  done_label?: string;
+  /** Reads the device again, once it has answered. */
+  again?: Action;
+  /** Whether the new entries may be written. */
+  write?: Toggle;
+  /** Saves the choice, once there is something to choose. */
+  save?: SaveButton;
+}
+
+/** A part of the choice (panes.rs `BrowsePart`). */
+export interface BrowsePart {
+  id: string;
+  /** Its heading, where the device has several parts. */
+  title?: string;
+  /** What stands beside the heading, such as `12 variables`. */
+  note?: string;
+  nodes: TreeNode[];
+  /** What stands in place of the entries. */
+  empty_text?: string;
+  /** What the user should know about the entries. */
+  hint?: string;
+  /** The way to a controller that does not know this computer yet. */
+  route?: RouteHelp;
+  error?: ErrorBox;
+}
+
+/** An entry of a device, or a group of them (panes.rs `TreeNode`). */
+export interface TreeNode {
+  /** Its key in the choice. */
+  key: string;
+  name: string;
+  /** Its path on the device. */
+  path: string;
+  type_label?: string;
+  /** Whether it can be changed. */
+  access?: string;
+  /** Whether it can be ticked. */
+  selectable: boolean;
+  /** The accessible name of its tick box. */
+  select_label?: string;
+  /** Whether the project uses it. */
+  used: boolean;
+  /** The variable of the program that it fills. */
+  variable?: string;
+  /** Why it cannot be ticked. */
+  reason?: string;
+  /** What is in the group. */
+  children: TreeNode[];
+  /** Whether the group is open before the user touched it. */
+  unfolded?: boolean;
+  /** The node that the next request names in its `open` when the user opens the group. */
+  open?: string;
+  /** What stands in the group instead of its entries. */
+  note?: string;
 }
 
 /** The search box of a browse pane (panes.rs `SearchBox`). */
 export interface SearchBox {
-  /** The text the empty box shows. */
   placeholder: string;
   /** The text shown when nothing matches. */
   no_match: string;
+  /** How many matches are shown at once. */
+  most: number;
+  /** The text shown when there are more. */
+  more: string;
 }
 
-/** The typed ADS port (panes.rs `PortInput`). */
+/** The field for a port that the pane does not show yet (panes.rs `PortInput`). */
 export interface PortInput {
-  /** The toggle's text while the field is hidden. */
-  show_label: string;
-  /** The toggle's text while the field is shown. */
-  hide_label: string;
-  /** The field's label. */
-  label: string;
-  /** The text the empty field shows. */
-  placeholder: string;
-  /** `Browse this port`: it posts the typed text as its `port` value. */
-  browse: Action;
-}
-
-/** The connection's details, under a disclosure (panes.rs `Details`). */
-export interface Details {
-  /** The disclosure's text. */
-  summary: string;
-  /** The facts. */
-  rows: Row[];
-}
-
-/** A node of a browse tree (panes.rs `TreeNode`). */
-export interface TreeNode {
-  /** Its identity in the selection. */
-  key: string;
-  /** Its name. */
-  name: string;
-  /** Its path. */
-  path: string;
-  /** Its type. */
-  type_label?: string;
-  /** `read/write` or `read-only`; absent for a group. */
-  access?: string;
-  /** Whether it can be ticked. */
-  selectable: boolean;
-  /** The accessible name of its tick box, such as `Select MAIN.Counter`. */
-  select_label?: string;
-  /** Whether the project already has it. */
-  added: boolean;
-  /** What ticking or unticking it posts (an ADS tag's `ads.tags_set`). */
-  action?: Action;
-  /** Its children. */
-  children: TreeNode[];
-}
-
-/** An ADS port of the tag browser (panes.rs `AdsPortCard`). */
-export interface AdsPortCard {
-  /** The port. */
-  port: number;
-  /** Its title, such as `ADS port 851`. */
+  /** The heading that opens it. */
   title: string;
-  /** Its state, such as `2 tags` or `Loading…`. */
-  state_text: string;
-  /** The text of its body when no tree is drawn. */
-  empty_text?: string;
-  /** Its tags. */
-  tags: TreeNode[];
-  /** The route help of a port whose route is missing. */
-  route?: RouteHelp;
-  /** What failed on this port. */
-  error?: ErrorBox;
-  /** Browses this port, when its tags are not loaded yet. */
-  browse?: Action;
+  label: string;
+  help: string;
+  /** The usual ports with what runs there. */
+  suggestions: FieldOption[];
+  /** Reads the port, which it takes as its `port` value. */
+  read: Action;
 }
 
-/** The help of a missing `TwinCAT` route (panes.rs `RouteHelp`). */
+/** A field of a login that the pane asks for in place (panes.rs `LoginField`). */
+export interface LoginField {
+  id: string;
+  label: string;
+  secret: boolean;
+}
+
+/** The way to a `TwinCAT` controller that does not know this computer yet (panes.rs `RouteHelp`). */
 export interface RouteHelp {
-  /** The text. */
+  title: string;
   text: string;
-  /** The help lines. */
-  help: string[];
-  /** One copy action per generated route file. */
-  artifacts: Action[];
-  /** `Create route`: it opens the login form. */
-  create_route: Action;
+  /** The login of the controller's administrator. */
+  fields: LoginField[];
+  /** `Create route`. */
+  create?: Action;
+  /** The heading of the other way. */
+  by_hand: string;
+  /** The files that create the route on the controller itself. */
+  files: Action[];
 }
 
-/** A failure in a pane, with its one recovery action (panes.rs `ErrorBox`). */
+/** What went wrong and what helps (panes.rs `ErrorBox`). */
 export interface ErrorBox {
-  /** What failed. */
   title: string;
-  /** Why. */
   detail: string;
-  /** The recovery action. */
-  recovery?: Action;
+  /** The login that helps, which goes with the first action. */
+  fields?: LoginField[];
+  actions: Action[];
 }
 
-/** The `Add` button of a browse pane (panes.rs `AddButton`). */
-export interface AddButton {
-  /** Its text. */
-  label: string;
-  /** Its text with the number of ticked symbols: `{count}` stands for the number. */
-  counted_label: string;
-  /** Whether it can be chosen. */
-  enabled: boolean;
-  /** Why it cannot. */
-  reason?: string;
-  /** Why it cannot while nothing is ticked. */
-  no_selection_reason: string;
-  /** What choosing it posts: `browse.add`, with the ticked keys and the write toggle as values. */
+/** The button that saves the choice (panes.rs `SaveButton`). `{count}`, `{add}` and `{remove}` stand
+ *  for the numbers. */
+export interface SaveButton {
+  /** What it does, with the keys `add` and `remove` and the switch `writable` as values. */
   action: Action;
+  /** Why it cannot be pressed while nothing changed. */
+  unchanged: string;
+  /** Its text for one and for several new entries. */
+  add: [string, string];
+  /** Its text for one and for several entries that go. */
+  remove: [string, string];
+  /** Its text when both happen. */
+  both: string;
 }
 
-/** A toggle of a browse pane (panes.rs `Toggle`). */
+/** A switch of a browse pane (panes.rs `Toggle`). */
 export interface Toggle {
-  /** Its text. */
   label: string;
-  /** Whether it can be changed. */
-  enabled: boolean;
-  /** Why it cannot. */
-  reason?: string;
-}
-
-/**
- * The Discover pane, which the search status answers with `discover` (panes.rs `DiscoverView`, specification
- * 25 §2). Rust gives every text, count and rule; the pane mirrors only the fields it draws.
- */
-/** The `Show ignored` toggle (decision O14): its text, whether it is ticked and its change. */
-export interface ShowIgnored {
-  /** Its text: `Show ignored`. */
-  label: string;
-  /** Whether it is ticked. */
-  checked: boolean;
-  /** The change of the toggle, a `search` operation. */
-  action: Action;
-}
-
-export interface DiscoverView {
-  /** The running or last search. */
-  search_id?: string;
-  /** Whether the search runs. */
-  running: boolean;
-  /** Its progress. */
-  progress_text?: string;
-  /** The breadcrumb: `Devices & Connections`. */
-  breadcrumb: string;
-  /** The accessible name of the close button. */
-  close_label: string;
-  /** The heading of the scan choices. */
-  heading_find: string;
-  /** The heading of the origin choices. */
-  heading_scan_from: string;
-  /** The heading of the known address and subnet inputs. */
-  heading_targets: string;
-  /** The heading of the advanced settings. */
-  heading_advanced: string;
-  /** The heading of the runtime's hardware scans. */
-  heading_runtime: string;
-  /** The help that shows when no discovery is available. */
-  unavailable_text?: string;
-  /** The help that shows above the scan choices. */
-  choose_text?: string;
-  /** `Scan from`: this computer, then each runtime. */
-  origins: OriginChoice[];
-  /** `Only search`: one choice per source. */
-  only: OnlyChoice[];
-  /** `Known address or subnet`: the inputs' labels and placeholders. */
-  targets: TargetsInput;
-  /** The state of each source. */
-  sources: SourceRow[];
-  /** The line that asks to update truST, when a source or protocol was left out. */
-  update_text?: string;
-  /** `Show ignored`: the toggle of the finds that the project ignores (decision O14). */
-  show_ignored: ShowIgnored;
-  cards: DeviceCard[];
-  /** The lists of `Compare with project`, while the user has them shown for the finished search. */
-  compare?: CompareView;
-  /** What shows without finds. */
-  empty_text?: string;
-  /** The text of a search that failed at a runtime, as the old pane gave it. */
-  error_text?: string;
-  /** The pane's own actions: `search`, `cancel` while a scan runs, `compare`, and `configure_ads_ports`. */
-  actions: Action[];
-}
-
-/** An origin of the search (panes.rs `OriginChoice`). */
-export interface OriginChoice {
-  /** Its identity. */
-  id: string;
-  /** Its name. */
-  label: string;
-  /** Whether it can be chosen. */
-  enabled: boolean;
-  /** Why it cannot. */
-  reason?: string;
-  /** Whether it is chosen. */
-  selected: boolean;
-}
-
-/** A source of `Only search` (panes.rs `OnlyChoice`). */
-export interface OnlyChoice {
-  /** The source. */
-  source: string;
-  /** Its name. */
-  label: string;
-  /** Whether it is ticked. */
-  checked: boolean;
-  /** Whether it can be ticked. */
-  enabled: boolean;
-  /** Why it cannot. */
-  reason?: string;
-  /** The note under its name. */
-  note?: string;
-  /** The group it is drawn in: `find`, `known_address` or `runtime_hardware`. */
-  group: string;
-  /** The title of the warning drawn beside its name, such as the EtherCAT title. */
-  warning?: string;
-  /** The change of its tick, which records it and answers the new view. Absent while it is disabled. */
-  action?: Action;
-}
-
-/** The inputs of `Known address or subnet` (panes.rs `TargetsInput`). */
-export interface TargetsInput {
-  /** The address input's label. */
-  hosts_label: string;
-  /** The subnet input's label. */
-  cidr_label: string;
-  /** The address input's placeholder. */
-  hosts_placeholder: string;
-  /** The subnet input's placeholder. */
-  cidr_placeholder: string;
-}
-
-/** A source's state in the search (panes.rs `SourceRow`). */
-export interface SourceRow {
-  /** The source. */
-  id: string;
-  /** Its name. */
-  label: string;
-  /** `searching`, `{n} found`, `timed out` or `skipped`. */
-  word: string;
-  /** Its finds. */
-  count?: number;
-  /** Why it was skipped. */
-  reason?: string;
-  /** Its tone. */
-  tone: Tone;
-}
-
-/** A found device (panes.rs `DeviceCard`). */
-export interface DeviceCard {
-  /** Its identity. */
-  id: string;
-  /** Its title. */
-  title: string;
-  /** Its addresses; a runtime shows one `host:port`. */
-  addresses: string[];
-  /** Every protocol found on it. */
-  protocols: CardProtocol[];
-  /** Its identity facts. */
-  identity: Row[];
-  /** When it was last seen. */
-  last_seen: string;
-  /** The search's warnings about it. */
-  warnings: string[];
-  /** Its actions. */
-  actions: Action[];
-  /** Why its actions are disabled on a stale result. */
-  stale_reason?: string;
-  /** The count of its responding ADS ports, such as `2 responding ADS ports`. */
-  responding_ports?: string;
-  /** One button per responding ADS port, which browses that port's tags. */
-  ports: Action[];
-  /**
-   * What the project makes of the device: `In the project`, `Not in the project`, `Differs from the project`, or
-   * `On canvas` for a TwinCAT system that is in the project. Absent for a device the comparison does not cover.
-   */
-  project?: Pill;
-  /** How it differs from the project: one row for each fact that differs. */
-  differs: Row[];
-}
-
-/** `Compare with project`: what the comparison of the finished search with the project says (panes.rs `CompareView`). */
-export interface CompareView {
-  /** The heading of the lists: `Compared with the project`. */
-  heading: string;
-  /** The configured devices that the search did not find. */
-  missing: CompareList;
-  /** The found devices that the project does not use. */
-  unused: CompareList;
-  /** The found devices whose identity differs from the project: one row for each fact that differs. */
-  differs: CompareList;
-  /** The configured devices that the comparison could not judge, each with its reason. */
-  not_compared: CompareList;
-}
-
-/** One list of the comparison (panes.rs `CompareList`). */
-export interface CompareList {
-  /** Its heading, such as `Configured devices not found`. */
-  heading: string;
-  /** Its rows. */
-  rows: Row[];
-  /** What shows when `rows` is empty. */
-  empty_text: string;
-}
-
-/** A protocol found on a device (panes.rs `CardProtocol`). */
-export interface CardProtocol {
-  /** The protocol's name. */
-  name: string;
-  /** How it was found. */
-  source: string;
-  /** Its confidence. */
-  confidence: string;
-  /** Whether the find is simulated. */
-  simulated: boolean;
-  /** The visible mark of a simulated find. */
-  mark?: string;
+  /** What it applies to. */
+  help: string;
 }

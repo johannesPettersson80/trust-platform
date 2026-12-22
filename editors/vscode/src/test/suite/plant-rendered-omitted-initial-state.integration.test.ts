@@ -15,7 +15,7 @@ if (process.env.TRUST_PLANT_RENDERED_TEST === "1") {
         const { inner, setValue } = session;
         await pollValue(
           "saved omitted-state plant",
-          async () => inner("var node=[...d.querySelectorAll('.react-flow__node')].find((candidate)=>(candidate.textContent||'').includes('Custom omitted state'));if(!node)return 'WAIT';node.dispatchEvent(new node.ownerDocument.defaultView.MouseEvent('click',{bubbles:true}));return 'OPEN';"),
+          async () => inner("var node=[...d.querySelectorAll('.card .cover')].find((candidate)=>(candidate.closest('.card').textContent||'').includes('Custom omitted state'));if(!node)return 'WAIT';node.dispatchEvent(new node.ownerDocument.defaultView.MouseEvent('click',{bubbles:true}));return 'OPEN';"),
           (value) => value === "OPEN",
           20_000
         );
@@ -57,7 +57,7 @@ if (process.env.TRUST_PLANT_RENDERED_TEST === "1") {
 
         await pollValue(
           "renamed saved plant",
-          async () => inner("var node=[...d.querySelectorAll('.react-flow__node')].find((candidate)=>(candidate.textContent||'').includes('Renamed omitted state'));if(!node)return 'WAIT';node.dispatchEvent(new node.ownerDocument.defaultView.MouseEvent('click',{bubbles:true}));return 'OPEN';"),
+          async () => inner("var node=[...d.querySelectorAll('.card .cover')].find((candidate)=>(candidate.closest('.card').textContent||'').includes('Renamed omitted state'));if(!node)return 'WAIT';node.dispatchEvent(new node.ownerDocument.defaultView.MouseEvent('click',{bubbles:true}));return 'OPEN';"),
           (value) => value === "OPEN",
           20_000
         );
@@ -83,6 +83,6 @@ if (process.env.TRUST_PLANT_RENDERED_TEST === "1") {
 }
 
 async function saveDraft(session: RenderedPlantSession): Promise<void> {
-  assert.strictEqual(await session.inner("var panel=d.querySelector('aside[aria-label=\"Plant properties\"]');var button=panel&&[...panel.querySelectorAll('button')].find(x=>x.textContent.trim()==='Save');if(!button||button.disabled)return 'NOT_READY';button.click();return 'SAVED';"), "SAVED");
-  await pollValue("saved draft closes", () => session.inner("return String(Boolean(d.querySelector('aside[aria-label=\"Plant properties\"]')));"), value => value === "false", 20_000);
+  assert.strictEqual(await session.inner("var panel=d.querySelector('.plant-window');var button=panel&&[...panel.querySelectorAll('button')].find(x=>x.textContent.trim()==='Save');if(!button||button.disabled)return 'NOT_READY';button.click();return 'SAVED';"), "SAVED");
+  await pollValue("saved draft closes", () => session.inner("return String(Boolean(d.querySelector('.plant-window')));"), value => value === "false", 20_000);
 }

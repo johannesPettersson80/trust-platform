@@ -9,9 +9,6 @@ import * as fs from "fs";
 import * as net from "net";
 import * as os from "os";
 import * as path from "path";
-import * as React from "react";
-import { act } from "react";
-import { createRoot, type Root } from "react-dom/client";
 import * as vscode from "vscode";
 
 import { getTrustConfiguration } from "../../configuration";
@@ -19,20 +16,16 @@ import { controllerModel } from "../../controllerBar";
 import { harness as lifecycleHarness } from "./runtime-lifecycle-observation.test";
 import { projectRequest } from "../../projectRequest";
 import { resolveHmiRunTarget } from "../../hmiBuilder/editor/runTarget";
-import { buildGraph } from "../../networkCanvas/webview/layout";
-import type { NCGraph, NCRuntime } from "../../networkCanvas/webview/types";
 import { getControlAuthToken, setControlAuthToken } from "../../runtimeAuth";
 import { statusText } from "../../runtimeControls";
 import { OnlineStatusReport, runtimeLifecycleService } from "../../runtimeLifecycle";
 import { getSelectedRuntimeId, setSelectedRuntimeId } from "../../selectedRuntime";
 import { selectRunTarget } from "../../runTargetSelection";
 import { SIMULATOR_RUNTIME_ID } from "../../trustHomeModel";
+import { actionOf, DevicesPage } from "./devices-page";
 
 const { JSDOM } = require("jsdom") as {
   JSDOM: new (html: string, options: Record<string, unknown>) => any;
-};
-const { buildSync } = require("esbuild") as {
-  buildSync(options: Record<string, unknown>): void;
 };
 
 const EXTENSION_ROOT = path.resolve(__dirname, "..", "..", "..");
@@ -306,117 +299,6 @@ function captureWebviewPanels(): { readonly panels: CapturedPanel[]; restore(): 
   };
 }
 
-function postedGraphs(panel: CapturedPanel): NCGraph[] {
-  return panel.posted.flatMap((message) => {
-    const posted = message as { type?: string; graph?: NCGraph };
-    return posted.type === "graph" && posted.graph ? [posted.graph] : [];
-  });
-}
-
-function runtimeAt(graph: NCGraph, endpoint: string): NCRuntime | undefined {
-  return graph.hosts
-    .flatMap((host) => [...host.runtimes, ...host.containers.flatMap((container) => container.runtimes)])
-    .find((runtime) => runtime.controlEndpoint === endpoint);
-}
-
-/** Opens Devices & Connections and waits until it shows the project's runtime. */
-async function openCanvas(capture: { readonly panels: CapturedPanel[] }, endpoint: string): Promise<CapturedPanel> {
-  await vscode.commands.executeCommand("trust-lsp.networkCanvas.open");
-  const canvas = await waitFor("Devices & Connections", () =>
-    capture.panels.find((panel) => panel.viewType === "trust-network-canvas"));
-  await waitFor("the project's runtime in Devices & Connections", () =>
-    postedGraphs(canvas).some((graph) => runtimeAt(graph, endpoint) !== undefined));
-  return canvas;
-}
-
-interface RenderedInspector {
-  readonly posted: unknown[];
-  primary(): string;
-  click(label: string): Promise<void>;
-  close(): Promise<void>;
-}
-
-/** The canvas's node inspector, bundled from its source as the canvas bundle builds it. */
-function loadNodeInspector(): React.ComponentType<Record<string, unknown>> {
-  const temp = fs.mkdtempSync(path.join(EXTENSION_ROOT, "node_modules", ".trust-node-inspector-test-"));
-  const outfile = path.join(temp, "node-inspector.cjs");
-  try {
-    buildSync({
-      entryPoints: [path.join(EXTENSION_ROOT, "src", "networkCanvas", "webview", "NodeInspector.tsx")],
-      outfile,
-      bundle: true,
-      platform: "node",
-      format: "cjs",
-      jsx: "automatic",
-      external: ["react", "react-dom", "vscode"],
-      logLevel: "silent",
-    });
-    return require(outfile).NodeInspector as React.ComponentType<Record<string, unknown>>;
-  } finally {
-    fs.rmSync(temp, { recursive: true, force: true });
-  }
-}
-
-/** Renders the canvas's real node inspector for one rendered graph node. */
-async function renderNodeInspector(node: { id: string; type?: string; data: Record<string, unknown> }): Promise<RenderedInspector> {
-  const dom = new JSDOM('<!doctype html><body><div id="root"></div></body>', { url: "https://devices.test/" });
-  const globals = globalThis as any;
-  const previous = { window: globals.window, document: globals.document, act: globals.IS_REACT_ACT_ENVIRONMENT };
-  const restoreGlobals = () => {
-    globals.window = previous.window;
-    globals.document = previous.document;
-    globals.IS_REACT_ACT_ENVIRONMENT = previous.act;
-    dom.window.close();
-  };
-  globals.window = dom.window;
-  globals.document = dom.window.document;
-  globals.IS_REACT_ACT_ENVIRONMENT = true;
-  let root: Root | undefined;
-  try {
-    const NodeInspector = loadNodeInspector();
-    const posted: unknown[] = [];
-    const container = dom.window.document.getElementById("root");
-    const mounted: Root = createRoot(container);
-    root = mounted;
-    await act(async () => {
-      mounted.render(
-        React.createElement(NodeInspector, {
-          node,
-          reachable: false,
-          onClose: () => undefined,
-          onFocus: () => undefined,
-          post: (message: unknown) => posted.push(message),
-        }),
-      );
-    });
-    const button = (label: string): any =>
-      [...container.querySelectorAll("button")].find((candidate: any) => candidate.textContent === label);
-    return {
-      posted,
-      primary: () => container.querySelector("button.trust-button--primary")?.textContent ?? "",
-      click: async (label: string) => {
-        const target = button(label);
-        assert.ok(target, `the inspector shows ${label}`);
-        assert.strictEqual(target.disabled, false, `${label} is enabled`);
-        await act(async () => {
-          target.dispatchEvent(new dom.window.MouseEvent("click", { bubbles: true }));
-        });
-      },
-      close: async () => {
-        await act(async () => mounted.unmount());
-        restoreGlobals();
-      },
-    };
-  } catch (error) {
-    const mounted = root;
-    if (mounted) {
-      await act(async () => mounted.unmount());
-    }
-    restoreGlobals();
-    throw error;
-  }
-}
-
 interface BarControl {
   readonly id: string;
   readonly enabled: boolean;
@@ -671,47 +553,22 @@ suite("Connect and the run target (spec 25 section 5.1)", function () {
     // is not in the graph, so no token action appears and only the plaintext fallback setting helps (F14, F19).
     const capture = captureWebviewPanels();
     cleanups.push(() => capture.restore());
-    const canvas = await openCanvas(capture, remote.endpoint);
+    const canvas = await DevicesPage.open(capture.panels);
+    const refused = await canvas.runtime(remote.hostPort, (runtime) => runtime.state.word === "Login required");
+    const [setToken] = refused.inspector.problem!.fix;
+    assert.strictEqual(setToken.id, "set_auth_token", "the message offers the token first");
 
-    const shown = postedGraphs(canvas).slice(-1)[0];
-    const label = runtimeAt(shown, remote.endpoint)?.name;
-    assert.ok(label, "the additional controller has a name before Connect");
-    canvas.receive({ type: "runtimeConnect", controlRevision: shown.controlRevision, endpoint: remote.endpoint, label });
-    const failed = await waitFor("the failed Connect in Devices & Connections", () =>
-      postedGraphs(canvas).find((graph) => graph.faults.some((fault) => fault.label === MISSING_TOKEN)));
-    const runtime = runtimeAt(failed, remote.endpoint);
-    assert.ok(runtime, "the runtime's node stays in the graph after the failed Connect");
-    assert.strictEqual(runtime.health, "error", "the node shows the failure");
-    assert.strictEqual(runtime.detail, MISSING_TOKEN);
-    assert.strictEqual(
-      failed.faults.find((fault) => fault.label === MISSING_TOKEN)?.targetNodeId,
-      runtime.id,
-      "the issue focuses the runtime's node",
-    );
-
-    // The node's inspector offers the token action for this endpoint first, and Connect as the retry.
-    const node = buildGraph(failed).nodes.find((candidate) => candidate.id === runtime.id);
-    assert.ok(node, "the node is rendered");
-    const inspector = await renderNodeInspector({ id: node.id, type: node.type, data: node.data as Record<string, unknown> });
-    cleanups.push(() => inspector.close());
-    assert.strictEqual(inspector.primary(), "Set auth token");
-    await inspector.click("Set auth token");
-    const setToken = inspector.posted[inspector.posted.length - 1];
-    assert.deepStrictEqual(setToken, { type: "setRuntimeAuthToken", endpoint: remote.endpoint });
-
-    // Storing a token through that action lets Connect be pressed again, and the runtime then answers.
+    // Once the token is stored, the runtime answers and Connect can be pressed.
     const showInputBox = vscode.window.showInputBox;
     (vscode.window as any).showInputBox = async () => TOKEN;
     cleanups.push(() => {
       (vscode.window as any).showInputBox = showInputBox;
     });
-    canvas.receive(setToken);
-    await waitFor("the token stored for the endpoint", async () => (await getControlAuthToken(remote.endpoint)) === TOKEN);
-    await inspector.click("Connect");
-    const connect = inspector.posted[inspector.posted.length - 1];
-    assert.deepStrictEqual(connect, { type: "runtimeConnect", endpoint: remote.endpoint, label });
-    canvas.receive({ ...connect as object, controlRevision: postedGraphs(canvas).slice(-1)[0].controlRevision });
-    await waitFor("the runtime selected by the second Connect", () => getSelectedRuntimeId() === remote.endpoint);
+    await canvas.press(setToken);
+    assert.strictEqual(await getControlAuthToken(remote.endpoint), TOKEN, "the token is stored for the endpoint");
+    const answered = await canvas.runtime(remote.hostPort, (runtime) => runtime.state.word === "Running");
+    await canvas.press(actionOf(answered, "connect"));
+    await waitFor("the runtime selected by Connect", () => getSelectedRuntimeId() === remote.endpoint);
     assert.strictEqual(
       runtimeLifecycleService.getStructuredTextSession(),
       undefined,
@@ -824,9 +681,8 @@ suite("Connect and the run target (spec 25 section 5.1)", function () {
     cleanups.push(() => sidebar.dispose());
     const capture = captureWebviewPanels();
     cleanups.push(() => capture.restore());
-    const canvas = await openCanvas(capture, fake.endpoint);
-
-    canvas.receive({ type: "runtimeConnect", controlRevision: postedGraphs(canvas).slice(-1)[0].controlRevision, endpoint: fake.endpoint, label: "Cpu" });
+    const canvas = await DevicesPage.open(capture.panels);
+    await canvas.press(actionOf(await canvas.runtime(fake.hostPort, (runtime) => runtime.state.word === "Running"), "connect"));
     await waitFor("the runtime selected by Connect", () => getSelectedRuntimeId() === fake.endpoint);
 
     const state = await waitFor("the side panel's Target on the runtime", () =>
@@ -860,9 +716,12 @@ suite("Connect and the run target (spec 25 section 5.1)", function () {
     cleanups.push(() => setControlAuthToken(debugging.endpoint, ""));
     const capture = captureWebviewPanels();
     cleanups.push(() => capture.restore());
-    const canvas = await openCanvas(capture, fake.endpoint);
-
-    canvas.receive({ type: "runtimeConnect", controlRevision: postedGraphs(canvas).slice(-1)[0].controlRevision, endpoint: debugging.endpoint, label: "Cpu" });
+    const config = getTrustConfiguration(folder.uri);
+    const previous = config.inspect<string[]>("runtime.fleetEndpoints")?.workspaceValue;
+    cleanups.push(() => config.update("runtime.fleetEndpoints", previous, vscode.ConfigurationTarget.Workspace));
+    await config.update("runtime.fleetEndpoints", [debugging.endpoint], vscode.ConfigurationTarget.Workspace);
+    const canvas = await DevicesPage.open(capture.panels);
+    await canvas.press(actionOf(await canvas.runtime(debugging.hostPort, (runtime) => runtime.state.word === "Running"), "connect"));
     await waitFor("the runtime selected by Connect", () => getSelectedRuntimeId() === debugging.endpoint);
     assert.strictEqual(runtimeLifecycleService.getStructuredTextSession(), undefined, "Connect never starts a debug session");
     assert.ok(debugging.requests.includes("status"), "Connect authenticates with the runtime's control endpoint");
@@ -1179,12 +1038,14 @@ suite("Connect and the run target (spec 25 section 5.1)", function () {
   });
 
   test("Devices Stop and switching away from Simulator address the captured launch", async () => {
-    // A focused attach and an id in a webview message cannot stand in for the launch.
+    // A focused attach cannot stand in for the launch, and an endpoint that nothing is attached to for the attachment.
     await setSelectedRuntimeId("removed-controller");
     const snapshot = runtimeLifecycleService.snapshot;
     const simulator = runtimeLifecycleService.stopSimulatorSession;
     const byId = runtimeLifecycleService.stopSessionById;
-    let launch = "first-launch";
+    const simulated = runtimeLifecycleService.getSimulatorSession;
+    const attached = runtimeLifecycleService.getAttachedSession;
+    const launch = "captured-launch";
     const stopped: string[] = [];
     const base = await snapshot.call(runtimeLifecycleService);
     runtimeLifecycleService.snapshot = async () => ({
@@ -1204,31 +1065,25 @@ suite("Connect and the run target (spec 25 section 5.1)", function () {
       runtimeLifecycleService.snapshot = snapshot;
       runtimeLifecycleService.stopSimulatorSession = simulator;
       runtimeLifecycleService.stopSessionById = byId;
+      runtimeLifecycleService.getSimulatorSession = simulated;
+      runtimeLifecycleService.getAttachedSession = attached;
     });
+    const sessionCalled = (id: string) => ({ id, configuration: {} }) as unknown as vscode.DebugSession;
+    runtimeLifecycleService.getSimulatorSession = () => sessionCalled(launch);
+    runtimeLifecycleService.getAttachedSession = (endpoint) =>
+      endpoint === fake.endpoint ? sessionCalled("focused-attach") : undefined;
     await controllerModel.refresh();
     assert.strictEqual(controllerModel.current()?.targets.selected.id, SIMULATOR_RUNTIME_ID, "a missing target fell back");
     const capture = captureWebviewPanels();
     cleanups.push(() => capture.restore());
-    const canvas = await openCanvas(capture, fake.endpoint);
-    const revision = () => postedGraphs(canvas).slice(-1)[0]?.controlRevision;
-    const first = revision();
-    assert.ok(first);
-    launch = "captured-launch";
-    canvas.receive({ type: "search", query: "" });
-    const controlRevision = await waitFor("the replacement launch", () => revision() !== first && revision());
-    assert.ok(!JSON.stringify(postedGraphs(canvas)).includes(launch), "no session handle crosses the webview boundary");
-    const stop = { type: "action", action: "stopLocalSimulator", sessionId: "not-the-launch" };
-    canvas.receive({ ...stop, controlRevision: first });
-    canvas.receive(stop);
-    canvas.receive({ ...stop, controlRevision });
-    await waitFor("the captured canvas Stop", () => stopped.length > 0);
-    const before = postedGraphs(canvas).length;
-    canvas.receive({ type: "runtimeDisconnect", controlRevision, endpoint: "tcp://127.0.0.1:99" });
-    await waitFor("an unrelated disconnect refresh", () => postedGraphs(canvas).length > before);
+    const canvas = await DevicesPage.open(capture.panels);
+    const effect = (body: object) => canvas.ask<{ failed?: boolean }>("effect", body);
+    await effect({ kind: "stop_simulator" });
+    assert.deepStrictEqual(stopped, ["canvas:captured-launch"], "the launch stops, not the attached session in front");
+    await effect({ kind: "disconnect", endpoint: "tcp://127.0.0.1:99" });
     assert.deepStrictEqual(stopped, ["canvas:captured-launch"], "another endpoint cannot end this attachment");
-    canvas.receive({ type: "runtimeDisconnect", controlRevision: first, endpoint: fake.endpoint });
-    canvas.receive({ type: "runtimeDisconnect", controlRevision, endpoint: fake.endpoint, sessionId: "not-the-attachment" });
-    await waitFor("the captured attachment", () => stopped.length > 1);
+    await effect({ kind: "disconnect", endpoint: fake.endpoint });
+    assert.deepStrictEqual(stopped, ["canvas:captured-launch", "focused-attach"], "Disconnect ends its own attachment");
     assert.ok(await selectRunTarget("another-controller"));
     assert.deepStrictEqual(stopped, ["canvas:captured-launch", "focused-attach", "captured-launch"]);
   });
@@ -1461,8 +1316,8 @@ suite("Connect and the run target (spec 25 section 5.1)", function () {
     await setControlAuthToken(fake.endpoint, TOKEN);
     const capture = captureWebviewPanels();
     cleanups.push(() => capture.restore());
-    const canvas = await openCanvas(capture, fake.endpoint);
-    canvas.receive({ type: "runtimeConnect", controlRevision: postedGraphs(canvas).slice(-1)[0].controlRevision, endpoint: fake.endpoint, label: "Cpu" });
+    const canvas = await DevicesPage.open(capture.panels);
+    await canvas.press(actionOf(await canvas.runtime(fake.hostPort, (runtime) => runtime.state.word === "Running"), "connect"));
     await waitFor("the runtime selected by Connect", () => getSelectedRuntimeId() === fake.endpoint);
 
     // Live Values shows the runtime's own scan, which it reads with io.read over the window's connection.
@@ -1485,13 +1340,9 @@ suite("Connect and the run target (spec 25 section 5.1)", function () {
     const statusBar = await statusBarText();
     assert.strictEqual(statusBar, `$(circle-filled) truST: ${PROJECT_LABEL} running`, "the status bar names the state");
 
-    // Devices & Connections says why the runtime gives no debug session, without sending the user to itself.
-    const issue = await waitFor("the reason in Devices & Connections", () =>
-      postedGraphs(canvas).flatMap((graph) => graph.faults).find((fault) => /debugging is disabled/i.test(fault.label)));
-    for (const part of ["debug_enabled", "[runtime.control]", "runtime.toml"]) {
-      assert.ok(issue.label.includes(part), `the issue names ${part}: ${issue.label}`);
-    }
-    assert.ok(!issue.label.includes("Devices & Connections"), `the issue does not point at its own view: ${issue.label}`);
+    // Devices & Connections says at its Debug button why the runtime gives no debug session.
+    const debug = actionOf(await canvas.runtime(fake.hostPort, (runtime) => runtime.state.word === "Running"), "debug");
+    assert.deepStrictEqual([debug.enabled, debug.reason], [false, "Debugging is disabled on this runtime."]);
   });
 
   test("the bar's Disconnect clears the rows Live Values read over the window's connection", async () => {
@@ -1514,9 +1365,9 @@ suite("Connect and the run target (spec 25 section 5.1)", function () {
     await waitFor("the bar connected to the project's runtime", () =>
       sidebar.states().reverse().find((state) => state.selectedId === PROJECT_ID && state.bar?.session?.id === "disconnect"));
 
-    const canvas = await openCanvas(capture, fake.endpoint);
-    const notice = () => postedGraphs(canvas).slice(-1)[0]?.faults.some((fault) => /debugging is disabled/i.test(fault.label));
-    await waitFor("the same capability notice after sidebar Connect", () => notice());
+    const canvas = await DevicesPage.open(capture.panels);
+    await canvas.runtime(fake.hostPort, (runtime) =>
+      runtime.inspector.secondary.some((action) => action.id === "disconnect"));
 
     await vscode.commands.executeCommand("trust-lsp.debug.openIoPanel");
     const live = await waitFor("Live Values", () => capture.panels.find((panel) => panel.viewType === "trust-io-panel"));
@@ -1528,7 +1379,8 @@ suite("Connect and the run target (spec 25 section 5.1)", function () {
     await sidebar.control("disconnect");
     await waitFor("the bar not connected again", () =>
       sidebar.states().reverse().find((state) => state.selectedId === PROJECT_ID && state.bar?.session?.id === "connect"));
-    await waitFor("the previous controller notice to clear", () => notice() === false);
+    await canvas.runtime(fake.hostPort, (runtime) =>
+      runtime.inspector.secondary.every((action) => action.id !== "disconnect"));
     live.setVisible(true);
     const connect = "Connect to the selected runtime to see live values.";
     await waitFor("the guidance in Live Values", () => (lastStatus(live) === connect ? connect : undefined));

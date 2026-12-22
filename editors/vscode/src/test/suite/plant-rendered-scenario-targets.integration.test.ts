@@ -54,9 +54,9 @@ if (RENDERED_TEST_ENABLED) {
         await session.setValue('[data-plant-scenario-event-row="0"] select[data-plant-scenario-event-field="channel"]', "1");
         await pollSave(inner, false, "named sensor channel event");
 
-        const clicked = await inner("var panel=d.querySelector('aside[aria-label=\"Plant properties\"]');var save=panel&&[...panel.querySelectorAll('button')].find((candidate)=>(candidate.textContent||'').trim()==='Save');if(!save||save.disabled)return 'NOT_READY';save.click();return 'SAVED';");
+        const clicked = await inner("var panel=d.querySelector('.plant-window');var save=panel&&[...panel.querySelectorAll('button')].find((candidate)=>(candidate.textContent||'').trim()==='Save');if(!save||save.disabled)return 'NOT_READY';save.click();return 'SAVED';");
         assert.strictEqual(clicked, "SAVED");
-        await pollValue("scenario editor closes after save", async () => inner("return d.querySelector('aside[aria-label=\"Plant properties\"]')?'OPEN':'CLOSED';"), (value) => value === "CLOSED", 20_000);
+        await pollValue("scenario editor closes after save", async () => inner("return d.querySelector('.plant-window')?'OPEN':'CLOSED';"), (value) => value === "CLOSED", 20_000);
         const simulationToml = fs.readFileSync(path.join(vscode.workspace.workspaceFolders![0].uri.fsPath, "simulation.toml"), "utf8");
         const savedEvent = simulationToml.split(/\[\[plant_events\]\]/).find((table) => /kind\s*=\s*"set_sensor_bias"/.test(table));
         assert.ok(savedEvent, "the sensor event must be present in runtime configuration");

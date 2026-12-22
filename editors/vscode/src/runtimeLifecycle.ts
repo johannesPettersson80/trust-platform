@@ -10,9 +10,9 @@ import { resolveProjectConnection, resolveRuntimeConnection } from "./runtimeCon
 import {
   classifyIoStateFailure,
   classifyRuntimeStartFailure,
-  type NetworkCanvasRuntimeFailure as RuntimeStartFailure,
-  type NetworkCanvasRuntimeFailureKind as RuntimeStartFailureKind,
-} from "./networkCanvas/runtimeFailures";
+  type RuntimeFailure as RuntimeStartFailure,
+  type RuntimeFailureKind as RuntimeStartFailureKind,
+} from "./runtimeFailures";
 import { runtimeStatusPayload } from "./io-panel/status";
 import type { IoState, RuntimeStatusPayload } from "./io-panel/types";
 import { projectRequest } from "./projectRequest";
@@ -285,6 +285,19 @@ class RuntimeLifecycleService {
     return id ? this.sessions.get(id) : undefined;
   }
 
+  /** What the extension knows of the Simulator's launch, without asking anyone. A failure that names an endpoint is
+   * a Connect's, not the Simulator's. */
+  simulatorLaunch(): { readonly sessionId?: string; readonly starting: boolean; readonly failure?: RuntimeStartFailure } {
+    const { simulatorSessionId, starting, failure } = this.lifecycle.current();
+    return { sessionId: simulatorSessionId, starting: starting ?? false, failure: failure?.endpoint ? undefined : failure };
+  }
+
+  /** The Simulator's newest I/O values; none while it does not run. */
+  simulatorValues(): IoState {
+    const session = this.getSimulatorSession();
+    return session ? this.ioStates.get(structuredTextSessionKey(session))?.state ?? EMPTY_IO_STATE : EMPTY_IO_STATE;
+  }
+
   /** Resolve the handle Rust named for this endpoint, independently of VS Code's focus. */
   getAttachedSession(endpoint: string | undefined): vscode.DebugSession | undefined {
     const id = endpoint && this.lifecycle.current().attachments?.[endpoint.trim()];
@@ -502,7 +515,8 @@ class RuntimeLifecycleService {
     return this.lifecycle.current().failure;
   }
 
-  async startLocalSimulator(): Promise<RuntimeLifecycleResult> {
+  /** Starts the Simulator with the program of the folder `project`, else with the window's. */
+  async startLocalSimulator(project?: string): Promise<RuntimeLifecycleResult> {
     const launchId = randomUUID();
     try {
       let reply = await this.lifecycle.send({ kind: "begin", launchId });
@@ -512,7 +526,7 @@ class RuntimeLifecycleService {
       }
       if (reply.operation === "launch") {
         reply = await this.waitForStructuredTextSessionOrCommand(
-          launchId, vscode.commands.executeCommand<boolean>("trust-lsp.debug.start", undefined, launchId)
+          launchId, vscode.commands.executeCommand<boolean>("trust-lsp.debug.start", undefined, launchId, project)
         );
       }
       if (reply.operation === "readIo") {

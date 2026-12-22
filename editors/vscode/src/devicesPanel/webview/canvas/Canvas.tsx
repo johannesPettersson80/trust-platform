@@ -1,0 +1,572 @@
+// The canvas (specification 25 §5.4): the plant, drawn as its wiring. This module owns the view
+// geometry only: panning, zooming, what the user moved or unfolded, and moving the focus with
+// the arrow keys. What is drawn comes from the view, and where it is drawn from `plan`.
+
+import React from "react";
+import {
+  Background,
+  BackgroundVariant,
+  type Node,
+  type NodeProps,
+  Panel,
+  ReactFlow,
+  type ReactFlowInstance,
+  ReactFlowProvider,
+  useStore,
+  type Viewport,
+  ViewportPortal,
+} from "@xyflow/react";
+import { Maximize, Minus, Plus, RotateCcw } from "lucide-react";
+
+import type { Action, DevicesView, Slot } from "../types";
+import { ComputerBox, DeviceCard, FoldedCard, GroupFrame, PlcCard, SlotCell } from "./cards";
+import { type Box, type Plan, planCanvas, type Point } from "./plan";
+import { Wires } from "./wires";
+
+/** Below this zoom a card shows its name and state only. */
+const FAR = 0.62;
+/** The canvas never opens smaller than this: every name must be readable. */
+const READABLE = 0.66;
+/** While the user edits, the free places of a large plant are shown down to this zoom, with names as drawn from afar. */
+const PLACES = 0.4;
+/** At this zoom a whole plant shows an item as well as the item alone would. */
+const EASY = 0.8;
+/** Nor larger than this: a plant of one PLC is no poster. */
+const LARGEST = 1.12;
+const ZOOM = { min: 0.2, max: 1.8, step: 1.25 };
+
+/** What the user did to the picture, kept with the project. */
+export interface CanvasMemory {
+  moved: Record<string, Point>;
+  toggled: string[];
+}
+
+export const NO_MEMORY: CanvasMemory = { moved: {}, toggled: [] };
+
+/** A request to bring an item into view; a new object brings it into view again. */
+export interface Reveal {
+  item: string;
+}
+
+interface CardData extends Record<string, unknown> {
+  render: () => React.ReactNode;
+}
+
+function CardNode({ data }: NodeProps<Node<CardData>>) {
+  return <>{data.render()}</>;
+}
+
+const NODE_TYPES = { card: CardNode };
+
+function node(
+  id: string,
+  box: Box,
+  draggable: boolean,
+  z: number,
+  render: () => React.ReactNode,
+  /** Whether only the buttons on it take the pointer, so that a drag beside them moves the canvas. */
+  open = false,
+) {
+  return {
+    id,
+    type: "card",
+    position: { x: box.x, y: box.y },
+    width: box.w,
+    height: box.h,
+    draggable,
+    zIndex: z,
+    // React Flow takes the pointer away from a node that it can neither move, select nor connect.
+    style: { pointerEvents: open ? ("none" as const) : ("all" as const) },
+    data: { render },
+  };
+}
+
+/** The place of an item, whatever it is drawn as. */
+function placeOf(plan: Plan, item: string): Box | undefined {
+  return (
+    plan.plcs.find((plc) => plc.id === item)?.box ??
+    plan.cards.find((card) => card.folded === undefined && card.card.item === item)?.box ??
+    plan.cards.find((card) => card.folded?.cards.some((hidden) => hidden.item === item))?.box ??
+    plan.computers.find((place) => place.computer.id === item)?.box ??
+    plan.plcs.find((plc) => plc.computer.id === item)?.box ??
+    plan.plcs.find((plc) => plc.runtime.services?.some((service) => service.item === item))?.box ??
+    plan.cards.find((card) => card.card.connection === item)?.box
+  );
+}
+
+/** The card that an arrow key reaches from `from`: the nearest one in that direction. */
+export function neighbour(
+  boxes: { id: string; box: Box }[],
+  from: string,
+  key: string,
+): string | undefined {
+  const start = boxes.find((entry) => entry.id === from)?.box;
+  if (start === undefined) {
+    return undefined;
+  }
+  const middle = (box: Box) => ({ x: box.x + box.w / 2, y: box.y + box.h / 2 });
+  const origin = middle(start);
+  let best: { id: string; far: number } | undefined;
+  for (const { id, box } of boxes) {
+    const at = middle(box);
+    const [dx, dy] = [at.x - origin.x, at.y - origin.y];
+    const [ahead, aside] =
+      key === "ArrowRight"
+        ? [dx, dy]
+        : key === "ArrowLeft"
+          ? [-dx, dy]
+          : key === "ArrowDown"
+            ? [dy, dx]
+            : [-dy, dx];
+    if (id === from || ahead <= 8) {
+      continue;
+    }
+    const far = ahead + 2.5 * Math.abs(aside);
+    if (best === undefined || far < best.far) {
+      best = { id, far };
+    }
+  }
+  return best?.id;
+}
+
+interface CanvasProps {
+  view: DevicesView;
+  memory: CanvasMemory;
+  /** Whether every free place is shown. */
+  editing: boolean;
+  selected?: string;
+  reveal?: Reveal;
+  onMemory: (memory: CanvasMemory) => void;
+  onSelect: (id: string | undefined) => void;
+  /** Runs the button of a card; `item` is what the card shows. */
+  onAction: (action: Action, item?: string) => void;
+  /** Asks for the menu of an item, at a place in the window. */
+  onMenu: (item: string, at: Point) => void;
+  /** Adds something to `owner`, or beside the computers; `at` is the place for a menu. */
+  onSlot: (slot: Slot, owner: string | undefined, at: Point) => void;
+}
+
+/** The canvas with its zoom controls. */
+export function Canvas(props: CanvasProps) {
+  return (
+    <ReactFlowProvider>
+      <Plant {...props} />
+    </ReactFlowProvider>
+  );
+}
+
+function Plant({
+  view,
+  memory,
+  editing,
+  selected,
+  reveal,
+  onMemory,
+  onSelect,
+  onAction,
+  onMenu,
+  onSlot,
+}: CanvasProps) {
+  const [drag, setDrag] = React.useState<{ id: string; by: Point } | undefined>(undefined);
+  const [flow, setFlow] = React.useState<ReactFlowInstance<Node<CardData>> | undefined>(undefined);
+  const frame = React.useRef<HTMLDivElement>(null);
+  const toggled = React.useMemo(() => new Set(memory.toggled), [memory.toggled]);
+  const moved = React.useMemo(
+    () => (drag === undefined ? memory.moved : { ...memory.moved, [drag.id]: drag.by }),
+    [memory.moved, drag],
+  );
+  const plan = React.useMemo(
+    () => planCanvas(view, { toggled, moved, editing }),
+    [view, toggled, moved, editing],
+  );
+  const planRef = React.useRef(plan);
+  planRef.current = plan;
+
+  const toggle = (branch: string) => {
+    const next = new Set(toggled);
+    if (!next.delete(branch)) {
+      next.add(branch);
+    }
+    onMemory({ ...memory, toggled: [...next] });
+  };
+
+  const show = React.useCallback(
+    (box: Box, zoom: number, duration: number) => {
+      void flow?.setCenter(box.x + box.w / 2, box.y + box.h / 2, {
+        zoom,
+        duration: unhurried(duration),
+      });
+    },
+    [flow],
+  );
+  const size = () => ({
+    w: frame.current?.clientWidth ?? 0,
+    h: frame.current?.clientHeight ?? 0,
+  });
+  /** Shows the plant at the largest size that fits and is readable; a small one in the middle. */
+  const open = React.useCallback(
+    (least: number, duration: number) => {
+      const { w, h } = size();
+      const { width, height } = planRef.current;
+      if (flow === undefined || w === 0 || h === 0) {
+        return;
+      }
+      const zoom = Math.min(LARGEST, Math.max(least, Math.min(w / width, h / height)));
+      const x = Math.max(0, (w - width * zoom) / 2);
+      const y = Math.max(0, (h - height * zoom) * 0.42);
+      void flow.setViewport({ x, y, zoom }, { duration: unhurried(duration) });
+    },
+    [flow],
+  );
+  /** What the picture shows: the whole plant, the item that was asked for, or what the user chose. */
+  const shown = React.useRef<"plant" | "item" | "choice">("plant");
+  /** Shows the whole plant when every card stays easy to read, and says whether it did. */
+  const whole = React.useCallback(
+    (least: number): boolean => {
+      const { w, h } = size();
+      const { width, height } = planRef.current;
+      if (Math.min(w / width, h / height) < least) {
+        return false;
+      }
+      shown.current = "plant";
+      open(least, 320);
+      return true;
+    },
+    [open],
+  );
+  const opened = React.useRef(false);
+  React.useEffect(() => {
+    if (flow !== undefined && !opened.current && plan.plcs.length + plan.computers.length > 0) {
+      opened.current = true;
+      open(READABLE, 0);
+    }
+  }, [flow, open, plan]);
+
+  // An item inside a folded branch is unfolded before it is shown.
+  React.useEffect(() => {
+    if (reveal === undefined || flow === undefined) {
+      return;
+    }
+    const folded = planRef.current.cards.find((card) =>
+      card.folded?.cards.some((hidden) => hidden.item === reveal.item),
+    )?.folded;
+    if (folded !== undefined) {
+      toggle(folded.id);
+    }
+    waiting.current = reveal.item;
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [reveal, flow]);
+  // It is brought into view once it is drawn: what was just added comes with a later view.
+  const waiting = React.useRef<string | undefined>(undefined);
+  React.useEffect(() => {
+    const box = waiting.current === undefined ? undefined : placeOf(plan, waiting.current);
+    if (box === undefined || flow === undefined) {
+      return;
+    }
+    waiting.current = undefined;
+    if (!whole(EASY)) {
+      shown.current = "item";
+      show(box, Math.max(0.95, Math.min(1.2, flow.getZoom())), 380);
+    }
+  }, [reveal, flow, plan, show, whole]);
+  // Edit adds free places, and shows every one of them; Done goes back to what the user looked at.
+  const least = editing ? PLACES : READABLE;
+  const edited = React.useRef(editing);
+  const before = React.useRef<Viewport | undefined>(undefined);
+  React.useEffect(() => {
+    if (edited.current === editing || flow === undefined) {
+      return;
+    }
+    edited.current = editing;
+    if (editing) {
+      before.current = shown.current === "plant" ? undefined : flow.getViewport();
+    }
+    if (!whole(least) && !editing && before.current !== undefined) {
+      shown.current = "choice";
+      void flow.setViewport(before.current, { duration: unhurried(320) });
+    }
+  }, [editing, flow, least, whole]);
+  // So is what a later view adds, until the user moves the canvas.
+  React.useEffect(() => {
+    if (opened.current && shown.current !== "choice" && waiting.current === undefined) {
+      whole(least);
+    }
+  }, [plan.width, plan.height, least, whole]);
+  // The shelf and the panel at the right take their place from the canvas, and give it back. Until
+  // the user moves it, it goes on showing the whole plant, and does not stir when nothing of that
+  // is covered. When the plant is too large for that, the card that the panel is about stays visible.
+  const resized = React.useRef<(less: boolean) => void>(() => undefined);
+  React.useEffect(() => {
+    const element = frame.current;
+    if (element === null) {
+      return undefined;
+    }
+    let [width, height] = [element.clientWidth, element.clientHeight];
+    const observer = new ResizeObserver(() => {
+      const less = element.clientWidth < width || element.clientHeight < height;
+      [width, height] = [element.clientWidth, element.clientHeight];
+      if (opened.current && waiting.current === undefined) {
+        resized.current(less);
+      }
+    });
+    observer.observe(element);
+    return () => observer.disconnect();
+  }, []);
+
+  const nodes: Node<CardData>[] = [
+    ...plan.computers.map((place) =>
+      node(
+        `computer:${place.id}`,
+        place.box,
+        false,
+        0,
+        () => (
+          <ComputerBox
+            place={place}
+            selected={place.computer.id === selected}
+            onSelect={onSelect}
+          />
+        ),
+        true,
+      ),
+    ),
+    ...plan.plcs.map((place) =>
+      node(place.id, place.box, true, 2, () => (
+        <PlcCard
+          runtime={place.runtime}
+          computer={place.framed ? undefined : place.computer}
+          selected={place.id === selected}
+          selectedItem={selected}
+          onSelect={onSelect}
+          onAction={(action) => onAction(action, place.id)}
+        />
+      )),
+    ),
+    ...plan.groups.map((place) =>
+      node(place.id, place.box, true, 1, () => (
+        <GroupFrame branch={place.branch} onToggle={() => toggle(place.branch.id)} />
+      )),
+    ),
+    ...plan.cards.map((place) => {
+      const { folded } = place;
+      return node(
+        place.id,
+        place.box,
+        false,
+        2,
+        folded === undefined
+          ? () => (
+              <DeviceCard
+                card={place.card}
+                position={place.position}
+                selected={place.card.item === selected}
+                onSelect={onSelect}
+              />
+            )
+          : () => <FoldedCard branch={folded} onToggle={() => toggle(folded.id)} />,
+      );
+    }),
+    ...plan.slots.map((place) =>
+      node(place.id, place.box, false, 2, () => (
+        <SlotCell
+          place={place}
+          onAdd={({ slot, owner }, at) => slot !== undefined && onSlot(slot, owner, at)}
+        />
+      )),
+    ),
+  ];
+
+  const offset = (id: string, position: Point): Point => {
+    const box = [...plan.plcs, ...plan.groups].find((place) => place.id === id)?.box;
+    const before = moved[id] ?? { x: 0, y: 0 };
+    return box === undefined
+      ? before
+      : {
+          x: Math.round(before.x + position.x - box.x),
+          y: Math.round(before.y + position.y - box.y),
+        };
+  };
+
+  const onKeyDown = (event: React.KeyboardEvent) => {
+    const item = (event.target as HTMLElement).dataset?.item;
+    if (item === undefined || !event.key.startsWith("Arrow")) {
+      return;
+    }
+    const boxes = [
+      ...plan.computers.map(({ computer, box }) => ({
+        id: computer.id,
+        box: { ...box, w: Math.min(box.w, 220), h: 34 },
+      })),
+      ...plan.plcs.map((place) => ({ id: place.id, box: place.box })),
+      ...plan.slots.map((place) => ({ id: place.id, box: place.box })),
+      ...plan.cards
+        .filter((place) => place.folded === undefined)
+        .map((place) => ({ id: place.card.item, box: place.box })),
+    ];
+    const next = neighbour(boxes, item, event.key);
+    if (next === undefined) {
+      return;
+    }
+    event.preventDefault();
+    frame.current
+      ?.querySelector<HTMLElement>(`[data-item="${CSS.escape(next)}"]`)
+      ?.focus({ preventScroll: true });
+    keepInView(boxes.find((entry) => entry.id === next)?.box);
+  };
+  /** Moves the canvas just far enough that a card reached by the keyboard is visible. */
+  const keepInView = (box: Box | undefined) => {
+    if (box === undefined || flow === undefined) {
+      return;
+    }
+    const { x, y, zoom } = flow.getViewport();
+    const { w, h } = size();
+    const [left, right] = [box.x * zoom + x - 16, (box.x + box.w) * zoom + x + 16];
+    const [high, low] = [box.y * zoom + y - 16, (box.y + box.h) * zoom + y + 16];
+    const dx = left < 0 ? -left : right > w ? w - right : 0;
+    const dy = high < 0 ? -high : low > h ? h - low : 0;
+    if (dx !== 0 || dy !== 0) {
+      void flow.setViewport({ x: x + dx, y: y + dy, zoom }, { duration: unhurried(160) });
+    }
+  };
+  /** Whether nothing of the plant is outside the window or behind another pane. */
+  const inView = (): boolean => {
+    if (flow === undefined) {
+      return false;
+    }
+    const { x, y, zoom } = flow.getViewport();
+    const { w, h } = size();
+    return x >= 0 && y >= 0 && x + plan.width * zoom <= w && y + plan.height * zoom <= h;
+  };
+  resized.current = (less) => {
+    const settled = shown.current === "choice" || (less && shown.current === "plant" && inView());
+    if (!settled && whole(least)) {
+      return;
+    }
+    if (less && selected !== undefined) {
+      keepInView(placeOf(plan, selected));
+    }
+  };
+
+  /** The menu of the card under the pointer, or of the focused one when a key asked for it. */
+  const onContextMenu = (event: React.MouseEvent) => {
+    event.preventDefault();
+    const target = event.target as HTMLElement;
+    const card =
+      target.closest<HTMLElement>("[data-item]") ??
+      target.closest(".react-flow__node")?.querySelector<HTMLElement>("[data-item]");
+    const item = card?.dataset.item;
+    if (card === null || card === undefined || item === undefined) {
+      return;
+    }
+    const box = card.getBoundingClientRect();
+    const byKey = event.clientX === 0 && event.clientY === 0;
+    onMenu(
+      item,
+      byKey
+        ? { x: box.left + 24, y: box.top + 24 }
+        : { x: event.clientX, y: event.clientY },
+    );
+  };
+
+  const zoom = (by: number) => {
+    shown.current = "choice";
+    void flow?.zoomTo(flow.getZoom() * by, { duration: unhurried(140) });
+  };
+  const tidy = Object.keys(memory.moved).length > 0;
+  return (
+    <div className="canvas" ref={frame} onKeyDown={onKeyDown} onContextMenu={onContextMenu}>
+      <ReactFlow<Node<CardData>>
+        nodes={nodes}
+        edges={[]}
+        nodeTypes={NODE_TYPES}
+        onInit={setFlow}
+        minZoom={ZOOM.min}
+        maxZoom={ZOOM.max}
+        panOnScroll
+        zoomOnDoubleClick={false}
+        nodesConnectable={false}
+        nodesFocusable={false}
+        elementsSelectable={false}
+        nodeDragThreshold={4}
+        deleteKeyCode={null}
+        proOptions={{ hideAttribution: true }}
+        onPaneClick={() => onSelect(undefined)}
+        onMoveStart={(event) => {
+          // Without an event the canvas moves itself.
+          if (event !== null) {
+            shown.current = "choice";
+          }
+        }}
+        onNodeDragStart={() => {
+          shown.current = "choice";
+        }}
+        onNodeDrag={(_, dragged) => setDrag({ id: dragged.id, by: offset(dragged.id, dragged.position) })}
+        onNodeDragStop={() => {
+          if (drag !== undefined) {
+            onMemory({ ...memory, moved: { ...memory.moved, [drag.id]: drag.by } });
+          }
+          setDrag(undefined);
+        }}
+      >
+        <Background variant={BackgroundVariant.Dots} gap={22} size={1.2} />
+        <Distance frame={frame} />
+        <ViewportPortal>
+          <Wires plan={plan} selected={selected} onSelect={onSelect} />
+        </ViewportPortal>
+        <Panel position="top-right" className="zoom">
+          <button
+            type="button"
+            aria-label="Zoom in"
+            title="Zoom in"
+            onClick={() => zoom(ZOOM.step)}
+          >
+            <Plus size={16} aria-hidden="true" />
+          </button>
+          <button
+            type="button"
+            aria-label="Zoom out"
+            title="Zoom out"
+            onClick={() => zoom(1 / ZOOM.step)}
+          >
+            <Minus size={16} aria-hidden="true" />
+          </button>
+          <button
+            type="button"
+            aria-label="Show everything"
+            title="Show everything"
+            onClick={() => {
+              shown.current = "plant";
+              open(ZOOM.min, 220);
+            }}
+          >
+            <Maximize size={15} aria-hidden="true" />
+          </button>
+          {tidy && (
+            <button
+              type="button"
+              aria-label="Tidy up"
+              title="Tidy up: put everything back in its place"
+              onClick={() => onMemory({ ...memory, moved: {} })}
+            >
+              <RotateCcw size={15} aria-hidden="true" />
+            </button>
+          )}
+        </Panel>
+      </ReactFlow>
+    </div>
+  );
+}
+
+/** How long a movement of the canvas takes: no time for whoever asked their system for less motion. */
+function unhurried(duration: number): number {
+  return window.matchMedia("(prefers-reduced-motion: reduce)").matches ? 0 : duration;
+}
+
+/** Tells the style sheet how far away the plant is, so that a distant card shows less. */
+function Distance({ frame }: { frame: React.RefObject<HTMLDivElement | null> }) {
+  const far = useStore((state) => state.transform[2] < FAR);
+  React.useLayoutEffect(() => {
+    frame.current?.setAttribute("data-far", String(far));
+  }, [far, frame]);
+  return null;
+}

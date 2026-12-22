@@ -18,6 +18,8 @@ export interface CheckProgramResponse {
   readonly warnings: number;
   readonly issues: CheckIssue[];
   readonly source_count?: number;
+  /** The folder of the project that was checked, which the extension adds. */
+  readonly project?: string;
 }
 
 export interface CheckProblemCounts {

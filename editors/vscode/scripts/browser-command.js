@@ -19,4 +19,35 @@ function runBrowser(stage, executable, args) {
   });
 }
 
-module.exports = { runBrowser };
+const fs = require("fs");
+function findChrome() {
+  const selected = process.env.CHROME || process.env.CHROMIUM;
+  const cands = selected ? [selected] : [
+    "chromium",
+    "chromium-browser",
+    "google-chrome",
+    "google-chrome-stable",
+  ];
+  for (const c of cands) {
+    try {
+      const version = runBrowser("probe", c, ["--version"]).trim();
+      console.error(`[canvas-geometry] browser=${c} version=${version}`);
+      return c;
+    } catch {
+      /* try next */
+    }
+  }
+  return null;
+}
+function resolveExecutable(selected) {
+  if (path.basename(selected) !== selected) return path.resolve(selected);
+  const suffixes = process.platform === "win32" ? ["", ".exe"] : [""];
+  for (const dir of (process.env.PATH ?? "").split(path.delimiter)) {
+    for (const suffix of suffixes) {
+      const candidate = path.resolve(dir, selected + suffix);
+      if (fs.existsSync(candidate)) return candidate;
+    }
+  }
+  throw new Error("Cannot locate " + selected);
+}
+module.exports = {runBrowser, findChrome, resolveExecutable};

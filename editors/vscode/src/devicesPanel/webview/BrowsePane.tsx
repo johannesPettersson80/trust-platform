@@ -1,489 +1,561 @@
-// The browse pane of OPC UA nodes, EtherCAT channels and the globals a server exposes, drawn from the
-// Rust view model (design §4.5 "D5: browse panes" and D5b; specification 25 §5.4 and §11.2). Rust gives
-// every text and every rule: the title, the breadcrumb, the tree with each leaf's key, path, type,
-// access and `added` flag, the search box, the error box with its one recovery action, the `Add` button
-// with its action and reasons, and the write toggle. This component draws them and keeps only what the
-// user sets: the tick boxes, the search text, the write toggle and which groups are open. `Add` posts
-// Rust's own action with the ticked raw keys and the toggle as its values, once per click.
+// The choice of what the program uses of a device (specification 25 §5.4): the variables of a
+// server or a controller, the channels of a bus, or what a server publishes. Rust reads the device,
+// says what can be chosen and what helps when it cannot be read, and saves the choice. The pane
+// keeps what the user ticked and typed until then.
 
 import React from "react";
+import { ArrowRight, ChevronDown, ChevronRight, RefreshCw, Search, X } from "lucide-react";
 
-import { InspectorAction } from "./Inspector";
+import { ActionButton, Actions } from "./ActionButton";
+import { ValueInput } from "./Field";
 import type { Notice } from "./formTypes";
-import {
-  actionReasonStyle,
-  formNoticeDetailStyle,
-  formNoticeStyle,
-  formNoticeTextStyle,
-  formOwnerStyle,
-  inspectorActionStyle,
-  pillStyle,
-} from "./styles";
-import {
-  addBodyStyle,
-  addCloseStyle,
-  addDialogStyle,
-  addHeaderStyle,
-  addTitleStyle,
-} from "./styles/addDialog";
-import {
-  addRowStyle,
-  browseBreadcrumbStyle,
-  browseEmptyStyle,
-  browseGroupButtonStyle,
-  browseGroupNameStyle,
-  browseMetaStyle,
-  browseNameColumnStyle,
-  browseNameStyle,
-  browsePathStyle,
-  browseRowStyle,
-  browseSearchStyle,
-  browseTickStyle,
-  loadingDotStyle,
-  writeReasonStyle,
-  writeToggleStyle,
-} from "./styles/browse";
+import { NoticeBox } from "./ItemPanel";
 import type {
   Action,
-  AddButton,
+  BrowsePart,
   BrowseView,
   ErrorBox,
+  LoginField,
+  PortInput,
+  RouteHelp,
+  SaveButton,
   SearchBox,
-  Toggle,
   TreeNode,
 } from "./types";
 
-/** The values a browse action posts with it: the ticked keys, the write toggle or the typed port. */
-export type BrowseValues = Record<string, unknown>;
+type Values = Record<string, unknown>;
+type Run = (action: Action, values?: Values) => void;
 
-/** Posts a browse action; a `ui` action carries no values (specification 25 §5.13). */
-export type BrowseAction = (action: Action, values?: BrowseValues) => void;
+const isGroup = (node: TreeNode) =>
+  node.children.length > 0 || node.open !== undefined || node.note !== undefined;
 
-/** The ticked keys of a tree, by identity. */
-export type Ticked = ReadonlySet<string>;
-
-/** The ticked keys with `key` ticked or unticked as `checked` says, as a new set. */
-export function withTick(ticked: Ticked, key: string, checked: boolean): Ticked {
-  const next = new Set(ticked);
-  if (checked) {
-    next.add(key);
-  } else {
-    next.delete(key);
-  }
-  return next;
+/** The entries of a tree, without its groups. */
+export function entries(nodes: TreeNode[]): TreeNode[] {
+  return nodes.flatMap((node) => (isGroup(node) ? entries(node.children) : [node]));
 }
 
-/** The leaves of a tree, in browse order: the rows a search matches (presentation only). */
-export function leafNodes(nodes: TreeNode[]): TreeNode[] {
-  return nodes.flatMap((node) => (node.children.length > 0 ? leafNodes(node.children) : [node]));
-}
-
-/** Whether a leaf matches the search text: a case-insensitive match of its name or its path. */
-export function matchesSearch(node: TreeNode, needle: string): boolean {
-  return (
-    node.name.toLowerCase().includes(needle) || node.path.toLowerCase().includes(needle)
+function matches(nodes: TreeNode[], query: string): TreeNode[] {
+  const needle = query.trim().toLowerCase();
+  return entries(nodes).filter((node) =>
+    `${node.name}\n${node.path}\n${node.variable ?? ""}`.toLowerCase().includes(needle),
   );
 }
 
-/** The error box of a pane or a port: its title, its detail and its one recovery action. */
-export function BrowseErrorBox({
-  error,
+/** What the button says for `add` new entries and `remove` that go. */
+export function saveLabel(save: SaveButton, add: number, remove: number): string {
+  const counted = ([one, many]: [string, string], count: number) =>
+    count === 1 ? one : many.replace("{count}", String(count));
+  if (add > 0 && remove > 0) {
+    return save.both.replace("{add}", String(add)).replace("{remove}", String(remove));
+  }
+  return remove > 0
+    ? counted(save.remove, remove)
+    : add > 0
+      ? counted(save.add, add)
+      : save.action.label;
+}
+
+export function BrowsePane({
+  browse,
+  notice,
+  busy,
   onAction,
+  onOpenGroup,
+  onDismiss,
+  onClose,
 }: {
-  /** The error, as the view gives it. */
-  error: ErrorBox;
-  /** Called with the recovery action, unchanged. */
-  onAction: BrowseAction;
+  browse: BrowseView;
+  notice?: Notice;
+  /** The action of this pane that runs. */
+  busy?: string;
+  onAction: Run;
+  /** The user opened a group whose content was not read yet. */
+  onOpenGroup: (node: string) => void;
+  onDismiss: (notice: Notice) => void;
+  onClose: () => void;
 }) {
-  return (
-    <div data-role="browse-error" style={formNoticeStyle("error")}>
-      <span data-role="browse-error-title" style={formNoticeTextStyle("error")}>
-        {error.title}
-      </span>
-      <span data-role="browse-error-detail" style={formNoticeDetailStyle}>
-        {error.detail}
-      </span>
-      {error.recovery !== undefined && (
-        <InspectorAction action={error.recovery} onAction={(action) => onAction(action)} />
-      )}
-    </div>
-  );
-}
-
-/** The words a tree's leaves show, as the view gives them: the Added mark, and the tooltip and accessible
- * name, which are templates that the leaf's own access word and path fill. */
-export interface LeafMarks {
-  /** The word of the mark on a leaf that the project already has. */
-  added: string;
-  /** The tooltip of a leaf's access word: `{access} on the device`, with `{access}` replaced. */
-  accessTooltip: string;
-  /** The accessible name of a leaf's Added mark: `Already added: {path}`, with `{path}` replaced. */
-  addedAriaLabel: string;
-}
-
-/** The leaf words of a browse view. */
-export function leafMarks(browse: BrowseView): LeafMarks {
-  return {
-    added: browse.added_label,
-    accessTooltip: browse.access_tooltip,
-    addedAriaLabel: browse.added_aria_label,
+  /** The entries whose tick the user changed. */
+  const [changed, setChanged] = React.useState<ReadonlySet<string>>(new Set<string>());
+  const [writable, setWritable] = React.useState(false);
+  const [query, setQuery] = React.useState("");
+  const all = browse.parts.flatMap((part) => entries(part.nodes));
+  const touched = all.filter((node) => changed.has(node.key));
+  const add = touched.filter((node) => !node.used).map((node) => node.key);
+  const remove = touched.filter((node) => node.used).map((node) => node.key);
+  const tree: TreeProps = {
+    changed,
+    disabled: busy !== undefined,
+    onTick: (node) =>
+      setChanged((current) => {
+        const next = new Set(current);
+        if (!next.delete(node.key)) {
+          next.add(node.key);
+        }
+        return next;
+      }),
+    onOpenGroup,
   };
+  const { save, search } = browse;
+  return (
+    <>
+      <header className="side-head">
+        <div className="card-text">
+          <h2 title={browse.title}>{browse.title}</h2>
+          <span className="card-sub" title={browse.subtitle}>
+            {browse.subtitle}
+          </span>
+        </div>
+        {browse.again !== undefined && (
+          <button
+            type="button"
+            className="quiet-icon"
+            aria-label={browse.again.label}
+            title={browse.again.label}
+            onClick={() => browse.again !== undefined && onAction(browse.again)}
+          >
+            <RefreshCw size={15} aria-hidden="true" />
+          </button>
+        )}
+        <button
+          type="button"
+          className="quiet-icon"
+          aria-label={browse.close_label}
+          title={browse.close_label}
+          onClick={onClose}
+        >
+          <X size={16} aria-hidden="true" />
+        </button>
+      </header>
+      <div className="side-body">
+        {browse.hint !== undefined && <p className="hint">{browse.hint}</p>}
+        {browse.error !== undefined && (
+          <Problem error={browse.error} notice={notice} busy={busy} onAction={onAction} />
+        )}
+        {search !== undefined && <FindBox search={search} value={query} onChange={setQuery} />}
+        {search !== undefined && query.trim() !== "" ? (
+          <Found search={search} nodes={browse.parts.flatMap((part) => part.nodes)} query={query} {...tree} />
+        ) : (
+          browse.parts.map((part) => (
+            <Part key={part.id} part={part} notice={notice} busy={busy} onAction={onAction} {...tree} />
+          ))
+        )}
+        {browse.port !== undefined && (
+          <PortField port={browse.port} notice={notice} busy={busy} onAction={onAction} />
+        )}
+        {(save !== undefined || notice !== undefined) && (
+          <div className="form-foot">
+            {notice !== undefined && (
+              <NoticeBox notice={notice} onAction={onAction} onDismiss={() => onDismiss(notice)} />
+            )}
+            {browse.write !== undefined && add.length > 0 && (
+              <div className="field" data-switch="true">
+                <div className="field-name">
+                  <label htmlFor="writable">{browse.write.label}</label>
+                </div>
+                <ValueInput
+                  id="writable"
+                  kind="boolean"
+                  value={writable}
+                  options={[]}
+                  described="writable-help"
+                  disabled={busy !== undefined}
+                  onChange={(value) => setWritable(value === true)}
+                />
+                <p className="field-help" id="writable-help">
+                  {browse.write.help}
+                </p>
+              </div>
+            )}
+            {save !== undefined && (
+              <Actions
+                actions={[
+                  {
+                    ...save.action,
+                    label: saveLabel(save, add.length, remove.length),
+                    enabled: save.action.enabled && touched.length > 0,
+                    reason:
+                      save.action.reason ?? (touched.length > 0 ? undefined : save.unchanged),
+                  },
+                ]}
+                className="actions grid"
+                busy={busy}
+                onAction={(action) => onAction(action, { add, remove, writable })}
+              />
+            )}
+          </div>
+        )}
+      </div>
+    </>
+  );
 }
 
-/** The tree's own props, shared by its groups and leaves. */
 interface TreeProps {
-  /** The words its leaves show. */
-  marks: LeafMarks;
-  /** Whether a leaf's tick box is checked. */
-  checked: (node: TreeNode) => boolean;
-  /** Called with a leaf's tick box and its new state. */
-  onTick?: (node: TreeNode, checked: boolean) => void;
-  /** Whether the tick boxes cannot change while a Rust action runs. */
+  changed: ReadonlySet<string>;
   disabled: boolean;
+  onTick: (node: TreeNode) => void;
+  onOpenGroup: (node: string) => void;
 }
 
-/** A browse tree: each group, which opens and closes, and each leaf, with its tick box when Rust says
- * it can be ticked. */
-export function TagTree({ nodes, ...props }: { nodes: TreeNode[] } & TreeProps) {
-  return (
+function Part({
+  part,
+  notice,
+  busy,
+  onAction,
+  ...tree
+}: {
+  part: BrowsePart;
+  notice?: Notice;
+  busy?: string;
+  onAction: Run;
+} & TreeProps) {
+  const content = (
     <>
-      {nodes.map((node) => (
-        <TagRow key={node.key} node={node} depth={0} {...props} />
-      ))}
+      {part.error !== undefined && (
+        <Problem error={part.error} notice={notice} busy={busy} onAction={onAction} />
+      )}
+      {part.route !== undefined && (
+        <Route route={part.route} notice={notice} busy={busy} onAction={onAction} />
+      )}
+      {part.empty_text !== undefined && (
+        <p className={part.empty_text.endsWith("…") ? "working" : "empty"} role="status">
+          {part.empty_text}
+        </p>
+      )}
+      {part.nodes.length > 0 && <Tree nodes={part.nodes} {...tree} />}
+      {part.hint !== undefined && <p className="hint">{part.hint}</p>}
     </>
+  );
+  return part.title === undefined ? (
+    content
+  ) : (
+    <section className="port">
+      <Group title={part.title} note={part.note} open>
+        <div>{content}</div>
+      </Group>
+    </section>
   );
 }
 
-/** One row: a group opens to its children, a leaf is one row with its tick box and marks. */
-function TagRow({ node, depth, ...props }: { node: TreeNode; depth: number } & TreeProps) {
-  if (node.children.length > 0) {
-    return <TagGroup node={node} depth={depth} {...props} />;
-  }
-  return <TagLeaf node={node} depth={depth} {...props} />;
-}
-
-/** A group: its own toggle, closed until the user opens it (the old panels' default). */
-function TagGroup({ node, depth, ...props }: { node: TreeNode; depth: number } & TreeProps) {
-  const [open, setOpen] = React.useState(false);
+function Tree({ nodes, depth = 0, ...tree }: { nodes: TreeNode[]; depth?: number } & TreeProps) {
   return (
-    <div data-role="browse-group" data-key={node.key}>
-      <button
-        type="button"
-        data-role="browse-group-toggle"
-        aria-expanded={open}
-        onClick={() => setOpen((current) => !current)}
-        style={browseGroupButtonStyle(depth)}
-      >
-        <span data-role="browse-group-glyph">{open ? "▾" : "▸"}</span>
-        <span data-role="browse-name" style={browseGroupNameStyle}>
-          {node.name}
-        </span>
-      </button>
-      {open &&
-        node.children.map((child) => (
-          <TagRow key={child.key} node={child} depth={depth + 1} {...props} />
-        ))}
+    <div className="tags" style={{ "--depth": depth } as React.CSSProperties}>
+      {nodes.map((node) =>
+        isGroup(node) ? (
+          <Group
+            key={node.key}
+            title={node.name}
+            open={node.unfolded}
+            onOpen={() => node.open !== undefined && tree.onOpenGroup(node.open)}
+          >
+            {node.note !== undefined && (
+              <p className={node.note.endsWith("…") ? "working inside" : "field-help inside"}>
+                {node.note}
+              </p>
+            )}
+            <Tree nodes={node.children} depth={depth + 1} {...tree} />
+          </Group>
+        ) : (
+          <Entry key={node.key} node={node} {...tree} />
+        ),
+      )}
     </div>
   );
 }
 
-/** One leaf: its tick box when it can be ticked, its name and path, its type, its access and its mark. */
-function TagLeaf({ node, depth, marks, checked, onTick, disabled }: { node: TreeNode; depth: number } & TreeProps) {
+function Entry({
+  node,
+  path = false,
+  changed,
+  disabled,
+  onTick,
+}: { node: TreeNode; path?: boolean } & TreeProps) {
+  const ticked = node.used !== changed.has(node.key);
   return (
-    <div data-role="browse-node" data-key={node.key} data-group="false" style={browseRowStyle(depth)}>
-      {node.selectable && (
-        <input
-          type="checkbox"
-          data-role="browse-tick"
-          data-key={node.key}
-          aria-label={node.select_label}
-          checked={checked(node)}
-          disabled={disabled}
-          onChange={(event) => onTick?.(node, event.currentTarget.checked)}
-          style={browseTickStyle}
-        />
-      )}
-      <span style={browseNameColumnStyle}>
-        <span data-role="browse-name" style={browseNameStyle}>
-          {node.name}
-        </span>
-        <span data-role="browse-path" style={browsePathStyle}>
-          {node.path}
-        </span>
+    <label className="tag-row" title={node.path} data-changed={changed.has(node.key) || undefined}>
+      <input
+        type="checkbox"
+        aria-label={node.select_label}
+        checked={ticked}
+        disabled={disabled || !node.selectable}
+        onChange={() => onTick(node)}
+      />
+      <span className="card-text">
+        <strong>{node.name}</strong>
+        {path && node.path !== node.name && <span className="card-address">{node.path}</span>}
+        {node.variable !== undefined && ticked && (
+          <span className="tag-variable">
+            <ArrowRight size={12} aria-hidden="true" />
+            {node.variable}
+          </span>
+        )}
+        {node.reason !== undefined && <span className="field-help">{node.reason}</span>}
       </span>
-      {node.type_label !== undefined && (
-        <span data-role="browse-type" style={browseMetaStyle}>
-          {node.type_label}
-        </span>
-      )}
-      {node.access !== undefined && (
-        <span
-          data-role="browse-access"
-          title={marks.accessTooltip.replace("{access}", node.access)}
-          style={browseMetaStyle}
-        >
-          {node.access}
-        </span>
-      )}
-      {node.added && (
-        <span
-          data-role="browse-added"
-          aria-label={marks.addedAriaLabel.replace("{path}", node.path)}
-          style={pillStyle("ok")}
-        >
-          {marks.added}
-        </span>
-      )}
+      {node.access !== undefined && <span className="field-help">{node.access}</span>}
+      {node.type_label !== undefined && <span className="type">{node.type_label}</span>}
+    </label>
+  );
+}
+
+/** What the search found, without the groups, and with the path of each. */
+function Found({
+  search,
+  nodes,
+  query,
+  ...tree
+}: { search: SearchBox; nodes: TreeNode[]; query: string } & TreeProps) {
+  const found = matches(nodes, query);
+  return found.length === 0 ? (
+    <p className="empty">{search.no_match}</p>
+  ) : (
+    <div className="tags">
+      {found.slice(0, search.most).map((node) => (
+        <Entry key={node.key} node={node} path {...tree} />
+      ))}
+      {found.length > search.most && <p className="hint">{search.more}</p>}
     </div>
   );
 }
 
-/**
- * `Add`: enabled when Rust enables it and something is ticked. While nothing is ticked it says Rust's
- * `no_selection_reason`; when Rust disables it, it says Rust's reason. With ticks it reads Rust's counted
- * label, with the number of ticks in its `{count}` place.
- */
-export function AddControls({
-  add,
-  selected,
-  busy,
-  onAdd,
+/** A part that opens and closes. */
+function Group({
+  title,
+  note,
+  open: atFirst = false,
+  onOpen,
+  children,
 }: {
-  /** The `Add` button, as the view gives it. */
-  add: AddButton;
-  /** How many keys are ticked. */
-  selected: number;
-  /** Whether a Rust action is running. */
-  busy: boolean;
-  /** Called when `Add` is chosen while it can be. */
-  onAdd: () => void;
+  title: string;
+  note?: string;
+  open?: boolean;
+  onOpen?: () => void;
+  children: React.ReactNode;
 }) {
-  const enabled = add.enabled && selected > 0 && !busy;
-  const reason = add.enabled ? (selected > 0 ? undefined : add.no_selection_reason) : add.reason;
-  const label = selected > 0 ? add.counted_label.replace("{count}", String(selected)) : add.label;
+  const [open, setOpen] = React.useState(atFirst);
+  const Icon = open ? ChevronDown : ChevronRight;
   return (
     <>
       <button
         type="button"
-        data-role="browse-add"
-        disabled={!enabled}
-        title={reason ?? label}
+        className="tag-group"
+        aria-expanded={open}
         onClick={() => {
-          if (enabled) {
-            onAdd();
+          if (!open) {
+            onOpen?.();
           }
+          setOpen(!open);
         }}
-        style={inspectorActionStyle("primary", enabled)}
       >
-        {label}
+        <Icon size={15} aria-hidden="true" />
+        <span>{title}</span>
+        {note !== undefined && <span className="card-state">{note}</span>}
       </button>
-      {reason !== undefined && (
-        <span data-role="browse-add-reason" style={actionReasonStyle}>
-          {reason}
-        </span>
-      )}
+      {open && children}
     </>
   );
 }
 
-/** The write toggle: its own text from Rust, and the reason when it cannot be changed. */
-export function WriteToggle({
-  toggle,
-  writable,
-  busy,
-  onWritable,
-}: {
-  /** The toggle, as the view gives it. */
-  toggle: Toggle;
-  /** Whether the user allows writes. */
-  writable: boolean;
-  /** Whether a Rust action is running. */
-  busy: boolean;
-  /** Called with the toggle's new state. */
-  onWritable: (writable: boolean) => void;
-}) {
-  return (
-    <>
-      <label data-role="browse-write" style={writeToggleStyle}>
-        <input
-          type="checkbox"
-          data-role="browse-write-toggle"
-          checked={writable}
-          disabled={!toggle.enabled || busy}
-          onChange={(event) => onWritable(event.currentTarget.checked)}
-        />
-        <span data-role="browse-write-label">{toggle.label}</span>
-      </label>
-      {!toggle.enabled && toggle.reason !== undefined && (
-        <span data-role="browse-write-reason" style={writeReasonStyle}>
-          {toggle.reason}
-        </span>
-      )}
-    </>
-  );
-}
-
-/** The search box: its placeholder from Rust, its text kept by the pane. */
-export function SearchField({
+function FindBox({
   search,
   value,
   onChange,
 }: {
-  /** The search box, as the view gives it. */
   search: SearchBox;
-  /** The text typed so far. */
   value: string;
-  /** Called with the text as typed. */
   onChange: (value: string) => void;
 }) {
-  // The text is read from the `input` event as well as from `onChange`, as the form fields are (FormView.tsx):
-  // React answers `onChange` to an `input` event only when its input-event check passed as React loaded, and
-  // a host without a DOM at that moment fails it, so the typed text would never reach the search.
   return (
-    <input
-      type="text"
-      data-role="browse-search"
-      placeholder={search.placeholder}
-      value={value}
-      onInput={(event) => onChange(event.currentTarget.value)}
-      onChange={(event) => onChange(event.currentTarget.value)}
-      style={browseSearchStyle}
-    />
-  );
-}
-
-/** The result of the pane's last action, drawn in its footer with the actions it offers. */
-export function BrowseNotice({ notice, onAction }: { notice: Notice; onAction: BrowseAction }) {
-  return (
-    <div data-role="browse-notice" data-tone={notice.tone} style={formNoticeStyle(notice.tone)}>
-      <span data-role="browse-notice-text" style={formNoticeTextStyle(notice.tone)}>
-        {notice.text}
-      </span>
-      {notice.detail !== undefined && (
-        <span data-role="browse-notice-detail" style={formNoticeDetailStyle}>
-          {notice.detail}
-        </span>
-      )}
-      {notice.actions.map((action) => (
-        <InspectorAction key={action.id} action={action} onAction={(chosen) => onAction(chosen)} />
-      ))}
+    <div className="find-box">
+      <Search size={15} aria-hidden="true" />
+      <input
+        type="text"
+        aria-label={search.placeholder}
+        placeholder={search.placeholder}
+        value={value}
+        onChange={(event) => onChange(event.target.value)}
+      />
     </div>
   );
 }
 
-/**
- * The browse pane of a tree: its title, its tree or its empty text, its search, and its footer with
- * `Add`, the write toggle and the result of the last action.
- */
-export function BrowsePane({
-  browse,
-  notice,
-  busy = false,
-  onAction,
-  onClose,
+/** What went wrong while the device was read, with what helps. */
+function Problem({
+  error,
+  ...login
 }: {
-  /** The browse view, as Rust gives it. */
-  browse: BrowseView;
-  /** The result of the last action, when it names this pane. */
+  error: ErrorBox;
   notice?: Notice;
-  /** Whether a Rust action is running: the ticks, `Add` and the toggle wait for its reply. */
-  busy?: boolean;
-  /** Called with a chosen action, and the values it carries. */
-  onAction: BrowseAction;
-  /** Called when the close button is chosen. */
-  onClose: () => void;
+  busy?: string;
+  onAction: Run;
 }) {
-  const [ticked, setTicked] = React.useState<Ticked>(() => new Set<string>());
-  const [writable, setWritable] = React.useState(false);
-  const [query, setQuery] = React.useState("");
-  const needle = query.trim().toLowerCase();
-  // Only a notice that names this pane is drawn here (specification 25 §5.13).
-  const own = notice !== undefined && notice.pane === browse.id ? notice : undefined;
-  const add = browse.add;
-  const shown =
-    needle === ""
-      ? undefined
-      : leafNodes(browse.tree).filter((node) => matchesSearch(node, needle));
-  const treeProps: TreeProps = {
-    marks: leafMarks(browse),
-    checked: (node) => ticked.has(node.key),
-    onTick: (node, checked) => setTicked((current) => withTick(current, node.key, checked)),
-    disabled: busy,
+  return (
+    <section className="problem" data-tone="warning" role="alert">
+      <div>
+        <strong>{error.title}</strong>
+        <p>{error.detail}</p>
+        <Login fields={error.fields ?? []} actions={error.actions} {...login} />
+      </div>
+    </section>
+  );
+}
+
+function Route({
+  route,
+  ...login
+}: {
+  route: RouteHelp;
+  notice?: Notice;
+  busy?: string;
+  onAction: Run;
+}) {
+  return (
+    <section className="problem" data-tone="warning">
+      <div>
+        <strong>{route.title}</strong>
+        <p>{route.text}</p>
+        {route.create !== undefined && (
+          <Login fields={route.fields} actions={[route.create]} {...login} />
+        )}
+        {route.files.length > 0 && (
+          <details className="fold">
+            <summary>{route.by_hand}</summary>
+            <Actions
+              actions={route.files}
+              className="row"
+              busy={login.busy}
+              onAction={(action) => login.onAction(action)}
+            />
+          </details>
+        )}
+      </div>
+    </section>
+  );
+}
+
+/** The fields of a login and its button. What was typed goes with the button and is then forgotten. */
+function Login({
+  fields,
+  actions,
+  notice,
+  busy,
+  onAction,
+}: {
+  fields: LoginField[];
+  actions: Action[];
+  notice?: Notice;
+  busy?: string;
+  onAction: Run;
+}) {
+  const [values, setValues] = React.useState<Record<string, string>>({});
+  const send = (action: Action) => {
+    onAction(action, fields.length > 0 ? values : undefined);
+    const secrets = new Set(fields.filter((field) => field.secret).map((field) => field.id));
+    setValues((typed) =>
+      Object.fromEntries(Object.entries(typed).filter(([field]) => !secrets.has(field))),
+    );
   };
   return (
-    <div
-      data-role="browse-view"
-      data-kind={browse.kind}
-      data-loading={browse.loading ? "true" : "false"}
-      style={addDialogStyle}
+    <form
+      className="login"
+      onSubmit={(event) => {
+        event.preventDefault();
+        if (actions.length > 0 && busy === undefined) {
+          send(actions[0]);
+        }
+      }}
     >
-      <header style={addHeaderStyle}>
-        <div style={{ flex: 1, minWidth: 0 }}>
-          <span data-role="browse-breadcrumb" style={browseBreadcrumbStyle}>
-            {browse.breadcrumb}
-          </span>
-          <span data-role="browse-title" title={browse.title} style={addTitleStyle}>
-            {browse.title}
-          </span>
-        </div>
-        <button
-          type="button"
-          data-role="browse-close"
-          aria-label={browse.close_label}
-          onClick={onClose}
-          style={addCloseStyle}
-        >
-          ✕
-        </button>
-      </header>
-      <div style={addBodyStyle}>
-        <span data-role="browse-subtitle" style={formOwnerStyle}>
-          {browse.subtitle}
-        </span>
-        {browse.loading && <span data-role="browse-loading" style={loadingDotStyle} />}
-        {browse.error !== undefined && <BrowseErrorBox error={browse.error} onAction={onAction} />}
-        {browse.search !== undefined && (
-          <SearchField search={browse.search} value={query} onChange={setQuery} />
-        )}
-        {shown !== undefined ? (
-          shown.length > 0 ? (
-            <section data-role="browse-tree">
-              <TagTree nodes={shown} {...treeProps} />
-            </section>
-          ) : (
-            <p data-role="browse-no-match" style={browseEmptyStyle}>
-              {browse.search?.no_match}
-            </p>
-          )
-        ) : browse.tree.length > 0 ? (
-          <section data-role="browse-tree">
-            <TagTree nodes={browse.tree} {...treeProps} />
-          </section>
-        ) : (
-          browse.empty_text !== undefined && (
-            <p data-role="browse-empty" style={browseEmptyStyle}>
-              {browse.empty_text}
-            </p>
-          )
-        )}
-        <div data-role="browse-footer" style={addRowStyle}>
-          {add !== undefined && (
-            <AddControls
-              add={add}
-              selected={ticked.size}
-              busy={busy}
-              onAdd={() => onAction(add.action, { keys: [...ticked], writable })}
+      {fields.map((field) => {
+        const refused = notice?.field_errors.find((error) => error.field === field.id)?.message;
+        const name = `login-${field.id}`;
+        return (
+          <div key={field.id} className="field">
+            <div className="field-name">
+              <label htmlFor={name}>{field.label}</label>
+            </div>
+            <ValueInput
+              id={name}
+              kind={field.secret ? "secret" : "text"}
+              value={values[field.id] ?? ""}
+              options={[]}
+              disabled={busy !== undefined}
+              invalid={refused !== undefined}
+              described={refused === undefined ? undefined : `${name}-error`}
+              onChange={(value) => setValues({ ...values, [field.id]: String(value) })}
             />
-          )}
-          <WriteToggle
-            toggle={browse.write_toggle}
-            writable={writable}
-            busy={busy}
-            onWritable={setWritable}
-          />
-          {own !== undefined && <BrowseNotice notice={own} onAction={onAction} />}
+            {refused !== undefined && (
+              <p className="field-error" id={`${name}-error`}>
+                {refused}
+              </p>
+            )}
+          </div>
+        );
+      })}
+      <Actions actions={actions} className="row" busy={busy} onAction={send} />
+      {/* Enter sends the login: the buttons above are plain ones. */}
+      {fields.length > 0 && <input type="submit" hidden />}
+    </form>
+  );
+}
+
+/** Another port of a controller. */
+function PortField({
+  port,
+  notice,
+  busy,
+  onAction,
+}: {
+  port: PortInput;
+  notice?: Notice;
+  busy?: string;
+  onAction: Run;
+}) {
+  const [typed, setTyped] = React.useState("");
+  const refused = notice?.field_errors.find((error) => error.field === "port")?.message;
+  const read = (text: string) => onAction(port.read, { port: text });
+  return (
+    <details className="fold">
+      <summary>{port.title}</summary>
+      <form
+        className="login"
+        onSubmit={(event) => {
+          event.preventDefault();
+          read(typed);
+        }}
+      >
+        <div className="field">
+          <div className="field-name">
+            <label htmlFor="ads-port">{port.label}</label>
+          </div>
+          <div className="with-button">
+            <ValueInput
+              id="ads-port"
+              kind="text"
+              value={typed}
+              options={[]}
+              invalid={refused !== undefined}
+              described="ads-port-help"
+              disabled={busy !== undefined}
+              onChange={(value) => setTyped(String(value))}
+            />
+            <ActionButton action={port.read} busy={busy} onAction={() => read(typed)} />
+          </div>
+          <p className={refused === undefined ? "field-help" : "field-error"} id="ads-port-help">
+            {refused ?? port.help}
+          </p>
         </div>
-      </div>
-    </div>
+        <div className="suggestions">
+          {port.suggestions.map((usual) => (
+            <button
+              key={String(usual.value)}
+              type="button"
+              className="button"
+              disabled={busy !== undefined}
+              onClick={() => read(String(usual.value))}
+            >
+              {usual.label}
+            </button>
+          ))}
+        </div>
+      </form>
+    </details>
   );
 }

@@ -4,7 +4,7 @@
 // what each operation sends and how the values are shown; this module asks, forwards and keeps the reading's pace.
 
 import { projectRequest } from "../projectRequest";
-import type { NetworkCanvasRuntimeFailure } from "../networkCanvas/runtimeFailures";
+import type { RuntimeFailure } from "../runtimeFailures";
 
 /** How often the panel asks while it is visible (§4.1): one request at a time, the next this long after an answer. */
 export const CONNECTION_READ_INTERVAL_MS = 250;
@@ -22,7 +22,7 @@ export interface ConnectionTarget {
 export type ConnectionRead =
   | { readonly connected: false }
   | { readonly connected: true; readonly state: unknown }
-  | { readonly connected: true; readonly failure: NetworkCanvasRuntimeFailure };
+  | { readonly connected: true; readonly failure: RuntimeFailure };
 
 /** Whether two statuses name the same target, as the language server is asked about it. */
 export function sameTarget(first: ConnectionTarget, second: ConnectionTarget): boolean {

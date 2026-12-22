@@ -181,18 +181,24 @@ export function installToolchain(
           );
         })
     )
-    .then(async (failure) => {
+    .then((failure) => {
       if (failure === undefined) {
         vscode.window.showInformationMessage("The truST toolchain is installed.");
         return true;
       }
-      const choice = await vscode.window.showWarningMessage(
-        `The truST toolchain was not installed: ${failure}`,
-        "Install Toolchain from File"
-      );
-      if (choice) {
-        await vscode.commands.executeCommand(INSTALL_TOOLCHAIN_FROM_FILE_COMMAND);
-      }
+      // Nobody has to answer: VS Code hides an unanswered message after a few seconds, and the
+      // Start that waits for this install must end with its reason instead of waiting for ever.
+      void offerInstallFromFile(failure);
       return false;
     });
+}
+
+async function offerInstallFromFile(failure: string): Promise<void> {
+  const choice = await vscode.window.showWarningMessage(
+    `The truST toolchain was not installed: ${failure}`,
+    "Install Toolchain from File"
+  );
+  if (choice) {
+    await vscode.commands.executeCommand(INSTALL_TOOLCHAIN_FROM_FILE_COMMAND);
+  }
 }

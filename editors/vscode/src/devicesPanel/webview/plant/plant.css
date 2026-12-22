@@ -1,0 +1,255 @@
+/* The window that sets up a simulated plant (specification 47 §6). */
+
+.plant-window:focus {
+  outline: none;
+}
+
+.plant-columns {
+  display: grid;
+  flex: 1;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  min-height: 0;
+  overflow: auto;
+}
+
+.plant-column {
+  display: flex;
+  flex-direction: column;
+  gap: 22px;
+  min-width: 0;
+  padding: 18px 20px 24px;
+}
+
+.plant-column + .plant-column {
+  border-left: 1px solid var(--line);
+  background: var(--bg);
+}
+
+@media (max-width: 760px) {
+  .plant-columns {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .plant-column + .plant-column {
+    border-top: 1px solid var(--line);
+    border-left: 0;
+  }
+}
+
+.plant-section {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  min-width: 0;
+}
+
+.plant-section > .button {
+  align-self: flex-start;
+}
+
+.plant-section summary {
+  color: var(--muted);
+  cursor: pointer;
+}
+
+.plant-section[open] summary {
+  margin-bottom: 2px;
+}
+
+.plant-label {
+  color: var(--strong);
+  font-weight: 600;
+}
+
+.plant-waiting {
+  display: grid;
+  flex: 1;
+  place-content: center;
+  justify-items: center;
+  gap: 14px;
+  padding: 26px;
+  color: var(--muted);
+  text-align: center;
+}
+
+.plant-pair {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+  gap: 12px;
+}
+
+.plant-pair.wide {
+  grid-column: 1 / -1;
+}
+
+.plant-card,
+.plant-tile,
+.plant-figure {
+  min-width: 0;
+  margin: 0;
+  padding: 12px 14px;
+  border: 1px solid var(--line);
+  border-radius: 11px;
+  background: var(--card);
+}
+
+.plant-card {
+  display: grid;
+  gap: 10px;
+}
+
+.plant-tiles {
+  display: grid;
+  gap: 9px;
+}
+
+.plant-tile {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 12px;
+}
+
+.plant-group {
+  display: grid;
+  gap: 8px;
+}
+
+.plant-check {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+}
+
+.plant-check input {
+  flex: none;
+  width: 16px;
+  height: 16px;
+  margin: 2px 0 0;
+  accent-color: var(--accent);
+}
+
+.plant-index {
+  align-self: center;
+  color: var(--muted);
+  font-size: 12px;
+  text-align: center;
+}
+
+.plant-help-line {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.plant-help-button {
+  width: 20px;
+  height: 20px;
+  padding: 0;
+  border: 1px solid var(--line-strong);
+  border-radius: 50%;
+  background: none;
+  color: var(--muted);
+  font-size: 12px;
+  line-height: 1;
+  cursor: pointer;
+}
+
+.plant-help-button:hover,
+.plant-help-button[aria-expanded="true"] {
+  border-color: var(--accent);
+  color: var(--accent);
+}
+
+.plant-help {
+  display: grid;
+  gap: 4px;
+  padding: 10px 12px;
+  border: 1px solid var(--line-strong);
+  border-radius: 9px;
+  background: var(--raised);
+}
+
+.plant-drawing {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 14px;
+  margin-top: 6px;
+}
+
+.plant-drawing .field-help {
+  flex: 1 1 150px;
+}
+
+.plant-picture {
+  flex: 0 1 260px;
+  min-width: 0;
+  color: var(--muted);
+}
+
+.plant-picture .line {
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.5;
+}
+
+.plant-picture .faint {
+  opacity: 0.55;
+}
+
+.plant-picture .trace {
+  stroke: var(--hue-simulated);
+  stroke-width: 2;
+}
+
+.plant-picture .loop {
+  stroke-dasharray: 3 3;
+}
+
+.plant-picture .joint {
+  stroke-width: 3;
+}
+
+.plant-picture .block {
+  fill: var(--raised);
+}
+
+.plant-picture .water {
+  fill: var(--hue-simulated);
+  opacity: 0.28;
+}
+
+.plant-picture .point {
+  fill: var(--hue-simulated);
+}
+
+.plant-picture .words {
+  fill: currentColor;
+  font-size: 10px;
+}
+
+.plant-foot {
+  display: flex;
+  flex: none;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+  padding: 14px 20px;
+  border-top: 1px solid var(--line);
+}
+
+.plant-foot > .notice,
+.plant-foot > .question {
+  flex: 1 1 100%;
+}
+
+.plant-verdict {
+  flex: 1 1 200px;
+  min-width: 0;
+  color: var(--muted);
+}
+
+.plant-verdict .link {
+  color: var(--warning);
+  text-align: left;
+}

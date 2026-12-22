@@ -12,7 +12,7 @@ import { getBinaryPath } from "./binary";
 import { registerIoPanel } from "./ioPanel";
 import { registerComputerInstall } from "./computerInstall";
 import { registerRunningValues } from "./runningValues";
-import { registerNetworkCanvasPanel } from "./networkCanvas/networkCanvasPanel";
+import { registerDevicesPanel } from "./devicesPanel/panel";
 import { registerControlStudioPanel } from "./controlStudio/panel";
 import { registerRuntimeLifecycle } from "./runtimeLifecycle";
 import { registerRuntimeControls } from "./runtimeControls";
@@ -221,7 +221,7 @@ export async function activate(context: vscode.ExtensionContext) {
   registerTrustHome(context);
   registerIoPanel(context);
   registerRunningValues(context);
-  registerNetworkCanvasPanel(context, { getClient: () => client });
+  registerDevicesPanel(context);
   registerComputerInstall(context);
   registerControlStudioPanel(context);
   try {

@@ -10,7 +10,7 @@ import {
   __testApplySettingsUpdate,
   __testCollectSettingsSnapshot,
 } from "../../ioPanel";
-import { classifyIoStateFailure, classifyStartSessionEnded } from "../../networkCanvas/runtimeFailures";
+import { classifyIoStateFailure, classifyStartSessionEnded } from "../../runtimeFailures";
 import { runtimeLifecycleService } from "../../runtimeLifecycle";
 
 /**

@@ -128,7 +128,8 @@ suite("Toolchain install (VS Code)", function () {
     ]);
   });
 
-  // Catches a failed install reported as installed, and a warning without trust-runtime's reason.
+  // Catches a failed install reported as installed, a warning without trust-runtime's reason, and a
+  // Start that hangs because nobody answered the message.
   test("a failed install says why and offers the install from a file", async () => {
     await useRuntime(
       standIn(
@@ -143,9 +144,10 @@ suite("Toolchain install (VS Code)", function () {
     };
     const original = windowLike.showWarningMessage;
     const warnings: unknown[][] = [];
-    windowLike.showWarningMessage = (async (...args: unknown[]) => {
+    // Nobody answers the message, as when VS Code hid it: the Start must not wait for it.
+    windowLike.showWarningMessage = ((...args: unknown[]) => {
       warnings.push(args);
-      return undefined;
+      return new Promise(() => {});
     }) as (...args: unknown[]) => Thenable<unknown>;
     try {
       assert.strictEqual(await ensureToolchain(context), false);

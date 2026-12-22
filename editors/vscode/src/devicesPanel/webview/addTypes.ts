@@ -1,10 +1,9 @@
-// The Add dialog contract of the new panel (design §4.5 "D3: forms and the Add dialog",
-// specification 25 §5.9 and §5.14). The names and the enum spellings are Rust's
+// The Add dialog contract of the new panel. The names and the enum spellings are Rust's
 // (`crates/trust-devices/src/view/types/panes.rs`); every value is drawn as given and never
 // recomputed in TypeScript. An absent `Option` is omitted, so those fields are optional.
 
 import type { RuntimeRef } from "./formTypes";
-import type { Action, Row } from "./types";
+import type { Action } from "./types";
 
 /** The add dialog, which every golden view carries as `add` (panes.rs `AddDialog`, specification 25 §5.14). */
 export interface AddDialog {
@@ -14,14 +13,8 @@ export interface AddDialog {
   target?: RuntimeRef;
   /** The runtimes to choose from. */
   runtime_choices: RuntimeRef[];
-  /** `Discover devices and runtimes`. */
-  discover: Action;
-  /** Its help. */
-  discover_help: string;
-  /** The heading of the finds, `Found on the network` (Rust's text). */
+  /** The heading of what the shelf holds (Rust's text). */
   found_heading: string;
-  /** The finds of the session's last search. */
-  found: FoundEntry[];
   /** The `Runtimes` group, first. */
   runtimes: AddGroup;
   /** The other groups, in their canonical order. */
@@ -77,17 +70,5 @@ export interface QuickStart {
   /** What it adds. */
   description: string;
   /** What choosing it does. */
-  action: Action;
-}
-
-/** A find of the last search in the add dialog (panes.rs `FoundEntry`). */
-export interface FoundEntry {
-  /** Its device card. */
-  card: string;
-  /** Its title. */
-  title: string;
-  /** Its facts. */
-  rows: Row[];
-  /** `Add`, or `Adopt` for a runtime. */
   action: Action;
 }

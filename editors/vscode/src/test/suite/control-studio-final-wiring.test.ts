@@ -4,9 +4,6 @@ import * as path from "path";
 
 import { renderControlStudioHtml, type ControlStudioView } from "../../controlStudio/panelTemplate";
 import { applyStudioTargetLabel } from "../../controlStudio/webview/studioTargetLabel";
-import type { CanvasFleet } from "../../networkCanvas/fleetModel";
-import { canvasGraph } from "../../networkCanvas/graphData";
-import { canvasTopologyRequest } from "../../networkCanvas/networkCanvasPanel";
 import { runtimeLifecycleService } from "../../runtimeLifecycle";
 import {
   announceSimulationSpeedRead,
@@ -79,94 +76,4 @@ suite("Control Studio final wiring", () => {
       "the page's host listener routes the label message to its element");
   });
 
-  test("the canvas asks with the simulator's latest speed words and draws the server's rows", async () => {
-    announceSimulationSpeedRead({ runtimeId: SIMULATOR_RUNTIME_ID, simulated: true, configured: 10, achieved: 7,
-      speedText: "×7 of ×10", speedBehind: true });
-    const request = canvasTopologyRequest(await runtimeLifecycleService.snapshot());
-    assert.strictEqual(request.simulator?.speed_text, "×7 of ×10",
-      "the request carries the speed words the runtime gave, and the server words the Mode row (specification 35 B9.2)");
-
-    // The node draws the server's state word and rows; the Rust test
-    // the_simulator_names_its_speed_words_only_while_it_runs words them, and none on a stopped simulator.
-    for (const health of ["connected", "stopped"]) {
-      const fleet = simulatorFleet(health);
-      const node = canvasGraph(fleet).hosts[0].runtimes[0];
-      assert.strictEqual(node.stateWord, fleet.hosts[0].runtimes[0].stateWord, `the band shows the server's word (${health})`);
-      assert.deepStrictEqual(node.summary, fleet.hosts[0].runtimes[0].summary, `the inspector shows the server's rows (${health})`);
-    }
-  });
 });
-
-/** The canvas's answer with the drawn simulator alone, `health` as the server words its lifecycle. */
-function simulatorFleet(health: string): CanvasFleet {
-  return {
-    hosts: [
-      {
-        id: "host:this-computer",
-        hostname: "This computer",
-        label: "local computer",
-        health: "connected",
-        runtimeCount: 1,
-        endpointCount: 0,
-        reachabilityWord: "Reachable",
-        reachabilityTone: "ok",
-        look: "normal",
-        kindLabel: "Computer",
-        summary: [],
-        hover: [],
-        containers: [],
-        runtimes: [
-          {
-            id: "runtime:local",
-            name: "Simulator",
-            mode: "simulate",
-            health,
-            detail: "",
-            endpointCount: 0,
-            endpoints: [],
-            managed: false,
-            attached: health === "connected",
-            runTarget: true,
-            identify: { enabled: false },
-            controls: [],
-            discovery: { ready: health === "connected" },
-            stateWord: health === "connected" ? "Running" : "Stopped",
-            statePill: {
-              word: health === "connected" ? "Running" : "Stopped",
-              tone: health === "connected" ? "ok" : "neutral",
-              live: health === "connected",
-            },
-            look: "normal",
-            summary: [
-              { label: "State", value: health === "connected" ? "Running" : "Stopped", wide: false },
-              { label: "Mode", value: health === "connected" ? "Simulation ×7 of ×10" : "Simulator", wide: false },
-            ],
-            hover: [],
-          },
-        ],
-      },
-    ],
-    links: [],
-    external: [],
-    externalCount: 0,
-    sharedCount: 0,
-    summary: "1 host · 1 runtime · 0 endpoints",
-    faults: [],
-    addDraft: {
-      name: "New device",
-      role: "draft",
-      health: "pending",
-      detail: "Draft: configure and Apply",
-      draft: true,
-      stateWord: "DRAFT",
-      hoverText: "Pending — Draft: configure and Apply",
-      roleWord: "DRAFT",
-      roleCaption: "Draft",
-      hover: [
-        { label: "Role", value: "DRAFT", wide: false },
-        { label: "State", value: "Pending", wide: false },
-        { label: "Detail", value: "Draft: configure and Apply", wide: false },
-      ],
-    },
-  };
-}

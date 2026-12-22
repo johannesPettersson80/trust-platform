@@ -500,6 +500,9 @@ class StructuredTextDebugConfigurationProvider
   }
 }
 
+/** Why the adapter refused a launch, by the start of the Simulator that made it (`simulatorLaunchId`). */
+const refusedLaunches = new Map<string, string>();
+
 class StructuredTextDebugAdapterTrackerFactory
   implements vscode.DebugAdapterTrackerFactory
 {
@@ -550,6 +553,11 @@ class StructuredTextDebugAdapterTrackerFactory
       },
       onDidSendMessage: (message) => {
         channel.appendLine(`[DAP ->] ${dapMessageLine(message)}`);
+        const answer = message as { type?: string; command?: string; success?: boolean; message?: string };
+        const launch: unknown = session.configuration.simulatorLaunchId;
+        if (answer.command === "launch" && answer.success === false && typeof launch === "string") {
+          refusedLaunches.set(launch, answer.message ?? "");
+        }
         const event = (message as { event?: string }).event;
         if (event && interestingEvents.has(event)) {
           channel.appendLine(`[DAP ->] event ${event}`);
@@ -669,7 +677,16 @@ export function registerDebugAdapter(
   context.subscriptions.push(
     vscode.commands.registerCommand(
       "trust-lsp.debug.start",
-      async (programOverride?: string | vscode.Uri, simulatorLaunchId?: string) => {
+      async (programOverride?: string | vscode.Uri, simulatorLaunchId?: string, project?: string) => {
+        // The Simulator's lifecycle shows, with the Simulator, why a start that it made did not happen; a start by
+        // this command alone says it here.
+        const refuse = (reason: string): false => {
+          if (simulatorLaunchId) {
+            throw new Error(reason);
+          }
+          void vscode.window.showErrorMessage(reason);
+          return false;
+        };
         let programUri: vscode.Uri | undefined;
         let folder: vscode.WorkspaceFolder | undefined;
 
@@ -681,13 +698,10 @@ export function registerDebugAdapter(
 
         if (programUri) {
           if (!(await isConfigurationFile(programUri))) {
-            vscode.window.showErrorMessage(
-              "Debugging requires a CONFIGURATION entry file."
-            );
-            return false;
+            return refuse("Debugging requires a CONFIGURATION entry file.");
           }
         } else {
-          programUri = await ensureConfigurationEntryAuto();
+          programUri = await ensureConfigurationEntryAuto(project, refuse);
           if (!programUri) {
             return false;
           }
@@ -699,13 +713,13 @@ export function registerDebugAdapter(
         }
 
         // The language server decides whether the project's problems let a debug session start
-        // (`trust-lsp.compileGate`, the sidebar's rule).
-        const debugRefusal = (await compileGate()).reasons.debug;
+        // (`trust-lsp.compileGate`, the sidebar's rule). A start that names its project has just compiled it from its
+        // files, which Problems can lag behind (specification 25 §6.6).
+        const debugRefusal = project ? undefined : (await compileGate()).reasons.debug;
         if (debugRefusal) {
-          vscode.window.showErrorMessage(debugRefusal);
-          return false;
+          return refuse(debugRefusal);
         }
-        if (!(await validateConfiguration(programUri))) {
+        if (!(await validateConfiguration(programUri, refuse))) {
           return false;
         }
 
@@ -750,13 +764,16 @@ export function registerDebugAdapter(
           debugChannel().appendLine(
             `startDebugging result: ${started} folder=${folder?.name ?? "<none>"} request=${config.request ?? "<none>"}`
           );
-          return started;
+          const refused = simulatorLaunchId ? refusedLaunches.get(simulatorLaunchId) : undefined;
+          return !started && refused ? refuse(refused) : started;
         } catch (err: unknown) {
           clearTimeout(pendingTimer);
           debugChannel().appendLine(
             `startDebugging error: ${err instanceof Error ? err.message : String(err)} folder=${folder?.name ?? "<none>"} request=${config.request ?? "<none>"}`
           );
           throw err;
+        } finally {
+          refusedLaunches.delete(simulatorLaunchId ?? "");
         }
       }
     )

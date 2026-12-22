@@ -481,24 +481,24 @@ async function toggleEngineeringDetails(
 }
 
 async function saveAndReopenPlant(session: RenderedPlantSession): Promise<void> {
-  const clicked = await session.inner("var panel=d.querySelector('aside[aria-label=\"Plant properties\"]');var save=panel&&[...panel.querySelectorAll('button')].find((candidate)=>(candidate.textContent||'').trim()==='Save');if(!save||save.disabled)return 'NOT_READY';save.click();return 'SAVED';");
+  const clicked = await session.inner("var panel=d.querySelector('.plant-window');var save=panel&&[...panel.querySelectorAll('button')].find((candidate)=>(candidate.textContent||'').trim()==='Save');if(!save||save.disabled)return 'NOT_READY';save.click();return 'SAVED';");
   assert.strictEqual(clicked, "SAVED", "the valid multiport plant should be ready for a real save");
   await pollValue(
     "saved plant draft to close",
-    async () => session.inner("var panel=d.querySelector('aside[aria-label=\"Plant properties\"]');return panel?'OPEN':'CLOSED';"),
+    async () => session.inner("var panel=d.querySelector('.plant-window');return panel?'OPEN':'CLOSED';"),
     (value) => value === "CLOSED",
     20_000
   );
   await pollValue(
     "persisted plant node to reopen",
-    async () => session.inner("var node=[...d.querySelectorAll('.react-flow__node')].find((candidate)=>(candidate.textContent||'').includes('New simulated plant')&&!(candidate.textContent||'').includes('DRAFT'));if(!node)return 'WAIT';node.dispatchEvent(new node.ownerDocument.defaultView.MouseEvent('click',{bubbles:true}));return 'CLICKED';"),
+    async () => session.inner("var node=[...d.querySelectorAll('.card .cover')].find((candidate)=>(candidate.closest('.card').textContent||'').includes('New simulated plant'));if(!node)return 'WAIT';node.dispatchEvent(new node.ownerDocument.defaultView.MouseEvent('click',{bubbles:true}));return 'CLICKED';"),
     (value) => value === "CLICKED",
     20_000
   );
   await pressConfigurePlant(session.inner);
   await pollValue(
     "persisted plant editor",
-    async () => session.inner("var panel=d.querySelector('aside[aria-label=\"Plant properties\"]');return (panel?.textContent||'').includes('Configure plant')?'OPEN':'WAIT';"),
+    async () => session.inner("var panel=d.querySelector('.plant-window');return panel&&panel.querySelector('select[name=plant-model]')?'OPEN':'WAIT';"),
     (value) => value === "OPEN",
     20_000
   );

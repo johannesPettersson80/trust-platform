@@ -5,8 +5,8 @@ import reactHooks from "eslint-plugin-react-hooks";
 /** The HMI Builder's sources, held to real rules (HMI Builder checklist R5-02). */
 const HMI_BUILDER = [
   "src/hmiBuilder/**/*.{ts,tsx}",
-  "src/networkCanvas/equipment*.ts",
-  "src/networkCanvas/webview/EquipmentConnections.tsx",
+  "src/devicesPanel/equipment.ts",
+  "src/devicesPanel/webview/EquipmentPanel.tsx",
 ];
 
 export default [

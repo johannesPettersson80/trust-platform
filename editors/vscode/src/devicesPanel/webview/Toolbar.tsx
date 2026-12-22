@@ -1,94 +1,379 @@
-// The toolbar: one button per action the view gives, in the view's own order, with the action's
-// label and enabled state exactly as Rust sent them (design §2.2 and §4.5 D1). Before them it draws
-// the issues button, whose text and tone come from `Issues.button`, and, while the view has a list,
-// the `Topology`/`List` switch, whose two words come from `Toolbar.view_switch`; which view is shown
-// stays the panel's own state (specification 25 §5.11, design §3.4).
+// The toolbar (specification 25 §5.4): the project, the search, the two views, and the two ways
+// to get something new onto the canvas.
 
 import React from "react";
 import {
-  issuesButtonStyle,
-  toolbarButtonStyle,
-  toolbarStyle,
-  viewSwitchButtonStyle,
-  viewSwitchStyle,
-} from "./styles";
-import type { Action, IssuesButton, PanelView, Toolbar as ToolbarModel } from "./types";
+  Check,
+  ChevronDown,
+  ListFilter,
+  Pencil,
+  Plus,
+  Radar,
+  Search,
+  SlidersHorizontal,
+  X,
+} from "lucide-react";
 
-/** Draws the issues button, the view switch and every toolbar action the view gives. */
+import { Badge, protocolLook, symbolLook } from "./look";
+import type { Action, DevicesView, Filter, Hit } from "./types";
+
 export function Toolbar({
-  toolbar,
-  issues,
   view,
-  onSelectView,
-  onOpenIssues,
+  query,
+  list,
+  editing,
+  onQuery,
+  onHidden,
+  onList,
+  onEditing,
+  onProject,
+  onProjectSettings,
+  onShow,
   onAction,
 }: {
-  /** The toolbar's actions, in the order Rust declares them. */
-  toolbar: ToolbarModel;
-  /** The issues button, when the view gives one. */
-  issues?: IssuesButton;
-  /** The shown view, when the view has a list to switch to. */
-  view?: PanelView;
-  /** Called with the view the switch chooses. */
-  onSelectView?: (view: PanelView) => void;
-  /** Called when the issues button is chosen. */
-  onOpenIssues?: () => void;
-  /** Called with the chosen action; `App` posts it to the extension. */
+  view: DevicesView;
+  query: string;
+  list: boolean;
+  /** Whether the canvas shows every free place. */
+  editing: boolean;
+  onQuery: (query: string) => void;
+  /** Hides the protocols that are named, and shows all others. */
+  onHidden: (protocols: string[]) => void;
+  onList: (list: boolean) => void;
+  onEditing: (editing: boolean) => void;
+  onProject: (root: string) => void;
+  onProjectSettings: () => void;
+  onShow: (item: string) => void;
   onAction: (action: Action) => void;
 }) {
+  const { toolbar } = view;
   return (
-    <div role="toolbar" aria-label="Devices & Connections" style={toolbarStyle}>
-      {issues !== undefined && (
+    <header className="toolbar">
+      <ProjectMenu project={view.project} onProject={onProject} onSettings={onProjectSettings} />
+      <FindBox search={view.search} query={query} onQuery={onQuery} onShow={onShow} />
+      {view.filter.protocols.length > 1 && <FilterMenu filter={view.filter} onHidden={onHidden} />}
+      <span className="spacer" />
+      <div className="segments" role="group" aria-label="View">
+        <button type="button" aria-pressed={!list} onClick={() => onList(false)}>
+          {toolbar.view_switch?.topology ?? "Topology"}
+        </button>
+        <button type="button" aria-pressed={list} onClick={() => onList(true)}>
+          {toolbar.view_switch?.list ?? "List"}
+        </button>
+      </div>
+      {!list && (
         <button
           type="button"
-          data-role="issues-button"
-          data-tone={issues.tone}
-          title={issues.text}
-          onClick={() => onOpenIssues?.()}
-          style={issuesButtonStyle(issues.tone)}
+          className="button edit"
+          aria-pressed={editing}
+          title={toolbar.edit.help}
+          onClick={() => onEditing(!editing)}
         >
-          {issues.text}
+          {editing ? (
+            <Check size={16} aria-hidden="true" />
+          ) : (
+            <Pencil size={15} aria-hidden="true" />
+          )}
+          {editing ? toolbar.edit.done : toolbar.edit.edit}
         </button>
       )}
-      {view !== undefined && (
-        <div data-role="view-switch" style={viewSwitchStyle}>
+      <button
+        type="button"
+        className="button"
+        disabled={!toolbar.discover.enabled}
+        title={toolbar.discover.reason ?? "Looks at the network and at the USB of this computer"}
+        onClick={() => onAction(toolbar.discover)}
+      >
+        <Radar size={16} aria-hidden="true" />
+        {toolbar.discover.label}
+      </button>
+      <button
+        type="button"
+        className="button primary"
+        disabled={!toolbar.add.enabled}
+        title={toolbar.add.reason}
+        onClick={() => onAction(toolbar.add)}
+      >
+        <Plus size={16} aria-hidden="true" />
+        {toolbar.add.label.replace(/^\+\s*/, "")}
+      </button>
+    </header>
+  );
+}
+
+/** The project: the others of the window, and the settings that belong to no runtime. */
+function ProjectMenu({
+  project,
+  onProject,
+  onSettings,
+}: {
+  project: DevicesView["project"];
+  onProject: (root: string) => void;
+  onSettings: () => void;
+}) {
+  const [open, setOpen] = React.useState(false);
+  if (project.root === "") {
+    return <strong className="project">{project.name}</strong>;
+  }
+  return (
+    <div
+      className="project-menu"
+      onBlur={(event) => {
+        if (!event.currentTarget.contains(event.relatedTarget as Element | null)) {
+          setOpen(false);
+        }
+      }}
+      onKeyDown={(event) => {
+        if (event.key === "Escape" && open) {
+          event.stopPropagation();
+          setOpen(false);
+        }
+      }}
+    >
+      <button
+        type="button"
+        className="project"
+        aria-expanded={open}
+        title={project.root}
+        onClick={() => setOpen(!open)}
+      >
+        <strong>{project.name}</strong>
+        <ChevronDown size={15} aria-hidden="true" />
+      </button>
+      {open && (
+        <div className="hits" role="menu" aria-label="Project">
+          {project.choices.length > 1 &&
+            project.choices.map((choice) => (
+              <button
+                key={choice.root}
+                type="button"
+                role="menuitemradio"
+                aria-checked={choice.root === project.root}
+                className="hit"
+                title={choice.root}
+                onClick={() => {
+                  setOpen(false);
+                  if (choice.root !== project.root) {
+                    onProject(choice.root);
+                  }
+                }}
+              >
+                <Check
+                  size={15}
+                  aria-hidden="true"
+                  visibility={choice.root === project.root ? "visible" : "hidden"}
+                />
+                {choice.name}
+              </button>
+            ))}
+          {project.choices.length > 1 && <hr />}
           <button
             type="button"
-            data-view="topology"
-            data-selected={view === "topology" ? "true" : "false"}
-            onClick={() => onSelectView?.("topology")}
-            style={viewSwitchButtonStyle(view === "topology")}
+            role="menuitem"
+            className="hit"
+            onClick={() => {
+              setOpen(false);
+              onSettings();
+            }}
           >
-            {toolbar.view_switch?.topology}
-          </button>
-          <button
-            type="button"
-            data-view="list"
-            data-selected={view === "list" ? "true" : "false"}
-            onClick={() => onSelectView?.("list")}
-            style={viewSwitchButtonStyle(view === "list")}
-          >
-            {toolbar.view_switch?.list}
+            <SlidersHorizontal size={15} aria-hidden="true" />
+            Project settings
           </button>
         </div>
       )}
-      {[toolbar.add, toolbar.discover, toolbar.add_host_slot].map((action) => (
-        <button
-          key={action.id}
-          type="button"
-          data-toolbar-item={action.id}
-          disabled={!action.enabled}
-          title={action.label}
-          onClick={() => {
-            if (action.enabled) {
-              onAction(action);
-            }
+    </div>
+  );
+}
+
+/** The protocols of the plant, each to show or to hide. */
+function FilterMenu({
+  filter,
+  onHidden,
+}: {
+  filter: Filter;
+  onHidden: (protocols: string[]) => void;
+}) {
+  const [open, setOpen] = React.useState(false);
+  const hidden = filter.protocols.filter((protocol) => protocol.hidden).map(({ id }) => id);
+  const flip = (id: string) =>
+    onHidden(hidden.includes(id) ? hidden.filter((other) => other !== id) : [...hidden, id]);
+  return (
+    <div
+      className="filter"
+      onBlur={(event) => {
+        if (!event.currentTarget.contains(event.relatedTarget as Element | null)) {
+          setOpen(false);
+        }
+      }}
+      onKeyDown={(event) => {
+        if (event.key === "Escape" && open) {
+          event.stopPropagation();
+          setOpen(false);
+        }
+      }}
+    >
+      <button
+        type="button"
+        className={`button icon-only ${hidden.length > 0 ? "accent" : ""}`}
+        aria-expanded={open}
+        aria-label={hidden.length > 0 ? `Filter, ${hidden.length} hidden` : "Filter"}
+        title="Show or hide protocols"
+        onClick={() => setOpen(!open)}
+      >
+        <ListFilter size={16} aria-hidden="true" />
+        {hidden.length > 0 && <span className="count">{hidden.length}</span>}
+      </button>
+      {open && (
+        <div className="hits filter-list" role="group" aria-label="Protocols">
+          {filter.protocols.map((protocol) => (
+            <label key={protocol.id} className="hit">
+              <input
+                type="checkbox"
+                checked={!protocol.hidden}
+                onChange={() => flip(protocol.id)}
+              />
+              <Badge size="s" look={protocolLook(protocol.id)} />
+              <strong className="card-name">{protocol.label}</strong>
+              <span className="count">{protocol.count}</span>
+            </label>
+          ))}
+          {filter.lines.map((line) => (
+            <p key={line.text} className="none" data-tone={line.tone}>
+              {line.text}
+            </p>
+          ))}
+          {hidden.length > 0 && (
+            <button type="button" className="link" onClick={() => onHidden([])}>
+              Show all
+            </button>
+          )}
+        </div>
+      )}
+    </div>
+  );
+}
+
+/** The search field with its answers. Rust finds and orders them; a choice shows the item. */
+function FindBox({
+  search,
+  query,
+  onQuery,
+  onShow,
+}: {
+  search: DevicesView["search"];
+  query: string;
+  onQuery: (query: string) => void;
+  onShow: (item: string) => void;
+}) {
+  const [open, setOpen] = React.useState(false);
+  const [at, setAt] = React.useState(0);
+  const input = React.useRef<HTMLInputElement>(null);
+  // The answers belong to the text that Rust answered, which is the typed one shortly after.
+  const current = search.query.trim() === query.trim();
+  const hits = current ? search.hits : [];
+  React.useEffect(() => {
+    const onKey = (event: KeyboardEvent) => {
+      const typing = (event.target as HTMLElement | null)?.closest?.("input, textarea, select");
+      const asked = event.key === "/" && !typing;
+      if (asked || (event.key === "f" && (event.ctrlKey || event.metaKey))) {
+        event.preventDefault();
+        input.current?.focus();
+        input.current?.select();
+      }
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, []);
+  const choose = (hit: Hit | undefined) => {
+    if (hit !== undefined) {
+      setOpen(false);
+      onShow(hit.item);
+    }
+  };
+  const onKeyDown = (event: React.KeyboardEvent) => {
+    if (event.key === "ArrowDown" || event.key === "ArrowUp") {
+      event.preventDefault();
+      const step = event.key === "ArrowDown" ? 1 : -1;
+      setAt((index) => (hits.length === 0 ? 0 : (index + step + hits.length) % hits.length));
+    } else if (event.key === "Enter") {
+      choose(hits[at]);
+    } else if (event.key === "Escape") {
+      event.stopPropagation();
+      if (query === "") {
+        input.current?.blur();
+      }
+      onQuery("");
+      setOpen(false);
+    }
+  };
+  const listed = open && query.trim() !== "" && current;
+  return (
+    <div
+      className="find"
+      onBlur={(event) => {
+        if (!event.currentTarget.contains(event.relatedTarget as Element | null)) {
+          setOpen(false);
+        }
+      }}
+    >
+      <div className="find-box">
+        <Search size={15} aria-hidden="true" />
+        <input
+          ref={input}
+          type="text"
+          role="combobox"
+          aria-expanded={listed}
+          aria-controls="find-hits"
+          aria-label={search.placeholder}
+          placeholder={search.placeholder}
+          value={query}
+          onFocus={() => setOpen(true)}
+          onKeyDown={onKeyDown}
+          onChange={(event) => {
+            setAt(0);
+            setOpen(true);
+            onQuery(event.target.value);
           }}
-          style={toolbarButtonStyle(action.emphasis, action.enabled)}
-        >
-          {action.label}
-        </button>
-      ))}
+        />
+        {query === "" ? (
+          <kbd aria-hidden="true">/</kbd>
+        ) : (
+          <button
+            type="button"
+            className="quiet-icon"
+            aria-label="Clear the search"
+            onClick={() => {
+              onQuery("");
+              input.current?.focus();
+            }}
+          >
+            <X size={14} aria-hidden="true" />
+          </button>
+        )}
+      </div>
+      {listed && (
+        <div className="hits" id="find-hits" role="listbox" aria-label="Found">
+          {hits.length === 0 && <p className="none">Nothing here is called “{query.trim()}”.</p>}
+          {hits.map((hit, index) => (
+            <button
+              key={hit.item}
+              type="button"
+              role="option"
+              className="hit"
+              aria-selected={index === at}
+              tabIndex={-1}
+              onMouseEnter={() => setAt(index)}
+              onClick={() => choose(hit)}
+            >
+              <Badge size="s" look={symbolLook(hit.symbol)} />
+              <div className="card-text">
+                <strong className="card-name">{hit.name}</strong>
+                <span className="card-sub">{hit.because ?? hit.place}</span>
+              </div>
+            </button>
+          ))}
+        </div>
+      )}
     </div>
   );
 }
