@@ -1119,13 +1119,15 @@ such call into a temporary where it names it, a text, and a structure or an arra
 too: the call changes nothing that was evaluated before it (specification 05 §3, rule 3). An input
 of a function block or a program that such a call follows waits in a temporary until every actual
 is evaluated. An `ARRAY[*]` input is the caller's array itself (specification 03 §6). The variable
-that takes an output is resolved where the call names it (specification 06 §3.1). Direct addresses (IEC §6.5.5) are offsets into the input, output and marker
+that takes an output is resolved where the call names it, and every output is taken, converted to its
+variable's type, before the first of the variables is written (specification 06 §3.1). Direct addresses (IEC §6.5.5) are offsets into the input, output and marker
 areas, computed at build; an address outside the configured process image is a build error.
 
 A structure may hold a function block or class instance (IEC Table 11 feature 7a), which its
 variable's member path calls and reads (`Line.Feed(Increment := 5)`, `Line.Feed.Total`). A value
 that holds an instance (an instance, or an array or a structure that holds one) is copied whole,
-as the memory it lies in, by an assignment from a variable of its type, by an input (an instance
+as the memory it lies in, by an assignment from a variable of its type or from a function's or a
+method's result that is such a structure or array, by an input (an instance
 itself given to a function or a method excepted, which is the caller's, §6.4) and by an output of
 its type bound with `=>`: every variable of the target, the internal ones and the hidden state of a standard
 block (a timer's start, an edge's previous input) included, takes the value of the same variable of

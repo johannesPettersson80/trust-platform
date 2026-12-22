@@ -26,6 +26,11 @@ impl Lowerer<'_, '_> {
                 let source = self.place(value)?;
                 self.referenced_place(source)
             }
+            // The result of a function or a method that is a structure or an array: the caller's
+            // copy of it.
+            SyntaxKind::CallExpr if !self.info(place.ty).kind.is_instance() => {
+                self.call_aggregate(value, place.ty)?
+            }
             _ => {
                 return Err(self.unsupported(
                     value,

@@ -18,6 +18,8 @@ pub(super) struct WaitingInput {
     input: Place,
     given: Place,
     value: SyntaxNode,
+    /// Whether `given` goes to the variable that the input, a reference, names.
+    through: bool,
 }
 
 impl Lowerer<'_, '_> {
@@ -120,11 +122,42 @@ impl Lowerer<'_, '_> {
         if !self.code_follows(value) {
             return input;
         }
-        let given = self.zeroed(input.ty);
+        let ty = input.ty;
+        self.wait(value, input, ty, false, waiting)
+    }
+
+    /// The place that takes the actual `value` of the input `input`, a reference to `target`, when
+    /// it goes to the variable that the input names, as a value given to a `REF_TO` does under the
+    /// CODESYS profile (docs/IEC_DEVIATIONS.md DEV-031): the input, through which `store` writes, or
+    /// a temporary of the variable's type.
+    pub(super) fn referenced_input_here(
+        &mut self,
+        value: &SyntaxNode,
+        input: Place,
+        target: Ty,
+        waiting: &mut Vec<WaitingInput>,
+    ) -> Place {
+        if !self.code_follows(value) {
+            return input;
+        }
+        self.wait(value, input, target, true, waiting)
+    }
+
+    /// A temporary of type `ty` in which the actual `value` of `input` waits.
+    fn wait(
+        &mut self,
+        value: &SyntaxNode,
+        input: Place,
+        ty: Ty,
+        through: bool,
+        waiting: &mut Vec<WaitingInput>,
+    ) -> Place {
+        let given = self.zeroed(ty);
         waiting.push(WaitingInput {
             input,
             given: given.clone(),
             value: value.clone(),
+            through,
         });
         given
     }
@@ -135,15 +168,20 @@ impl Lowerer<'_, '_> {
             input,
             given,
             value,
+            through,
         } in waiting
         {
-            self.copy_place(input, given, value)?;
+            let mut input = input.clone();
+            if *through {
+                input = self.referenced_place(input);
+            }
+            self.copy_place(&input, given, value)?;
         }
         Ok(())
     }
 
     /// A temporary of type `ty`, all zero.
-    fn zeroed(&mut self, ty: Ty) -> Place {
+    pub(super) fn zeroed(&mut self, ty: Ty) -> Place {
         let storage = self.info(ty).rust.clone();
         let temp = self.temp();
         self.line(&format!(

@@ -369,6 +369,9 @@ impl<'a> Lowerer<'_, 'a> {
                         format!("the open array {} without its array", param.name),
                     ));
                 };
+                if param.direction == ParamDirection::Out {
+                    self.refuse_property_output(&arg.value)?;
+                }
                 values[slot] = Some(self.open_view(&arg.value, ty)?);
                 continue;
             }
@@ -677,9 +680,6 @@ impl<'a> Lowerer<'_, 'a> {
             let enabled = self.condition(&en.value)?;
             self.line(&format!("if {enabled} {{"));
             self.indent += 1;
-            if let Some(member) = &en_member {
-                self.store_scalar(member, "true");
-            }
         }
         let mut outputs = Outputs::default();
         let mut waiting = Vec::new();
@@ -730,8 +730,8 @@ impl<'a> Lowerer<'_, 'a> {
                     .push(self.output_copy(position, place, arg.value)?);
                 continue;
             }
-            let place = self.input_here(&arg.value, place, &mut waiting);
             if in_out {
+                let place = self.input_here(&arg.value, place, &mut waiting);
                 // The instance keeps a reference to the variable it was called with (§6.4), an
                 // instance of a derived type as its base (IEC §6.6.8.3).
                 let Kind::Ref { target, .. } = self.info(member.ty).kind else {
@@ -766,10 +766,14 @@ impl<'a> Lowerer<'_, 'a> {
                 let reference = self.keep_text_bytes(&variable, fresh);
                 self.line(&format!("{}.set({reference});", place.expr));
             } else {
-                self.block_input(instance.ty, &place, &member.name, &arg.value)?;
+                self.block_input(instance.ty, &place, &member.name, &arg.value, &mut waiting)?;
             }
         }
         self.set_inputs(&waiting)?;
+        // `EN` reads TRUE in the body of a call it enables, whatever an actual wrote to it.
+        if let (Some(_), Some(member)) = (&en, &en_member) {
+            self.store_scalar(member, "true");
+        }
         // `ENO` starts TRUE, and the body may set it FALSE (specification 10 §7.5).
         if let Some(member) = &eno_member {
             self.store_scalar(member, "true");
@@ -893,9 +897,9 @@ impl Lowerer<'_, '_> {
                     .push(self.output_copy(position, place, arg.value)?);
                 continue;
             }
-            let place = self.input_here(&arg.value, place, &mut waiting);
             match direction {
                 ParamDirection::InOut => {
+                    let place = self.input_here(&arg.value, place, &mut waiting);
                     let Kind::Ref { target, .. } = self.info(member.ty).kind else {
                         return Err(self.unsupported(&arg.value, "a VAR_IN_OUT without its type"));
                     };
@@ -919,7 +923,7 @@ impl Lowerer<'_, '_> {
                     self.line(&format!("{}.set({reference});", place.expr));
                 }
                 ParamDirection::In => {
-                    self.program_input(instance, &place, &member.name, &arg.value)?
+                    self.program_input(instance, &place, &member.name, &arg.value, &mut waiting)?
                 }
                 ParamDirection::Out => {}
             }

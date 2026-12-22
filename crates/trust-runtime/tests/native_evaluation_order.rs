@@ -14,6 +14,9 @@ use trust_runtime::native::{
 };
 use trust_runtime::value::{Duration, Value};
 
+#[path = "native_evaluation_order/transfer.rs"]
+mod transfer;
+
 type Program = NativeProgram<'static, HostCode>;
 
 /// `source` built for this computer under the rules of `dialect`: a debug image with `hooks`, a
