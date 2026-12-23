@@ -385,7 +385,9 @@ fn an_install_removes_what_a_stopped_one_left() {
     std::fs::create_dir_all(&unfinished).expect("an unfinished folder");
     std::fs::write(unfinished.join("rustc"), "half").expect("half a compiler");
     std::fs::write(
-        installer.toolchains.join(".trust-toolchain-linux-x64.tar.gz.4711.part"),
+        installer
+            .toolchains
+            .join(".trust-toolchain-linux-x64.tar.gz.4711.part"),
         "half",
     )
     .expect("half a download");

@@ -243,9 +243,11 @@ impl Installer {
         archive: &Path,
         report: &mut dyn FnMut(Progress),
     ) -> Result<PathBuf, NativeError> {
-        let staging = self
-            .toolchains
-            .join(format!(".{}.{}{UNFINISHED}", self.version, std::process::id()));
+        let staging = self.toolchains.join(format!(
+            ".{}.{}{UNFINISHED}",
+            self.version,
+            std::process::id()
+        ));
         let placed = unpack(archive, &staging, report).and_then(|()| {
             report(Progress::Verify);
             let manifest = verify(&staging)?;
@@ -311,9 +313,7 @@ pub fn install(report: &mut dyn FnMut(Progress)) -> Result<PathBuf, NativeError>
 /// # Errors
 ///
 /// As [`Installer::install_carried`].
-pub fn install_carried(
-    report: &mut dyn FnMut(Progress),
-) -> Result<Option<PathBuf>, NativeError> {
+pub fn install_carried(report: &mut dyn FnMut(Progress)) -> Result<Option<PathBuf>, NativeError> {
     Installer::for_this_computer()?.install_carried(tools_folder().as_deref(), report)
 }
 

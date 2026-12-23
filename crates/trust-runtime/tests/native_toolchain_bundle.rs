@@ -472,7 +472,12 @@ fn a_build_without_a_terminal_installs_no_toolchain_unasked() {
 #[test]
 fn tools_without_a_bundle_have_nothing_to_install_for_an_opened_project() {
     let fixture = Fixture::new();
-    let arguments = [os("toolchain"), os("install"), os("--carried"), os("--json")];
+    let arguments = [
+        os("toolchain"),
+        os("install"),
+        os("--carried"),
+        os("--json"),
+    ];
     assert_eq!(succeeded(&fixture.run(&arguments, None)), "");
     assert!(!fixture.trust_data().join("toolchains").exists());
 }

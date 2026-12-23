@@ -114,7 +114,10 @@ fn a_stop_during_the_watch_is_no_failure() {
     answered(&mut state, "b", "second");
     step(&mut state, json!({"kind":"stable","launchId":"a"}));
     step(&mut state, json!({"kind":"ended","sessionId":"second"}));
-    assert_eq!(state["failure"]["kind"], "failed_spawn", "b is still watched");
+    assert_eq!(
+        state["failure"]["kind"], "failed_spawn",
+        "b is still watched"
+    );
 }
 
 #[test]
