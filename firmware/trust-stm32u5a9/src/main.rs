@@ -53,7 +53,7 @@ use trust_runtime_services::runner::{CompiledCycle, CycleSettings, DeviceLiveVal
 use trust_runtime_services::settings::RuntimeSettings;
 
 use crate::platform::Platform;
-use crate::process_io::{claim, GpioIo};
+use crate::process_io::{claim, claimed_bytes, GpioIo};
 use crate::profile::{
     transfer_session, DEVICE_DESCRIPTOR, NATIVE_TARGET, PROGRAM_MEMORY_RESERVE_BYTES,
 };
@@ -152,28 +152,11 @@ fn main() -> ! {
         Err(reason) => serve_stopped(parts, String::from(reason)),
     };
 
-    // The record's GPIO lines, claimed by pin name, each output latched to its safe level first.
-    let ports = Ports {
-        a: p.GPIOA,
-        b: p.GPIOB,
-        c: p.GPIOC,
-        d: p.GPIOD,
-        e: p.GPIOE,
-        f: p.GPIOF,
-        g: p.GPIOG,
-        h: p.GPIOH,
-        i: p.GPIOI,
-        j: p.GPIOJ,
-    };
-    let gpio = match claim(DigitalIo::new(ports, &p.RCC), config) {
-        Ok(gpio) => gpio,
-        Err(reason) => serve_stopped(parts, reason),
-    };
-
     // The memory the STM32U5A9 has for a program (specification 34 MEM-12, Appendix D.5; specification
     // 44 §10.4): the heap's free bytes before the program is loaded, its container being in the flash,
     // less what the chip keeps beside any program: its resource loop, with its event store at its
-    // maximum of events, and the reserve for its replies and the program's Live Values.
+    // maximum of events, the lists of the program's GPIO lines, and the reserve for its replies and the
+    // program's Live Values.
     let events = usize::try_from(DEVICE_DESCRIPTOR.event_store_max).unwrap_or(usize::MAX);
     let program_memory = memory::HEAP
         .remaining()
@@ -181,6 +164,7 @@ fn main() -> ! {
             DeviceLineLink::MAX_FRAME_LEN,
             events,
         ))
+        .saturating_sub(claimed_bytes(config))
         .saturating_sub(PROGRAM_MEMORY_RESERVE_BYTES);
 
     // The image is checked where it lies, against the chip's CPU, its memory for programs, its task
@@ -233,6 +217,25 @@ fn main() -> ! {
             .iter()
             .map(|entry| (entry.address.clone(), entry.value.clone()))
             .collect(),
+    };
+    // The record's GPIO lines, claimed by pin name, each output latched to its safe level first. They
+    // are claimed last, once the program is admitted and loaded, so that a program which the chip
+    // refuses leaves every pin as the reset left it (specification 34, DEPLOY-04).
+    let ports = Ports {
+        a: p.GPIOA,
+        b: p.GPIOB,
+        c: p.GPIOC,
+        d: p.GPIOD,
+        e: p.GPIOE,
+        f: p.GPIOF,
+        g: p.GPIOG,
+        h: p.GPIOH,
+        i: p.GPIOI,
+        j: p.GPIOJ,
+    };
+    let gpio = match claim(DigitalIo::new(ports, &p.RCC), config) {
+        Ok(gpio) => gpio,
+        Err(reason) => serve_stopped(parts, reason),
     };
     let cycle = match CompiledCycle::start(program, gpio, settings, parts.clock) {
         Ok(cycle) => cycle.with_allocator_operations(allocator_operations),
