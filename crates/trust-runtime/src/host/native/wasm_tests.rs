@@ -21,6 +21,11 @@ fn name(text: &str) -> Vec<u8> {
 /// `__memory_base` imported, and, with `names`, the linker's `name` section. `own_memory` adds a
 /// memory of the module's own, as a link without `--import-memory` gives.
 fn program(own_memory: bool, names: bool) -> Vec<u8> {
+    exporting(own_memory, names, &["trust_entry_0"])
+}
+
+/// The module of [`program`], whose one function is exported under each of the names `entries`.
+fn exporting(own_memory: bool, names: bool, entries: &[&str]) -> Vec<u8> {
     let mut module = b"\0asm\x01\0\0\0".to_vec();
     // 32 bytes of data aligned to 2^3, 2 table slots aligned to 2^0.
     module.extend(section(0, b"\x08dylink.0\x01\x04\x20\x03\x02\x00"));
@@ -33,9 +38,11 @@ fn program(own_memory: bool, names: bool) -> Vec<u8> {
     if own_memory {
         module.extend(section(5, &[1, 0, 1]));
     }
-    let mut exports = vec![1];
-    exports.extend(name("trust_entry_0"));
-    exports.extend([0, 0]);
+    let mut exports = vec![u8::try_from(entries.len()).unwrap()];
+    for entry in entries {
+        exports.extend(name(entry));
+        exports.extend([0, 0]);
+    }
     module.extend(section(7, &exports));
     // `i32.const 0`, `end`.
     module.extend(section(10, &[1, 4, 0, 0x41, 0, 0x0b]));
@@ -56,7 +63,7 @@ fn program(own_memory: bool, names: bool) -> Vec<u8> {
 fn a_module_the_hosts_runtime_takes_builds_without_its_linker_names() {
     // Catches a build that refuses a module the runtime would bind, or that keeps the linker's
     // names in the image's code.
-    let (module, _) = linked(program(false, true), &["MAIN".to_owned()], "", None)
+    let (module, _) = linked(program(false, true), &["MAIN".to_owned()], "", None, None)
         .expect("the module keeps every rule of NX-18");
     assert_eq!(module.code.code, program(false, false));
     assert_eq!(module.entries.len(), 1);
@@ -64,10 +71,25 @@ fn a_module_the_hosts_runtime_takes_builds_without_its_linker_names() {
 }
 
 #[test]
+fn a_frame_counts_under_each_name_of_its_function() {
+    // Specification 44 §8.5: the compiler gives two entries of the same code one body, exported
+    // under both names, and its remark names the body by the one that the name section need not
+    // have. Here the module's name section says `trust_entry_0`; the frame of 4,000 bytes is that
+    // of `trust_entry_p0`. The bound is (4,000 + 4,096) x 1.25 = 10,120. Catches a frame that is
+    // lost, which counted 512 bytes: (512 + 4,096) x 1.25 = 5,760.
+    let module = exporting(false, true, &["trust_entry_0", "trust_entry_p0"]);
+    let remark = "note: <unknown file>:0:0 prolog-epilog (analysis): 4000 stack bytes in function \
+                  'trust_entry_p0'\n";
+    let (_, figure) = linked(module, &["MAIN".to_owned()], remark, None, None)
+        .expect("the module keeps every rule of NX-18");
+    assert_eq!(figure.bound, 10_120);
+}
+
+#[test]
 fn a_module_the_hosts_runtime_would_refuse_does_not_build() {
     // Catches a build that accepts a module of its own memory, which every WebAssembly host's
     // runtime refuses at install (NX-18 rule 2): the build and the runtime would have drifted.
-    let refused = linked(program(true, true), &["MAIN".to_owned()], "", None)
+    let refused = linked(program(true, true), &["MAIN".to_owned()], "", None, None)
         .err()
         .expect("the build refuses the module")
         .to_string();

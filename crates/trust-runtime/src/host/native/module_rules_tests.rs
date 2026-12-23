@@ -3,7 +3,7 @@
 //! `tests/native_rust_module_rules.rs`'s.
 
 use super::super::call_graph::{CallGraph, Function};
-use super::{is_inexact_math, rust_cycles, target_math, wasm_changing_static};
+use super::{is_inexact_math, refusals, rust_cycles, target_math, wasm_changing_static};
 
 /// A graph of the functions `names`, at consecutive addresses, with the calls `edges`.
 fn graph(names: &[(&str, &str)], edges: &[(usize, usize)]) -> CallGraph {
@@ -20,6 +20,7 @@ fn graph(names: &[(&str, &str)], edges: &[(usize, usize)]) -> CallGraph {
             })
             .collect(),
         edges: edges.to_vec(),
+        ..CallGraph::default()
     }
 }
 
@@ -49,8 +50,9 @@ fn only_the_targets_inexact_functions_are_target_math() {
 fn a_cycle_through_rust_is_named_and_structured_texts_own_is_not() {
     // RU-18: a cycle through a Rust function is refused with its functions; a cycle of the
     // generated code alone is Structured Text's bounded recursion (specification 44 §6.4). Catches
-    // a check that misses a function calling itself or two calling each other, or that refuses
-    // Structured Text's recursion.
+    // a check that misses a function calling itself or two calling each other, that refuses
+    // Structured Text's recursion, or that takes a crate for the entry points because its name
+    // begins like theirs.
     let found = rust_cycles(&graph(
         &[
             ("trust_entry_p0", "trust_entry_p0"),
@@ -59,6 +61,7 @@ fn a_cycle_through_rust_is_named_and_structured_texts_own_is_not() {
             ("c", "rules::ping"),
             ("d", "rules::pong"),
             ("e", "rules::leaf"),
+            ("f", "trust_entry_rules::fib"),
         ],
         &[
             (0, 1),
@@ -69,13 +72,46 @@ fn a_cycle_through_rust_is_named_and_structured_texts_own_is_not() {
             (3, 4),
             (4, 3),
             (3, 5),
+            (6, 6),
         ],
     ));
     assert_eq!(
         found,
         [
-            vec!["rules::fib".to_string()],
-            vec!["rules::ping".to_string(), "rules::pong".to_string()],
+            (vec!["rules::fib".to_string()], vec![]),
+            (
+                vec!["rules::ping".to_string(), "rules::pong".to_string()],
+                vec![]
+            ),
+            (vec!["trust_entry_rules::fib".to_string()], vec![]),
+        ]
+    );
+}
+
+#[test]
+fn a_recursion_through_a_pointer_is_named_with_its_calls() {
+    // RU-18: `rule` calls `apply`, which calls through a pointer what may be `rule`; `apply` also
+    // reaches `leaf` that way, which is no part of the cycle, as `rule` and `other` do. The refusal names
+    // the cycle's functions and `apply`, whose call it is, and says what a call through a pointer
+    // counts as. Catches a refusal that leaves the user to look for a call that names no function,
+    // or that blames a function outside the cycle.
+    let mut graph = graph(
+        &[
+            ("a", "rules::apply"),
+            ("b", "rules::rule"),
+            ("c", "rules::leaf"),
+            ("d", "rules::other"),
+        ],
+        &[(1, 0), (0, 1), (0, 2), (1, 2), (3, 2)],
+    );
+    graph.through_pointers = vec![(0, 1), (0, 2), (1, 2), (3, 2)];
+    assert_eq!(
+        refusals(Vec::new(), &graph),
+        [
+            "rules::apply, rules::rule call each other: a Rust POU's code calls nothing that calls \
+             it again (specification 48 RU-18). A call through a function pointer, here in \
+             rules::apply, counts as a call of every function of its types: name the function that \
+             is meant by a `match` or a generic parameter"
         ]
     );
 }

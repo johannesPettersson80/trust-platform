@@ -21,6 +21,7 @@
 #![cfg_attr(not(feature = "host"), no_std)]
 #![warn(missing_docs)]
 
+mod any_place;
 mod fault;
 pub mod kernel;
 pub mod module;
@@ -30,6 +31,7 @@ mod reference;
 mod st_call;
 mod strings;
 
+pub use any_place::{Access, AnyPlace, Reach, REACH};
 pub use fault::{exception_code, Fault, FaultCode, FaultRecord};
 pub use open::{Open, OpenRef};
 pub use plain::Plain;

@@ -190,9 +190,14 @@ what breaks it:
 - **The same results on every device.** The elementary functions (`sin`, `exp` and the rest) come
   from `trust_plc::math`, never from a target's own library.
 - **No recursion, and no `static` that changes.** A Rust POU's state is its fields, which lie in the
-  instance like a Structured Text block's variables.
+  instance like a Structured Text block's variables. The build follows function pointers
+  (`fn(i32) -> i32`) too: a call through one counts as a call of every function of its types whose
+  address your code takes. When that closes a cycle, the build names the functions that make the call;
+  use a `match` or a generic parameter there, which names the function that is meant.
 - **No build scripts or procedural macros** in the crate's dependencies; the SDK's own are the
-  exception. The build uses `rust/Cargo.lock` as it lies.
+  exception. No library among them, nor your own, has the name of one of the SDK's crates, such as
+  `trust_plc`, or of `core`: the checks know the functions in a program by these names. The build uses
+  `rust/Cargo.lock` as it lies.
 
 ## Time budgets
 

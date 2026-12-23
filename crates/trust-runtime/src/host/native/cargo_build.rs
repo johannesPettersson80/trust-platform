@@ -14,6 +14,7 @@ use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
+use super::pointer_calls::{self, PointerCalls};
 use super::rust_messages::{self, RustDiagnostic, RustSeverity, REMAPPED_CRATE};
 use super::toolchain::{cpu, link_module, triple, LINKER_SCRIPT};
 use super::{NativeError, RustFailure, Toolchain};
@@ -22,6 +23,9 @@ use trust_runtime_core::native::image::Target;
 
 /// The name the generated code gives the project's crate.
 pub(super) const PROJECT_CRATE: &str = "trust_project";
+
+/// The file in the build's folder that the compiler writes the module's LLVM code into.
+const LLVM_CODE: &str = "module.ll";
 
 /// The colour the build asks of its cargo, whose report is text that the build filters and passes
 /// on, never a terminal's: cargo writes it without colour whatever the user's environment asks of
@@ -318,6 +322,9 @@ pub(super) struct Compiled {
     pub(super) elf: Vec<u8>,
     /// The compiler's report of each function's stack frame.
     pub(super) remarks: String,
+    /// The module's calls through pointers, for a project with a crate: the generated code of
+    /// Structured Text makes none (specification 44 §8.5).
+    pub(super) pointer_calls: Option<PointerCalls>,
     /// The warnings of the project's crate (specification 48 RU-44).
     pub(super) warnings: Vec<RustDiagnostic>,
     /// The crates of the scan crate graph that the image lists (specification 44 §5.12).
@@ -347,6 +354,7 @@ pub(super) fn compile(
     } = write_package(toolchain, source, target, work, project)?;
     let (cargo, sdk, work, project) = (&cargo, &sdk, &work, &project);
     let script = work.join("module.x");
+    let llvm = work.join(LLVM_CODE);
     let flags = rust_flags(toolchain, target, work, sdk, project);
     let crates = check_graph(cargo, toolchain, sdk, target, work, project)?;
     let mut command = cargo_command(cargo, toolchain, work);
@@ -369,6 +377,8 @@ pub(super) fn compile(
     command
         .arg("--")
         .args(["--cfg", "trust_module", "-C", "remark=prolog-epilog"])
+        // The compiler, which runs in `work`, takes a comma in this path for the path's end.
+        .arg(format!("--emit=llvm-ir={LLVM_CODE}"))
         .arg("-C")
         .arg(format!("linker={}", toolchain.linker.display()));
     // The module's link, the same as a project's without a crate (specification 44 §4.4, §4.5).
@@ -392,9 +402,12 @@ pub(super) fn compile(
         });
     let module = std::fs::read(&output)
         .map_err(|error| NativeError::Toolchain(format!("{}: {error}", output.display())))?;
+    let code = std::fs::read_to_string(&llvm)
+        .map_err(|error| NativeError::Toolchain(format!("{}: {error}", llvm.display())))?;
     Ok(Compiled {
         elf: module,
         remarks: messages.text,
+        pointer_calls: Some(pointer_calls::read(&code, target)?),
         warnings: messages.diagnostics,
         crates,
     })

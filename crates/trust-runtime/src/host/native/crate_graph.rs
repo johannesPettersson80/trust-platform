@@ -1,6 +1,7 @@
 //! The rules of the scan crate graph (specification 48 RU-09, RU-20): no crate of it but the SDK's
 //! and those the SDK is built from has a build script or is a procedural macro, none of them holds
-//! `unsafe` code, and none depends on a crate of the SDK that RU-12 does not publish for projects.
+//! `unsafe` code, none depends on a crate of the SDK that RU-12 does not publish for projects, and
+//! none has the library name of a crate that the checks on the linked module know by its name.
 //! Since no procedural macro of the graph writes code, every crate's code comes from its source
 //! text, so the build finds `unsafe` in the sources: a crate whose sources name it is refused,
 //! naming the place. The graph is cargo's own, from its metadata of the build's package for the
@@ -23,9 +24,32 @@ const PUBLISHED: [&str; 4] = [
     "trust-sim",
 ];
 
+/// The kinds of a library among a package's targets: its crate types.
+const LIBRARY_KINDS: [&str; 5] = ["lib", "rlib", "dylib", "cdylib", "staticlib"];
+
+/// The libraries that the checks on the linked module know by their names (§9.4): the SDK's, whether
+/// this module is built with them or not, the generated code's and the standard library's.
+const KNOWN_LIBRARIES: [&str; 13] = [
+    "trust_plc",
+    "trust_plc_macros",
+    "trust_service",
+    "trust_sim",
+    "trust_plc_abi",
+    "trust_plc_lib",
+    "trust_plc_mem",
+    "trust_plc_decl",
+    "trust_module",
+    "trust_st",
+    "core",
+    "alloc",
+    "compiler_builtins",
+];
+
 /// A package of the graph, as cargo's metadata describes it.
 struct Package {
     name: String,
+    /// The name of its library, which its functions' names in the module begin with.
+    library: Option<String>,
     version: String,
     /// Where the package comes from as cargo names it: `registry+<index>` or `sparse+<index>`, a
     /// git repository's `git+<url>#<commit>`, and none for a folder.
@@ -68,13 +92,15 @@ pub(super) fn check(
         .collect();
     let mut exempt = closure(&sdk_crates, &dependencies);
     // Layer 1 is the generated code's, which the SDK's crates serve, as the build's own package
-    // is; it holds no code of the project's but the Structured Text it generates.
+    // is; it holds no code of the project's but the Structured Text it generates. Another package
+    // below its folder is none of the build's.
     let layer_one: Vec<&str> = packages
         .iter()
         .filter(|(_, package)| {
-            bindings
-                .as_deref()
-                .is_some_and(|folder| under(package, folder))
+            package
+                .manifest
+                .parent()
+                .is_some_and(|folder| Some(canonical(folder)) == bindings)
         })
         .map(|(id, _)| *id)
         .collect();
@@ -113,6 +139,14 @@ pub(super) fn check(
                 "{named} is a procedural macro, which would run code on this computer while the \
                  project builds: no crate of the scan crate graph but the SDK's is one \
                  (specification 48 RU-09)"
+            ));
+        }
+        if let Some(library) = &package.library
+            && KNOWN_LIBRARIES.contains(&library.as_str())
+        {
+            errors.push(format!(
+                "{named} is a library named `{library}`, as a crate that the build knows in the \
+                 module by this name: give its `[lib]` another name (specification 48 RU-20)"
             ));
         }
         for (dependency, built) in dependencies.get(id).into_iter().flatten() {
@@ -310,17 +344,21 @@ fn read_package(package: &Value) -> Option<Package> {
         .flat_map(|target| target["kind"].as_array().into_iter().flatten())
         .filter_map(|kind| kind.as_str().map(str::to_string))
         .collect();
-    let sources = targets
-        .iter()
-        .find(|target| {
-            target["kind"]
-                .as_array()
-                .is_some_and(|kinds| kinds.iter().any(|kind| kind.as_str() == Some("lib")))
+    let library = targets.iter().find(|target| {
+        let mut kinds = target["kind"].as_array().into_iter().flatten();
+        kinds.any(|kind| {
+            kind.as_str()
+                .is_some_and(|kind| LIBRARY_KINDS.contains(&kind))
         })
+    });
+    let sources = library
         .and_then(|target| target["src_path"].as_str())
         .and_then(|path| Path::new(path).parent().map(Path::to_path_buf));
     Some(Package {
         name: package["name"].as_str()?.to_string(),
+        library: library
+            .and_then(|target| target["name"].as_str())
+            .map(|name| name.replace('-', "_")),
         version: package["version"].as_str()?.to_string(),
         source: package["source"].as_str().map(str::to_string),
         manifest: PathBuf::from(package["manifest_path"].as_str()?),

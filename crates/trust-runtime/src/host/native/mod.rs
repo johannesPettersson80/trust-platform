@@ -35,6 +35,7 @@ mod model;
 mod module;
 mod module_rules;
 mod panics;
+mod pointer_calls;
 mod prepare;
 mod recursion;
 mod retain_map;
@@ -848,6 +849,7 @@ fn build_sources(
     let cargo_build::Compiled {
         elf,
         remarks,
+        pointer_calls,
         warnings: crate_warnings,
         crates,
     } = match &project {
@@ -865,19 +867,22 @@ fn build_sources(
             cargo_build::Compiled {
                 elf,
                 remarks,
+                pointer_calls: None,
                 warnings: Vec::new(),
                 crates: Vec::new(),
             }
         }
     };
+    let calls = pointer_calls.as_ref();
     let (module, stack) = if options.target == Target::Wasm {
-        wasm::linked(elf, &symbols, &remarks, krate.as_ref())?
+        wasm::linked(elf, &symbols, &remarks, calls, krate.as_ref())?
     } else {
         if let Some(krate) = &krate {
-            module_rules::check_elf(&elf, options.target, krate)?;
+            module_rules::check_elf(&elf, options.target, calls, krate)?;
         }
         let module = module::extract(&elf, options.target, &symbols)?;
-        let stack = stack::bound(&elf, options.target, &stack_frames(&remarks), &symbols)?;
+        let frames = stack_frames(&remarks);
+        let stack = stack::bound(&elf, options.target, calls, &frames, &symbols)?;
         (module, stack)
     };
     let mut writer = image_writer(options, toolchain, sources, &prepared.model)?;
