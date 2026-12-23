@@ -736,13 +736,13 @@ One 24-byte record per type: kind (4: an elementary type 1 `BOOL`, 2 `SINT`, 3 `
 105 string, 106 wstring, 107 reference, 108 pointer, 109 FB, 110 class, 111 interface, 112 alias,
 113 program), name (string offset, 4,
 or 0), size (4), alignment (4), detail offset (4, into a type detail list), count (4). The detail
-list holds, per kind: an enumeration's values (name offset, value i64); a subrange's base type and
-bounds (i64, i64); an array's element type and dimensions (lower, upper i64 each, the lower at most
-the upper and at most `i64::MAX` below it); a structure's,
-union's, FB's or class's members (name offset, type index, byte offset, flags: the symbol flags
-of §5.7 in bits 0 to 7, and bit 9 for a member hidden by `{attribute 'hide'}` or its type's
-`{attribute 'hide_all_locals'}`, which a list of members leaves out; specification 10 §4.8); a
-string's capacity; a reference's target type; an alias's base type. A function block's or class's members
+list holds, per kind: an enumeration's values (name offset, value i64); a subrange's base type, by
+its kind, and bounds (i64, i64); an array's element type and dimensions (lower, upper i64 each, the
+lower at most the upper and at most `i64::MAX` below it); a structure's, union's, FB's or class's
+members (name offset, type index, byte offset, flags: the symbol flags of §5.7 in bits 0 to 7, and
+bit 9 for a member hidden by `{attribute 'hide'}` or its type's `{attribute 'hide_all_locals'}`,
+which a list of members leaves out; specification 10 §4.8); a string's capacity; a reference's
+target type; an alias's base type. A function block's or class's members
 are followed by the type it extends (4, its index, or `0xFFFF_FFFF` without a base), the number of
 interfaces it implements (4) and each interface's declared name (string offset, 4 each): every
 interface it implements itself, through a base or through an interface that extends one (IEC

@@ -699,7 +699,7 @@ pub enum CompiledAccessPoint {
 }
 
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;
 
 /// Where the variable `name` names lies, and its type: a name the symbol table holds, or else a
 /// path ([`resolve_path`]).
