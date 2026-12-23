@@ -605,6 +605,20 @@ scan code in the region and its library code in the slot, is a separate decision
 own specification of the separate code regions, the calls between them and online change, and the
 scans' times measured on the chip.
 
+**RC-64. What a program for a computer holds beside its code.** The programs that a release ships
+carry no more than they use:
+- **No symbol names.** The release profile strips them on Linux and macOS; a Windows program has them
+  in a file of its own, which is not shipped. A panic's message names its file and line without them;
+  only the function names of a backtrace need them, which `RUST_BACKTRACE` asks for.
+  Whoever needs those builds the release's tag with `CARGO_PROFILE_RELEASE_STRIP=none`.
+- **The web pages' scripts and style sheets compressed.** The build compresses each with gzip. The
+  web server sends it so, with `Content-Encoding: gzip`, to a client whose `Accept-Encoding` takes
+  gzip (RFC 9110 §12.5.3), and sends the text itself to one whose does not, or that sends no such
+  field. Fonts are compressed already.
+
+With both, 0.48.0's `trust-runtime` for 64-bit ARM Linux takes about 65 MB in place of 82 MB: its
+symbol names took 11.7 MB, and its scripts and style sheets take 1.7 MB in place of 6.7 MB.
+
 **RC-63. The starting point**, measured on 18 December 2026 from the ESP32-C6 linker maps:
 - on `main`'s firmware: the MQTT driver about 43 KB, the Modbus driver about 25 KB, the CAN driver
   about 8 KB;

@@ -2690,14 +2690,6 @@
         "split_plan": "Extract remaining launch phases after adding behavior-lock tests for CLI startup output."
       },
       {
-        "path": "crates/trust-runtime/src/web/ui_routes.rs",
-        "name": "handle_ui_route",
-        "owner": "runtime/web",
-        "rationale": "UI route dispatch remains a transport adapter over static assets and control projections",
-        "review_date": "2026-05-02",
-        "split_plan": "Split static asset and action handling if web UI routing grows again."
-      },
-      {
         "path": "crates/trust-runtime/src/web/ide_routes/analysis_language.rs",
         "name": "handle_language_route",
         "owner": "runtime/web",

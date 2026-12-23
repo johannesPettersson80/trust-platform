@@ -14,6 +14,8 @@ mod io_config_saves_name_the_revision;
 mod post_admission;
 #[path = "web_ide_integration/rename_through_the_runtime.rs"]
 mod rename_through_the_runtime;
+#[path = "web_ide_integration/scripts_go_out_compressed.rs"]
+mod scripts_go_out_compressed;
 #[path = "web_ide_integration/web_ide_integration_part_01.rs"]
 mod web_ide_integration_part_01;
 #[path = "web_ide_integration/web_ide_integration_part_02.rs"]

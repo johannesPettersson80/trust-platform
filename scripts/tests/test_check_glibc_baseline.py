@@ -2,9 +2,12 @@
 
 from __future__ import annotations
 
+import contextlib
+import io
 import sys
 import unittest
 from pathlib import Path
+from unittest import mock
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "scripts"))
@@ -54,6 +57,12 @@ Version needs section '.gnu.version_r' contains 6 entries:
   0x00e0:   Name: GLIBC_2.17  Flags: none  Version: 2
 """
 
+# `readelf -W -S` of the linux-arm64 `trust-runtime` of 0.48.0 (lines cut to those about symbols).
+SECTIONS_WITH_NAMES = """\
+  [ 5] .dynsym           DYNSYM          0000000000001270 001270 0039d8 18   A  6   3  8
+  [31] .symtab           SYMTAB          0000000000000000 42fc000 482b50 18     32 191044  8
+"""
+
 
 class GlibcBaselineTests(unittest.TestCase):
     def test_a_binary_built_on_a_newer_glibc_is_refused_with_each_version_and_its_symbols(self) -> None:
@@ -89,6 +98,28 @@ class GlibcBaselineTests(unittest.TestCase):
         self.assertEqual(check.problems("b", need.format("2.28"), ""), [])
         self.assertEqual(check.problems("b", need.format("2.3.4"), ""), [])
         self.assertEqual(len(check.problems("b", need.format("2.29"), "")), 1)
+
+    def test_a_program_that_carries_the_names_of_its_symbols_is_refused(self) -> None:
+        # Specification 52 RC-64. Catches a release whose programs carry them again: 11.7 MB of 0.48.0's 82 MB runtime.
+        # The dynamic symbols stay, as the program does not start without them, and the toolchain's macro library, which
+        # is no program, may keep its names.
+        self.assertEqual(len(check.symbol_names("release/trust-runtime", SECTIONS_WITH_NAMES)), 1)
+        self.assertIn("release/trust-runtime carries", check.symbol_names("release/trust-runtime", SECTIONS_WITH_NAMES)[0])
+        stripped = SECTIONS_WITH_NAMES.splitlines()[0]
+        self.assertEqual(check.symbol_names("release/trust-runtime", stripped), [])
+        self.assertEqual(check.symbol_names("macros/libtrust_plc_macros.so", SECTIONS_WITH_NAMES), [])
+
+    def test_the_check_of_a_program_fails_on_its_symbols_alone(self) -> None:
+        # What the Release workflow runs. Catches a check that reads the sections and lets the program through.
+        for sections, exit_code in ((SECTIONS_WITH_NAMES, 1), (SECTIONS_WITH_NAMES.splitlines()[0], 0)):
+            shown = {"-V": CROSS_VERSIONS, "--dyn-syms": "", "-S": sections}
+            silent = io.StringIO()
+            with (
+                mock.patch.object(check, "readelf", lambda option, _binary, shown=shown: shown[option]),
+                contextlib.redirect_stderr(silent),
+                contextlib.redirect_stdout(silent),
+            ):
+                self.assertEqual(check.main(["release/trust-runtime"]), exit_code, silent.getvalue())
 
 
 if __name__ == "__main__":

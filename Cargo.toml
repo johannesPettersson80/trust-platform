@@ -227,12 +227,19 @@ pedantic = "warn"
 [profile.release]
 lto = true
 codegen-units = 1
+# A released program carries no symbol names (specification 52 RC-64).
+strip = "symbols"
+
+[profile.release.package.trust-wasm-analysis]
+# `wasm-opt`, which wasm-pack runs, reads the module's target features from a section that goes with the names.
+strip = "debuginfo"
 
 [profile.wasm-release]
 inherits = "release"
 opt-level = "z"
 lto = false
 codegen-units = 16
+strip = "debuginfo"
 
 [profile.dev]
 debug = 1

@@ -17,6 +17,7 @@ use tiny_http::{Header, Method, Request, Response, StatusCode};
 
 use super::auth_helpers::{auth_error_response, check_auth, AuthDenial};
 use super::pairing::PairingStore;
+use super::stored_text::{stored_text, StoredText};
 use super::web_helpers::query_value;
 use crate::config::WebAuthMode;
 use crate::control::ControlState;
@@ -28,8 +29,8 @@ use stream::{accept_key, Stream, StreamSlot, MIN_PERIOD};
 
 const SHELL_HTML: &str = include_str!("ui/hmi.html");
 const NO_HMI_HTML: &str = include_str!("ui/hmi-none.html");
-const DRAWING_JS: &str = include_str!("ui/modules/hmi-drawing.js");
-const DISPLAY_JS: &str = include_str!("ui/modules/hmi-display.js");
+const DRAWING_JS: StoredText = stored_text!("modules/hmi-drawing.js");
+const DISPLAY_JS: StoredText = stored_text!("modules/hmi-display.js");
 const INTER_FONT: &[u8] = include_bytes!("ui/assets/fonts/InterVariable.woff2");
 /// The Chinese, Japanese and Korean fonts (§14.5 item 2); a browser loads one only for a page that
 /// shows text in its range.
@@ -51,8 +52,8 @@ const LOGO_SVG: &str = include_str!("ui/assets/logo.svg");
 
 /// The runtime display's drawing module and its font, for drawing pages outside the display, as
 /// `trust-runtime hmi test` does (specification 39, §18 phase 5 item 6).
-pub fn drawing_assets() -> (&'static str, &'static [u8]) {
-    (DRAWING_JS, INTER_FONT)
+pub fn drawing_assets() -> (Vec<u8>, &'static [u8]) {
+    (DRAWING_JS.bytes(), INTER_FONT)
 }
 
 /// The faceplates placed on a project's page, by object id, each bound to its instance as the
@@ -104,18 +105,8 @@ pub(super) fn handle_hmi_route(
     }
     let path = url.split('?').next().unwrap_or_default();
     match path {
-        "/hmi/modules/hmi-drawing.js" => respond(
-            request,
-            Response::from_string(DRAWING_JS),
-            "application/javascript",
-            NO_STORE,
-        ),
-        "/hmi/modules/hmi-display.js" => respond(
-            request,
-            Response::from_string(DISPLAY_JS),
-            "application/javascript",
-            NO_STORE,
-        ),
+        "/hmi/modules/hmi-drawing.js" => respond_script(request, DRAWING_JS),
+        "/hmi/modules/hmi-display.js" => respond_script(request, DISPLAY_JS),
         "/hmi/assets/logo.svg" => respond(
             request,
             Response::from_string(LOGO_SVG),
@@ -450,6 +441,11 @@ fn respond<R: std::io::Read>(request: Request, response: Response<R>, kind: &str
         .with_header(Header::from_bytes("Content-Type", kind).expect("an ASCII header"))
         .with_header(Header::from_bytes("Cache-Control", cache).expect("an ASCII header"));
     let _ = request.respond(response);
+}
+
+fn respond_script(request: Request, script: StoredText) {
+    let answer = script.answer(&request);
+    respond(request, answer, "application/javascript", NO_STORE);
 }
 
 fn respond_json(request: Request, status: u16, data: &Value) {
