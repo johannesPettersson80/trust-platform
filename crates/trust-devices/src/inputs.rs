@@ -90,6 +90,8 @@ pub(crate) struct Facts {
     pub(crate) tool_version: &'static str,
     /// What VS Code does to a runtime of this computer at this moment.
     pub(crate) transitions: Vec<HostTransition>,
+    /// Whether the compiler is being installed at this moment, which every start waits for.
+    pub(crate) preparing_compiler: bool,
     /// Why the last start of a runtime of the project failed, by the name of the managed runtime, or
     /// by none for the simulator.
     pub(crate) failed_starts: BTreeMap<Option<String>, FleetStartFailure>,
@@ -227,6 +229,7 @@ pub(crate) fn read(
             .unwrap_or_default()
             .to_owned(),
         transitions: host.transitions.clone(),
+        preparing_compiler: host.preparing_compiler,
         failed_starts: host
             .failed_starts
             .iter()

@@ -299,23 +299,25 @@ fn sole_runtime(view: &DevicesView) -> &Runtime {
 }
 
 /// The result of the operation `operation`, delivered once in a later view's `operations_done`
-/// (design §1.4.1).
+/// (design §1.4.1). The panel goes on showing the same `project` while the operation runs.
 fn operation_result(
     engine: &DevicesEngine,
     session: &str,
+    folders: &[PathBuf],
+    project: Option<&Path>,
+    host: &HostFacts,
     operation: &str,
 ) -> (OperationDone, DevicesView) {
     let deadline = Instant::now() + POLL_DEADLINE;
     let mut seq = 1;
     loop {
-        let host = HostFacts::default();
         let reply = engine.view(view_request(
             session,
             seq,
             GatherMode::Cached,
-            &[],
-            None,
-            &host,
+            folders,
+            project,
+            host,
         ));
         assert!(
             reply.error.is_none(),
@@ -483,18 +485,18 @@ fn save_then_view_shows_the_new_connection() {
     let saved_notice = match saved.pending.as_ref() {
         // A save that runs past the panel's wait reports its result in a later view (design §1.5).
         Some(pending) => {
-            let (done, _) = operation_result(&engine, SESSION, &pending.operation);
+            let (done, _) = operation_result(
+                &engine,
+                SESSION,
+                &folders,
+                Some(project.as_path()),
+                &host,
+                &pending.operation,
+            );
             done.notice
         }
         None => saved.notice.clone(),
     };
-    // The notice names the pane that started the save, which is the form's pane (specification
-    // 25 §5.13).
-    let form_pane = format!("form:{form}");
-    assert_eq!(
-        saved_notice.as_ref().map(|notice| notice.pane.as_str()),
-        Some(form_pane.as_str())
-    );
     let io = fs::read_to_string(project.join("io.toml")).expect("the io.toml was written");
     assert!(io.contains("10.0.0.9:502"), "{io}");
 
@@ -506,9 +508,8 @@ fn save_then_view_shows_the_new_connection() {
         &host,
         "the saved modbus_tcp connection of the project's runtime",
         |view| {
-            sole_runtime(view)
-                .connections
-                .iter()
+            runtimes(view)
+                .flat_map(|runtime| &runtime.connections)
                 .any(|connection| connection.protocol == "modbus_tcp")
         },
     );
@@ -518,6 +519,13 @@ fn save_then_view_shows_the_new_connection() {
         .find(|connection| connection.protocol == "modbus_tcp")
         .expect("the saved connection");
     assert_eq!(connection.protocol_name, "Modbus TCP");
+    // The form is closed, so the message stands in the panel of what was saved (specification 25
+    // §5.9). Catches a message that stands in the closed form or at another item.
+    let panel = format!("inspector:{}", connection.id.as_str());
+    assert_eq!(
+        saved_notice.as_ref().map(|notice| notice.pane.as_str()),
+        Some(panel.as_str())
+    );
 }
 
 /// The card of the managed runtime [`CELL`] in `view`.

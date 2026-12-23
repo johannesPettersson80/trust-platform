@@ -16,6 +16,7 @@ import { onDidChangeTransitions } from "../runtimeTransitions";
 import { setControlAuthToken } from "../runtimeAuth";
 import { runtimeLifecycleService } from "../runtimeLifecycle";
 import { onDidChangeSelectedRuntime } from "../selectedRuntime";
+import { onDidChangeToolchainInstall } from "../toolchain";
 import { Effects, type HostEffect } from "./effects";
 import { type EquipmentFocus, EquipmentPane } from "./equipment";
 import { hostFacts } from "./facts";
@@ -149,6 +150,7 @@ class DevicesPanel {
       onDidChangeSelectedRuntime(refresh),
       onDidChangeRuntimeLabels(refresh),
       onDidChangeTransitions(refresh),
+      onDidChangeToolchainInstall(refresh),
       onDidChangeInstallations(refresh),
     ];
     this.panel.webview.html = pageHtml(this.panel.webview, context.extensionUri);

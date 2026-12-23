@@ -44,6 +44,35 @@ fn host_name(computer: &Computer) -> Option<&str> {
         .map(|row| row.value.as_str())
 }
 
+/// Specification 25 §5.12: the canvas names a board in few words, and the panel in full. Catches a
+/// heading that a long model name pushes out of its card, and a panel that loses the revision.
+#[test]
+fn a_board_has_its_short_name_on_the_canvas_and_the_whole_one_in_the_panel() {
+    for (board, short) in [
+        ("Raspberry Pi 5 Model B Rev 1.1", "Raspberry Pi 5"),
+        ("Raspberry Pi Zero 2 W Rev 1.0", "Raspberry Pi Zero 2 W"),
+        ("TI AM335x BeagleBone Black", "TI AM335x BeagleBone Black"),
+    ] {
+        let mut local = fleet_topology();
+        local["hosts"][0]["ips"] = json!(["127.0.0.1"]);
+        local["hosts"][0]["board"] = json!(board);
+        local["hosts"][0]["runtimes"][0]["control_endpoint"] = json!("tcp://127.0.0.1:39855");
+        let view = view_of("tcp://127.0.0.1:39855", local, Some("host:trust-pi"));
+        let computer = computer_headed(&view, "This computer");
+        assert_eq!(computer.caption, format!("{short} · Linux aarch64"));
+        let rows = computer
+            .inspector
+            .sections
+            .iter()
+            .flat_map(|section| &section.rows);
+        let shown: Vec<&str> = rows
+            .filter(|row| row.label == "Board")
+            .map(|row| row.value.as_str())
+            .collect();
+        assert_eq!(shown, [board]);
+    }
+}
+
 #[test]
 fn this_computer_and_computer_ip_headings() {
     // The computer whose runtimes report this computer's host ID is `This computer`, and its

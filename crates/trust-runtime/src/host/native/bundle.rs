@@ -15,7 +15,7 @@ mod install;
 mod pack;
 
 pub(crate) use install::{fetch_file, fetch_text, listed_sha256};
-pub use install::{install, install_from, Installer, Progress};
+pub use install::{install, install_carried, install_from, Installer, Progress};
 pub use pack::write_bundle;
 
 /// The format of `manifest.json` this release writes and reads.

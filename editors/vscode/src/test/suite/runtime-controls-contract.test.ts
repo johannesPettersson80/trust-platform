@@ -458,31 +458,41 @@ suite("truST sidebar — control surface contract", () => {
     }
   });
 
-  test("a launch that ends during the settling window is a failed Start", async function () {
+  // Specification 25 §5.10: a Start is done with the Simulator's first answer, and 2.5 s of watching follow. Catches a Start
+  // that waits for the watch, a Simulator that ends in the watch and leaves no failure, and one that ran, ended after it
+  // and is told as a failed Start.
+  test("Start is done with the first answer, and only a launch that ends in its watch has failed", async function () {
     this.timeout(30000);
-    const h = await simulatorHarness();
-    try {
-      let answered = false;
-      h.commands.set("trust-lsp.debug.start", async (_program, marker) => {
-        const session = h.start("short-lived", "launch", marker);
-        session.customRequest = async () => {
-          answered = true;
-          // Terminate after the probe succeeds, well inside the 2.5 s settling period (§5.10).
-          setTimeout(() => h.end(session), 100);
-          return {};
-        };
-        return true;
-      });
-      const result = await h.service.startLocalSimulator();
-      await h.idle();
-      assert.ok(answered, "the launch first answered its I/O probe");
-      assert.strictEqual(result.ok, false);
-      assert.strictEqual(result.failure.kind, "failed_spawn");
-      assert.strictEqual(result.failure.message, "Simulator stopped during startup. Check the runtime port or target settings.");
-      assert.strictEqual(h.service.lifecycleFailure()?.message, result.failure.message);
-      assert.strictEqual(h.service.getSimulatorSession(), undefined);
-    } finally {
-      h.dispose();
+    for (const [lives, failed] of [[100, true], [3000, false]] as const) {
+      const h = await simulatorHarness();
+      try {
+        let launched: any;
+        h.commands.set("trust-lsp.debug.start", async (_program, marker) => {
+          launched = h.start("short-lived", "launch", marker);
+          launched.customRequest = async () => ({});
+          return true;
+        });
+        const result = await h.service.startLocalSimulator();
+        assert.deepStrictEqual(result, { ok: true, message: "Simulator running." });
+        assert.strictEqual(h.service.getSimulatorSession(), launched);
+        await new Promise((resolve) => setTimeout(resolve, lives));
+        h.end(launched);
+        await h.idle();
+        const failure = h.service.lifecycleFailure();
+        assert.deepStrictEqual(
+          failure && { kind: failure.kind, message: failure.message },
+          failed
+            ? {
+                kind: "failed_spawn",
+                message: "Simulator stopped during startup. Check the runtime port or target settings.",
+              }
+            : undefined,
+          `ended ${lives} ms after its first answer`
+        );
+        assert.strictEqual(h.service.getSimulatorSession(), undefined);
+      } finally {
+        h.dispose();
+      }
     }
   });
 
@@ -502,14 +512,12 @@ suite("truST sidebar — control surface contract", () => {
     }
   });
 
-  test("the Windows launch, settling and I/O deadlines stay independent", () => {
+  test("the Windows launch and I/O deadlines stay independent", () => {
     const source = loadSource("runtimeLifecycle.ts");
     assert.ok(source.includes("SIMULATOR_LAUNCH_TIMEOUT_MS = 15_000"));
     assert.match(source, /timedOut: Date\.now\(\) - startedAt >= SIMULATOR_LAUNCH_TIMEOUT_MS/);
     assert.ok(source.includes("installing: !!install"), "Rust must know when the install owns the clock");
     assert.ok(!source.includes("DEBUG_START_COMMAND_TIMEOUT_MS"), "no shorter timeout for the Start command");
-    assert.ok(source.includes("SESSION_START_STABILITY_MS = 2500"));
-    assert.ok(source.includes("await delay(SESSION_START_STABILITY_MS)"));
     assert.ok(source.includes("IO_STATE_REQUEST_TIMEOUT_MS = 5_000"));
     assert.ok(!source.includes("Simulator stopped during startup"), "Rust owns the startup failure wording");
   });

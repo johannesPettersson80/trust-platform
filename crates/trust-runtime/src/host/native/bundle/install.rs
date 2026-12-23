@@ -3,6 +3,7 @@
 //! beside its destination, checked against its manifest, and moved into place only then. Installs
 //! take turns on a lock file.
 
+use std::cell::Cell;
 use std::fs::File;
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
@@ -25,6 +26,13 @@ pub enum Progress {
         /// The archive's length.
         total: Option<u64>,
     },
+    /// The archive is being unpacked: `bytes` of its `total` are done.
+    Unpack {
+        /// The bytes of the archive that are unpacked.
+        bytes: u64,
+        /// The archive's length.
+        total: u64,
+    },
     /// The bundle is being checked against its manifest.
     Verify,
     /// The bundle is in place.
@@ -33,6 +41,11 @@ pub enum Progress {
         folder: PathBuf,
     },
 }
+
+/// The end of the name of a folder that an install unpacks into, which begins with a dot.
+const UNFINISHED: &str = ".new";
+/// The end of the name of a download that is not finished, which begins with a dot.
+const PARTIAL: &str = ".part";
 
 /// Where and what an install installs: the bundle of `version` for `platform` into
 /// `<toolchains>/<version>/`.
@@ -100,8 +113,26 @@ impl Installer {
     }
 
     /// Installs the bundle the tools carry in their folder `beside`, `archive_name` of the
-    /// platform, as [`Self::install_file`] does; tools that carry none download it from the release
-    /// at `base`, as [`Self::download`] does (specification 44 §4.6).
+    /// platform, as [`Self::install_file`] does (§4.6, `--carried`). `None` for tools that carry
+    /// none: nothing is then installed.
+    ///
+    /// # Errors
+    ///
+    /// As [`Self::install_file`].
+    pub fn install_carried(
+        &self,
+        beside: Option<&Path>,
+        report: &mut dyn FnMut(Progress),
+    ) -> Result<Option<PathBuf>, NativeError> {
+        beside
+            .map(|folder| folder.join(archive_name(&self.platform)))
+            .filter(|archive| archive.is_file())
+            .map(|archive| self.install_file(&archive, report))
+            .transpose()
+    }
+
+    /// Installs the bundle the tools carry, as [`Self::install_carried`] does; tools that carry none
+    /// download it from the release at `base`, as [`Self::download`] does (specification 44 §4.6).
     ///
     /// # Errors
     ///
@@ -112,11 +143,8 @@ impl Installer {
         base: &str,
         report: &mut dyn FnMut(Progress),
     ) -> Result<PathBuf, NativeError> {
-        let carried = beside
-            .map(|folder| folder.join(archive_name(&self.platform)))
-            .filter(|archive| archive.is_file());
-        match carried {
-            Some(archive) => self.install_file(&archive, report),
+        match self.install_carried(beside, report)? {
+            Some(folder) => Ok(folder),
             None => self.download(base, report),
         }
     }
@@ -148,7 +176,7 @@ impl Installer {
         })?;
         let partial = self
             .toolchains
-            .join(format!(".{name}.{}.part", std::process::id()));
+            .join(format!(".{name}.{}{PARTIAL}", std::process::id()));
         let downloaded = fetch_file(&format!("{release}{name}"), &partial, report);
         let installed = downloaded.and_then(|sha256| {
             if sha256 == expected {
@@ -176,7 +204,8 @@ impl Installer {
         manifest.trust == self.version && manifest.platform == self.platform
     }
 
-    /// The lock that installs take turns on, held until dropped.
+    /// The lock that installs take turns on, held until dropped. What an install left that was
+    /// stopped is gone with it: whoever holds the lock is the only one at work here.
     fn lock(&self) -> Result<File, NativeError> {
         std::fs::create_dir_all(&self.toolchains).map_err(|error| {
             NativeError::Toolchain(format!("{}: {error}", self.toolchains.display()))
@@ -186,7 +215,25 @@ impl Installer {
             .map_err(|error| NativeError::Toolchain(format!("{}: {error}", path.display())))?;
         file.lock()
             .map_err(|error| NativeError::Toolchain(format!("{}: {error}", path.display())))?;
+        self.remove_leftovers();
         Ok(file)
+    }
+
+    /// Removes the unfinished folders and downloads of installs that were stopped.
+    fn remove_leftovers(&self) {
+        let entries = std::fs::read_dir(&self.toolchains).into_iter().flatten();
+        for entry in entries.flatten() {
+            let name = entry.file_name();
+            let name = name.to_string_lossy();
+            if !name.starts_with('.') {
+                continue;
+            }
+            if name.ends_with(UNFINISHED) {
+                let _ = std::fs::remove_dir_all(entry.path());
+            } else if name.ends_with(PARTIAL) {
+                let _ = std::fs::remove_file(entry.path());
+            }
+        }
     }
 
     /// Unpacks `archive` into a new folder beside the destination, checks it and moves it into
@@ -198,9 +245,8 @@ impl Installer {
     ) -> Result<PathBuf, NativeError> {
         let staging = self
             .toolchains
-            .join(format!(".{}.{}.new", self.version, std::process::id()));
-        let _ = std::fs::remove_dir_all(&staging);
-        let placed = unpack(archive, &staging).and_then(|()| {
+            .join(format!(".{}.{}{UNFINISHED}", self.version, std::process::id()));
+        let placed = unpack(archive, &staging, report).and_then(|()| {
             report(Progress::Verify);
             let manifest = verify(&staging)?;
             if !self.matches(&manifest) {
@@ -256,21 +302,58 @@ pub fn install_from(
 ///
 /// As [`Installer::install`].
 pub fn install(report: &mut dyn FnMut(Progress)) -> Result<PathBuf, NativeError> {
-    let beside = std::env::current_exe()
-        .ok()
-        .and_then(|program| program.parent().map(Path::to_path_buf));
-    Installer::for_this_computer()?.install(beside.as_deref(), RELEASES, report)
+    Installer::for_this_computer()?.install(tools_folder().as_deref(), RELEASES, report)
+}
+
+/// Installs this release's bundle for this computer when the tools carry it beside their own
+/// program, and downloads nothing. `None` for tools that carry none.
+///
+/// # Errors
+///
+/// As [`Installer::install_carried`].
+pub fn install_carried(
+    report: &mut dyn FnMut(Progress),
+) -> Result<Option<PathBuf>, NativeError> {
+    Installer::for_this_computer()?.install_carried(tools_folder().as_deref(), report)
+}
+
+/// The folder of this program, where the VS Code extension carries the bundle too.
+fn tools_folder() -> Option<PathBuf> {
+    let program = std::env::current_exe().ok()?;
+    program.parent().map(Path::to_path_buf)
+}
+
+/// An archive's file, which counts what has been read of it.
+struct Counted<'a> {
+    file: File,
+    read: &'a Cell<u64>,
+}
+
+impl Read for Counted<'_> {
+    fn read(&mut self, buffer: &mut [u8]) -> std::io::Result<usize> {
+        let bytes = self.file.read(buffer)?;
+        self.read.set(self.read.get() + bytes as u64);
+        Ok(bytes)
+    }
 }
 
 /// Unpacks the gzip-compressed tar archive `archive` into the new folder `folder`: only folders and
-/// plain files, each below the folder.
-fn unpack(archive: &Path, folder: &Path) -> Result<(), NativeError> {
+/// plain files, each below the folder. Its progress is reported about fifty times.
+fn unpack(
+    archive: &Path,
+    folder: &Path,
+    report: &mut dyn FnMut(Progress),
+) -> Result<(), NativeError> {
     let failed =
         |error: std::io::Error| NativeError::Toolchain(format!("{}: {error}", archive.display()));
     std::fs::create_dir_all(folder)
         .map_err(|error| NativeError::Toolchain(format!("{}: {error}", folder.display())))?;
     let file = File::open(archive).map_err(failed)?;
-    let mut tar = tar::Archive::new(GzDecoder::new(file));
+    let total = file.metadata().map_err(failed)?.len();
+    let read = Cell::new(0);
+    let mut reported = 0;
+    report(Progress::Unpack { bytes: 0, total });
+    let mut tar = tar::Archive::new(GzDecoder::new(Counted { file, read: &read }));
     for entry in tar.entries().map_err(failed)? {
         let mut entry = entry.map_err(failed)?;
         let path = entry.path().map_err(failed)?.into_owned();
@@ -303,7 +386,16 @@ fn unpack(archive: &Path, folder: &Path) -> Result<(), NativeError> {
                 archive.display()
             )));
         }
+        let bytes = read.get();
+        if bytes < total && bytes - reported > total / 50 {
+            reported = bytes;
+            report(Progress::Unpack { bytes, total });
+        }
     }
+    report(Progress::Unpack {
+        bytes: total,
+        total,
+    });
     Ok(())
 }
 

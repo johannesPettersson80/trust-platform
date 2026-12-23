@@ -121,6 +121,8 @@ export function useEngine(bridge: Bridge, looking: Looking, shell: Shell): Engin
   latest.current = { looking, shell };
   /** The second half of an action that waits for the first one's result. */
   const then = React.useRef(new Map<string, { action: Action; op?: Op; pane: string }>());
+  /** Results that came before the answer that announces them, with whether the second half follows. */
+  const early = React.useRef(new Map<string, boolean>());
   const effects = React.useRef(0);
   const shown = React.useRef("");
 
@@ -132,7 +134,9 @@ export function useEngine(bridge: Bridge, looking: Looking, shell: Shell): Engin
       const { notice, trouble } = result;
       const follows = operation === undefined ? undefined : then.current.get(operation);
       if (operation !== undefined) {
-        then.current.delete(operation);
+        if (!then.current.delete(operation)) {
+          early.current.set(operation, ok && trouble === undefined);
+        }
         setPending((all) => all.filter((item) => item.operation !== operation));
       }
       if (trouble !== undefined) {
@@ -354,7 +358,14 @@ export function useEngine(bridge: Bridge, looking: Looking, shell: Shell): Engin
               op: { action: op.action, payload: op.payload },
               values: values ?? {},
             });
-            if (reply.pending !== undefined) {
+            const came = reply.pending && early.current.get(reply.pending.operation);
+            if (reply.pending !== undefined && came !== undefined) {
+              early.current.delete(reply.pending.operation);
+              void askBrowse();
+              if (came && next !== undefined) {
+                return perform(action, next, pane);
+              }
+            } else if (reply.pending !== undefined) {
               const started = reply.pending;
               then.current.set(started.operation, { action, op: next, pane });
               setPending((all) => [...all, { ...started, action: action.id }]);

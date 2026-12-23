@@ -103,6 +103,8 @@ pub(crate) struct Subject<'a> {
     pub(crate) added: bool,
     /// What happens to it at this moment.
     pub(crate) transition: Option<Transition>,
+    /// Whether its start waits for the compiler.
+    pub(crate) preparing_compiler: bool,
     /// Why its last start failed, for a managed runtime.
     pub(crate) failed_start: Option<&'a FleetStartFailure>,
     /// Whether all that is known of it is that it announces itself in the network.

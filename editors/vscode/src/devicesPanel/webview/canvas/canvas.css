@@ -660,8 +660,9 @@
   text-overflow: ellipsis;
 }
 
+/* It takes the room that the name leaves, so that a long model never cuts the name. */
 .computer-caption {
-  flex: 0 4 auto;
+  flex: 1 1 0;
   min-width: 0;
   overflow: hidden;
   color: var(--muted);
@@ -670,6 +671,7 @@
 }
 
 .computer-name .route-words {
+  flex: none;
   margin-left: auto;
 }
 

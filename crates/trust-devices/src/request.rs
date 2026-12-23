@@ -102,6 +102,8 @@ pub struct HostFacts {
     /// What VS Code does to a runtime of this computer at this moment. No answer of the runtime
     /// tells a restart from a stop.
     pub transitions: Vec<HostTransition>,
+    /// Whether the compiler is being installed at this moment (specification 44 §4.6).
+    pub preparing_compiler: bool,
     /// The user name that signed in last to a computer over SSH.
     pub ssh_user: Option<String>,
     /// The computers that get truST at this moment.

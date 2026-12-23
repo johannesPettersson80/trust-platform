@@ -12,8 +12,9 @@ use super::fixtures::{
     keeps_control, managed, open_project, probed, project, report, request, runtime, runtime_named,
     status, unanswered, with_simulator, NOW_MS, PROJECT, SIMULATOR,
 };
+use crate::controller::Transition;
 use crate::gather::{ManagedState, Reach};
-use crate::request::{FailedStart, HostFacts, RunMode};
+use crate::request::{FailedStart, HostFacts, HostTransition, RunMode};
 use crate::targets::TargetOrigin;
 use crate::view::project as project_view;
 use crate::view::types::{
@@ -153,6 +154,41 @@ fn the_simulator_starts_and_stops() {
         ("Starting…", false)
     );
     assert!(waiting.reason.is_some(), "a disabled button says why");
+}
+
+/// Specification 25 §5.5: a start that waits for the compiler says so on the card, once and in words
+/// that nobody has to look up. Catches a first start that reads `Starting` for a quarter of a minute,
+/// and an installation in the background that shows on a runtime nobody starts.
+#[test]
+fn a_start_that_waits_for_the_compiler_says_so() {
+    let preparing = |step: Option<Transition>| {
+        let mut facts = host(RunMode::Simulate, "");
+        facts.preparing_compiler = true;
+        facts.transitions = step
+            .map(|step| HostTransition {
+                managed: None,
+                step,
+            })
+            .into_iter()
+            .collect();
+        view(Vec::new(), facts)
+    };
+    for step in [Transition::Starting, Transition::Restarting] {
+        let waiting = preparing(Some(step));
+        let simulator = runtime_named(&waiting, "Simulator");
+        assert_eq!(
+            state(simulator),
+            ("Preparing the compiler", Tone::Neutral, Look::Pending)
+        );
+        assert_eq!(
+            simulator.inspector.about.as_deref(),
+            Some("This happens once for each version of truST. Then your program starts.")
+        );
+    }
+    for (step, word) in [(Some(Transition::Stopping), "Stopping"), (None, "Stopped")] {
+        let other = preparing(step);
+        assert_eq!(runtime_named(&other, "Simulator").state.word, word);
+    }
 }
 
 /// Specification 25 §5.12: a runtime that this computer manages starts and stops its process. A

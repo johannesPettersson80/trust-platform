@@ -12,6 +12,9 @@ use crate::view::types::RuntimeIcon;
 pub const SIMULATOR: &str = "Runs your program on this computer. No hardware needed.";
 /// The simulator while it runs another project of the workspace.
 pub const SIMULATES_ANOTHER: &str = "It runs another project now. Start runs this one instead.";
+/// A start that waits for the compiler.
+pub const PREPARING_COMPILER: &str =
+    "This happens once for each version of truST. Then your program starts.";
 /// A runtime that nobody has connected yet.
 pub const ANNOUNCED: &str = "It announces itself in the network. Add it to see what it runs.";
 /// A runtime that only another runtime has reported.

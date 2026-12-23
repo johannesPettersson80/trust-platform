@@ -45,6 +45,8 @@ export class DevicesDrawn {
   readonly asked: Asked[] = [];
   /** What the page told without waiting for an answer. */
   readonly told: Body[] = [];
+  /** The results of slow actions that the next look at the view brings. */
+  readonly done: Body[] = [];
   /** What a browser would have written to its console as an error. */
   readonly errors: string[] = [];
   private readonly window: any;
@@ -90,7 +92,7 @@ export class DevicesDrawn {
     });
   }
 
-  /** Opens the page over `view`. `answer` gives the answers to everything but a look at the view. */
+  /** Opens the page over `view`. `answer` gives the answers to everything but a look at the view, at once or later. */
   static async open(
     view: DevicesView,
     answer: (asked: Asked) => unknown = () => ({ ok: true, effects: [], refresh: "none" }),
@@ -111,9 +113,11 @@ export class DevicesDrawn {
     if (asked.command !== "view") {
       this.asked.push(asked);
     }
-    const result =
-      asked.command === "view" ? { view: this.view, operations_done: [], next_refresh_ms: 3_600_000 } : this.answer(asked);
-    this.send({ type: "answer", id: message.id, result });
+    const answer =
+      asked.command === "view"
+        ? { view: this.view, operations_done: this.done.splice(0), next_refresh_ms: 3_600_000 }
+        : this.answer(asked);
+    void Promise.resolve(answer).then((result) => this.send({ type: "answer", id: message.id, result }));
   }
 
   /** A message of the extension to the page. */

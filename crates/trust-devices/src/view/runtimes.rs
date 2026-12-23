@@ -383,6 +383,7 @@ fn subject_of<'a>(
         added: endpoint
             .is_some_and(|endpoint| facts.added_endpoints.iter().any(|added| added == endpoint)),
         transition: transition(owner, facts),
+        preparing_compiler: facts.preparing_compiler,
         failed_start: match owner {
             Owner::Managed(managed) => facts.failed_starts.get(&Some(managed.name.clone())),
             Owner::Simulator => facts.failed_starts.get(&None),
@@ -733,11 +734,16 @@ impl State {
 /// names. The states of its devices are not in it.
 pub(crate) fn state(subject: &Subject<'_>) -> State {
     if let Some(step) = subject.transition {
-        return State::pending(match step {
-            Transition::Starting => texts::STARTING,
-            Transition::Stopping => texts::STOPPING,
-            Transition::Restarting => texts::RESTARTING,
-        });
+        return match step {
+            Transition::Stopping => State::pending(texts::STOPPING),
+            // The start goes on by itself once the compiler is there.
+            _ if subject.preparing_compiler => State {
+                about: Some(sentences::PREPARING_COMPILER),
+                ..State::pending(texts::PREPARING_COMPILER)
+            },
+            Transition::Starting => State::pending(texts::STARTING),
+            Transition::Restarting => State::pending(texts::RESTARTING),
+        };
     }
     match subject.owner {
         Owner::Managed(managed) => match managed.state {

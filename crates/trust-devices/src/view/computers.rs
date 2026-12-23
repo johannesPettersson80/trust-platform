@@ -409,15 +409,27 @@ fn platform(host: &Host, chip: Option<&str>) -> Option<String> {
     if let Some(model) = chip {
         return Some(texts::chip_platform(model));
     }
-    let line = texts::joined(&[host.board.as_deref().unwrap_or_default(), &system(host)]);
+    let board = host.board.as_deref().map(short_board);
+    let line = texts::joined(&[board.unwrap_or_default(), &system(host)]);
     (!line.is_empty()).then_some(line)
 }
 
 /// What the computer is, in a few words: the chip or the board.
 fn hardware<'a>(host: &'a Host, chip: Option<&'a str>) -> Option<&'a str> {
-    chip.or(host.board.as_deref())
+    chip.or(host.board.as_deref().map(short_board))
         .map(str::trim)
         .filter(|name| !name.is_empty())
+}
+
+/// The part of a board's name that a card has room for, such as `Raspberry Pi 5` of `Raspberry Pi 5
+/// Model B Rev 1.1`; the panel shows the whole name.
+fn short_board(board: &str) -> &str {
+    let end = [" Model ", " Rev "]
+        .iter()
+        .filter_map(|mark| board.find(mark))
+        .min()
+        .unwrap_or(board.len());
+    board[..end].trim()
 }
 
 /// The operating system and architecture, such as `Linux aarch64`.

@@ -860,11 +860,13 @@ Five rules hold everywhere:
 
 ### 5.5 Words and states
 
-- A runtime reads `Running`, `Paused`, `Ready`, `Stopped`, `No program`, `Starting`, `Stopping`, `Restarting`, `Fault`,
-  or why nothing is known of it: `Not reachable`, `No answer`, `Login required`, `Not trusted yet`, `Not connected`,
+- A runtime reads `Running`, `Paused`, `Ready`, `Stopped`, `No program`, `Starting`, `Preparing the compiler`, `Stopping`,
+  `Restarting`, `Fault`, or why nothing is known of it: `Not reachable`, `No answer`, `Login required`, `Not trusted yet`, `Not connected`,
   `Did not start`, `Port in use`, `Unknown`. Only a runtime whose own `status` says so runs; that it answers does not
   prove it, and another runtime's word for it does not either. A runtime whose picture cannot be read, because it is
   too large or refused, is still drawn from its `status`.
+- It reads `Preparing the compiler` while its start waits for the compiler's installation (specification 44 §4.6), and its
+  panel says that this happens once for each version of truST and that the program starts after it.
 - A connection or device reads `Connected`, `On`, `Not connected`, `Not running`, `Connecting`, `No connection`,
   `Ready, no client yet`, `On, nobody found yet`, `Rules set`, `Not active yet`, `Not used yet`, `Check settings`,
   `Warning`, `Fault`, `Runtime not reachable`, `Login required`, `Turned off`, `Closed`, `Not finished`, `Not set up` or
@@ -1005,6 +1007,8 @@ hidden or says why.
   creates no file. A refused value stays in its field with the reason, and nothing is written.
 - After a save the panel says when the change is used, by what really happens: `The Simulator uses a saved change the next
   time it starts.` `Filling line keeps running with its current settings until you restart it.` It offers that step.
+- A form closes when what it holds is saved. The canvas then selects what was saved, and the message stands in its panel. A
+  refused save leaves the form open, with the reason in it.
 - A save is refused, and the settings are read again, when the file or its item changed since they were shown. A draft
   that the user is typing is never replaced by a refresh.
 - **Unsaved changes reach what they were made for, or nothing.** They are remembered with the text that they were made on. When
@@ -1058,10 +1062,13 @@ hidden or says why.
   - a missing program, a refused access or anything else in the words of what failed, with its log.
 
   A failure is never guessed from a word in a text: the start names its kind, such as `missing_binary`, `port_conflict`,
-  `workspace_permission` or `failed_spawn`, and the kind decides which step is offered. A start whose session ends within 2.5 s after its first answer failed:
-  `Simulator stopped during startup. Check the runtime port or target settings.` The time limit of a start does not count
-  the installation of the compiler (specification 44 §4.6). A failed start opens no dialog beside it: the launch carries
-  `simulatorLaunchId`, and its refusal `showUser: false`.
+  `workspace_permission` or `failed_spawn`, and the kind decides which step is offered. The time limit of a start does not
+  count the installation of the compiler (specification 44 §4.6). A failed start opens no dialog beside it: the launch
+  carries `simulatorLaunchId`, and its refusal `showUser: false`.
+- **The Simulator runs from its first answer on**: every Start is done with it, and the card says `Running`. It is watched
+  for 2.5 s more, and nothing waits for that (owner, 23 December 2026). One whose session ends in that time did not start:
+  `Simulator stopped during startup. Check the runtime port or target settings.` One that the user stops in that time has
+  not failed.
 - **A device that stops the program is named**: `Filling pump does not answer. The program is set to stop when that happens.`
   Whether it stops is the device's setting `When it fails`.
 - A runtime that does not answer says when it last did, what to check, and that it is asked again by itself.
@@ -1130,7 +1137,8 @@ several (owner, 17 October 2026).
   a program belongs to the release that built it. A chip that the canvas reaches over its network has to be on this
   computer's USB for it: the chip there is asked which one it is, and another one is never written.
 - A computer's panel shows its address, how it is reached, its system, board, temperature, up time and load as far as a
-  runtime reports them, and its runtimes with their states. A chip's shows its model, clock, flash and memory and the parts
+  runtime reports them, and its runtimes with their states. The canvas names a board in few words, such as `Raspberry Pi
+  5`, and never cuts the computer's own name for it; the panel has the board's whole name. A chip's shows its model, clock, flash and memory and the parts
   that its firmware holds. A container with one runtime is a line on that runtime; one with several is a frame.
 
 ### 5.13 Devices, systems and connections

@@ -18,9 +18,10 @@ Their outputs come from truST 0.44.1 on a Linux x86-64 computer.
 ## In VS Code
 
 The extension carries the toolchain of your computer in its package, so you need not do
-anything: the first build that needs it, a **Start** or a **Compile**, installs it with no
-download and shows its progress. To install it before that, run **truST: Install Toolchain**
-from the Command Palette. When an install fails, the extension offers
+anything: when you open a truST project, the extension installs it in the background, with no
+download. The status bar shows the progress. This takes some seconds, once for each version of
+truST. If you press **Start** before that, the start waits for it, and the card of the runtime
+says `Preparing the compiler`. When an install fails, the extension offers
 **truST: Install Toolchain from File**, which installs a bundle file that you choose
 ([On a computer without internet](#on-a-computer-without-internet)).
 
@@ -108,7 +109,8 @@ bytes, the "222 MB" of the download, and the installed toolchain takes 680 MB.
 **What is checked.** A download is checked against the release's `SHA256SUMS`. Every install
 unpacks the bundle beside its folder, checks each file's size and SHA-256 against the bundle's
 manifest, and the manifest against your truST version and computer, and only then moves it into
-place. A stopped or failed install therefore leaves no toolchain that the tools would use.
+place. A stopped or failed install therefore leaves no toolchain that the tools would use, and the
+next install removes what it left.
 
 **When a build installs it.** `trust-runtime build`, `play`, `run` of a project without a program
 image, and `fleet start` install the toolchain when they find none. In a terminal the build asks
@@ -127,7 +129,8 @@ trust-runtime build --project . --install-toolchain
 ```
 
 `trust-runtime toolchain install --json` writes one object per line: `{"event": "download",
-"bytes": <n>, "total": <n>}` while it downloads, `{"event": "verify"}`, and then
+"bytes": <n>, "total": <n>}` while it downloads, `{"event": "unpack", "bytes": <n>,
+"total": <n>}` while it unpacks, `{"event": "verify"}`, and then
 `{"event": "installed", "folder": <path>}` or `{"event": "failed", "error": <text>}`.
 
 **A development toolchain.** The environment variable `TRUST_TOOLCHAIN` names the toolchain folder

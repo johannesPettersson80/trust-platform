@@ -14,6 +14,7 @@ import { runtimeLifecycleService } from "../runtimeLifecycle";
 import { transitions } from "../runtimeTransitions";
 import { getSelectedRuntimeId } from "../selectedRuntime";
 import { localSimControl } from "../simControl";
+import { installingToolchain } from "../toolchain";
 
 /** The control endpoint of the runtime that the window is connected to. */
 export function connectedEndpoint(): string | undefined {
@@ -68,6 +69,7 @@ export async function hostFacts(
     debug_session: launchFacts(),
     simulator: simulator && { ...simulator, program: session?.configuration.program },
     transitions: transitions(),
+    preparing_compiler: installingToolchain(),
     ssh_user: lastSshUser(context),
     installs: installations(),
     io_state: [...values.inputs, ...values.outputs, ...values.memory].map((entry) => ({

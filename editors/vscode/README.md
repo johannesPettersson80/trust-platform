@@ -15,8 +15,8 @@ to install.
   in the project's configuration files.
 - **Native execution.** Structured Text compiles through Rust into native code. The extension
   carries the compiler toolchain of its platform (`rustc`, `rust-lld`, the target libraries and the
-  PLC program library), and the first build installs it: no download and no Rust installation of
-  your own, offline too.
+  PLC program library) and installs it when you open a project: no download and no Rust installation
+  of your own, offline too.
 - **Run and debug.** Run on the built-in simulator or on a runtime, with breakpoints, stepping, call
   stack and variables on the compiled program. Values update beside the source while the PLC runs.
   Set a breakpoint with **F9** or a click in the gutter to inspect the paused frame. **Stop** ends
@@ -70,8 +70,8 @@ to install.
 
 1. Run **truST: Create Project** from the Command Palette (`Ctrl+Shift+P`), or press **Start from
    example** in the truST side panel.
-2. Press **Start** on the Run card. The first build installs the compiler toolchain, then the
-   program runs on the simulator.
+2. Press **Start** on the Run card. The program runs on the simulator. The extension prepares its
+   compiler when the project opens, once for each version.
 3. Open **Live Values** to watch and force the I/O, set a breakpoint, and step through the scan.
 4. Open **Control Studio** to tune a loop, or run **truST: New HMI Screen** to design an operator
    screen.

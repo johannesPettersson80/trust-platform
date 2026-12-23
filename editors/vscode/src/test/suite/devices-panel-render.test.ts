@@ -105,6 +105,45 @@ suite("Devices & Connections page", function () {
     assert.deepStrictEqual([...kinds].sort(), ["host", "rust"]);
   });
 
+  test("a result that overtakes the answer of its action leaves no button busy", async () => {
+    // Catches a button that turns for ever: a slow action was done so soon that its result came with a view, before the
+    // answer that says it still runs.
+    const view = goldenView("three_runtimes_on_two_computers_with_a_chip");
+    let answer: (reply: Body) => void = () => undefined;
+    await open(view, () => new Promise<Body>((resolve) => (answer = resolve)));
+    const slow = (candidate: Action) => candidate.enabled && candidate.op.kind === "rust" && candidate.confirm === undefined;
+    const runtime = runtimesOf(view).find(({ inspector }) => actionsOf(inspector).some(slow))!;
+    const action = actionsOf(runtime.inspector).find(slow)!;
+    const pane = `inspector:${runtime.id}`;
+    const notice = (text: string) => ({ pane, tone: "success", text, field_errors: [], actions: [] });
+    const busy = () => page.one(".side [aria-busy=true]") !== null;
+    const start = async () => {
+      const before = page.asked.length;
+      page.click(page.one(`.side .button[data-action="${action.id}"]`));
+      await page.until("what the button asks", () => page.asked[before]);
+    };
+    await page.select(runtime.id, runtime.inspector.title);
+
+    await start();
+    answer({ ok: true, effects: [], refresh: "none", pending: { operation: "op-1", pane, text: "It still runs." } });
+    await page.until("the busy button", busy);
+    page.done.push({ operation: "op-1", effects: [], close_pane: false, refresh: "none", notice: notice("The first is done.") });
+    page.send({ type: "refresh" });
+    await page.until("the first result", () => page.words(".side").includes("The first is done.") && !busy());
+
+    await start();
+    page.done.push({ operation: "op-2", effects: [], close_pane: false, refresh: "none", notice: notice("The second is done.") });
+    page.send({ type: "refresh" });
+    await page.until("the second result", () => page.words(".side").includes("The second is done."));
+    answer({ ok: true, effects: [], refresh: "none", pending: { operation: "op-2", pane, text: "It still runs." } });
+    // The page takes its messages one after the other, so this one shows that it has the answer.
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    page.send({ type: "say", notice: notice("The answer is there.") });
+    await page.until("the message after the answer", () => page.words(".side").includes("The answer is there."));
+    assert.ok(!busy(), "nothing runs any more");
+    assert.ok(!page.words(".side").includes("It still runs."), "nothing says that it still runs");
+  });
+
   test("an action that cannot be undone asks first", async () => {
     // Catches a Remove that acts on the first click, and a Cancel that acts.
     const view = goldenView("connections_and_connector_status");

@@ -26,8 +26,8 @@ Open VS Code, press `Ctrl+Shift+P` (`Cmd+Shift+P` on macOS), and type
 `truST:`. If the extension is healthy, the truST commands appear immediately in
 the Command Palette.
 
-The extension carries the compiler toolchain that builds your programs. The
-first build installs it, offline too; you do not install Rust.
+The extension carries the compiler toolchain that builds your programs, and
+installs it when you open a project, offline too; you do not install Rust.
 
 ![VS Code Command Palette with the truST commands](../assets/images/install/command-palette-trust.png)
 

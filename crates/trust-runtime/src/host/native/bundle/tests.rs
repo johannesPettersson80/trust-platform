@@ -88,6 +88,22 @@ fn archive(folder: &Path, name: &str, change: impl FnOnce(&mut Manifest)) -> (Pa
     (archive, manifest)
 }
 
+/// The events of an install of `archive`, a small one, into `installed`.
+fn told(archive: &Path, installed: &Path) -> [Progress; 4] {
+    let total = std::fs::metadata(archive).expect("the archive").len();
+    [
+        Progress::Unpack { bytes: 0, total },
+        Progress::Unpack {
+            bytes: total,
+            total,
+        },
+        Progress::Verify,
+        Progress::Installed {
+            folder: installed.to_path_buf(),
+        },
+    ]
+}
+
 fn installer(folder: &Path) -> Installer {
     Installer {
         toolchains: folder.join("toolchains"),
@@ -125,15 +141,7 @@ fn a_bundle_installs_from_a_file_and_holds_what_its_manifest_names() {
         .install_file(&archive, &mut |event| events.push(event))
         .expect("the bundle installs");
     assert_eq!(installed, folder.0.join("toolchains/9.9.9"));
-    assert_eq!(
-        events,
-        [
-            Progress::Verify,
-            Progress::Installed {
-                folder: installed.clone()
-            }
-        ]
-    );
+    assert_eq!(events, told(&archive, &installed));
     assert_eq!(verify(&installed).expect("the bundle checks"), packed);
     assert_eq!(
         std::fs::read_to_string(installed.join("lib/riscv32imac-unknown-none-elf/LIBRARY"))
@@ -340,6 +348,54 @@ fn a_release_bundle_is_checked_against_the_release_sums() {
     assert_eq!(left(&installer), ["9.9.9"]);
 }
 
+/// Specification 44 §4.6, `--carried`: what the extension runs when a project opens installs the
+/// bundle beside the tools, and nothing for tools that carry none. Catches an opened project that
+/// starts a download of about 200 MB, or that fails for a development checkout.
+#[test]
+fn an_opened_project_installs_only_the_bundle_that_the_tools_carry() {
+    let folder = Folder::new("carried");
+    let tools = folder.0.join("bin");
+    std::fs::create_dir_all(&tools).expect("the tools' folder");
+    let installer = installer(&folder.0);
+    for beside in [None, Some(tools.as_path())] {
+        let mut events = Vec::new();
+        let installed = installer
+            .install_carried(beside, &mut |event| events.push(event))
+            .expect("nothing to do is no failure");
+        assert_eq!((installed, events), (None, Vec::new()));
+        assert!(!installer.toolchains.exists(), "nothing is written");
+    }
+    let name = archive_name("linux-x64");
+    archive(&folder.0, &format!("bin/{name}"), |_| {});
+    let installed = installer
+        .install_carried(Some(&tools), &mut |_| {})
+        .expect("the carried bundle installs");
+    assert_eq!(installed, Some(folder.0.join("toolchains/9.9.9")));
+}
+
+/// Specification 44 §4.6: an install removes what a stopped one left, here one of the background
+/// whose window was closed, and keeps the bundles of other versions. Catches 700 MB that stay in the
+/// user's data folder for ever each time that happens.
+#[test]
+fn an_install_removes_what_a_stopped_one_left() {
+    let folder = Folder::new("leftovers");
+    let (archive, _) = archive(&folder.0, "bundle.tar.gz", |_| {});
+    let installer = installer(&folder.0);
+    let unfinished = installer.toolchains.join(".9.9.8.4711.new/bin");
+    std::fs::create_dir_all(&unfinished).expect("an unfinished folder");
+    std::fs::write(unfinished.join("rustc"), "half").expect("half a compiler");
+    std::fs::write(
+        installer.toolchains.join(".trust-toolchain-linux-x64.tar.gz.4711.part"),
+        "half",
+    )
+    .expect("half a download");
+    std::fs::create_dir_all(installer.toolchains.join("9.9.8/bin")).expect("another version");
+    installer
+        .install_file(&archive, &mut |_| {})
+        .expect("the bundle installs");
+    assert_eq!(left(&installer), ["9.9.8", "9.9.9"]);
+}
+
 /// Specification 44 §4.6: the VS Code extension carries its platform's bundle beside its tools, and
 /// the install takes that file with no download; tools that carry none download the release's
 /// bundle. Catches tools that download although they carry the bundle (no server answers the
@@ -360,15 +416,7 @@ fn a_bundle_beside_the_tools_installs_without_a_download() {
         })
         .expect("the carried bundle installs");
     assert_eq!(installed, folder.0.join("toolchains/9.9.9"));
-    assert_eq!(
-        events,
-        [
-            Progress::Verify,
-            Progress::Installed {
-                folder: installed.clone()
-            }
-        ]
-    );
+    assert_eq!(events, told(&archive, &installed));
     assert_eq!(verify(&installed).expect("the bundle checks"), packed);
 
     let downloading = Installer {

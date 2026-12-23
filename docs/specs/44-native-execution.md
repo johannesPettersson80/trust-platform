@@ -371,9 +371,11 @@ CPU calling convention. It carries the same implementation of Structured Text an
 functions (IEC 61131-3 §6.6.2.5 and §7.3).
 
 **NX-08.** The tools carry the compiler. The VS Code extension carries the bundle of its platform
-in its package, beside its tools in `bin/`, and installs it on the first build that needs it,
-with no download (owner, 27 October 2026: "this complete toolchain must be shipped in our vs code
-extension. the user shall not have to install rust by himself"). `trust-runtime` installed on
+in its package, beside its tools in `bin/`, and installs it with no download (owner, 27 October
+2026: "this complete toolchain must be shipped in our vs code extension. the user shall not have to
+install rust by himself"): in the background as soon as a window with a truST project opens, so that
+the first Start need not wait for it (owner, 23 December 2026), and at the latest before the first
+build that needs it. `trust-runtime` installed on
 its own installs the same bundle, beside its tools or downloaded from truST's release server, on
 the first build that needs it once the person agrees, and never silently: in a terminal the build
 asks first, naming where the bundle comes from, its size and its folder; without a terminal, as
@@ -482,10 +484,14 @@ checks every file against the manifest (its size and SHA-256; no file missing, n
 path outside the folder) and the manifest against this release and platform, and only then moves
 the folder into place, so that a stopped or failed install leaves no toolchain the tools would
 use. `--from <file>` installs a bundle file in the same way, without the download and without
-`SHA256SUMS`. Two installs at once take turns on a lock file in `toolchains/`; an install that finds
-the bundle in place says so and does nothing. `--json` writes one JSON object per line for the
-extension: `{"event": "download", "bytes": <n>, "total": <n or null>}`, `{"event": "verify"}`,
-`{"event": "installed", "folder": <path>}` or `{"event": "failed", "error": <text>}`.
+`SHA256SUMS`. `--carried` installs only the bundle beside the tools: it downloads nothing, and does
+nothing when there is none, or when `TRUST_TOOLCHAIN` names a toolchain. Two installs at once take
+turns on a lock file in `toolchains/`; an install that finds the bundle in place says so and does
+nothing, and every install first removes what a stopped one left. `--json` writes one JSON object per
+line for the extension: `{"event": "download", "bytes": <n>, "total": <n or null>}`,
+`{"event": "unpack", "bytes": <n>, "total": <n>}` with the part of the archive that is unpacked, first
+0 and last all of it, `{"event": "verify"}`, `{"event": "installed", "folder": <path>}` or
+`{"event": "failed", "error": <text>}`.
 `trust-runtime toolchain status` names the toolchain the tools use, where it is and its version,
 or that none is installed (`--json`: `{"installed": <bool>, "folder": <path or null>, "source":
 "TRUST_TOOLCHAIN" or "installed" or null, "trust": <version or null>}`).
@@ -501,8 +507,11 @@ truST toolchain 0.44.1 is not installed: …``, and the build and `toolchain sta
 
 **When.** `trust-runtime build`, and every command that builds as it does (`play`, `run` of a
 project without a program, `fleet start`), installs the bundle when it finds none, saying so on
-the standard error; a build whose install fails fails with its reason. The extension, before a
-debug launch, asks `trust-runtime toolchain status` and, when no toolchain is installed, runs
+the standard error; a build whose install fails fails with its reason. The extension runs
+`trust-runtime toolchain install --carried --json` when a window with a truST project opens. Its
+progress stands in the status bar, and its failure is not reported there, since the next build tries
+again and says why. The extension, before a
+debug launch, waits for that installation when it is under way, asks `trust-runtime toolchain status` and, when no toolchain is installed, runs
 `trust-runtime toolchain install --json` with its progress shown; when the install fails, the
 launch goes on, its build fails with the reason (NX-16), and the extension offers "Install
 toolchain from file". A simulator Start's time limit for its launch counts from the end of this

@@ -21,7 +21,6 @@ import { runningToolchainCheck } from "./toolchain";
 import { toModelSnapshot } from "./trustHomeModel";
 
 const SESSION_WAIT_POLL_MS = 100;
-const SESSION_START_STABILITY_MS = 2500;
 const SIMULATOR_LAUNCH_TIMEOUT_MS = 15_000;
 const IO_STATE_REQUEST_TIMEOUT_MS = 5_000;
 const IO_NEXT_SCAN_TIMEOUT_MS = 1200;
@@ -534,9 +533,9 @@ class RuntimeLifecycleService {
         const io = session ? await this.requestIoState({ session }) : undefined;
         reply = await this.lifecycle.send({ kind: "io", launchId, failure: io && !io.ok ? io.failure : undefined });
       }
-      if (reply.operation === "stabilize") {
-        await delay(SESSION_START_STABILITY_MS);
-        reply = await this.lifecycle.send({ kind: "stable", launchId });
+      if (reply.operation === "done" && reply.watchMs !== undefined) {
+        // The Simulator runs. Whether it goes on is watched beside the user's work (§5.10).
+        setTimeout(() => this.lifecycle.notify({ kind: "stable", launchId }), reply.watchMs);
       }
       return outcome(reply);
     } catch (error) {

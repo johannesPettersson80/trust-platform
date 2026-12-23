@@ -61,8 +61,8 @@ you review, version and test like any other code.
    *truST* in the Marketplace.
 2. Run **truST: Create Project** from the Command Palette, or open one of the
    [examples](examples/README.md).
-3. Press **Start** in the truST side panel. It compiles the program and runs it on the simulator;
-   the first build installs the compiler toolchain that the extension carries.
+3. Press **Start** in the truST side panel. It compiles the program and runs it on the simulator.
+   The extension carries the compiler and prepares it when you open the project.
 4. Watch values update in the Structured Text editor or open **Live Values** for the I/O.
    Set a breakpoint with **F9** and step through the scan. Use **Stop** to end the simulation.
 
@@ -75,8 +75,8 @@ trust-runtime play --project ./my-plc        # run it
 ```
 
 A new project serves its web UI on `http://127.0.0.1:8080`: the browser IDE at `/ide` and the
-operator screens at `/hmi`. No Rust installation is needed: the extension and `trust-runtime`
-install the compiler toolchain on the first build, also without a network connection
+operator screens at `/hmi`. No Rust installation is needed: the extension installs the compiler
+toolchain when a project opens, and `trust-runtime` on the first build, also without a network connection
 (`trust-runtime toolchain install --from trust-toolchain-<platform>.tar.gz`).
 
 **On a Linux computer**

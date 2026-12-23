@@ -17,7 +17,11 @@ use crate::cli::ToolchainAction;
 pub fn run_toolchain(action: ToolchainAction) -> anyhow::Result<()> {
     match action {
         ToolchainAction::Status { json } => status(json),
-        ToolchainAction::Install { from, json } => install(from, json),
+        ToolchainAction::Install {
+            from,
+            carried,
+            json,
+        } => install(from, carried, json),
         ToolchainAction::Bundle { folder, archive } => {
             let manifest = bundle::write_bundle(&folder, &archive)?;
             outln!(
@@ -147,8 +151,12 @@ fn status(json: bool) -> anyhow::Result<()> {
     Ok(())
 }
 
-fn install(from: Option<PathBuf>, json: bool) -> anyhow::Result<()> {
-    if std::env::var_os("TRUST_TOOLCHAIN").is_some() && !json {
+fn install(from: Option<PathBuf>, carried: bool, json: bool) -> anyhow::Result<()> {
+    let named = std::env::var_os("TRUST_TOOLCHAIN").is_some();
+    if named && carried {
+        return Ok(());
+    }
+    if named && !json {
         eprintln!("note: TRUST_TOOLCHAIN is set, so the tools use its folder and not this bundle");
     }
     let mut human = HumanProgress::default();
@@ -157,6 +165,9 @@ fn install(from: Option<PathBuf>, json: bool) -> anyhow::Result<()> {
             let line = match &event {
                 Progress::Download { bytes, total } => {
                     json!({"event": "download", "bytes": bytes, "total": total})
+                }
+                Progress::Unpack { bytes, total } => {
+                    json!({"event": "unpack", "bytes": bytes, "total": total})
                 }
                 Progress::Verify => json!({"event": "verify"}),
                 Progress::Installed { folder } => {
@@ -169,11 +180,17 @@ fn install(from: Option<PathBuf>, json: bool) -> anyhow::Result<()> {
         }
     };
     let installed = match &from {
-        Some(file) => bundle::install_from(file, &mut report),
-        None => bundle::install(&mut report),
+        Some(file) => bundle::install_from(file, &mut report).map(Some),
+        None if carried => bundle::install_carried(&mut report),
+        None => bundle::install(&mut report).map(Some),
     };
     match installed {
-        Ok(_) => Ok(()),
+        Ok(installed) => {
+            if installed.is_none() && !json {
+                outln!("These tools carry no toolchain bundle");
+            }
+            Ok(())
+        }
         Err(error) => {
             if json {
                 outln!("{}", json!({"event": "failed", "error": error.to_string()}));
@@ -210,6 +227,8 @@ impl HumanProgress {
                     }
                 }
             }
+            // The next line comes within seconds.
+            Progress::Unpack { .. } => {}
             Progress::Verify => eprintln!("Checking the toolchain against its manifest..."),
             Progress::Installed { folder } => {
                 eprintln!("The truST toolchain is installed in {}", folder.display());

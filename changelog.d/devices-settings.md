@@ -37,6 +37,11 @@
 - **Restart** of a runtime that this computer runs keeps the `RETAIN` values. Every **Restart** asks first and says what becomes of
   the values. `trust-runtime fleet runtime start` takes `--restart warm`.
 - The Simulator asks before it leaves another project that it runs.
+- **Start** of the Simulator is done as soon as the program runs. It waited 2.5 seconds longer before.
+- The extension prepares the compiler that it carries when you open a project, so that the first **Start** need not wait for it.
+  A **Start** before that says `Preparing the compiler`.
+- `trust-runtime toolchain install` takes `--carried`, which installs only the bundle beside the tools, and reports how much is
+  unpacked. It removes what a stopped installation left.
 - A simulated plant is added with the plus at its runtime. Dragging it from a list is gone.
 - Adding, changing or removing a device keeps the list of allowed addresses in `[runtime.sockets]` in step.
 - A new OPC UA server asks for a login unless you turn that off.

@@ -1129,10 +1129,12 @@ through it with its outputs.
 - `install` installs this release's toolchain bundle: the one beside the tools,
   as the VS Code extension carries it, else downloaded from the release and
   checked against its `SHA256SUMS`. `--from <file>` installs a bundle file
-  instead, without the download. Every file is checked against the bundle's
-  manifest before the toolchain is moved into place. With `--json` it writes one
-  object per line: `download` (with `bytes` and `total`), `verify`, and
-  `installed` (with `folder`) or `failed` (with `error`).
+  instead, without the download. `--carried` installs only the bundle beside
+  the tools: it never downloads, and does nothing when there is none. Every file
+  is checked against the bundle's manifest before the toolchain is moved into
+  place. With `--json` it writes one object per line: `download` and `unpack`
+  (each with `bytes` and `total`), `verify`, and `installed` (with `folder`) or
+  `failed` (with `error`).
 - `bundle <folder> <archive>` writes the bundle of this computer from a
   development toolchain folder (`scripts/native/build_toolchain_libraries.sh`).
   It refuses a folder whose compiler is one for another platform's computers,
