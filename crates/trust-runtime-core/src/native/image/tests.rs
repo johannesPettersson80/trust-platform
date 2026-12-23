@@ -4,6 +4,7 @@
 use alloc::vec;
 use alloc::vec::Vec;
 
+use super::families::tests::Library;
 use super::*;
 
 mod array_bounds;
@@ -28,6 +29,19 @@ struct Sample {
     services: &'static [(&'static str, &'static [&'static str])],
     /// With a fourth type, an `ARRAY` of `INT` of one dimension with these bounds.
     array: Option<(i64, i64)>,
+    /// With library code: the sample's family, kinds, instances and entries (specification 44
+    /// §8.11), as the function changes them.
+    library: Option<fn(&mut Library)>,
+}
+
+/// The sample with library code, its tables and entries as `change` leaves them, without the
+/// section `without`.
+pub(super) fn sample_with_library(change: fn(&mut Library), without: Option<SectionId>) -> Vec<u8> {
+    sample(&Sample {
+        library: Some(change),
+        without,
+        ..Sample::default()
+    })
 }
 
 /// The sample with a service table of `services`, each with the paths it may write, for the service
@@ -54,6 +68,7 @@ impl Default for Sample {
             rust_pous: false,
             services: &[],
             array: None,
+            library: None,
         }
     }
 }
@@ -102,6 +117,11 @@ fn sample(spec: &Sample) -> Vec<u8> {
     let program = strings.add("VatControl");
     let batches_key = strings.add("@program/Vat/Batches");
 
+    // The library's types, `TcpClient` first, follow the sample's other types.
+    let block = if spec.array.is_some() { 4 } else { 3 };
+    let library = spec
+        .library
+        .map(|change| Library::written(&mut strings, block, change));
     let mut writer = ImageWriter::new(Target::X86_64, 1);
     writer.rustc = "1.99.0".into();
     writer.release = spec.release;
@@ -113,38 +133,52 @@ fn sample(spec: &Sample) -> Vec<u8> {
         rodata: vec![0x11; 16],
         rodata_distance: 40,
     });
-    writer.table(
-        &[
-            EntryRecord {
-                kind: EntryKind::ProgramBody as u32,
-                index: 0,
-                code_offset: 0,
-            },
-            EntryRecord {
-                kind: EntryKind::ColdInit as u32,
-                index: 0,
-                code_offset: spec.entry_offset,
-            },
-        ],
-        &[],
+    let mut entries = vec![
+        EntryRecord {
+            kind: EntryKind::ProgramBody as u32,
+            index: 0,
+            code_offset: 0,
+        },
+        EntryRecord {
+            kind: EntryKind::ColdInit as u32,
+            index: 0,
+            code_offset: spec.entry_offset,
+        },
+    ];
+    entries.extend(
+        library
+            .iter()
+            .flat_map(|library| library.entries.iter().copied()),
     );
+    writer.table(&entries, &[]);
+    let globals = library.as_ref().map(|_| AreaRecord {
+        id: 4,
+        length: 32,
+        alignment: 4,
+        flags: 0,
+        init_offset: 0,
+    });
     writer.table(
         &[
-            AreaRecord {
+            globals,
+            Some(AreaRecord {
                 id: 5,
                 length: 4,
                 alignment: 4,
                 flags: AREA_RETAINED | AREA_HAS_INIT,
                 init_offset: 4,
-            },
-            AreaRecord {
+            }),
+            Some(AreaRecord {
                 id: 6,
                 length: 4,
                 alignment: 2,
                 flags: AREA_HAS_INIT,
                 init_offset: 0,
-            },
-        ],
+            }),
+        ]
+        .into_iter()
+        .flatten()
+        .collect::<Vec<_>>(),
         &[],
     );
     writer.section(SectionId::Init, vec![7, 0, 0, 0, 3, 0, 0, 0]);
@@ -158,7 +192,10 @@ fn sample(spec: &Sample) -> Vec<u8> {
             program_first: 0,
             flags: 0,
         }],
-        &0u32.to_le_bytes(),
+        &library
+            .as_ref()
+            .map_or(0, |library| library.task_program)
+            .to_le_bytes(),
     );
     writer.table::<IoBindRecord>(&[], &[]);
     let member = MemberDetail {
@@ -167,7 +204,10 @@ fn sample(spec: &Sample) -> Vec<u8> {
         offset: 0,
         flags: 0,
     };
-    let (types, details) = sample_types(int, program, &member.bytes(), spec.array);
+    let (mut types, mut details) = sample_types(int, program, &member.bytes(), spec.array);
+    if let Some(library) = &library {
+        library.add_types(&mut types, &mut details, &mut strings);
+    }
     writer.table(&types, &details);
     let symbols = sample_symbols(
         [vat, batches, state],
@@ -247,6 +287,9 @@ fn sample(spec: &Sample) -> Vec<u8> {
     }
     if !spec.services.is_empty() {
         service_table(&mut writer, &mut strings, spec.services);
+    }
+    if let Some(library) = &library {
+        library.write(&mut writer);
     }
     writer.section(SectionId::Strings, strings.into_bytes());
     let mut image = writer.finish().unwrap();

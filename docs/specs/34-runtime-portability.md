@@ -69,7 +69,7 @@ A HAL is necessary, but is not the whole migration. The reviewed code still conn
 | ARCH-12 | A runtime is reached over whatever link its hardware has: a local socket or TCP on a computer, TCP over Ethernet or Wi-Fi and Bluetooth on a board that has them, and USB on a board on a cable. The control protocol is the same on every link; the platform adapter supplies the link. A runtime on the network, a board included, is found by the same discovery as any trust-runtime and can be used at once. |
 | ARCH-13 | No target has limits of its own: functionality is never reduced to fit a board. When a board lacks the memory or the hardware for a service, for example a network port, this is reported, and the owner decides on the board. |
 | ARCH-15 | Several runtimes on every host (owner, 17 October 2026: "every host shall be able to have several runtimes"). A computer runs several trust-runtime instances, each with its own project, as today. A chip's firmware runs several runtimes in the same way: each has its own installed project, resource state, control connection, retain and diagnostics, and Stop, Start and faults of one do not change another; they share the chip's processor, memory and I/O, and each I/O point belongs to one runtime only. How many fit is measured per chip and reported (ARCH-13); the tools show each runtime of a host as its own runtime. |
-| ARCH-14 | Chips and components (owner, 16 October 2026). The truST runtime is a set of components: the engine (`trust-runtime-core`) and the runtime service components above it (ARCH-11), the same code on every target. Linux, macOS and Windows run every component. Each supported chip gets one firmware, released ready-made, that holds every component the chip can hold, as measured; its chip file lists those components (TARGET-03). The tools read the list, offer what the device has, and refuse a project that needs a component the device lacks, naming the chips that have it (ARCH-13). Development boards are examples, for the bench and the documentation; they are neither components nor files of truST. Step 2 of specification 52 replaces the components of Appendix H.3 with those of its RC-41. |
+| ARCH-14 | Chips and components (owner, 16 October 2026). The truST runtime is a set of components: the engine (`trust-runtime-core`) and the runtime service components above it (ARCH-11), the same code on every target. Linux, macOS and Windows run every component. Each supported chip gets one firmware, released ready-made, that holds every component the chip can hold, as measured; its chip file lists those components (TARGET-03). The tools read the list, offer what the device has, and refuse a project that needs a component the device lacks, naming the chips that have it (ARCH-13). Development boards are examples, for the bench and the documentation; they are neither components nor files of truST. Appendix H.3 lists the components (specification 52 RC-41). A project's needs are the system families of its image's `NEEDS` and its record's section 11, with what admission derives from its configuration (§5.1.1). |
 
 The research supports this separation of responsibilities, not a universal claim that interpretation is smaller or faster than native compilation. The first implementation shall retain STBC and the existing Rust executor. Native compilation, replacing STBC with WebAssembly, or a generalized multi-backend framework shall require a separate, measurement-led decision; none is a prerequisite for this migration. Existing validated internal execution optimizations may remain within the shared semantic implementation. [D02, E05–E09]
 
@@ -696,8 +696,6 @@ A writer writes the container in one order: the payloads, then the header fields
 
 ### 5.1.1 The deployment record
 
-**Specification 52.** Its step 2 adds a requirements section in version 5 of this record, beside the Contracts section and its capability bits, which stay (RC-42).
-
 The record of §5.1 is one binary file, `deployment-record.bin`, next to `program.stbc`: a sidecar,
 so STBC is unchanged. It is the same record on every target. It describes one STBC 2.0 or 3.0
 program. Integers are little-endian, CRC-32 is CRC-32/ISO-HDLC as in STBC, and SHA-256 is that of
@@ -708,7 +706,7 @@ new program, and `trust-runtime deploy` copies it with the program.
 | Offset | Bytes | Field |
 |---|---|---|
 | 0 | 4 | Magic `TRDR` |
-| 4 | 2 | Record version, 1 to 4 |
+| 4 | 2 | Record version, 1 to 5 |
 | 6 | 2 | Section count |
 | 8 | 4 | Record length L in bytes, header and CRC included, at most 65,536 |
 | 12 | L − 16 | The sections, in ascending order of their identifiers |
@@ -716,7 +714,8 @@ new program, and `trust-runtime deploy` copies it with the program.
 
 A section is a 2-byte identifier, 2 reserved bytes (0), a 4-byte payload length and the payload.
 Version 1 has these seven sections, each once; version 2 has them and section 8; version 3 has them,
-section 8 and section 9; version 4 has them, sections 8 and 9, and section 10:
+section 8 and section 9; version 4 has them, sections 8 and 9, and section 10; version 5 has them,
+sections 8 to 10, and section 11:
 
 | Section | Payload |
 |---|---|
@@ -730,6 +729,7 @@ section 8 and section 9; version 4 has them, sections 8 and 9, and section 10:
 | 8 Driver parameters (version 2) | The driver count (2), which is section 7's, then for each I/O driver in section 7's order: the length (4) and the UTF-8 text of the driver's `params` table as JSON (below) |
 | 9 Crates (version 3) | The crate count (2) and 2 reserved bytes, then each crate of the program image's crate table (specification 44 §5.12) in its order: the source (1: 1 a registry, 2 a path, 3 a git repository), the lengths of the name and of the version (1 + 1), a reserved byte (0), the checksum (32) as the crate table holds it, then the name and the version in UTF-8 (below) |
 | 10 Cycle traces (version 4) | The flight recorder's cycles (8, unsigned): `[runtime.trace] flight_recorder`, 0 for none (below) |
+| 11 Needs (version 5) | The count (2) and 2 reserved bytes, then each system family of the image's `NEEDS` in its order (below): the length of the name (1), 3 reserved bytes (0), the lowest version it needs (4), then the name in UTF-8 |
 
 Section 7 carries what a device without an operating system needs from the project's `runtime.toml`
 and `io.toml`: a computer reads those two files themselves at each start, and a chip never parses
@@ -782,10 +782,10 @@ holds no driver parameters`.
 
 Section 9 lists the Rust code the program holds (specification 48 RU-79): the crates of the program
 image's crate table, each with its name, its version, where it comes from and its checksum, the
-SHA-256 that `Cargo.lock` pins for a registry crate and the commit of a git crate (specification 44
-§5.12). The record takes them from the image, as it takes the image's other tables, so every tool
-that writes a record from an image writes the same list, and a program without a Rust crate has
-none (count 0). A name and a version are each 1 to 255 bytes. Version 3 added this section
+SHA-256 that the build's lock pins for a registry crate and the commit of a git crate
+(specification 44 §5.12, specification 48 RU-92). The record takes them from the image, as it takes
+the image's other tables, so every tool that writes a record from an image writes the same list,
+and a program whose project has no Rust crate and selects no library with one has none (count 0). A name and a version are each 1 to 255 bytes. Version 3 added this section
 (decision of 18 November 2026: a section added after those of version 2, as the rule below has a
 later version do); a runtime that reads only versions 1 and 2 refuses a record of version 3 as an
 unknown version, as it refuses an image of that release by its format version (specification 44
@@ -798,10 +798,47 @@ parses that file: the cycles `n` of which the flight recorder keeps the last `n`
 it has on a computer: 0, as when the project sets none, keeps no flight recorder. The decoder accepts
 every eight-byte value; whether the device can give the flight recorder's memory is decided when the
 runtime arms it, as on a computer (specification 11 §6.8.1). A computer reads `runtime.toml` itself,
-as for section 7. A record of version 1 to 3 carries no flight recorder. `trust-runtime build` and
-every tool that writes a record write version 4 (decision of 25 November 2026, checklist G197: a
-section added after those of version 3, as the rule below has a later version do); a runtime that
-reads only versions 1 to 3 refuses it as an unknown version.
+as for section 7. A record of version 1 to 3 carries no flight recorder. Version 4 added this
+section (decision of 25 November 2026, checklist G197: a section added after those of version 3, as
+the rule below has a later version do); a runtime that reads only versions 1 to 3 refuses it as an
+unknown version.
+
+Section 11 lists the system families that the program's code needs (specification 52 RC-42):
+those of the image's `NEEDS` (specification 44 §5.15), each with the lowest version it needs, in
+the image's order. The record takes them from the image, as it takes its crates, and the image's
+check compares the two (specification 44 §10.2 step 5). A record of version 1 to 4 lists none.
+
+What the configuration needs follows from the configuration that the runtime loads, so the record
+does not repeat it and no copy of it can disagree with it. Admission step 5 derives it, on a chip
+from the record's sections 7 and 10, and on a computer from the `runtime.toml` and `io.toml` that it
+reads at that start or restart, with or without a record (§5.1.1, version 1 above):
+- **Board I/O:** `gpio`, `analog`, `counter` or `pwm`, at version 1, for each `io.toml` driver of
+  that name that the configuration enables.
+- **Services:** `debug`, at version 1, when the configuration enables debugging (`debug_enabled`),
+  and `traces`, at version 1, when it keeps a flight recorder.
+
+Until the drivers' protocol code moves into the program image (specification 52 steps 5 to 8), a
+runtime also refuses an `io.toml` driver whose code it does not carry, by name, as section 8 says.
+
+**Checks before a program reaches a device.** `trust-runtime build` checks the program's needs, the
+image's system families and what the project's configuration needs, against its target before it
+writes the record: a chip's file; for a computer target the components of the release's computer
+runtime, every component that has landed (specification 52 RC-44); and for `--target wasm` the
+versioned component list of the release's WebAssembly module (Appendix D.6), identical to its
+`capabilities.components`, which the toolchain bundle carries (specification 44 §4.6). It refuses a
+project that needs a component that the target does not implement, naming the component and the
+chips whose files list it (ARCH-14), and writes no record. Before `transfer.begin`, `trust-runtime
+ctl install` and VS Code's download of a program check the program's image and record, with the
+shared core, against the device's `capabilities` (specification 11): the image's `NEEDS` and its
+wall-clock flag and their agreement with the record (specification 44 §10.2 step 5), and admission
+step 5 with what the record's configuration needs. They show a refusal, and a program that these
+checks refuse erases no slot; a runtime whose `capabilities` has no `components` is of an earlier
+release, which runs no image of this one, and the tool refuses as specification 44 §10.2 step 2
+does. `trust-runtime deploy` checks against the components of the runtime it runs with, which serves
+its deployment store. Version 5 added section 11 (decision of 18 December 2026, specification 52
+RC-42: a section added after those of version 4, as the rule below has a later version do).
+`trust-runtime build` and every tool that writes a record write version 5; a runtime that reads only
+versions 1 to 4 refuses it as an unknown version.
 
 The identities:
 
@@ -821,25 +858,28 @@ under them gets no record; the build removes an older record and says why. A run
 admitted program with exactly the requested limits, so the program meets the same limits on every
 target (ARCH-01).
 
-**Reading a record.** A runtime reads every record version it knows. A version-1 record has
-exactly sections 1 to 7, a version-2 record exactly sections 1 to 8, a version-3 record exactly
-sections 1 to 9, and a version-4 record exactly sections 1 to 10, in that order, each payload exactly as long as its content. Section 8 refuses a driver count other than section 7's and
-a text that is not UTF-8; the driver that reads a text refuses one that is not a JSON object of its
-keys, as a computer refuses its `params`. Section 9 refuses a source other than 1, 2 or 3, an empty
-or non-UTF-8 name or version, a checksum with a byte that its source leaves zero (all 32 of a path
-crate, the last 12 of a git crate) other than 0, and crates out of their order or repeated. A runtime
-refuses with `RuntimeError::DeploymentRecordInvalid` and the stable code
-`runtime_deployment_record_invalid`, stating the reason, a record that is shorter than its
-lengths; that has another magic, an unknown version, a length other than the file's or above
-65,536 bytes, or a wrong CRC; that has an unknown, repeated, out-of-order or missing section, a
-section count other than its sections, or a payload of another length; that has a reserved field
-other than 0, an unknown import kind or task flag, an empty or non-UTF-8 name, or imports out of
-order or repeated; or that the device's memory cannot hold. Section 7 refuses in the same way: a
-code outside its list, a flag other than 0 or 1, a bit above 7 or a bit with a size other than X, an
-empty name where one is required, a text over 255 bytes or not UTF-8, a line under a driver that is
-not `gpio`, a count its payload does not hold, a payload of another length, and a safe-state value
-with a byte above its type's width that is not 0. A later version adds sections with new
-identifiers after those of version 1 and leaves the sections of version 1 as they are.
+**Reading a record.** A runtime reads every record version it knows. A version-1 record has exactly
+sections 1 to 7, a version-2 record exactly sections 1 to 8, a version-3 record exactly sections 1
+to 9, a version-4 record exactly sections 1 to 10, and a version-5 record exactly sections 1 to 11,
+in that order, each payload exactly as long as its content. Section 8 refuses a driver count other
+than section 7's and a text that is not UTF-8; the driver that reads a text refuses one that is not
+a JSON object of its keys, as a computer refuses its `params`. Section 9 refuses a source other than
+1, 2 or 3, an empty or non-UTF-8 name or version, a checksum with a byte that its source leaves zero
+(all 32 of a path crate, the last 12 of a git crate) other than 0, and crates out of their order or
+repeated. Section 11 refuses an empty or non-UTF-8 name, a name that is not a system family of
+Appendix H.3, a version of 0, and names out of their order or repeated. A runtime refuses with
+`RuntimeError::DeploymentRecordInvalid` and the stable code `runtime_deployment_record_invalid`,
+stating the reason, a record that is shorter than its lengths; that has another magic, an unknown
+version, a length other than the file's or above 65,536 bytes, or a wrong CRC; that has an unknown,
+repeated, out-of-order or missing section, a section count other than its sections, or a payload of
+another length; that has a reserved field other than 0, an unknown import kind or task flag, an
+empty or non-UTF-8 name, or imports out of order or repeated; or that the device's memory cannot
+hold. Section 7 refuses in the same way: a code outside its list, a flag other than 0 or 1, a bit
+above 7 or a bit with a size other than X, an empty name where one is required, a text over 255
+bytes or not UTF-8, a line under a driver that is not `gpio`, a count its payload does not hold, a
+payload of another length, and a safe-state value with a byte above its type's width that is not 0.
+A later version adds sections with new identifiers after those of version 1 and leaves the sections
+of version 1 as they are.
 
 **Admission (DEPLOY-04, LOAD-07, LOAD-09).** Before any state exists, a runtime checks the record
 against its device descriptor in this order. The first check that fails refuses the deployment,
@@ -850,7 +890,10 @@ numbers involved; nothing is constructed:
 2. The device runs its STBC version.
 3. The device implements the scheduling/I/O profile and the numeric contract.
 4. The required timing evidence is not stronger than the device's (LOAD-08).
-5. The device supplies every required capability.
+5. The device supplies every required capability, and implements every component that the program
+   needs (section 11 and what its configuration needs, above), at its version or a later one, for
+   example "the program needs net version 2, the device implements net version 1" or "the program
+   needs gpio, which the device does not implement".
 6. The record lists no import. A compiled program image imports nothing (§5.2.1), so a record
    that lists one is refused as a record of another program, as in step 1.
 7. No requested limit is above the device's maximum for it, for example "the record requests
@@ -879,48 +922,50 @@ its configuration inside the record, in section 7. Whether retained values fit a
 decided at the warm start, by name (specification 11 §6.7).
 
 **Device descriptor (COMPAT-02).** Admission reads from the device's descriptor the program formats
-it runs, its scheduling/I/O profiles, numeric contracts, timing-evidence class and capabilities,
-its maximum for each preparation limit, the event store's default capacity and maximum, the
-size of its application slot, and the memory it has for programs. A computer runs, on an x86-64,
-AArch64 or 32-bit ARMv7 CPU, compiled program images, version 44.1 (specification 44 §4.4,
-§8.8; the STBC versions
-went with the bytecode engine, specification 44 §15), `cooperative-resource-v1` and numeric
-contract 1, has unqualified timing evidence and the wall clock, keeps the newest 1,000 events by
-default and admits at most 1,000,000, and has no maximum for the preparation limits, no application
-slot and no maximum of memory for programs (HOST-02). A chip's
-descriptor comes from its chip file (TARGET-03); Appendix H gains the keys for its maxima with the
-chip's firmware, and its `[events]` table gives the chip's event-store default and maximum. A chip
-with a program store (§5.1) offers one slot: the size of one of its two program slots,
-`application_a` or `application_b`, and not of the `application` region, because an install writes
-one slot and a program that fits the region but not a slot could never be installed. A chip
-measures the memory it has for programs at boot, before it loads a program, with its own sizes: the
-heap's free bytes then, with the bytes of the installed program when the load frees them, less what
-the chip keeps for the machine beside any program (Appendix D gives each chip's parts). A program
-whose record enables debugging keeps a buffer of debugger stops beside its figure, as many stops and
-logpoint messages as its event store keeps events (specification 11 §6.13.3): its install and its
-load compare the figure with the memory for programs less that buffer's bytes, which the chip works
-out with its own sizes. The I/O drivers' blocks come out of the heap when the load claims them: a
-chip then checks that what remains still holds the working memory, the checkpoint buffer of a
-program that keeps retained values unless the chip took it at boot (below), the debugger's buffer
-and what the drivers may still take while they run (an `mqtt` driver's received payloads and its
-copies of the images, Appendix D), and
-refuses the program with `insufficient memory: the I/O drivers took <n> bytes, and <m> remain where
-the program's working memory, checkpoint buffer, debugger and the drivers' buffers need <k>`
+it runs, its scheduling/I/O profiles, numeric contracts, timing-evidence class and capabilities, the
+components compiled into its runtime with their versions (Appendix H.3), its maximum for each
+preparation limit, the event store's default capacity and maximum, the size of its application slot,
+and the memory it has for programs. A computer runs, on an x86-64, AArch64 or 32-bit ARMv7 CPU,
+compiled program images, version 44.1 (specification 44 §4.4, §8.8; the STBC versions went with the
+bytecode engine, specification 44 §15), `cooperative-resource-v1` and numeric contract 1, has
+unqualified timing evidence and the wall clock, implements the components of its running build,
+which for the released computer runtime are every component of Appendix H.3 that has landed
+(specification 52 RC-44), keeps the newest 1,000 events by default and admits at most 1,000,000, and
+has no maximum for the preparation limits, no application slot and no maximum of memory for programs
+(HOST-02). A chip's descriptor comes from its chip file (TARGET-03), but for its components, which
+come from its running build as every runtime's do: a released firmware's equal its chip file's list
+(Appendix H.3), and a firmware built with fewer components (specification 52 RC-45) reports exactly
+those it holds; Appendix H gains the keys for its maxima with the chip's firmware, and its
+`[events]` table gives the chip's event-store default and maximum. A chip with a program store
+(§5.1) offers one slot: the size of one of its two program slots, `application_a` or
+`application_b`, and not of the `application` region, because an install writes one slot and a
+program that fits the region but not a slot could never be installed. A chip measures the memory it
+has for programs at boot, before it loads a program, with its own sizes: the heap's free bytes then,
+with the bytes of the installed program when the load frees them, less what the chip keeps for the
+machine beside any program (Appendix D gives each chip's parts). A program whose record enables
+debugging keeps a buffer of debugger stops beside its figure, as many stops and logpoint messages as
+its event store keeps events (specification 11 §6.13.3): its install and its load compare the figure
+with the memory for programs less that buffer's bytes, which the chip works out with its own sizes.
+The I/O drivers' blocks come out of the heap when the load claims them: a chip then checks that what
+remains still holds the working memory, the checkpoint buffer of a program that keeps retained
+values unless the chip took it at boot (below), the debugger's buffer and what the drivers may still
+take while they run (an `mqtt` driver's received payloads and its copies of the images, Appendix D),
+and refuses the program with `insufficient memory: the I/O drivers took <n> bytes, and <m> remain
+where the program's working memory, checkpoint buffer, debugger and the drivers' buffers need <k>`
 otherwise, its drivers released. A driver takes its fixed buffers when it is claimed, so that they
-are counted then. A chip takes the
-checkpoint buffer, one block of its checkpoint store's largest payload, at boot, before its loop
-and any program, as it takes the loop's own buffers first, and lends it to each program that keeps
-retained values; the program's end gives it back, and its memory for programs no longer keeps the
-buffer aside, as its bytes are no longer free. A program's start then never asks a heap that the
-programs before it fragmented for a block that large: the bench found no block of 16,300 bytes
-after a debug and a production program had run in turn on the C6 with Wi-Fi, and again when a
-program with an `mqtt` driver was installed a second time (`s7m/run2`, 25 October 2026). A chip
-whose boot heap had no block that large takes one for each program as it starts, and a heap that
-has the bytes but no block that large refuses that start with `insufficient memory: no block of
-<n> bytes for the checkpoint buffer` (a reset of the chip gives the heap back whole). The control
-connection serves the descriptor with the `capabilities` operation (specification 11), the same
-operation on every runtime; the memory for programs is its `program_memory_bytes`, `null` on a
-computer, and a chip reports its heap as it stands as `heap`.
+are counted then. A chip takes the checkpoint buffer, one block of its checkpoint store's largest
+payload, at boot, before its loop and any program, as it takes the loop's own buffers first, and
+lends it to each program that keeps retained values; the program's end gives it back, and its memory
+for programs no longer keeps the buffer aside, as its bytes are no longer free. A program's start
+then never asks a heap that the programs before it fragmented for a block that large: the bench
+found no block of 16,300 bytes after a debug and a production program had run in turn on the C6 with
+Wi-Fi, and again when a program with an `mqtt` driver was installed a second time (`s7m/run2`, 25
+October 2026). A chip whose boot heap had no block that large takes one for each program as it
+starts, and a heap that has the bytes but no block that large refuses that start with `insufficient
+memory: no block of <n> bytes for the checkpoint buffer` (a reset of the chip gives the heap back
+whole). The control connection serves the descriptor with the `capabilities` operation
+(specification 11), the same operation on every runtime; the memory for programs is its
+`program_memory_bytes`, `null` on a computer, and a chip reports its heap as it stands as `heap`.
 
 ### 5.2 Compiler-free preparation
 
@@ -4027,6 +4072,8 @@ Additional modernization and Rust design sources consulted on 9 October 2026:
 | 0.89 | 17 December 2026 | STATE-08: a computer starts without the program that its deployment record or its admission refuses, such as one built with an earlier release before an update, Stopped without a fault, as a chip's boot does (§5.1; checklist G768). TARGET-11: the install puts each release in place as root's, mode 0755, without the package's owners and modes (checklist G767). |
 | 0.90 | 17 December 2026 | TARGET-11, "Reaching the runtime": the control endpoint and the web server listen on every IPv6 address when the tools name the computer by an IPv6 address. §11.2 and STATE-08: a `restart` of a stopped computer takes the project's control mode and debug surface, log level and event store's capacity, as a chip takes the record of the program it loads; `runtime.control.start_paused` takes effect at the next start of the runtime (review of #1247). |
 | 0.91 | 18 December 2026 | MEM-05: a fault of library code has the block family, the part and the instance as its site (specification 44 NX-32), named from the image's tables, which a release image keeps too. |
+| 0.92 | 18 December 2026 | Section 9 of the deployment record: the crates of the selected libraries count too, with the checksums of the build's lock (specification 48 RU-92). |
+| 0.93 | 18 December 2026 | The needs (specification 52 RC-41 to RC-43, step 2): the deployment record's version 5 with section 11, the requirements; admission step 5 checks them against the device's components, which its descriptor holds; Appendix H.3 holds RC-41's catalogue, the ESP32-C6 with `gpio`; decided under the owner's delegation of that day. |
 
 Version 0.8 divides aggregate Scope A into A1–A4, with one final batch per explicitly
 bounded scope, and adds the implementation checklist/current-checkpoint pointer.
@@ -4885,40 +4932,51 @@ may have fewer, and its `io.toml` names only pins it has.
 
 ### H.3 Components
 
-**Specification 52.** Its step 2 replaces this catalogue with RC-41's: `communication`, `modbus-rtu` and `ethercat` give way to the system components `net`, `serial`, `can` and `ethernet-frames`, and Bluetooth devices move to `discovery`.
-
-The component names are a closed list. Each is one runtime service of ARCH-11, the same code on
-every target (ARCH-14):
+The component names are a closed list, the catalogue of specification 52 RC-41. Each is code of
+the runtime, the same on every target (ARCH-14), with a version: an integer from 1, where a runtime
+that implements version *n* implements every function of versions 1 to *n* unchanged, and a change
+that is not an addition gets a new name. Every component is at version 1.
 
 | Component | What it is |
 |---|---|
-| `engine` | The engine, `trust-runtime-core`: bytecode execution, tasks and cycles, the process image. |
+| `engine` | The engine, `trust-runtime-core`: the kernel that runs the program image, its tasks and cycles, and the process image. |
+| `net` | The system family of sockets, for library code (specification 52 RC-12). |
+| `serial` | The system family of serial ports. |
+| `can` | The system family of CAN buses. |
+| `ethernet-frames` | The system family of raw Ethernet frames. |
+| `opcua-stack` | The system family of the OPC UA stack, for the OPC UA client in library code. |
+| `gpio`, `analog`, `counter`, `pwm` | The board I/O: the `io.toml` drivers of these names. |
 | `control` | The control connection and its protocol: status, start, stop and restart, resource states and faults, events and log. |
 | `live-values` | Live Values: read, write, force and release. |
 | `debug` | Debugging (specification 13). |
 | `deploy` | Program loading, including online change. |
 | `access` | Access rights: tokens, roles and pairing, TLS and signed deployment. |
-| `discovery` | Discovery and the mesh (ARCH-12). |
-| `communication` | The communication services: the `io.toml` drivers, and Bluetooth devices where the chip has Bluetooth. |
+| `traces` | Traces and the flight recorder (specification 48 RU-59). |
+| `identify` | The identify request, with which a device shows itself (specification 11). |
+| `discovery` | Discovery (ARCH-12), with Bluetooth devices where the chip has Bluetooth. |
 | `web-hmi` | The web pages and the HMI. |
-| `modbus-rtu` | The `modbus-rtu` driver on the chip's UARTs. |
-| `ethercat` | The `ethercat` driver on a chip with an Ethernet controller. |
-| `opcua` | The OPC UA server and client (SERVICE-03). |
-| `ads` | The Beckhoff ADS client and server. |
+| `opcua-server` | The OPC UA server (SERVICE-03). |
+| `ads-server` | The Beckhoff ADS server. |
+| `mesh` | The mesh (ARCH-12). |
 | `cloud` | The runtime cloud and the fleet. |
 | `observability` | The historian with its alerts, and the Prometheus metrics. |
 | `openot` | OpenOT telemetry (SERVICE-04). |
 | `simulation` | Simulation (SERVICE-05). |
 
-A firmware holds `engine` and lists each further component once it holds it, as measured. The
-ESP32-C6 firmware holds `engine`, `control` and `live-values`, as its bench measured them on
-18 October 2026 (the control requests of S1b-5 and Live Values at the pins), and `debug` and
-`deploy`, as its bench measured breakpoints, stepping and Live Values writes of a compiled program,
-and its online change, on 24 October 2026; the STM32F407 firmware holds `engine` alone. Several resources in one configuration,
-and several runtimes on one chip (ARCH-15), are not components: every firmware runs them, and how
-many runtimes fit a chip is measured and reported (ARCH-13). Linux, macOS and Windows run every
-component and have no chip file. The tools offer what the device's chip file lists and refuse a
-project that needs a component it lacks, naming the chips whose files list it (ARCH-14).
+Each runtime reports the components compiled into it, with their versions, in its descriptor
+(specification 11, `capabilities`), so that it never claims one it lacks. A chip file lists exactly
+the components of the chip's released firmware, which a test of that firmware's build checks, so
+that the build checks a project for a chip against what the chip runs; that the chip's hardware is
+qualified is a separate matter (H.4, H.5). The released runtime of each platform holds every
+component that its platform can hold (specification 52 RC-44), and a system family joins a runtime's
+list with the step of specification 52 that brings its implementation there (§10 of that
+specification). Several resources in one configuration, and several runtimes on one chip (ARCH-15),
+are not components: every firmware runs them, and how many runtimes fit a chip is measured and
+reported (ARCH-13). The released runtimes of Linux, macOS and Windows run every component and have
+no chip file. For a build that targets a chip, the tools use its chip file; for a connected runtime,
+they offer exactly the components that its `capabilities` reports. They refuse a project that needs
+a component the target lacks, naming the chips whose files list it (ARCH-14; the needs, §5.1.1
+section 11).
 
 ### H.4 Measured and data-sheet values
 
