@@ -225,15 +225,18 @@ fn a_boot_after_a_power_on_or_a_requested_reset_runs_the_program() {
     }
 }
 
-/// Specification 11 §6.8: a device whose record sets `runtime.control.start_paused` starts its
-/// program paused at its boot: no scan runs at the boundary at 0 ms, and a `resume` at 5 ms is
-/// taken at the next boundary, 10 ms on the 10 ms grid, which scans. Without the setting the
-/// program runs at 0 ms. Catches the setting ignored on a device, and a pause that `resume` cannot
-/// end.
+/// Specification 11 §6.8 and §6.9: a device whose record sets `runtime.control.start_paused` starts
+/// its program paused at its boot, in either control mode: no scan runs at the boundary at 0 ms, and a
+/// `resume` at 5 ms is taken at the next boundary, 10 ms on the 10 ms grid, which scans. The program's
+/// time begins with that scan (specification 10 §4.3): the scans at 10 and 20 ms are at its 0 and 10
+/// ms, and its task has missed no activation. Without the setting the program runs at 0 ms. Catches the
+/// setting ignored on a device, a pause that `resume` cannot end, as in debug mode, where it asked only
+/// the debugger (checklist G943), and the time of the pause counted as missed activations.
 #[test]
 fn a_boot_whose_record_sets_start_paused_holds_before_the_first_scan() {
-    let fixture = Fixture::board_probe();
-    let settings = |start_paused: bool| {
+    use trust_runtime_core::deployment::ControlMode;
+
+    let settings = |start_paused: bool, control_mode: ControlMode| {
         let record = Configuration {
             control_debug_enabled: true,
             control_start_paused: start_paused,
@@ -244,22 +247,33 @@ fn a_boot_whose_record_sets_start_paused_holds_before_the_first_scan() {
         TestPlatform {
             runtime: Some(RuntimeSettings::from_record(&record)),
             debug_enabled: true,
+            control_mode,
             ..after(ResetCauseName::PowerOn, "")
         }
     };
-    let (mut runner, _) = booted(&fixture, settings(true));
-    runner.pause_at_boot();
-    assert_eq!(runner.resource_state(), ResourceState::Paused);
-    fixture.pass_at(&mut runner, 0);
-    assert_eq!(fixture.take_scan_times(), [] as [u128; 0]);
-    let resumed = fixture.call_at(&mut runner, 5, &request(1, "resume"));
-    assert_eq!(resumed["ok"], json!(true), "{resumed}");
-    fixture.pass_at(&mut runner, 10);
-    assert_eq!(runner.resource_state(), ResourceState::Running);
-    assert_eq!(fixture.take_scan_times(), [10]);
+    for mode in [ControlMode::Production, ControlMode::Debug] {
+        let fixture = Fixture::board_probe();
+        let (mut runner, _) = booted(&fixture, settings(true, mode));
+        runner.pause_at_boot();
+        assert_eq!(runner.resource_state(), ResourceState::Paused, "{mode:?}");
+        fixture.pass_at(&mut runner, 0);
+        assert_eq!(fixture.take_scan_times(), [] as [u128; 0], "{mode:?}");
+        let resumed = fixture.call_at(&mut runner, 5, &request(1, "resume"));
+        assert_eq!(resumed["ok"], json!(true), "{mode:?}: {resumed}");
+        fixture.pass_at(&mut runner, 10);
+        assert_eq!(runner.resource_state(), ResourceState::Running, "{mode:?}");
+        fixture.pass_at(&mut runner, 20);
+        assert_eq!(fixture.take_scan_times(), [0, 10], "{mode:?}");
+        let status = fixture.call(&mut runner, &request(2, "status"));
+        assert_eq!(
+            status["result"]["metrics"]["overruns"],
+            json!(0),
+            "{mode:?}"
+        );
+    }
 
     let fixture = Fixture::board_probe();
-    let (mut runner, _) = booted(&fixture, settings(false));
+    let (mut runner, _) = booted(&fixture, settings(false, ControlMode::Production));
     runner.pause_at_boot();
     assert_eq!(runner.resource_state(), ResourceState::Running);
     fixture.pass_at(&mut runner, 0);

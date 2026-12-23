@@ -162,9 +162,8 @@ fn task_due_in_each_cycle(origin: i64, starts: &[i64]) -> (Vec<bool>, u64) {
     (due, missed)
 }
 
-/// A clock that first reads 37 ms, as a program's first cycle that starts that long after the
-/// program's time began, after the start gate or a slow start, and whose second sleep wakes 4 ms
-/// late.
+/// A clock that first reads 37 ms, as when a program's first cycle starts that long after its load,
+/// while the runtime opens its services, and whose second sleep wakes 4 ms late.
 #[derive(Clone, Debug)]
 struct SlowStartClock {
     now: Arc<Mutex<i64>>,
@@ -196,19 +195,19 @@ impl Clock for SlowStartClock {
 }
 
 #[test]
-fn the_grid_begins_where_the_tasks_timing_begins() {
-    // Specification 10 §4.3: the grid begins where the tasks' timing begins, so its boundaries are
-    // the tasks' deadlines. The program's time and its 10 ms task begin at 0 ms, and its first
-    // cycle starts at 37 ms, on the boundary of 30 ms; the cycles go on at 40, 54 (a wake 4 ms
-    // late), 60, 70 and 80 ms, and the task is due in every one, counting its deadlines of 0, 10
-    // and 20 ms, which passed before the first cycle, as missed. Catches a grid that begins at the
-    // first cycle's start, 37 ms, off the task's deadlines: its wake 4 ms late then comes at
-    // 61 ms, past the deadline of 60 ms, and the cycle of 67 ms finds the task not yet due yet
-    // counts as a scan (the macOS runs of `tutorial_ctl_commands.rs` and `runtime_ctl_journeys.rs`,
+fn a_programs_time_begins_with_its_first_cycle() {
+    // Specification 10 §4.3: a start begins the program's time, its tasks' timing and the grid at the
+    // start of its first cycle. That cycle starts when the clock reads 37 ms, which is the program's
+    // 0 ms; the cycles go on at 10, 24 (a wake 4 ms late), 30, 40 and 50 ms, and a 10 ms task is due
+    // in every one and misses none. Catches a time that begins with the program's load: the first
+    // cycle is then at 37 ms, and the task counts its deadlines of 0, 10 and 20 ms as missed, as the
+    // nightly load test showed on a runner whose services took 168 ms to open (23 December 2026);
+    // and a grid off the task's deadlines, whose late wake can pass the deadline of 30 ms, so that
+    // the cycle after it finds the task not yet due (the macOS runs of `tutorial_ctl_commands.rs`,
     // 28 October 2026).
     let starts = six_cycle_starts(SlowStartClock::default(), |_| {});
-    assert_eq!(starts, [37, 40, 54, 60, 70, 80]);
-    assert_eq!(task_due_in_each_cycle(0, &starts), (vec![true; 6], 3));
+    assert_eq!(starts, [0, 10, 24, 30, 40, 50]);
+    assert_eq!(task_due_in_each_cycle(0, &starts), (vec![true; 6], 0));
 }
 
 #[test]
@@ -224,7 +223,10 @@ fn a_wake_late_by_more_than_an_interval_skips_the_boundaries_it_missed() {
     // scan.
     let starts = six_cycle_starts(LateWakesClock::default(), |_| {});
     assert_eq!(starts, [0, 10, 35, 46, 50, 60]);
-    assert_eq!(task_due_in_each_cycle(starts[0], &starts), (vec![true; 6], 1));
+    assert_eq!(
+        task_due_in_each_cycle(starts[0], &starts),
+        (vec![true; 6], 1)
+    );
 }
 
 #[test]
@@ -246,7 +248,10 @@ fn a_cycle_that_overruns_its_interval_keeps_the_grid() {
         }
     });
     assert_eq!(starts, [0, 10, 35, 40, 50, 60]);
-    assert_eq!(task_due_in_each_cycle(starts[0], &starts), (vec![true; 6], 1));
+    assert_eq!(
+        task_due_in_each_cycle(starts[0], &starts),
+        (vec![true; 6], 1)
+    );
 }
 
 #[test]

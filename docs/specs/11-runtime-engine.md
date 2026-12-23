@@ -8851,7 +8851,8 @@ when enabled:
   workflows; `runtime.control.debug_enabled` overrides the mode when explicitly set.
 - `runtime.control.start_paused = true`, or `--paused` on `play` and `run`, starts the program
   paused: the resource pauses before its first scan, as a production `pause` pauses it, so that
-  no scan runs until `resume` and a simulation's time stays at 0 until then. `resume` is a debug
+  no scan runs until `resume`, in either control mode, and the program's time, a simulation's
+  too, stays at 0 until then. `resume` is a debug
   operation, as `pause` is, so the setting needs the debug surface: a project that sets it
   without `debug_enabled` (or `mode = "debug"`) is refused, and so is `--paused`. A device takes the
   setting from its deployment record (specification 34 §5.1.1) and holds before the first scan
@@ -8862,8 +8863,10 @@ when enabled:
   they are rejected with a stable error and arm nothing. In production mode `pause`
   and `resume` act on the resource scheduler, so a step after a production `pause`
   is rejected; an attached debug adapter can still step from a breakpoint. In
-  either mode, `resume` also releases any debugger hold, so the scan returns to
-  cyclic execution. While a debugger holds the scan, `status` reports the hold
+  either mode, `resume` ends both, the resource scheduler's pause and any debugger
+  hold, so the scan returns to cyclic execution: in debug mode too the scheduler can
+  be paused, by a program's paused start or by a `pause` that came before the mode
+  changed. While a debugger holds the scan, `status` reports the hold
   rather than `running`.
 - A `paused` or `running` reply means the resource accepted the request; the
   scheduler acts on it at its next command boundary, and `status` reports the

@@ -78,8 +78,10 @@ pub fn pause<H: ResourcePort>(id: u64, host: &H) -> ControlResponse {
 
 /// `resume`: returns the scan to cyclic execution.
 ///
-/// Outside debug control mode the scheduler resumes first, so a refused resume leaves a debugger
-/// hold as it was; either mode then releases the debugger hold.
+/// In either control mode it ends the scheduler's pause and a debugger hold (specification 11 §6.9).
+/// In debug mode a `pause` is a debugger hold, and the scheduler's pause is that of a program started
+/// paused, or of a `pause` before the mode changed. The scheduler resumes first, so a refused resume
+/// leaves a debugger hold as it was.
 #[must_use]
 #[allow(
     clippy::missing_panics_doc,
@@ -93,7 +95,7 @@ pub fn resume<H: ResourcePort>(id: u64, host: &H) -> ControlResponse {
     if !accepts_pause_resume(resource) {
         return resource_not_running(id, resource);
     }
-    if !host.debug_control_mode()
+    if (resource != ResourceState::Running || !host.debug_control_mode())
         && let Err(error) = host.resume_resource()
     {
         return queue_refusal(id, error, host);

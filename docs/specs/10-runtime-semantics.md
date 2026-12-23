@@ -1339,18 +1339,17 @@ not yet due and still counted as a scan. A pause keeps the grid, as the tasks
 keep their deadlines through it: the first cycle after the resume is on the last
 nominal start at or before it. The grid begins where the tasks' timing begins: at
 the program's start, and again at a restart, a recovery from a fault by a restart
-included, and a start after a stop, which begin the tasks' timing at the moment
-their first cycle starts. That moment is the first cycle's own start, not the
-end of the restart or of the program's load: a computer's scan thread can wait
-between the two, for an automatic restart's backoff or while the operating
-system holds the thread, and the tasks count no deadline in that wait. A start
-after a stop also begins the program's time there, at zero (specification 34,
+included, and a start after a stop, each of which begins the tasks' timing at the
+moment its first cycle starts. That moment is the first cycle's own start, not the
+end of the restart or of the program's load: a cycle can wait between the two, for
+the services that a runtime opens before its program runs, for the `resume` of a
+program that starts paused (specification 11 §6.8), for an automatic restart's
+backoff or while the operating system holds a computer's scan thread, and the
+tasks count no deadline in that wait. A start, of the runtime or the device as
+after a stop, also begins the program's time there, at zero (specification 34,
 STATE-08). That first cycle runs the periodic tasks, due at their start, and
 the next cycle's nominal start is one interval later, at their next deadline,
-so that no cycle between finds them not yet due. A
-first cycle that starts later than the program's time began, after the start
-gate or a slow start, takes the last nominal start at or before it, so the
-grid's boundaries are still the tasks' deadlines. This holds on every runtime, a
+so that no cycle between finds them not yet due. This holds on every runtime, a
 computer's scheduler thread and a chip's resource loop alike (specification 34
 CYCLE-03).
 

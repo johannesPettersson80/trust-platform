@@ -184,9 +184,12 @@ pub struct Runner<L, W, Y, P, C> {
     tasks: Vec<TaskDescriptor>,
     /// The program instance of each entry of the program's image ([`ResourceCycle::programs`]).
     programs: Vec<SmolStr>,
-    /// Where the program's logical time and uptime start: its start, as a new trust-runtime
-    /// process starts its scheduler clock and its metrics.
+    /// Where the program's logical time starts: the start of its first scan (specification 10
+    /// §4.3).
     program_start: MonotonicInstant,
+    /// Whether the program's first scan since its start is still to come: its logical time stays at
+    /// zero until then.
+    before_first_scan: bool,
     /// The program's next boundary, where the loop takes the requests that wait for it: when the
     /// next scan is due while running, the next cycle interval while paused, the next poll of
     /// the faulted wait while faulted; none once the program has ended.
@@ -349,6 +352,7 @@ where
             tasks,
             programs,
             program_start: start,
+            before_first_scan: true,
             next_boundary: Some(start),
             cycle_count: 0,
             program_time: value::Duration::ZERO,
@@ -402,6 +406,7 @@ where
             tasks: Vec::new(),
             programs: Vec::new(),
             program_start: start,
+            before_first_scan: true,
             next_boundary: None,
             cycle_count: 0,
             program_time: value::Duration::ZERO,
@@ -703,13 +708,17 @@ where
         }
     }
 
-    /// The logical time of monotonic reading `instant`: the time since the program started
-    /// (spec 34 §7.1), taken in whole nanoseconds, without a `Duration` between, whose seconds a
-    /// 32-bit chip divides out in software (checklist P1-6). On simulation time it is the time the
-    /// next scan sees, which the wall clock does not move (specification 46 §6.1).
+    /// The logical time of monotonic reading `instant`: the time since the program's first scan
+    /// started (spec 34 §7.1; specification 10 §4.3), zero before it, taken in whole nanoseconds,
+    /// without a `Duration` between, whose seconds a 32-bit chip divides out in software (checklist
+    /// P1-6). On simulation time it is the time the next scan sees, which the wall clock does not
+    /// move (specification 46 §6.1).
     fn logical(&self, instant: MonotonicInstant) -> value::Duration {
         if let Some(time) = self.simulation_time() {
             return time;
+        }
+        if self.before_first_scan {
+            return value::Duration::ZERO;
         }
         let since_start = instant.saturating_since(self.program_start).as_nanos();
         value::Duration::from_nanos(i64::try_from(since_start).unwrap_or(i64::MAX))

@@ -877,7 +877,9 @@ fn a_trace_holds_a_links_write_over_a_tools_at_the_variables_address() {
     for scan in 0..10 {
         if scan == 5 {
             let address = IoAddress::parse("%MD0").expect("the address");
-            debug.enqueue_io_write(address, Value::DInt(99));
+            debug
+                .try_enqueue_io_write(address, Value::DWord(99))
+                .expect("the write is queued");
         }
         rig.scan();
         assert_eq!(

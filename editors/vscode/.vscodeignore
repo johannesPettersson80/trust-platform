@@ -9,8 +9,11 @@ scripts/**
 
 # TypeScript/build config
 *.ts
-*.map
+**/*.map
 tsconfig.json
+tsconfig.webview.json
+eslint.config.mjs
+test-statechart.sh
 
 # Tests, and the acceptance journeys that run against the packaged extension
 out/test/**
@@ -23,9 +26,6 @@ audit-exceptions.toml
 # Marketplace and social-media images: the README links them on GitHub, nothing loads them
 assets/**
 
-# Keep node_modules (production deps) and out/**
+# Keep node_modules (vsce takes the `dependencies` of package.json alone) and out/**
 # Keep bin/**, syntaxes/**, language-configuration.json, toml-language-configuration.json, media/**, README.md,
 # icon.png
-
-# Ensure runtime dependencies are packaged
-!node_modules/**

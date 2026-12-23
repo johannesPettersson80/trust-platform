@@ -26,8 +26,8 @@ pub struct ResourceRunner<C: Clock + Clone> {
     /// Why the resource holds no program, until the first `restart` loads the installed one
     /// ([`Self::without_program`]).
     missing_program: Option<MissingProgram>,
-    /// The scheduler clock's reading when the program started. The program's logical time counts
-    /// from it (specification 34, STATE-08), so a program started again begins at zero.
+    /// The scheduler clock's reading when the program's first cycle started. The program's logical
+    /// time counts from it (specification 10 §4.3), so a program started again begins at zero.
     program_origin: Duration,
     /// The program time at which the tasks' timing last began: the program's start or its last
     /// restart (specification 10 §4.3).
@@ -35,9 +35,10 @@ pub struct ResourceRunner<C: Clock + Clone> {
     /// Whether the tasks' timing begins again when the next cycle starts: a restart begins it at
     /// its first cycle's start, not when the restart ends (specification 10 §4.3).
     timing_restarts: bool,
-    /// Whether the program's time begins again at zero when the next cycle starts: a program
-    /// loaded again starts at its first cycle, as a new process starts it (specification 34,
-    /// STATE-08).
+    /// Whether the program's time begins at zero when the next cycle starts: a program's time
+    /// begins with its first cycle, in a new process as when it is loaded again after a stop
+    /// (specification 10 §4.3; specification 34, STATE-08). On a clock that holds its time, the
+    /// clock's own time, which begins at 0, is the program's.
     time_restarts: bool,
     /// Whether the tasks' timing began again since the scan loop last took the grid's origin.
     grid_restarted: bool,
@@ -52,6 +53,7 @@ impl<C: Clock + Clone> ResourceRunner<C> {
     #[must_use]
     pub fn new(mut runtime: CompiledRuntime, clock: C, cycle_interval: Duration) -> Self {
         runtime.set_cycle_interval(cycle_interval);
+        let time_restarts = !clock.holds_time();
         Self {
             runtime,
             clock,
@@ -72,7 +74,7 @@ impl<C: Clock + Clone> ResourceRunner<C> {
             program_origin: Duration::ZERO,
             task_origin: Duration::ZERO,
             timing_restarts: false,
-            time_restarts: false,
+            time_restarts,
             grid_restarted: true,
             refuse_mesh_catalogue: false,
         }
@@ -259,15 +261,13 @@ impl<C: Clock + Clone> ResourceRunner<C> {
     /// moment the timing began, so that the grid's boundaries are the tasks' deadlines and no
     /// cycle finds a task of the cycle interval not yet due (specification 10 §4.3).
     ///
-    /// A restart, a recovery from a fault by a restart and a start after a stop begin the tasks'
-    /// timing here, at `cycle_start`, not when they end: the scan thread can wait between the two,
-    /// for an automatic restart's backoff or while the operating system holds it, and the tasks
-    /// count no deadline in that wait. Process time goes on from the last simulation time in
-    /// simulation (specification 46, §6.1 item 4) and from the program's time on the scheduler
-    /// clock otherwise (specification 34, STATE-08), which a program loaded again begins at zero
-    /// here. The program's start begins the timing at the program's time zero instead, and a first
-    /// scan that starts later, after the start gate or a slow start, takes the last of the grid's
-    /// boundaries at or before it.
+    /// A start, a restart and a recovery from a fault by a restart begin the tasks' timing here, at
+    /// `cycle_start`, not when they end: the scan thread can wait between the two, for the start
+    /// gate, for the `resume` of a program started paused, for an automatic restart's backoff or
+    /// while the operating system holds it, and the tasks count no deadline in that wait. Process
+    /// time goes on from the last simulation time in simulation (specification 46, §6.1 item 4) and
+    /// from the program's time on the scheduler clock otherwise, which a start, in a new process as
+    /// after a stop, begins at zero here (specification 34, STATE-08).
     fn take_grid_origin(&mut self, cycle_start: Duration) -> Option<Duration> {
         if std::mem::take(&mut self.time_restarts) {
             self.program_origin = cycle_start;
@@ -378,9 +378,8 @@ impl<C: Clock + Clone> ResourceRunner<C> {
         let stop = Arc::new(AtomicBool::new(false));
         let state = Arc::new(Mutex::new(ResourceState::Boot));
         let last_error = Arc::new(Mutex::new(None));
-        let supervision =
-            supervisor::ScanSupervision::new(state.clone(), last_error.clone())
-                .with_worker(self.runtime.communication_worker().clone());
+        let supervision = supervisor::ScanSupervision::new(state.clone(), last_error.clone())
+            .with_worker(self.runtime.communication_worker().clone());
         let supervision = Arc::new(supervision);
         let clock = self.clock.clone();
         let simulation_speed = self.timing.simulation_speed();

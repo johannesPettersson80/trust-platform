@@ -127,6 +127,13 @@ where
             });
             return;
         }
+        // The program's time and its cycle grid begin with its first scan, which can come long after
+        // the start, as after the `resume` of a program started paused (specification 10 §4.3).
+        if core::mem::take(&mut self.before_first_scan) {
+            self.program_start = now;
+            self.scan(now, now);
+            return;
+        }
         // The scan's nominal start on the grid (specification 10 §4.3): the boundary it was due at,
         // or the last boundary at or before its start when it starts a whole interval or more after
         // it, as after a delayed wake or a scan that overran, so that the grid keeps the tasks'
@@ -251,9 +258,9 @@ where
     }
 
     /// Runs the program that a restart or a boot started, as a new trust-runtime process: the
-    /// resource is Running, its logical time and uptime start now, its events, metrics and task
-    /// statistics start empty with `events`, the retained values the start dropped or migrated,
-    /// recorded at time zero, and its first scan is due at once.
+    /// resource is Running, its uptime starts now, its events, metrics and task statistics start
+    /// empty with `events`, the retained values the start dropped or migrated, recorded at time
+    /// zero, and its first scan, with which its logical time starts, is due at once.
     pub(super) fn begin_program(&mut self, events: Vec<RetainApplyEvent>) {
         self.live.clear();
         // The published debug state of the last run is gone (specification 11 §6.13.1).
@@ -264,6 +271,7 @@ where
         self.follow_generation();
         let start = self.clock.now();
         self.program_start = start;
+        self.before_first_scan = true;
         self.shell.records.restart(self.clock.clone(), start);
         // Simulation time starts at zero, at the configured speed (specification 46 §6.1 item 4).
         self.begin_simulation();
