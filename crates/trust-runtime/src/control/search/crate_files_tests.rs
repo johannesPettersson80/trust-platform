@@ -45,17 +45,21 @@ fn project(name: &str) -> std::path::PathBuf {
 #[test]
 fn the_crates_folder_is_copied_without_its_outputs_and_vendored_sources() {
     // E8.2: every file of the crate's folder but its `target`, `build`, `vendor`, `.git` and
-    // `node_modules` folders, with the project's `trust.toml` and `.cargo/config.toml`, by their
-    // paths in the project, in order; a file that is not text keeps its bytes. Catches a copy
-    // without the path crate the build needs, one with the outputs or the vendored sources (read in
-    // place), the Structured Text sources (the snapshot's own) or a binary file garbled as text.
+    // `node_modules` folders, with the project's `trust.toml` and the cargo configurations of the
+    // project's folder and of the crate's, by their paths in the project, in order and each once; a
+    // file that is not text keeps its bytes. Catches a copy without the path crate the build needs,
+    // one with the outputs or the vendored sources (read in place), the Structured Text sources (the
+    // snapshot's own), a configuration that counts twice toward the limits or a binary file garbled
+    // as text.
     let root = project("crate-files-copied");
+    file(&root, "rust/.cargo/config.toml", b"[net]\noffline = true\n");
     let files = read(&root).expect("the crate's files read");
     let paths: Vec<&str> = files.iter().map(|file| file.path.as_str()).collect();
     assert_eq!(
         paths,
         [
             ".cargo/config.toml",
+            "rust/.cargo/config.toml",
             "rust/Cargo.lock",
             "rust/Cargo.toml",
             "rust/helper/Cargo.toml",
