@@ -9,7 +9,12 @@ use std::sync::{Arc, Mutex};
 use smol_str::SmolStr;
 
 use crate::error::RuntimeError;
-use crate::io::{IoDriver, IoDriverHealth, IoDriverStatus};
+use crate::io::{IoAddress, IoDriver, IoDriverHealth, IoDriverStatus};
+use crate::value::Value;
+
+mod kept;
+
+pub(super) use kept::{keep_outputs, KeptOutputs};
 
 pub(super) struct IoDriverEntry {
     pub(super) name: SmolStr,
@@ -18,6 +23,8 @@ pub(super) struct IoDriverEntry {
     pub(super) driver: Box<dyn IoDriver>,
     /// Switched off from the program (specification 42, §4 item 6): neither read nor written.
     pub(super) enabled: bool,
+    /// The outputs that it took last, while it is switched off.
+    pub(super) kept: Option<KeptOutputs>,
     /// How long its last read and its last write took (§4).
     pub(super) read_time: std::time::Duration,
     pub(super) write_time: std::time::Duration,
@@ -32,6 +39,7 @@ impl IoDriverEntry {
             link,
             driver,
             enabled: true,
+            kept: None,
             read_time: std::time::Duration::ZERO,
             write_time: std::time::Duration::ZERO,
         }
@@ -214,35 +222,43 @@ pub(super) fn publish_health(
 }
 
 /// Drives every driver's outputs from `outputs`, the safe output image, whose first `own` bytes are
-/// the program's, attempting all of them and reporting the first failure. Each driver hands all of it
-/// over at once (specification 11, safe-state handoff confirmation).
+/// the program's, attempting all of them and reporting the first failure. A driver whose link the
+/// program switched off gets the outputs that it took last with the values `safe` of the safe state
+/// over them (specification 42, §4 item 6). Each driver hands all of it over at once (specification
+/// 11, safe-state handoff confirmation).
 pub(super) fn write_safe_outputs(
     drivers: &mut [IoDriverEntry],
     outputs: &[u8],
     own: usize,
+    safe: &[(IoAddress, Value)],
 ) -> Result<(), RuntimeError> {
+    let kept = drivers
+        .iter_mut()
+        .filter_map(|entry| entry.kept.as_mut())
+        .try_for_each(|kept| kept.take(safe));
     let write = |driver: &mut dyn IoDriver, outputs: &[u8]| driver.write_safe_outputs(outputs);
-    write_every_driver(drivers, outputs, own, "safe-state output", write)
+    write_every_driver(drivers.iter_mut(), outputs, own, "safe-state output", write).and(kept)
 }
 
-/// Hands every driver `outputs`, whose first `own` bytes are the program's, by its plain write, as
-/// identify does at an edge of its blink while no scan runs (specification 11, "Identify"),
-/// attempting all of them and reporting the first failure: the blink is no safe state, so a CAN
-/// transmit goes out when it is due.
+/// Hands every driver whose link is not switched off `outputs`, whose first `own` bytes are the
+/// program's, by its plain write, as identify does at an edge of its blink while no scan runs
+/// (specification 11, "Identify"), attempting all of them and reporting the first failure: the blink
+/// is no safe state, so a CAN transmit goes out when it is due.
 pub(super) fn republish_outputs(
     drivers: &mut [IoDriverEntry],
     outputs: &[u8],
     own: usize,
 ) -> Result<(), RuntimeError> {
     let write = |driver: &mut dyn IoDriver, outputs: &[u8]| driver.write_outputs(outputs);
+    let drivers = drivers.iter_mut().filter(|entry| entry.enabled);
     write_every_driver(drivers, outputs, own, "output", write)
 }
 
-/// Hands every driver, a switched-off link's too, `outputs`, whose first `own` bytes are the
-/// program's, by `write`, attempting all of them, and reports the first failure, named by `what` the
-/// outputs are: a failed write, or an output path that is not healthy after it.
-fn write_every_driver(
-    drivers: &mut [IoDriverEntry],
+/// Hands every driver of `drivers` the outputs it keeps, or else `outputs`, whose first `own` bytes
+/// are the program's, by `write`, attempting all of them, and reports the first failure, named by
+/// `what` the outputs are: a failed write, or an output path that is not healthy after it.
+fn write_every_driver<'d>(
+    drivers: impl Iterator<Item = &'d mut IoDriverEntry>,
     outputs: &[u8],
     own: usize,
     what: &str,
@@ -252,6 +268,8 @@ fn write_every_driver(
     let mut first_failure = None;
     for entry in drivers {
         let reach = entry.reach(ImageLen { own, whole });
+        let kept = entry.kept.as_ref().map(|kept| kept.image(whole));
+        let outputs = kept.as_deref().unwrap_or(outputs);
         let failure = match write(entry.driver.as_mut(), &outputs[..reach]) {
             Err(error) => Some(RuntimeError::IoDriver(
                 format!("{what} write failed for driver '{}': {error}", entry.name).into(),
@@ -363,7 +381,7 @@ mod tests {
             ),
         ];
 
-        let error = write_safe_outputs(&mut drivers, &SAFE_IMAGE, 1)
+        let error = write_safe_outputs(&mut drivers, &SAFE_IMAGE, 1, &[])
             .expect_err("first driver failure must be reported");
 
         assert!(error.to_string().contains("driver 'First'"), "{error}");
@@ -387,7 +405,7 @@ mod tests {
             },
         )];
 
-        write_safe_outputs(&mut drivers, &SAFE_IMAGE, 1)
+        write_safe_outputs(&mut drivers, &SAFE_IMAGE, 1, &[])
             .expect("output-path health is Ok, so the safe state is confirmed");
         publish_health(&drivers, Some(&sink));
 
@@ -409,7 +427,7 @@ mod tests {
             },
         )];
 
-        let error = write_safe_outputs(&mut drivers, &SAFE_IMAGE, 1)
+        let error = write_safe_outputs(&mut drivers, &SAFE_IMAGE, 1, &[])
             .expect_err("a degraded output path leaves the safe state unconfirmed");
 
         assert!(
@@ -432,7 +450,7 @@ mod tests {
             ),
         )];
 
-        let error = write_safe_outputs(&mut drivers, &SAFE_IMAGE, 1)
+        let error = write_safe_outputs(&mut drivers, &SAFE_IMAGE, 1, &[])
             .expect_err("a degraded connection leaves the safe state unconfirmed");
 
         assert!(
@@ -444,11 +462,11 @@ mod tests {
     /// Specification 11 §6.5, the safe-state handoff confirmation and "Identify", with specification
     /// 42, §4 item 6: the safe state reaches every driver, a switched-off link's too, through its
     /// safe-state write, which hands all of it over at once; the waits' turns reach each driver
-    /// whose link is on through its hold; identify's image reaches every driver through its plain
-    /// write. Catches the plain write in place of the safe-state write, which leaves a CAN frame
-    /// that is not due for its next period; a turn for a link the program switched off, which
-    /// would start sending to a device that got nothing while the program ran; and identify's blink
-    /// sent as a safe state, which would send every CAN transmit at each edge.
+    /// whose link is on through its hold, and identify's image through its plain write. Catches the
+    /// plain write in place of the safe-state write, which leaves a CAN frame that is not due for its
+    /// next period; a turn or a blink for a link the program switched off, which would send a device
+    /// what the program set while it got nothing; and identify's blink sent as a safe state, which
+    /// would send every CAN transmit at each edge.
     #[test]
     fn the_safe_state_its_turns_and_identify_reach_the_drivers_by_their_own_calls() {
         let first = CallsDriver::default();
@@ -459,18 +477,15 @@ mod tests {
         ];
         set_link_enabled(&mut drivers, "modbus_tcp:1", false);
 
-        write_safe_outputs(&mut drivers, &SAFE_IMAGE, 1).expect("both drivers confirm");
+        write_safe_outputs(&mut drivers, &SAFE_IMAGE, 1, &[]).expect("both drivers confirm");
         hold_safe_outputs(&mut drivers, &SAFE_IMAGE, 1);
-        republish_outputs(&mut drivers, &[0x80], 1).expect("both drivers take identify's image");
+        republish_outputs(&mut drivers, &[0x80], 1).expect("the first takes identify's image");
 
         assert_eq!(
             first.calls(),
             [("safe", vec![4]), ("hold", vec![4]), ("write", vec![0x80])]
         );
-        assert_eq!(
-            switched_off.calls(),
-            [("safe", vec![4]), ("write", vec![0x80])]
-        );
+        assert_eq!(switched_off.calls(), [("safe", vec![4])]);
     }
 
     /// Specification 11, "Identify" and §6.5, through the process I/O of a compiled program:

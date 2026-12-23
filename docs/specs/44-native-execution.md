@@ -328,8 +328,8 @@ Fixed for every target, in the toolchain bundle's manifest, and recorded in the 
 -C relro-level=off (also for the libraries: a module has no dynamic linking)
 --cfg trust_module
 --emit=llvm-ir beside the link, for a project with Rust code (§8.5)
--C jump-tables=no for a CPU, for a project with Rust code: the compiler would make a table of
-addresses of a `match` that chooses a text (specification 48 RU-13)
+-C jump-tables=no for a project with Rust code: the compiler would make a table of addresses of a
+`match` that chooses a text (specification 48 RU-13)
 ```
 
 No `-Z` flag is used: the build runs on stable rustc only. The module is linked as a static

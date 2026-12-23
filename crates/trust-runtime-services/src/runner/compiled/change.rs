@@ -4,6 +4,9 @@
 //! it, it takes the state of the running program's library code, its values and its task schedule, and
 //! at the commit the running cycle's lines and checkpoint store.
 
+use alloc::collections::TryReserveError;
+use alloc::vec::Vec;
+
 use trust_runtime_core::error::RuntimeError;
 use trust_runtime_core::io_image::{flat_image_len, write_flat_image};
 use trust_runtime_core::native::change::ChangeReport;
@@ -39,19 +42,12 @@ where
         for (address, _) in &self.settings.safe_outputs {
             length = length.max(flat_image_len(address)?);
         }
-        for image in [
-            &mut self.program.outputs,
-            &mut self.committed,
-            &mut self.images.outputs,
-        ] {
-            let more = length.saturating_sub(image.len());
-            image.try_reserve_exact(more).map_err(|_| {
-                RuntimeError::InvalidConfig(smol_str::format_smolstr!(
-                    "the safe state needs {length} bytes of outputs, for which the device has no \
-                     memory left"
-                ))
-            })?;
-        }
+        self.reserve_outputs(length).map_err(|_| {
+            RuntimeError::InvalidConfig(smol_str::format_smolstr!(
+                "the safe state needs {length} bytes of outputs, for which the device has no memory \
+                 left"
+            ))
+        })?;
         // The reads' image takes the trial: nothing reads it before the program's first scan.
         let trial = &mut self.images.outputs;
         let written = self
@@ -62,6 +58,22 @@ where
         self.images.outputs.clone_from(&self.program.outputs);
         written
     }
+
+    /// Gives the output images room for `length` bytes, their own length unchanged.
+    fn reserve_outputs(&mut self, length: usize) -> Result<(), TryReserveError> {
+        [
+            &mut self.program.outputs,
+            &mut self.committed,
+            &mut self.images.outputs,
+        ]
+        .into_iter()
+        .try_for_each(|image| reserve(image, length))
+    }
+}
+
+/// Gives `image` room for `length` bytes, its own length unchanged.
+fn reserve(image: &mut Vec<u8>, length: usize) -> Result<(), TryReserveError> {
+    image.try_reserve_exact(length.saturating_sub(image.len()))
 }
 
 impl<'i, C, I, K, H, R> CompiledCycle<'i, C, I, K, H, R>
@@ -97,15 +109,25 @@ where
     ///
     /// # Errors
     ///
-    /// [`RuntimeError::Overflow`] when the generations are used up, the refusal of the library code, the
-    /// fault of the cold-init entry, or the error of a table that does not read. `running` is then as it
-    /// was, and its operations run on.
+    /// [`RuntimeError::Overflow`] when the generations are used up, [`RuntimeError::InvalidConfig`] when
+    /// the device has no memory for images as long as the drivers get them, the refusal of the library
+    /// code, the fault of the cold-init entry, or the error of a table that does not read. `running` is
+    /// then as it was, and its operations run on.
     pub fn take_values<D: ModuleCode>(
         &mut self,
         running: &mut CompiledCycle<'_, C, I, D, H, R>,
         watch: &dyn CallWatch,
     ) -> Result<ChangeReport, RuntimeError> {
         let generation = running.generation.next().ok_or(RuntimeError::Overflow)?;
+        let (inputs, outputs) = (running.program.inputs.len(), running.committed.len());
+        reserve(&mut self.program.inputs, inputs)
+            .and_then(|()| self.reserve_outputs(outputs))
+            .map_err(|_| {
+                RuntimeError::InvalidConfig(smol_str::format_smolstr!(
+                    "the drivers exchange {inputs} bytes of inputs and {outputs} bytes of outputs, for \
+                     which the device has no memory left"
+                ))
+            })?;
         let now = nanos(self.clock.now());
         let prepared = self.library.quiesced().prepare_change(
             &self.program.image(),
@@ -120,11 +142,18 @@ where
             running.library.refuse_change();
         }
         let report = taken?;
-        self.program.copy_images(&mut self.images);
         // The drivers hold what the running program committed last, which a fault before the
-        // candidate's first commit goes back to (specification 11 §6.6).
-        let shared = self.committed.len().min(running.committed.len());
-        self.committed[..shared].copy_from_slice(&running.committed[..shared]);
+        // candidate's first commit goes back to (specification 11 §6.6). Their images get no
+        // shorter: an output that only the running program has keeps its level (specification 44
+        // §12.2).
+        let shared = self.committed.len().min(outputs);
+        let (common, past) = running.committed.split_at(shared);
+        self.committed[..shared].copy_from_slice(common);
+        self.committed.extend_from_slice(past);
+        self.program.take_outputs(&self.committed);
+        let longer = self.program.inputs.len().max(inputs);
+        self.program.inputs.resize(longer, 0);
+        self.program.copy_images(&mut self.images);
         self.generation = generation;
         Ok(report)
     }

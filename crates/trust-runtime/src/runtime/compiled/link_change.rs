@@ -98,17 +98,20 @@ impl CompiledRuntime {
 
     fn bind_links(&self, changed: &ProgramNames<'_>) -> Result<ChangedLinks, RuntimeError> {
         let refused = |why: String| RuntimeError::InvalidConfig(why.into());
-        let outputs = self.output_tags_start(changed);
-        let mut storage = TagStorage::past(changed.process_image_bytes(IoArea::Input), outputs);
+        let [inputs, outputs] =
+            [IoArea::Input, IoArea::Output].map(|area| self.tags_start(changed, area));
+        let mut storage = TagStorage::past(inputs, outputs);
         let mqtt = self
             .mqtt
             .iter()
             .map(|driver| resolve_compiled_mqtt_tag_mappings(changed, &driver.params, &mut storage))
             .collect::<Result<Vec<_>, _>>()?;
         let mut tags = Vec::new();
-        for driver in &mqtt {
-            for tag in tag_links(changed, outputs, &driver.links)? {
-                let held = (tag.area() == IoArea::Output).then(|| self.held_output(&tag));
+        for (driver, bound) in self.mqtt.iter().zip(&mqtt) {
+            let kept = self.cycle.process_io().kept_outputs(driver.place);
+            for tag in tag_links(inputs, outputs, &bound.links)? {
+                let held =
+                    (tag.area() == IoArea::Output).then(|| self.held_output(&tag, kept.as_ref()));
                 tags.push((tag, held.flatten()));
             }
         }

@@ -1234,10 +1234,12 @@ product contracts into IEC language decisions or deviations.
   one in another state fail the read and the write, whose error names the first
   of them and its position (`ethercat read: EL1008@1 does not answer`), and the
   inputs of that scan keep their last values. The driver leaves a terminal's
-  state as it is: the bus is brought to OP again when the program is started
-  the next time. (Until 23 December 2026, checklist G938, neither was looked
-  at: a terminal that had left the bus gave its last inputs, and its outputs
-  were reported as written.)
+  state as it is. The bus is brought to OP when the driver is built: as the
+  runtime starts, and as a `restart` of the Stopped resource loads the program
+  again (specification 34, STATE-08). A restart in place keeps the driver, whose
+  exchanges go on failing while a terminal is not in OP. (Until 23 December
+  2026, checklist G938, neither was looked at: a terminal that had left the bus
+  gave its last inputs, and its outputs were reported as written.)
 - A read or write failure follows the configured fault/warn/ignore policy,
   except that a discovered process-image size mismatch is always faulted
   because continuing would reinterpret channel layout. The driver discovers

@@ -21,6 +21,9 @@ use crate::retain::RetainStore;
 use crate::runtime::{RestartMode, RetainSnapshot};
 use crate::value::{Duration as PlcTime, Value};
 
+const ALARM: &str = include_str!("../../../../../../libraries/alarm/src/alarm.st");
+const COMM: &str = include_str!("../../../../../../libraries/comm/src/comm.st");
+
 /// The mappings of the tests of a stop: the lamp first, so that every handoff publishes it before the
 /// valve and the gate.
 fn lamp_valve_and_gate() -> String {
@@ -425,4 +428,45 @@ fn a_safe_state_of_an_output_the_program_does_not_have_moves_no_mapped_value() {
     let own = raw.record(|record| record.published("raw/out"));
     assert!(own.contains(&vec![0]), "the safe state's byte: {own:?}");
     assert!(own.iter().flatten().all(|byte| *byte == 0), "{own:?}");
+}
+
+/// Specification 42 §4 item 6 with 32 §5: a stop gives a driver whose link the program switched off the
+/// outputs that it took last with the safe values over them, also after an online change that moved the
+/// mappings' storage. The program switches the link off after the tenth of 20 scans, and from the
+/// fifteenth on `Valve` is FALSE and `Gate` TRUE in place of TRUE and FALSE. The stop turns the lamp off
+/// alone, so the broker gets `true` for the valve and `false` for the gate beside it, without a change and
+/// after one. Catches checklist G888: the stop that opened the gate and closed the valve, neither of which
+/// the program had told the switched-off driver.
+#[test]
+fn a_stop_gives_a_switched_off_driver_what_it_took_last() {
+    let source = |more: &str| {
+        let variables =
+            "Lamp AT %QX0.0 : BOOL; Valve, Gate : BOOL; Scans : INT; Field : Comm.Link;";
+        let body = "Scans := Scans + 1; Lamp := TRUE;
+            Valve := Scans < 15; Gate := Scans >= 15;
+            Field(Name := 'mqtt:0', Enable := Scans < 10);";
+        let main = program("", &format!("{variables} {more}"), body);
+        format!("{ALARM}\n{COMM}\n{main}")
+    };
+    for changed in [false, true] {
+        let broker = Broker::start();
+        let mut plc = Plc::start_with(
+            &source(""),
+            &[(&broker, &lamp_valve_and_gate())],
+            lamp_off(),
+        );
+        plc.scan_quietly();
+        assert_eq!(plc.get("Gate"), Value::Bool(true));
+        if changed {
+            plc.harness
+                .reload_source(&source("Lamps AT %QB3 : BYTE;"))
+                .expect("the change fits the mappings");
+        }
+        plc.stop();
+        // The drop returns once the worker sent what it holds, and DISCONNECT (specification 32 §8).
+        drop(plc);
+        broker.wait_for("DISCONNECT", |record| record.disconnects == 1);
+        let taken = (b"true".to_vec(), b"false".to_vec());
+        assert_eq!(given_with_the_safe_state(&broker), [taken], "{changed}");
+    }
 }

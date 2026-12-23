@@ -135,7 +135,7 @@ impl CompiledRuntime {
     fn plan_io_drivers(&mut self, io: &IoConfig) -> Result<Vec<PlannedDriver>, RuntimeError> {
         let mut planned = Vec::new();
         // Each driver's tags lie past those of the drivers before it (specification 32 §5).
-        let outputs = self.output_tags_start(&self.names());
+        let outputs = self.tags_start(&self.names(), IoArea::Output);
         let mut storage = TagStorage::past(
             self.driver_input_len().whole,
             self.driver_output_len().max(outputs),

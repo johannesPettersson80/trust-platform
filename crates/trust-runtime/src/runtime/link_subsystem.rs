@@ -431,6 +431,10 @@ impl LinkSubsystem {
             input_len,
         } = links;
         if !self.find_blocks(&*program, now_ms) {
+            // No block switches a link off, also when an online change removed the last one.
+            for entry in drivers {
+                entry.enabled = true;
+            }
             return;
         }
         let requests = self.requests(&*program);

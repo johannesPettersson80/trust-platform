@@ -282,11 +282,11 @@ fn program_with(name: &str) -> String {
 fn a_constant_that_holds_addresses_is_refused_with_the_pous_that_use_it() {
     // RU-13, RU-45 (checklist G900): `LENGTH` reads a table of texts, `STEPPED` a `static` table of
     // functions and `WRITTEN` writes through `write!`, whose `dyn` value is a table of functions too;
-    // `NAMED` chooses its text with a `match`. For each CPU the refusal names the first three with their
-    // places and says what to write instead, beside the recursion that `write!` has through its pointers,
-    // and never that a `static` changes; `NAMED` alone builds. A module for the browser, which has a place
-    // of its own, may hold the tables. Catches the refusal of 0.48.0, "the module has writable data in
-    // .data" on two targets and "the `static` .Lanon.… changes" on the others, which named nobody.
+    // `NAMED` chooses its text with a `match`. For each target the refusal names the first three with
+    // their places and says what to write instead, beside the recursion that `write!` has through its
+    // pointers, and never that a `static` changes; `NAMED` alone builds. Catches the refusal of 0.48.0,
+    // "the module has writable data in .data" on two targets and "the `static` .Lanon.… changes" on the
+    // others, which named nobody.
     let named = "#![cfg_attr(not(test), no_std)]
 #![forbid(unsafe_code)]
 
@@ -368,22 +368,12 @@ pub fn written(_cx: &mut Cx, n: u32) -> Result<i32, Fault> {
         &format!("{named}{tables}{writing}"),
         &["NAMED", "LENGTH", "STEPPED", "WRITTEN"],
     );
-    let with_tables = project(
-        "rust-pous-tables-in-the-browser",
-        &format!("{named}{tables}"),
-        &["NAMED", "LENGTH", "STEPPED"],
-    );
     let without = project("rust-pous-constants-without-addresses", named, &["NAMED"]);
     for target in TARGETS {
         let Some(built) = build_for(&without, target) else {
             return;
         };
         built.unwrap_or_else(|error| panic!("{target:?}: {error}"));
-        if target == Target::Wasm {
-            let built = build_for(&with_tables, target).expect("the toolchain builds Rust POUs");
-            built.unwrap_or_else(|error| panic!("{target:?}: {error}"));
-            continue;
-        }
         let refused = build_for(&all, target).expect("the toolchain builds Rust POUs");
         let error = refused.err().expect("the build is refused").to_string();
         assert!(

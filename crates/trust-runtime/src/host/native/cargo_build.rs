@@ -667,13 +667,12 @@ fn rust_flags(package: &Package, toolchain: &Toolchain, target: Target) -> Vec<S
         format!("target-cpu={cpu}"),
         "-C".into(),
         format!("target-feature={features}"),
+        // The compiler would make a table of the texts that a `match` chooses from: a constant with
+        // addresses, which a module does not hold (specification 48 RU-13).
+        "-C".into(),
+        "jump-tables=no".into(),
         format!("--remap-path-prefix={}=.", package.work.display()),
     ];
-    // The compiler would make a table of the texts that a `match` chooses from: a constant with
-    // addresses, which a CPU's module does not hold (specification 48 RU-13).
-    if target != Target::Wasm {
-        flags.extend(["-C".to_string(), "jump-tables=no".into()]);
-    }
     // Of several folders that hold a file, the compiler takes the last one's name: a library's crate may
     // lie inside the project's.
     flags.extend(package.crates.iter().map(|krate| {
