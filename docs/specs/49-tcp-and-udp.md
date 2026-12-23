@@ -1079,7 +1079,10 @@ The runtime's writes into the blocks are changes of the cycle they precede, from
 - The bytes it writes into `RxBuffer` are one change of kind 8, a write of part of a variable: the
   path of the variable that the block's reference names, as the debugger names it, its type's
   name, the offset 0, and the bytes written. That variable is the array of bytes that starts where
-  the reference points and holds its extent, such as `P1.Rx`, `P1.Frame.Data` or `P1.Rows[2]`.
+  the reference points and holds its extent, such as `P1.Rx`, `P1.Frame.Data` or `P1.Rows[2]`; one in
+  a method's `VAR_STAT` has the path of specification 44 §5.7, `P1.Cell.__STAT::Station::Run::Rx`. A
+  buffer that lies deeper than a path leads, more than 32 steps inside its variable, has none, and the
+  recording keeps nothing of its bytes.
 - A `UdpSocket` is recorded the same way: the bytes of the datagram it writes, cut to the buffer
   (§6 item 2), are the one change of kind 8, and a datagram without bytes makes none. `Received`,
   `Truncated`, `FromHost` and `FromPort` are outputs like the others, so a datagram without bytes

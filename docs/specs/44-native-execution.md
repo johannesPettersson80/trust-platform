@@ -688,8 +688,16 @@ name a member of a structure, union, function block, class or program instance (
 inherited members included, its hidden `__BASE` and `__CLASS` not), and each index list an element
 of an array in row-major order within its declared bounds; an index list of an open array's type
 (the sentinel bounds of §5.8) names nothing, as its elements and their bounds are the caller's
-array's (§7.3); a path outside the program is refused with its reason. A walk of the type table finds every function block and class instance where it is
-declared, the elements of an array of instances in row-major order. The private state of a library block, which no program
+array's (§7.3); a path outside the program is refused with its reason. A walk of the type table finds
+every function block and class instance where it is declared, the elements of an array of instances in
+row-major order. A function block's and a class's instance also holds its methods' `VAR_STAT` variables
+(specification 01 §3), an inherited method's too: they are members of its type named
+`__STAT::<owner>::<method>::<name>`, and a function's are globals named `__STAT::<function>::<name>`, the
+owner with its namespace. A path and a walk lead into them under these names, and the lists of
+variables leave them out. (Until 23 December 2026, checklist G940, no walk led into a function block's:
+a TCP, UDP, S7, EtherNet/IP or link block in a method's `VAR_STAT` exchanged nothing and reported no
+error, and an alarm there was never shown.) A path has at most 32 steps after its variable's name, and a
+walk goes as deep. The private state of a library block, which no program
 declares (a timer's start time, the memory of `R_TRIG`, IEC §6.6.3.5.3), is in the type table's
 member list, for its layout, and has no symbol, as the runtime does not name it either. A program
 instance also holds what its program does not declare: each method's `VAR_STAT` variables
@@ -2224,8 +2232,8 @@ section names an instance by its number in the family that calls it.
 
 **The instances and their order.** The build lists for a family every instance of its kinds, and of
 the blocks derived from them, that the program's variables hold: a variable itself, or the part of
-one to which at most 32 steps lead, each into a member of a structure or a block or to an element of
-an array. An instance inside another of the family is not listed: the block that holds it runs it.
+one to which at most 32 steps lead, each into a member of a structure or a block, a method's `VAR_STAT`
+among them (§5.7), or to an element of an array. An instance inside another of the family is not listed: the block that holds it runs it.
 The build refuses an instance of the family that lies deeper, naming it; today's engines leave such a
 block without effect. A derived block may declare a variable with the name of a private one of its
 base (specification 09 §5.4): two instances then have one path, and their links one name, as with
@@ -2749,9 +2757,9 @@ lifecycle call outside an online change is the program's fault (specification 11
   that area; its reserved bytes are 0.
 - **Each instance's place:** its variable is a program instance's own variable or a global. Its path
   is that variable's name and then at most 32 steps, `.` and a member's name or `[i,j]` and an
-  element's indices in decimal, which lead through `TYPES` to the record's area, offset and type; a
-  hidden member (`__BASE`) and a property's alias are no steps, and of two members with one name the
-  step is the one whose bytes hold the instance. This check reads the types on the
+  element's indices in decimal, which lead through `TYPES` to the record's area, offset and type; the
+  compiler's own members (`__BASE`, `__CLASS`) and a property's alias are no steps, and of two members
+  with one name the step is the one whose bytes hold the instance. This check reads the types on the
   path and no other value of the program, so its work grows with the tables and not with the
   program's arrays (specification 34 LOAD-04).
 - **Their order:** an instance comes after the one before it in its family in NX-24's order, and when

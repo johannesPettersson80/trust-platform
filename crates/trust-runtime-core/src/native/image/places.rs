@@ -7,6 +7,7 @@ use super::{
     type_kind, Image, MemberDetail, SymbolRecord, TypeRecord, MEMBER_ALIAS, MEMBER_BYTES, NONE,
     SYMBOL_PROGRAM,
 };
+use crate::native::steps::{is_step, split_name};
 use crate::native::values::Types;
 
 /// The most steps from a variable to an instance in it (NX-24).
@@ -109,8 +110,8 @@ fn part_at(types: &Types<'_>, variable: &SymbolRecord, steps: &str, target: u32)
 
 /// The member of the structure or block `ty` whose name `text` begins with and whose bytes hold the
 /// one at `target` of `ty`, at its offset in `ty`, and the text after the name: a derived block may
-/// have two of one name, its own and a private one of its base. A hidden member and a property's alias
-/// are none.
+/// have two of one name, its own and a private one of its base. The compiler's own members and a
+/// property's alias are none.
 fn member<'t>(
     types: &Types<'_>,
     ty: &TypeRecord,
@@ -121,8 +122,8 @@ fn member<'t>(
         ty.kind,
         type_kind::STRUCT | type_kind::UNION | type_kind::FUNCTION_BLOCK | type_kind::CLASS
     );
-    let (name, rest) = text.split_at(text.find(['.', '[']).unwrap_or(text.len()));
-    if !has_members || name.starts_with("__") {
+    let (name, rest) = split_name(text);
+    if !has_members || !is_step(name) {
         return None;
     }
     let member = types

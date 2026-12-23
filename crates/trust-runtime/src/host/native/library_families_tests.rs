@@ -229,12 +229,35 @@ END_CONFIGURATION
     assert_eq!(variable("Shared"), "SHARED");
     assert!(warned.is_empty(), "{warned:?}");
 
+    assert_eq!(places(family), walked(&mut prepared));
+}
+
+/// The path, the place and the type of each instance of `family`.
+fn places(family: &ProgramFamily) -> Vec<(String, Place, u32)> {
+    let instances = family.instances.iter().cloned();
+    instances
+        .map(|instance| {
+            let Instance {
+                path,
+                area,
+                offset,
+                ty,
+                ..
+            } = instance;
+            (path, Place::Area { area, offset }, ty.0)
+        })
+        .collect()
+}
+
+/// As [`places`], the clients and servers that the kernel's walk finds in the image of `prepared`, by
+/// which today's engines find their blocks.
+fn walked(prepared: &mut Prepared<'_>) -> Vec<(String, Place, u32)> {
     let Prepared {
         front,
         model,
         generated,
         ..
-    } = &mut prepared;
+    } = prepared;
     let tables = service_table::program_tables(front, model, generated, Target::Aarch64);
     let tables = tables.expect("the tables");
     let image = Image::parse(&tables).expect("the image");
@@ -248,21 +271,86 @@ END_CONFIGURATION
         Walk::Skip
     })
     .expect("the walk");
-    let found: Vec<_> = family
-        .instances
-        .iter()
-        .map(|instance| {
-            let Instance {
-                path,
-                area,
-                offset,
-                ty,
-                ..
-            } = instance.clone();
-            (path, Place::Area { area, offset }, ty.0)
-        })
-        .collect();
-    assert_eq!(found, walked);
+    walked
+}
+
+/// NX-24 and specification 44 §5.7: the `VAR_STAT` of a method lies in each instance of its block, an
+/// inherited method's too, a program's method's in the program instance and a function's among the
+/// globals, so the program holds the blocks there. Worked by hand: `Line` declares the client `Up` in
+/// `Run`, and `Long` extends it with the server `Down` in `Serve`, so `Long` holds both, the base's first.
+/// Catches a block that the build leaves out without a word, so that no scan ever serves it.
+#[test]
+fn a_block_in_a_method_s_static_variables_is_one_of_the_family_s() {
+    let front = front(
+        "NAMESPACE Cell
+FUNCTION_BLOCK Line
+METHOD PUBLIC Run
+VAR_STAT
+    Up : Comm.Client;
+END_VAR
+END_METHOD
+END_FUNCTION_BLOCK
+END_NAMESPACE
+FUNCTION_BLOCK Long EXTENDS Cell.Line
+METHOD PUBLIC Serve
+VAR_STAT
+    Down : Comm.Server;
+END_VAR
+END_METHOD
+END_FUNCTION_BLOCK
+FUNCTION Ask : BOOL
+VAR_STAT
+    Once : Comm.Client;
+END_VAR
+Ask := FALSE;
+END_FUNCTION
+PROGRAM Main
+VAR
+    Lines : ARRAY[1..2] OF Cell.Line;
+    Last : Long;
+    asked : BOOL;
+END_VAR
+METHOD PRIVATE Own
+VAR_STAT
+    Mine : Comm.Client;
+END_VAR
+END_METHOD
+Lines[1].Run();
+Last.Serve();
+Own();
+asked := Ask();
+END_PROGRAM
+CONFIGURATION Cell1
+RESOURCE Station ON PLC
+TASK T (INTERVAL := T#10ms, PRIORITY := 1);
+PROGRAM P1 WITH T : Main;
+END_RESOURCE
+END_CONFIGURATION
+",
+    );
+    let library = sockets(PORT);
+    let mut prepared = prepared(&front);
+    let (families, warned) =
+        of_program(std::slice::from_ref(&library), &front, &mut prepared.model)
+            .expect("the family");
+    let [family] = families.as_slice() else {
+        panic!("one family of the program");
+    };
+    let paths: Vec<_> = family.instances.iter().map(|one| &*one.path).collect();
+    assert_eq!(
+        paths,
+        [
+            "P1.Lines[1].__STAT::Cell.Line::Run::Up",
+            "P1.Lines[2].__STAT::Cell.Line::Run::Up",
+            "P1.Last.__STAT::Cell.Line::Run::Up",
+            "P1.Last.__STAT::Long::Serve::Down",
+            "P1.__STAT::Main::Own::Mine",
+            "__STAT::Ask::Once",
+        ]
+    );
+    assert_eq!(family.counts(), [5, 1]);
+    assert!(warned.is_empty(), "{warned:?}");
+    assert_eq!(places(family), walked(&mut prepared));
 }
 
 /// NX-25: a member's number is its place in the list that the type table gives the instance's own type,

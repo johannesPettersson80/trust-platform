@@ -187,7 +187,7 @@ pub(super) fn check_elf(
 }
 
 /// As [`check_elf`], for a WebAssembly module whose data has the pieces `pieces` and whose call graph is
-/// `graph`.
+/// `graph`. It has a place of its own, so its constants may hold addresses.
 pub(super) fn check_wasm(
     pieces: &[&str],
     graph: &CallGraph,
@@ -198,7 +198,7 @@ pub(super) fn check_wasm(
     for (raw, section) in pieces.iter().copied().filter_map(wasm_writable) {
         written.note(raw, section, pointer_calls);
     }
-    check(written, graph, pointer_calls, rust)
+    check(written, graph, None, rust)
 }
 
 /// What a module with the calls `graph` whose functions `users` use constants with addresses breaks of
@@ -230,11 +230,12 @@ fn address_refusal(
 
 /// Refuses a linked module, with the writable data `written` and the call graph `graph`, that can panic
 /// or breaks RU-13, RU-17 or RU-18, before it can be written to a program image (48 RU-45): the CPU's
-/// module and the WebAssembly target's alike.
+/// module and the WebAssembly target's alike. `constants` says who uses a constant with addresses, for a
+/// module that may hold none.
 fn check(
     written: WritableData,
     graph: &CallGraph,
-    pointer_calls: Option<&PointerCalls>,
+    constants: Option<&PointerCalls>,
     rust: RustCode<'_>,
 ) -> Result<(), NativeError> {
     let calls = super::panics::panic_calls(graph);
@@ -242,7 +243,7 @@ fn check(
         let refusal = super::panics::refusal(&calls, |function| rust.part(function));
         return Err(NativeError::Module(refusal));
     }
-    let users = pointer_calls.filter(|_| written.addresses);
+    let users = constants.filter(|_| written.addresses);
     let mut broken: Vec<String> = users
         .and_then(|calls| address_refusal(&calls.address_users, graph, rust))
         .into_iter()

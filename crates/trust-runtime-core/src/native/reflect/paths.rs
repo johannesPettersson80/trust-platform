@@ -11,6 +11,7 @@ use super::{element_count, kind, unaliased, Located, MAX_DEPTH};
 use crate::error::RuntimeError;
 use crate::native::image::{Image, SymbolRecord, NONE};
 use crate::native::memory::{write_type_name, Place};
+use crate::native::steps::is_step;
 use crate::native::values::{damaged, Types};
 
 /// The path of the variable, member or element at `at`, which
@@ -162,7 +163,7 @@ fn descend(
             for detail in types.members(&record)? {
                 let name = types.string(detail.name)?;
                 let width = types.get(detail.type_index)?.size;
-                if name.starts_with("__")
+                if !is_step(name)
                     || within < detail.offset
                     || within - detail.offset >= width.max(1)
                 {

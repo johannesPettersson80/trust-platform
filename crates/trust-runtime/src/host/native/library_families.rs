@@ -10,6 +10,7 @@ use trust_plc_decl::family::{Access, Member as Named};
 use trust_plc_decl::DataType;
 use trust_runtime_core::components::Component;
 use trust_runtime_core::native::image::{SYMBOL_CONSTANT, SYMBOL_INPUT, SYMBOL_IN_OUT};
+use trust_runtime_core::native::steps::is_step;
 use trust_syntax::syntax::SyntaxKind;
 
 use super::emit::{elementary, find_pou};
@@ -486,11 +487,11 @@ impl Search<'_, '_> {
     }
 }
 
-/// The members of `ty` that a path or a library's code can name, each with its number (NX-25): no hidden
-/// one of the compiler's, such as `__CLASS`.
+/// The members of `ty` that a path or a library's code can name, each with its number (NX-25): none of the
+/// compiler's own, such as `__CLASS`.
 fn members<'t>(types: &'t Types<'_>, ty: Ty) -> impl Iterator<Item = (u32, &'t Member)> {
     let members = (0_u32..).zip(types.info(ty).members());
-    members.filter(|(_, member)| !member.name.starts_with("__"))
+    members.filter(|(_, member)| is_step(&member.name))
 }
 
 /// The elements of an array of the dimensions `dims`, which its type counts in 32 bits.

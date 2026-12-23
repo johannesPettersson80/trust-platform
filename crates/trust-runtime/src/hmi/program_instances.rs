@@ -118,6 +118,42 @@ END_PROGRAM
             .collect()
     }
 
+    /// Specification 40, §5 item 1, and specification 44 §5.7: an alarm that a method keeps in its
+    /// `VAR_STAT` is one of the program's, held by the block that the method belongs to. Catches an
+    /// alarm that is raised in the program and shown nowhere.
+    #[test]
+    fn an_alarm_in_a_methods_static_variables_is_found() {
+        let source = "
+FUNCTION_BLOCK Alarm
+VAR_OUTPUT
+    Active : BOOL;
+END_VAR
+END_FUNCTION_BLOCK
+
+FUNCTION_BLOCK Pump
+METHOD PUBLIC Watch
+VAR_STAT
+    Jammed : Alarm;
+END_VAR
+    Jammed();
+END_METHOD
+END_FUNCTION_BLOCK
+
+PROGRAM Main
+VAR
+    Feed : Pump;
+END_VAR
+    Feed.Watch();
+END_PROGRAM
+";
+        let harness = TestHarness::from_source(source).expect("the program compiles");
+        let found = harness
+            .runtime()
+            .with_program_view(|program| paths(&instances_of(program, "Alarm", 100)));
+        let alarm = "Main.Feed.__STAT::Pump::Watch::Jammed".to_string();
+        assert_eq!(found, [(alarm, Some("Main.Feed".to_string()))]);
+    }
+
     /// Specification 40, §5 items 1 and 5: every alarm, a derived one too, once where it is
     /// declared, with the instance nearest above it that holds it as its equipment; a reference
     /// to an instance finds nothing again. Catches a walk that misses a derived block, lists an

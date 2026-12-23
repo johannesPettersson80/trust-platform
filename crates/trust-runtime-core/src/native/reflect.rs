@@ -13,6 +13,7 @@ use super::image::{
     type_kind as kind, Image, SymbolRecord, TypeRecord, NONE, SYMBOL_CONSTANT, SYMBOL_PROGRAM,
 };
 use super::memory::{symbol_place, Place};
+use super::steps::{is_name, is_step, split_name};
 use super::values::Types;
 use crate::error::RuntimeError;
 
@@ -89,19 +90,18 @@ enum Step<'p> {
 }
 
 /// The steps of `path`: names joined by `.`, each name followed by any number of index lists
-/// `[i, j]`; spaces around an index are allowed.
+/// `[i, j]`; spaces around an index are allowed. A `VAR_STAT` has its name in the image ([`is_step`]).
 fn steps(path: &str) -> Result<Vec<Step<'_>>, PathError> {
     let syntax = || PathError::Syntax(SmolStr::new(path));
     let mut steps = Vec::new();
     let mut rest = path;
     loop {
-        let end = rest.find(['.', '[']).unwrap_or(rest.len());
-        let name = &rest[..end];
-        if name.is_empty() || !name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_') {
+        let (name, after) = split_name(rest);
+        if !is_name(name) {
             return Err(syntax());
         }
         steps.push(Step::Member(name));
-        rest = &rest[end..];
+        rest = after;
         while let Some(after) = rest.strip_prefix('[') {
             let close = after.find(']').ok_or_else(syntax)?;
             let indices = after[..close]
@@ -396,7 +396,7 @@ fn member_with_flags(
     // A property's alias reads and writes the member its GET returns (specification 44 §5.8).
     for detail in types.members_and_aliases(&record)? {
         let member_name = types.string(detail.name)?;
-        if !member_name.starts_with("__") && member_name.eq_ignore_ascii_case(name) {
+        if is_step(member_name) && member_name.eq_ignore_ascii_case(name) {
             let at = Located {
                 place: located.place.at(detail.offset),
                 type_index: detail.type_index,
@@ -547,7 +547,7 @@ pub fn leaf_type(
                 let mut inner = None;
                 for detail in types.members(&record)? {
                     let width = types.get(detail.type_index)?.size;
-                    if !types.string(detail.name)?.starts_with("__")
+                    if is_step(types.string(detail.name)?)
                         && offset >= detail.offset
                         && offset - detail.offset < width.max(1)
                     {
@@ -698,7 +698,8 @@ pub enum Walk {
 /// Visits every function block and class instance of the program, with its path and place, in
 /// declaration order: each program instance's own variables, then the globals, and in each the
 /// members of structures, the elements of arrays (`Pumps[1]`, in row-major order) and the members of
-/// instances the visitor descends into. A program instance itself is not visited.
+/// instances the visitor descends into, a method's `VAR_STAT` among them. A program instance itself is
+/// not visited.
 ///
 /// # Errors
 ///
@@ -844,7 +845,7 @@ impl Walker<'_, '_> {
     ) -> Result<(), RuntimeError> {
         for detail in self.types.members(record)? {
             let name = self.types.string(detail.name)?;
-            if name.starts_with("__") {
+            if !is_step(name) {
                 continue;
             }
             let member_path = alloc::format!("{path}.{name}");
