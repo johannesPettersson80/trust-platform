@@ -20,7 +20,7 @@ import { Actions } from "./ActionButton";
 import type { Bridge } from "./bridge";
 import { ValueInput } from "./Field";
 import { findSettings, keyOf, type Settings, type SettingsDrafts, useSettings } from "./settings";
-import type { Setting, SettingsSection } from "./settingsTypes";
+import type { Setting, SettingsProblem, SettingsSection } from "./settingsTypes";
 import type { Action } from "./types";
 
 /** From this many settings on, a search helps more than it takes room. */
@@ -57,7 +57,6 @@ export function SettingsView({
       arrange({ query: find });
     }
     // Only a new request to find something changes what the user looks at.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [find]);
   if (answer === undefined) {
     return settings.trouble === undefined ? (
@@ -533,13 +532,20 @@ function Secret({
     return (
       <span className="secret-saved">
         <span>Saved</span>
-        <button type="button" id={id} className="link" onClick={() => setReplacing(true)}>
+        <button
+          type="button"
+          id={id}
+          className="link"
+          aria-label={`Replace ${name}`}
+          onClick={() => setReplacing(true)}
+        >
           Replace
         </button>
         {setting.removable && (
           <button
             type="button"
             className="link"
+            aria-label={`Remove ${name}`}
             onClick={() => settings.restructure(section, setting.id, "remove")}
           >
             Remove
@@ -595,8 +601,7 @@ function SaveBar({
   root: React.RefObject<HTMLDivElement | null>;
   onAction: (action: Action) => void;
 }) {
-  const { answer, draft, saving, saved, undone } = settings;
-  const [asking, setAsking] = React.useState(false);
+  const { answer, asking, draft, saving, saved, undone } = settings;
   const changes = new Set(draft.changes.map(({ document, id }) => keyOf(document, id))).size;
   if (changes === 0 && saved === undefined && undone === undefined) {
     return null;
@@ -609,11 +614,10 @@ function SaveBar({
           {undone === undefined && (
             <>
               <strong>Saved</strong>
-              {/* A chip keeps no earlier settings to go back to. */}
-              {answer?.owner !== "chip" && (
+              {saved?.undo !== undefined && (
                 <button type="button" className="button" onClick={settings.undo}>
                   <Undo2 size={14} aria-hidden="true" />
-                  Undo
+                  {saved.undo.label}
                 </button>
               )}
             </>
@@ -643,14 +647,11 @@ function SaveBar({
               type="button"
               className="button primary"
               autoFocus
-              onClick={() => {
-                setAsking(false);
-                settings.save();
-              }}
+              onClick={() => settings.save(true)}
             >
               {question.confirm}
             </button>
-            <button type="button" className="button" onClick={() => setAsking(false)}>
+            <button type="button" className="button" onClick={settings.keepEditing}>
               {question.cancel}
             </button>
           </div>
@@ -663,10 +664,10 @@ function SaveBar({
       {wrong !== undefined ? (
         <button type="button" className="link problem-link" onClick={() => reveal(settings, wrong, root.current)}>
           <CircleAlert size={14} aria-hidden="true" />
-          Show what needs a correction
+          {whatIsWrong(settings, wrong)}
         </button>
       ) : (
-        <p>{answer?.effect}</p>
+        <p role="status">{undone?.text ?? answer?.effect}</p>
       )}
       <div className="form-buttons">
         <span>{changes === 1 ? "1 change" : `${changes} changes`}</span>
@@ -679,7 +680,7 @@ function SaveBar({
           className="button primary"
           disabled={!canSave(settings)}
           aria-busy={saving}
-          onClick={() => (question === undefined ? settings.save() : setAsking(true))}
+          onClick={() => settings.save()}
         >
           {saving && <LoaderCircle size={15} aria-hidden="true" />}
           Save
@@ -691,6 +692,13 @@ function SaveBar({
 
 function canSave({ answer, draft, saving }: Settings): boolean {
   return !saving && draft.changes.length > 0 && !(answer?.problems.some(({ id }) => id !== undefined) ?? true);
+}
+
+/** What a refused setting needs, after its name: the setting itself may be out of sight. */
+function whatIsWrong({ answer }: Settings, { document, id, text }: SettingsProblem): string {
+  const sections = answer?.sections.filter((section) => section.document === document) ?? [];
+  const label = sections.flatMap(({ nodes }) => flat(nodes)).find((node) => node.id === id)?.label;
+  return label === undefined ? text : `${label}: ${text}`;
 }
 
 /** Opens the section of the setting that a reader refused, and brings the setting into view. */

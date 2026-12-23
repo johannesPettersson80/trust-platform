@@ -416,6 +416,8 @@ export interface Runtime {
   cycle?: string;
   /** Where it is reached. */
   address?: string;
+  /** Which file of its project has a mistake that belongs to no single device. */
+  mistake?: string;
   /** Whether Run and Debug use it. */
   run_target: boolean;
   /** What stands under its name whatever is around it. */

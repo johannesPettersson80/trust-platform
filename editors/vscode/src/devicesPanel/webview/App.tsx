@@ -220,6 +220,8 @@ export function App({ bridge }: { bridge: Bridge }) {
           setMemory(message.memory);
         } else if (message.type === "refresh") {
           engine.refresh();
+        } else if (message.type === "say") {
+          engine.say(message.notice);
         } else if (message.type === "equipment") {
           setEquipment((before) => equipmentAfter(before, message));
           if (message.details === undefined && message.error === undefined && message.applied === undefined) {
@@ -233,7 +235,6 @@ export function App({ bridge }: { bridge: Bridge }) {
           heard.current.openPane({ kind: message.pane });
         }
       }),
-    // eslint-disable-next-line react-hooks/exhaustive-deps
     [bridge],
   );
   React.useEffect(() => {

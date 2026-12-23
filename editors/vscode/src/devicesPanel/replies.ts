@@ -9,6 +9,8 @@ type Values = Record<string, unknown>;
 /** The members of the server's replies that the host reads; it passes everything on. */
 export interface Reply {
   readonly view?: { readonly project?: { readonly root?: string } };
+  /** What came of an action, in words for the user. */
+  readonly notice?: { readonly text?: string };
   readonly effects?: readonly HostEffect[];
   /** The action runs on: what comes of it is among the `operations_done` of a later view. */
   readonly pending?: { readonly operation: string };

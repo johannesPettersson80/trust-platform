@@ -251,6 +251,7 @@
 .tile .tile-note {
   color: var(--muted);
   font-size: 12px;
+  white-space: normal;
 }
 
 .tile .tile-note[data-tone="ok"],
@@ -313,8 +314,8 @@
 }
 
 .fact .quiet-icon {
-  width: 22px;
-  height: 22px;
+  width: 24px;
+  height: 24px;
   margin: -4px -4px -4px 2px;
   vertical-align: middle;
 }

@@ -97,6 +97,7 @@ export function PlcCard({
 }) {
   const services = (runtime.services ?? []).filter((service) => !service.hidden);
   const place = runtime.sub ?? computer?.short;
+  const { mistake } = runtime;
   // The step beside them takes the room of one or two.
   const most = runtime.next === undefined ? 3 : 1;
   return (
@@ -104,11 +105,11 @@ export function PlcCard({
       className="card plc"
       data-selected={selected}
       data-dimmed={runtime.dimmed === true}
-      data-tone={runtime.state.tone}
+      data-tone={mistake === undefined ? runtime.state.tone : "error"}
     >
       <Cover
         id={runtime.id}
-        label={`${runtime.name}, ${runtime.state.word}`}
+        label={[runtime.name, runtime.state.word, mistake].filter(Boolean).join(", ")}
         selected={selected}
         onSelect={onSelect}
       />
@@ -123,8 +124,14 @@ export function PlcCard({
           </span>
         )}
         <StatePill pill={runtime.state} extra={runtime.cycle} />
-        {(runtime.address ?? runtime.container_chip) !== undefined && (
-          <span className="card-address">{runtime.address ?? runtime.container_chip}</span>
+        {mistake === undefined ? (
+          (runtime.address ?? runtime.container_chip) !== undefined && (
+            <span className="card-address">{runtime.address ?? runtime.container_chip}</span>
+          )
+        ) : (
+          <span className="card-mistake" title={mistake}>
+            {mistake}
+          </span>
         )}
       </div>
       {runtime.run_target && (

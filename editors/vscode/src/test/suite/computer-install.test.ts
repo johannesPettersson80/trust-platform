@@ -415,15 +415,24 @@ suite("Install over SSH", function () {
   });
 
   test("an update asks for the computer's address and uses it trimmed", async () => {
-    // Catches a typed address that keeps its spaces or that the extension checks.
+    // Catches a typed address that keeps its spaces or that the extension checks, and an update that stops the programs
+    // of a computer without a question.
     playScenario({
       computer: {
         actions: [{ print: { result: "failed", step: "connect", error: "The computer did not answer." } }],
         exit: 1,
       },
     });
+    const box = (options: vscode.InputBoxOptions): string => (options.prompt === ADDRESS_PROMPT ? "  10.0.0.9:2222 " : "pi");
+    await withDialogs({ box, warning: () => undefined }, async (dialogs) => {
+      await vscode.commands.executeCommand("trust-lsp.computer.update");
+      assert.deepStrictEqual(runsOf("computer"), [], "without a yes nothing stops");
+      const [asked] = dialogs.warnings;
+      assert.strictEqual(asked?.message, "Update truST on 10.0.0.9:2222?");
+      assert.match(String(asked?.options?.detail), /^Every program that runs there stops\. Download each one again/);
+    });
     await withDialogs(
-      { box: (options) => (options.prompt === ADDRESS_PROMPT ? "  10.0.0.9:2222 " : "pi") },
+      { box, warning: () => "Update truST" },
       async (dialogs) => {
         await vscode.commands.executeCommand("trust-lsp.computer.update");
         assert.deepStrictEqual(dialogs.boxes.map((box) => box.prompt), [

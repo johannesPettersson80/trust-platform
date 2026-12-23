@@ -95,6 +95,9 @@ async function showInstalledRuntime(
   for (const effect of reply.effects ?? []) {
     await effects.run(effect);
   }
+  if (reply.notice?.text) {
+    void vscode.window.showWarningMessage(reply.notice.text);
+  }
 }
 
 class DevicesPanel {
@@ -167,17 +170,19 @@ class DevicesPanel {
     return project === undefined || project === this.project;
   }
 
-  /** An action that the extension itself asks for; what it selects is shown. */
+  /** An action that the extension itself asks for, to its end; what it selects is shown, and what it says. */
   async perform(op: { action: string; payload: object }): Promise<void> {
-    const reply = (await this.ask("act", { op, values: {} })) as Reply & {
+    const reply = (await this.ask("act", { op, values: {}, wait: true })) as Reply & {
       readonly ok?: boolean;
-      readonly notice?: { readonly text?: string };
       readonly trouble?: string;
     };
     if (reply.ok === false) {
       throw new Error(reply.trouble || reply.notice?.text);
     }
     this.post({ type: "refresh" });
+    if (reply.notice !== undefined) {
+      this.post({ type: "say", notice: reply.notice });
+    }
     for (const effect of reply.effects ?? []) {
       if (effect.kind === "select") {
         this.post({ type: "show", item: effect.item });
@@ -366,7 +371,7 @@ class DevicesPanel {
   /** The computers that an earlier release kept here move into the project, once. */
   private async takeOver(): Promise<void> {
     const computers = this.context.workspaceState.get<unknown[]>(FORMER_COMPUTERS);
-    if (this.project !== undefined && computers !== undefined) {
+    if (this.project && computers !== undefined) {
       await this.perform({ action: "computer.adopt", payload: { computers } });
       await this.context.workspaceState.update(FORMER_COMPUTERS, undefined);
     }

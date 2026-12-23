@@ -18,6 +18,8 @@ import type { Action } from "./types";
 /** What the user did with the settings of one item. */
 export interface SettingsDraft {
   changes: SettingsChange[];
+  /** The texts that the changes were made on, as the answer of that moment named them. */
+  revision?: string;
   /** What was typed, by setting, while Rust has not answered it. */
   typed: Record<string, string>;
   /** The section that is open. */
@@ -42,9 +44,11 @@ export interface Settings {
   trouble?: string;
   draft: SettingsDraft;
   saving: boolean;
+  /** Whether the question before the save is shown. */
+  asking: boolean;
   /** What was saved last, until the next change. */
-  saved?: { next: Action[] };
-  /** What `Undo` did, or why it could not. */
+  saved?: { next: Action[]; undo?: Action };
+  /** What `Undo` did, why it could not, or what became of changes whose file changed. */
   undone?: { text: string; ok: boolean };
   /** The problems that no setting shows. */
   problems: SettingsProblem[];
@@ -56,7 +60,10 @@ export interface Settings {
   restructure(section: SettingsSection, id: string, op: "add" | "remove", value?: string): void;
   arrange(change: Partial<Pick<SettingsDraft, "section" | "open" | "query">>): void;
   discard(): void;
-  save(): void;
+  /** Saves; what stops a program asks first, and is `confirmed` by the answer to that. */
+  save(confirmed?: boolean): void;
+  /** Takes the question before the save away. */
+  keepEditing(): void;
   undo(): void;
   /** Takes the last save's message away. */
   settle(): void;
@@ -74,6 +81,7 @@ export function useSettings(
   const [answer, setAnswer] = React.useState<SettingsAnswer | undefined>(undefined);
   const [trouble, setTrouble] = React.useState<string | undefined>(undefined);
   const [saving, setSaving] = React.useState(false);
+  const [asking, setAsking] = React.useState(false);
   const [saved, setSaved] = React.useState<Settings["saved"]>(undefined);
   const [undone, setUndone] = React.useState<Settings["undone"]>(undefined);
   const [draft, setDraftState] = React.useState<SettingsDraft>(() => drafts.get(name) ?? NOTHING);
@@ -97,12 +105,12 @@ export function useSettings(
     async (mode: "open" | "preview" | "save", more: object = {}): Promise<SettingsAnswer | undefined> => {
       const own = ++round.current;
       window.clearTimeout(timer.current);
-      const { changes } = latest.current.draft;
+      const { changes, revision = latest.current.answer?.revision } = latest.current.draft;
       try {
         const reply = await bridge.call<SettingsAnswer>("settings", {
           item,
           mode,
-          ...(mode === "open" ? {} : { revision: latest.current.answer?.revision, changes }),
+          ...(mode === "open" ? {} : { revision, changes }),
           ...more,
         });
         if (own !== round.current) {
@@ -118,6 +126,22 @@ export function useSettings(
         }
         setAnswer(reply);
         latest.current.answer = reply;
+        if (mode !== "open") {
+          const { draft } = latest.current;
+          const back = reply.taken_back;
+          if (back !== undefined) {
+            const stays = (document: string) => !back.documents.includes(document);
+            const changes = draft.changes.filter(({ document }) => stays(document));
+            const typed = Object.entries(draft.typed).filter(([key]) => stays(key.split("\n")[0]));
+            setUndone({ text: back.text, ok: false });
+            setDraft({ ...draft, changes, typed: Object.fromEntries(typed) });
+            return changes.length > 0 ? await again.current("preview") : reply;
+          }
+          // The changes stand on the text of this answer from now on.
+          if (mode === "preview") {
+            setDraft({ ...draft, revision: reply.revision });
+          }
+        }
         return reply;
       } catch (error) {
         if (own === round.current) {
@@ -126,8 +150,10 @@ export function useSettings(
         return undefined;
       }
     },
-    [bridge, item],
+    [bridge, item, setDraft],
   );
+  const again = React.useRef(ask);
+  again.current = ask;
 
   /** Reads the project again and puts the user's changes on top of it. */
   const reload = React.useCallback(
@@ -155,7 +181,9 @@ export function useSettings(
   const changed = (next: SettingsDraft, wait: number) => {
     setSaved(undefined);
     setUndone(undefined);
-    setDraft(next);
+    setAsking(false);
+    const first = draft.changes.length === 0;
+    setDraft({ ...next, revision: first ? answer?.revision : draft.revision });
     window.clearTimeout(timer.current);
     round.current++;
     timer.current = window.setTimeout(
@@ -171,6 +199,7 @@ export function useSettings(
     trouble,
     draft,
     saving,
+    asking,
     saved,
     undone,
     problems: problems.filter(
@@ -230,23 +259,38 @@ export function useSettings(
     discard() {
       changed({ ...draft, changes: [], typed: {} }, 0);
     },
-    save() {
+    save(confirmed = false) {
+      // Rust writes nothing that stops a program without the user's yes.
+      if (!confirmed && answer?.asks !== undefined) {
+        setAsking(true);
+        return;
+      }
+      setAsking(false);
       setSaving(true);
-      void ask("save").then((reply) => {
+      void ask("save", { confirmed }).then((reply) => {
         setSaving(false);
         if (reply?.saved) {
           setDraft({ ...latest.current.draft, changes: [], typed: {} });
-          setSaved({ next: reply.next ?? [] });
+          setSaved({ next: reply.next ?? [], undo: reply.undo });
           onWritten(reply.item);
-        } else if (reply !== undefined && reply.problems.some(({ document }) => document === "")) {
-          // The file changed meanwhile: the changes stand on its new text from now on.
-          void ask("preview");
+        } else if (reply !== undefined && reply.taken_back === undefined) {
+          const changed = reply.problems.find(({ document }) => document === "");
+          if (changed !== undefined) {
+            // The file changed meanwhile: the changes stand on its new text from now on.
+            setUndone({ text: changed.text, ok: false });
+            void ask("preview");
+          }
         }
       });
     },
+    keepEditing: () => setAsking(false),
     undo() {
+      const op = saved?.undo?.op;
+      if (op?.kind !== "rust") {
+        return;
+      }
       void bridge
-        .call<ActReply>("act", { op: { action: "project.undo", payload: {} }, values: {} })
+        .call<ActReply>("act", { op: { action: op.action, payload: op.payload }, values: {} })
         .then((reply) => {
           setSaved(undefined);
           setUndone({ text: reply.notice?.text ?? "", ok: reply.ok });
@@ -260,7 +304,11 @@ export function useSettings(
       setUndone(undefined);
     },
     chooseRegistry() {
-      void ask("open", { pick: "registry" });
+      void ask("open", { pick: "registry" }).then((reply) => {
+        if (reply !== undefined && latest.current.draft.changes.length > 0) {
+          void ask("preview");
+        }
+      });
     },
   };
 }

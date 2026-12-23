@@ -256,6 +256,7 @@
   display: inline-flex;
   align-items: center;
   gap: 6px;
+  min-height: 24px;
   padding: 2px 4px;
   border: 0;
   border-radius: 5px;

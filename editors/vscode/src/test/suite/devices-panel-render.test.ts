@@ -292,16 +292,56 @@ suite("Devices & Connections page", function () {
     page.type(input, "press");
     await page.until("the checked change", () => modes().includes("preview"));
     const save = () => page.all(".save-bar .button").find((button) => nameOf(button) === "Save" && !button.disabled);
+    const question = () => page.words(".save-bar").includes(chipSettings.asks!.text);
     page.click(await page.until("Save", save));
-    await page.until("the question", () => page.words(".save-bar").includes(chipSettings.asks!.text));
+    await page.until("the question", question);
+    page.click(page.button("Cancel", ".save-bar"));
+    // The keys ask the same question as the button.
+    page.key("s", input, { ctrlKey: true });
+    await page.until("the question for the keys", question);
     page.click(page.button("Cancel", ".save-bar"));
     page.click(await page.until("Save again", save));
     assert.ok(!modes().includes("save"), "nothing is saved yet");
-    await page.until("the question again", () => page.words(".save-bar").includes(chipSettings.asks!.text));
+    await page.until("the question again", question);
     page.click(page.button("Save and restart", ".save-bar"));
-    await page.until("the save", () => modes().includes("save"));
+    const saved = await page.until("the save", () => page.asked.find(({ body }) => body.mode === "save"));
+    assert.strictEqual(saved.body.confirmed, true, "Rust saves nothing without the user's yes");
     await page.until("what comes next", () => page.words(".save-bar").includes("Saved"));
     assert.ok(!page.words(".save-bar").includes("Undo"), "a chip keeps no earlier settings");
+  });
+
+  test("unsaved changes stand on the text that they were made on", async () => {
+    // Specification 25 §5.9. Catches a preview that names the newest text as the one that the user edited, by which
+    // a change reaches the connection that has the place now, and a change that stays after Rust took it back.
+    const view = goldenView("simulator_running_with_connections");
+    const [runtime] = runtimesOf(view);
+    runtime.inspector.settings = true;
+    let revision = 1;
+    const back = { documents: ["device.toml"], text: "Your changes were taken back." };
+    const settings = () => page.asked.filter(({ command }) => command === "settings").map(({ body }) => body);
+    await open(view, ({ command, body }) => {
+      if (command !== "settings") {
+        return { ok: true, effects: [], refresh: "none" };
+      }
+      const now = { ...chipSettings, asks: undefined, revision: `${revision}` };
+      return body.mode === "open" || revision < 3 ? now : { ...now, taken_back: back };
+    });
+    await page.select(runtime.id, runtime.inspector.title);
+    page.click(page.all(".side [role=tab]").find((tab) => wordsOf(tab) === "Settings"));
+    const input = await page.until("the setting", () => page.one(".side .setting input"));
+    revision = 2;
+    page.type(input, "press");
+    const first = await page.until("the first look at the change", () => settings().find(({ mode }) => mode === "preview"));
+    assert.strictEqual(first.revision, "1", "it was made on the first text");
+    await new Promise((resolve) => setTimeout(resolve, 60));
+    page.type(input, "press 2");
+    const second = await page.until("the second look", () => settings().filter(({ mode }) => mode === "preview")[1]);
+    assert.strictEqual(second.revision, "2", "the first look put it on the second text");
+    revision = 3;
+    page.click(await page.until("Save", () => page.all(".save-bar .button").find((button) => nameOf(button) === "Save" && !button.disabled)));
+    await page.until("the message", () => page.words(".save-bar").includes(back.text));
+    assert.strictEqual((page.one(".side .setting input") as HTMLInputElement).value, "mixer");
+    assert.ok(!page.words(".save-bar").includes("1 change"), page.words(".save-bar"));
   });
 
   test("the traffic of a connection is shown as it was sent and can be kept", async () => {

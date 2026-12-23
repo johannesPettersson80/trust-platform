@@ -67,9 +67,13 @@ export interface SettingsAnswer {
   sections: SettingsSection[];
   problems: SettingsProblem[];
   saved: boolean;
+  /** The changes that were not made, because they would reach something else by now. */
+  taken_back?: { documents: string[]; text: string };
   /** The item that these settings are of from now on, when the save gave it another name. */
   item?: string;
   next?: Action[];
+  /** The button that takes the save back; a chip keeps no earlier settings. */
+  undo?: Action;
   choose_registry?: boolean;
   /** The question before a save that stops a program. */
   asks?: { text: string; confirm: string; cancel: string };

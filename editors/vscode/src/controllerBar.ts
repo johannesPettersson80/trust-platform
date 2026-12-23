@@ -1,3 +1,4 @@
+import { basename, isAbsolute, relative } from "path";
 import * as vscode from "vscode";
 
 import type { CompileGate } from "./compileGate";
@@ -82,6 +83,14 @@ export interface ControllerTarget {
   readonly absent?: SelectedController["absent"];
   readonly failure?: string;
   readonly projectRuntime?: boolean;
+  readonly pointedAt?: string;
+}
+
+/** Where a control was chosen when that was not the side panel: the project that Devices & Connections shows, and the
+ * control endpoint of the runtime that the user pointed at there. */
+export interface ControlOrigin {
+  readonly project?: string;
+  readonly endpoint?: string;
 }
 
 /** The selected target, the facts the bar was read from, and the bar or why there is none. */
@@ -124,14 +133,22 @@ export function debugSessionAt(endpoint: string | undefined): vscode.DebugSessio
   return runtimeLifecycleService.getAttachedSession(endpoint);
 }
 
-/** How many files of the project folder `folder` editors hold unsaved. */
-function unsavedFiles(folder: string | undefined): number {
+/** What the bar takes from the project in `folder`: its name, how many of its files editors hold unsaved, and where a
+ * control builds it. */
+function projectFacts(folder: string | undefined): Pick<ControllerTarget, "project" | "unsaved" | "folder"> {
   if (!folder) {
-    return 0;
+    return { project: "", unsaved: 0 };
   }
-  return vscode.workspace.textDocuments.filter(
-    (document) => document.isDirty && vscode.workspace.getWorkspaceFolder(document.uri)?.uri.fsPath === folder
-  ).length;
+  const workspace = vscode.workspace.getWorkspaceFolder(vscode.Uri.file(folder));
+  const unsaved = vscode.workspace.textDocuments.filter(({ isDirty, uri }) => {
+    const inside = relative(folder, uri.fsPath);
+    return isDirty && !inside.startsWith("..") && !isAbsolute(inside);
+  });
+  return {
+    project: displayProjectName(workspace?.uri.fsPath === folder ? workspace.name : basename(folder)),
+    unsaved: unsaved.length,
+    folder,
+  };
 }
 
 /** The newest bar of the selected target, read on every change the extension sees and, while the target runs or is
@@ -165,6 +182,19 @@ class ControllerModel {
   /** The newest view, if one was read. */
   current(): ControllerView | undefined {
     return this.latest;
+  }
+
+  /** The newest view as a control needs it that was chosen at `origin`: what it builds and sends is the project shown
+   * there, whichever editor is active. The Simulator runs the project that it was started with. */
+  async viewAt({ project, endpoint }: ControlOrigin): Promise<ControllerView | undefined> {
+    const view = this.latest;
+    if (!view || view.error || view.target.owner === "simulator") return view;
+    const target = {
+      ...view.target,
+      ...(project ? projectFacts(project) : {}),
+      ...(endpoint ? { pointedAt: endpoint } : {}),
+    };
+    return this.read(view.targets, target, view.selectionId);
   }
 
   /** The compile gate's reasons, which the bar's rules take in (§6.6). */
@@ -261,7 +291,6 @@ class ControllerModel {
     const process = selected.controller?.process ?? undefined;
     const launch = owner === "simulator" ? runtimeLifecycleService.getSimulatorSession() : undefined;
     const folder = (launch?.workspaceFolder?.uri ?? runtimeLifecycleService.runtimeConfigTarget())?.fsPath;
-    const workspace = folder ? vscode.workspace.getWorkspaceFolder(vscode.Uri.file(folder)) : undefined;
     const session = owner === "simulator" ? undefined : debugSessionAt(endpoint);
     // A managed runtime's token was stored when it started, and a debug session's is the one it attached with; a
     // connection keeps its own, and the language server names the Simulator's by its folder.
@@ -278,9 +307,7 @@ class ControllerModel {
       ...(process ? { process } : {}),
       debugging: session !== undefined,
       savedChange: this.savedChange,
-      project: displayProjectName(workspace?.name ?? ""),
-      unsaved: unsavedFiles(workspace?.uri.fsPath),
-      ...(folder ? { folder } : {}),
+      ...projectFacts(folder),
       gate: this.gate,
       ...(selected.controller?.absent ? { absent: selected.controller.absent } : {}),
       ...(selected.controller?.failure ? { failure: selected.controller.failure } : {}),

@@ -81,6 +81,8 @@ export interface Engine {
   browse?: BrowseView;
   /** Does what the button in `pane` says. */
   run(action: Action, values?: Record<string, unknown>, pane?: string): void;
+  /** Shows a notice at the pane that it names. */
+  say(notice: Notice): void;
   dismiss(notice: Notice): void;
   /** Forgets what was wrong in `pane`, which was closed. */
   leave(pane: string): void;
@@ -418,6 +420,7 @@ export function useEngine(bridge: Bridge, looking: Looking, shell: Shell): Engin
     pending,
     browse,
     run,
+    say,
     dismiss,
     leave,
     openBrowse,

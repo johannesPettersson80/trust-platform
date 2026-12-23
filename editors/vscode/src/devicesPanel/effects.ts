@@ -59,6 +59,7 @@ export type HostEffect =
   | { kind: "control"; target: Target; control: string }
   | { kind: "set_run_target"; target: Target }
   | { kind: "install_computer"; computer: string; ssh: string; name: string }
+  | { kind: "update_computer"; ssh: string }
   | { kind: "install_chip"; computer: string; chip: ChipInstall }
   | { kind: "forget_installation"; computer: string }
   | { kind: "new_project" | "open_example" }
@@ -157,6 +158,10 @@ export class Effects {
       case "install_computer":
         // It takes minutes: the computer's card says how far it is, and why it failed.
         void installOnComputer(this.context, effect, this.joined);
+        return DONE;
+      case "update_computer":
+        // It takes minutes, and its notification says how far it is.
+        void vscode.commands.executeCommand("trust-lsp.computer.update", { ssh: effect.ssh });
         return DONE;
       case "install_chip":
         void installOnChip(this.context, effect, String(values.password ?? ""), this.joined);
@@ -273,7 +278,7 @@ export class Effects {
     const selected = await select(SIMULATOR_RUNTIME_ID);
     return selected.failed
       ? selected
-      : outcomeOf(await runControllerControl("start", this.project()));
+      : outcomeOf(await runControllerControl("start", { project: this.project() }));
   }
 
   private async managed(
@@ -330,13 +335,14 @@ export class Effects {
     if (selected.failed) {
       return selected;
     }
+    const origin = { project: this.project(), endpoint: target.endpoint };
     if (controllerModel.current()?.bar?.session?.id === "connect") {
-      const connected = outcomeOf(await runControllerControl("connect"));
+      const connected = outcomeOf(await runControllerControl("connect", origin));
       if (connected.failed) {
         return connected;
       }
     }
-    return outcomeOf(await runControllerControl(control));
+    return outcomeOf(await runControllerControl(control, origin));
   }
 
   private showOutput(name: string, lines: readonly string[]): void {

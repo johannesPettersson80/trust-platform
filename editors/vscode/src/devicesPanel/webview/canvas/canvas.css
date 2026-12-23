@@ -286,7 +286,7 @@
   display: inline-flex;
   align-items: center;
   gap: 5px;
-  height: 22px;
+  height: 24px;
   padding: 0 9px;
   transform: translateY(-50%);
   border: 0;
@@ -304,9 +304,10 @@
   cursor: pointer;
 }
 
+/* A stronger ground would take the contrast from the words. */
 .dc button.chip:hover,
 .chip[data-selected="true"] {
-  background: color-mix(in srgb, var(--hue) 30%, var(--bg));
+  box-shadow: inset 0 0 0 1.5px var(--hue);
 }
 
 .dc button.route-chip {
@@ -394,15 +395,21 @@
 }
 
 .card-sub,
-.card-address {
+.card-address,
+.card-mistake {
   overflow: hidden;
   color: var(--muted);
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 
-.card-sub {
+.card-sub,
+.card-mistake {
   font-size: 12px;
+}
+
+.card-mistake {
+  color: var(--error);
 }
 
 .card-address {
@@ -742,7 +749,7 @@ button.slot:hover:not(:disabled) .plus {
 
 /* Far away, a card says its name and its state. */
 
-.canvas[data-far="true"] :is(.card-sub, .card-address, .position, .target, .services, .card-more, .computer-caption) {
+.canvas[data-far="true"] :is(.card-sub, .card-address, .card-mistake, .position, .target, .services, .card-more, .computer-caption) {
   display: none;
 }
 

@@ -6,6 +6,7 @@ import { Copy, Check, TriangleAlert, X } from "lucide-react";
 
 import { ActionButton, Actions } from "./ActionButton";
 import { StatePill } from "./canvas/cards";
+import { withClock } from "./clock";
 import { Badge, computerLook, protocolLook, runtimeLook } from "./look";
 import type { Working } from "./engine";
 import type { Notice } from "./formTypes";
@@ -93,7 +94,7 @@ function FactRow({ row }: { row: Row }) {
     <div className="fact" data-wide={row.wide}>
       <dt>{row.label}</dt>
       <dd data-tone={row.tone} className={row.tone === undefined ? undefined : "toned"}>
-        {row.value}
+        {withClock(row.value)}
         {row.copy !== undefined && <CopyButton text={row.copy} />}
       </dd>
     </div>
@@ -167,6 +168,13 @@ export function NoticeBox({
       </button>
     </section>
   );
+}
+
+/** The result without the next step that the problem below it offers and explains itself. */
+function beside(notice: Notice, problem: Problem | undefined): Notice {
+  const offered = new Set(problem?.fix.map((fix) => fix.label));
+  const actions = notice.actions.filter((action) => !offered.has(action.label));
+  return actions.length === notice.actions.length ? notice : { ...notice, detail: undefined, actions };
 }
 
 export type Tab = "overview" | "settings" | "activity";
@@ -249,7 +257,11 @@ export function ItemPanel({
       )}
       <div className="side-body" key={shown}>
         {notice !== undefined && (
-          <NoticeBox notice={notice} onAction={onAction} onDismiss={() => onDismiss(notice)} />
+          <NoticeBox
+            notice={shown === "overview" ? beside(notice, inspector.problem) : notice}
+            onAction={onAction}
+            onDismiss={() => onDismiss(notice)}
+          />
         )}
         {pending !== undefined && pending.text !== "" && (
           <p className="working" role="status">

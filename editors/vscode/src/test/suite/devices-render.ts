@@ -152,8 +152,8 @@ export class DevicesDrawn {
     input.dispatchEvent(new this.window.Event(input.tagName === "SELECT" ? "change" : "input", { bubbles: true }));
   }
 
-  key(key: string): void {
-    this.window.dispatchEvent(new this.window.KeyboardEvent("keydown", { key, bubbles: true, cancelable: true }));
+  key(key: string, at: any = this.window, held: { ctrlKey?: boolean } = {}): void {
+    at.dispatchEvent(new this.window.KeyboardEvent("keydown", { key, bubbles: true, cancelable: true, ...held }));
   }
 
   /** What `read` gives, as soon as it gives something. */

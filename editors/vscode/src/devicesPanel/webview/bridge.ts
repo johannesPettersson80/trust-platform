@@ -3,6 +3,7 @@
 // both on. Something that only VS Code can do is asked in the same way and answered when it is done.
 
 import type { EquipmentDetails } from "../../hmiBuilder/editor/equipmentDetails";
+import type { Notice } from "./formTypes";
 
 /** The engine's commands, and what only VS Code can do. */
 export type Command =
@@ -34,6 +35,8 @@ export type HostMessage =
   | { type: "memory"; memory: Memory }
   /** A command of VS Code wants an item shown, or a pane opened. */
   | { type: "show"; item?: string; pane?: "add" | "issues" | "discover"; tab?: string }
+  /** What came of an action that VS Code itself asked for, such as an installation. */
+  | { type: "say"; notice: Notice }
   /** The equipment of an HMI page whose connections are open, what they are, or what `Apply` did. */
   | {
       type: "equipment";

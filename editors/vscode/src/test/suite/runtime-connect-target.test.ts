@@ -1392,17 +1392,8 @@ suite("Connect and the run target (spec 25 section 5.1)", function () {
     assert.notStrictEqual(rendered.state, "Connected", "the window is no longer connected");
   });
 
-  test("debug attach starts its session in the folder whose settings named the runtime", async () => {
-    // Specification 25, section 5.1, and G347: Debug attach resolves the runtime for runtimeConfigTarget(), here the
-    // active editor's folder, the second of a multi-root workspace; its attach session starts in that folder, with it as
-    // the working folder and the runtime root. Catches a session started in the workspace's first folder, whose runtime
-    // root and attach record then name another project than the runtime's, so inline values fail closed.
-    const debugging = await startFakeRuntime({ debugEnabled: true });
-    cleanups.push(() => debugging.close());
-    await setControlAuthToken(debugging.endpoint, TOKEN);
-    cleanups.push(() => setControlAuthToken(debugging.endpoint, ""));
-
-    // A second folder after the first, which keeps the extension host running.
+  /** Adds a second folder after the first, which keeps the extension host running, and edits a source of it. */
+  async function editSecondFolder(): Promise<vscode.Uri> {
     const second = vscode.Uri.file(fs.mkdtempSync(path.join(os.tmpdir(), "trust-connect-second-")));
     const source = vscode.Uri.joinPath(second, "src", "Main.st");
     fs.mkdirSync(path.dirname(source.fsPath));
@@ -1420,6 +1411,44 @@ suite("Connect and the run target (spec 25 section 5.1)", function () {
     await waitFor("the second folder", () => vscode.workspace.getWorkspaceFolder(second));
     await vscode.window.showTextDocument(await vscode.workspace.openTextDocument(source));
     assert.strictEqual(runtimeLifecycleService.runtimeConfigTarget()?.fsPath, second.fsPath, "the editor's folder is the target");
+    return second;
+  }
+
+  test("a control chosen on the canvas builds the canvas's project, whichever editor is active", async () => {
+    // Specification 25 §6.1. Catches a Download or an Online Change that sends the active editor's project to a runtime
+    // of the project that Devices & Connections shows, and one that reaches another runtime than the one pointed at.
+    const fake = await startFakeRuntime({});
+    cleanups.push(() => fake.close());
+    await setControlAuthToken(fake.endpoint, TOKEN);
+    cleanups.push(() => setControlAuthToken(fake.endpoint, ""));
+    const first = vscode.workspace.workspaceFolders?.[0]?.uri;
+    assert.ok(first, "the workspace has a project");
+    const second = await editSecondFolder();
+    const connected = await runtimeLifecycleService.connectRemote(fake.endpoint, "Cpu", first);
+    assert.ok(connected.ok, JSON.stringify(connected));
+    await controllerModel.refresh();
+    const beside = controllerModel.current();
+    assert.strictEqual(beside?.target.owner, "session", JSON.stringify(beside));
+    assert.strictEqual(beside?.target.folder, second.fsPath, "the side panel follows the editor");
+
+    const chosen = await controllerModel.viewAt({ project: first.fsPath, endpoint: fake.endpoint });
+    assert.strictEqual(chosen?.error, undefined);
+    assert.strictEqual(chosen?.target.folder, first.fsPath, "the canvas's project is built");
+    const elsewhere = await controllerModel.viewAt({ project: first.fsPath, endpoint: "tcp://127.0.0.1:9" });
+    assert.match(elsewhere?.error ?? "", /changed since this was shown/);
+  });
+
+  test("debug attach starts its session in the folder whose settings named the runtime", async () => {
+    // Specification 25, section 5.1, and G347: Debug attach resolves the runtime for runtimeConfigTarget(), here the
+    // active editor's folder, the second of a multi-root workspace; its attach session starts in that folder, with it as
+    // the working folder and the runtime root. Catches a session started in the workspace's first folder, whose runtime
+    // root and attach record then name another project than the runtime's, so inline values fail closed.
+    const debugging = await startFakeRuntime({ debugEnabled: true });
+    cleanups.push(() => debugging.close());
+    await setControlAuthToken(debugging.endpoint, TOKEN);
+    cleanups.push(() => setControlAuthToken(debugging.endpoint, ""));
+
+    const second = await editSecondFolder();
 
     // Records the session Debug attach starts, after the extension's own provider, and cancels it: the fake answers no
     // debug requests. VS Code gave the providers no folder for a folder added during the run (it gives the first), so

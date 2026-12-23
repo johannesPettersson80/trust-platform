@@ -254,7 +254,6 @@ function Plant({
       toggle(folded.id);
     }
     waiting.current = reveal.item;
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [reveal, flow]);
   // It is brought into view once it is drawn: what was just added comes with a later view.
   const waiting = React.useRef<string | undefined>(undefined);

@@ -205,8 +205,8 @@
 /* The buttons of a line come with the pointer or the keyboard; the names stay calm. */
 .setting :is(.help, .reset),
 .setting-entries-head .help {
-  width: 22px;
-  height: 22px;
+  width: 24px;
+  height: 24px;
   opacity: 0;
 }
 
@@ -368,9 +368,15 @@
 
 .problem-link {
   display: flex;
-  align-items: center;
+  align-items: flex-start;
   align-self: flex-start;
   gap: 7px;
+  text-align: left;
+}
+
+.problem-link > svg {
+  flex: none;
+  margin-top: 2px;
 }
 
 .dc .problem-link {

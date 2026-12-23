@@ -6,6 +6,7 @@ import React from "react";
 import { ArrowDownLeft, ArrowUpRight, Save } from "lucide-react";
 
 import type { Bridge } from "./bridge";
+import { clock } from "./clock";
 
 /** One piece of traffic, or something that happened to the connection. */
 interface Piece {
@@ -38,16 +39,11 @@ function reasonOf(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
 }
 
-/** The time of day of a piece, to the millisecond. */
-function clock(time: string): string {
-  return time.slice(11, 23);
-}
-
 function PieceRow({ piece }: { piece: Piece }) {
   if (piece.event !== undefined) {
     return (
       <li className="piece" data-kind="event">
-        <time>{clock(piece.time)}</time>
+        <time>{clock(piece.time, true)}</time>
         <span className="piece-text">{piece.event}</span>
       </li>
     );
@@ -56,7 +52,7 @@ function PieceRow({ piece }: { piece: Piece }) {
   const Icon = received ? ArrowDownLeft : ArrowUpRight;
   return (
     <li className="piece" data-kind={received ? "in" : "out"}>
-      <time>{clock(piece.time)}</time>
+      <time>{clock(piece.time, true)}</time>
       <span className="piece-head">
         <Icon size={14} aria-hidden="true" />
         {received ? "Received" : "Sent"}

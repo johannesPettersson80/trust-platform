@@ -578,7 +578,8 @@ export function planCanvas(view: DevicesView, options: PlanOptions): Plan {
     const bus = row.some((column) => networks.has(column.frame));
     const words = row.some((column) => column.computer?.route !== undefined) ? RAIL.words : 0;
     const address = row.some(
-      ({ runtime }) => (runtime?.address ?? runtime?.container_chip) !== undefined,
+      ({ runtime }) =>
+        (runtime?.mistake ?? runtime?.address ?? runtime?.container_chip) !== undefined,
     );
     const plcHeight = PLC.h + (address ? PLC.address : 0) + PLC.foot;
     const plcTop =

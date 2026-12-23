@@ -31,6 +31,9 @@ const PROGRESS_TITLES: Record<Operation, string> = {
 const ADDRESS_PROMPT = "The computer's address, with :<port> when SSH listens on another port than 22";
 const REMOVE = "Remove truST";
 const REMOVE_AND_PROJECTS = "Remove truST and its projects";
+const UPDATE = "Update truST";
+const UPDATE_DETAIL =
+  "Every program that runs there stops. Download each one again afterwards: a program of the older truST does not start on the new one. RETAIN variables keep their values.";
 const REMOVE_DETAIL =
   "Its runtimes stop and their services are removed. Their projects and retained values stay unless you choose Remove truST and its projects.";
 const TRUST_AND_SIGN_IN = "Trust and sign in";
@@ -201,7 +204,8 @@ async function runComputerCommand(
   argument: unknown
 ): Promise<void> {
   const binary = getBinaryPath(context, "trust-runtime", "runtime.cli.path");
-  const computer = givenComputer(argument) ?? (await vscode.window.showInputBox({ prompt: ADDRESS_PROMPT }))?.trim();
+  const given = givenComputer(argument);
+  const computer = given ?? (await vscode.window.showInputBox({ prompt: ADDRESS_PROMPT }))?.trim();
   if (computer === undefined) {
     return;
   }
@@ -214,6 +218,17 @@ async function runComputerCommand(
   }
   const user = typedUser.trim();
   const args = ["computer", operation, "--ssh", `${user}@${computer}`];
+  // The canvas, which names the computer, asked already.
+  if (operation === "update" && given === undefined) {
+    const choice = await vscode.window.showWarningMessage(
+      `Update truST on ${computer}?`,
+      { modal: true, detail: UPDATE_DETAIL },
+      UPDATE
+    );
+    if (choice === undefined) {
+      return;
+    }
+  }
   if (operation === "remove") {
     const choice = await vscode.window.showWarningMessage(
       `Remove truST from ${computer}?`,

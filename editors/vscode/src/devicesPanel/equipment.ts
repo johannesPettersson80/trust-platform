@@ -89,11 +89,7 @@ export class EquipmentPane {
           values.length <= MOST_SIGNALS &&
           values.every((value) => typeof value === "string")
         ) {
-          await bridge.configure(
-            instance,
-            { signals: signals as NonNullable<EquipmentChanges["signals"]> },
-            revision,
-          );
+          await bridge.configure(instance, { signals: signals as NonNullable<EquipmentChanges["signals"]> }, revision);
         }
         return;
       }
