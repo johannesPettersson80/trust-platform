@@ -65,7 +65,7 @@ fn client_cycle_port_production_code_has_no_blocking_waits() {
         let source = read_runtime_source(file);
         let production = production_source(&source);
         assert!(
-            production.contains("pub(super) fn queue_output("),
+            production.contains("\nfn queue_output("),
             "{file}: production cycle-port code must be present for this gate"
         );
         for token in BLOCKING_TOKENS {

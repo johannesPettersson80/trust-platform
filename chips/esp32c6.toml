@@ -165,7 +165,7 @@ traces = { flash_kib = 34, ram_kib = 3 }
 platform = { flash_kib = 98, ram_kib = 26 }
 network = { flash_kib = 514, ram_kib = 80 }
 drivers = { flash_kib = 101, ram_kib = 1 }
-shared = { flash_kib = 335, ram_kib = 2 }
+shared = { flash_kib = 282, ram_kib = 2 }
 unnamed = { flash_kib = 203, ram_kib = 9 }
 
 [sources]

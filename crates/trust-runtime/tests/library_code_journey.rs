@@ -341,10 +341,11 @@ fn an_online_change_keeps_the_librarys_records() {
 }
 
 /// NX-27: the operation runs on while the debugger holds the program, and what it did shows at the next
-/// exchange. The operation asks for its next call after a millisecond, so that a hold of 100 ms leaves
-/// the cycle after it some hundred calls to show, where cycles of 2 ms show a few. A computer that is
-/// late with a cycle before the hold tells nothing, and the hold is tried again. Catches connections that
-/// die at every breakpoint, since nobody serves them.
+/// exchange. The operation asks for its next call after a millisecond, so that a hold of half a second
+/// leaves the cycle after it some hundred calls to show, or some thirty on Windows, whose waits last up
+/// to 16 ms, where cycles of 2 ms show a few. A computer that is late with a cycle before the hold tells
+/// nothing, and the hold is tried again. Catches connections that die at every breakpoint, since nobody
+/// serves them.
 #[test]
 fn the_operation_runs_on_while_the_debugger_holds_the_program() {
     let Some(image) = image(1, 0) else {
@@ -375,7 +376,7 @@ fn the_operation_runs_on_while_the_debugger_holds_the_program() {
         let before = line.number("Jump");
         debugger.pause();
         line.wait("the debugger holds the program", |_| held());
-        thread::sleep(WallDuration::from_millis(100));
+        thread::sleep(WallDuration::from_millis(500));
         assert!(held(), "the program is still held");
         debugger.resume();
         line.goes_on();

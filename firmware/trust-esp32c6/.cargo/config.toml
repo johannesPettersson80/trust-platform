@@ -5,7 +5,9 @@ target = "riscv32imac-unknown-none-elf"
 # `memcpy`, `memset` and `memcmp` are the firmware's RAM routines (`src/memcpy.rs`, `src/memset.rs`,
 # `src/memcmp.rs`, spec 34 D.2): these assignments follow esp-rom-sys's, which give the ROM's
 # addresses.
-rustflags = ["-C", "link-arg=-Tlinkall.x", "-C", "link-arg=--defsym=memcpy=trust_memcpy", "-C", "link-arg=--defsym=memset=trust_memset", "-C", "link-arg=--defsym=memcmp=trust_memcmp", "-C", "link-arg=-Map=trust-esp32c6.map", "-C", "llvm-args=-outliner-benefit-threshold=16"]
+# The signature check's hashes are `sha2`'s compact ones (spec 44 §5.11): unrolled, SHA-512 alone is
+# 42 KB of code, more than the 32 KB cache that the chip runs its flash through.
+rustflags = ["--cfg", "sha2_backend_soft=\"compact\"", "-C", "link-arg=-Tlinkall.x", "-C", "link-arg=--defsym=memcpy=trust_memcpy", "-C", "link-arg=--defsym=memset=trust_memset", "-C", "link-arg=--defsym=memcmp=trust_memcmp", "-C", "link-arg=-Map=trust-esp32c6.map", "-C", "llvm-args=-outliner-benefit-threshold=16"]
 
 [env]
 # Scan-time code executes from HP SRAM through esp-hal's RAM-code linker hook (spec 34 D.2).

@@ -249,6 +249,20 @@ class CiTestJobTests(unittest.TestCase):
         self.assertEqual(disk + 1, names.index("Mesh TLS stability gate"))
         self.assertIn("df -h /", steps(self.job)["Free disk before the mesh TLS stability gate"])
 
+    def test_the_linux_job_builds_its_test_programs_without_debug_information(self) -> None:
+        # Catches line tables back in Linux's test programs: 178 of the 242 MB of one of trust-runtime's,
+        # and with 660 programs a shard ran out of the runner's 145 GB on 23 December 2026, four minutes
+        # into its tests. Specification 22: `none` on Linux in both profiles, for `cargo build` and the
+        # suite's `cargo nextest run` build one set of programs only when both have the same; macOS and
+        # Windows, whose crash dumps are read with them, keep the line tables.
+        for profile in ("DEV", "TEST"):
+            self.assertEqual(
+                self.parsed["env"][f"CARGO_PROFILE_{profile}_DEBUG"],
+                "${{ matrix.os == 'ubuntu-latest' && 'none' || 'line-tables-only' }}",
+            )
+        for name, text in steps(self.job).items():
+            self.assertNotRegex(text, r"CARGO_PROFILE_\w+_DEBUG", name)
+
     def test_the_suite_builds_a_proc_macro_as_the_build_did(self) -> None:
         # Catches the suite's `cargo test` building the workspace's proc macros a second time.
         # Cargo gave trust-plc-macros the profile's line tables in `cargo build --all-targets` and

@@ -369,6 +369,12 @@ jobs:
       RUSTFLAGS: -Dwarnings
       TEST_SHARD: ${{ matrix.shard }}
       TEST_SHARDS: 3
+      # Linux builds its test programs without debug information: of the 242 MB of one of trust-runtime's,
+      # 178 MB were line tables, and the 660 programs filled the runner's disk (23 December 2026; `main`'s
+      # shard had ended with 3.4 GB free). A backtrace there names the functions without their lines; a
+      # panic's message still names its file and line.
+      CARGO_PROFILE_DEV_DEBUG: ${{ matrix.os == 'ubuntu-latest' && 'none' || 'line-tables-only' }}
+      CARGO_PROFILE_TEST_DEBUG: ${{ matrix.os == 'ubuntu-latest' && 'none' || 'line-tables-only' }}
     strategy:
       fail-fast: false
       matrix:

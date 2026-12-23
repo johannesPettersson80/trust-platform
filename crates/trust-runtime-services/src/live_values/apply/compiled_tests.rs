@@ -579,12 +579,13 @@ fn a_cycle_keeps_the_forces_that_it_started_with_whatever_is_asked_for_meanwhile
 #[test]
 fn a_force_that_the_running_cycle_refuses_is_withdrawn_unless_a_tool_changed_it_meanwhile() {
     // Specification 11, "Live Values": a refused force is reported once and not applied again. The cycle
-    // starts with SPEED forced to 200, past the 100 that the stand-in holds, `%QX1.0` to a BYTE and
-    // `%QX9.0`, outside the image. While it runs, a tool forces SPEED to 8 and `%QX1.0` to TRUE: the
-    // cycle still refuses the three that it started with, and the next one has the tool's two and not
-    // `%QX9.0`. Catches a refusal that is reported in every cycle, and one of an old force that takes the
-    // new force of the same variable or address away with it.
+    // starts with SPEED forced to 200 and COUNT to 300, past the 100 that the stand-in holds, `%QX1.0` to
+    // a BYTE and `%QX9.0`, outside the image. While it runs, a tool forces SPEED to 8 and `%QX1.0` to TRUE:
+    // the cycle still refuses the four that it started with, and the next one has the tool's two and
+    // neither COUNT nor `%QX9.0`. Catches a refusal that is reported in every cycle, and one of an old
+    // force that takes the new force of the same variable or address away with it.
     let speed = ForcedVarTarget::Global("MAIN.SPEED".into());
+    let count = ForcedVarTarget::Global("MAIN.COUNT".into());
     let (output, outside) = (address("%QX1.0"), address("%QX9.0"));
     let mut queues = LiveValueQueues::new();
     for (target, value) in [(&output, Value::Byte(3)), (&outside, Value::Bool(true))] {
@@ -592,9 +593,11 @@ fn a_force_that_the_running_cycle_refuses_is_withdrawn_unless_a_tool_changed_it_
             .try_upsert_forced_io(target.clone(), value)
             .expect("the force is taken");
     }
-    queues
-        .try_upsert_forced_var(speed.clone(), Value::Int(200))
-        .expect("the force is taken");
+    for (target, value) in [(&speed, 200), (&count, 300)] {
+        queues
+            .try_upsert_forced_var(target.clone(), Value::Int(value))
+            .expect("the force is taken");
+    }
     let (mut program, mut sink) = (Program::default(), Refusals::default());
 
     queues.begin_cycle();
@@ -612,12 +615,14 @@ fn a_force_that_the_running_cycle_refuses_is_withdrawn_unless_a_tool_changed_it_
         refused,
         [
             &RuntimeError::Overflow,
+            &RuntimeError::Overflow,
             &RuntimeError::TypeMismatch,
             &RuntimeError::IoAddress("outside the image".into()),
         ]
     );
     assert_eq!(program.written, vec![]);
     assert_eq!(queues.forced_var_value(&speed), Some(Value::Int(8)));
+    assert_eq!(queues.forced_var_value(&count), None);
     assert_eq!(queues.forced_io_value(&output), Some(Value::Bool(true)));
     assert_eq!(queues.forced_io_value(&outside), None);
 
@@ -625,7 +630,7 @@ fn a_force_that_the_running_cycle_refuses_is_withdrawn_unless_a_tool_changed_it_
     compiled_cycle_start(&mut queues, NOW, &mut program, at(20), &mut sink).expect("it starts");
     program.written.clear();
     compiled_before_outputs(&mut queues, NOW, &mut program, at(20), &mut sink).expect("it ends");
-    assert_eq!(sink.0.len(), 3, "each refusal is reported once");
+    assert_eq!(sink.0.len(), 4, "each refusal is reported once");
     assert_eq!(
         program.written,
         vec![

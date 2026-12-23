@@ -120,6 +120,28 @@ fn a_programs_time_begins_with_its_first_scan() {
 }
 
 #[test]
+fn a_program_started_again_begins_its_time_with_its_first_scan() {
+    // Specification 10 §4.3: a start after a stop begins the program's time and its cycle grid with its
+    // first scan, as the start at power-on does. The program is stopped at 10 ms and started again at
+    // 360 ms, and its start takes 3 ms. The first scan at 363 ms is at the program's 0 ms, and the next is
+    // due at 373 ms, its 10 ms. Catches a time and a grid that begin with the start: the scans are then at
+    // 3 and 13 ms, and the next one is due at 370 ms.
+    let fixture = Fixture::board_probe();
+    let mut runner = fixture.runner();
+    fixture.pass_at(&mut runner, 0);
+    let _ = fixture.call_at(&mut runner, 5, &request(1, "shutdown"));
+    fixture.pass_at(&mut runner, 10);
+    assert_eq!(runner.resource_state(), ResourceState::Stopped);
+    let _ = fixture.take_calls();
+
+    fixture.script.borrow_mut().timing_reset_time = ms(3);
+    let _ = fixture.call_at(&mut runner, 360, &restart(2, "cold"));
+    assert_eq!(last_deadline(&fixture), 373);
+    fixture.pass_at(&mut runner, 373);
+    assert_eq!(fixture.take_scan_times(), [0, 10]);
+}
+
+#[test]
 fn the_faulted_wait_takes_a_restart_at_its_next_poll_and_keeps_the_records() {
     let fixture = Fixture::board_probe();
     fixture
