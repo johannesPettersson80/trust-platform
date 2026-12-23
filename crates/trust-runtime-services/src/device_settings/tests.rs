@@ -202,9 +202,13 @@ fn reported_settings_go_back_with_the_stored_credentials() {
     // A new credential takes the place of the stored one, and a mark that is false keeps nothing.
     changed["network"]["wifi"] = json!({"ssid": "Office", "password": "another-pass"});
     changed["control"] = json!({"token_set": false});
-    let settings = DeviceSettings::from_request(&changed, Some(&stored)).expect("the settings read");
+    let settings =
+        DeviceSettings::from_request(&changed, Some(&stored)).expect("the settings read");
     let wifi = settings.network.wifi.expect("a network");
-    assert_eq!((wifi.ssid.as_str(), wifi.password.as_str()), ("Office", "another-pass"));
+    assert_eq!(
+        (wifi.ssid.as_str(), wifi.password.as_str()),
+        ("Office", "another-pass")
+    );
     assert_eq!(settings.control.token, None);
 }
 

@@ -127,7 +127,8 @@ fn the_answer_of_device_get_can_be_sent_back() {
             &json!({"id": 1, "type": "device.set", "params": {"settings": settings}}),
         )
     };
-    let nothing_to_keep = set(&json!({"network": {"wifi": {"ssid": "Plant", "password_set": true}}}));
+    let nothing_to_keep =
+        set(&json!({"network": {"wifi": {"ssid": "Plant", "password_set": true}}}));
     assert_eq!(
         nothing_to_keep["error"],
         json!("invalid params: network.wifi.password_set: the device has stored no Wi-Fi password")
@@ -143,10 +144,18 @@ fn the_answer_of_device_get_can_be_sent_back() {
     );
     assert_eq!(stored["result"]["sequence"], json!(2), "{stored}");
     let kept = runner
-        .with_platform(|platform| platform.device.as_ref().and_then(|(_, kept)| kept.borrow().clone()))
+        .with_platform(|platform| {
+            platform
+                .device
+                .as_ref()
+                .and_then(|(_, kept)| kept.borrow().clone())
+        })
         .flatten();
     let (_, kept) = kept.expect("stored settings");
-    assert_eq!(kept.network.wifi.expect("a network").password, "secret-pass");
+    assert_eq!(
+        kept.network.wifi.expect("a network").password,
+        "secret-pass"
+    );
     assert_eq!(kept.device.name.as_deref(), Some("line-4"));
 }
 
