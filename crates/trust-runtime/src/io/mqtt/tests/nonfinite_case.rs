@@ -1,9 +1,9 @@
 //! The verification case `RT_SAFE_NAN_001` (specification 11, floating-point boundary admission
-//! policy; specification 32 §7: a partially converted MQTT batch is never committed), run against
-//! the computer's driver and the broker stand-in: a finite batch is accepted, a batch with a
-//! non-finite value is refused whole, and a later finite value recovers without the refused
-//! batch's other value. Each step delivers its batch in one write and reads until the batch has
-//! arrived, so that a step reads exactly its own batch.
+//! policy; specification 32 §7: a message that does not convert changes nothing and takes no other
+//! with it), run against the computer's driver and the broker stand-in: a finite batch is accepted,
+//! the read of a batch with a non-finite value is refused with the image unchanged, and after a later
+//! finite value the refused batch's other value is the program's too. Each step delivers its batch in
+//! one write and reads until the batch has arrived, so that a step reads exactly its own batch.
 
 use std::thread;
 use std::time::Duration;
@@ -28,13 +28,14 @@ const NONFINITE_READ_FIELDS: &[&str] = &[
 const NONFINITE_TEST_ID: &str = "TEST_RUNTIME_MQTT_NONFINITE_BATCH_TRANSACTION_001";
 const NONFINITE_CASE_FILE: &str = "verification/cases/runtime_safety/RT_SAFE_NAN_001.toml";
 const NONFINITE_CASE_FILE_DIGEST: &str =
-    "sha256:d6bd8d524b98a29f813f04bd0156a09ec8c241b873362b269fde937b1ed7e01a";
+    "sha256:aece16ae8a8b676d83747371da00af6b117aaddf717d376eb65464453fea9daf";
 const NONFINITE_CASE_ID: &str =
     "RT_SAFE_NAN_001_MQTT_MAPPED_BATCH_REJECTION_AND_RECOVERY_ISOLATION";
 
 /// Runs the case's trace through the driver: its three steps, the accepted batch, the refused one
-/// and the recovery, each checked against the case file. Catches a partially converted batch
-/// committed, which would show the refused batch's count beside the recovered temperature.
+/// and the recovery, each checked against the case file. Catches a refused read that changes the
+/// image, a non-finite value that reaches it, and a good value lost because it came beside a bad one,
+/// which would leave the first count beside the recovered temperature.
 pub(super) fn run_nonfinite_mqtt_case() {
     let workspace = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
         .parent()
@@ -135,7 +136,7 @@ payload_format = "text"
     probe.observed = Some(serde_json::json!({ "trace": observations }));
 
     // The case is titled rejection and recovery, and its expectations describe the
-    // rejected non-finite batch followed by its recovery. The operation under test runs
+    // rejected non-finite message followed by its recovery. The operation under test runs
     // from the state the accepted batch before the rejected step left, to the state the
     // final recovery step left. Its diagnostic is the stable error of the rejected step.
     // The per-step trace comparisons above still assert that the rejected step leaves

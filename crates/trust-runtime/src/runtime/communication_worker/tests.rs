@@ -1,6 +1,7 @@
 //! The communication worker's contract (specification 44 NX-27 and NX-33), with stand-ins for the
 //! operations and the worker's own thread.
 
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{mpsc, Weak};
 use std::thread::ThreadId;
 
@@ -151,11 +152,15 @@ fn a_call_that_returns_late_is_the_watchdogs_fault() {
     assert_eq!(faults(None), []);
 }
 
+/// Whether [`Deep`] was called.
+static DEEP: AtomicBool = AtomicBool::new(false);
+
 /// An operation that uses the worker's stack of 2 MiB down to the 128 KiB that stay free below its end.
 struct Deep;
 
 impl StandIn for Deep {
     fn call(_: &mut LibCx) -> u32 {
+        DEEP.store(true, Ordering::SeqCst);
         trust_test_support::stack::use_stack((2 << 20) - 128 * 1024);
         0
     }
@@ -166,9 +171,9 @@ impl StandIn for Deep {
 /// whose stack has no end that is checked.
 #[test]
 fn an_operation_that_reaches_the_end_of_the_workers_stack_is_a_fault() {
-    let (worker, mut program, _) = program(&["deep"]);
+    let (_worker, mut program, _) = program(&["deep"]);
     program.run(library(&[LibEntry::standing_in::<Deep>()]));
-    wait_until("the call ends", || worker.shared().lock().running.is_none());
+    wait_until("the operation is called", || DEEP.load(Ordering::SeqCst));
 
     let overflow = FamilyFault {
         family: 0,

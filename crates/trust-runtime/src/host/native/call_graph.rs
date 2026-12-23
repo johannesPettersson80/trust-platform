@@ -5,7 +5,7 @@
 //! module with Rust code read it: where it can panic, where it recurses, and what it calls of the
 //! target's library.
 
-use std::collections::HashMap;
+use std::collections::{BTreeSet, HashMap};
 
 use object::{Object, ObjectSection, ObjectSymbol, RelocationFlags, RelocationTarget};
 use trust_runtime_core::native::image::Target;
@@ -34,6 +34,12 @@ impl Function {
     pub(super) fn takes_call_depth(&self) -> bool {
         self.name.starts_with("trust_plc_abi::module::recurse")
     }
+
+    /// Whether it is a function of Rust's standard library, or of a type of it.
+    fn is_standard(&self) -> bool {
+        let name = self.name.trim_start_matches('<');
+        name.starts_with("core::") || name.starts_with("alloc::")
+    }
 }
 
 /// The functions of a module, by their addresses, and the calls between them, each once.
@@ -51,6 +57,29 @@ pub(super) struct CallGraph {
 }
 
 impl CallGraph {
+    /// The functions outside the standard library that are in `marked`, and those that call one of it that
+    /// is, directly or through others of it, by their positions: whose code it is that a function of the
+    /// standard library stands for.
+    pub(super) fn outside_the_standard_library(
+        &self,
+        marked: impl IntoIterator<Item = usize>,
+    ) -> BTreeSet<usize> {
+        let standard = |function: usize| self.functions[function].is_standard();
+        let (mut inside, mut outside): (BTreeSet<usize>, BTreeSet<usize>) =
+            marked.into_iter().partition(|&function| standard(function));
+        let mut new: Vec<usize> = inside.iter().copied().collect();
+        while let Some(called) = new.pop() {
+            for &(caller, _) in self.edges.iter().filter(|(_, callee)| *callee == called) {
+                if !standard(caller) {
+                    outside.insert(caller);
+                } else if inside.insert(caller) {
+                    new.push(caller);
+                }
+            }
+        }
+        outside
+    }
+
     /// Adds the calls of the module's LLVM code, `calls`, and the names that it alone gives the
     /// module's functions. The link leaves a function out that nothing uses, and so its calls.
     ///

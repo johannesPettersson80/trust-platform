@@ -395,33 +395,45 @@ fn thread_init_hook_runs_on_the_scan_thread_before_the_first_cycle() {
     );
 }
 
-/// An entry point that uses the scan thread's stack of 2 MiB down to the 128 KiB that stay free below its
-/// end, and returns no fault.
+/// How much of the stack [`deep`] uses.
+static DEPTH: AtomicUsize = AtomicUsize::new(0);
+
+/// An entry point that uses [`DEPTH`] bytes of the scan thread's stack and returns no fault.
 #[cfg(target_arch = "x86_64")]
 extern "sysv64" fn deep(_: *mut trust_plc_abi::Cx) -> u32 {
-    trust_test_support::stack::use_stack((2 << 20) - 128 * 1024);
+    trust_test_support::stack::use_stack(DEPTH.load(Ordering::SeqCst));
     0
 }
 
 /// As above, in the calling convention of the other targets.
 #[cfg(not(target_arch = "x86_64"))]
 extern "C" fn deep(_: *mut trust_plc_abi::Cx) -> u32 {
-    trust_test_support::stack::use_stack((2 << 20) - 128 * 1024);
+    trust_test_support::stack::use_stack(DEPTH.load(Ordering::SeqCst));
     0
 }
 
 #[test]
 fn the_scan_thread_checks_the_end_of_its_stack_after_a_call() {
-    // Specification 44 §8.5: a call of a program that reaches the end of the scan thread's stack ends with
-    // `StackOverflow`, 14, whatever it returned. Catches a scan thread whose stack has no end that is
-    // checked.
-    let code = Arc::new(AtomicUsize::new(0));
-    let hook_code = Arc::clone(&code);
+    // Specification 44 §8.5: a call of a program that reaches the end of the scan thread's stack of 2 MiB
+    // ends with `StackOverflow`, 14, whatever it returned; one that uses 1 MiB, the most that a program is
+    // admitted with, does not. Each call uses 32 KiB more than the one before, so that the first that
+    // reaches the end stays within the 128 KiB that are free below it, whatever the thread itself uses.
+    // Catches a scan thread whose stack has no end that is checked, on which the last call ends the
+    // process.
+    const STEP: usize = 32 * 1024;
+    let ends = Arc::new(Mutex::new(Vec::new()));
+    let hook_ends = Arc::clone(&ends);
     let hook: Arc<dyn Fn() -> Result<(), RuntimeError> + Send + Sync> =
         Arc::new(move || -> Result<(), RuntimeError> {
             let mut cx = trust_plc_abi::Cx::new(&trust_plc_abi::kernel::WITHOUT_DEBUGGER);
-            let ended = trust_plc_abi::kernel::Entry::from_fn(deep).call(&mut cx);
-            hook_code.store(ended as usize, Ordering::SeqCst);
+            for depth in (1 << 20..=(2 << 20) - 128 * 1024).step_by(STEP) {
+                DEPTH.store(depth, Ordering::SeqCst);
+                let end = trust_plc_abi::kernel::Entry::from_fn(deep).call(&mut cx);
+                hook_ends.lock().expect("the ends").push(end);
+                if end != 0 {
+                    break;
+                }
+            }
             Ok(())
         });
     let runner = ResourceRunner::new(
@@ -434,7 +446,9 @@ fn the_scan_thread_checks_the_end_of_its_stack_after_a_call() {
         .spawn("deep-call")
         .expect("spawn resource");
     stop_and_join(handle);
-    assert_eq!(code.load(Ordering::SeqCst), 14);
+    let ends = ends.lock().expect("the ends").clone();
+    assert_eq!(ends.first(), Some(&0), "{ends:?}");
+    assert_eq!(ends.last(), Some(&14), "{ends:?}");
 }
 
 #[test]

@@ -975,7 +975,7 @@ following fail-closed product contract:
 |----------|------------------------|---------------------------|
 | Typed `%I` snapshot | `REAL`/`LREAL` IEEE bits decode to NaN or either infinity | Return an I/O error before exposing a typed snapshot value; do not normalize or substitute a value. |
 | Modbus `input_points` | An `f32` register value, or its scaled engineering value, is non-finite | Reject the complete mapped read before changing any byte of the caller's input image. Previously accepted process-image bytes remain unchanged. |
-| MQTT `input_points` | An `f32` text, JSON, or binary payload, or its scaled engineering value, is non-finite | Reject the complete received payload batch before changing the caller's input image or the driver's last accepted mapped snapshot. A later valid payload must not expose values from the rejected batch. |
+| MQTT `input_points` | An `f32` text, JSON, or binary payload, or its scaled engineering value, is non-finite | Reject the message before changing its point's last accepted value. The other messages of the same read are accepted (specification 32 §7). Under `on_error = "fault"` the read changes nothing of the caller's input image. |
 | OPC UA client points | A configured `Float`/`REAL` or `Double`/`LREAL` sample is non-finite | Mark the point faulted and retain the previous PLC value, as specified below. |
 | ADS client/server points | A scalar or array `REAL`/`LREAL` value is non-finite | Reject before cache acceptance, write queuing, or PLC storage mutation, as specified below. |
 | Runtime mesh subscription | Numeric conversion to the configured `REAL`/`LREAL` target is non-finite | Reject before queuing or applying the local update; retain the previous PLC value. |
@@ -1106,7 +1106,7 @@ deviation.
 
 Typed point maps bind one protocol scalar to one bounded process-image scalar.
 They do not reinterpret arbitrary trailing bytes, merge overlapping
-definitions, or use a partially converted batch as PLC input.
+definitions, or use a partially converted value or block of registers as PLC input.
 
 The common scalar set is `bool`, `u16`, `i16`, `u32`, `i32`, and `f32`.
 Documented IEC-style aliases (`boolean`, `word`, `int`, `dword`, `dint`, and

@@ -316,12 +316,14 @@ pub fn length(_cx: &mut Cx, n: u32) -> Result<i32, Fault> {
 
 fn up(n: u32) -> u32 { n.wrapping_mul(3) }
 fn down(n: u32) -> u32 { n ^ 7 }
-static STEPS: [fn(u32) -> u32; 2] = [up, down];
+fn left(n: u32) -> u32 { n.rotate_left(5) }
+fn right(n: u32) -> u32 { n.count_ones() }
+static STEPS: [fn(u32) -> u32; 4] = [up, down, left, right];
 
 #[trust_function(name = \"STEPPED\")]
 #[budget(\"1us\")]
 pub fn stepped(_cx: &mut Cx, n: u32) -> Result<i32, Fault> {
-    Ok(STEPS.get((n % 2) as usize).map_or(0, |step| step(n)) as i32)
+    Ok(STEPS.get((n % 4) as usize).map_or(0, |step| step(n)) as i32)
 }
 ";
     let writing = "

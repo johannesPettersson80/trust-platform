@@ -201,24 +201,31 @@ pub(super) fn check_wasm(
     check(written, graph, pointer_calls, rust)
 }
 
-/// What a module whose functions `users` use constants with addresses breaks of RU-13, a line that names
-/// those of the project and of the libraries, or of the standard library when no other is among them.
-fn address_refusal(users: &BTreeSet<String>, rust: RustCode<'_>) -> String {
-    let users: BTreeSet<String> = users.iter().map(|user| demangled(user)).collect();
-    let own = |name: &&String| !name.starts_with("core::") && !name.starts_with("alloc::");
-    let named = |name: &String| rust.part(name);
-    let mut parts: BTreeSet<String> = users.iter().filter(own).map(named).collect();
+/// What a module with the calls `graph` whose functions `users` use constants with addresses breaks of
+/// RU-13: a line that names those of the project and of the libraries, and for one of the standard library
+/// its callers. None when the module holds none of them.
+fn address_refusal(
+    users: &BTreeSet<String>,
+    graph: &CallGraph,
+    rust: RustCode<'_>,
+) -> Option<String> {
+    let users = users.iter().filter_map(|user| graph.names.get(user));
+    let users = graph.outside_the_standard_library(users.copied());
+    let parts: BTreeSet<String> = users
+        .into_iter()
+        .map(|user| rust.part(&graph.functions[user].name))
+        .collect();
     if parts.is_empty() {
-        parts = users.iter().map(named).collect();
+        return None;
     }
     let parts: Vec<_> = parts.into_iter().collect();
-    format!(
+    Some(format!(
         "a constant of the module holds addresses: a table of texts or of functions, a `dyn` value, or \
          what `write!` and `format_args!` make. The device places a module where it has room, so the \
          module's constants hold no address. Used by {}: choose the text or the function with a `match`, \
          and name the type in place of `dyn` (specification 48 RU-13)",
         parts.join(", ")
-    )
+    ))
 }
 
 /// Refuses a linked module, with the writable data `written` and the call graph `graph`, that can panic
@@ -235,10 +242,9 @@ fn check(
         let refusal = super::panics::refusal(&calls, |function| rust.part(function));
         return Err(NativeError::Module(refusal));
     }
-    let users = pointer_calls.map(|calls| &calls.address_users);
-    let users = users.filter(|users| written.addresses && !users.is_empty());
+    let users = pointer_calls.filter(|_| written.addresses);
     let mut broken: Vec<String> = users
-        .map(|users| address_refusal(users, rust))
+        .and_then(|calls| address_refusal(&calls.address_users, graph, rust))
         .into_iter()
         .collect();
     broken.extend(refusals(written.statics, graph, |name| rust.named(name)));

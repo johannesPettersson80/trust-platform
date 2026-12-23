@@ -92,9 +92,9 @@ entry!(recursing, |cx, areas| {
     deeper(cx, view)
 });
 
-/// The module of the tests: code offset 0 counts, 16 divides by zero, 32 does nothing, 48 recurses,
-/// 56 reads its task's interval, 60 counts and keeps the time of its activation, 64 ends with
-/// `StackOverflow`.
+/// The module of the tests: code offset 0 counts, 16 divides by zero, 24 ends with `StackOverflow`, 32
+/// does nothing, 48 recurses, 56 reads its task's interval, 60 counts and keeps the time of its
+/// activation.
 struct StandIn;
 
 impl ModuleCode for StandIn {
@@ -102,11 +102,11 @@ impl ModuleCode for StandIn {
         match offset {
             0 => Some(Entry::from_fn(counting)),
             16 => Some(Entry::from_fn(dividing_by_zero)),
+            24 => Some(Entry::from_fn(overflowing)),
             32 => Some(Entry::from_fn(nothing)),
             48 => Some(Entry::from_fn(recursing)),
             56 => Some(Entry::from_fn(reading_interval)),
             60 => Some(Entry::from_fn(timing)),
-            64 => Some(Entry::from_fn(overflowing)),
             _ => None,
         }
     }
@@ -784,7 +784,7 @@ fn a_module_fault_ends_the_scan() {
 #[test]
 fn a_program_that_reached_the_end_of_its_stack_ends_the_scan_with_the_error_for_it() {
     let device = device();
-    let bytes = image(64, 100, 1000, device.target);
+    let bytes = image(24, 100, 1000, device.target);
     let image = admit(&bytes, &device).unwrap();
     let mut program = NativeProgram::new(image, StandIn, &device, &WITHOUT_DEBUGGER).unwrap();
     program.cold_start(Duration::ZERO).unwrap();

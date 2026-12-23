@@ -6,8 +6,8 @@ use super::super::call_graph::{CallGraph, Function};
 use super::super::library_crates::LibraryCrate;
 use super::super::pointer_calls::PointerCalls;
 use super::{
-    check, is_inexact_math, refusals, rust_cycles, target_math, wasm_writable, RustCode,
-    WritableData,
+    address_refusal, check, is_inexact_math, refusals, rust_cycles, target_math, wasm_writable,
+    RustCode, WritableData,
 };
 
 /// A graph of the functions `names`, at consecutive addresses, with the calls `edges`.
@@ -23,6 +23,11 @@ fn graph(names: &[(&str, &str)], edges: &[(usize, usize)]) -> CallGraph {
                 name: (*name).to_string(),
                 thumb: false,
             })
+            .collect(),
+        names: names
+            .iter()
+            .zip(0..)
+            .map(|((raw, _), index)| ((*raw).to_string(), index))
             .collect(),
         edges: edges.to_vec(),
         ..CallGraph::default()
@@ -206,6 +211,39 @@ fn a_constant_with_addresses_is_no_static_that_changes() {
     assert!(!written.addresses);
     let changing = ("rules::CALLS".to_string(), ".data".to_string());
     assert_eq!(written.statics, [changing]);
+}
+
+#[test]
+fn a_constant_with_addresses_names_whose_code_uses_it() {
+    // RU-13: `f_LENGTH` reads a table of texts, and `write!` in `f_WRITTEN` has `core::fmt::write` use the
+    // table of a `dyn Write`, which the compiler may put into a function that calls it. The refusal names
+    // both POUs and neither the standard library nor `f_NAMED`, which uses no such constant. Catches a
+    // refusal that names one of the two only, and one that blames `core`.
+    let graph = graph(
+        &[
+            ("length", "trust_module::f_LENGTH"),
+            ("written", "trust_module::f_WRITTEN"),
+            ("named", "trust_module::f_NAMED"),
+            ("write", "core::fmt::write"),
+            ("pad", "<core::fmt::Formatter>::pad_integral"),
+        ],
+        &[(1, 4), (4, 3), (2, 0)],
+    );
+    let users = |names: &[&str]| names.iter().map(|name| name.to_string()).collect();
+    let rust = RustCode {
+        project: None,
+        libraries: &[],
+        families: &[],
+    };
+    let refused = address_refusal(&users(&["length", "write", "left out"]), &graph, rust);
+    let refused = refused.expect("a line");
+    assert!(
+        refused.contains(
+            "Used by the function trust_module::f_LENGTH, the function trust_module::f_WRITTEN: choose"
+        ),
+        "{refused}"
+    );
+    assert_eq!(address_refusal(&users(&["left out"]), &graph, rust), None);
 }
 
 #[test]

@@ -351,9 +351,15 @@ Inbound scaling is `engineering = raw * scale + offset`; outbound scaling is
 finite, and Boolean points reject scaling. Integer conversion rounds half-way
 values away from zero and then checks the declared range. F32 conversion must
 remain finite after narrowing. A converted number that a mapping's variable cannot
-hold (§6) fails the conversion too. Any failed conversion leaves the complete
-destination unchanged; a partially converted MQTT batch is never committed. The
+hold (§6) fails the conversion too. A message that fails the conversion changes
+nothing: its point keeps the last accepted value. The messages that arrive
+between two scans count one by one, in their order, as if each had come in a
+scan of its own, so a message that fails takes no other with it: no broker sends
+a command again that one bad value of another topic made the scan drop. The
 reason of a failed conversion names its topic.
+
+(Until 23 December 2026, checklist G904, one message that did not convert
+dropped every message of the same scan.)
 
 ## 8. Session, worker, freshness, and failure behavior
 
@@ -397,7 +403,7 @@ more than `stale_after_ms` old, which suits a topic that publishes cyclically or
 a heartbeat. The age is the driver's: a message accepted on any of its input
 topics renews it for all of them. A read without a new message is also stale
 while the broker has refused a subscription of the driver, and it keeps the
-condition of a message that did not convert until a message converts. Stale
+condition of a message that did not convert until a later message converts. Stale
 input is reported under the policy below, but a connected session stays
 connected, starts no backoff and keeps publishing outputs.
 
@@ -426,11 +432,12 @@ Under the default `fault` policy, disconnected or stale input, a message that
 does not convert, a bounded read without a snapshot, missed refresh/handoff
 deadlines, completed connection or publish failure, and typed-output preflight
 failure return an error and set faulted health. Connection errors retain their context rather than becoming a
-generic unavailable-snapshot message. A faulted stale read leaves the caller's
-input image unchanged. `warn` and `ignore` retain their documented degraded
+generic unavailable-snapshot message. A faulted read leaves the caller's input
+image unchanged; the messages that converted in it are the program's with the next
+read that succeeds. `warn` and `ignore` retain their documented degraded
 success behavior: after a message that does not convert, the inputs keep the values
-they last accepted, or before the first the input image as it is, and the driver's
-health and its link say why. A timed-out queued output may later publish, but that
+they last accepted, those of the same read among them, or before the first the input
+image as it is, and the driver's health and its link say why. A timed-out queued output may later publish, but that
 does not retroactively make the timed-out scan call successful.
 
 For its communication link (specification 42, §4 item 9 and §5 item 4) the driver
