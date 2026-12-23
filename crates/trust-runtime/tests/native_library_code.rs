@@ -11,6 +11,8 @@ mod rust_pous_support;
 
 use std::path::{Path, PathBuf};
 
+use rust_pous_support::{manifest, vendor, VENDORED};
+
 use trust_runtime::bundle_builder::{check_program, collect_project_sources_labelled};
 use trust_runtime::native::{
     build_project, triple, Build, BuiltFamily, NativeError, Options, Target, Toolchain,
@@ -239,6 +241,80 @@ fn project(name: &str, more: &str, sender: bool) -> PathBuf {
     folder.join("line")
 }
 
+/// Gives the crate in the folder `krate`, whose package is `package`, the crate `gain` of the version
+/// `version`, which it asks for with `asked`: its lock and its copy, as `cargo vendor` leaves them. The lock
+/// was written when `package` had the version 0.1.0.
+fn takes_gain(krate: &Path, package: &str, asked: &str, version: &str) {
+    let manifest = std::fs::read_to_string(krate.join("Cargo.toml")).expect("the manifest");
+    let code = format!("#![no_std]\npub const TEXT: &str = \"gain {version}\";\n");
+    let pinned = vendor(&krate.join("vendor"), "gain", version, &code);
+    let own = format!(
+        "\n[[package]]\nname = \"{package}\"\nversion = \"0.1.0\"\ndependencies = [\"gain\"]\n"
+    );
+    for (file, text) in [
+        ("Cargo.toml", format!("{manifest}gain = \"{asked}\"\n")),
+        ("Cargo.lock", format!("version = 4\n{pinned}{own}")),
+    ] {
+        std::fs::write(krate.join(file), text).expect("the crate's file");
+    }
+}
+
+/// A project with a counter of the library Tally and one of the library Wave, whose crate is Tally's under
+/// another name. The exchange of each names the version of the crate `gain` that it is built with; `gains`
+/// says how Tally and Wave ask for it and which version each locks.
+fn two_libraries(name: &str, gains: [(&str, &str); 2]) -> PathBuf {
+    let root = project(name, "let _ = core::hint::black_box(gain::TEXT);", false);
+    let [tally, wave] = ["tally", "wave"].map(|library| root.with_file_name(library));
+    for file in [
+        "trust-lsp.toml",
+        "src/tally.st",
+        "native/Cargo.toml",
+        "native/src/lib.rs",
+    ] {
+        let text = std::fs::read_to_string(tally.join(file)).expect("Tally's file");
+        let text = text
+            .replace("Tally", "Wave")
+            .replace("tally-native", "wave-native");
+        let file = wave.join(file);
+        std::fs::create_dir_all(file.parent().expect("a folder")).expect("the folder");
+        std::fs::write(file, text).expect("Wave's file");
+    }
+    for (library, package, (asked, version)) in [
+        (&tally, "tally-native", gains[0]),
+        (&wave, "wave-native", gains[1]),
+    ] {
+        takes_gain(&library.join("native"), package, asked, version);
+    }
+    let program = program(false)
+        .replace("    First :", "    Other : Wave.Counter;\n    First :")
+        .replace("\nFirst(", "\nOther(Active := TRUE);\nFirst(");
+    let settings = "[dependencies]\nTally = \"../tally\"\nWave = \"../wave\"\n";
+    for (file, text) in [
+        ("src/main.st", program.as_str()),
+        ("trust-lsp.toml", settings),
+    ] {
+        std::fs::write(root.join(file), text).expect("the project's file");
+    }
+    root
+}
+
+/// The versions of the crate `gain` that the image lists, each with whether its code is in the image.
+fn gains(built: &Build) -> Vec<(&str, bool)> {
+    let listed = built.crates.iter().filter(|krate| krate.name == "gain");
+    listed
+        .map(|krate| {
+            let text = format!("gain {}", krate.version);
+            (krate.version.as_str(), holds(built, &text))
+        })
+        .collect()
+}
+
+/// Whether the image of `built` holds the bytes of `text`.
+fn holds(built: &Build, text: &str) -> bool {
+    let mut places = built.image.windows(text.len());
+    places.any(|bytes| bytes == text.as_bytes())
+}
+
 /// The project in `root` built for `target`, or the build's refusal; none with a toolchain without cargo
 /// and the SDK's sources.
 fn build(root: &Path, target: Target) -> Option<Result<Build, NativeError>> {
@@ -379,11 +455,7 @@ fn the_code_of_a_kind_without_an_instance_is_not_linked() {
             return;
         };
         let built = built.unwrap_or_else(|error| panic!("{target:?}: {error}"));
-        let holds = built
-            .image
-            .windows(SENT.len())
-            .any(|bytes| bytes == SENT.as_bytes());
-        assert_eq!(holds, sender, "{target:?}");
+        assert_eq!(holds(&built, SENT), sender, "{target:?}");
         let image = Image::parse(&built.image).expect("the image reads");
         let needs_can = image.needs().any(|need| need.component == Component::Can);
         assert_eq!(needs_can, sender, "{target:?}");
@@ -549,4 +621,100 @@ fn an_error_in_a_librarys_crate_names_the_library() {
         );
         assert!(error.to_string().contains("the library Tally"), "{error}");
     }
+}
+
+/// RU-91 and RU-92: each library is built with the version of a crate that its author locked, from the copy
+/// in its own folder, for a project that has neither a crate nor a lock. Both versions of `gain` fit what
+/// Tally asks for, so cargo alone would build it with 1.2.0. Catches a library that is built with other
+/// code than its author tested, and one whose crates the build looks for in the project. A manifest that
+/// asks for another version than its lock pins is refused with who can repair it, also when the other
+/// library brings a version that it accepts, and so are two crates of one name and version.
+#[test]
+fn each_library_is_built_with_the_crates_that_it_locks() {
+    let root = two_libraries("library-code-locks", [(">=0.4", "0.4.7"), ("1", "1.2.0")]);
+    let host = Target::this_cpu().expect("a computer target");
+    let Some(built) = build(&root, host) else {
+        return;
+    };
+    let built = built.unwrap_or_else(|error| panic!("{error}"));
+    assert_eq!(gains(&built), [("0.4.7", true), ("1.2.0", true)]);
+
+    let refused = |library: &str, from: &str, to: &str| {
+        let krate = root.with_file_name(library).join("native");
+        let files = ["Cargo.toml", "Cargo.lock"].map(|file| {
+            let file = krate.join(file);
+            let text = std::fs::read_to_string(&file).expect("the crate's file");
+            std::fs::write(&file, text.replace(from, to)).expect("another one");
+            (file, text)
+        });
+        let refused = build(&root, host).and_then(Result::err);
+        for (file, text) in files {
+            std::fs::write(file, text).expect("the file as it was");
+        }
+        refused.expect(to).to_string()
+    };
+    let nowhere = refused("tally", ">=0.4", "0.5");
+    for part in [
+        "failed to select a version for the requirement `gain = \"^0.5\"`",
+        "who makes the library Tally runs `cargo vendor` in ",
+    ] {
+        assert!(nowhere.contains(part), "{nowhere}");
+    }
+    let others = refused("tally", ">=0.4", "1");
+    let expected =
+        "the crate tally-native 1.2.0 asks for gain 1.2.0, which no `Cargo.lock` gives it";
+    assert!(others.contains(expected), "{others}");
+    let twice = refused("wave", "wave-native", "tally-native");
+    for part in [
+        "2 crates are named tally-native 1.2.0",
+        "(the library Tally)",
+        "(the library Wave)",
+    ] {
+        assert!(twice.contains(part), "{twice}");
+    }
+}
+
+/// RU-92: cargo treats 1.2.0 and 1.5.3 as one version, so one of them counts for both libraries. The build
+/// takes neither by itself; a crate of the project that depends on `gain` says which, and needs no Rust POU
+/// for it. When the project's version is not one that a library accepts, the refusal says whose it stands
+/// for. Catches a build that quietly gives a library another version than its author locked, and a refusal
+/// whose advice does not help.
+#[test]
+fn a_crate_of_the_project_settles_what_two_libraries_lock_otherwise() {
+    let root = two_libraries("library-code-settled", [("1", "1.2.0"), ("1", "1.5.3")]);
+    let host = Target::this_cpu().expect("a computer target");
+    let Some(refused) = build(&root, host) else {
+        return;
+    };
+    let refused = refused.err().expect("the locks do not agree").to_string();
+    let expected = "the crate gain at 1.2.0 (the library Tally) and 1.5.3 (the library Wave), which cargo \
+                    treats as one version: a dependency of the project's crate on gain settles which one counts";
+    assert!(refused.contains(expected), "{refused}");
+
+    let krate = root.join("rust");
+    let code = "#![cfg_attr(not(test), no_std)]\n#![forbid(unsafe_code)]\n";
+    for (file, text) in [
+        ("Cargo.toml", manifest("").as_str()),
+        ("src/lib.rs", code),
+        (".cargo/config.toml", VENDORED),
+    ] {
+        let file = krate.join(file);
+        std::fs::create_dir_all(file.parent().expect("a folder")).expect("the folder");
+        std::fs::write(file, text).expect("the crate's file");
+    }
+    takes_gain(&krate, "rules", "1", "1.4.0");
+    let built = build(&root, host).expect("the same toolchain");
+    let built = built.unwrap_or_else(|error| panic!("{error}"));
+    assert_eq!(gains(&built), [("1.4.0", true)]);
+
+    let file = root.with_file_name("wave").join("native/Cargo.toml");
+    let asks = std::fs::read_to_string(&file).expect("the manifest");
+    let exactly = asks.replace("gain = \"1\"", "gain = \"=1.5.3\"");
+    std::fs::write(&file, exactly).expect("another requirement");
+    let refused = build(&root, host).and_then(Result::err);
+    let refused = refused.expect("Wave does not take 1.4.0").to_string();
+    let expected =
+        "The project's `Cargo.lock` pins gain 1.4.0, which counts for the library Wave too, \
+                    whose own pins gain 1.5.3.";
+    assert!(refused.contains(expected), "{refused}");
 }

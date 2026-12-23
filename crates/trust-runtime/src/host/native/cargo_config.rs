@@ -3,7 +3,8 @@
 //!
 //! Cargo reads `.cargo/config.toml` in the folder it runs in and in every folder above it, the user's home
 //! among them, and nothing makes it leave them out. So the build runs its cargo in the root folder and
-//! gives it the project's part with `--config`.
+//! gives it the project's part with `--config`. The folders with downloaded crates it reads itself
+//! (`crate_sources`).
 
 use std::path::{Path, PathBuf};
 
@@ -65,9 +66,7 @@ pub(crate) fn sources(text: &str, folder: &Path) -> Result<toml::Table, String> 
         }
     };
     for (_, source) in tables_of(configuration.get_mut("source")) {
-        for key in ["directory", "local-registry"] {
-            source.get_mut(key).into_iter().for_each(in_place);
-        }
+        source.get_mut("directory").into_iter().for_each(in_place);
     }
     for (_, patches) in tables_of(configuration.get_mut("patch")) {
         for (_, patch) in patches {
@@ -95,11 +94,20 @@ fn tables_of(value: Option<&mut toml::Value>) -> impl Iterator<Item = (&str, &mu
     })
 }
 
-/// Writes what the configurations of `folders`, the project's and its crate's, say about where crates
-/// come from into the build's folder `work`, and gives the files for cargo's `--config`: the settings of
-/// a later one win, as those of the nearer folder do for cargo. A patch of one of the crates.io crates
-/// `own`, which the build takes from the toolchain (RU-12), is left out: for cargo it would win over the
-/// build's.
+/// What the cargo configurations of a project give its build.
+#[derive(Debug, Default)]
+pub(super) struct Configured {
+    /// The files for cargo's `--config`: the settings of a later one win, as those of the nearer folder do
+    /// for cargo.
+    pub(super) files: Vec<PathBuf>,
+    /// The folders with downloaded crates, as `cargo vendor` writes them.
+    pub(super) vendored: Vec<PathBuf>,
+}
+
+/// Reads what the configurations of `folders`, the project's and its crate's, say about where crates come
+/// from ([`sources`]), and writes what cargo itself reads of it into the build's folder `work`. A patch of one
+/// of the crates.io crates `own`, which the build takes from the toolchain (RU-12), is left out: for cargo it
+/// would win over the build's.
 ///
 /// # Errors
 ///
@@ -109,8 +117,8 @@ pub(super) fn write_sources(
     folders: &[&Path],
     own: &[&str],
     work: &Path,
-) -> Result<Vec<PathBuf>, NativeError> {
-    let mut written = Vec::new();
+) -> Result<Configured, NativeError> {
+    let mut configured = Configured::default();
     for folder in folders {
         let Some(file) = configuration_of(folder) else {
             continue;
@@ -126,22 +134,27 @@ pub(super) fn write_sources(
                 });
             }
         }
+        let mut downloaded = table.remove("source");
+        let folders = tables_of(downloaded.as_mut())
+            .filter_map(|(_, source)| source.get("directory").and_then(toml::Value::as_str));
+        configured.vendored.extend(folders.map(PathBuf::from));
         if table.is_empty() {
             continue;
         }
-        let copy = work.join(format!("sources-{}.toml", written.len()));
+        let copy = work.join(format!("sources-{}.toml", configured.files.len()));
         let failed = |error: String| NativeError::Toolchain(format!("{}: {error}", copy.display()));
         let text = toml::to_string(&table).map_err(|error| failed(error.to_string()))?;
         std::fs::write(&copy, text).map_err(|error| failed(error.to_string()))?;
-        written.push(copy);
+        configured.files.push(copy);
     }
-    Ok(written)
+    Ok(configured)
 }
 
 /// Cargo's `report` of a build that could not start, with what the user can do about a crate that the
 /// build does not have. Cargo's own advice is to leave out `--offline`, which is the build's (RU-10).
-/// `krate` is the folder of the project's crate as the project names it.
-pub(super) fn missing_crate(report: &str, krate: &str) -> String {
+/// `krate` is the folder, as the project names it, of the crate that needs it, the project's or that of its
+/// library `library`.
+pub(super) fn missing_crate(report: &str, krate: &str, library: Option<&str>) -> String {
     const OFFLINE: &str = "--offline";
     // A project whose configuration names a folder that is not there, such as a clone without `vendor/`.
     const NO_FOLDER: &str = "failed to read root of directory source";
@@ -157,11 +170,25 @@ pub(super) fn missing_crate(report: &str, krate: &str) -> String {
         krate => format!("`{krate}/`"),
     };
     format!(
-        "{}\nThe build downloads no crate: run `cargo vendor` in {folder} and write the lines that it \
-         prints into `.cargo/config.toml` there (specification 48 RU-10). The guide \"Rust POUs\" shows \
-         each step under \"Use other crates\"",
-        kept.join("\n")
+        "{}\nThe build downloads no crate: {}",
+        kept.join("\n"),
+        how_to_vendor(library, &folder)
     )
+}
+
+/// What brings the crates into `folder` that the crate there, the project's or that of its library `library`,
+/// is built from.
+pub(super) fn how_to_vendor(library: Option<&str>, folder: &str) -> String {
+    match library {
+        None => format!(
+            "run `cargo vendor` in {folder} and write the lines that it prints into `.cargo/config.toml` \
+             there (specification 48 RU-10). The guide \"Rust POUs\" shows each step under \"Use other \
+             crates\""
+        ),
+        Some(library) => format!(
+            "who makes the library {library} runs `cargo vendor` in {folder} (specification 48 RU-91)"
+        ),
+    }
 }
 
 #[cfg(test)]

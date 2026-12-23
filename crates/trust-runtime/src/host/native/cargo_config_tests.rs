@@ -4,6 +4,7 @@ use std::path::{Path, PathBuf};
 
 use super::{
     configuration_for_all, configuration_of, missing_crate, root_folder, sources, write_sources,
+    Configured,
 };
 use crate::native::NativeError;
 
@@ -31,7 +32,6 @@ fn the_build_takes_where_crates_come_from_and_nothing_else() {
         "paths = [\"local\"]\n\
          [source.crates-io]\nreplace-with = \"vendored-sources\"\n\
          [source.vendored-sources]\ndirectory = \"vendor\"\n\
-         [source.mirror]\nlocal-registry = \"mirror\"\n\
          [source.other]\ndirectory = \"{absolute}\"\n\
          [source.git]\ngit = \"https://example.test/gain\"\nbranch = \"main\"\n\
          [patch.crates-io]\ngain = {{ path = \"../gain\" }}\nother = \"1.2\"\n\
@@ -45,14 +45,12 @@ fn the_build_takes_where_crates_come_from_and_nothing_else() {
         "paths = [\"{}\"]\n\
          [source.crates-io]\nreplace-with = \"vendored-sources\"\n\
          [source.vendored-sources]\ndirectory = \"{}\"\n\
-         [source.mirror]\nlocal-registry = \"{}\"\n\
          [source.other]\ndirectory = \"{absolute}\"\n\
          [source.git]\ngit = \"https://example.test/gain\"\nbranch = \"main\"\n\
          [patch.crates-io]\ngain = {{ path = \"{}\" }}\nother = \"1.2\"\n\
          [registries.house]\nindex = \"sparse+https://example.test/\"\n",
         below(&folder, "local"),
         below(&folder, "vendor"),
-        below(&folder, "mirror"),
         below(&folder, "../gain"),
     ))
     .expect("the expected table");
@@ -63,24 +61,43 @@ fn the_build_takes_where_crates_come_from_and_nothing_else() {
 #[test]
 fn the_configurations_go_to_cargo_in_the_order_in_which_the_nearer_wins() {
     // RU-75: the crate's settings win over the project's, and for cargo a later `--config` wins over an
-    // earlier one. A configuration without a source is no file. Catches the project's word over the
-    // crate's, and a build that goes on without a configuration that does not read.
-    let source = |name: &str| format!("[source.crates-io]\nreplace-with = \"{name}\"\n");
-    let project = folder(&source("project"));
-    let own = folder(&source("own"));
+    // earlier one. A configuration that says nothing for cargo is no file. The folders with downloaded crates
+    // the build reads itself (RU-91), in the same order. Catches the project's word over the crate's, a
+    // `[source]` that cargo reads beside the build's own, and a build that goes on without a configuration
+    // that does not read.
+    let patch = |name: &str| format!("[patch.house.gain]\nversion = \"{name}\"\n");
+    let source = |folder: &str| {
+        format!(
+            "[source.crates-io]\nreplace-with = \"vendored-sources\"\n\
+             [source.vendored-sources]\ndirectory = \"{folder}\"\n"
+        )
+    };
+    let project = folder(&(source("vendor") + &patch("1.0")));
+    let own = folder(&(source("own") + &patch("2.0")));
+    let vendored = folder(&source("third"));
     let profile = folder("[profile.release]\nopt-level = 1\n");
     let none = trust_test_support::unique_temp_path("cargo-config-none");
     let work = trust_test_support::unique_temp_path("cargo-config-work");
     std::fs::create_dir_all(&work).expect("the build's folder");
 
-    let folders = [&project, &profile, &none, &own].map(PathBuf::as_path);
-    let written = write_sources(&folders, &[], &work).expect("the files");
-    let texts: Vec<String> = written
+    let folders = [&project, &profile, &none, &vendored, &own].map(PathBuf::as_path);
+    let configured = write_sources(&folders, &[], &work).expect("the files");
+    let Configured {
+        files,
+        vendored: downloaded,
+    } = configured;
+    let texts: Vec<String> = files
         .iter()
         .map(|file| std::fs::read_to_string(file).expect("a file"))
         .collect();
-    assert_eq!(texts, [source("project"), source("own")]);
-    assert!(written.iter().all(|file| file.starts_with(&work)));
+    assert_eq!(texts, [patch("1.0"), patch("2.0")]);
+    assert!(files.iter().all(|file| file.starts_with(&work)));
+    let expected = [
+        &project.join("vendor"),
+        &vendored.join("third"),
+        &own.join("own"),
+    ];
+    assert_eq!(downloaded.iter().collect::<Vec<_>>(), expected);
 
     let wrong = folder("[source");
     let error = write_sources(&[&project, &wrong], &[], &work).expect_err("it does not read");
@@ -111,8 +128,8 @@ fn the_toolchains_own_crates_are_not_patched() {
     let project = folder(&text);
     let work = trust_test_support::unique_temp_path("cargo-config-own");
     std::fs::create_dir_all(&work).expect("the build's folder");
-    let written = write_sources(&[&project], &["trust-plc", "libm"], &work).expect("the file");
-    let text = std::fs::read_to_string(&written[0]).expect("the file reads");
+    let configured = write_sources(&[&project], &["trust-plc", "libm"], &work).expect("the file");
+    let text = std::fs::read_to_string(&configured.files[0]).expect("the file reads");
     let table: toml::Table = toml::from_str(&text).expect("a configuration");
     let names = |registry: &str| -> Vec<&str> {
         let patches = table["patch"][registry].as_table().expect("the patches");
@@ -179,7 +196,7 @@ fn a_missing_crate_is_reported_with_what_the_user_can_do() {
         note: offline mode (via `--offline`) can sometimes cause surprising resolution failures\n\
         help: if this error is too confusing you may wish to retry without `--offline`\n";
     assert_eq!(
-        missing_crate(registry, "rust"),
+        missing_crate(registry, "rust", None),
         "error: no matching package named `gain` found\n\
          location searched: crates.io index\n\
          required by package `rules v0.1.0 (/p/rust)`\n\
@@ -191,7 +208,7 @@ fn a_missing_crate_is_reported_with_what_the_user_can_do() {
     let git = "error: failed to get `gain` as a dependency of package `rules v0.1.0 (/p)`\n\nCaused by:\n  \
         can't checkout from 'https://example.test/gain': you are in the offline mode (--offline)\n";
     assert_eq!(
-        missing_crate(git, "."),
+        missing_crate(git, ".", None),
         "error: failed to get `gain` as a dependency of package `rules v0.1.0 (/p)`\n\nCaused by:\n  \
          can't checkout from 'https://example.test/gain': you are in the offline mode (--offline)\n\
          The build downloads no crate: run `cargo vendor` in the project's folder and write the lines \
@@ -202,10 +219,16 @@ fn a_missing_crate_is_reported_with_what_the_user_can_do() {
         "error: failed to get `gain` as a dependency of package `rules v0.1.0 (/p/rust)`\n\n\
         Caused by:\n  failed to read root of directory source: /p/rust/vendor\n\n\
         Caused by:\n  No such file or directory (os error 2)\n";
-    let reported = missing_crate(gone, "rust");
+    let reported = missing_crate(gone, "rust", None);
     let advice = "\nThe build downloads no crate: run `cargo vendor` in `rust/` and write ";
     assert!(reported.starts_with(gone.trim_end()), "{reported}");
     assert!(reported.contains(advice), "{reported}");
     let other = "error: failed to parse manifest at `/p/rust/Cargo.toml`\n";
-    assert_eq!(missing_crate(other, "rust"), other);
+    assert_eq!(missing_crate(other, "rust", None), other);
+    // RU-91: the user of a library cannot repair it.
+    let library = missing_crate(registry, "../pulse/native", Some("Pulse"));
+    let advice =
+        "\nThe build downloads no crate: who makes the library Pulse runs `cargo vendor` in \
+                  `../pulse/native/` (specification 48 RU-91)";
+    assert!(library.ends_with(advice), "{library}");
 }

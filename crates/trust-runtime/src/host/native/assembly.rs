@@ -30,7 +30,7 @@ use super::{
 /// folder.
 #[derive(Default)]
 pub(super) struct ProjectParts {
-    /// Its Rust crate, when it declares Rust POUs.
+    /// Its Rust crate, when the build takes it ([`crate_build`]).
     crate_build: Option<CrateBuild>,
     /// The crates of its libraries (specification 48 RU-90).
     libraries: Vec<LibraryCrate>,
@@ -62,10 +62,10 @@ impl ProjectParts {
     /// Those of [`crate_build`] and of [`library_crates::read`], and [`NativeError::Compile`] for a file
     /// of the project's settings that does not read.
     pub(super) fn read(project: &Path, options: &Options) -> Result<Self, NativeError> {
-        let crate_build = crate_build(project, options)?;
+        let libraries = library_crates::read(project)?;
+        let crate_build = crate_build(project, options, &libraries)?;
         let services = rust_pous::service_writes(project)
             .map_err(|message| NativeError::Compile(format!("trust.toml: {message}")))?;
-        let libraries = library_crates::read(project)?;
         let krate = crate_build.as_ref().map(|found| &found.krate);
         // Only Rust code has a timing.
         let timing = if krate.is_some() || !libraries.is_empty() {
@@ -85,10 +85,11 @@ impl ProjectParts {
     }
 }
 
-/// The project's Rust crate in folder `project` as a build for `options` takes it, when it declares
-/// Rust POUs (specification 48 §9.1): its services' heartbeats are what `trust.toml` declares
-/// (RU-63), its committed declarations what its sources declare (RU-24), and its own rules hold
-/// (RU-08). None for a project without a crate or whose crate declares no Rust POU.
+/// The project's Rust crate in folder `project` as a build for `options` takes it (specification 48
+/// §9.1): its services' heartbeats are what `trust.toml` declares (RU-63), its committed declarations
+/// what its sources declare (RU-24), and its own rules hold (RU-08). None for a project without a crate,
+/// or whose crate declares no Rust POU: beside the crates `libraries` that one counts too, since its lock
+/// settles what theirs do not agree about (RU-92).
 ///
 /// # Errors
 ///
@@ -96,6 +97,7 @@ impl ProjectParts {
 pub(super) fn crate_build(
     project: &Path,
     options: &Options,
+    libraries: &[LibraryCrate],
 ) -> Result<Option<CrateBuild>, NativeError> {
     let layout = rust_pous::layout(project)
         .map_err(|message| NativeError::Compile(format!("trust.toml: {message}")))?;
@@ -108,7 +110,7 @@ pub(super) fn crate_build(
         return Ok(None);
     };
     rust_pous::check_declarations(project, &krate).map_err(NativeError::Compile)?;
-    if krate.pous.is_empty() {
+    if krate.pous.is_empty() && libraries.is_empty() {
         return Ok(None);
     }
     // The crate's own rules hold before anything compiles (specification 48 RU-08).

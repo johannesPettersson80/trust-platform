@@ -9,7 +9,7 @@
 
 mod rust_pous_support;
 
-use rust_pous_support::{build_error, built, custom_project, manifest};
+use rust_pous_support::{build_error, built, custom_project, manifest, vendor, VENDORED};
 use trust_runtime::bundle_builder::check_program;
 use trust_runtime::native::{load, NoHooks, Toolchain};
 use trust_runtime::value::{Duration, Value};
@@ -61,45 +61,31 @@ fn a_vendored_crate_is_built_in_and_no_setting_from_outside_the_project_counts()
     // `unicode-ident` there, which the SDK's macros are built from, and the project's lock pins it. Plain `+`
     // wraps (RU-15): the number after 32767 is -32768. Catches a build that looks for the vendored crate from
     // its own folder, one that stops at a configuration outside the project, one whose arithmetic a profile
-    // changes, one that looks for the SDK where the project's patch says (RU-12), and one that takes the newer
-    // `unicode-ident` for a copy of the toolchain's.
+    // changes, one that looks for the SDK where the project's patch says, and one that builds the SDK with the newer
+    // `unicode-ident`, or refuses it (RU-12).
     let home = trust_test_support::unique_temp_path("rust-sources-home");
     std::fs::create_dir_all(home.join(".cargo")).expect("the folder above the project");
     std::fs::write(home.join(".cargo/config.toml"), "no configuration").expect("its configuration");
-    let checksum = "0123456789abcdef".repeat(4);
-    let listed = format!("{{\"files\":{{}},\"package\":\"{checksum}\"}}");
-    let pinned = [("gain", "1.0.0"), ("unicode-ident", "1.0.999")].map(|(name, version)| {
-        format!(
-            "\n[[package]]\nname = \"{name}\"\nversion = \"{version}\"\n\
-             source = \"registry+https://github.com/rust-lang/crates.io-index\"\n\
-             checksum = \"{checksum}\"\n"
-        )
-    });
+    let configuration = format!(
+        "{VENDORED}\n[patch.crates-io]\ntrust-plc = {{ path = \"../../older/trust-plc\" }}\n\n\
+         [profile.release]\noverflow-checks = true\n"
+    );
     let project = custom_project(
         "rust-sources-vendored",
         &[
             ("Cargo.toml", &manifest("gain = \"1\"\n")),
-            ("Cargo.lock", &format!("version = 4\n{}", pinned.concat())),
             ("src/lib.rs", CRATE),
-            (
-                ".cargo/config.toml",
-                "[source.crates-io]\nreplace-with = \"vendored-sources\"\n\n\
-                 [source.vendored-sources]\ndirectory = \"vendor\"\n\n\
-                 [patch.crates-io]\ntrust-plc = { path = \"../../older/trust-plc\" }\n\n\
-                 [profile.release]\noverflow-checks = true\n",
-            ),
-            ("vendor/gain/Cargo.toml", &package("gain", "2024")),
-            ("vendor/gain/src/lib.rs", GAIN),
-            ("vendor/gain/.cargo-checksum.json", &listed),
-            (
-                "vendor/unicode-ident/Cargo.toml",
-                &package("unicode-ident", "2021").replace("1.0.0", "1.0.999"),
-            ),
-            ("vendor/unicode-ident/src/lib.rs", "#![no_std]\n"),
-            ("vendor/unicode-ident/.cargo-checksum.json", &listed),
+            (".cargo/config.toml", &configuration),
         ],
         PROGRAM,
     );
+    let vendored = project.join("rust/vendor");
+    let gain = vendor(&vendored, "gain", "1.0.0", GAIN);
+    let newer = vendor(&vendored, "unicode-ident", "1.0.999", "#![no_std]\n");
+    let own = "\n[[package]]\nname = \"rules\"\nversion = \"0.1.0\"\n\
+               dependencies = [\"gain\", \"trust-plc\"]\n";
+    let lock = format!("version = 4\n{gain}{own}{newer}");
+    std::fs::write(project.join("rust/Cargo.lock"), lock).expect("the lock");
     let root = home.join("project");
     std::fs::rename(&project, &root).expect("the project moves below the folder");
     let Some((built, device)) = built(&root) else {
@@ -113,7 +99,7 @@ fn a_vendored_crate_is_built_in_and_no_setting_from_outside_the_project_counts()
         .expect("the scan runs");
     assert_eq!(program.value("MAIN.AFTER"), Some(Value::Int(-32768)));
     let lock = std::fs::read_to_string(root.join("build/native/Cargo.lock")).expect("its lock");
-    assert!(lock.contains(&pinned[1]), "{lock}");
+    assert!(lock.contains(&gain) && !lock.contains("1.0.999"), "{lock}");
 }
 
 #[test]

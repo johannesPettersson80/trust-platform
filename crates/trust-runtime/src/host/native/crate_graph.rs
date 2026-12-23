@@ -466,7 +466,6 @@ pub(super) fn image_crates(listed: &[Listed], lock: &str) -> Result<Vec<RustCrat
             b.source,
         ))
     });
-    crates.dedup();
     Ok(crates)
 }
 

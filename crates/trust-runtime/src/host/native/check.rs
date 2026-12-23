@@ -1,8 +1,8 @@
 //! The check of a project as the build checks it, without a program image (specification 11
 //! §6.8.1c): its Structured Text with the build's front and generator for the target, the variables
-//! its services may write against the program's tables, and its Rust crates, that of a project that
-//! declares Rust POUs and those of its libraries, read as the build reads them and checked by the
-//! toolchain's `cargo check` on the build's package.
+//! its services may write against the program's tables, and its Rust crates, its own and those of its
+//! libraries, read as the build reads them and checked by the toolchain's `cargo check` on the build's
+//! package.
 
 use std::path::Path;
 
@@ -39,8 +39,8 @@ pub fn check_project_with_language(
 ) -> Result<Vec<RustDiagnostic>, NativeError> {
     let services = rust_pous::service_writes(project)
         .map_err(|message| NativeError::Compile(format!("trust.toml: {message}")))?;
-    let crate_build = crate_build(project, options)?;
     let libraries = library_crates::read(project)?;
+    let crate_build = crate_build(project, options, &libraries)?;
     let crates = Crates {
         project: crate_build.as_ref().map(|found| &found.project),
         libraries: &libraries,

@@ -36,15 +36,16 @@ fn the_manifest_names_canonical_folders_as_cargo_reads_them() {
     // vendored crates name their folders without the verbatim prefix. Catches any of the four
     // written as the canonical path gives it.
     let crates = [linked("trust_project", "rust-first-cell", r"\\?\D:\a\cell")];
-    let vendored = [(
-        "libm".to_owned(),
-        PathBuf::from(r"\\?\C:\trust\vendor\libm"),
-    )];
+    let carried = [Carried {
+        name: "libm".to_owned(),
+        version: Version::new(0, 2, 16),
+        folder: PathBuf::from(r"\\?\C:\trust\vendor\libm"),
+    }];
     let bindings = PathBuf::from(r"\\?\D:\a\cell\build\trust_st");
     let text = manifest(
         Target::X86_64,
         Path::new(r"\\?\C:\trust\sdk"),
-        &vendored,
+        &carried,
         &crates,
         Some((&bindings, "")),
     );

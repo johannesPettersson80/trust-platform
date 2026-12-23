@@ -20,6 +20,8 @@ mod check;
 mod classes;
 mod conversion_api;
 mod crate_graph;
+mod crate_locks;
+mod crate_sources;
 mod declared_shape;
 mod dispatch;
 mod emit;
@@ -566,7 +568,7 @@ const AUDITED_TARGETS: [Target; 6] = [
 /// it, every crate but the project's crate and the packages the build generates. The build's
 /// package for each target is written into `work`, in a folder named after the target's triple.
 /// `None` when the project's build compiles no crate: none of its libraries has one, and it has none
-/// itself, or one that declares no Rust POU (§9.1).
+/// itself, or one that declares no Rust POU.
 ///
 /// # Errors
 ///
@@ -582,7 +584,8 @@ pub fn scan_crate_graph(
         let lines: Vec<String> = errors.iter().map(ToString::to_string).collect();
         NativeError::Compile(lines.join("\n"))
     })?;
-    let krate = krate.filter(|krate| !krate.pous.is_empty());
+    let libraries = library_crates::read(project)?;
+    let krate = krate.filter(|krate| !krate.pous.is_empty() || !libraries.is_empty());
     let bindings = krate
         .as_ref()
         .filter(|krate| !krate.structured_text.is_empty())
@@ -599,7 +602,6 @@ pub fn scan_crate_graph(
     }
     let project_crate =
         krate.map(|krate| cargo_build::ProjectCrate::of(project, &krate, bindings, false));
-    let libraries = library_crates::read(project)?;
     let linked = cargo_build::Crates {
         project: project_crate.as_ref(),
         libraries: &libraries,
