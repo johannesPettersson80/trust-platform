@@ -1,7 +1,7 @@
 //! The scan crate graph keeps specification 48's rules (RU-09, RU-20); the graph is cargo's metadata
 //! as `cargo metadata` gives it, here written by hand.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use serde_json::json;
 
@@ -11,6 +11,12 @@ use crate::native::unsafe_code::GENERATED_ONLY;
 use trust_runtime_core::deployment::CrateSource;
 
 const ROOT: &str = "#![cfg_attr(not(test), no_std)]\n#![forbid(unsafe_code)]\n";
+
+/// The path `path`, its parts joined with `/`, below `folder`, as this system writes it.
+fn below(folder: &Path, path: &str) -> PathBuf {
+    path.split('/')
+        .fold(folder.to_path_buf(), |folder, part| folder.join(part))
+}
 
 /// A package of a metadata graph, one of crates.io when its folder is the registry's.
 fn package(id: &str, manifest: &str, kinds: &[&str], sources: &str) -> serde_json::Value {
@@ -101,7 +107,7 @@ fn the_files_that_the_compiler_read_are_checked_wherever_they_lie() {
     // that passes because the build does not know what it holds.
     let root = trust_test_support::unique_temp_path("rust-pou-compiled");
     let write = |path: &str, text: &str| {
-        let path = root.join(path);
+        let path = below(&root, path);
         std::fs::create_dir_all(path.parent().expect("a folder")).expect("the folder");
         std::fs::write(&path, text).expect("the file");
         path.display().to_string()
@@ -112,7 +118,7 @@ fn the_files_that_the_compiler_read_are_checked_wherever_they_lie() {
         write(&format!("deps/{name}-1.d"), &lines);
         CompiledCrate {
             package: name.into(),
-            library: Some(root.join(format!("deps/lib{name}-1.rlib"))),
+            library: Some(below(&root, &format!("deps/lib{name}-1.rlib"))),
         }
     };
     let unsafe_code = "pub fn read(p: *const u8) -> u8 {\n    unsafe { *p }\n}\n";
@@ -143,14 +149,17 @@ fn the_files_that_the_compiler_read_are_checked_wherever_they_lie() {
             )],
         ),
         // The compiler may also name a file from the crate's folder.
-        compiled("relative", &["src/lib.rs".into()]),
+        compiled(
+            "relative",
+            &[below(Path::new("src"), "lib.rs").display().to_string()],
+        ),
         compiled(
             "unread",
             &[write("registry/unread/src/lib.rs", "pub fn f() { \"\n")],
         ),
         CompiledCrate {
             package: "unlisted".into(),
-            library: Some(root.join("deps/libunlisted-1.rlib")),
+            library: Some(below(&root, "deps/libunlisted-1.rlib")),
         },
         CompiledCrate {
             package: "program".into(),
@@ -160,12 +169,13 @@ fn the_files_that_the_compiler_read_are_checked_wherever_they_lie() {
     ];
     write("registry/relative/src/lib.rs", unsafe_code);
     let listed = |name: &str, folder: &str| {
-        let manifest = root.join(folder).join("Cargo.toml").display().to_string();
+        let folder = below(&root, folder);
+        let manifest = folder.join("Cargo.toml").display().to_string();
         package(
             name,
             &manifest,
             &["lib"],
-            &root.join(folder).join("src").display().to_string(),
+            &folder.join("src").display().to_string(),
         )
     };
     let metadata = json!({
@@ -191,7 +201,7 @@ fn the_files_that_the_compiler_read_are_checked_wherever_they_lie() {
         Some(&root.join("bindings")),
         &crates,
     );
-    let path = |file: &str| root.join(file).display().to_string();
+    let path = |file: &str| below(&root, file).display().to_string();
     let rule = "no crate of the scan crate graph but the SDK's interface crate does (specification 48 RU-20)";
     let unknown = |name: &str| {
         format!("the build cannot tell whether {name} 1.0.0 holds `unsafe` code, which {rule}: ")
@@ -237,7 +247,7 @@ fn a_crate_that_the_sdk_is_built_from_comes_from_the_toolchain() {
     // of the project's crates. A project that ran `cargo vendor` pins a `syn` of its own, whose contents cargo
     // checks. Catches a build with that copy of `ryu`, and one that refuses the toolchain's or the pinned one.
     let root = trust_test_support::unique_temp_path("rust-pou-graph-replaced");
-    let folder = |path: &str| root.join(path);
+    let folder = |path: &str| below(&root, path);
     let listed = |name: &str, path: &str| {
         let manifest = folder(path).join("Cargo.toml").display().to_string();
         let sources = folder(path).join("src").display().to_string();
@@ -564,7 +574,8 @@ fn a_library_of_any_crate_type_is_checked() {
     let expected: Vec<String> = kinds
         .iter()
         .flat_map(|(id, _)| {
-            let place = root.join("registry").join(id).join("src/lib.rs");
+            // As the build finds it, folder by folder.
+            let place = root.join("registry").join(id).join("src").join("lib.rs");
             [
                 format!("{id} 1.0.0 is a library named `core`"),
                 format!("{id} 1.0.0 holds `unsafe` code at {}:2", place.display()),
