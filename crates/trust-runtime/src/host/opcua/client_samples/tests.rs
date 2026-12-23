@@ -55,6 +55,7 @@ fn a_sample_outside_the_type_is_refused_with_the_reason() {
     for (sample, kind, value) in [
         (Value::Int(127), kind::SINT, Value::SInt(127)),
         (Value::UInt(255), kind::BYTE, Value::Byte(255)),
+        (Value::USInt(255), kind::BYTE, Value::Byte(255)),
         (text("\u{FF}"), kind::CHAR, Value::Char(255)),
         (text("\u{FFFF}"), kind::WCHAR, Value::WChar(0xFFFF)),
     ] {

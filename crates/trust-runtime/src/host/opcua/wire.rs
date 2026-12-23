@@ -628,6 +628,8 @@ fn to_wire_security_mode(mode: OpcUaMessageSecurityMode) -> ::opcua::types::Mess
 fn to_wire_variant(value: &OpcUaVariant) -> ::opcua::types::Variant {
     match value {
         OpcUaVariant::Boolean(value) => ::opcua::types::Variant::Boolean(*value),
+        OpcUaVariant::SByte(value) => ::opcua::types::Variant::SByte(*value),
+        OpcUaVariant::Byte(value) => ::opcua::types::Variant::Byte(*value),
         OpcUaVariant::Int16(value) => ::opcua::types::Variant::Int16(*value),
         OpcUaVariant::Int32(value) => ::opcua::types::Variant::Int32(*value),
         OpcUaVariant::Int64(value) => ::opcua::types::Variant::Int64(*value),
@@ -644,6 +646,8 @@ fn to_wire_variant(value: &OpcUaVariant) -> ::opcua::types::Variant {
 fn from_wire_variant(value: &::opcua::types::Variant) -> Option<OpcUaVariant> {
     match value {
         ::opcua::types::Variant::Boolean(value) => Some(OpcUaVariant::Boolean(*value)),
+        ::opcua::types::Variant::SByte(value) => Some(OpcUaVariant::SByte(*value)),
+        ::opcua::types::Variant::Byte(value) => Some(OpcUaVariant::Byte(*value)),
         ::opcua::types::Variant::Int16(value) => Some(OpcUaVariant::Int16(*value)),
         ::opcua::types::Variant::Int32(value) => Some(OpcUaVariant::Int32(*value)),
         ::opcua::types::Variant::Int64(value) => Some(OpcUaVariant::Int64(*value)),

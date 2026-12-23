@@ -1,3 +1,10 @@
+### Added
+
+- An OPC UA client point reads and writes a node of one byte, OPC UA's types SByte and Byte: `type = "sint"`
+  for a `SINT` variable, `type = "usint"` for a `USINT` or a `BYTE`. `sbyte`, `int8`, `byte` and `uint8` are
+  other names of the two, and browsing a server offers such a node with them. (Specification 11, "OPC UA client
+  configuration, trust, and one-shot operation integrity".)
+
 ### Fixed
 
 - An OPC UA client point fills a variable of each type that the server publishes under the point's type:

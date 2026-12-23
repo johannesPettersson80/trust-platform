@@ -28,6 +28,25 @@ pub fn map_iec_shape(
     }
 }
 
+/// Whether a client's point of the type `data_type` binds a variable of `shape`: the type is the one
+/// that [`map_iec_shape`] gives, or the 8-bit one of an 8-bit variable.
+fn point_fits_shape(
+    data_type: OpcUaDataType,
+    shape: &trust_runtime_core::native::memory::TypeShape,
+) -> bool {
+    use trust_runtime_core::native::image::type_kind as kind;
+    use trust_runtime_core::native::memory::TypeShape;
+    let own = match shape {
+        TypeShape::Elementary(kind) | TypeShape::Subrange(kind) => Some(*kind),
+        _ => None,
+    };
+    match data_type {
+        OpcUaDataType::SByte => own == Some(kind::SINT),
+        OpcUaDataType::Byte => own == Some(kind::USINT) || own == Some(kind::BYTE),
+        _ => map_iec_shape(shape) == Some(data_type),
+    }
+}
+
 #[must_use]
 pub fn map_iec_value(value: &Value) -> Option<OpcUaValue> {
     match value {
@@ -113,4 +132,18 @@ pub fn map_iec_value(value: &Value) -> Option<OpcUaValue> {
         }),
         _ => None,
     }
+}
+
+/// What a client sends to a node of `data_type` for `value`: as [`map_iec_value`], but an 8-bit
+/// integer as the node's own type, since a server refuses a wider one.
+#[must_use]
+pub fn map_point_value(data_type: OpcUaDataType, value: &Value) -> Option<OpcUaValue> {
+    let value = match (data_type, value) {
+        (OpcUaDataType::SByte, Value::SInt(value)) => OpcUaVariant::SByte(*value),
+        (OpcUaDataType::Byte, Value::USInt(value) | Value::Byte(value)) => {
+            OpcUaVariant::Byte(*value)
+        }
+        _ => return map_iec_value(value),
+    };
+    Some(OpcUaValue { data_type, value })
 }

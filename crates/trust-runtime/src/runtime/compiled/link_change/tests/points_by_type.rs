@@ -5,7 +5,6 @@
 use trust_ads_core::ArrayDimension;
 
 use super::*;
-use crate::opcua::{map_iec_value, OpcUaVariant};
 use crate::value::{ArrayValue, EnumValue};
 
 /// The program of a test: its enumeration, a type derived from it and a type with named values.
@@ -55,18 +54,23 @@ fn same(held: &Value, expected: &Value) -> bool {
     }
 }
 
-/// Specification 11: a point fills a global of every type that the server's projection gives the
-/// point's type, and the program's value goes back to the node. Each row is worked out from that
-/// projection: the global, its type, its point's type, the sample, what the global then holds, what
-/// the program sets, and what the node then gets. A text of 8 characters fills a `STRING[5]` with
-/// the first 5, and no value that came from the server goes back to it. Catches checklist G909: a
-/// point whose global stays at its initial value although the server reports, and a cut text that
-/// overwrites the server's.
-#[test]
-fn an_opc_ua_point_fills_a_global_of_each_type_of_the_projection() {
+/// A global, its type, its point's type, a sample of the node, what the global then holds, what the program sets, and
+/// what the node then gets.
+type Row = (
+    &'static str,
+    &'static str,
+    &'static str,
+    Value,
+    Value,
+    &'static str,
+    OpcUaVariant,
+);
+
+/// The types of the server's projection (specification 11), worked out from it by hand.
+fn projected() -> [Row; 17] {
     let text = |text: &str| Value::String(text.into());
     let string = |text: &str| OpcUaVariant::String(text.into());
-    let rows: [(&str, &str, &str, Value, Value, &str, OpcUaVariant); 14] = [
+    [
         (
             "tiny",
             "SINT",
@@ -93,6 +97,33 @@ fn an_opc_ua_point_fills_a_global_of_each_type_of_the_projection() {
             Value::Byte(0x81),
             "BYTE#16#F0",
             OpcUaVariant::UInt16(0xF0),
+        ),
+        (
+            "tiny8",
+            "SINT",
+            "sint",
+            Value::SInt(-128),
+            Value::SInt(-128),
+            "SINT#100",
+            OpcUaVariant::SByte(100),
+        ),
+        (
+            "small8",
+            "USINT",
+            "usint",
+            Value::USInt(255),
+            Value::USInt(255),
+            "USINT#200",
+            OpcUaVariant::Byte(200),
+        ),
+        (
+            "pins8",
+            "BYTE",
+            "byte",
+            Value::USInt(0x81),
+            Value::Byte(0x81),
+            "BYTE#16#F0",
+            OpcUaVariant::Byte(0xF0),
         ),
         (
             "bits16",
@@ -193,7 +224,17 @@ fn an_opc_ua_point_fills_a_global_of_each_type_of_the_projection() {
             "Amount#High",
             OpcUaVariant::UInt16(40000),
         ),
-    ];
+    ]
+}
+
+/// Specification 11: a point fills a global of every type that the server's projection gives the
+/// point's type, and the program's value goes back to the node. A text of 8 characters fills a
+/// `STRING[5]` with the first 5, and no value that came from the server goes back to it. Catches
+/// checklist G909: a point whose global stays at its initial value although the server reports, and a
+/// cut text that overwrites the server's.
+#[test]
+fn an_opc_ua_point_fills_a_global_of_each_type_of_the_projection() {
+    let rows = projected();
     let globals: String = rows
         .iter()
         .map(|row| format!("{} : {}; ", row.0, row.1))
@@ -212,9 +253,9 @@ fn an_opc_ua_point_fills_a_global_of_each_type_of_the_projection() {
     connect_opcua(&mut rig.harness, &server, &points);
     // Each point first gives the server its global's initial value.
     rig.scan_until("the initial values", |_| {
-        server.given.lock().expect("the values").len() == rows.len()
+        server.held.lock().expect("the nodes").len() == rows.len()
     });
-    server.given.lock().expect("the values").clear();
+    server.held.lock().expect("the nodes").clear();
 
     let give = |var: &str, value: &Value| {
         server
@@ -234,17 +275,41 @@ fn an_opc_ua_point_fills_a_global_of_each_type_of_the_projection() {
     for _ in 0..20 {
         rig.scan();
     }
-    assert_eq!(*server.given.lock().expect("the values"), BTreeMap::new());
+    assert_eq!(*server.held.lock().expect("the nodes"), BTreeMap::new());
 
     give("go", &Value::Bool(true));
     for row in &rows {
         rig.scan_until(&format!("{:?} from {} : {}", row.6, row.0, row.1), |_| {
-            let given = server.given.lock().expect("the values");
-            given
-                .get(row.0)
-                .and_then(map_iec_value)
-                .is_some_and(|given| given.value == row.6)
+            server.held.lock().expect("the nodes").get(row.0) == Some(&row.6)
         });
+    }
+}
+
+/// Specification 11: a global of another width or sign than the point's type refuses the start, with
+/// both named. Of the points of 8 bits a `sint` one binds a `SINT` alone, a `usint` one a `USINT` or a
+/// `BYTE`. Catches a point that starts and faults at the first value it exchanges.
+#[test]
+fn an_opc_ua_point_refuses_a_global_of_another_width_or_sign() {
+    for (global, point, expects) in [
+        ("INT", "sint", "SINT"),
+        ("USINT", "sbyte", "SINT"),
+        ("SINT", "usint", "USINT"),
+        ("WORD", "byte", "USINT"),
+        ("USINT", "int", "INT"),
+        ("SINT", "uint", "UINT"),
+        ("Mode", "int", "INT"),
+    ] {
+        let mut rig = rig(&format!("held : {global};"), ";");
+        let config = opcua_config(&[("held", 1, point, "read")]);
+        let config = parse_opcua_client_toml(&config).expect("an opcua_client.toml");
+        let refused = rig.harness.runtime_mut().start_opcua_client_connection(
+            &config.connections[0],
+            OpcUaServer(Arc::default()),
+            Duration::from_millis(1),
+        );
+        let refused = refused.expect_err(point).to_string();
+        let why = format!("global 'held' is {global}, but point expects {expects}");
+        assert!(refused.contains(&why), "{refused}");
     }
 }
 

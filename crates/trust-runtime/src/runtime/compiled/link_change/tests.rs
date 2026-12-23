@@ -29,9 +29,10 @@ use crate::ads::{
 use crate::enip::{fake::Controller, parse_enip_toml};
 use crate::harness::TestHarness;
 use crate::opcua::{
-    opcua_client_now_ms, parse_opcua_client_toml, OpcUaClientBridgeError,
+    map_point_value, opcua_client_now_ms, parse_opcua_client_toml, OpcUaClientBridgeError,
     OpcUaClientConnectionConfig, OpcUaClientConnectionState, OpcUaClientEventSink,
     OpcUaClientPointConfig, OpcUaClientSample, OpcUaClientSessionInfo, OpcUaClientTransport,
+    OpcUaVariant,
 };
 use crate::runtime::{ended_trace, record_cycles, RestartMode};
 use crate::s7::fake::{Behaviour, FakeCpu, DATA_BLOCK};
@@ -427,12 +428,13 @@ fn dint(values: &Values, point: &str) -> Option<i32> {
 }
 
 /// An OPC UA server with one client: the subscription to which it reports, the values that it has to
-/// report, and those that it was given last.
+/// report, and those that it was given last, also as its nodes hold them.
 #[derive(Default)]
 struct OpcUaNodes {
     subscription: Mutex<Option<OpcUaClientEventSink>>,
     samples: Values,
     given: Values,
+    held: Mutex<BTreeMap<String, OpcUaVariant>>,
 }
 
 /// The client's connection to an [`OpcUaNodes`].
@@ -467,6 +469,9 @@ impl OpcUaClientTransport for OpcUaServer {
         let mut given = self.0.given.lock().expect("the values");
         for (point, value) in values {
             given.insert(point.var.to_string(), value.clone());
+            let node = map_point_value(point.data_type, value).expect("a value of a node");
+            let mut held = self.0.held.lock().expect("the nodes");
+            held.insert(point.var.to_string(), node.value);
         }
         Ok(())
     }
@@ -520,18 +525,7 @@ fn connect_opcua(
     server: &Arc<OpcUaNodes>,
     points: &[(&str, u32, &str, &str)],
 ) {
-    let mut config = "[[connections]]\nname = \"line1\"\n\
-         endpoint_url = \"opc.tcp://127.0.0.1:4840/trust\"\n\
-         security_policy = \"none\"\nsecurity_mode = \"none\"\nauth = \"anonymous\"\n\
-         trust_server_certificate = true\n"
-        .to_owned();
-    for (var, node, data_type, access) in points {
-        config += &format!(
-            "[[connections.points]]\nvar = \"{var}\"\nnode_id = \"ns=2;i={node}\"\n\
-             type = \"{data_type}\"\naccess = \"{access}\"\n"
-        );
-    }
-    let config = parse_opcua_client_toml(&config).expect("an opcua_client.toml");
+    let config = parse_opcua_client_toml(&opcua_config(points)).expect("an opcua_client.toml");
     let connection = &config.connections[0];
     report(server, connection.points.clone());
     let transport = OpcUaServer(Arc::clone(server));
@@ -549,6 +543,23 @@ fn connect_opcua(
         assert!(Instant::now() < deadline, "no subscription in {WAIT:?}");
         thread::sleep(Duration::from_millis(1));
     }
+}
+
+/// The `opcua_client.toml` of the connection `line1` with `points`: each point's variable, the number of its
+/// node, its type and its access.
+fn opcua_config(points: &[(&str, u32, &str, &str)]) -> String {
+    let mut config = "[[connections]]\nname = \"line1\"\n\
+         endpoint_url = \"opc.tcp://127.0.0.1:4840/trust\"\n\
+         security_policy = \"none\"\nsecurity_mode = \"none\"\nauth = \"anonymous\"\n\
+         trust_server_certificate = true\n"
+        .to_owned();
+    for (var, node, data_type, access) in points {
+        config += &format!(
+            "[[connections.points]]\nvar = \"{var}\"\nnode_id = \"ns=2;i={node}\"\n\
+             type = \"{data_type}\"\naccess = \"{access}\"\n"
+        );
+    }
+    config
 }
 
 /// An OPC UA client connection `line1`, already subscribed, to a server with the nodes 2 and 3, each

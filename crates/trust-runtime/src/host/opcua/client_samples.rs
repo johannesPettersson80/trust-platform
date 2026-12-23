@@ -38,6 +38,7 @@ pub(super) fn declared_value(
         (kind::SINT, Value::Int(number)) => narrowed(number, "SINT", Value::SInt),
         (kind::USINT, Value::UInt(number)) => narrowed(number, "USINT", Value::USInt),
         (kind::BYTE, Value::UInt(number)) => narrowed(number, "BYTE", Value::Byte),
+        (kind::BYTE, Value::USInt(number)) => Ok(Value::Byte(number)),
         (kind::WORD, Value::UInt(number)) => Ok(Value::Word(number)),
         (kind::DWORD, Value::UDInt(number)) => Ok(Value::DWord(number)),
         (kind::LWORD, Value::ULInt(number)) => Ok(Value::LWord(number)),

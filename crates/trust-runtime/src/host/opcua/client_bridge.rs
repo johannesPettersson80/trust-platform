@@ -256,14 +256,14 @@ fn validate_opcua_client_bindings(
     Ok(())
 }
 
-/// Whether `global` fits the point: the OPC UA type of its values is the point's, the point is
+/// Whether `global` fits the point: its type is one that the point's type binds, the point is
 /// readable, and the global takes values.
 fn validate_opcua_client_global(
     connection: &OpcUaClientConnectionConfig,
     point: &OpcUaClientPointConfig,
     global: &crate::runtime::NamedVariable,
 ) -> Result<(), RuntimeError> {
-    let Some(data_type) = map_iec_shape(&global.shape) else {
+    if map_iec_shape(&global.shape).is_none() {
         return Err(RuntimeError::InvalidConfig(
             format!(
                 "OPC UA client connection '{}': global '{}' is {}, whose values no OPC UA point takes",
@@ -271,14 +271,14 @@ fn validate_opcua_client_global(
             )
             .into(),
         ));
-    };
-    if data_type != point.data_type {
+    }
+    if !point_fits_shape(point.data_type, &global.shape) {
         return Err(RuntimeError::InvalidConfig(
             format!(
                 "OPC UA client connection '{}': global '{}' is {}, but point expects {}",
                 connection.name,
                 point.var,
-                data_type.as_config_value(),
+                global.type_name,
                 point.data_type.as_config_value()
             )
             .into(),

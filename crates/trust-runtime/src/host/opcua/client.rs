@@ -550,7 +550,7 @@ pub fn write_opcua_client_point_values(
     let write_values = values
         .iter()
         .map(|(point, value)| {
-            let mapped = map_iec_value(value).ok_or_else(|| {
+            let mapped = map_point_value(point.data_type, value).ok_or_else(|| {
                 RuntimeError::ControlError(
                     format!(
                         "OPC UA point '{}' has unsupported value {value:?}",
@@ -776,6 +776,11 @@ fn value_from_opcua_variant(
 ) -> Result<Value, RuntimeError> {
     match (data_type, variant) {
         (OpcUaDataType::Boolean, OpcUaVariant::Boolean(value)) => Ok(Value::Bool(value)),
+        (OpcUaDataType::SByte, OpcUaVariant::SByte(value)) => Ok(Value::SInt(value)),
+        (OpcUaDataType::Byte, OpcUaVariant::Byte(value)) => Ok(Value::USInt(value)),
+        // A wider variable takes the whole range of an 8-bit node.
+        (OpcUaDataType::Int16, OpcUaVariant::SByte(value)) => Ok(Value::Int(value.into())),
+        (OpcUaDataType::UInt16, OpcUaVariant::Byte(value)) => Ok(Value::UInt(value.into())),
         (OpcUaDataType::Int16, OpcUaVariant::Int16(value)) => Ok(Value::Int(value)),
         (OpcUaDataType::Int32, OpcUaVariant::Int32(value)) => Ok(Value::DInt(value)),
         (OpcUaDataType::Int64, OpcUaVariant::Int64(value)) => Ok(Value::LInt(value)),

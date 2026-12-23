@@ -1386,10 +1386,13 @@ Errors must not echo password contents.
 
 Client polling is at least 10 ms. Timeout is in the closed interval from 1
 through 60,000 ms. Every point declares one supported scalar type. The accepted
-type spellings are `bool`/`boolean`, `int`/`int16`, `dint`/`int32`,
-`lint`/`int64`, `uint`/`uint16`, `udint`/`uint32`, `ulint`/`uint64`,
-`real`/`float`/`float32`, `lreal`/`double`/`float64`, and `string`,
-matched after trimming and ASCII case folding. `access` and the legacy
+type spellings are `bool`/`boolean`, `sint`/`sbyte`/`int8`, `int`/`int16`,
+`dint`/`int32`, `lint`/`int64`, `usint`/`byte`/`uint8`, `uint`/`uint16`,
+`udint`/`uint32`, `ulint`/`uint64`, `real`/`float`/`float32`,
+`lreal`/`double`/`float64`, and `string`, matched after trimming and ASCII case
+folding. A point is read and written as the server's own type of that size. An
+`int` or `uint` point also reads a node of one byte with the same sign, whose
+every value it holds. `access` and the legacy
 `writable` alias are mutually exclusive rather than order-dependent; omission
 means read access. Access accepts `read`, `write`, and
 `read_write`/`readwrite`/`read-write`, with the same trimming and case-folding
@@ -1397,29 +1400,29 @@ rule. Read and read/write points are supported, while write-only points are
 rejected because the runtime requires read evidence before reporting green
 status. A point whose variable is a constant refuses the start.
 
-A point takes a global of every type that the server value projection above
-gives the point's type, and any other global refuses the start: an `int` point
-fills a `SINT` or an `INT`; a `uint` point a `USINT`, a `UINT`, a `BYTE` or a
-`WORD`; a `udint` point a `UDINT` or a `DWORD`; a `ulint` point a `ULINT` or an
-`LWORD`; a `string` point a `STRING`, a `WSTRING`, a `CHAR`, a `WCHAR` or an
-enumeration; and each other point the type of its name. A subrange and a type of
-named values count as their base type. The global takes the sample as a value of
-its own type: a number as the same number, a bit string its bits, a `CHAR` or a
-`WCHAR` the text's one character, and an enumeration the value of the name that
-the text gives, compared without regard to case. A sample that the type has no
-value for, such as 300 for a `BYTE`, a text of two characters for a `CHAR` or a
-name that the enumeration does not declare, faults the point with the reason and
-leaves the global, until a later sample fits. A text longer than its `STRING` or
-`WSTRING` is cut to the declared length, and a null text is an empty one. A
-`read_write` point does not write to the node the value that the global took from
-a sample, a cut text among them. An enumeration goes to the node as its value's
-name, and so does a new name that an online change gives the same number.
+A point takes a global of every type that the server value projection above gives the point's type,
+and a `sint` or `usint` point one of 8 bits; any other global refuses the start: a `sint` point
+fills a `SINT`; an `int` point a `SINT` or an `INT`; a `usint` point a `USINT` or a `BYTE`; a `uint`
+point a `USINT`, a `UINT`, a `BYTE` or a `WORD`; a `udint` point a `UDINT` or a `DWORD`; a `ulint`
+point a `ULINT` or an `LWORD`; a `string` point a `STRING`, a `WSTRING`, a `CHAR`, a `WCHAR` or an
+enumeration; and each other point the type of its name. A subrange and a type of named values count
+as their base type. The global takes the sample as a value of its own type: a number as the same
+number, a bit string its bits, a `CHAR` or a `WCHAR` the text's one character, and an enumeration
+the value of the name that the text gives, compared without regard to case. A sample that the type
+has no value for, such as 300 for a `BYTE`, a text of two characters for a `CHAR` or a name that the
+enumeration does not declare, faults the point with the reason and leaves the global, until a later
+sample fits. A text longer than its `STRING` or `WSTRING` is cut to the declared length, and a null
+text is an empty one. A `read_write` point does not write to the node the value that the global took
+from a sample, a cut text among them. An enumeration goes to the node as its value's name, and so
+does a new name that an online change gives the same number.
 
 (Until 23 December 2026, checklist G909, a point on a global of the types `SINT`,
 `USINT`, `BYTE`, `WORD`, `DWORD`, `LWORD`, `WSTRING`, `CHAR`, `WCHAR` or of an
 enumeration started and wrote the global's value to the node, but never gave the
 program a sample, a `read_write` point on a `STRING` sent a cut text back to the
-node, and a null text gave the program the six characters `[null]`.)
+node, a null text gave the program the six characters `[null]`, no point read or
+wrote a node of OPC UA's types SByte and Byte, and browsing offered such a node as
+`int16` or `uint16`.)
 
 The OPC UA client is one OPC UA application with one identity. Each session
 that it opens, for a connection of `opcua_client.toml`, for `comm.test`, for
@@ -1738,7 +1741,9 @@ OPC UA browsing target, security, authentication, and credential rules are the
 same as OPC UA client Test. The derived security profile's anonymous flag must
 agree with the normalized auth mode. Each projected node preserves child
 order, raw NodeId, browse path, OPC UA type NodeId label, apply-facing scalar
-data type, and writable flag recursively; only its UI ID is sanitized.
+data type, and writable flag recursively; only its UI ID is sanitized. That data
+type is the point's `type` with which the client also writes the node: `sbyte`
+or `byte` for a node of one byte.
 
 EtherCAT browsing selects a configured EtherCAT driver by its exact
 protocol-qualified instance identity, retaining the original `io.drivers`

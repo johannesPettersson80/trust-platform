@@ -79,9 +79,11 @@ node before it reports the point good.
 | `type` | Also written | Server type | Program variable |
 | --- | --- | --- | --- |
 | `bool` | `boolean` | Boolean | `BOOL` |
+| `sint` | `sbyte`, `int8` | SByte | `SINT` |
 | `int` | `int16` | Int16 | `INT`, `SINT` |
 | `dint` | `int32` | Int32 | `DINT` |
 | `lint` | `int64` | Int64 | `LINT` |
+| `usint` | `byte`, `uint8` | Byte | `USINT`, `BYTE` |
 | `uint` | `uint16` | UInt16 | `UINT`, `USINT`, `WORD`, `BYTE` |
 | `udint` | `uint32` | UInt32 | `UDINT`, `DWORD` |
 | `ulint` | `uint64` | UInt64 | `ULINT`, `LWORD` |
@@ -89,9 +91,10 @@ node before it reports the point good.
 | `lreal` | `double`, `float64` | Double | `LREAL` |
 | `string` | | String | `STRING`, `WSTRING`, `CHAR`, `WCHAR`, an enumeration |
 
-The case of a type does not matter. When the runtime starts, it checks that each
-point's variable exists and has a type that matches the point's; a subrange, such
-as `INT (0..100)`, counts as its base type.
+The case of a type does not matter. A node takes values of its own type alone, so a `read_write`
+point on a node of the type SByte or Byte needs `sint` or `usint`; an `int` or a `uint` point reads
+such a node, too. When the runtime starts, it checks that each point's variable exists and has a
+type that matches the point's; a subrange, such as `INT (0..100)`, counts as its base type.
 
 A variable that cannot hold a value keeps its own, and the point reports a fault
 with the reason until a value fits: 300 for a `BYTE`, a number outside a subrange,
