@@ -158,7 +158,7 @@ impl Shared {
 
     fn command(&self) -> i32 {
         match self.harness.runtime().read_global("command") {
-            Some(Value::DInt(value)) => value,
+            Ok(Value::DInt(value)) => value,
             other => panic!("no DINT: {other:?}"),
         }
     }

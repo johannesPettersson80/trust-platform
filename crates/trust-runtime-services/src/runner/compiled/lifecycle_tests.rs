@@ -308,8 +308,10 @@ fn the_second_operations_fault_is_logged_beside_the_programs() {
 /// NX-27 and NX-29: a restart quiesces a computer's worker before it changes the program. When the
 /// restart fails, the worker runs the operations on; once one has succeeded, it gets them at the new
 /// run's first exchange point. Worked by hand: the first restart, whose initialization divides by zero,
-/// runs at 10 ms and leaves the resource faulted; the second, at 15 ms, succeeds. Catches an operation
-/// that runs beside the restart, and connections that end with a restart that did not happen.
+/// runs at 10 ms and leaves the resource faulted, with that fault in its list, which no part of the
+/// library code has caused (specification 11 §6.6); the second, at 15 ms, succeeds. Catches an operation
+/// that runs beside the restart, connections that end with a restart that did not happen, and a failed
+/// restart that nobody reads about.
 #[test]
 fn a_restart_quiesces_the_worker_first_and_a_failed_one_lets_it_go_on() {
     let bytes = image();
@@ -323,7 +325,7 @@ fn a_restart_quiesces_the_worker_first_and_a_failed_one_lets_it_go_on() {
     INIT_FAULTS.set(true);
     let failed = device.after(&[(5, restart())], 15);
 
-    assert_eq!(failed, status("faulted", DIVIDED, &[]));
+    assert_eq!(failed, status("faulted", DIVIDED, &[""]));
     assert_eq!(taken(), ["run", "quiesce", "run"]);
     assert!(device.stops.borrow().is_empty());
 
