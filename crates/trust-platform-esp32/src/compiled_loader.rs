@@ -46,6 +46,7 @@ use trust_runtime_core::native::KERNEL_FUNCTIONS;
 use trust_runtime_core::ports::{HardwareWatchdog, MonotonicClock};
 use trust_runtime_core::retain::checkpoint::CheckpointFlash;
 use trust_runtime_core::retain::RestartMode;
+use trust_runtime_core::value::Duration;
 use trust_runtime_core::watchdog::RetainMode;
 use trust_runtime_services::chip::platform::ProgramValues;
 use trust_runtime_services::chip::process_io::{record_entry_bytes, record_lines};
@@ -304,7 +305,7 @@ where
         // boot's warm start does. A program that keeps no retained values has nothing to restore.
         let events = if retains && mode == RestartMode::Warm {
             cycle
-                .restart(RestartMode::Warm, RetainSource::Checkpoint)
+                .restart(RestartMode::Warm, RetainSource::Checkpoint, Duration::ZERO)
                 .map_err(|error| {
                     format!("the retained values cannot be restored from the checkpoint: {error}")
                 })?

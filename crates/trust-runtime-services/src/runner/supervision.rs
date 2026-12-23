@@ -189,7 +189,8 @@ where
         // (specification 44 NX-29).
         let decision = FaultDecision::from_fault_policy(self.cycle.fault_policy());
         let _ = self.settle_library(decision);
-        let events = self.cycle.restart(mode, RetainSource::Memory)?;
+        let now = self.logical(self.clock.now());
+        let events = self.cycle.restart(mode, RetainSource::Memory, now)?;
         self.restart_library();
         // A committed restart clears the previous lifecycle's queued writes and forces, as
         // trust-runtime's `begin_lifecycle` does (specification 11 §6.9.2), and its published debug

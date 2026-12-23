@@ -1382,9 +1382,16 @@ In detail:
   simulator, and on a device the runtime ID that its `status` reports. The command keeps every other
   entry and every comment of the file.
 - **A current measurement.** `code` is the SHA-256 of what the image is built from: the project's
-  Structured Text sources, the files of its crate that cargo reads (its `Cargo.toml`, its
-  `Cargo.lock` and the files below `src/`), the version of the bundle, which fixes the SDK, the
-  vendored crates and the pinned `rustc` (§16), and the target. The bench's generated test programs
+  Structured Text sources, the files that its Rust code comes from, the version of the bundle, which
+  fixes the SDK, the vendored crates and the pinned `rustc` (§16), and the target. The Rust code is
+  that of the project's crate, of its libraries' crates (RU-90) and of each crate in a folder that
+  one of these or a cargo configuration of the project names (RU-75), without the toolchain's own:
+  of each crate its `Cargo.toml` and `Cargo.lock`, every Rust file but those of its `tests`,
+  `benches` and `examples`, every file below `src/`, and each other file that a string of these Rust
+  files names, as `include_str!("../table.csv")` and `#[path = "../shared/gain.rs"]` do; and with
+  them the cargo configurations, and the lock and the manifest of a cargo workspace that the crate
+  belongs to. `trust.toml`, which holds the measurements, and where the project lies are no part of
+  it. The bench's generated test programs
   and the choice of a debug or a release image are no part of it, so that the image the bench
   measures and the image a deployment builds have the same `code`; a change to any of these files
   makes the measurement older than the image. A build computes it from the same files. The

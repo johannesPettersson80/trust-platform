@@ -10,6 +10,7 @@
 //! construction (RU-24). A library's crate is read the same way for its block families (RU-93).
 
 pub mod bench;
+mod code_files;
 mod configuration;
 mod layout;
 mod manifest;

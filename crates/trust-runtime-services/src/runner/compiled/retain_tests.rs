@@ -399,11 +399,11 @@ fn a_stop_saves_and_the_next_power_on_restores() {
     let mut next = power_on(&bytes, &flash, Duration::from_secs(3600));
     assert_eq!(batches(&next), Some(Value::USInt(3)));
     let events = next
-        .restart(RestartMode::Warm, RetainSource::Checkpoint)
+        .restart(RestartMode::Warm, RetainSource::Checkpoint, Duration::ZERO)
         .expect("the warm start restores");
     assert_eq!(events, []);
     assert_eq!(batches(&next), Some(Value::USInt(7)));
-    next.restart(RestartMode::Cold, RetainSource::Checkpoint)
+    next.restart(RestartMode::Cold, RetainSource::Checkpoint, Duration::ZERO)
         .expect("the cold restart");
     assert_eq!(batches(&next), Some(Value::USInt(3)));
 }
@@ -427,7 +427,7 @@ fn a_warm_restart_in_place_keeps_what_the_program_counted_since_the_last_save() 
     assert_eq!(batches(&cycle), Some(Value::USInt(7)));
 
     let events = cycle
-        .restart(RestartMode::Warm, RetainSource::Memory)
+        .restart(RestartMode::Warm, RetainSource::Memory, Duration::ZERO)
         .expect("the warm restart in place");
     assert_eq!(events, []);
     assert_eq!(
@@ -436,7 +436,7 @@ fn a_warm_restart_in_place_keeps_what_the_program_counted_since_the_last_save() 
         "the values the program held"
     );
     cycle
-        .restart(RestartMode::Warm, RetainSource::Checkpoint)
+        .restart(RestartMode::Warm, RetainSource::Checkpoint, Duration::ZERO)
         .expect("the warm start from the checkpoint");
     assert_eq!(
         batches(&cycle),
@@ -466,7 +466,7 @@ fn a_due_save_survives_a_power_cut() {
     assert_eq!(snapshot.values().len(), 1);
     assert_eq!(snapshot.values().get("Batches"), Some(&Value::USInt(6)));
     let mut next = power_on(&bytes, &flash, Duration::ZERO);
-    next.restart(RestartMode::Warm, RetainSource::Checkpoint)
+    next.restart(RestartMode::Warm, RetainSource::Checkpoint, Duration::ZERO)
         .expect("the warm start restores");
     assert_eq!(batches(&next), Some(Value::USInt(6)));
 }
@@ -515,7 +515,7 @@ fn a_lent_checkpoint_buffer_goes_back_when_its_program_ends() {
     )
     .expect("the next program takes it");
     assert!(buffer.is_lent());
-    next.restart(RestartMode::Warm, RetainSource::Checkpoint)
+    next.restart(RestartMode::Warm, RetainSource::Checkpoint, Duration::ZERO)
         .expect("the warm start restores");
     // Activations at 0, 10, 20 and 30 ms counted 3 to 7 before the stop saved.
     assert_eq!(batches(&next), Some(Value::USInt(7)));

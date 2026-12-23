@@ -227,8 +227,8 @@ pub trait ResourceCycle {
     fn step_retain(&mut self) {}
 
     /// Starts the installed program again, `mode` cold or warm with the retained values of
-    /// `source`, and returns the retained values it dropped or migrated. A failed restart leaves
-    /// the program as it was.
+    /// `source`, at the logical time `at`, which its initialization reads (specification 10 §4.8), and
+    /// returns the retained values it dropped or migrated. A failed restart leaves the program as it was.
     ///
     /// # Errors
     ///
@@ -237,6 +237,7 @@ pub trait ResourceCycle {
         &mut self,
         mode: RestartMode,
         source: RetainSource,
+        at: Duration,
     ) -> Result<Vec<RetainApplyEvent>, RuntimeError>;
 
     /// Leaves the installed program before another replaces it, a download: its instances'

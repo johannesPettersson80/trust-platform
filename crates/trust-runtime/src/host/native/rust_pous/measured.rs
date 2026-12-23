@@ -21,10 +21,10 @@ pub struct Measured {
 }
 
 /// The SHA-256, in lower-case hexadecimal, of what the program image of the project in `project`
-/// is built from for `triple` (RU-48): the project's Structured Text sources, the files of its
-/// crate that cargo reads (its `Cargo.toml`, its `Cargo.lock` and the files below `src/`), this
-/// bundle's version, which fixes the SDK, the vendored crates and `rustc`, and the target. A
-/// bench's test programs and the choice of a debug or a release image are no part of it.
+/// is built from for `triple` (RU-48): the project's Structured Text sources, the files that its Rust
+/// code comes from (`code_files`), this bundle's version, which fixes the SDK, the
+/// vendored crates and `rustc`, and the target. A bench's test programs and the choice of a debug or a
+/// release image are no part of it.
 ///
 /// # Errors
 ///
@@ -37,7 +37,7 @@ pub fn code(project: &Path, triple: &str) -> Result<String, String> {
         hash.update(u64::try_from(bytes.len()).unwrap_or(u64::MAX).to_le_bytes());
         hash.update(bytes);
     };
-    part("trust-rust-code/1", b"");
+    part("trust-rust-code/2", b"");
     part("bundle", env!("CARGO_PKG_VERSION").as_bytes());
     part("target", triple.as_bytes());
     let mut sources = crate::bundle_builder::collect_project_sources_labelled(project, &[])
@@ -51,47 +51,8 @@ pub fn code(project: &Path, triple: &str) -> Result<String, String> {
     }
     let layout = super::layout(project).map_err(|message| format!("trust.toml: {message}"))?;
     let folder = project.join(&layout.crate_folder);
-    let mut files = Vec::new();
-    for name in ["Cargo.toml", "Cargo.lock"] {
-        let path = folder.join(name);
-        if path.is_file() {
-            files.push((name.to_string(), path));
-        }
-    }
-    collect(&folder.join("src"), "src", &mut files)?;
-    files.sort();
-    for (label, path) in files {
-        let bytes = std::fs::read(&path).map_err(|error| format!("{}: {error}", path.display()))?;
-        part(&format!("crate {label}"), &bytes);
-    }
+    part("rust", &super::code_files::hash(project, &folder)?);
     Ok(hex::encode(hash.finalize()))
-}
-
-/// Every file below `folder`, by its path from the crate's folder with `/`.
-fn collect(
-    folder: &Path,
-    label: &str,
-    files: &mut Vec<(String, std::path::PathBuf)>,
-) -> Result<(), String> {
-    let entries = match std::fs::read_dir(folder) {
-        Ok(entries) => entries,
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(()),
-        Err(error) => return Err(format!("{}: {error}", folder.display())),
-    };
-    for entry in entries {
-        let entry = entry.map_err(|error| format!("{}: {error}", folder.display()))?;
-        let name = entry.file_name().to_string_lossy().into_owned();
-        let path = entry.path();
-        let file_type = entry
-            .file_type()
-            .map_err(|error| format!("{}: {error}", path.display()))?;
-        if file_type.is_dir() {
-            collect(&path, &format!("{label}/{name}"), files)?;
-        } else if file_type.is_file() {
-            files.push((format!("{label}/{name}"), path));
-        }
-    }
-    Ok(())
 }
 
 /// Writes `measured`, measured on `triple`, into `[timing.measured]` of the project's `trust.toml`,

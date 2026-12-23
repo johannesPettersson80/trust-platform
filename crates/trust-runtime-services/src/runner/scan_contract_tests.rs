@@ -180,6 +180,24 @@ fn a_failing_scan_halts_the_program_until_a_restart_recovers_it() {
     assert_eq!(status["result"]["fault"], Value::Null);
 }
 
+/// Specification 10 §4.8: the initialization of a restart in place reads the time at which the program goes
+/// on, here the boundary at 10 ms, and that of a start after a stop zero. Catches checklist G937: an `FB_init`
+/// that keeps `TIME()` at a restart finds hours gone by at the first scan.
+#[test]
+fn a_restart_initializes_the_program_at_the_time_that_it_goes_on_with() {
+    let fixture = Fixture::board_probe();
+    let mut runner = fixture.runner();
+    fixture.pass_at(&mut runner, 0);
+    let _ = fixture.call_at(&mut runner, 3, &warm_restart(1));
+    fixture.pass_at(&mut runner, 10);
+    let shutdown = json!({"id": 2, "type": "shutdown"});
+    let _ = fixture.call_at(&mut runner, 15, &shutdown);
+    fixture.pass_at(&mut runner, 20);
+    assert_eq!(runner.resource_state(), ResourceState::Stopped);
+    let _ = fixture.call_at(&mut runner, 27, &warm_restart(3));
+    assert_eq!(fixture.script.borrow().restarted_at, [ms(10), ms(0)]);
+}
+
 #[test]
 fn a_failed_restart_faults_a_running_program_and_keeps_a_faulted_one_faulted() {
     // A restart in place reads no checkpoint (specification 11 §6.7); it fails when the program's

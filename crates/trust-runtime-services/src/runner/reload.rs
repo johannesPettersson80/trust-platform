@@ -30,6 +30,7 @@ use trust_runtime_core::error::RuntimeError;
 use trust_runtime_core::ports::{ControlLink, MonotonicClock, RunnerWait};
 use trust_runtime_core::retain::RestartMode;
 use trust_runtime_core::retain::RetainApplyEvent;
+use trust_runtime_core::value::Duration;
 
 use super::online_change::Candidate;
 use super::program::{no_program, Program};
@@ -165,7 +166,9 @@ where
         if self.loader.is_some() && self.shell.install.newer_container().map_err(scan_failure)? {
             return self.reload(mode);
         }
-        let events = self.cycle.restart(mode, RetainSource::Checkpoint)?;
+        // The program starts as in a new process, at the logical time zero (`begin_program`).
+        let start = Duration::ZERO;
+        let events = self.cycle.restart(mode, RetainSource::Checkpoint, start)?;
         self.restart_library();
         Ok(events)
     }

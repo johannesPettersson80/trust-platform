@@ -185,9 +185,10 @@ impl<Y: ResourceCycle> ResourceCycle for Program<Y> {
         &mut self,
         mode: RestartMode,
         source: RetainSource,
+        at: Duration,
     ) -> Result<Vec<RetainApplyEvent>, RuntimeError> {
         match self {
-            Self::Installed(cycle) => cycle.restart(mode, source),
+            Self::Installed(cycle) => cycle.restart(mode, source, at),
             Self::Missing(reason) => Err(no_program(reason)),
         }
     }

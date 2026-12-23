@@ -261,7 +261,7 @@ fn a_fault_of_library_code_ends_with_its_cycle() {
     let failed = scanned.run_scan(Duration::from_millis(10), None, &mut FailedInputs);
     let mut restarted = faulted();
     restarted
-        .restart(RestartMode::Cold, RetainSource::Memory)
+        .restart(RestartMode::Cold, RetainSource::Memory, Duration::ZERO)
         .expect("the program starts again");
 
     assert_eq!(failed, Err(RuntimeError::IoDriver("no answer".into())));

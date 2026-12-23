@@ -646,7 +646,7 @@ impl CompiledRuntime {
         // (specification 44 NX-29).
         let _ = self.settle_library(FaultDecision::from_fault_policy(self.fault_policy));
         self.refuse_beside_a_hung_operation()?;
-        let events = self.cycle.restart(mode, source)?;
+        let events = self.cycle.restart(mode, source, self.current_time)?;
         // An in-process restart keeps the logical time and starts the task timing again at it
         // (specification 11 §6.3; specification 10 §4.8).
         self.cycle.reset_task_timing(self.current_time);

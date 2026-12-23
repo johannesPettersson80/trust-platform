@@ -756,6 +756,8 @@ pub(crate) struct CycleScript {
     pub(crate) scan_time: Duration,
     /// The next restarts fail with these errors and change nothing.
     pub(crate) failing_restarts: VecDeque<RuntimeError>,
+    /// The logical time that each restart was given.
+    pub(crate) restarted_at: Vec<Duration>,
     /// The next exit fails with this error.
     pub(crate) failing_leave: Option<RuntimeError>,
     pub(crate) safe_outputs_error: Option<RuntimeError>,
@@ -788,6 +790,7 @@ impl Default for CycleScript {
             held: Duration::ZERO,
             scan_time: Duration::ZERO,
             failing_restarts: VecDeque::new(),
+            restarted_at: Vec::new(),
             failing_leave: None,
             safe_outputs_error: None,
             retain_error: None,
@@ -964,13 +967,15 @@ impl ResourceCycle for ScriptedCycle<'_> {
         &mut self,
         mode: RestartMode,
         source: RetainSource,
+        at: value::Duration,
     ) -> Result<Vec<RetainApplyEvent>, RuntimeError> {
         let mut script = self.script.borrow_mut();
         script.calls.push(CycleCall::Restart { mode, source });
+        script.restarted_at.push(since_start(at));
         if let Some(error) = script.failing_restarts.pop_front() {
             return Err(error);
         }
-        let mut events = self.cycle.restart(mode, source)?;
+        let mut events = self.cycle.restart(mode, source, at)?;
         events.append(&mut script.restart_events);
         Ok(events)
     }
@@ -1217,7 +1222,11 @@ impl Fixture {
                 .expect("the board probe starts");
         if restarted_warm {
             cycle
-                .restart(RestartMode::Warm, RetainSource::Checkpoint)
+                .restart(
+                    RestartMode::Warm,
+                    RetainSource::Checkpoint,
+                    value::Duration::ZERO,
+                )
                 .expect("the board probe restarts warm");
         }
         let cycle = ScriptedCycle {

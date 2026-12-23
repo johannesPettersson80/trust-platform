@@ -717,7 +717,7 @@ fn a_fault_ends_the_scan_before_any_output_and_stays_latched_until_a_restart() {
         Err(error)
     );
     cycle
-        .restart(RestartMode::Warm, RetainSource::Memory)
+        .restart(RestartMode::Warm, RetainSource::Memory, Duration::ZERO)
         .expect("the restart completes");
     assert_eq!(cycle.generation(), Generation(1));
     // After the restart the scan runs again, and faults again.
@@ -858,7 +858,7 @@ fn a_restart_does_not_drive_the_write_of_a_cycle_that_failed() {
         fail_before_the_tasks(&mut cycle, links);
         assert_eq!(cycle.program().outputs, [0b10], "{links:?}");
         cycle
-            .restart(RestartMode::Warm, RetainSource::Memory)
+            .restart(RestartMode::Warm, RetainSource::Memory, Duration::ZERO)
             .expect("the restart completes");
         run_two_scans(&mut cycle);
         let driven = driven.borrow();
@@ -885,7 +885,7 @@ fn an_output_that_the_safe_state_switched_off_stays_off_after_a_restart() {
     assert_eq!(driven.borrow().safe, [vec![0b10]]);
     assert_eq!(cycle.program().outputs, [0b10]);
     cycle
-        .restart(RestartMode::Cold, RetainSource::Memory)
+        .restart(RestartMode::Cold, RetainSource::Memory, Duration::ZERO)
         .expect("the restart completes");
     run_two_scans(&mut cycle);
     assert_eq!(driven.borrow().outputs.last(), Some(&vec![0b10]));
@@ -908,7 +908,7 @@ fn a_restart_does_not_drive_the_write_of_a_stepped_scan() {
     let stepped = stepped.expect("the step runs");
     assert_eq!(stepped.direct, [("%QX0.2".into(), Value::Bool(true))]);
     cycle
-        .restart(RestartMode::Cold, RetainSource::Memory)
+        .restart(RestartMode::Cold, RetainSource::Memory, Duration::ZERO)
         .expect("the restart completes");
     run_two_scans(&mut cycle);
     assert_eq!(driven.borrow().outputs.last(), Some(&vec![0b10]));
@@ -926,7 +926,7 @@ fn a_stop_before_a_restarted_programs_first_scan_drives_what_the_drivers_last_to
     let (mut cycle, driven, _) = cycle(&bytes, vec![(address, Value::Bool(false))]);
     run_two_scans(&mut cycle);
     cycle
-        .restart(RestartMode::Cold, RetainSource::Memory)
+        .restart(RestartMode::Cold, RetainSource::Memory, Duration::ZERO)
         .expect("the restart completes");
     cycle.program.outputs[0] |= 0b1000;
     cycle.apply_safe_outputs().expect("the safe outputs drive");
@@ -948,7 +948,7 @@ fn a_cold_restart_starts_from_the_starting_memory() {
     }
     assert_eq!(cycle.program().value("MAIN.COUNT"), Some(Value::USInt(7)));
     cycle
-        .restart(RestartMode::Cold, RetainSource::Checkpoint)
+        .restart(RestartMode::Cold, RetainSource::Checkpoint, Duration::ZERO)
         .expect("the restart completes");
     assert_eq!(cycle.program().value("MAIN.COUNT"), Some(Value::USInt(5)));
     assert_eq!(cycle.generation(), Generation(1));

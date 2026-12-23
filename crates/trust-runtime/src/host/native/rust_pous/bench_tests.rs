@@ -156,6 +156,62 @@ fn the_code_is_the_hash_of_what_the_image_is_built_from() {
     );
 }
 
+/// RU-48: a measurement becomes older with each file that the image's Rust code comes from, wherever it lies: a
+/// Rust file and a table outside `src/` that the crate names, a crate in a folder and one that a cargo
+/// configuration takes, the configuration itself, and a library's crate. What the image is not built from
+/// changes nothing: the crate's tests, a build's outputs, a note, and the measurements in `trust.toml`. A copy
+/// of the project elsewhere has the same code. Catches checklist G930, a measured time of other code that still
+/// counts as current, and a measurement that no `trust-dev rust bench` could make current.
+#[test]
+fn a_measurement_is_of_every_file_that_the_rust_code_comes_from() {
+    let manifest = format!("{MANIFEST}gain = {{ path = \"gain\" }}\n");
+    let lib = "#[path = \"../shared/limits.rs\"]\nmod limits;\n\
+               const TABLE: &str = include_str!(\"../tables/steps.csv\");\n";
+    let files = [
+        ("src/main.st", "PROGRAM Main\nEND_PROGRAM\n"),
+        ("trust-lsp.toml", "[dependencies]\nComm = { path = \"comm\" }\n"),
+        ("trust.toml", "[rust]\ncrate = \"rust\"\n"),
+        (".cargo/config.toml", "paths = [\"patched\"]\n"),
+        ("patched/Cargo.toml", "[package]\nname = \"patched\"\n"),
+        ("patched/src/lib.rs", "pub fn patched() {}\n"),
+        ("rust/Cargo.toml", manifest.as_str()),
+        ("rust/Cargo.lock", "version = 4\n"),
+        ("rust/src/lib.rs", lib),
+        ("rust/shared/limits.rs", "pub const HIGH: i32 = 5;\n"),
+        ("rust/tables/steps.csv", "1,2\n"),
+        ("rust/tables/README.md", "The steps.\n"),
+        ("rust/tests/line.rs", "#[test]\nfn line() {}\n"),
+        ("rust/target/debug/out.rs", "built\n"),
+        ("rust/gain/Cargo.toml", "[package]\nname = \"gain\"\n"),
+        ("rust/gain/src/lib.rs", "pub const GAIN: i32 = 2;\n"),
+        ("comm/trust-lsp.toml", "[native]\ncrate = \"native\"\n"),
+        ("comm/src/comm.st", ""),
+        ("comm/native/Cargo.toml", "[package]\nname = \"comm\"\n"),
+        ("comm/native/src/lib.rs", "pub fn comm() {}\n"),
+    ];
+    let host = "x86_64-unknown-linux-gnu";
+    let first = code(&project(&files), host).expect("the code");
+    let changed = |path: &str, text: &str| {
+        let files = files.map(|file| if file.0 == path { (path, text) } else { file });
+        code(&project(&files), host).unwrap_or_else(|error| panic!("{path}: {error}"))
+    };
+    for (path, text) in files {
+        let is_code = ![
+            "trust.toml",
+            "rust/tables/README.md",
+            "rust/tests/line.rs",
+            "rust/target/debug/out.rs",
+            "comm/trust-lsp.toml",
+            "trust-lsp.toml",
+        ]
+        .contains(&path);
+        // A line more, which means nothing in any of these files.
+        let again = changed(path, &format!("{text}\n"));
+        assert_eq!(again != first, is_code, "{path}");
+    }
+    assert_eq!(changed("none", ""), first, "a copy of the project elsewhere");
+}
+
 #[test]
 fn the_record_replaces_a_targets_entries_and_keeps_the_rest_of_trust_toml() {
     // RU-48: the command writes each measured POU's entry of its target into [timing.measured],

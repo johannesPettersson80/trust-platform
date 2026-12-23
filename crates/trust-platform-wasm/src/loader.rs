@@ -195,7 +195,7 @@ impl ProgramLoader<Platform, Cycle> for Loader {
         // boot's warm start does. A program that keeps no retained values has nothing to restore.
         let events = if retains && mode == RestartMode::Warm {
             cycle
-                .restart(RestartMode::Warm, RetainSource::Checkpoint)
+                .restart(RestartMode::Warm, RetainSource::Checkpoint, Duration::ZERO)
                 .map_err(|error| {
                     format!("the retained values cannot be restored from the checkpoint: {error}")
                 })?

@@ -1644,6 +1644,9 @@ FB_Exit"):
   block's or class's variable counts; an element of an array of instances, and an
   instance in a structure, take their declaration's values before `FB_init`, as
   their starting values;
+- `TIME()` in `FB_init`, as in every initialization, is the logical time that the program goes on
+  with: the time of the restart when the program restarts in place, which keeps its logical time,
+  and zero when a stopped program or a new process starts;
 - a fault in `FB_init` fails the restart, like any fault of the initialization.
 
 In the same restarts, right after an instance's own `FB_init` (or where it would

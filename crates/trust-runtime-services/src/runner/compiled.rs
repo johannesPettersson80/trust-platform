@@ -399,10 +399,11 @@ impl<'i, C: MonotonicClock, I: ProcessIo, K: ModuleCode, H: CompiledHold, R: Cyc
         &mut self,
         mode: RestartMode,
         source: RetainSource,
+        at: Duration,
     ) -> Result<Vec<RetainApplyEvent>, RuntimeError> {
         match (mode, source) {
             (RestartMode::Cold, _) => {
-                self.program.cold_start(Duration::ZERO)?;
+                self.program.cold_start(at)?;
                 Ok(Vec::new())
             }
             (RestartMode::Warm, RetainSource::Checkpoint) => {
@@ -410,10 +411,10 @@ impl<'i, C: MonotonicClock, I: ProcessIo, K: ModuleCode, H: CompiledHold, R: Cyc
                     Some(retain) => retain.recover()?,
                     None => RetainSnapshot::default(),
                 };
-                self.program.warm_start_from(Duration::ZERO, &snapshot)
+                self.program.warm_start_from(at, &snapshot)
             }
             (RestartMode::Warm, RetainSource::Memory) => {
-                self.program.warm_start(Duration::ZERO)?;
+                self.program.warm_start(at)?;
                 Ok(Vec::new())
             }
         }
@@ -697,11 +698,12 @@ impl<C: MonotonicClock, I: ProcessIo, K: ModuleCode, H: CompiledHold, R: CycleRe
         &mut self,
         mode: RestartMode,
         source: RetainSource,
+        at: Duration,
     ) -> Result<Vec<RetainApplyEvent>, RuntimeError> {
         let generation = self.generation.next().ok_or(RuntimeError::Overflow)?;
         self.restore_outputs();
         self.library_fault = None;
-        let events = match self.restart_program(mode, source) {
+        let events = match self.restart_program(mode, source, at) {
             Ok(events) => events,
             Err(error) => {
                 // The program is as it was, and its operations run on (specification 44 NX-29).
