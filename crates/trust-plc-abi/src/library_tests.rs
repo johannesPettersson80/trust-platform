@@ -91,10 +91,11 @@ fn the_records_have_nx25s_layout_on_64_bit_targets() {
     assert_eq!(size_of::<LibApi>(), 72, "nine functions of 8 bytes");
 }
 
-/// The same declarations on the 32-bit targets of specification 44 §4.4 (ARMv7, the chips' Arm and
-/// RISC-V cores, WebAssembly), where a pointer has 4 bytes and an `i64` is still aligned to 8:
-/// `kinds` ends at 28, so `now_ns` starts at 32, `request` ends at 76, so `deadline_ns` starts at
-/// 80, and the fault record, aligned to 8, starts at 112. CI's ARMv7 job runs it under QEMU.
+/// The same declarations on the 32-bit targets of specification 44 §4.4 (Linux on 32-bit Arm, the
+/// chips' Arm and RISC-V cores, WebAssembly), where a pointer has 4 bytes and an `i64` is still
+/// aligned to 8: `kinds` ends at 28, so `now_ns` starts at 32, `request` ends at 76, so
+/// `deadline_ns` starts at 80, and the fault record, aligned to 8, starts at 112. CI runs it on an
+/// emulated Arm computer, after a merge to `main`.
 #[cfg(target_pointer_width = "32")]
 #[test]
 fn the_records_have_nx25s_layout_on_32_bit_targets() {
