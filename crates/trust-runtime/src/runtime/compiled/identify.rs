@@ -4,13 +4,16 @@
 //! The scan ticks the blink where the process I/O hands the outputs to the drivers
 //! (`process_io.rs`). In a pass in which no scan runs, the scheduler's paused, stopped and faulted
 //! waits call [`CompiledRuntime::drive_identify_while_idle`], which ticks the blink and hands the
-//! drivers the committed output image again whenever the identify bit changes. A stop or a fault
-//! does not end identify; only an output that `[[io.safe_state]]` gives a safe value keeps that
-//! value while the safe state is in force.
+//! drivers the committed output image again whenever the identify bit changes: the image that they
+//! got last, never what a stepped scan of the stopped program set (§6.8.1). A stop or a fault does
+//! not end identify; only an output that `[[io.safe_state]]` gives a safe value keeps that value
+//! while the safe state is in force.
 
 use super::CompiledRuntime;
 use crate::error::RuntimeError;
-use crate::io::{check_identify_replacement, safe_outputs_hold_bit, IdentifyHandle, IdleOutput};
+use crate::io::{
+    check_identify_replacement, safe_outputs_hold_bit, IdentifyHandle, IdleOutput, ImageBit,
+};
 use trust_runtime_core::io_image::PreparedIoBinding;
 
 impl CompiledRuntime {
@@ -36,9 +39,15 @@ impl CompiledRuntime {
             })
         };
         if let IdleOutput::Hand(bit) = output {
-            let image = self.cycle.program().outputs.clone();
-            self.cycle.process_io_mut().republish_outputs(&image, bit);
+            self.republish_committed_outputs(bit);
         }
+    }
+
+    /// Hands the drivers the image they got last once more, with the identify `bit` when there is
+    /// one.
+    fn republish_committed_outputs(&mut self, bit: Option<ImageBit>) {
+        let image = self.cycle.committed_outputs().to_vec();
+        self.cycle.process_io_mut().republish_outputs(&image, bit);
     }
 
     /// Whether `identify` runs now.
@@ -51,8 +60,7 @@ impl CompiledRuntime {
     /// committed image without it.
     pub(crate) fn end_identify(&mut self) {
         if self.identify.end() {
-            let image = self.cycle.program().outputs.clone();
-            self.cycle.process_io_mut().republish_outputs(&image, None);
+            self.republish_committed_outputs(None);
         }
     }
 
