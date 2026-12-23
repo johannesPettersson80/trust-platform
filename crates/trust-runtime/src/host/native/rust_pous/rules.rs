@@ -9,6 +9,7 @@ use semver::{Version, VersionReq};
 use syn::{Attribute, Meta};
 
 use super::{label, Layout, Manifest, RustPouError};
+use crate::native::cargo_workspace::Workspace;
 
 /// The version of the SDK of this release.
 const SDK_VERSION: &str = env!("CARGO_PKG_VERSION");
@@ -24,11 +25,12 @@ pub(in crate::native) fn check_crate(
     layout: &Layout,
     root: &Path,
 ) -> Result<(), Vec<RustPouError>> {
-    let manifest = std::fs::read_to_string(project.join(&layout.crate_folder).join("Cargo.toml"))
+    let folder = project.join(&layout.crate_folder);
+    let manifest = std::fs::read_to_string(folder.join("Cargo.toml"))
         .ok()
         .and_then(|text| toml::from_str::<toml::Table>(&text).ok())
         .unwrap_or_default();
-    let sdk = (sdk_requirement(&manifest) != Some(&format!("={SDK_VERSION}"))).then(|| {
+    let sdk = (sdk_requirement(&folder, &manifest) != Some(format!("={SDK_VERSION}"))).then(|| {
         format!(
             "the crate depends on the SDK at exactly this release's version (specification 48 RU-08): \
              `trust-plc = \"={SDK_VERSION}\"` in [dependencies]"
@@ -46,10 +48,11 @@ pub(in crate::native) fn check_crate(
 /// Every rule the manifest and the root file break, each with the line to write.
 pub(in crate::native) fn check_library_crate(
     project: &Path,
+    folder: &Path,
     manifest: &Manifest,
 ) -> Result<(), Vec<RustPouError>> {
-    let requirement = sdk_requirement(&manifest.table);
-    let met = requirement.is_some_and(|text| {
+    let requirement = sdk_requirement(folder, &manifest.table);
+    let met = requirement.as_deref().is_some_and(|text| {
         let requirement = VersionReq::parse(text);
         let release = Version::parse(SDK_VERSION);
         matches!((requirement, release), (Ok(asked), Ok(release)) if asked.matches(&release))
@@ -78,10 +81,13 @@ pub(in crate::native) fn check_library_crate(
 }
 
 /// The version of the SDK that a crate's manifest asks for.
-fn sdk_requirement(manifest: &toml::Table) -> Option<&str> {
+fn sdk_requirement(folder: &Path, manifest: &toml::Table) -> Option<String> {
     let sdk = manifest.get("dependencies")?.get("trust-plc")?;
+    let workspace = Workspace::of(folder);
+    let (_, sdk) = workspace.dependency(folder, "trust-plc", sdk);
     sdk.as_str()
         .or_else(|| sdk.get("version").and_then(toml::Value::as_str))
+        .map(str::to_owned)
 }
 
 /// The rules for every crate: `manifest`, which messages name `manifest_label`, and the root file

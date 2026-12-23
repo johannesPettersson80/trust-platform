@@ -10,6 +10,7 @@ use std::time::Duration;
 
 use serde::Deserialize;
 use serde_json::{json, Value};
+use sha2::{Digest, Sha256};
 use trust_devices::texts::controller as texts;
 use trust_runtime::deployment::install;
 use trust_runtime::native;
@@ -144,18 +145,29 @@ fn build(
     if !output.status.success() || report["status"] != "ok" {
         return Err(build_failure(&report, &output.stderr));
     }
-    let path = built_file(&report, triple, online)?;
-    std::fs::read(path).map_err(|error| texts::build_unreadable(path, &error.to_string()))
+    built_file(&report, triple, online)
 }
 
-/// The file that the build's `report` names for the transfer, when it reports the build for
-/// `triple`: the program image for an Online Change, the install container for a Download.
-fn built_file<'a>(report: &'a Value, triple: &str, online: bool) -> Result<&'a str, &'static str> {
-    let file = if online { "image" } else { "install" };
-    report[file]
+/// The bytes of the file that the build's `report` names for the transfer, when it reports the build for
+/// `triple`: the program image for an Online Change, the install container for a Download. Another build can
+/// replace the file as soon as ours releases the project's lock, so they must be the ones it reported.
+fn built_file(report: &Value, triple: &str, online: bool) -> Result<Vec<u8>, String> {
+    let (file, digest) = if online {
+        ("image", "image_sha256")
+    } else {
+        ("install", "install_sha256")
+    };
+    let path = report[file]
         .as_str()
         .filter(|path| !path.is_empty() && report["target"] == triple)
-        .ok_or(texts::BUILD_UNREPORTED)
+        .ok_or(texts::BUILD_UNREPORTED)?;
+    let expected = report[digest].as_str().ok_or(texts::BUILD_UNREPORTED)?;
+    let bytes =
+        std::fs::read(path).map_err(|error| texts::build_unreadable(path, &error.to_string()))?;
+    if hex::encode(Sha256::digest(&bytes)) != expected {
+        return Err(texts::BUILD_REPLACED.to_owned());
+    }
+    Ok(bytes)
 }
 
 /// Why the build failed: its first error with its place, else what it wrote to its error output.

@@ -32,8 +32,6 @@ struct Taken {
     accepted: bool,
     /// The reason of the first that did not convert.
     refused: Option<String>,
-    /// The topic and the reason of the last one, when it did not convert.
-    last_refused: Option<(usize, String)>,
 }
 
 impl MqttExchange {
@@ -58,7 +56,14 @@ impl MqttExchange {
         if !self.params.input_enabled() {
             return Ok(());
         }
-        let Link::Connected(session) = &self.link else {
+        // Take whole messages into the snapshot before the link decides whether to copy it.
+        let taken = (!self.queue.is_empty()).then(|| {
+            let batch = self.queue.drain(..).collect();
+            self.queued_bytes = 0;
+            self.batches_read = self.batches_read.saturating_add(1);
+            self.accept(batch, image.len())
+        });
+        let Link::Connected(session) = &mut self.link else {
             let text = self.link_text(now_ms);
             let condition = self.policy_health(&text);
             if self.params.output_enabled() {
@@ -67,50 +72,35 @@ impl MqttExchange {
             self.paths.input = condition;
             return self.held_inputs(RuntimeError::IoFreshness(SmolStr::from(text)), image);
         };
-        let refused = session.refused.clone();
-        let since_ms = session.input_since_ms;
-        let failure = session.input_failure.as_ref();
-        let failure = failure.map(|(_, reason)| reason.clone());
         if self.params.output_enabled() {
             self.paths.link = IoDriverHealth::Ok;
         }
-        let batch: Vec<Message> = self.queue.drain(..).collect();
-        self.queued_bytes = 0;
-        if batch.is_empty() {
-            if let Some(reason) = failure {
+        if let Some(taken) = taken {
+            if taken.accepted {
+                session.input_since_ms = now_ms;
+            }
+            if let Some(reason) = taken.refused {
                 return self.failed_inputs(reason, image);
+            }
+        } else {
+            if let Some((_, reason)) = &self.input_failure {
+                return self.failed_inputs(reason.clone(), image);
             }
             let too_old = self
                 .params
                 .stale_after_ms
-                .is_some_and(|limit| now_ms.saturating_sub(since_ms) > limit);
-            if refused.is_some() || too_old {
-                let text = match refused {
+                .is_some_and(|limit| now_ms.saturating_sub(session.input_since_ms) > limit);
+            if session.refused.is_some() || too_old {
+                let text = match &session.refused {
                     Some(topic) => format!(
                         "{NOT_FRESH}; the broker refused the subscription to {}",
-                        quoted(&topic)
+                        quoted(topic)
                     ),
                     None => String::from(NOT_FRESH),
                 };
                 self.paths.input = self.policy_health(&text);
                 return self.held_inputs(RuntimeError::IoFreshness(SmolStr::from(text)), image);
             }
-            // The last accepted message's values hold until a new message replaces them; before
-            // the first message the image stays as it is.
-            self.paths.input = IoDriverHealth::Ok;
-            self.copy_snapshot(image);
-            return Ok(());
-        }
-        self.batches_read = self.batches_read.saturating_add(1);
-        let taken = self.accept(batch, image.len());
-        if let Link::Connected(session) = &mut self.link {
-            if taken.accepted {
-                session.input_since_ms = now_ms;
-            }
-            session.input_failure = taken.last_refused;
-        }
-        if let Some(reason) = taken.refused {
-            return self.failed_inputs(reason, image);
         }
         self.paths.input = IoDriverHealth::Ok;
         self.copy_snapshot(image);
@@ -342,12 +332,12 @@ impl MqttExchange {
                         *slot = Some(value);
                     }
                     taken.accepted = true;
-                    taken.last_refused = None;
+                    self.input_failure = None;
                 }
                 Err(reason) => {
                     let reason = format!("{reason}; topic {}", quoted(&point.topic));
                     taken.refused.get_or_insert_with(|| reason.clone());
-                    taken.last_refused = Some((message.topic, reason));
+                    self.input_failure = Some((message.topic, reason));
                 }
             }
         }

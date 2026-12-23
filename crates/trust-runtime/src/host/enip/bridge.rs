@@ -23,10 +23,19 @@ use crate::value::{EnumValue, Value};
 /// The name of the enumeration of a point's quality (§5 item 3), without its namespace.
 const QUALITY_TYPE: &str = "PointQuality";
 
+/// Two declarations can use the same Logix type even when their names or subranges differ.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct Declaration {
+    name: SmolStr,
+    shape: TypeShape,
+    bounds: Option<(i64, i64)>,
+}
+
 /// A point's globals and how its value lies over the tag's bytes.
 #[derive(Debug, Clone)]
 pub struct Binding {
     global: BoundGlobal,
+    declaration: Declaration,
     quality: Option<BoundGlobal>,
     layout: Layout,
 }
@@ -42,9 +51,15 @@ impl Binding {
 #[cfg(test)]
 impl Binding {
     /// The binding of the globals `global` and, when given, `quality` of a stand-in program.
-    pub(super) fn of(global: &str, quality: Option<&str>, layout: Layout) -> Self {
+    pub(super) fn of(global: &str, quality: Option<&str>, shape: &TypeShape) -> Self {
+        let layout = Layout::of(shape).expect("a type a point takes");
         Self {
             global: BoundGlobal(SmolStr::new(global)),
+            declaration: Declaration {
+                name: layout.declared().into(),
+                shape: shape.clone(),
+                bounds: None,
+            },
             quality: quality.map(|name| BoundGlobal(SmolStr::new(name))),
             layout,
         }
@@ -103,6 +118,11 @@ pub fn resolve(
             };
             Ok(Binding {
                 global: BoundGlobal(global.name),
+                declaration: Declaration {
+                    name: global.type_name.to_ascii_uppercase().into(),
+                    shape: global.shape,
+                    bounds: global.bounds,
+                },
                 quality,
                 layout,
             })
@@ -114,6 +134,7 @@ pub fn resolve(
 #[derive(Debug)]
 struct Slot {
     global: BoundGlobal,
+    declaration: Declaration,
     access: Access,
     /// How the global lies over the tag's bytes, by which the worker exchanges it from the start.
     layout: Layout,
@@ -205,6 +226,7 @@ impl Bridge {
             .zip(bindings)
             .map(|(point, binding)| Slot {
                 global: binding.global,
+                declaration: binding.declaration,
                 access: point.access,
                 layout: binding.layout,
                 baseline: None,
@@ -251,24 +273,48 @@ impl Bridge {
             .collect()
     }
 
-    /// Goes on with `bindings`, those of the connection's points to the changed program. A value
-    /// that the change gave a writing point's global is the program's, as any other change of it.
+    /// Keep a point's changes only while its global keeps its declared type (specification 11,
+    /// "Points that are read and written" item 4). The worker still uses the same tag layout.
     pub(crate) fn rebind(&mut self, bindings: Vec<Binding>) {
-        for (slot, binding) in self.points.iter_mut().zip(bindings) {
+        let mut state = self.shared.lock();
+        let slots = self.points.iter_mut().zip(bindings);
+        for ((slot, binding), point) in slots.zip(&mut state.points) {
+            if slot.declaration != binding.declaration {
+                slot.declaration = binding.declaration;
+                slot.baseline = None;
+                point.cancel_write();
+                point.value = None;
+                point.updated = None;
+            }
             slot.global = binding.global;
             slot.quality = binding.quality.map(QualitySlot::new);
         }
     }
 
-    /// The program starts again: a change that waits to be written is dropped where the controller's
-    /// value comes back, and what such a global holds next is the start's (specification 11, "Points
-    /// that are read and written" item 4).
-    pub(crate) fn program_restarted(&mut self) {
+    /// Drop waiting changes and note the starting values before a tool can write in the first scan.
+    pub(crate) fn program_started(&mut self, port: &mut (impl GlobalPort + ?Sized)) {
         let mut state = self.shared.lock();
         for (slot, point) in self.points.iter_mut().zip(&mut state.points) {
-            if slot.access == Access::ReadWrite {
+            if slot.access.writes() {
                 slot.baseline = None;
-                point.pending = None;
+                point.cancel_write();
+            }
+        }
+        drop(state);
+        self.program_changed(port);
+    }
+
+    /// The program stopped or faulted: a controller that connects from now on gets nothing before the next
+    /// scan (§5 item 4).
+    pub(crate) fn program_stopped(&self) {
+        self.shared.lock().standstill.begins();
+    }
+
+    /// After an online change only the shared globals whose type changed begin anew.
+    pub(crate) fn program_changed(&mut self, port: &mut (impl GlobalPort + ?Sized)) {
+        for slot in &mut self.points {
+            if slot.access == Access::ReadWrite && slot.baseline.is_none() {
+                slot.baseline = port.read(&slot.global).ok();
             }
         }
     }
@@ -285,11 +331,9 @@ impl Bridge {
         format!("{}:{}", config.host, config.port)
     }
 
-    /// Puts each point's latest value into its global and its quality into its `_quality`
-    /// global, after the scan's inputs are read (§5 item 4). A point whose value is not there
-    /// yet, or is older than the quality allows, keeps the global's last value, and a
-    /// `read_write` point does not overwrite the global while the program's write waits, nor a change
-    /// that a tool made since the last scan.
+    /// Only a `Good` reading can replace the global's value (§5 items 4 and 5). A `read_write`
+    /// point also leaves a waiting command or a tool's change alone. The quality reaches its
+    /// `_quality` global in every case.
     ///
     /// `changed`, when given, takes the name of each global whose value the runtime changed, a
     /// point's and a quality's, for a cycle trace (§10).
@@ -310,12 +354,16 @@ impl Bridge {
                 .iter()
                 .enumerate()
                 .map(|(index, point)| {
-                    let value = if point.access.reads() && point.pending.is_none() {
+                    let quality = self.shared.quality(&state, index, now);
+                    let value = if quality == Quality::Good
+                        && point.access.reads()
+                        && point.pending.is_none()
+                    {
                         point.value.clone()
                     } else {
                         None
                     };
-                    (value, self.shared.quality(&state, index, now))
+                    (value, quality)
                 })
                 .collect()
         };
@@ -324,7 +372,10 @@ impl Bridge {
                 slot.access == Access::ReadWrite && slot.was_changed(variables.read(&slot.global)?);
             if let Some(value) = value.filter(|_| !from_a_tool) {
                 write_noted(variables, &slot.global, &value, changed.as_deref_mut())?;
-                slot.baseline = Some(value);
+                if slot.access == Access::ReadWrite {
+                    // A STRING may have room for only part of the controller's text.
+                    slot.baseline = Some(variables.read(&slot.global)?);
+                }
             }
             // Before every scan, since a restart or a tool may have changed the global.
             if let Some(target) = &mut slot.quality {
@@ -370,14 +421,14 @@ impl Bridge {
         for (index, value) in current {
             let slot = &mut self.points[index];
             if slot.layout.is_float() && !is_finite(&value) {
+                // This replaces the last command too. A return to that number is a new change.
+                state.points[index].cancel_write();
+                slot.baseline = Some(value);
                 let var = state.points[index].var.clone();
                 let failure =
                     Failure::new(Cause::BadInput, &format!("{var} is not a finite number"));
                 state.set_value_error(index, Some(failure));
                 continue;
-            }
-            if state.points[index].value_error.is_some() {
-                state.set_value_error(index, None);
             }
             // A `read_write` point's first value is the program's initial one, which the
             // controller's value replaces: it is no change for the controller.
@@ -385,13 +436,12 @@ impl Bridge {
                 slot.baseline = Some(value);
                 continue;
             }
-            let point = &mut state.points[index];
-            if slot.baseline.as_ref() != Some(&value) || point.resend {
-                point.pending = Some(value.clone());
-                point.resend = false;
+            if slot.baseline.as_ref() != Some(&value) {
+                state.points[index].pending = Some(value.clone());
                 slot.baseline = Some(value);
             }
         }
+        state.standstill.ends();
         Ok(())
     }
 
@@ -460,7 +510,7 @@ impl Bridge {
             (_, Some(_)) => state
                 .points
                 .iter()
-                .find_map(|point| point.error.as_ref().or(point.value_error.as_ref()))
+                .find_map(|point| point.value_error.as_ref().or(point.error.as_ref()))
                 .map_or((String::new(), Cause::None), |failure| {
                     (failure.text().to_string(), failure.cause())
                 }),
@@ -497,3 +547,6 @@ fn time_words(ms: u64) -> String {
         _ => format!("{} {name}", ms / unit),
     }
 }
+
+#[cfg(test)]
+mod tests;

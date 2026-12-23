@@ -198,8 +198,8 @@ what breaks it:
   use a `match` or a generic parameter there, which names the function that is meant.
 - **No constant that holds addresses.** A device places a program where it has room, so a table of texts
   (`const NAMES: [&str; 4]`), a table of functions, a `&dyn` value and the `write!` macro are refused:
-  each of them keeps addresses in the program. The build names the POU that uses one. Only a program for
-  the browser may hold such tables. Choose the text or the function with a `match` instead:
+  each of them keeps addresses in the program. The build names the POU that uses one, for every target,
+  the browser included. Choose the text or the function with a `match` instead:
 
     ```rust
     let name = match step {
@@ -327,7 +327,15 @@ on this computer, and writes the longest call of each into `trust.toml`:
 trust-dev rust bench --project .
 ```
 
-The bench builds the program with a test program for each case, and calls each case once a scan for
+If you build with `--sources`, give the bench the same folders. Each relative path starts at the
+project folder. For example, to measure a program in `alternate/` with the generated declarations
+in `src/generated/`, run
+
+```bash
+trust-dev rust bench --project . --sources alternate --sources src/generated
+```
+
+The bench builds the selected program and calls each case once a scan for
 1,000 scans (`--scans` sets another count) on one instance, so that a function block keeps its state
 from one call to the next as it does on the PLC. A Rust program runs on its instances, those your
 configuration declares, its case's inputs written into each before every scan. A case gives the

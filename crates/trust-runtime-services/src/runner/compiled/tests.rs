@@ -25,7 +25,7 @@ use trust_runtime_core::memory::Generation;
 use trust_runtime_core::native::image::{
     type_kind, AreaRecord, CodeImage, EntryKind, EntryRecord, FileRecord, ImageWriter,
     IoBindRecord, MemoryFigure, RetainRecord, SectionId, StmtRecord, StringPool, SymbolRecord,
-    Target, TaskRecord, TypeRecord, AREA_HAS_INIT, NONE, SYMBOL_PROGRAM,
+    Target, TaskRecord, TypeRecord, AREA_HAS_INIT, BACKGROUND_PRIORITY, NONE, SYMBOL_PROGRAM,
 };
 use trust_runtime_core::native::memory::{read_place, symbol_place};
 use trust_runtime_core::native::program::{
@@ -45,7 +45,7 @@ use crate::debug::sources::StatementAt;
 use crate::runner::cycle::{CycleSettings, ResourceCycle, RetainSource, TaskDescriptor};
 use crate::runner::debugger::{Boundary, StatementStart, StopPoints};
 use crate::runner::hold::{CompiledHeld, HoldHandle, HoldPass};
-use crate::runner::process_io::ProcessIo;
+use crate::runner::process_io::{InTime, ProcessIo};
 use crate::status::IoDriverStatus;
 
 const MS: i64 = 1_000_000;
@@ -175,8 +175,20 @@ pub(super) fn image_of(body: u32, debug: bool) -> Vec<u8> {
 /// The image of [`image_of`], as a release image when `release` is set: one built without statement
 /// hooks (specification 44 §13.2).
 pub(super) fn image_with(body: u32, debug: bool, release: bool) -> Vec<u8> {
+    image_in_task(("Fast", 10 * MS as u64, 1), body, debug, release)
+}
+
+/// The image of [`image_of`] whose program runs without a task: its only task record is that of the programs
+/// outside every task (specification 44 §5.6).
+pub(super) fn image_without_a_task(body: u32) -> Vec<u8> {
+    image_in_task(("", 0, BACKGROUND_PRIORITY), body, false, false)
+}
+
+/// The image of [`image_with`], its task given as its name, its interval in nanoseconds and its priority.
+fn image_in_task(task: (&str, u64, u32), body: u32, debug: bool, release: bool) -> Vec<u8> {
+    let (name, interval_ns, priority) = task;
     let mut strings = StringPool::new();
-    let fast = strings.add("Fast");
+    let name = strings.add(name);
     let mut writer = ImageWriter::new(
         Target::this_cpu().unwrap_or(Target::X86_64),
         u16::try_from(trust_plc_abi::INTERFACE_VERSION).unwrap(),
@@ -223,9 +235,9 @@ pub(super) fn image_with(body: u32, debug: bool, release: bool) -> Vec<u8> {
     writer.section(SectionId::Init, vec![5, 0, 0, 0, 0, 0, 0, 0]);
     writer.table(
         &[TaskRecord {
-            name: fast,
-            interval_ns: 10 * MS as u64,
-            priority: 1,
+            name,
+            interval_ns,
+            priority,
             single: NONE,
             program_count: 1,
             program_first: 0,
@@ -356,7 +368,7 @@ impl ProcessIo for Drivers {
         Ok(())
     }
 
-    fn write_outputs(&mut self, image: &[u8]) -> Result<(), RuntimeError> {
+    fn write_outputs(&mut self, image: &[u8], _: &InTime<'_>) -> Result<(), RuntimeError> {
         self.0.borrow_mut().outputs.push(image.to_vec());
         Ok(())
     }
@@ -1168,6 +1180,30 @@ fn a_step_restarts_writes_scans_and_reads_without_the_drivers() {
         )
         .expect("the step runs");
     assert_eq!(later.values, vec![("MAIN.COUNT".into(), Value::USInt(21))]);
+}
+
+#[test]
+fn a_stepped_restart_is_told_before_its_scan_runs() {
+    // Specification 11 §6.8.1 and "Points that are read and written" item 4: what goes on beside the
+    // program, as the connections of a computer's clients, begins anew at the restart. It sees the
+    // count's starting 5, before the input writes 20 and the scan counts 21; a step without a
+    // restart, and one refused before its restart, tell nothing. Catches a command of the run before
+    // that a device which connects during the step still takes.
+    let bytes = image(0);
+    let (mut cycle, _, _) = cycle(&bytes, Vec::new());
+    let mut told = Vec::new();
+    let mut run = |restart, watch| {
+        let input = vec![("MAIN.COUNT", Value::USInt(20))];
+        let request = step(10, restart, input, &[watch]);
+        let outcome = cycle.step_from(&request, Duration::ZERO, None, &mut |program| {
+            told.push(program.read_named("MAIN.COUNT"));
+        });
+        outcome.is_ok()
+    };
+    assert!(run(Some(RestartMode::Cold), "MAIN.COUNT"));
+    assert!(run(None, "MAIN.COUNT"));
+    assert!(!run(Some(RestartMode::Cold), "MAIN.ABSENT"));
+    assert_eq!(told, [Ok(Value::USInt(5))]);
 }
 
 #[test]

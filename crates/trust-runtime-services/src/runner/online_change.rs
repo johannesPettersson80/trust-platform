@@ -36,7 +36,6 @@ use trust_runtime_core::ports::{
     ControlLink, MonotonicClock, MonotonicInstant, RunnerWait, TimeSpan,
 };
 use trust_runtime_core::trace::TraceEnd;
-use trust_runtime_core::watchdog::FaultDecision;
 
 pub use rules::{unwired_binding, ChangeMemory};
 
@@ -245,8 +244,7 @@ where
         if self.cycle.faulted() {
             // A fault that an operation of a faulted program ended with is an event, and does not refuse
             // the change that recovers the resource (specification 44 NX-32).
-            let _ =
-                self.settle_library(FaultDecision::from_fault_policy(self.cycle.fault_policy()));
+            let _ = self.settle_library(None);
         }
         let candidate = self.prepare_change(program);
         self.shell.feed();

@@ -7,12 +7,94 @@
 //! and the destination accepts or refuses it.
 
 use super::image::{type_kind as kind, Image, IoBindRecord, SymbolRecord};
-use super::values::{damaged, Types};
+use super::memory::{retained_place, type_name};
+use super::reflect::resolve_path;
+use super::values::{damaged, Types, Writer};
+use super::variables::CompiledVariables;
 use crate::error::RuntimeError;
 use crate::io_address::{IoAddress, IoSize};
 use crate::memory::IoArea;
 use crate::native::values::MAX_TYPE_NESTING;
 use crate::value::Value;
+
+impl Image<'_> {
+    /// Encodes a force in the variable's own type for a cycle trace. Another force may already
+    /// have overwritten the program's copy of this value (specification 48 RU-59).
+    #[must_use]
+    pub fn force_bytes(
+        &self,
+        path: &str,
+        value: &Value,
+        out: &mut [u8],
+    ) -> Option<(usize, smol_str::SmolStr)> {
+        let index = resolve_path(self, path)
+            .map(|at| at.type_index)
+            .or_else(|_| retained_place(self, path).map(|(_, index)| index))
+            .ok()?;
+        let types = Types::of(self).ok()?;
+        let (base, record) = types.resolved(index)?;
+        let len = usize::try_from(record.size).ok()?;
+        let staged = out.get_mut(..len)?;
+        staged.fill(0);
+        let typed = for_variable(self, index, value).ok()?;
+        Writer {
+            types: &types,
+            staged,
+            starting: &[],
+        }
+        .write(base, 0, typed.as_ref().unwrap_or(value), 0)
+        .ok()?;
+        Some((len, type_name(self, index)))
+    }
+
+    /// A hierarchical address needs its own binding. A flat address needs all its bytes in
+    /// the program's area, even when the drivers still exchange a longer image (§12.2).
+    #[must_use]
+    pub fn has_address(&self, address: &IoAddress) -> bool {
+        let area = match address.area {
+            IoArea::Input => trust_plc_abi::AREA_INPUTS,
+            IoArea::Output => trust_plc_abi::AREA_OUTPUTS,
+            IoArea::Memory => trust_plc_abi::AREA_MARKERS,
+        };
+        match address.flat_byte_end() {
+            Ok(Some(end)) => self
+                .area_length(area)
+                .is_some_and(|len| u64::from(end) <= len),
+            Ok(None) => matches!(bound_type(self, address), Ok(Some(_))),
+            Err(_) => false,
+        }
+    }
+}
+
+impl IoAddress {
+    /// Checks a replacement at a known address before a recording takes the cycle's forces.
+    /// Writing an output here would make the program see it a scan early.
+    ///
+    /// # Errors
+    ///
+    /// The error of a literal outside the binding's range or a value of the wrong width.
+    pub fn check_force_value(
+        &self,
+        variables: &dyn CompiledVariables,
+        value: &Value,
+    ) -> Result<(), RuntimeError> {
+        if let (IoSize::Bytes(len), Value::String(text)) = (self.size, value) {
+            return (text.len() <= len as usize)
+                .then_some(())
+                .ok_or(RuntimeError::Overflow);
+        }
+        let typed;
+        let value = if matches!(value, Value::LInt(_)) {
+            typed = for_address(&variables.program_image(), self, value.clone())?;
+            &typed
+        } else {
+            value
+        };
+        crate::io_image::flat_image_bytes(self.size, value, &mut [0; 8])
+            .map(|_| ())
+            .ok_or(RuntimeError::TypeMismatch)
+    }
+}
 
 /// `value` typed for a variable of type `type_index` of `image`: `Some` for an integer literal that
 /// the variable's integer or bit-string type takes, `None` for a value that passes through.

@@ -141,6 +141,8 @@ pub(super) struct Configured {
     pub(super) files: Vec<PathBuf>,
     /// The folders with downloaded crates, as `cargo vendor` writes them.
     pub(super) vendored: Vec<PathBuf>,
+    /// The indexes of the named registries that a manifest can select.
+    pub(super) registries: std::collections::BTreeMap<String, String>,
 }
 
 /// Reads what the configurations of `folders`, the project's and its crate's, say about where crates come
@@ -167,6 +169,13 @@ pub(super) fn write_sources(
         let text = std::fs::read_to_string(&file).map_err(|error| unread(error.to_string()))?;
         let mut table = sources(&text, folder).map_err(unread)?;
         leave_out(&mut table, own);
+        for (name, registry) in tables_of(table.get_mut("registries")) {
+            if let Some(index) = registry.get("index").and_then(toml::Value::as_str) {
+                configured
+                    .registries
+                    .insert(name.to_owned(), index.to_owned());
+            }
+        }
         for (name, source) in tables_of(table.remove("source").as_mut()) {
             let empty = || toml::Table::new().into();
             let named = downloaded.entry(name).or_insert_with(empty);

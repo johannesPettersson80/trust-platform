@@ -42,6 +42,7 @@ use super::image::{
     SYMBOL_PROGRAM,
 };
 use super::memory::ProgramMemory;
+use super::steps::is_step;
 use super::values::{damaged, Types};
 use crate::error::RuntimeError;
 use crate::native::values::MAX_TYPE_NESTING;
@@ -103,6 +104,10 @@ mod plan;
 mod references;
 mod replace;
 mod shape;
+mod value;
+
+pub(crate) use shape::same as same_shape;
+pub use value::kept_value;
 
 use plan::{Plan, Spot};
 use shape::{
@@ -491,9 +496,10 @@ impl Walk<'_, '_, '_> {
 
     /// The members of a structure or an instance, by name. A member the running program's value
     /// does not have keeps its starting value and records `New`. An instance's class id is always
-    /// the new program's, and an in-out member and a constant are not carried. A library block's
-    /// own state, its other `__` members, goes only into an instance of the same block and records
-    /// nothing, as no program declares it.
+    /// the new program's, and an in-out member and a constant are not carried. A `VAR_STAT` of a
+    /// method is a member as the declared ones are; a library block's own state, its other `__`
+    /// members, goes only into an instance of the same block and records nothing, as no program
+    /// declares it.
     fn members(
         &mut self,
         old: Node,
@@ -511,7 +517,7 @@ impl Walk<'_, '_, '_> {
                 Ok(candidate.flags & NOT_CARRIED == 0
                     && candidate.name.eq_ignore_ascii_case(member.name))
             })?;
-            if member.name.starts_with("__") {
+            if !is_step(member.name) {
                 if let Some(from) = counterpart
                     && from.owner.eq_ignore_ascii_case(member.owner)
                     && same(

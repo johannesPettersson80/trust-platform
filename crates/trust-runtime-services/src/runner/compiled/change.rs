@@ -31,14 +31,15 @@ where
     /// Checks that the safe state is a valid write of the program's output image, as a stop or a
     /// fault writes it, and gives the output images room for it, so that the write needs no memory
     /// when it is due (specification 34 STATE-02 and §11.3, the lines, check 2). The images keep
-    /// their length: a driver that sends the whole image sends what it sent.
+    /// their length: a driver that sends the whole image sends what it sent. Returns how many bytes
+    /// the output image has with the safe state.
     ///
     /// # Errors
     ///
     /// The error of the first entry that the output image does not take, and
     /// [`RuntimeError::InvalidConfig`] when the device has no memory for the image.
-    pub fn reserve_safe_outputs(&mut self) -> Result<(), RuntimeError> {
-        let mut length = 0;
+    pub fn reserve_safe_outputs(&mut self) -> Result<usize, RuntimeError> {
+        let mut length = self.program.outputs.len();
         for (address, _) in &self.settings.safe_outputs {
             length = length.max(flat_image_len(address)?);
         }
@@ -56,7 +57,7 @@ where
             .iter()
             .try_for_each(|(address, value)| write_flat_image(trial, address, value.clone()));
         self.images.outputs.clone_from(&self.program.outputs);
-        written
+        written.map(|()| length)
     }
 
     /// Gives the output images room for `length` bytes, their own length unchanged.
@@ -151,8 +152,9 @@ where
         self.committed[..shared].copy_from_slice(common);
         self.committed.extend_from_slice(past);
         self.program.take_outputs(&self.committed);
-        let longer = self.program.inputs.len().max(inputs);
-        self.program.inputs.resize(longer, 0);
+        if let Some(past) = running.program.inputs.get(self.program.inputs.len()..) {
+            self.program.inputs.extend_from_slice(past);
+        }
         self.program.copy_images(&mut self.images);
         self.generation = generation;
         Ok(report)

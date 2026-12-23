@@ -27,15 +27,14 @@ use trust_runtime_core::watchdog::{FaultAction, FaultDecision, FaultPolicy, Watc
 use super::live::LiveValuesHooks;
 use super::observer::ScanObserver;
 use super::program::Program;
-use super::{span, ResourceCycle, RetainSource, Runner, RunnerPlatform};
+use super::{span, NextScan, ResourceCycle, RetainSource, Runner, RunnerPlatform};
 use crate::capabilities::{LastReset, ResetCauseName};
 use crate::events::{retain_apply_event, RuntimeEvent};
 use crate::loading::reload::ReloadOutcome;
 use crate::metrics::RuntimeMetrics;
 use crate::resource::commands::RunningCommandEffect;
 use crate::resource::supervisor::{
-    automatic_restart_backoff, cycle_error_action, stop_outcome, watchdog_overrun_action,
-    CycleErrorAction, OverrunAction, FAULTED_WAIT_POLL,
+    automatic_restart_backoff, judge_fault, stop_outcome, watchdog_overrun, FAULTED_WAIT_POLL,
 };
 
 impl<L, W, Y, P, C> Runner<L, W, Y, P, C>
@@ -129,16 +128,22 @@ where
         }
         // The program's time and its cycle grid begin with its first scan, which can come long after
         // the start, as after the `resume` of a program started paused (specification 10 §4.3).
-        if core::mem::take(&mut self.before_first_scan) {
+        if self.next_scan == NextScan::First {
             self.program_start = now;
-            self.scan(now, now);
-            return;
         }
         // The scan's nominal start on the grid (specification 10 §4.3): the boundary it was due at,
         // or the last boundary at or before its start when it starts a whole interval or more after
         // it, as after a delayed wake or a scan that overran, so that the grid keeps the tasks'
-        // deadlines and no scan finds them not yet due.
-        self.scan(now, on_grid);
+        // deadlines and no scan finds them not yet due. The first scan after a start or a restart
+        // begins the grid, with the tasks' timing.
+        self.scan(
+            now,
+            if self.next_scan == NextScan::GoesOn {
+                on_grid
+            } else {
+                now
+            },
+        );
     }
 
     /// One poll of the faulted wait, as trust-runtime's faulted wait ends each poll period: the
@@ -170,8 +175,8 @@ where
                     self.take_boundary();
                     return;
                 }
-                // The resource stays faulted, and the new error replaces the root fault.
-                Err(error) => self.shell.resource.set_last_error(Some(error)),
+                // The resource stays faulted, and the new fault is recorded and replaces the root fault.
+                Err(error) => self.halt_for_good(error, false),
             }
         }
         if self.shell.stop_requested() {
@@ -186,16 +191,15 @@ where
     /// (IEC 61131-3 §6.5.6.1). A warm restart in place reads no checkpoint, which holds the values of
     /// the last save; the checkpoint is the source of a start after a stop or a power loss
     /// (specification 11 §6.7), so it drops or migrates no retained value; the retain events the
-    /// cycle reports are recorded at the program's current time. The task timing starts again at
-    /// the program's time after the restart, the scan count starts again and the fault is cleared.
-    /// The state stays as it is.
+    /// cycle reports are recorded at the program's current time. The tasks' timing begins again when
+    /// the next scan starts, the scan count starts again and the fault is cleared. The state stays as it
+    /// is.
     fn restart_in_place(&mut self, mode: RestartMode) -> Result<(), RuntimeError> {
         // A recording ends at a restart (specification 48 RU-59).
         self.end_trace(TraceEnd::Restarted);
         // A fault that its library code holds is the program's that ran, so it comes first
         // (specification 44 NX-29).
-        let decision = FaultDecision::from_fault_policy(self.cycle.fault_policy());
-        let _ = self.settle_library(decision);
+        let _ = self.settle_library(None);
         let now = self.logical(self.clock.now());
         let events = self.cycle.restart(mode, RetainSource::Memory, now)?;
         self.restart_library();
@@ -210,9 +214,10 @@ where
         // Simulation time continues from its last value, and its schedule starts again
         // (specification 46 §6.1 item 4).
         self.restart_simulation();
-        let now = self.logical(self.clock.now());
-        self.cycle.reset_task_timing(now);
-        self.program_time = now;
+        self.program_time = self.logical(self.clock.now());
+        if self.next_scan == NextScan::GoesOn {
+            self.next_scan = NextScan::AfterRestart;
+        }
         self.cycle_count = 0;
         self.shell.resource.set_last_error(None);
         // The flight recorder starts again with the program (specification 48 RU-59).
@@ -263,6 +268,8 @@ where
     /// zero, and its first scan, with which its logical time starts, is due at once.
     pub(super) fn begin_program(&mut self, events: Vec<RetainApplyEvent>) {
         self.live.clear();
+        // Its reads have no scan yet, as those of a new process.
+        self.live.forget_snapshot();
         // The published debug state of the last run is gone (specification 11 §6.13.1).
         self.shell.debug.restarted();
         // A restart in place installed the next generation. A program loaded in place has Live
@@ -271,7 +278,7 @@ where
         self.follow_generation();
         let start = self.clock.now();
         self.program_start = start;
-        self.before_first_scan = true;
+        self.next_scan = NextScan::First;
         self.shell.records.restart(self.clock.clone(), start);
         // Simulation time starts at zero, at the configured speed (specification 46 §6.1 item 4).
         self.begin_simulation();
@@ -300,6 +307,10 @@ where
             None => self.logical(started),
         };
         self.program_time = now;
+        // The start began the tasks' timing at zero, the time of the program's first scan.
+        if core::mem::replace(&mut self.next_scan, NextScan::GoesOn) == NextScan::AfterRestart {
+            self.cycle.reset_task_timing(now);
+        }
         // An enabled watchdog bounds the scan from its start; a paused resource runs no scan, so
         // a pause never counts against it (spec 34 STATE-07).
         let deadline = watchdog
@@ -363,53 +374,51 @@ where
             .records
             .record(|metrics| metrics.record_cycle(active));
         self.cycle_count = self.cycle_count.saturating_add(1);
-        match watchdog_overrun_action(watchdog, active) {
-            None => {
-                self.restarts.reset();
-                // The next boundary of the grid, which has passed after a scan that overran its
-                // interval: the next scan is then due at once, on the grid (see `last_boundary`).
-                // On simulation time, the schedule's (specification 46 §6.1 item 2).
-                self.next_boundary = Some(match self.next_simulated_boundary() {
-                    Some(next) => next,
-                    None => boundary.saturating_add(self.interval()),
-                });
-            }
-            Some(OverrunAction::Restart) => {
-                self.end_trace(TraceEnd::Faulted);
-                self.automatic_restart(&RuntimeError::WatchdogTimeout);
-            }
-            Some(OverrunAction::Halt) => {
-                self.end_trace(TraceEnd::Faulted);
-                let error = self.apply_fault(
-                    RuntimeError::WatchdogTimeout,
-                    FaultDecision::from_watchdog(watchdog.action),
-                );
-                self.halt(error);
-            }
+        if watchdog_overrun(watchdog, active) {
+            let error = RuntimeError::WatchdogTimeout;
+            self.follow_fault(error, FaultSite::None, watchdog, fault_policy);
+            return;
         }
+        self.restarts.reset();
+        // The next boundary of the grid, which has passed after a scan that overran its interval:
+        // the next scan is then due at once, on the grid (see `last_boundary`). On simulation time,
+        // the schedule's (specification 46 §6.1 item 2).
+        self.next_boundary = Some(match self.next_simulated_boundary() {
+            Some(next) => next,
+            None => boundary.saturating_add(self.interval()),
+        });
     }
 
-    /// Follows the shared decisions for the error a scan ended with: the fault latched, and the
-    /// fault policy's restart or halt, the watchdog's for a timeout.
+    /// Follows the error a scan ended with, which the program raised where it says.
     fn fail_scan(
         &mut self,
         error: RuntimeError,
         watchdog: WatchdogPolicy,
         fault_policy: FaultPolicy,
     ) {
+        let site = self.program_fault_site();
+        self.follow_fault(error, site, watchdog, fault_policy);
+    }
+
+    /// Follows the shared rules for the fault `error`, raised at `site` ([`judge_fault`]): it is latched
+    /// once, with the outputs that its decision asks for, and an automatic restart or a halt follows.
+    fn follow_fault(
+        &mut self,
+        error: RuntimeError,
+        site: FaultSite,
+        watchdog: WatchdogPolicy,
+        fault_policy: FaultPolicy,
+    ) {
         // A recording ends at a fault, with the cycles before (specification 48 RU-59).
         self.end_trace(TraceEnd::Faulted);
-        let site = self.program_fault_site();
-        let reported =
-            self.apply_fault_at(error, site, FaultDecision::from_fault_policy(fault_policy));
+        let fault = judge_fault(watchdog, fault_policy, error);
+        let restarts = fault.restarts();
+        let reported = self.apply_fault_at(fault.error, site, fault.decision);
         self.record_later_library_faults();
-        match cycle_error_action(watchdog, fault_policy, reported) {
-            CycleErrorAction::Restart(reason) => self.automatic_restart(&reason),
-            CycleErrorAction::WatchdogHalt(error) => {
-                let error = self.apply_fault(error, FaultDecision::from_watchdog(watchdog.action));
-                self.halt(error);
-            }
-            CycleErrorAction::Halt(error) => self.halt(error),
+        if restarts {
+            self.automatic_restart(&reported);
+        } else {
+            self.halt(reported);
         }
     }
 
@@ -550,7 +559,7 @@ where
                 RuntimeError::WatchdogTimeout,
                 FaultDecision::from_watchdog(self.cycle.watchdog().action),
             ),
-            // A panic is never restarted automatically (`cycle_error_action`).
+            // A panic is never restarted automatically (`judge_fault`).
             ResetCauseName::Panic => (
                 RuntimeError::ResourcePanic(reset.text),
                 FaultDecision::from_fault_policy(self.cycle.fault_policy()),
@@ -613,17 +622,19 @@ where
     }
 
     /// Halts the program with the fault `error` that nothing recovers from by itself, such as that of a
-    /// restart that failed: the fault is recorded, and the outputs follow the fault policy, whose
-    /// `restart` makes them safe, as every `automatic` restart that failed does (specification 11 §6.6).
+    /// restart that failed: the fault is recorded, and the outputs follow the shared rules for it
+    /// ([`judge_fault`]), whose `restart` makes them safe, as every `automatic` restart that failed does
+    /// (specification 11 §6.6).
     fn halt_for_good(&mut self, error: RuntimeError, automatic: bool) {
         let policy = if automatic {
             FaultPolicy::Restart
         } else {
             self.cycle.fault_policy()
         };
+        let watchdog = self.cycle.watchdog().normalized_for_runtime();
+        let fault = judge_fault(watchdog, policy, error);
         let site = self.program_fault_site();
-        let decision = FaultDecision::from_fault_policy(policy).without_restart();
-        let reported = self.apply_fault_at(error, site, decision);
+        let reported = self.apply_fault_at(fault.error, site, fault.decision.without_restart());
         self.halt(reported);
     }
 
@@ -655,10 +666,10 @@ where
             .cycle
             .apply_safe_outputs()
             .map(|outputs| self.note_safe_state(outputs, time));
-        let held = self.settle_library(FaultDecision {
+        let held = self.settle_library(Some(FaultDecision {
             action: FaultAction::Halt,
             apply_safe_state: false,
-        });
+        }));
         if held.is_some() {
             self.shell.resource.set_last_error(held);
         }

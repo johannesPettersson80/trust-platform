@@ -194,6 +194,7 @@ fn recording_cycles_allocates_nothing() {
                 area: IoArea::Memory,
                 bit: Some(3),
                 offset: 1,
+                further: &[],
                 bytes: &[1],
             },
         );

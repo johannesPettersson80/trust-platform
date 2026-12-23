@@ -171,6 +171,7 @@ where
         let start = Duration::ZERO;
         let events = self.cycle.restart(mode, RetainSource::Checkpoint, start)?;
         self.restart_library();
+        self.arm_flight();
         Ok(events)
     }
 

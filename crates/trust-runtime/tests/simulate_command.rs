@@ -775,6 +775,7 @@ fn a_recording_keeps_forces_where_they_are_set_and_released_and_address_writes()
             area: IoArea::Input,
             bit: Some(0),
             offset: 0,
+            further: vec![],
             bytes: vec![1],
         })]
     );
@@ -800,12 +801,14 @@ fn a_recording_keeps_forces_where_they_are_set_and_released_and_address_writes()
                     area: IoArea::Input,
                     bit: Some(0),
                     offset: 0,
+                    further: vec![],
                     size: 1,
                 }),
                 control(ChangeKind::AddressWrite {
                     area: IoArea::Input,
                     bit: Some(1),
                     offset: 0,
+                    further: vec![],
                     bytes: vec![1],
                 }),
             ],

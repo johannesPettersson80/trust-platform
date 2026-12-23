@@ -282,6 +282,23 @@ fn a_library_s_crate_lies_in_the_library() {
     }
 }
 
+#[cfg(unix)]
+#[test]
+fn a_link_cannot_put_a_librarys_crate_outside_its_folder() {
+    // RU-90 keeps the crate inside the library. Catches a build or search that checks only
+    // the spelling of the folder and follows a link to another project's code.
+    let project = with_comm(&manifest(&format!("trust-plc = '{}'", series())), "");
+    let root = project.parent().expect("the folder");
+    let native = root.join("comm/native");
+    let outside = root.join("elsewhere");
+    std::fs::rename(&native, &outside).expect("move the crate");
+    std::os::unix::fs::symlink(outside, native).expect("the link");
+    let message = read(&project).expect_err("outside the library").to_string();
+    assert!(message.contains("in the library's own folder"), "{message}");
+    assert!(message.ends_with("(the library Comm)"), "{message}");
+    assert!(super::folders(&project).is_err());
+}
+
 /// RU-93's rules for a crate's families, each broken once. Catches a family that the program never runs
 /// though its author wrote it, members that the build would look for in no block, and members that it does
 /// not see, since another crate's attribute or a macro names them, and whose constants would read others.

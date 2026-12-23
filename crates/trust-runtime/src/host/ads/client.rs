@@ -303,20 +303,42 @@ impl AdsConnectionBridge {
     /// whose type the change replaced begins anew.
     pub(crate) fn rebind(&mut self, bindings: Vec<AdsBinding>) {
         for (before, after) in self.bindings.iter().zip(&bindings) {
-            if before.shape != after.shape {
+            if before.shape != after.shape || before.enumeration != after.enumeration {
+                self.shared.drop_write(&after.point.point_name);
                 self.seen.forget(&after.point.point_name);
             }
         }
         self.bindings = bindings;
     }
 
-    /// The program starts again: a change that waits to be written is dropped where the device's
-    /// value comes back, and what the globals hold next is the start's (specification 11, "Points
-    /// that are read and written" item 4).
-    pub(crate) fn program_restarted(&mut self) {
+    /// Drop waiting commands and note the starting values before the first scan's tool writes.
+    pub(crate) fn program_started(&mut self, port: &mut (impl GlobalPort + ?Sized)) {
         self.seen.forget_all();
-        for binding in self.bindings.iter().filter(|binding| binding.is_shared()) {
-            self.shared.drop_write(&binding.point.point_name);
+        self.note_starting_values(port);
+    }
+
+    /// The program stopped or faulted: a device that connects from now on gets nothing before the next scan.
+    pub(crate) fn program_stopped(&self) {
+        self.shared.program_stopped();
+    }
+
+    /// An online change starts only the globals whose types it replaced.
+    pub(crate) fn note_starting_values(&mut self, port: &mut (impl GlobalPort + ?Sized)) {
+        for binding in &self.bindings {
+            let name = &binding.point.point_name;
+            if !point_writes(binding.point.access)
+                || !self
+                    .seen
+                    .begins(name, &binding.target, &binding.shape, port)
+            {
+                continue;
+            }
+            self.shared.drop_write(name);
+            if binding.is_shared() {
+                let held = port.read(&binding.target).ok();
+                self.seen
+                    .note(name, held.and_then(|held| binding.device_value(held)));
+            }
         }
     }
 

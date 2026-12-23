@@ -4,45 +4,77 @@
 use std::collections::BTreeMap;
 
 use smol_str::SmolStr;
+use trust_runtime_core::native::memory::TypeShape;
+
+use super::{BoundGlobal, GlobalPort};
 
 /// By a point's name, what the device would get of the value that the client last saw in the point's
-/// global: none of a value that no device gets, such as a `REAL` that is not finite. A point has no
-/// entry until the client first looks at its global after the program's start.
+/// global. A shared point starts with the program's value before a tool or the first scan can change it.
+/// A value that no device gets, such as a non-finite `REAL`, is recorded as `None`.
 #[derive(Debug, Clone)]
-pub(crate) struct LastSeen<V>(BTreeMap<SmolStr, Option<V>>);
+pub(crate) struct LastSeen<V> {
+    values: BTreeMap<SmolStr, Option<V>>,
+    // The type shape identifies the base of a subrange but omits its bounds.
+    bounds: BTreeMap<SmolStr, (i64, i64)>,
+}
 
-impl<V: Clone + PartialEq> LastSeen<V> {
+impl<V: PartialEq> LastSeen<V> {
     pub(crate) const fn new() -> Self {
-        Self(BTreeMap::new())
+        Self {
+            values: BTreeMap::new(),
+            bounds: BTreeMap::new(),
+        }
+    }
+
+    /// At a start or a change, take the bounds from the installed program. A new range starts
+    /// afresh even when the point's base type did not change.
+    pub(crate) fn begins(
+        &mut self,
+        point: &str,
+        target: &BoundGlobal,
+        shape: &TypeShape,
+        port: &(impl GlobalPort + ?Sized),
+    ) -> bool {
+        let scalar = match shape {
+            TypeShape::Array { element, .. } => element.as_ref(),
+            other => other,
+        };
+        if matches!(scalar, TypeShape::Subrange(_)) {
+            let bounds = port.subrange(target);
+            if bounds.is_none() || self.bounds.get(point).copied() != bounds {
+                self.forget(point);
+                if let Some(bounds) = bounds {
+                    self.bounds.insert(SmolStr::new(point), bounds);
+                }
+            }
+        }
+        !self.values.contains_key(point)
     }
 
     /// Whether the global of `point`, which holds `held` now, was changed since the client last saw it.
-    /// What it holds at the first look is the start's value, which is no change.
-    pub(crate) fn changed(&mut self, point: &str, held: &Option<V>) -> bool {
-        if let Some(seen) = self.0.get(point) {
-            return seen != held;
-        }
-        self.note(point, held.clone());
-        false
+    pub(crate) fn changed(&self, point: &str, held: &Option<V>) -> bool {
+        self.values.get(point).is_some_and(|seen| seen != held)
     }
 
     /// Whether the client last saw `held` in the global of `point`.
     pub(crate) fn holds(&self, point: &str, held: &Option<V>) -> bool {
-        self.0.get(point) == Some(held)
+        self.values.get(point) == Some(held)
     }
 
-    /// The global of `point` holds `held`: the client put it there, or takes it as the point's output.
+    /// What the global holds at a start, after an input or at the end of a scan.
     pub(crate) fn note(&mut self, point: &str, held: Option<V>) {
-        self.0.insert(SmolStr::new(point), held);
+        self.values.insert(SmolStr::new(point), held);
     }
 
     /// The global of `point` begins anew, as at a start of the program.
     pub(crate) fn forget(&mut self, point: &str) {
-        self.0.remove(point);
+        self.values.remove(point);
+        self.bounds.remove(point);
     }
 
     /// The program starts again: every global begins anew.
     pub(crate) fn forget_all(&mut self) {
-        self.0.clear();
+        self.values.clear();
+        self.bounds.clear();
     }
 }

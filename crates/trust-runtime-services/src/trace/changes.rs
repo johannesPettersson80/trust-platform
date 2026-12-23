@@ -64,6 +64,7 @@ impl Recorder {
                     area: trace_area(address.area),
                     bit: trace_bit(address),
                     offset: address.byte,
+                    further: further_components(address),
                     bytes,
                 },
             );
@@ -72,19 +73,20 @@ impl Recorder {
 
     /// A force set or released since the last cycle start ([`ForceEffect`]), recorded once, in the
     /// cycle it takes effect before. The trace's first cycle records none: its start state holds
-    /// the forces then in effect.
+    /// the forces then in effect. That of a continued recording (`Recorder::continue_empty`) holds
+    /// the forces of the cycle before.
     pub fn forced(
         &mut self,
         source: ChangeSource,
         effect: ForceEffect<'_>,
         variables: &dyn CompiledVariables,
     ) {
-        if !self.cycle.open || self.cycles() == 0 {
+        if !self.cycle.open || (self.cycles() == 0 && !self.continued) {
             return;
         }
         match effect {
-            ForceEffect::VariableSet(target) => match forced_path(target, variables) {
-                Some(path) => self.variable_force(source, path, variables, false),
+            ForceEffect::VariableSet(target, value) => match forced_path(target, variables) {
+                Some(path) => self.variable_force(source, path, value, variables, false),
                 None => self.cycle.overflow = true,
             },
             ForceEffect::VariableReleased(target) => match forced_path(target, variables) {
@@ -99,6 +101,7 @@ impl Recorder {
                             area: trace_area(address.area),
                             bit: trace_bit(address),
                             offset: address.byte,
+                            further: further_components(address),
                             bytes,
                         },
                     );
@@ -110,6 +113,7 @@ impl Recorder {
                     area: trace_area(address.area),
                     bit: trace_bit(address),
                     offset: address.byte,
+                    further: further_components(address),
                     size: address_size(address.size),
                 },
             ),
@@ -163,7 +167,7 @@ impl Recorder {
     }
 
     /// The forces in effect at the start, on the trace's first cycle, once the boundary applied
-    /// them: each variable force as the bytes its variable holds, and each address force as the
+    /// them: each variable force as the bytes of its own value, and each address force as the
     /// bytes it gives the process image.
     pub fn start_forces(
         &mut self,
@@ -174,7 +178,7 @@ impl Recorder {
     ) {
         for force in vars {
             match forced_path(&force.target, variables) {
-                Some(path) => self.variable_force(source, path, variables, true),
+                Some(path) => self.variable_force(source, path, &force.value, variables, true),
                 None => self.cycle.overflow = true,
             }
         }
@@ -186,6 +190,7 @@ impl Recorder {
                         area: trace_area(address.area),
                         bit: trace_bit(address),
                         offset: address.byte,
+                        further: further_components(address),
                         bytes,
                     },
                 );
@@ -193,20 +198,23 @@ impl Recorder {
         }
     }
 
-    /// The force of the variable `path`, recorded as the bytes it holds: at the start (`start`), or
-    /// as a change of the cycle.
+    /// Another force can mask this one in memory until the other force is released.
     fn variable_force(
         &mut self,
         source: ChangeSource,
         path: &str,
+        value: &Value,
         variables: &dyn CompiledVariables,
         start: bool,
     ) {
         // The room is taken out while its bytes are recorded and put back: moving a vector
         // allocates nothing.
         let mut room = core::mem::take(&mut self.value);
-        match variables.read_named_bytes(path, &mut room) {
-            Ok((len, type_name)) => {
+        match variables
+            .program_image()
+            .force_bytes(path, value, &mut room)
+        {
+            Some((len, type_name)) => {
                 let force = ChangeRef::VariableForce {
                     path,
                     type_name: &type_name,
@@ -218,7 +226,7 @@ impl Recorder {
                     self.change(source, &force);
                 }
             }
-            Err(_) => self.cycle.overflow = true,
+            None => self.cycle.overflow = true,
         }
         self.value = room;
     }
@@ -270,6 +278,11 @@ pub fn trace_area(area: ImageArea) -> IoArea {
 #[must_use]
 pub fn trace_bit(address: &IoAddress) -> Option<u8> {
     matches!(address.size, IoSize::Bit).then_some(address.bit)
+}
+
+/// The components of a hierarchical `address` after its first, which is its byte; none of a flat one.
+fn further_components(address: &IoAddress) -> &[u32] {
+    address.path.get(1..).unwrap_or_default()
 }
 
 /// The bytes an address of `size` spans, one for a bit.

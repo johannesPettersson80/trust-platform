@@ -97,6 +97,8 @@ END_PROGRAM
 /// developer tool, and one that pairs the image with another record.
 #[test]
 fn build_writes_the_container_ctl_install_takes() {
+    use sha2::{Digest, Sha256};
+
     let root = temp_dir("trust-runtime-build-install");
     write_file(
         &root.join("src/main.st"),
@@ -115,6 +117,15 @@ fn build_writes_the_container_ctl_install_takes() {
     let container = fs::read(&report.install).expect("the container is written");
     let image = fs::read(&report.image).expect("the image");
     let record = fs::read(&report.record).expect("the record");
+    // A transfer checks the entire file it reads, including the signature or the container header.
+    assert_eq!(
+        report.json["image_sha256"],
+        hex::encode(Sha256::digest(&image))
+    );
+    assert_eq!(
+        report.json["install_sha256"],
+        hex::encode(Sha256::digest(&container))
+    );
     assert_eq!(&container[..8], b"TRSTA002");
     let decoded = trust_runtime_services::installation::decode_sequenced(&container)
         .expect("the container reads");

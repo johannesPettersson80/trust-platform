@@ -42,6 +42,9 @@ pub struct ResourceRunner<C: Clock + Clone> {
     time_restarts: bool,
     /// Whether the tasks' timing began again since the scan loop last took the grid's origin.
     grid_restarted: bool,
+    /// Whether the last [`Self::restart`] started the program again and the watchdog halted it then, whose
+    /// fault the program has already.
+    halted_by_restart: bool,
     /// Whether a `MeshCatalogue` request is refused, as a debug session's program publishes no
     /// runtime mesh catalogue (specification 43, "Debug-session boundary").
     refuse_mesh_catalogue: bool,
@@ -76,6 +79,7 @@ impl<C: Clock + Clone> ResourceRunner<C> {
             timing_restarts: false,
             time_restarts,
             grid_restarted: true,
+            halted_by_restart: false,
             refuse_mesh_catalogue: false,
         }
     }
@@ -208,18 +212,36 @@ impl<C: Clock + Clone> ResourceRunner<C> {
         )
     }
 
+    /// The program time at which a restart in place goes on, which `TIME()` gives its initialization
+    /// (specification 10 §4.8): the last simulation time in simulation (specification 46, §6.1 item 4), and
+    /// the time now otherwise; zero before the program's first cycle.
+    fn restart_time(&self) -> Duration {
+        let now = if self.time_restarts {
+            Duration::ZERO
+        } else {
+            self.program_time(self.clock.now())
+        };
+        self.timing.restart_time(now)
+    }
+
     /// Restart the runtime while preserving the runner's live clock baseline.
     pub fn restart(&mut self, mode: crate::RestartMode) -> Result<(), RuntimeError> {
+        self.halted_by_restart = false;
         let calls = self.library_calls();
-        self.runtime.restart_watched(mode, &calls)?;
+        let at = self.restart_time();
+        self.runtime.restart_watched(mode, at, &calls)?;
         self.recreate_plants();
         self.continue_after_restart();
         // A Stop of library code that returned only after the supervisor had declared the thread hung:
         // the watchdog acts on the program that has started again, and its action `restart` is this
         // restart (specification 44 NX-33).
-        let action = self.runtime.watchdog_policy().action;
-        if calls.declared_hung() && action != crate::watchdog::WatchdogAction::Restart {
-            return Err(self.runtime.watchdog_timeout());
+        if calls.declared_hung() {
+            let action = self.runtime.watchdog_policy().action;
+            if action != crate::watchdog::WatchdogAction::Restart {
+                self.halted_by_restart = true;
+                return Err(self.runtime.halted_by_a_late_stop());
+            }
+            self.runtime.count_a_late_stop();
         }
         Ok(())
     }
@@ -241,9 +263,7 @@ impl<C: Clock + Clone> ResourceRunner<C> {
     /// before the restart.
     fn recreate_plants(&mut self) {
         if self.simulation.is_attached() {
-            let origin = self
-                .timing
-                .restart_time(self.program_time(self.clock.now()));
+            let origin = self.restart_time();
             self.simulation
                 .with(|simulation| *simulation = simulation.recreated_at(origin));
         }
@@ -306,12 +326,34 @@ impl<C: Clock + Clone> ResourceRunner<C> {
         self.runtime.refuse_beside_a_hung_operation()?;
         // A failed load leaves `reload_required` set, so the next restart loads again.
         if !self.load_installed(mode)? {
-            self.restart_with_retain_store(mode)?;
+            self.start_held(mode)?;
         }
         if let Some(debug) = self.runtime.debug_control() {
             debug.rearm_after_stop();
         }
         self.reload_required = false;
+        Ok(())
+    }
+
+    /// Starts the program that a runner without a loader holds in `mode`, as a new process starts it: its
+    /// logical time begins at zero when its first cycle starts (`take_grid_origin`), the simulation's too
+    /// (specification 46, §6.1 item 4). A start that fails leaves the time as it was, with the program.
+    fn start_held(&mut self, mode: crate::RestartMode) -> Result<(), RuntimeError> {
+        let before = self.runtime.current_time();
+        self.runtime.set_current_time(Duration::ZERO);
+        if let Err(error) = self.runtime.restart_with_retain_store(mode) {
+            self.runtime.set_current_time(before);
+            return Err(error);
+        }
+        let simulates = self.timing.simulation_speed().is_some();
+        self.timing = self.timing_of_loaded(simulates, self.timing.scale());
+        self.time_restarts = true;
+        self.recreate_plants();
+        self.continue_after_restart();
+        // Its reads have no scan yet, as those of a new process.
+        if let Some(debug) = self.runtime.debug_control() {
+            debug.forget_io_snapshot();
+        }
         Ok(())
     }
 
@@ -368,7 +410,13 @@ impl<C: Clock + Clone> ResourceRunner<C> {
 
     /// Execute one cycle using the current clock time.
     pub fn tick(&mut self) -> Result<(), RuntimeError> {
+        // The clock's reading is the program's time here, so a restart goes on from it, and the tasks'
+        // timing begins again with the first cycle after one, as `take_grid_origin` begins it.
+        self.time_restarts = false;
         let now = self.clock.now();
+        if std::mem::take(&mut self.timing_restarts) {
+            self.runtime.reset_task_timing(now);
+        }
         self.runtime.set_current_time(now);
         self.runtime.execute_cycle()
     }

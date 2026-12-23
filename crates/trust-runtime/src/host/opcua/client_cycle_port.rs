@@ -55,6 +55,7 @@ impl OpcUaClientBridge {
             };
             queue_output(&self.shared, &mut self.seen, binding, value, now_ms)?;
         }
+        self.shared.program_scanned();
         Ok(())
     }
 }
@@ -122,16 +123,19 @@ mod tests {
         .unwrap();
         bridge
             .shared
-            .apply_sample(OpcUaClientSample {
-                var: point.var,
-                node_id: point.node_id,
-                data_type: point.data_type,
-                access: point.access,
-                value: Some(value),
-                state: OpcUaClientConnectionState::Connected,
-                last_seen_ms: Some(10),
-                detail: "native cache sample".into(),
-            })
+            .apply_sample(
+                OpcUaClientSample {
+                    var: point.var,
+                    node_id: point.node_id,
+                    data_type: point.data_type,
+                    access: point.access,
+                    value: Some(value),
+                    state: OpcUaClientConnectionState::Connected,
+                    last_seen_ms: Some(10),
+                    detail: "native cache sample".into(),
+                },
+                10,
+            )
             .unwrap();
         bridge
     }

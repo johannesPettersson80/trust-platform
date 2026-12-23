@@ -26,8 +26,9 @@ impl CompiledRuntime {
         };
         let bindings = crate::enip::resolve(&self.names(), &connection.points)
             .map_err(|why| RuntimeError::InvalidConfig(failed(&why).into()))?;
-        let (bridge, worker) = crate::enip::start(connection.clone(), bindings)
+        let (mut bridge, worker) = crate::enip::start(connection.clone(), bindings)
             .map_err(|error| RuntimeError::IoTransport(failed(&error).into()))?;
+        bridge.program_started(self.cycle.program_mut());
         self.enip.add_connection(bridge, worker);
         Ok(())
     }

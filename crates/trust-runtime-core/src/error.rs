@@ -304,7 +304,7 @@ pub struct LinksUnfit {
 /// A point of a link that does not fit a changed program.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct UnfitPoint {
-    /// The link's protocol, by the name that `comm.schema` gives it.
+    /// The link's protocol: `s7`, `enip`, `ads`, `opcua_client` or `mqtt` (specification 11 §6.7.1).
     pub protocol: &'static str,
     /// Which link of that protocol it is.
     pub link: LinkPlace,

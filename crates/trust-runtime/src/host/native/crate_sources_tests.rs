@@ -316,6 +316,27 @@ fn two_copies_of_one_version_agree_in_every_file_that_both_have() {
 }
 
 #[test]
+fn later_copies_must_agree_on_files_missing_from_the_first() {
+    // RU-91 compares a file wherever it is listed. Catches two different tests accepted
+    // because the first copy lists neither.
+    let foo = ("foo", "1.0.0", CRATES_IO, "aa");
+    let owners = [None, Some("Pulse"), Some("Wave")].map(|library| owner(library, &[foo]));
+    let folders = owners.each_ref().map(|own| own.vendored[0].join("foo"));
+    vendor(&folders[0], "foo", "1.0.0", Some("aa"), &[]);
+    for (folder, text) in [(&folders[1], "one"), (&folders[2], "two")] {
+        vendor(folder, "foo", "1.0.0", Some("aa"), &[("tests/a.rs", text)]);
+    }
+    assert_eq!(
+        refusal(&owners),
+        format!(
+            "{} and {} hold the crate foo 1.0.0 with two contents (specification 48 RU-91)",
+            folders[1].display(),
+            folders[2].display()
+        )
+    );
+}
+
+#[test]
 fn a_file_that_is_not_the_vendored_one_is_named() {
     // The user changed a vendored file, before the first build and after one. Catches a build that compiles it although
     // the image's crate table names the registry's crate, one that goes on with its earlier copy without a word, and

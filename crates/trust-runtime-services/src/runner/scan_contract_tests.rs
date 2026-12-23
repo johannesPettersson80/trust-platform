@@ -8,7 +8,7 @@ use alloc::vec::Vec;
 
 use serde_json::{json, Value};
 use smol_str::SmolStr;
-use trust_runtime_core::error::RuntimeError;
+use trust_runtime_core::error::{ExecutionLimitKind, RuntimeError};
 use trust_runtime_core::ports::PortError;
 use trust_runtime_core::retain::{RestartMode, RetainApplyEvent};
 use trust_runtime_core::scheduler::ResourceState;
@@ -239,6 +239,21 @@ fn a_failed_restart_faults_a_running_program_and_keeps_a_faulted_one_faulted() {
         Some(failed),
         "the new error replaces the root fault"
     );
+    // It is a fault of its own, which the log names, newest first, and the metrics count beside the scan's.
+    let faults = fixture.call(&mut runner, &request(3, "faults"));
+    let logged: Vec<&Value> = faults["result"]["faults"]
+        .as_array()
+        .expect("the faults")
+        .iter()
+        .map(|fault| &fault["error"])
+        .collect();
+    let both = [RuntimeError::Overflow, RuntimeError::DivisionByZero];
+    assert_eq!(
+        logged,
+        both.map(|error| json!(error.to_string())).each_ref()
+    );
+    let status = fixture.call(&mut runner, &request(4, "status"));
+    assert_eq!(status["result"]["metrics"]["faults"], json!(2));
     let _ = fixture.call(&mut runner, &warm_restart(2));
     fixture.pass_at(&mut runner, 20);
     assert_eq!(runner.resource_state(), ResourceState::Running);
@@ -302,7 +317,7 @@ fn fault_policy_restart_restarts_in_place_with_backoff_until_the_budget_is_spent
     fixture.pass_at(&mut runner, 0);
     assert_eq!(
         fixture.take_calls(),
-        [scan(0, None), divide.clone(), in_memory.clone(), timing(0)]
+        [scan(0, None), divide.clone(), in_memory.clone()]
     );
     assert_eq!(runner.resource_state(), ResourceState::Running);
     // The backoff starts at the cycle interval and doubles with each restart in a row.
@@ -317,11 +332,12 @@ fn fault_policy_restart_restarts_in_place_with_backoff_until_the_budget_is_spent
         assert_eq!(
             fixture.take_calls(),
             [
+                timing(due),
                 scan(due, None),
                 divide.clone(),
-                in_memory.clone(),
-                timing(due)
-            ]
+                in_memory.clone()
+            ],
+            "the tasks' timing begins with the first scan, after the backoff (specification 10 §4.3)"
         );
         let waits: Vec<WaitCall> = fixture.wait.take_calls();
         assert_eq!(
@@ -332,7 +348,7 @@ fn fault_policy_restart_restarts_in_place_with_backoff_until_the_budget_is_spent
     fixture.pass_at(&mut runner, 70);
     assert_eq!(
         fixture.take_calls(),
-        [scan(70, None), divide, CycleCall::SafeOutputs],
+        [timing(70), scan(70, None), divide, CycleCall::SafeOutputs],
         "no restart follows, so the outputs are made safe (specification 11 §6.6)"
     );
     assert_eq!(runner.resource_state(), ResourceState::Faulted);
@@ -349,19 +365,32 @@ fn fault_policy_restart_restarts_in_place_with_backoff_until_the_budget_is_spent
 
 /// Specification 11 §6.6: a restart that fails is not tried again, so the outputs are made safe under
 /// `safe_halt` and `restart`, and stay under `halt`, for one on request; the policy's own restart that
-/// fails makes them safe. The failure of the safe outputs is reported with the restart's. Catches a
-/// machine that stays on after its program did not start again.
+/// fails makes them safe. The failure of the safe outputs is reported with the restart's. While the
+/// watchdog is enabled, its action alone decides about an initialization that exceeds its execution limit.
+/// Catches a machine that stays on after its program did not start again.
 #[test]
 fn a_restart_that_fails_makes_the_outputs_safe_unless_the_policy_keeps_them() {
     let failed = RuntimeError::Overflow;
+    let too_long = RuntimeError::ExecutionLimit {
+        kind: ExecutionLimitKind::Work,
+        used: 1_000_000,
+        requested: 1,
+        limit: 1_000_000,
+    };
     let in_memory = restart_from(RetainSource::Memory);
-    for (policy, safe) in [
-        (FaultPolicy::Halt, false),
-        (FaultPolicy::SafeHalt, true),
-        (FaultPolicy::Restart, true),
+    let off = WatchdogPolicy::default();
+    let safe_halt = watchdog(WatchdogAction::SafeHalt);
+    for (policy, watchdog, failed, safe) in [
+        (FaultPolicy::Halt, off, &failed, false),
+        (FaultPolicy::SafeHalt, off, &failed, true),
+        (FaultPolicy::Restart, off, &failed, true),
+        (FaultPolicy::Halt, off, &too_long, false),
+        (FaultPolicy::Halt, safe_halt, &too_long, true),
+        (FaultPolicy::Halt, safe_halt, &failed, false),
     ] {
         let fixture = Fixture::board_probe();
         fixture.script.borrow_mut().fault_policy = policy;
+        fixture.script.borrow_mut().watchdog = watchdog;
         let mut runner = fixture.runner();
         fixture.pass_at(&mut runner, 0);
         let _ = fixture.take_calls();
@@ -369,10 +398,10 @@ fn a_restart_that_fails_makes_the_outputs_safe_unless_the_policy_keeps_them() {
         fixture.script.borrow_mut().failing_restarts.extend(failing);
         let _ = fixture.call_at(&mut runner, 3, &warm_restart(1));
         fixture.pass_at(&mut runner, 10);
-        let mut expected = vec![in_memory.clone(), latch(&failed)];
+        let mut expected = vec![in_memory.clone(), latch(failed)];
         expected.extend(safe.then_some(CycleCall::SafeOutputs));
-        assert_eq!(fixture.take_calls(), expected, "{policy:?}");
-        assert_eq!(runner.last_error(), Some(failed.clone()), "{policy:?}");
+        assert_eq!(fixture.take_calls(), expected, "{policy:?} {failed}");
+        assert_eq!(runner.last_error().as_ref(), Some(failed), "{policy:?}");
     }
 
     let offline = RuntimeError::ControlError(SmolStr::new("output driver offline"));
@@ -429,7 +458,6 @@ fn a_clean_scan_renews_the_automatic_restart_budget() {
             scan(20, None),
             latch(&RuntimeError::DivisionByZero),
             restart_from(RetainSource::Memory),
-            timing(20),
         ]
     );
     assert_eq!(
@@ -479,21 +507,34 @@ fn an_overrunning_scan_follows_the_watchdog_action() {
         fixture.take_calls(),
         [
             scan(0, Some(5)),
+            latch(&RuntimeError::WatchdogTimeout),
             restart_from(RetainSource::Memory),
-            timing(6)
         ],
-        "watchdog action restart: an automatic warm restart without a fault action, whose task \
-         timing starts when the restart is done"
+        "watchdog action restart: the outputs stay as they are, and a warm restart follows"
     );
     assert_eq!(runner.resource_state(), ResourceState::Running);
+    assert_eq!(
+        events(&fixture, &mut runner),
+        json!([{"type": "fault", "error": "watchdog timeout", "time_ns": 0}]),
+        "the log says why the program started again"
+    );
     assert_eq!(
         fixture.wait.take_calls().last().map(|call| call.deadline),
         Some(ms(16))
     );
+    fixture.pass_at(&mut runner, 16);
+    assert_eq!(
+        fixture.take_calls()[..2],
+        [timing(16), scan(16, Some(21))],
+        "the tasks' timing begins with the scan, not with the restart at 6 ms"
+    );
 }
 
+/// Specification 11 §6.6: a fault is judged once, before an output is made safe, and an expired deadline by
+/// the watchdog's action alone. So it is one fault, a watchdog timeout, whose action `safe_halt` makes the
+/// outputs safe though the fault policy is `halt`. Catches a fault that the log names twice.
 #[test]
-fn a_scan_the_cycle_stops_at_its_deadline_faults_twice_as_on_the_host() {
+fn a_scan_the_cycle_stops_at_its_deadline_is_one_fault_that_the_watchdog_judges() {
     let fixture = Fixture::board_probe();
     {
         let mut script = fixture.script.borrow_mut();
@@ -506,21 +547,43 @@ fn a_scan_the_cycle_stops_at_its_deadline_faults_twice_as_on_the_host() {
         fixture.take_calls(),
         [
             scan(0, Some(5)),
-            latch(&RuntimeError::ExecutionTimeout),
             latch(&RuntimeError::WatchdogTimeout),
             CycleCall::SafeOutputs,
-        ],
-        "the cycle's timeout follows the fault policy, then the watchdog action"
+        ]
     );
     assert_eq!(runner.last_error(), Some(RuntimeError::WatchdogTimeout));
     let faults = fixture.call(&mut runner, &request(1, "faults"));
     assert_eq!(
         faults["result"]["faults"],
-        json!([
-            {"type": "fault", "error": "watchdog timeout", "time_ns": 0},
-            {"type": "fault", "error": "execution timed out", "time_ns": 0},
-        ])
+        json!([{"type": "fault", "error": "watchdog timeout", "time_ns": 0}])
     );
+}
+
+/// Specification 11 §6.6: between the attempts of the watchdog's `restart` the outputs keep the last scan's
+/// values, whatever the fault policy says. Catches outputs that go to their safe values before the first
+/// attempt, and an output that refuses its safe value and so takes the restart away.
+#[test]
+fn the_watchdogs_restart_leaves_the_outputs_to_the_program_whatever_the_fault_policy_is() {
+    let fixture = Fixture::board_probe();
+    {
+        let mut script = fixture.script.borrow_mut();
+        script.watchdog = watchdog(WatchdogAction::Restart);
+        script.fault_policy = FaultPolicy::SafeHalt;
+        script.safe_outputs_error = Some(RuntimeError::IoDriver("the module is offline".into()));
+        script.stall = ms(6);
+    }
+    let mut runner = fixture.runner();
+    fixture.pass_at(&mut runner, 0);
+    assert_eq!(
+        fixture.take_calls(),
+        [
+            scan(0, Some(5)),
+            latch(&RuntimeError::WatchdogTimeout),
+            restart_from(RetainSource::Memory),
+        ]
+    );
+    assert_eq!(runner.resource_state(), ResourceState::Running);
+    assert_eq!(runner.last_error(), None);
 }
 
 #[test]

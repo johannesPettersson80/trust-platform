@@ -1358,7 +1358,8 @@ not exposed as a resolved library.
 Resolution is transitive and deterministic. Each canonical
 case-insensitive dependency identity resolves to exactly one canonical source
 and one compatible version requirement. A second declaration for the same
-identity with another source is `L003`; a conflicting required/resolved version
+identity with another source is `L003`. The build names both folders, even when
+one dependency selects the other. A conflicting required/resolved version
 is `L002`. Self-dependencies and longer cycles are `L004`, with the cycle path
 reported. A cycle, conflict, malformed entry, missing source, or invalid
 manifest never produces a partially authoritative library entry for the
@@ -1776,8 +1777,9 @@ the pipe open: tower-lsp's server stops at the next message or at the end of its
 The language server logs to standard error, which an editor shows as the server's output:
 its own events at `INFO` (`WARN` for `trust-lsp check` and `trust-lsp command`), and
 Salsa's query events at `WARN` unless `RUST_LOG` names `salsa`. `RUST_LOG` adds
-directives as tracing's `EnvFilter` reads them. The server never logs the messages it
-receives or sends (specification 43, AT-08). (21 November 2026: Salsa logged each query it
+directives as tracing's `EnvFilter` reads them. A line that cannot be written, as when the
+editor has closed the pipe, is dropped, and the server goes on. The server never logs the
+messages it receives or sends (specification 43, AT-08). (21 November 2026: Salsa logged each query it
 executed at `INFO`, about 5,600 lines for ten edited documents.)
 
 ### 8. Runtime & Debugger

@@ -1,4 +1,4 @@
-use std::collections::{BTreeMap, HashMap};
+use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
 pub(super) fn parse_project_dependencies(
@@ -73,7 +73,6 @@ struct DependencyResolver<'a> {
     build: &'a super::BuildConfig,
     policy: &'a super::DependencyPolicy,
     lock: &'a super::DependencyLockFile,
-    states: HashMap<String, DependencyVisitState>,
     libraries: BTreeMap<String, super::LibrarySpec>,
     issues: Vec<super::DependencyResolutionIssue>,
     resolved_lock: BTreeMap<String, super::DependencyLockEntry>,
@@ -93,7 +92,6 @@ impl<'a> DependencyResolver<'a> {
             build,
             policy,
             lock,
-            states: HashMap::new(),
             libraries: BTreeMap::new(),
             issues,
             resolved_lock: BTreeMap::new(),
@@ -108,12 +106,19 @@ impl<'a> DependencyResolver<'a> {
     }
 
     fn finish(
-        self,
+        mut self,
     ) -> (
         BTreeMap<String, super::LibrarySpec>,
         Vec<super::DependencyResolutionIssue>,
         BTreeMap<String, super::DependencyLockEntry>,
     ) {
+        // Keep the first folder for comparisons until every declaration has been visited.
+        for issue in &self.issues {
+            if issue.code == "L003" {
+                self.libraries
+                    .remove(&canonical_dependency_name(&issue.dependency));
+            }
+        }
         (self.libraries, self.issues, self.resolved_lock)
     }
 
@@ -146,27 +151,6 @@ impl<'a> DependencyResolver<'a> {
             return;
         }
 
-        if self
-            .states
-            .get(&key)
-            .copied()
-            .is_some_and(|state| state == DependencyVisitState::Visiting)
-        {
-            let cycle_start = self
-                .stack
-                .iter()
-                .position(|name| canonical_dependency_name(name) == key)
-                .unwrap_or(0);
-            let mut cycle = self.stack[cycle_start..].to_vec();
-            cycle.push(dependency.name.clone());
-            self.issues.push(super::DependencyResolutionIssue {
-                code: "L004",
-                dependency: dependency.name.clone(),
-                message: format!("Dependency cycle detected: {}", cycle.join(" -> ")),
-            });
-            return;
-        }
-
         if let Some(existing) = self.libraries.get(&key) {
             if existing.path != path {
                 self.issues.push(super::DependencyResolutionIssue {
@@ -179,9 +163,19 @@ impl<'a> DependencyResolver<'a> {
                         path.display()
                     ),
                 });
-                return;
-            }
-            if let Some(required) = dependency.version.as_deref()
+            } else if let Some(start) = self
+                .stack
+                .iter()
+                .position(|name| name.eq_ignore_ascii_case(&key))
+            {
+                let mut cycle = self.stack[start..].to_vec();
+                cycle.push(dependency.name.clone());
+                self.issues.push(super::DependencyResolutionIssue {
+                    code: "L004",
+                    dependency: dependency.name.clone(),
+                    message: format!("Dependency cycle detected: {}", cycle.join(" -> ")),
+                });
+            } else if let Some(required) = dependency.version.as_deref()
                 && existing.version.as_deref() != Some(required)
             {
                 let available = existing.version.as_deref().unwrap_or("unspecified");
@@ -197,10 +191,6 @@ impl<'a> DependencyResolver<'a> {
             return;
         }
 
-        self.states
-            .insert(key.clone(), DependencyVisitState::Visiting);
-        self.stack.push(dependency.name.clone());
-
         let (package, nested_dependencies) = match load_dependency_manifest(&path) {
             Ok(manifest) => {
                 let (nested, mut parse_issues) =
@@ -214,8 +204,6 @@ impl<'a> DependencyResolver<'a> {
                     dependency: dependency.name.clone(),
                     message,
                 });
-                self.stack.pop();
-                self.states.remove(&key);
                 return;
             }
         };
@@ -234,27 +222,25 @@ impl<'a> DependencyResolver<'a> {
             });
         }
 
-        let mut library_dependencies = Vec::new();
-        for nested in &nested_dependencies {
-            library_dependencies.push(super::LibraryDependency {
-                name: nested.name.clone(),
-                version: nested.version.clone(),
-            });
-            self.resolve_dependency_recursive(nested);
-        }
-
         self.libraries.insert(
-            key.clone(),
+            key,
             super::LibrarySpec {
                 name: dependency.name.clone(),
                 path,
                 version: package.version,
-                dependencies: library_dependencies,
+                dependencies: nested_dependencies
+                    .iter()
+                    .map(|nested| super::LibraryDependency {
+                        name: nested.name.clone(),
+                        version: nested.version.clone(),
+                    })
+                    .collect(),
                 docs: Vec::new(),
             },
         );
+        self.stack.push(dependency.name.clone());
+        self.resolve_all(&nested_dependencies);
         self.stack.pop();
-        self.states.insert(key, DependencyVisitState::Done);
     }
 }
 
@@ -613,10 +599,4 @@ fn load_dependency_manifest(path: &Path) -> Result<super::DependencyManifestFile
 
 fn canonicalize_or_self(path: &Path) -> PathBuf {
     path.canonicalize().unwrap_or_else(|_| path.to_path_buf())
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum DependencyVisitState {
-    Visiting,
-    Done,
 }

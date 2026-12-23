@@ -16,6 +16,7 @@ pub mod bundle;
 mod call_graph;
 mod cargo_build;
 pub(crate) mod cargo_config;
+pub(crate) mod cargo_workspace;
 mod check;
 mod classes;
 mod code_owners;
@@ -65,7 +66,7 @@ mod types;
 mod unsafe_code;
 mod wasm;
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use trust_hir::Dialect;
 
@@ -73,7 +74,7 @@ use crate::harness::SourceFile;
 pub use application::{project_application, project_schedule};
 use assembly::{build_sources, ProjectParts};
 pub use bindings::write_bindings_with_language;
-pub use build_lock::{lock_project_build, BUILD_LOCK_FILE};
+pub use build_lock::{lock_project_build, ProjectBuild, BUILD_LOCK_FILE};
 pub use check::check_project_with_language;
 pub use code_owners::CodeOwner;
 pub use conversion_api::{
@@ -83,7 +84,7 @@ pub use conversion_api::{
 pub(crate) use crate_locks::lock_of;
 pub use declared_shape::declared_shape;
 pub(crate) use library_crates::folders as library_crate_folders;
-pub use run::{load, load_kept, read_wall_clock_from, HostCode};
+pub use run::{load, load_kept, on_program_stack, read_wall_clock_from, HostCode};
 pub use rust_messages::{RustDiagnostic, RustSeverity};
 pub use settings::{
     conversion_profile, debug_hooks, language_profile, settings_file_schema, signing_key_setting,
@@ -653,8 +654,45 @@ pub fn build_project_with_language(
     toolchain: &Toolchain,
     work: &Path,
 ) -> Result<Build, NativeError> {
-    let parts = ProjectParts::read(project, options)?;
+    let _build = ProjectBuild::lock(project)?;
+    let parts = ProjectParts::read(project, options, Some(&[]))?;
     build_sources(sources, tests, options, language, toolchain, work, parts)
+}
+
+/// Builds an image for `trust-dev test` or `trust-dev rust bench`. Even a bench with only
+/// Rust programs needs no prior measurements (specification 48 RU-48).
+///
+/// # Errors
+///
+/// As for [`build_project_with_language`].
+pub fn build_project_for_tests(
+    project: &Path,
+    sources: &[SourceFile],
+    tests: &[smol_str::SmolStr],
+    options: &Options,
+    language: trust_hir::Dialect,
+    toolchain: &Toolchain,
+    work: &Path,
+) -> Result<Build, NativeError> {
+    let _build = ProjectBuild::lock(project)?;
+    let parts = ProjectParts::read(project, options, None)?;
+    build_sources(sources, tests, options, language, toolchain, work, parts)
+}
+
+impl ProjectBuild<'_> {
+    /// Builds under the lock the caller holds, including while cargo reads the generated bindings.
+    pub(crate) fn build(
+        &self,
+        sources: &[SourceFile],
+        folders: &[PathBuf],
+        options: &Options,
+        language: trust_hir::Dialect,
+        toolchain: &Toolchain,
+        work: &Path,
+    ) -> Result<Build, NativeError> {
+        let parts = ProjectParts::read(self.project, options, Some(folders))?;
+        build_sources(sources, &[], options, language, toolchain, work, parts)
+    }
 }
 
 /// Where the build of an isolated run finds the project's Rust code (protocol annex E8.2).
@@ -663,6 +701,8 @@ pub(crate) struct IsolatedRun<'p> {
     pub(crate) project: &'p Path,
     /// The folder with the files of its crate; none for a project without one.
     pub(crate) copy: Option<&'p Path>,
+    /// The project's own text of each manifest and configuration whose paths the copy made absolute.
+    pub(crate) originals: std::collections::BTreeMap<std::path::PathBuf, String>,
     /// Whether its libraries have crates, which are read where they lie.
     pub(crate) libraries: bool,
 }
@@ -673,13 +713,14 @@ pub(crate) struct IsolatedRun<'p> {
 ///
 /// Those of [`build_project_with_language`].
 pub(crate) fn build_isolated_run(
-    run: &IsolatedRun<'_>,
+    run: IsolatedRun<'_>,
     sources: &[SourceFile],
     options: &Options,
     language: Dialect,
     toolchain: &Toolchain,
     work: &Path,
 ) -> Result<Build, NativeError> {
+    let _build = run.copy.map(ProjectBuild::lock).transpose()?;
     let parts = ProjectParts::of_isolated_run(run, options)?;
     build_sources(sources, &[], options, language, toolchain, work, parts)
 }

@@ -58,6 +58,7 @@ fn control_studios_writes_are_recorded_with_its_source() {
             area: IoArea::Memory,
             bit: None,
             offset: 0,
+            further: vec![],
             bytes: vec![0, 0, 0, 0, 0, 0, last, 0x40],
         },
     };

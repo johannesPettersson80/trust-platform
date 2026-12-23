@@ -12,6 +12,8 @@ use std::path::{Path, PathBuf};
 use semver::{Version, VersionReq};
 use serde::Deserialize;
 
+use super::cargo_workspace::Workspace;
+
 /// The newest format of a `Cargo.lock` that the toolchain's cargo reads.
 const FORMAT: u32 = 4;
 
@@ -79,16 +81,25 @@ pub(super) struct Joined {
     pub(super) settled: BTreeSet<String>,
 }
 
+#[cfg(test)]
+pub(super) fn join(owners: &[Owner], bundle: &[Own]) -> Result<Joined, Vec<String>> {
+    join_configured(owners, bundle, &BTreeMap::new())
+}
+
 /// The joined lock of the crates of `owners`, the project's first when it has one.
 ///
 /// # Errors
 ///
 /// Each lock that does not read, each crate about which two owners do not agree and which the project's
 /// lock does not settle, and each two crates that the program image could not tell apart.
-pub(super) fn join(owners: &[Owner], bundle: &[Own]) -> Result<Joined, Vec<String>> {
+pub(super) fn join_configured(
+    owners: &[Owner],
+    bundle: &[Own],
+    registries: &BTreeMap<String, String>,
+) -> Result<Joined, Vec<String>> {
     let (mut locks, mut errors) = (Vec::new(), Vec::new());
     for owner in owners {
-        match Owned::read(owner) {
+        match Owned::read(owner, registries) {
             Ok(owned) => locks.push(owned),
             Err(error) => errors.push(error),
         }
@@ -302,7 +313,7 @@ impl Lock {
             let name = parts.next()?;
             let (version, source) = (parts.next(), parts.next());
             let source = source.map(|source| source.trim_start_matches('(').trim_end_matches(')'));
-            file.package.iter().position(|package| {
+            let matches = |(_, package): &(usize, &Package)| {
                 let own = package
                     .source
                     .as_deref()
@@ -310,7 +321,15 @@ impl Lock {
                 package.name == name
                     && version.is_none_or(|version| package.version == version)
                     && (source.is_none() || own == source)
-            })
+            };
+            // If a name and version fit both a path crate and a registry crate, only the
+            // registry's reference has a source in parentheses.
+            file.package
+                .iter()
+                .enumerate()
+                .filter(matches)
+                .min_by_key(|(_, package)| package.source.is_some())
+                .map(|(index, _)| index)
         };
         let crates = file.package.iter().map(|package| {
             let named = format!("{} {}", package.name, package.version);
@@ -367,19 +386,69 @@ struct Local {
     folder: PathBuf,
     /// None for a crate that leaves its version to its workspace.
     version: Option<Version>,
-    /// The packages that it is built with, by their names, and the versions of each that it takes.
-    built: Vec<(String, VersionReq)>,
-    /// The packages that its tests use, by their names.
-    tested: HashSet<String>,
+    built: Vec<Dependency>,
+    tested: Vec<Dependency>,
+}
+
+/// What a manifest asks for. A path crate has no registry or repository in the lock.
+struct Dependency {
+    name: String,
+    source: Option<Source>,
+    versions: Option<VersionReq>,
+}
+
+impl Dependency {
+    fn accepts(&self, used: &Locked) -> bool {
+        self.name == used.name
+            && self
+                .versions
+                .as_ref()
+                .is_none_or(|req| req.matches(&used.version))
+    }
+
+    fn read(name: &str, used: &toml::Value, registries: &BTreeMap<String, String>) -> Self {
+        let given = |key: &str| used.get(key).and_then(toml::Value::as_str);
+        let source = if given("path").is_some() {
+            None
+        } else if let Some(git) = given("git") {
+            let reference = ["rev", "tag", "branch"]
+                .into_iter()
+                .find_map(|kind| Some((kind.to_owned(), given(kind)?.to_owned())));
+            Some(Source::Git {
+                address: address_of(git),
+                reference,
+            })
+        } else {
+            let index = given("registry-index")
+                .or_else(|| registries.get(given("registry")?).map(String::as_str));
+            let address = match index {
+                Some(index) if index.starts_with("sparse+") => index.to_owned(),
+                Some(index) => format!("registry+{index}"),
+                None => CRATES_IO.to_owned(),
+            };
+            Some(Source::Registry(address))
+        };
+        let version = used.as_str().or(given("version"));
+        Self {
+            name: given("package").unwrap_or(name).to_owned(),
+            source,
+            versions: version.and_then(|version| VersionReq::parse(version).ok()),
+        }
+    }
 }
 
 impl Local {
     /// Whether its tests alone use the crate `used`.
     fn only_tests(&self, used: &Locked) -> bool {
-        let takes = |(name, versions): &(String, VersionReq)| {
-            *name == used.name && versions.matches(&used.version)
-        };
-        self.tested.contains(&used.name) && !self.built.iter().any(takes)
+        let source = used.pin.as_ref().map(|pin| &pin.source);
+        let declared = |dep: &Dependency| dep.accepts(used) && dep.source.as_ref() == source;
+        if self.built.iter().any(declared) {
+            return false;
+        }
+        // A patch can give the lock a source that neither declaration names.
+        self.tested.iter().any(declared)
+            || (self.tested.iter().any(|dep| dep.accepts(used))
+                && !self.built.iter().any(|dep| dep.accepts(used)))
     }
 }
 
@@ -387,11 +456,8 @@ impl<'o> Owned<'o> {
     /// # Errors
     ///
     /// Why the lock of `owner` does not read, naming the file.
-    fn read(owner: &'o Owner) -> Result<Self, String> {
-        let file = match owner.library {
-            Some(_) => owner.folder.join("Cargo.lock"),
-            None => lock_of(&owner.folder),
-        };
+    fn read(owner: &'o Owner, registries: &BTreeMap<String, String>) -> Result<Self, String> {
+        let file = lock_of(&owner.folder);
         let mut lock = if file.is_file() {
             let text = std::fs::read_to_string(&file).map_err(|error| error.to_string());
             let lock = text.and_then(|text| Lock::read(&text));
@@ -401,7 +467,7 @@ impl<'o> Owned<'o> {
         };
         // Cargo knows a crate again by its version too, which its author may have raised since the lock was
         // written.
-        let local = local(&owner.folder);
+        let local = local(&owner.folder, registries);
         for own in &local {
             let others = local.iter().filter(|other| other.name == own.name).count();
             let is_it = |krate: &&mut Locked| krate.pin.is_none() && krate.name == own.name;
@@ -436,25 +502,14 @@ impl<'o> Owned<'o> {
     }
 }
 
-/// The lock of the project's crate in `folder`: beside its manifest or, for a crate of a cargo workspace without one
-/// there, beside the workspace's, where cargo writes it (RU-10).
+/// Cargo ignores a lock beside a workspace member (RU-10).
 pub(crate) fn lock_of(folder: &Path) -> PathBuf {
-    let own = folder.join("Cargo.lock");
-    if own.is_file() {
-        return own;
-    }
-    let workspace = folder.ancestors().skip(1).find(|folder| {
-        let text = std::fs::read_to_string(folder.join("Cargo.toml")).unwrap_or_default();
-        toml::from_str::<toml::Table>(&text)
-            .is_ok_and(|manifest| manifest.contains_key("workspace"))
-    });
-    let lock = workspace.map(|folder| folder.join("Cargo.lock"));
-    lock.filter(|lock| lock.is_file()).unwrap_or(own)
+    Workspace::of(folder).root.join("Cargo.lock")
 }
 
 /// What the manifests of the crate in `folder` and of each crate in a folder that it is built from say. One that
 /// does not read says nothing here: cargo says why it does not.
-fn local(folder: &Path) -> Vec<Local> {
+fn local(folder: &Path, registries: &BTreeMap<String, String>) -> Vec<Local> {
     let (mut found, mut read) = (Vec::new(), HashSet::new());
     let mut folders = vec![folder.to_path_buf()];
     while let Some(folder) = folders.pop() {
@@ -473,24 +528,24 @@ fn local(folder: &Path) -> Vec<Local> {
             .into_iter()
             .flatten()
             .filter_map(|(_, target)| target.as_table());
-        let (mut built, mut tested) = (Vec::new(), HashSet::new());
+        let workspace = Workspace::of(&folder);
+        let (mut built, mut tested) = (Vec::new(), Vec::new());
         for (section, uses) in std::iter::once(&manifest).chain(targets).flatten() {
             let for_tests = section == "dev-dependencies";
             if !for_tests && !["dependencies", "build-dependencies"].contains(&section.as_str()) {
                 continue;
             }
             for (name, used) in uses.as_table().into_iter().flatten() {
-                let given = |key: &str| used.get(key).and_then(toml::Value::as_str);
-                let package = given("package").unwrap_or(name).to_owned();
+                let (base, used) = workspace.dependency(&folder, name, used);
+                let dependency = Dependency::read(name, used, registries);
                 if for_tests {
-                    tested.insert(package);
-                    continue;
+                    tested.push(dependency);
+                } else {
+                    built.push(dependency);
+                    if let Some(path) = used.get("path").and_then(toml::Value::as_str) {
+                        folders.push(base.join(path));
+                    }
                 }
-                // One without a version of its own, such as a workspace's, may be any.
-                let versions = used.as_str().or(given("version"));
-                let versions = versions.and_then(|versions| VersionReq::parse(versions).ok());
-                built.push((package, versions.unwrap_or(VersionReq::STAR)));
-                folders.extend(given("path").map(|path| folder.join(path)));
             }
         }
         found.push(Local {

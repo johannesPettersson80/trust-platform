@@ -13,9 +13,9 @@
 use trust_hir::symbols::ParamDirection;
 use trust_hir::TypeId;
 
-use super::front::Front;
 use super::lower::Need;
-use super::model::Model;
+use super::model::{program_variables, Model};
+use super::retain_map::kept;
 use super::types::{nearest_member, rust_field, Elem, Kind, Ty};
 use super::NativeError;
 use crate::program_model::{Expr, InitArg};
@@ -50,42 +50,30 @@ pub(super) struct FbInit {
 ///
 /// [`NativeError`] for an `FB_init` whose first inputs are not the two `BOOL` ones CODESYS passes,
 /// or with an output, and for an argument the build does not work out (NX-09).
-pub(super) fn calls(front: &Front, model: &mut Model<'_>) -> Result<FbInit, NativeError> {
+pub(super) fn calls(model: &mut Model<'_>) -> Result<FbInit, NativeError> {
     let mut calls = FbInit::default();
     if !model.language.is_codesys() {
         return Ok(calls);
     }
-    let declared: Vec<_> = front
-        .lowered
-        .globals
-        .iter()
-        .chain(
-            front
-                .lowered
-                .configuration
-                .iter()
-                .flat_map(|configuration| configuration.globals.iter()),
-        )
-        .collect();
     let globals: Vec<_> = model
         .globals
         .iter()
-        .map(|global| (global.name.clone(), global.ty, global.retained))
+        .map(|global| {
+            let declaration = Declaration {
+                args: global.init_args,
+                initializer: global.initializer,
+                retained: global.retained,
+            };
+            (global.name.clone(), global.ty, declaration)
+        })
         .collect();
-    for (name, ty, retained) in globals {
-        let area = if retained { "r" } else { "g" };
-        let declaration = declared
-            .iter()
-            .find(|declared| declared.name.eq_ignore_ascii_case(&name));
+    for (name, ty, declaration) in globals {
+        let area = if declaration.retained { "r" } else { "g" };
         calls.instance(
             model,
             &format!("w.{area}.{}", rust_field(&name)),
             ty,
-            Declaration {
-                args: declaration.map_or(&[][..], |declared| declared.init_args.as_slice()),
-                initializer: declaration.and_then(|declared| declared.initializer.as_ref()),
-                retained,
-            },
+            declaration,
             0,
         )?;
         calls.close(name.to_ascii_uppercase());
@@ -93,8 +81,8 @@ pub(super) fn calls(front: &Front, model: &mut Model<'_>) -> Result<FbInit, Nati
     let mut variables = Vec::new();
     for instance in &model.instances {
         let program = &model.program_types[instance.program];
-        for var in program.def.vars.iter().filter(|var| !var.external) {
-            let Some((member, retained)) = program.member(&var.name) else {
+        for (name, var) in program_variables(program.def) {
+            let Some((member, retained)) = program.member(&name) else {
                 continue;
             };
             variables.push((
@@ -105,12 +93,12 @@ pub(super) fn calls(front: &Front, model: &mut Model<'_>) -> Result<FbInit, Nati
                     member.field()
                 ),
                 member.ty,
-                var.clone(),
+                var,
                 retained,
                 format!(
                     "{}.{}",
                     instance.name.to_ascii_uppercase(),
-                    var.name.to_ascii_uppercase()
+                    name.to_ascii_uppercase()
                 ),
             ));
         }
@@ -174,13 +162,14 @@ struct Declaration<'d> {
 }
 
 impl Declaration<'_> {
-    /// A value that holds instances but declares none of them itself: an element of an array, a
-    /// member of a structure.
-    const NONE: Declaration<'static> = Declaration {
-        args: &[],
-        initializer: None,
-        retained: false,
-    };
+    /// An array element or structure member inherits the holder's retention.
+    fn contained(retained: bool) -> Self {
+        Self {
+            args: &[],
+            initializer: None,
+            retained,
+        }
+    }
 }
 
 impl FbInit {
@@ -232,16 +221,13 @@ impl FbInit {
                 // arguments and the initial value of its declaration in the type.
                 let owner = model.types.owner(&def);
                 for member in members.iter().filter(|member| member.via.is_empty()) {
-                    let var = owner.and_then(|owner| {
-                        owner
-                            .vars()
-                            .iter()
-                            .find(|var| var.name.eq_ignore_ascii_case(&member.name))
-                    });
+                    let var = owner.and_then(|owner| owner.variable(&member.name));
                     let nested = Declaration {
                         args: var.map_or(&[][..], |var| var.init_args.as_slice()),
                         initializer: var.and_then(|var| var.initializer.as_ref()),
-                        retained: declaration.retained || var.is_some_and(kept_at_warm_restart),
+                        retained: var.map_or(declaration.retained, |var| {
+                            kept(var.retain, declaration.retained)
+                        }),
                     };
                     self.instance(
                         model,
@@ -259,13 +245,15 @@ impl FbInit {
                         model,
                         &format!("{place}.{}", member.field()),
                         member.ty,
-                        Declaration::NONE,
+                        Declaration::contained(declaration.retained),
                         depth,
                     )?;
                 }
                 Ok(())
             }
-            Kind::Array { elem, dims } => self.elements(model, place, elem, &dims, depth),
+            Kind::Array { elem, dims } => {
+                self.elements(model, place, elem, &dims, declaration.retained, depth)
+            }
             _ => Ok(()),
         }
     }
@@ -278,14 +266,15 @@ impl FbInit {
         place: &str,
         elem: Ty,
         dims: &[(i64, i64)],
+        retained: bool,
         depth: usize,
     ) -> Result<(), NativeError> {
         let Some((_, inner)) = dims.split_first() else {
-            return self.instance(model, place, elem, Declaration::NONE, depth);
+            return self.instance(model, place, elem, Declaration::contained(retained), depth);
         };
         let item = format!("e{depth}");
         let outer = std::mem::take(&mut self.statements);
-        self.elements(model, &item, elem, inner, depth + 1)?;
+        self.elements(model, &item, elem, inner, retained, depth + 1)?;
         let body = std::mem::replace(&mut self.statements, outer);
         if !body.is_empty() {
             self.statements
@@ -513,7 +502,7 @@ fn declared_values(
         let Some(own) = member_declaration(model, &def, &member.name) else {
             continue;
         };
-        if retained || own.kept || model.types.holds_instance(member.ty) {
+        if kept(own.retain, retained) || model.types.holds_instance(member.ty) {
             continue;
         }
         let failed = |error: String| {
@@ -530,12 +519,11 @@ fn declared_values(
     Ok((before, after))
 }
 
-/// A member's declaration in its type: trust-hir's type, its initial value, and whether a warm
-/// restart keeps it in every instance.
+/// A member's declaration supplies its type, initial value and retention qualifier.
 struct MemberDeclaration {
     type_id: TypeId,
     initial: Option<Expr>,
-    kept: bool,
+    retain: crate::RetainPolicy,
 }
 
 /// The declaration of the variable `name` that the function block or class `def`, or a type it
@@ -543,15 +531,11 @@ struct MemberDeclaration {
 fn member_declaration(model: &Model<'_>, def: &str, name: &str) -> Option<MemberDeclaration> {
     let mut owner = model.types.owner(def);
     while let Some(current) = owner {
-        if let Some(var) = current
-            .vars()
-            .iter()
-            .find(|var| var.name.eq_ignore_ascii_case(name))
-        {
+        if let Some(var) = current.variable(name) {
             return Some(MemberDeclaration {
                 type_id: var.type_id,
                 initial: var.initializer.clone(),
-                kept: kept_at_warm_restart(var),
+                retain: var.retain,
             });
         }
         if let Some(param) = current
@@ -562,24 +546,12 @@ fn member_declaration(model: &Model<'_>, def: &str, name: &str) -> Option<Member
             return Some(MemberDeclaration {
                 type_id: param.type_id,
                 initial: param.default.clone(),
-                kept: matches!(
-                    param.retain,
-                    crate::RetainPolicy::Retain | crate::RetainPolicy::Persistent
-                ),
+                retain: param.retain,
             });
         }
         owner = model.types.defs.base(current);
     }
     None
-}
-
-/// Whether a warm restart keeps the variable `var` in every instance: it is declared `RETAIN` or
-/// `PERSISTENT`.
-fn kept_at_warm_restart(var: &crate::program_model::VarDef) -> bool {
-    matches!(
-        var.retain,
-        crate::RetainPolicy::Retain | crate::RetainPolicy::Persistent
-    )
 }
 
 /// Whether the function block or class `def`, or a type it extends, declares `FB_init`.

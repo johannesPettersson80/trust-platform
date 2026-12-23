@@ -14,6 +14,7 @@ pub struct OpcUaClientSample {
 pub enum OpcUaClientWorkerEvent {
     Sample {
         generation: u64,
+        at_ms: u64,
         sample: OpcUaClientSample,
     },
     ConnectionStatus {
@@ -34,23 +35,97 @@ pub enum OpcUaClientWorkerEvent {
 
 #[derive(Clone)]
 pub struct OpcUaClientEventSink {
-    sender: std::sync::mpsc::SyncSender<OpcUaClientWorkerEvent>,
     generation: u64,
+    points: Arc<std::collections::BTreeMap<SmolStr, OpcUaClientPointConfig>>,
+    pending: Arc<std::sync::Mutex<OpcUaPendingEvents>>,
+}
+
+/// The sequence orders callbacks that arrived in the same millisecond.
+type TimedOpcUaEvent = ((u64, u64), OpcUaClientWorkerEvent);
+
+#[derive(Default)]
+struct OpcUaPendingEvents {
+    sequence: u64,
+    reports: std::collections::BTreeMap<SmolStr, TimedOpcUaEvent>,
+    heartbeats: std::collections::VecDeque<TimedOpcUaEvent>,
+    session: Vec<TimedOpcUaEvent>,
 }
 
 impl OpcUaClientEventSink {
-    fn new(sender: std::sync::mpsc::SyncSender<OpcUaClientWorkerEvent>, generation: u64) -> Self {
-        Self { sender, generation }
+    fn new(generation: u64, points: &[OpcUaClientPointConfig]) -> Self {
+        let points = points
+            .iter()
+            .map(|point| (point.var.clone(), point.clone()))
+            .collect();
+        Self {
+            generation,
+            points: Arc::new(points),
+            pending: Arc::default(),
+        }
+    }
+
+    fn publish(&self, event: OpcUaClientWorkerEvent) -> bool {
+        let mut pending = self.pending.lock().unwrap_or_else(|err| err.into_inner());
+        pending.sequence += 1;
+        let sequence = pending.sequence;
+        match &event {
+            OpcUaClientWorkerEvent::Sample { at_ms, sample, .. }
+                if self.points.get(&sample.var).is_some_and(|point| {
+                    point.node_id == sample.node_id
+                        && point.data_type == sample.data_type
+                        && point.access == sample.access
+                }) =>
+            {
+                let key = (*at_ms, sequence);
+                let reports = &mut pending.reports;
+                if reports.get(&sample.var).is_none_or(|(last, _)| *last < key) {
+                    reports.insert(sample.var.clone(), (key, event));
+                }
+            }
+            OpcUaClientWorkerEvent::Heartbeat { at_ms, .. } => {
+                // Three eligible heartbeats release every write that is still waiting for a report.
+                if pending.heartbeats.len() == usize::from(HEARTBEATS_PAST_A_WRITE) {
+                    pending.heartbeats.pop_front();
+                }
+                pending.heartbeats.push_back(((*at_ms, sequence), event));
+            }
+            // An invalid identity must reach the worker for validation, without taking a point's slot.
+            OpcUaClientWorkerEvent::Sample { at_ms, .. }
+            | OpcUaClientWorkerEvent::ConnectionStatus { at_ms, .. }
+            | OpcUaClientWorkerEvent::SessionClosed { at_ms, .. } => {
+                if pending.session.len() == OPCUA_SESSION_EVENT_CAPACITY {
+                    return false;
+                }
+                pending.session.push(((*at_ms, sequence), event));
+            }
+        }
+        true
+    }
+
+    fn drain(&self) -> Vec<TimedOpcUaEvent> {
+        let mut pending = {
+            let mut guard = self.pending.lock().unwrap_or_else(|err| err.into_inner());
+            std::mem::take(&mut *guard)
+        };
+        pending.session.extend(pending.reports.into_values());
+        pending.session.extend(pending.heartbeats);
+        pending.session.sort_unstable_by_key(|(key, _)| *key);
+        pending.session
     }
 
     #[must_use]
     pub fn publish_sample(&self, sample: OpcUaClientSample) -> bool {
-        self.sender
-            .try_send(OpcUaClientWorkerEvent::Sample {
-                generation: self.generation,
-                sample,
-            })
-            .is_ok()
+        let at_ms = sample.last_seen_ms.unwrap_or_else(opcua_client_now_ms);
+        self.publish_sample_at(sample, at_ms)
+    }
+
+    /// Arrival orders the reports even when a bad status gives no new time for the value.
+    fn publish_sample_at(&self, sample: OpcUaClientSample, at_ms: u64) -> bool {
+        self.publish(OpcUaClientWorkerEvent::Sample {
+            generation: self.generation,
+            at_ms,
+            sample,
+        })
     }
 
     #[must_use]
@@ -60,36 +135,30 @@ impl OpcUaClientEventSink {
         at_ms: u64,
         detail: impl Into<String>,
     ) -> bool {
-        self.sender
-            .try_send(OpcUaClientWorkerEvent::ConnectionStatus {
-                generation: self.generation,
-                connected,
-                at_ms,
-                detail: detail.into(),
-            })
-            .is_ok()
+        self.publish(OpcUaClientWorkerEvent::ConnectionStatus {
+            generation: self.generation,
+            connected,
+            at_ms,
+            detail: detail.into(),
+        })
     }
 
     #[must_use]
     pub fn publish_session_closed(&self, at_ms: u64, detail: impl Into<String>) -> bool {
-        self.sender
-            .try_send(OpcUaClientWorkerEvent::SessionClosed {
-                generation: self.generation,
-                at_ms,
-                detail: detail.into(),
-            })
-            .is_ok()
+        self.publish(OpcUaClientWorkerEvent::SessionClosed {
+            generation: self.generation,
+            at_ms,
+            detail: detail.into(),
+        })
     }
 
     /// Publishes a notification of the subscription's heartbeat at `at_ms`.
     #[must_use]
     pub fn publish_heartbeat(&self, at_ms: u64) -> bool {
-        self.sender
-            .try_send(OpcUaClientWorkerEvent::Heartbeat {
-                generation: self.generation,
-                at_ms,
-            })
-            .is_ok()
+        self.publish(OpcUaClientWorkerEvent::Heartbeat {
+            generation: self.generation,
+            at_ms,
+        })
     }
 }
 
@@ -105,12 +174,19 @@ struct OpcUaClientCacheState {
     last_seen_ms: Option<u64>,
     values: std::collections::BTreeMap<SmolStr, Value>,
     point_statuses: std::collections::BTreeMap<(SmolStr, String), OpcUaClientPointStatus>,
+    /// The server's refusal takes precedence over any write result until the next subscription.
+    unmonitored: std::collections::BTreeMap<SmolStr, String>,
     /// The readable points that silence made stale, which the next notification makes live again.
     silenced: std::collections::BTreeSet<(SmolStr, String)>,
     pending_writes: std::collections::BTreeMap<SmolStr, OpcUaPendingWrite>,
     next_write_generation: u64,
+    /// What the server actually reported, apart from the values confirmed by writes.
+    reported: std::collections::BTreeMap<SmolStr, Value>,
+    /// A failed reading still counts when a later write succeeds with an adjusted value.
+    read_failures: std::collections::BTreeMap<SmolStr, (OpcUaClientConnectionState, String)>,
     /// The points whose value is one that the server took and has not reported yet.
     unreported: std::collections::BTreeMap<SmolStr, OpcUaUnreportedWrite>,
+    standstill: crate::runtime::Standstill,
 }
 
 #[derive(Debug, Clone)]
@@ -126,8 +202,7 @@ const HEARTBEATS_PAST_A_WRITE: u8 = 3;
 /// A value that the server took from the client and has not reported yet.
 #[derive(Debug, Clone)]
 struct OpcUaUnreportedWrite {
-    /// What the server reported last, which counts again when it never reports the written value.
-    reported: Option<Value>,
+    answered_ms: u64,
     /// From when a heartbeat tells that the server sampled the node after the write.
     sampled_ms: u64,
     /// The heartbeats since then.
@@ -172,10 +247,14 @@ impl OpcUaSharedClientCache {
                 last_seen_ms: None,
                 values: std::collections::BTreeMap::new(),
                 point_statuses,
+                unmonitored: std::collections::BTreeMap::new(),
                 silenced: std::collections::BTreeSet::new(),
                 pending_writes: std::collections::BTreeMap::new(),
                 next_write_generation: 0,
+                reported: std::collections::BTreeMap::new(),
+                read_failures: std::collections::BTreeMap::new(),
                 unreported: std::collections::BTreeMap::new(),
+                standstill: crate::runtime::Standstill::default(),
             })),
         }
     }
@@ -187,7 +266,18 @@ impl OpcUaSharedClientCache {
             detail: guard.detail.clone(),
             last_seen_ms: guard.last_seen_ms,
             values: guard.values.clone(),
-            point_statuses: guard.point_statuses.values().cloned().collect(),
+            point_statuses: guard
+                .point_statuses
+                .values()
+                .cloned()
+                .map(|mut status| {
+                    if let Some(why) = guard.unmonitored.get(&status.var) {
+                        status.state = OpcUaClientConnectionState::Faulted;
+                        status.detail.clone_from(why);
+                    }
+                    status
+                })
+                .collect(),
             pending_writes: guard
                 .pending_writes
                 .iter()
@@ -208,6 +298,25 @@ impl OpcUaSharedClientCache {
             .lock()
             .unwrap_or_else(|err| err.into_inner())
             .last_seen_ms
+    }
+
+    /// The server is connected anew, and `refused` are the points that it does not monitor.
+    fn subscribed(&self, refused: std::collections::BTreeMap<SmolStr, String>) {
+        let mut guard = self.inner.lock().unwrap_or_else(|err| err.into_inner());
+        guard.unmonitored = refused;
+        guard.standstill.connected();
+    }
+
+    /// The program stopped or faulted.
+    fn program_stopped(&self) {
+        let mut guard = self.inner.lock().unwrap_or_else(|err| err.into_inner());
+        guard.standstill.begins();
+    }
+
+    /// A scan gave the values of every point.
+    fn program_scanned(&self) {
+        let mut guard = self.inner.lock().unwrap_or_else(|err| err.into_inner());
+        guard.standstill.ends();
     }
 
     fn mark_connecting(&self, now_ms: u64, detail: impl Into<String>) {
@@ -260,7 +369,8 @@ impl OpcUaSharedClientCache {
     fn apply_heartbeat(&self, at_ms: u64) {
         let mut guard = self.inner.lock().unwrap_or_else(|err| err.into_inner());
         if revive(&mut guard, Some(at_ms)) {
-            guard.detail = "OPC UA client subscription heartbeat received after silence.".to_string();
+            guard.detail =
+                "OPC UA client subscription heartbeat received after silence.".to_string();
         }
         count_heartbeat(&mut guard, at_ms);
     }
@@ -302,6 +412,8 @@ impl OpcUaSharedClientCache {
         guard.silenced.clear();
         // The next session reports every point's value anew.
         guard.unreported.clear();
+        guard.reported.clear();
+        guard.read_failures.clear();
         if state == OpcUaClientConnectionState::Connected {
             guard.last_seen_ms = transition_ms.or(guard.last_seen_ms);
         }
@@ -319,7 +431,7 @@ impl OpcUaSharedClientCache {
         }
     }
 
-    fn apply_sample(&self, mut sample: OpcUaClientSample) -> Result<(), String> {
+    fn apply_sample(&self, mut sample: OpcUaClientSample, at_ms: u64) -> Result<(), String> {
         let mut guard = self.inner.lock().unwrap_or_else(|err| err.into_inner());
         let key = (sample.var.clone(), sample.node_id.clone());
         let Some(configured) = guard.point_statuses.get(&key) else {
@@ -337,14 +449,33 @@ impl OpcUaSharedClientCache {
                 sample.access
             ));
         }
+        if guard.unmonitored.contains_key(&sample.var) {
+            return Ok(());
+        }
         // A live sample proves the subscription alive; a sample that is not live changes only its
         // point, which the connection reports among its degraded points (specification 23).
         if sample.state == OpcUaClientConnectionState::Connected {
             revive(&mut guard, sample.last_seen_ms);
             guard.detail = "OPC UA client subscription update received.".to_string();
             if let Some(value) = sample.value.take() {
+                if sample.access.can_write() {
+                    guard.read_failures.remove(&sample.var);
+                    guard.reported.insert(sample.var.clone(), value.clone());
+                    // A report already in flight can supply the fallback but cannot confirm a write.
+                    if guard
+                        .unreported
+                        .get(&sample.var)
+                        .is_some_and(|write| at_ms <= write.answered_ms)
+                    {
+                        return Ok(());
+                    }
+                }
                 sample.value = take_report(&mut guard, &sample.var, value);
             }
+        } else if sample.access.can_write() {
+            guard
+                .read_failures
+                .insert(sample.var.clone(), (sample.state, sample.detail.clone()));
         }
         guard.silenced.remove(&key);
         let status = guard
@@ -352,7 +483,7 @@ impl OpcUaSharedClientCache {
             .get_mut(&key)
             .expect("configured OPC UA point status disappeared while cache was locked");
         status.state = sample.state;
-        status.last_seen_ms = sample.last_seen_ms.or(status.last_seen_ms);
+        status.last_seen_ms = sample.last_seen_ms.max(status.last_seen_ms);
         if sample.value.is_some() {
             status.value = sample.value;
         }
@@ -393,18 +524,25 @@ impl OpcUaSharedClientCache {
         if guard.values.get(point.var.as_str()) != sample {
             return;
         }
+        if point.access.can_write() {
+            guard.read_failures.insert(
+                point.var.clone(),
+                (OpcUaClientConnectionState::Faulted, why.clone()),
+            );
+        }
         let status = point_status_mut(&mut guard, point, OpcUaClientConnectionState::Faulted);
         status.state = OpcUaClientConnectionState::Faulted;
         status.last_seen_ms = Some(now_ms);
         status.detail = why;
     }
 
+    /// The writes that go out now.
     fn pending_write_batch(&self) -> std::collections::BTreeMap<SmolStr, OpcUaPendingWrite> {
-        self.inner
-            .lock()
-            .unwrap_or_else(|err| err.into_inner())
-            .pending_writes
-            .clone()
+        let guard = self.inner.lock().unwrap_or_else(|err| err.into_inner());
+        if guard.standstill.keeps_back() {
+            return std::collections::BTreeMap::new();
+        }
+        guard.pending_writes.clone()
     }
 
     fn queue_write(
@@ -436,11 +574,10 @@ impl OpcUaSharedClientCache {
         Ok(())
     }
 
-    /// The program starts again: the values that wait to be written, or whose answer is outstanding,
-    /// are dropped.
-    fn drop_writes(&self) {
+    /// Dropping the command also drops its generation, so a late answer cannot confirm it.
+    fn drop_write(&self, var: &str) {
         let mut guard = self.inner.lock().unwrap_or_else(|err| err.into_inner());
-        guard.pending_writes.clear();
+        guard.pending_writes.remove(var);
     }
 
     /// The server took the write `generation` of `point`: its value is the point's until the server
@@ -457,13 +594,9 @@ impl OpcUaSharedClientCache {
             return;
         };
         if let Some(written) = value_as_sampled(point, &value) {
-            let before = guard.values.insert(point.var.clone(), written);
-            let reported = match guard.unreported.remove(&point.var) {
-                Some(earlier) => earlier.reported,
-                None => before,
-            };
+            guard.values.insert(point.var.clone(), written);
             let write = OpcUaUnreportedWrite {
-                reported,
+                answered_ms: now_ms,
                 sampled_ms,
                 heartbeats: 0,
             };
@@ -475,6 +608,38 @@ impl OpcUaSharedClientCache {
         status.last_seen_ms = Some(now_ms);
         status.value = Some(value);
         status.detail = "Live OPC UA client value written through persistent session.".to_string();
+    }
+
+    /// The server accepted a different value. Its reports count immediately, even after an
+    /// earlier write whose exact value it had confirmed.
+    fn adjusted_write(&self, point: &OpcUaClientPointConfig, generation: u64, detail: String) {
+        let mut guard = self.inner.lock().unwrap_or_else(|err| err.into_inner());
+        if take_pending_write(&mut guard, point, generation).is_none() {
+            return;
+        }
+        guard.unreported.remove(&point.var);
+        let reported = guard.reported.get(&point.var).cloned();
+        if let Some(value) = &reported {
+            guard.values.insert(point.var.clone(), value.clone());
+        } else {
+            guard.values.remove(&point.var);
+        }
+        let (state, detail) = if let Some((state, why)) = guard.read_failures.get(&point.var) {
+            (*state, format!("{detail}. {why}"))
+        } else if reported.is_none() {
+            (OpcUaClientConnectionState::Connecting, detail)
+        } else if guard.state == OpcUaClientConnectionState::Stale {
+            guard
+                .silenced
+                .insert((point.var.clone(), point.node_id.clone()));
+            (OpcUaClientConnectionState::Stale, detail)
+        } else {
+            (OpcUaClientConnectionState::Connected, detail)
+        };
+        let status = point_status_mut(&mut guard, point, state);
+        status.state = state;
+        status.value = reported;
+        status.detail = detail;
     }
 
     /// The server refused the write `generation` of `point`, for the reason `why`.
@@ -508,6 +673,9 @@ fn take_pending_write(
         return None;
     }
     let pending = state.pending_writes.remove(point.var.as_str())?;
+    if state.unmonitored.contains_key(&point.var) {
+        return None;
+    }
     Some(pending.value)
 }
 
@@ -521,8 +689,7 @@ fn value_as_sampled(point: &OpcUaClientPointConfig, value: &Value) -> Option<Val
 /// for one that may be older than a value that the server took and has not reported yet.
 fn take_report(state: &mut OpcUaClientCacheState, var: &SmolStr, value: Value) -> Option<Value> {
     let written = state.values.get(var) == Some(&value);
-    if !written && let Some(write) = state.unreported.get_mut(var) {
-        write.reported = Some(value);
+    if !written && state.unreported.contains_key(var) {
         return None;
     }
     state.unreported.remove(var);
@@ -537,16 +704,16 @@ fn count_heartbeat(state: &mut OpcUaClientCacheState, at_ms: u64) {
         let Some(write) = state.unreported.get_mut(&status.var) else {
             continue;
         };
-        if at_ms < write.sampled_ms {
+        if at_ms <= write.answered_ms || at_ms < write.sampled_ms {
             continue;
         }
         write.heartbeats = write.heartbeats.saturating_add(1);
         if write.heartbeats < HEARTBEATS_PAST_A_WRITE {
             continue;
         }
-        if let Some(reported) = write.reported.take() {
+        if let Some(reported) = state.reported.get(&status.var) {
             state.values.insert(status.var.clone(), reported.clone());
-            status.value = Some(reported);
+            status.value = Some(reported.clone());
         }
         state.unreported.remove(&status.var);
     }

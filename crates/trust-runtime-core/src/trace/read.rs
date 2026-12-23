@@ -421,26 +421,38 @@ fn read_change(at: &mut Cursor<'_>) -> Result<Change, TraceError> {
         4..=6 => {
             let area = IoArea::from_code(data.u8()?).ok_or(bad(section, "unknown area"))?;
             let bit = bit(data.u8()?, section)?;
-            data.skip(2)?;
+            let components = data.u16()?;
             let offset = data.u32()?;
+            let bytes = if kind == 6 {
+                Vec::new()
+            } else {
+                data.bytes32()?
+            };
+            let size = if kind == 6 { data.u32()? } else { 0 };
+            let further = (0..components)
+                .map(|_| data.u32())
+                .collect::<Result<Vec<u32>, TraceError>>()?;
             match kind {
                 4 => ChangeKind::AddressWrite {
                     area,
                     bit,
                     offset,
-                    bytes: data.bytes32()?,
+                    further,
+                    bytes,
                 },
                 5 => ChangeKind::AddressForce {
                     area,
                     bit,
                     offset,
-                    bytes: data.bytes32()?,
+                    further,
+                    bytes,
                 },
                 _ => ChangeKind::AddressRelease {
                     area,
                     bit,
                     offset,
-                    size: data.u32()?,
+                    further,
+                    size,
                 },
             }
         }

@@ -66,6 +66,10 @@ pub(super) struct ScanSupervision {
     /// Set by the control `shutdown`: the scan thread stops the program and keeps waiting in the
     /// Stopped state (specification 34, STATE-08). The scan thread takes it once per request.
     program_stop: AtomicBool,
+    /// The pauses that the control handles queued, and how many of them the scan thread had shown in
+    /// the state when its last boundary ended.
+    pauses_queued: AtomicU64,
+    pauses_shown: AtomicU64,
     /// The worker that runs the operations of the resource's library code. A call that it declared
     /// hung stays so, whatever the scan thread does (specification 44 NX-33).
     worker: CommunicationWorker,
@@ -85,6 +89,8 @@ impl ScanSupervision {
             timeout_ns: AtomicU64::new(0),
             hung: AtomicBool::new(false),
             program_stop: AtomicBool::new(false),
+            pauses_queued: AtomicU64::new(0),
+            pauses_shown: AtomicU64::new(0),
             worker: CommunicationWorker::default(),
             state,
             last_error,
@@ -112,6 +118,26 @@ impl ScanSupervision {
     #[cfg(test)]
     pub(super) fn program_stop_requested(&self) -> bool {
         self.program_stop.load(Ordering::SeqCst)
+    }
+
+    /// Counts a pause that stands in the scan thread's queue.
+    pub(super) fn pause_queued(&self) {
+        self.pauses_queued.fetch_add(1, Ordering::SeqCst);
+    }
+
+    /// The pauses queued so far, which a boundary that serves its queue from here on takes.
+    pub(super) fn queued_pauses(&self) -> u64 {
+        self.pauses_queued.load(Ordering::SeqCst)
+    }
+
+    /// The boundary took the first `pauses` pauses, and the state shows what they left.
+    pub(super) fn pauses_shown(&self, pauses: u64) {
+        self.pauses_shown.store(pauses, Ordering::SeqCst);
+    }
+
+    /// Whether a queued pause waits for the scan thread's next boundary.
+    pub(super) fn pause_waits(&self) -> bool {
+        self.pauses_shown.load(Ordering::SeqCst) != self.queued_pauses()
     }
 
     /// What the supervisor declared hung: the scan thread inside a call, or an operation.
@@ -199,9 +225,7 @@ impl ScanSupervision {
         self.fault_resource();
         // The detail that the scan thread did not return is not part of the stable error
         // variant, so it is reported here rather than in `last_error`.
-        eprintln!(
-            "trust-runtime: scan thread did not return within its watchdog interval; resource faulted (watchdog timeout)"
-        );
+        report_hang("scan thread");
         true
     }
 
@@ -209,13 +233,11 @@ impl ScanSupervision {
     /// (specification 44 NX-33), and faults the resource before anything that waits for the call goes
     /// on. Returns true when this call declared it.
     pub(super) fn declare_operation_if_overdue(&self) -> bool {
-        self.worker.declare_hung(self.check_interval(), |operation| {
-            self.fault_resource();
-            eprintln!(
-                "trust-runtime: {} did not return within its watchdog interval; resource faulted (watchdog timeout)",
-                operation.name
-            );
-        })
+        self.worker
+            .declare_hung(self.check_interval(), |operation| {
+                self.fault_resource();
+                report_hang(&operation.name);
+            })
     }
 
     /// Faults the resource for a hang. One that is faulted already, such as one whose library code a
@@ -231,6 +253,17 @@ impl ScanSupervision {
     fn check_interval(&self) -> StdDuration {
         check_interval_for(self.timeout_ns.load(Ordering::SeqCst))
     }
+}
+
+/// Writes on standard error what did not return. Nobody may read it any more, as after the program that
+/// started the runtime has ended: `eprintln!` would then end the supervisor, and with it the supervision
+/// and a configured `hang_action = "abort"`.
+fn report_hang(what: &str) {
+    use std::io::Write as _;
+    let _ = writeln!(
+        std::io::stderr(),
+        "trust-runtime: {what} did not return within its watchdog interval; resource faulted (watchdog timeout)"
+    );
 }
 
 /// The supervisor thread of one resource. Dropping it stops the thread and waits for it.

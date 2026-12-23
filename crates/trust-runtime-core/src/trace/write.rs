@@ -210,18 +210,24 @@ pub enum ChangeRef<'a> {
         area: IoArea,
         bit: Option<u8>,
         offset: u32,
+        /// The components of a hierarchical address after its first; none for a flat one.
+        further: &'a [u32],
         bytes: &'a [u8],
     },
     AddressForce {
         area: IoArea,
         bit: Option<u8>,
         offset: u32,
+        /// The components of a hierarchical address after its first; none for a flat one.
+        further: &'a [u32],
         bytes: &'a [u8],
     },
     AddressRelease {
         area: IoArea,
         bit: Option<u8>,
         offset: u32,
+        /// The components of a hierarchical address after its first; none for a flat one.
+        further: &'a [u32],
         size: u32,
     },
     MethodCall {
@@ -269,33 +275,39 @@ impl ChangeKind {
                 area,
                 bit,
                 offset,
+                further,
                 bytes,
             } => ChangeRef::AddressWrite {
                 area: *area,
                 bit: *bit,
                 offset: *offset,
+                further,
                 bytes,
             },
             Self::AddressForce {
                 area,
                 bit,
                 offset,
+                further,
                 bytes,
             } => ChangeRef::AddressForce {
                 area: *area,
                 bit: *bit,
                 offset: *offset,
+                further,
                 bytes,
             },
             Self::AddressRelease {
                 area,
                 bit,
                 offset,
+                further,
                 size,
             } => ChangeRef::AddressRelease {
                 area: *area,
                 bit: *bit,
                 offset: *offset,
+                further,
                 size: *size,
             },
             Self::MethodCall {
@@ -362,32 +374,31 @@ pub fn encode_change(source: ChangeSource, change: &ChangeRef<'_>, out: &mut Vec
             area,
             bit,
             offset,
+            further,
             bytes,
         }
         | ChangeRef::AddressForce {
             area,
             bit,
             offset,
+            further,
             bytes,
         } => {
-            out.push(*area as u8);
-            out.push(bit.unwrap_or(u8::MAX));
-            out.extend_from_slice(&[0; 2]);
-            put_u32(out, *offset);
+            put_address(out, *area, *bit, *offset, further);
             put_u32(out, count(bytes.len()));
             out.extend_from_slice(bytes);
+            put_components(out, further);
         }
         ChangeRef::AddressRelease {
             area,
             bit,
             offset,
+            further,
             size,
         } => {
-            out.push(*area as u8);
-            out.push(bit.unwrap_or(u8::MAX));
-            out.extend_from_slice(&[0; 2]);
-            put_u32(out, *offset);
+            put_address(out, *area, *bit, *offset, further);
             put_u32(out, *size);
+            put_components(out, further);
         }
         ChangeRef::MethodCall {
             instance,
@@ -435,6 +446,28 @@ pub fn encode_change(source: ChangeSource, change: &ChangeRef<'_>, out: &mut Vec
     pad(out);
 }
 
+/// The start of an address change's data (C.6, kinds 4 to 6): the area, the bit, the number of a
+/// hierarchical address's components after its first, which [`put_components`] puts at the data's end,
+/// and that first component, or a flat address's byte offset.
+fn put_address(out: &mut Vec<u8>, area: IoArea, bit: Option<u8>, offset: u32, further: &[u32]) {
+    out.push(area as u8);
+    out.push(bit.unwrap_or(u8::MAX));
+    let count = u16::try_from(components(further).len()).unwrap_or(u16::MAX);
+    out.extend_from_slice(&count.to_le_bytes());
+    put_u32(out, offset);
+}
+
+fn put_components(out: &mut Vec<u8>, further: &[u32]) {
+    for component in components(further) {
+        put_u32(out, *component);
+    }
+}
+
+/// The components that a change keeps: as many as their count of two bytes names.
+fn components(further: &[u32]) -> &[u32] {
+    &further[..further.len().min(usize::from(u16::MAX))]
+}
+
 /// The bytes [`encode_change`] appends for `change`.
 #[must_use]
 pub fn change_len(change: &ChangeRef<'_>) -> usize {
@@ -455,10 +488,11 @@ fn data_len(change: &ChangeRef<'_>) -> usize {
             value,
         } => text_len(path) + text_len(type_name) + 4 + value.len(),
         ChangeRef::VariableRelease { path } => text_len(path),
-        ChangeRef::AddressWrite { bytes, .. } | ChangeRef::AddressForce { bytes, .. } => {
-            12 + bytes.len()
+        ChangeRef::AddressWrite { further, bytes, .. }
+        | ChangeRef::AddressForce { further, bytes, .. } => {
+            12 + bytes.len() + 4 * components(further).len()
         }
-        ChangeRef::AddressRelease { .. } => 12,
+        ChangeRef::AddressRelease { further, .. } => 12 + 4 * components(further).len(),
         ChangeRef::MethodCall {
             instance,
             interface,

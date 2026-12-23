@@ -71,6 +71,7 @@ pub(super) struct ScriptedAdsTransport {
     handle_batches: VecDeque<ScriptStep<Vec<AdsResolvedHandle>>>,
     read_batches: VecDeque<ScriptStep<Vec<AdsReadResult>>>,
     write_batches: VecDeque<ScriptStep<Vec<PointQuality>>>,
+    pub(super) sent: Vec<Value>,
     subscription_results: VecDeque<ScriptStep<AdsSubscription>>,
     notification_batches: VecDeque<ScriptStep<Vec<AdsNotificationSample>>>,
     symbol_versions: VecDeque<ScriptStep<u32>>,
@@ -89,6 +90,7 @@ impl ScriptedAdsTransport {
             handle_batches: VecDeque::new(),
             read_batches: VecDeque::new(),
             write_batches: VecDeque::new(),
+            sent: Vec::new(),
             subscription_results: VecDeque::new(),
             notification_batches: VecDeque::new(),
             symbol_versions: VecDeque::new(),
@@ -240,6 +242,8 @@ impl AdsTransport for ScriptedAdsTransport {
         writes: &[AdsWriteRequest],
     ) -> Result<Vec<PointQuality>, AdsTransportError> {
         self.require_connected()?;
+        self.sent
+            .extend(writes.iter().map(|write| write.value.clone()));
         if let Some(hook) = self.write_hook.as_mut() {
             hook();
         }

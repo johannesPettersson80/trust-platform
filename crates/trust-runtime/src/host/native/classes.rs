@@ -276,6 +276,24 @@ impl<'a> Defs<'a> {
     }
 }
 
+/// A program, block or class holds its own variables first, then its methods' statics
+/// under their qualified storage names (specification 44 §5.7).
+pub(super) fn declared_variables<'a>(
+    owner: &'a SmolStr,
+    vars: &'a [VarDef],
+    methods: &'a [MethodDef],
+) -> impl DoubleEndedIterator<Item = (SmolStr, &'a VarDef)> {
+    vars.iter()
+        .filter(|var| !var.external)
+        .map(|var| (var.name.clone(), var))
+        .chain(methods.iter().flat_map(move |method| {
+            method.static_locals.iter().map(move |local| {
+                let name = super::types::method_static_name(owner, &method.name, &local.name);
+                (name, local)
+            })
+        }))
+}
+
 /// A function block's or a class's definition: what its instances are made of.
 #[derive(Clone, Copy)]
 pub(in crate::native) enum Owner<'a> {
@@ -330,6 +348,15 @@ impl<'a> Owner<'a> {
         }
     }
 
+    pub(super) fn variables(self) -> impl DoubleEndedIterator<Item = (SmolStr, &'a VarDef)> {
+        declared_variables(self.name(), self.vars(), self.methods())
+    }
+
+    pub(super) fn variable(self, name: &str) -> Option<&'a VarDef> {
+        self.variables()
+            .find_map(|(stored, var)| stored.eq_ignore_ascii_case(name).then_some(var))
+    }
+
     /// The inputs, outputs and in-outs: a class has none.
     pub(in crate::native) fn params(self) -> &'a [Param] {
         match self {
@@ -363,11 +390,14 @@ impl<'a> Owner<'a> {
     pub(in crate::native) fn declares_noinit(self, types: &Types<'a>, name: &str) -> bool {
         let mut owner = Some(self);
         while let Some(current) = owner {
-            let named = |declared: &str| declared.eq_ignore_ascii_case(name);
-            if let Some(var) = current.vars().iter().find(|var| named(&var.name)) {
+            if let Some(var) = current.variable(name) {
                 return var.noinit;
             }
-            if let Some(param) = current.params().iter().find(|param| named(&param.name)) {
+            if let Some(param) = current
+                .params()
+                .iter()
+                .find(|param| param.name.eq_ignore_ascii_case(name))
+            {
                 return param.noinit;
             }
             owner = current.base_name().and_then(|base| types.owner(base));

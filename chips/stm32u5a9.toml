@@ -143,18 +143,18 @@ components = ["engine", "gpio", "control", "live-values", "debug", "traces"]
 # The most that each part of the firmware may take, in KiB (specification 52 RC-60): `build-firmware`
 # reports what they take and refuses more. A limit changes only in a reviewed pull request that says why.
 [firmware.sizes]
-engine = { flash_kib = 245, ram_kib = 1 }
+engine = { flash_kib = 251, ram_kib = 1 }
 gpio = { flash_kib = 5, ram_kib = 1 }
-control = { flash_kib = 95, ram_kib = 1 }
-live-values = { flash_kib = 33, ram_kib = 1 }
+control = { flash_kib = 96, ram_kib = 1 }
+live-values = { flash_kib = 35, ram_kib = 1 }
 debug = { flash_kib = 72, ram_kib = 1 }
-deploy = { flash_kib = 29, ram_kib = 1 }
+deploy = { flash_kib = 30, ram_kib = 1 }
 access = { flash_kib = 4, ram_kib = 1 }
-traces = { flash_kib = 27, ram_kib = 3 }
-platform = { flash_kib = 52, ram_kib = 19 }
+traces = { flash_kib = 28, ram_kib = 3 }
+platform = { flash_kib = 53, ram_kib = 19 }
 drivers = { flash_kib = 3, ram_kib = 1 }
-shared = { flash_kib = 236, ram_kib = 1 }
-unnamed = { flash_kib = 131, ram_kib = 1 }
+shared = { flash_kib = 237, ram_kib = 1 }
+unnamed = { flash_kib = 133, ram_kib = 1 }
 
 [sources]
 # No value has been read on a U5A9 yet, so nothing is measured: `measured_on` is absent (H.5 rule 10).

@@ -4,8 +4,8 @@
 use std::sync::{Arc, OnceLock};
 
 use trust_plc_abi::kernel::{
-    clock, wall_clock, with_clock, with_wall_clock, Entry, Executable, KernelClock, LibEntry,
-    WallClock,
+    clock, wall_clock, with_clock, with_marked_stack, with_wall_clock, Entry, Executable,
+    KernelClock, LibEntry, WallClock,
 };
 use trust_plc_abi::{FaultCode, KernelApi};
 use trust_runtime_core::native::program::{
@@ -14,7 +14,8 @@ use trust_runtime_core::native::program::{
 use trust_runtime_core::native::KERNEL_API;
 
 use super::NativeError;
-use crate::scheduler::SteppedClock;
+use crate::error::RuntimeError;
+use crate::scheduler::{SteppedClock, SCAN_THREAD_STACK_BYTES};
 
 /// The clock of a simulator for machine tests, when this process is one (specification 11 §6.8.1,
 /// "Simulator for machine tests"): `CURRENT_DT` then reads its logical time from 1 January 1970
@@ -95,6 +96,18 @@ impl ModuleCode for HostCode {
     fn library_entry(&self, offset: u32) -> Option<LibEntry> {
         self.0.library_entry(offset)
     }
+}
+
+/// Runs `body`, which starts or runs a program, on a stack as the scan thread's, whose end the kernel checks
+/// after each call of an entry point (specification 44 §8.5): on this thread when it is one, and otherwise on
+/// a thread for which this one waits.
+///
+/// # Errors
+///
+/// [`RuntimeError::ThreadSpawn`] when the system starts no thread.
+pub fn on_program_stack<T: Send>(body: impl FnOnce() -> T + Send) -> Result<T, RuntimeError> {
+    with_marked_stack(SCAN_THREAD_STACK_BYTES, body)
+        .map_err(|error| RuntimeError::ThreadSpawn(error.to_string().into()))
 }
 
 /// The program of the image `bytes`, admitted on `device` and with its module mapped executable.

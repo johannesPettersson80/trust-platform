@@ -158,28 +158,28 @@ impl DeviceLiveValues {
     /// images `images`: the copy that a request decodes, or the snapshot decoded now when a binding
     /// is not a flat scalar.
     fn publish_images(&self, images: &FlatImages, scan: u64) -> Result<(), RuntimeError> {
+        let queues = self.inner.queues.borrow();
+        let forced = queues.cycle_forces().1.iter().map(|(address, _)| address);
         if self.inner.copies {
-            let queues = self.inner.queues.borrow();
-            self.inner.images.borrow_mut().record_images(
-                images,
-                scan,
-                queues.forced_io.iter().map(|(address, _)| address),
-            );
+            let mut copy = self.inner.images.borrow_mut();
+            copy.record_images(images, scan, forced);
             return Ok(());
         }
         let mut published = self.inner.published.borrow_mut();
         let snapshot = published.get_or_insert_with(|| self.build_snapshot());
         snapshot.scan = Some(scan);
         snapshot.forced.clear();
+        snapshot.forced.extend(forced.cloned());
         snapshot.safe_state = false;
         snapshot::fill(&self.inner.bindings, snapshot, |address| {
             images.read(address)
         })
     }
 
-    /// Publishes the outputs of `images` as those that a stop's or a fault's safe state drove: the
-    /// snapshot keeps the last scan's number, inputs and memory, and is marked as the safe state
-    /// (specification 11, "Safe state in the reads"). Nothing is published before the first scan.
+    /// Publishes the outputs of `images` as those that a stop's or a fault's safe state drove, which
+    /// ended every force: the snapshot keeps the last scan's number, inputs and memory, and is marked
+    /// as the safe state (specification 11, "Safe state in the reads"). Nothing is published before
+    /// the first scan.
     ///
     /// # Errors
     ///
@@ -197,15 +197,25 @@ impl DeviceLiveValues {
             return Ok(());
         };
         snapshot.safe_state = true;
-        let outputs: Vec<_> = self
-            .inner
-            .bindings
-            .iter()
-            .filter(|binding| binding.address.area == IoArea::Output)
-            .cloned()
-            .collect();
-        // The output bindings in their order refill the output entries alone.
-        snapshot::fill(&outputs, snapshot, |address| images.read(address))
+        snapshot.forced.clear();
+        // The output bindings in their order refill the output entries alone. No driver takes the output
+        // at a hierarchical address (specification 44 §5.6), so the safe state changes none, and `images`
+        // can hold what a scan that failed gave it.
+        let bindings = self.inner.bindings.iter();
+        let outputs = bindings.filter(|binding| binding.address.area == IoArea::Output);
+        for (binding, entry) in outputs.zip(&mut snapshot.outputs) {
+            if binding.address.path.len() <= 1 {
+                entry.value = snapshot::value(binding, |address| images.read(address))?;
+            }
+        }
+        Ok(())
+    }
+
+    /// Forgets the published snapshot: a program that starts has none before its first scan completed
+    /// (specification 11, "Safe state in the reads").
+    pub(super) fn forget_snapshot(&self) {
+        *self.inner.published.borrow_mut() = None;
+        self.inner.images.borrow_mut().forget();
     }
 
     /// The snapshot of every binding, with the value of each entry not sampled yet.
@@ -389,7 +399,9 @@ impl<C: MonotonicClock> CycleHooks for LiveValuesHooks<'_, '_, C> {
         now: Duration,
         images: &FlatImages,
     ) -> Result<(), RuntimeError> {
-        if phase == CyclePhase::AfterOutputSample {
+        // Only a cycle whose outputs the drivers took completed (specification 11, "Safe state in the
+        // reads").
+        if phase == CyclePhase::CycleEnd {
             self.live.publish_images(images, self.scan)?;
         }
         // A cycle trace's part of the phase, while a recording runs: the cycle's start, each
@@ -426,8 +438,11 @@ impl<C: MonotonicClock> CycleHooks for LiveValuesHooks<'_, '_, C> {
             if !queues.is_idle() {
                 let generation = live.inner.generation.get();
                 match point {
-                    CompiledAccessPoint::CycleStart | CompiledAccessPoint::HoldEnd => {
+                    CompiledAccessPoint::CycleStart => {
                         apply::compiled_cycle_start(&mut queues, generation, variables, now, self)?;
+                    }
+                    CompiledAccessPoint::HoldEnd => {
+                        apply::compiled_hold_end(&mut queues, generation, variables, now, self)?;
                     }
                     CompiledAccessPoint::AfterInputs => apply::compiled_images(
                         &mut queues,

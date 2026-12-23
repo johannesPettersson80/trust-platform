@@ -7,6 +7,7 @@ use trust_runtime_core::fault::{FaultSite, LibraryPart};
 use trust_runtime_core::native::fault_place::{fault_site, RaisedFault};
 use trust_runtime_core::native::library_code::{CallWatch, FamilyFault, Nowhere};
 use trust_runtime_services::events::RuntimeEvent;
+use trust_runtime_services::resource::supervisor::judge_fault;
 use trust_runtime_services::runner::{Operations, ResourceCycle};
 
 use super::{CompiledRuntime, HostCycle, PhysicalDuration};
@@ -107,15 +108,20 @@ impl CompiledRuntime {
 
     /// Quiesces the operations for a stop or a restart, and decides the faults that they ended with.
     /// The first is the program's, unless the program has faulted already: it is recorded, `decision`
-    /// acts on the outputs, and it comes back as the resource reports it.
-    pub(crate) fn settle_library(&mut self, decision: FaultDecision) -> Option<RuntimeError> {
+    /// acts on the outputs, that of the shared rules without one ([`judge_fault`]), and it comes back as
+    /// the resource reports it.
+    pub(crate) fn settle_library(
+        &mut self,
+        decision: Option<FaultDecision>,
+    ) -> Option<RuntimeError> {
         let faulted = self.faulted();
         let settled = self.cycle.operations_mut()?.settle(faulted);
         let fault = settled.err().map(|fault| {
             // It ends the flight recorder's recording (specification 48 RU-59).
             self.fault_flight();
             let site = self.site_of(fault.raised());
-            self.apply_fault_at(fault.fault.error, site, decision)
+            let judged = judge_fault(self.watchdog.policy(), self.fault_policy, fault.fault.error);
+            self.apply_fault_at(judged.error, site, decision.unwrap_or(judged.decision))
         });
         self.record_later_library_faults();
         fault
@@ -158,10 +164,24 @@ impl CompiledRuntime {
         }
     }
 
-    fn record_library_fault(&self, fault: &FamilyFault) {
+    /// Whether `error`, raised at `site`, is the watchdog's fault of the operation whose call did not return.
+    pub(super) fn is_hang(&self, error: &RuntimeError, site: &FaultSite) -> bool {
+        *error == RuntimeError::WatchdogTimeout && self.hung_operation_site().as_ref() == Some(site)
+    }
+
+    /// Logs `fault`. That of the operation whose call did not return is the resource's, also when the
+    /// program has faulted already: it is logged and counted once, whoever waits for the operation.
+    fn record_library_fault(&mut self, fault: &FamilyFault) {
+        let (error, site) = (&fault.fault.error, self.site_of(fault.raised()));
+        if self.is_hang(error, &site) {
+            if self.reported_hang.is_some() {
+                return;
+            }
+            self.reported_hang = Some(error.clone());
+            self.metrics.record_fault();
+        }
         if let Some(debug) = &self.debug {
-            let site = self.site_of(fault.raised());
-            let event = RuntimeEvent::program_fault(&fault.fault.error, site, self.current_time);
+            let event = RuntimeEvent::program_fault(error, site, self.current_time);
             debug.push_runtime_event(event);
         }
     }
@@ -172,18 +192,27 @@ impl CompiledRuntime {
         if self.faulted() {
             return None;
         }
-        self.raise_the_hang(FaultDecision::from_fault_policy(self.fault_policy))
+        let site = self.hung_operation_site()?;
+        Some(self.fault_in_cycle(RuntimeError::WatchdogTimeout, site))
     }
 
     /// The same fault for a restart that waited for the operation, also when the restart was the recovery
-    /// from another fault. No restart runs any more, so the watchdog's action decides about the outputs,
-    /// and its action `restart` makes them safe too (specification 44 NX-33).
+    /// from another fault. No restart runs any more, so the outputs are safe whatever the watchdog's action
+    /// is (specification 44 NX-33). The fault is recorded here unless it ended a cycle or a wait before.
     pub(crate) fn abandoned_restart(&mut self) -> Option<RuntimeError> {
-        self.raise_the_hang(self.watchdog.decision().without_restart())
-    }
-
-    fn raise_the_hang(&mut self, decision: FaultDecision) -> Option<RuntimeError> {
         let site = self.hung_operation_site()?;
-        Some(self.apply_fault_at(RuntimeError::WatchdogTimeout, site, decision))
+        let hang = RuntimeError::WatchdogTimeout;
+        let Some(reported) = self.reported_hang.clone() else {
+            let decision = self.watchdog.decision().without_restart();
+            return Some(self.apply_fault_at(hang, site, decision));
+        };
+        // It is the program's fault now, in place of the one that the restart was to recover from.
+        self.cycle.latch_fault(hang.clone());
+        if self.safe_state_delivered {
+            return Some(reported);
+        }
+        let reported = self.safe_state_for(&hang);
+        self.reported_hang = Some(reported.clone());
+        Some(reported)
     }
 }

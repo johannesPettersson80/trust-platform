@@ -34,6 +34,7 @@ use super::turn::{Attempt, Open, Turn};
 
 mod datagrams;
 mod listener;
+mod receive;
 #[cfg(test)]
 mod tests;
 
@@ -549,47 +550,6 @@ impl Connection {
     pub(super) fn seen(&self) -> u64 {
         self.shared.lock().seen
     }
-
-    /// Offers the bytes that arrived, at most `limit`, in order, to `deliver`, and drops those it
-    /// took, all of them when it gives true: how many. The bytes of a connection that the scan has
-    /// not seen open wait ([`Self::take_happened`]).
-    pub(super) fn receive(&self, limit: usize, deliver: impl FnOnce(&[u8]) -> bool) -> usize {
-        let mut state = self.shared.lock();
-        if state.number != state.seen {
-            return 0;
-        }
-        let count = state.incoming.len().min(limit);
-        if count == 0 || !deliver(&state.incoming.make_contiguous()[..count]) {
-            return 0;
-        }
-        state.incoming.drain(..count);
-        drop(state);
-        // A connection that waits for room reads on.
-        self.shared.wake.notify_one();
-        count
-    }
-
-    /// How many bytes of the connection that ended the block has not taken, for which the next one
-    /// waits (§4 item 3); 0 while a connection is open.
-    pub(super) fn left(&self) -> usize {
-        let state = self.shared.lock();
-        if state.open {
-            0
-        } else {
-            state.incoming.len()
-        }
-    }
-
-    /// Drops the bytes of the connection that ended, as the block's `RxBuffer` is out of reach: the
-    /// next one does not wait for a block that takes none (§4 item 5).
-    pub(super) fn drop_left(&self) {
-        let mut state = self.shared.lock();
-        if !state.open {
-            state.incoming.clear();
-            drop(state);
-            self.shared.wake.notify_one();
-        }
-    }
 }
 
 impl Drop for Connection {
@@ -880,7 +840,7 @@ async fn exchange(
         };
         // Reads and writes are cancel-safe: the branch that does not complete loses no byte.
         tokio::select! {
-            read = reader.read(&mut buffer[..room]), if room > 0 => match read {
+            read = receive::read_some(&mut reader, &mut buffer[..room]) => match read {
                 Ok(0) => break Failure::closed_by_peer(host, port),
                 Ok(count) => {
                     let cycle = shared.cycle();

@@ -76,9 +76,43 @@ fn a_call_inside_another_is_judged_with_it() {
 
 #[test]
 fn a_thread_without_a_mark_judges_nothing() {
-    // A tool that runs a program on a thread of its own (`trust-dev test`). Catches a check that reads an
-    // end that no one gave it.
+    // Catches a check that reads an end that no one gave it.
     assert_eq!(watched(|| 7), 7);
+}
+
+#[test]
+fn a_thread_without_a_mark_runs_a_program_on_one_that_has_it() {
+    // As the first start of a program, which runs before its scan thread. Catches a start that nobody judges
+    // (the first call reaches the end), and a scan thread that hands its restarts to another thread.
+    use std::thread;
+
+    let here = thread::current().id();
+    let run = || {
+        let code = watched(|| {
+            reach_the_end();
+            7
+        });
+        (code, thread::current().id())
+    };
+    let (code, ran_on) = with_marked_stack(STACK_BYTES, run).expect("the thread starts");
+    assert_eq!(code, REACHED);
+    assert_ne!(ran_on, here);
+
+    let (code, ran_on, scan) = on_marked_stack(move || {
+        let (code, ran_on) = with_marked_stack(STACK_BYTES, run).expect("no thread starts");
+        (code, ran_on, thread::current().id())
+    });
+    assert_eq!((code, ran_on), (REACHED, scan));
+}
+
+#[test]
+fn a_panic_on_the_programs_stack_is_the_callers() {
+    // Catches a load that goes on after its initialization panicked.
+    let panicked = std::panic::catch_unwind(|| {
+        with_marked_stack(STACK_BYTES, || -> u32 { panic!("the initialization") })
+    });
+    let panic = panicked.expect_err("the panic");
+    assert_eq!(panic.downcast_ref(), Some(&"the initialization"));
 }
 
 /// An entry point that writes a fault record of its own, reaches the end of its stack and returns no

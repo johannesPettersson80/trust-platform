@@ -895,6 +895,7 @@ fn a_trace_holds_a_links_write_over_a_tools_at_the_variables_address() {
             area: IoArea::Memory,
             bit: None,
             offset: 0,
+            further: vec![],
             bytes: vec![99, 0, 0, 0],
         },
     };

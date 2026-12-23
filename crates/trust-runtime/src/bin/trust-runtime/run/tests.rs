@@ -213,7 +213,7 @@ fn install_tag_mappings(
     params: &toml::Value,
 ) -> Result<toml::Value, RuntimeError> {
     let tags = resolve_tag_mappings(program, params)?;
-    program.link_mqtt_tags(&tags.links)?;
+    program.link_mqtt_tags(0, &tags.links)?;
     Ok(tags.params)
 }
 

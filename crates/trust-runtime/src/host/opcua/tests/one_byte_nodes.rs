@@ -156,13 +156,12 @@ fn a_connection_of_a_project_exchanges_nodes_of_one_byte() {
     connection.timeout_ms = 10_000;
 
     let mut client = OpcUaWireClientTransport::new(folder("opcua-one-byte-connection"));
-    let (sender, events) = std::sync::mpsc::sync_channel(256);
-    let sink = OpcUaClientEventSink::new(sender, 1);
+    let sink = OpcUaClientEventSink::new(1, &points);
     client
         .connect(&connection, sink.clone())
         .expect("the client connects");
     client
-        .subscribe_read_points(&points, sink)
+        .subscribe_read_points(&points, sink.clone())
         .expect("the client subscribes");
     let mut held = BTreeMap::new();
     let mut until = |offset: Value, mask: Value| {
@@ -173,11 +172,13 @@ fn a_connection_of_a_project_exchanges_nodes_of_one_byte() {
                 Instant::now() < deadline,
                 "{held:?} instead of {expected:?}"
             );
-            let event = events.recv_timeout(Duration::from_millis(100));
-            if let Ok(OpcUaClientWorkerEvent::Sample { sample, .. }) = event {
-                let value = sample.value.unwrap_or_else(|| panic!("{}", sample.detail));
-                held.insert(sample.var.to_string(), value);
+            for (_, event) in sink.drain() {
+                if let OpcUaClientWorkerEvent::Sample { sample, .. } = event {
+                    let value = sample.value.unwrap_or_else(|| panic!("{}", sample.detail));
+                    held.insert(sample.var.to_string(), value);
+                }
             }
+            std::thread::sleep(Duration::from_millis(5));
         }
     };
     until(Value::SInt(-128), Value::USInt(255));
@@ -187,4 +188,35 @@ fn a_connection_of_a_project_exchanges_nodes_of_one_byte() {
         .expect("the server answers");
     assert_eq!(answers, [Ok(()), Ok(())], "values of the nodes' types");
     until(Value::SInt(1), Value::USInt(2));
+}
+
+/// Looking up the first matching node would give both callbacks to the SINT and leave the INT
+/// without its own reading of the same SByte.
+#[test]
+fn two_points_on_one_node_each_get_their_own_report() {
+    let offset = NodeId::new(1, "offset");
+    let server = server(&[(&offset, Variant::SByte(-7), Access::Readable)]);
+    let access = OpcUaClientPointAccess::Read;
+    let points = [
+        opcua_point("a", &offset.to_string(), OpcUaDataType::SByte, access),
+        opcua_point("b", &offset.to_string(), OpcUaDataType::Int16, access),
+    ];
+    let mut connection = opcua_connection(points.to_vec());
+    connection.endpoint_url.clone_from(&server.endpoint_url);
+    connection.timeout_ms = 10_000;
+    let shared = OpcUaSharedClientCache::new(&points);
+    let client = OpcUaWireClientTransport::new(folder("opcua-shared-node"));
+    let mut worker = OpcUaClientWorker::new(connection, client, shared.clone());
+    let deadline = Instant::now() + Duration::from_secs(10);
+    loop {
+        worker.tick(opcua_client_now_ms()).expect("client tick");
+        let snapshot = shared.snapshot();
+        if snapshot.values.len() == 2 {
+            assert_eq!(snapshot.values["a"], Value::SInt(-7));
+            assert_eq!(snapshot.values["b"], Value::Int(-7));
+            break;
+        }
+        assert!(Instant::now() < deadline, "{snapshot:?}");
+        std::thread::sleep(Duration::from_millis(5));
+    }
 }

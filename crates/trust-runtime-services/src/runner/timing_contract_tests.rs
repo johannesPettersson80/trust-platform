@@ -229,12 +229,12 @@ fn at_a_poll_of_the_faulted_wait_a_restart_comes_before_a_stop() {
         fixture.take_calls(),
         [
             in_place(RestartMode::Cold),
-            CycleCall::TaskTiming(ms(10)),
             CycleCall::SafeOutputs,
             CycleCall::SaveRetain,
         ],
         "the restart recovers the program first; its boundary then takes the stop before a \
-         scan, as trust-runtime's scan loop checks the stop first when its faulted wait returns"
+         scan, as trust-runtime's scan loop checks the stop first when its faulted wait returns; \
+         no scan begins, and so no task's timing (specification 10 §4.3)"
     );
     assert_eq!(runner.resource_state(), ResourceState::Stopped);
 }

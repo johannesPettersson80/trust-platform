@@ -228,3 +228,56 @@ fn an_online_change_carries_the_running_values_by_name_and_type() {
         other => panic!("levels: {other:?}"),
     }
 }
+
+/// Specification 44 §12.2 with §5.7: a method's `VAR_STAT` is a member of its instance, so an online change carries its
+/// value by its name and converts it. Worked by hand: two scans leave `Count` at 42, an `INT` that starts at 40; the
+/// change makes it a `DINT` that starts at 7, and the next scan gives 43. Catches a static variable that starts anew
+/// because its type changed, and a conversion that no event reports.
+#[test]
+fn an_online_change_converts_a_methods_static_variable() {
+    let source = |start: &str| {
+        format!(
+            "
+FUNCTION_BLOCK Machine
+METHOD PUBLIC Next : DINT
+VAR_STAT
+    Count : {start};
+END_VAR
+Count := Count + 1;
+Next := Count;
+END_METHOD
+END_FUNCTION_BLOCK
+PROGRAM Main
+VAR
+    Press : Machine;
+    Parts : DINT;
+END_VAR
+Parts := Press.Next();
+END_PROGRAM
+"
+        )
+    };
+    let scan = |program: &mut NativeProgram<'static, HostCode>, at| {
+        let now = Duration::from_millis(at);
+        let scanned = program.scan(now, &mut trust_runtime::native::NoHooks);
+        scanned.expect("a scan");
+    };
+    let mut running = program(&source("INT := 40"), "static-running");
+    running
+        .cold_start(Duration::from_millis(0))
+        .expect("the running program starts");
+    scan(&mut running, 10);
+    scan(&mut running, 20);
+    assert_eq!(running.value("MAIN.PARTS"), Some(Value::DInt(42)));
+
+    let mut changed = program(&source("DINT := 7"), "static-changed");
+    let carried = changed
+        .change_from(&mut running, Duration::from_millis(20))
+        .expect("the change applies")
+        .events;
+    scan(&mut changed, 30);
+    assert_eq!(changed.value("MAIN.PARTS"), Some(Value::DInt(43)));
+    let converted = events(&carried);
+    let counts = |(kind, name): &(&str, String)| *kind == "converted" && name.contains("COUNT");
+    assert!(converted.iter().any(counts), "{converted:?}");
+}

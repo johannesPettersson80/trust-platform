@@ -408,11 +408,11 @@ impl DebugControl {
     }
 
     /// Apply the queued Live Values of the program at `point` of its scan, through its symbol table
-    /// (specification 44 §13.3): the variable writes and forces at the cycle start and when a hold
-    /// ends; the image writes, the variable forces again and the input and marker forces after the
-    /// drivers read the inputs; and the variable forces again and the marker and output forces
+    /// (specification 44 §13.3): the variable writes and forces at the cycle start; the image writes,
+    /// the variable forces again and the input and marker forces after the drivers read the inputs;
+    /// all of these when a hold ends; and the variable forces again and the marker and output forces
     /// before the outputs reach the drivers. [`Self::hold_forces_over_links`] applies the forces
-    /// once more between the last two. An instance target of another
+    /// once more after the inputs' links. An instance target of another
     /// generation than `generation` is refused. Control Studio's task-boundary transactions are no
     /// Live Values: they commit at their task's start ([`Self::commit_parameters`],
     /// [`Self::commit_transfer`]) and are confirmed at its end.
@@ -429,8 +429,11 @@ impl DebugControl {
             CompiledAccessPoint::CycleStart | CompiledAccessPoint::HoldEnd
         );
         self.with_live_values(begins, trace, |queues, sink| match point {
-            CompiledAccessPoint::CycleStart | CompiledAccessPoint::HoldEnd => {
+            CompiledAccessPoint::CycleStart => {
                 apply::compiled_cycle_start(queues, generation, variables, time, sink)
+            }
+            CompiledAccessPoint::HoldEnd => {
+                apply::compiled_hold_end(queues, generation, variables, time, sink)
             }
             CompiledAccessPoint::AfterInputs => apply::compiled_images(
                 queues,

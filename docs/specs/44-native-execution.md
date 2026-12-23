@@ -645,8 +645,8 @@ its address's own name, `%IX0.1`, of the size's type, with one record as a globa
 has (specification 03 §5).
 A hierarchical address (`%IX1.2.3`, IEC §6.5.5.2) binds one elementary variable: its kind is 1 and
 the byte offset's place holds the offset in `STRINGS` of the address as the declaration spells it.
-Its value lies in a slot of the kernel's hierarchical image, 8 bytes per such binding, which no
-driver fills: Live Values and a test write and read it by its address, the scan samples and
+Its value lies in a slot of the kernel's hierarchical image, 8 bytes per such address, which the variables
+bound there share and no driver fills: Live Values and a test write and read it by its address, the scan samples and
 publishes it as it does an image's, and an online change carries the values at the addresses both
 programs bind. The kernel refuses, before a scan samples anything, an input or marker value that is
 no declared value of its variable's enumeration (`IoDriver`, specification 32 §5), and an input whose
@@ -688,7 +688,9 @@ name a member of a structure, union, function block, class or program instance (
 inherited members included, its hidden `__BASE` and `__CLASS` not), and each index list an element
 of an array in row-major order within its declared bounds; an index list of an open array's type
 (the sentinel bounds of §5.8) names nothing, as its elements and their bounds are the caller's
-array's (§7.3); a path outside the program is refused with its reason. A walk of the type table finds
+array's (§7.3); a path outside the program is refused with its reason. A member marked `noinit`
+inside an array has a hidden symbol at each element's path (`Main.Meters[1].Count`) for the
+restart (§6.7). The lists of variables reach it through the array as usual, once. A walk of the type table finds
 every function block and class instance where it is declared, the elements of an array of instances in
 row-major order. A function block's and a class's instance also holds its methods' `VAR_STAT` variables
 (specification 01 §3), an inherited method's too: they are members of its type named
@@ -1860,16 +1862,18 @@ debugger's hold runs the library's operations on the held program's stack (NX-33
 bound is taken off as well, so that a held recursion leaves them their bytes. A computer's
 kernel gives as its task stack no more than the stack of the thread it runs a module on.
 
-The kernel checks after every call of an entry point that the call kept clear of the end of the stack:
-256 bytes there, which the platform painted, must be as they were. On a chip they are the lowest bytes of
-the main stack's window, inside the headroom that its deepest path keeps (specification 34 MEM-03); on a
-computer they lie 128 KiB above the last byte of the 2 MiB of the scan thread, and of the communication
-worker (§8.11 NX-27). A call that wrote into them ends with the fault `StackOverflow`, whatever it
-returned, and the fault policy decides what follows. It names no statement, because the kernel finds it
-after the call. What the kernel itself ran there between two calls is no fault of the program, and a call
-inside another one, as an operation of a library while a debugger holds the program, is judged with the
-outer one. A browser's engine and a computer's guard page end a call that goes beyond the whole stack.
-§10.5 adds a hardware guard.
+The kernel checks after every call of an entry point that the call kept clear of the end of the
+stack: 256 bytes there, which the platform painted, must be as they were. On a chip they are the
+lowest bytes of the main stack's window, inside the headroom that its deepest path keeps
+(specification 34 MEM-03); on a computer they lie 128 KiB above the last byte of the 2 MiB of the
+scan thread, and of the communication worker (§8.11 NX-27). A program that starts or restarts before
+its scan thread runs, or without one, does so on a thread with such a stack too, and so do the
+tests, the benches and the conformance cases of the tools. A call that wrote into them ends with the
+fault `StackOverflow`, whatever it returned, and the fault policy decides what follows. It names no
+statement, because the kernel finds it after the call. What the kernel itself ran there between two
+calls is no fault of the program, and a call inside another one, as an operation of a library while
+a debugger holds the program, is judged with the outer one. A browser's engine and a computer's
+guard page end a call that goes beyond the whole stack. §10.5 adds a hardware guard.
 
 ### 8.6 Faults
 
@@ -2682,18 +2686,19 @@ lifecycle call outside an online change is the program's fault (specification 11
 
 **NX-33. Time and stacks.**
 - **The scan thread:** the exchange runs inside the cycle, under its watchdog (specification 11
-  §6.6), and the lifecycle and the exchange's renumbering call (NX-26) on the same thread outside the
-  cycles. For each such call the thread publishes a deadline, the call's start plus the watchdog's timeout, and withdraws it when the call
-  returns, as for a cycle; a debugger's hold does not suspend it. A call that does not return is that
-  thread's hang, which specification 11's hosted hang supervision detects and handles, its
-  `hang_action` included. Such a call that returns after its deadline, before the supervisor declares
-  the thread hung, is a watchdog fault of its part (NX-32). One that returns
-  after that declaration keeps the supervisor's fault, and the configured watchdog action applies
-  (specification 11); a Stop that had begun is completed, without rollback: at a restart the action
-  applies to the program that has started again, and the action `restart` is that restart. An online
-  change that was being prepared is refused; when the resource had faulted before it, nothing else
-  follows, since its outputs are as that fault's action left them. A late call while an online change
-  is prepared refuses it (NX-29).
+  §6.6), and the lifecycle and the exchange's renumbering call (NX-26) on the same thread outside
+  the cycles. For each such call the thread publishes a deadline, the call's start plus the
+  watchdog's timeout, and withdraws it when the call returns, as for a cycle; a debugger's hold does
+  not suspend it. A call that does not return is that thread's hang, which specification 11's hosted
+  hang supervision detects and handles, its `hang_action` included. Such a call that returns after
+  its deadline, before the supervisor declares the thread hung, is a watchdog fault of its part
+  (NX-32), after a fault of its own. One that returns after that declaration keeps the supervisor's
+  fault, and the configured watchdog action applies (specification 11); a Stop that had begun is
+  completed, without rollback: at a restart the action applies to the program that has started
+  again, and the action `restart` is that restart. The log names this fault once, with the part. An
+  online change that was being prepared is refused; when the resource had faulted before it, nothing
+  else follows, since its outputs are as that fault's action left them. A late call while an online
+  change is prepared refuses it (NX-29).
 - **The communication worker:** it publishes a deadline for each call it makes, the call's start plus
   the watchdog's timeout; a debugger's hold does not suspend it, since the operations run through the
   hold. A call that runs when the watchdog is enabled has the timeout from then on, and one that runs
@@ -2950,14 +2955,15 @@ arrives (specification 34 §5.1). The main stack keeps its 78 KiB window plus 4 
 The build computes what the program needs in RAM, replacing the device-side figure of specification
 34 MEM-12 (C1-21): the areas' lengths (§5.5), the stack bound (§8.5), the kernel's per-program
 bookkeeping, and the retain capture buffer. The bookkeeping is 64 bytes per task, a breakpoint bit
-per statement, an 8-byte slot of the hierarchical image per binding at a hierarchical address (§5.6)
-and 256 bytes for the program's own record; the cycle's copies of the process images, the last
-scan's inputs, outputs and markers and the outputs the drivers last took (specification 10 §4.7);
+per statement, an 8-byte slot of the hierarchical image per binding at a hierarchical address (§5.6;
+bindings at one address share a slot, which the figure counts for each) and 256 bytes for the
+program's own record; the cycle's copies of the process images, the last scan's inputs, outputs and
+markers with its hierarchical image and the outputs the drivers last took (specification 10 §4.7);
 and, for a debug image, the debugger's line table (§13.1), 28 bytes per statement and, per file, a
 label of 24 bytes and the label's text with 16 bytes beside it. The program's Live Values and the
 services a device keeps for it take the device's reserve beside the memory for programs
-(specification 34 D.2), not the figure. The retain capture buffer is twice the largest
-checkpoint payload of the retain map (§11), the payload a capture fills and the one a save leaves it
+(specification 34 D.2), not the figure. The retain capture buffer is twice the largest checkpoint
+payload of the retain map (§11), the payload a capture fills and the one a save leaves it
 (specification 34 MEM-09), computed by the kernel's own bound from the image's tables. The figure
 carries with them the bytes of one call level of a recursion (§8.5), which its total does not count:
 the depth the kernel gives an activation spends the task stack beyond the bound, not the memory for
@@ -2966,11 +2972,12 @@ deploy, and checked by the device against the program memory it measures at boot
 Appendix D.2 and D.5 define that measurement; it changes only by no longer subtracting a prepared
 program). `status` and `capabilities` report it as today, in the parts they have: the areas, the
 library area among them, as the persistent block, the stack bound as the activation stack, the
-bookkeeping as the engine and no program bytes. A module the device copies into RAM (§10.3) takes the device's program code region,
-not the memory it has for programs, so the figure does not hold it. With library code, a program
-needs the library area beside the figure (§8.11, NX-23): each family's state block, its staging queue
-and the kernel's records of it. `MEMFIG` keeps its fields: the device adds the area, whose size
-`FAMILIES` gives, to the total before it compares, and `build.json` gives it as `library_area`.
+bookkeeping as the engine and no program bytes. A module the device copies into RAM (§10.3) takes
+the device's program code region, not the memory it has for programs, so the figure does not hold
+it. With library code, a program needs the library area beside the figure (§8.11, NX-23): each
+family's state block, its staging queue and the kernel's records of it. `MEMFIG` keeps its fields:
+the device adds the area, whose size `FAMILIES` gives, to the total before it compares, and
+`build.json` gives it as `library_area`.
 
 ### 10.5 Hardware protection (milestone M5)
 
@@ -3070,7 +3077,8 @@ The rules are those of specification 11 §6.7.1, applied to the areas:
   running program's have past the end of the new program's. A driver of `io.toml` and a line of a chip
   that is configured for such a byte so goes on, and an output that the new program no longer has keeps
   its level there, as it does within the bytes that both programs have, until a safe state names it
-  (specification 11 §6.6) or the program is started anew. (Until 23 December 2026, checklist G891, the
+  (specification 11 §6.6), a tool writes or forces its address (§13.3), or the program is started
+  anew. (Until 23 December 2026, checklist G891, the
   images were as long as the new program's: a change that removed the last input or output of a project
   with GPIO, EtherCAT or a chip's lines faulted at its first scan, and a safe state switched such an
   output off without naming it.)
@@ -3151,9 +3159,21 @@ program in its place. At the boundary the device:
       `FB_init` calls) and its change-init entries (kind 7) of the copied and the added variables, in
       the order of its entry table; then the carry; then its change-reinit entries (kind 8) of the
       copied variables;
-    - these calls run once the new module is placed and every check before them has passed, so that
-      no refusal follows them; a fault in one of them is recorded as an event of the new program
-      while the change goes on (specification 10 §4.8).
+    - these calls run once the new module is placed and every check before them has passed. A
+      fault in one of them is recorded as an event of the new program while the change goes on
+      (specification 10 §4.8).
+
+    The new program then publishes its variables located at `%M` into its marker image
+    (specification 11 §6.7). A binding that cannot hold its value, such as a `TIME` that does not
+    fit in unsigned whole milliseconds, refuses the change with the publication's error.
+
+    A change that is refused after the running program's change-exit entries ran, by that error or by
+    the fault of a cold-init entry, undoes what they wrote: the running program has the variables and
+    the process images from before the change, and goes on. Such a refusal can follow only when the
+    new program has a `TIME` at a `%M` address or an image without change entries. A device without
+    the memory for the copy that undoes them refuses such a change before the first entry runs, with
+    `the device has no memory left to undo the FB_exit calls if the online change is refused; download
+    the program instead`.
 
     A computer maps the new module
     beside the running one. The C6 runs it where it lies in the image, which the transfer uploaded
@@ -3240,7 +3260,10 @@ interpreter's device loop takes (`RunControl`), and whose control requests (`bre
   specification 34 STATE-07 inside `api.stop`: the link is served, the platform's idle work runs,
   the watchdog is fed, and a `resume`, a step or a stop request ends it. The queued Live Values
   writes and forces (§13.3) are applied when the hold ends, before the statement runs, as at a cycle
-  start.
+  start. Those at addresses give their value to the variables bound there at once, an input's too, and
+  the next scan samples an input's where it was written. Before a write at a flat or hierarchical
+  address changes anything, the checks of the sample (§5.6) apply to every binding it reaches.
+  A refusal reports the same error for that request alone and the held scan goes on.
 - **A debugger's write at a hold** (`debug.set`, specification 11 §6.13.4; specification 13,
   "setVariable and setExpression"; the owner, 26 October 2026: "did you run a program, simulate and
   force values etc? did you test all workflows?"). While the debugger holds the scan, a write goes
@@ -3396,6 +3419,8 @@ loop passes the call used. A computer's runtime makes the call at the program's 
 - A call that uses its allowance up is refused and undone: the kernel copies every area but the
   stack before the call and copies the copy back, so that nothing of an unfinished call stays. The
   allowance bounds a tool's work, and a tool that gives too small a one does not fault the program.
+  A device whose heap has no room for the copy refuses the call before the method runs (`the device
+  has no memory left to keep the program's variables while the method runs`).
 - A fault of `M` is the program's: the stores of the statements that ran stay, and the resource
   faults as at a faulted scan (§8.6; specification 11 §6.6): the fault is latched and reported,
   the fault policy's output action applies, and no scan and no call runs until a restart.
@@ -3648,6 +3673,7 @@ call of library code by a misuse is reported as the runtime error `LibraryMisuse
 | 0.105 | 23 December 2026 | §5.7, §8.11 NX-24, NX-34: the `VAR_STAT` variables of a function block's and a class's methods are members of the instance, which a path and every walk of the program reach, so that a communication block and an alarm there run as any other. §4.5: a project with Rust code is compiled without tables for its `match`es, which held addresses (specification 48 RU-13). |
 | 0.106 | 23 December 2026 | §12.2: the drivers' images of the inputs and outputs get no shorter by an online change. §13.3: one set of forces holds for a whole cycle, the one that held when it started, and a write at an output or a marker address is the value of its variables at once. |
 | 0.107 | 23 December 2026 | §8.11 NX-25, NX-26, NX-28, NX-33: a number that the member's type does not take, outside a subrange or not declared by an enumeration, is misuse and is not written; no form of a link or an event has a layout before step 3 of specification 52, and the SDK offers no call that stages one; the watchdog's action `restart` drives the safe outputs at a call that does not return, since no restart follows. |
+| 0.108 | 23 December 2026 | §5.6: the variables at one hierarchical address share its slot. §8.5: a program that starts or restarts without its scan thread, and one in a test, a bench or a conformance case, has a stack whose end is checked. §13.2: a write or a force at an address while a program is held reaches the variables bound there before the held statement runs. §13.3: a device without memory for the copy that undoes a tool's method call refuses the call. §8.11 NX-33: the log names the fault of a late Stop once. |
 | 0.42 | 6 November 2026 | A recursive call that finds no depth left is reported as the runtime error `CallDepthExceeded`, `call depth exceeded`, with its stable code `vm_call_stack_overflow` (§6.4, Appendix A). Before, the kernel reported it through the bytecode engine's fault type, which the deletion of the engine (0.22) had left with this one fault and a text for the others, `invalid bytecode '<detail>'`, that nothing produced any more. The error's text and stable code are unchanged (checklist G61). |
 | 0.41 | 6 November 2026 | Round 2 of the CODESYS vendor conversions of specification 07 §2.10 (`docs/IEC_DEVIATIONS.md` DEV-045), which the type checker accepts under the CODESYS rules, compiled (§6.8): an integer (its low-order 32 bits) and a real to a `TIME` as a count of milliseconds, a `DWORD` to a time of day, and a text to an integer or a bit string by the vendor's parse. The build refused the first three, and parsed a text by the IEC rules. And a `TIME` or an `LTIME` as text, the vendor's text measured on a PFC200 (`T#1s500ms`), which the build refused (NX-09). |
 | 0.40 | 6 November 2026 | The CODESYS vendor conversions of specification 07 §2.4 and §2.7 (`docs/IEC_DEVIATIONS.md` DEV-036), which the type checker accepted under the CODESYS rules since 31 October 2026, compiled (§6.8): a duration to an integer, a time of day to a `DWORD`, a `BOOL` and an enumerated value as text. The build refused the first three, and spelled an enumerated value as its number. `TO_STRING` of a duration stays refused (NX-09) until the vendor's text is measured. |

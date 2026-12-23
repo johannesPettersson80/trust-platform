@@ -58,6 +58,11 @@ mod place {
     pub(super) fn replace(mark: usize) -> usize {
         MARK.replace(mark)
     }
+
+    /// Whether this thread has a mark and runs no entry point.
+    pub(super) fn marked() -> bool {
+        MARK.get() != 0
+    }
 }
 
 /// Where the mark lies on a device with one stack, 0 for none and while an entry point runs.
@@ -133,6 +138,35 @@ pub fn spawn_marked<T: Send + 'static>(
             mark_thread_end(stack_bytes);
             body()
         })
+}
+
+/// Runs `body`, which calls entry points, where the end of the stack is marked: on this thread when it has
+/// a mark, and otherwise on one with a stack of `stack_bytes`, for which this one waits. A panic of `body` is
+/// this thread's.
+///
+/// # Errors
+///
+/// The system's, when it starts no thread.
+#[cfg(feature = "host")]
+pub fn with_marked_stack<T: Send>(
+    stack_bytes: usize,
+    body: impl FnOnce() -> T + Send,
+) -> std::io::Result<T> {
+    if place::marked() {
+        return Ok(body());
+    }
+    std::thread::scope(|threads| {
+        let thread = std::thread::Builder::new()
+            .name("program".into())
+            .stack_size(stack_bytes)
+            .spawn_scoped(threads, || {
+                mark_thread_end(stack_bytes);
+                body()
+            })?;
+        Ok(thread
+            .join()
+            .unwrap_or_else(|panic| std::panic::resume_unwind(panic)))
+    })
 }
 
 /// Marks the end of this thread's stack, at the thread's start; `stack_bytes` is its size.

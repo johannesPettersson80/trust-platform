@@ -1,7 +1,7 @@
 const DEFAULT_OPCUA_WORKER_TICK_INTERVAL: std::time::Duration =
     std::time::Duration::from_millis(20);
 const DEFAULT_OPCUA_RECONNECT_BACKOFF_MS: u64 = 2_000;
-const OPCUA_EVENT_CHANNEL_CAPACITY: usize = 256;
+const OPCUA_SESSION_EVENT_CAPACITY: usize = 256;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct OpcUaClientSessionInfo {
@@ -10,7 +10,7 @@ pub struct OpcUaClientSessionInfo {
     pub recovery_detail: Option<&'static str>,
 }
 
-/// How the server answered each value of a batch, in the batch's order.
+/// How the server answered each value of a batch, in order. Only plain Good confirms the exact value.
 pub type OpcUaWriteAnswers = Vec<Result<(), OpcUaClientBridgeError>>;
 
 pub trait OpcUaClientTransport {
@@ -25,6 +25,11 @@ pub trait OpcUaClientTransport {
         points: &[OpcUaClientPointConfig],
         sink: OpcUaClientEventSink,
     ) -> Result<(), OpcUaClientBridgeError>;
+
+    /// The points the server refused to monitor in the new subscription, each with its reason.
+    fn take_subscription_refusals(&mut self) -> std::collections::BTreeMap<SmolStr, String> {
+        std::collections::BTreeMap::new()
+    }
 
     /// Writes `values` in one batch, whose values the server judges each on its own.
     ///
@@ -58,8 +63,7 @@ pub struct OpcUaClientWorker<T> {
     read_points: Vec<OpcUaClientPointConfig>,
     write_points: Vec<OpcUaClientPointConfig>,
     shared: OpcUaSharedClientCache,
-    event_sender: std::sync::mpsc::SyncSender<OpcUaClientWorkerEvent>,
-    events: std::sync::mpsc::Receiver<OpcUaClientWorkerEvent>,
+    events: OpcUaClientEventSink,
     transport: T,
     reconnect_backoff_ms: u64,
     next_reconnect_after_ms: Option<u64>,
@@ -75,7 +79,6 @@ impl<T: OpcUaClientTransport> OpcUaClientWorker<T> {
         transport: T,
         shared: OpcUaSharedClientCache,
     ) -> Self {
-        let (sender, events) = std::sync::mpsc::sync_channel(OPCUA_EVENT_CHANNEL_CAPACITY);
         let read_points = connection
             .points
             .iter()
@@ -93,8 +96,7 @@ impl<T: OpcUaClientTransport> OpcUaClientWorker<T> {
             read_points,
             write_points,
             shared,
-            event_sender: sender,
-            events,
+            events: OpcUaClientEventSink::new(0, &[]),
             transport,
             reconnect_backoff_ms: DEFAULT_OPCUA_RECONNECT_BACKOFF_MS,
             next_reconnect_after_ms: None,
@@ -106,6 +108,17 @@ impl<T: OpcUaClientTransport> OpcUaClientWorker<T> {
     }
 
     pub fn tick(&mut self, now_ms: u64) -> Result<(), OpcUaClientBridgeError> {
+        let start = std::time::Instant::now();
+        self.tick_with_clock(now_ms, || {
+            now_ms.saturating_add(u64::try_from(start.elapsed().as_millis()).unwrap_or(u64::MAX))
+        })
+    }
+
+    fn tick_with_clock(
+        &mut self,
+        now_ms: u64,
+        clock: impl FnOnce() -> u64,
+    ) -> Result<(), OpcUaClientBridgeError> {
         self.drain_events(now_ms);
         match self.shared.state() {
             OpcUaClientConnectionState::Disabled | OpcUaClientConnectionState::Faulted => {
@@ -132,7 +145,7 @@ impl<T: OpcUaClientTransport> OpcUaClientWorker<T> {
             self.shared.state(),
             OpcUaClientConnectionState::Connected | OpcUaClientConnectionState::Stale
         ) {
-            self.publish_pending_writes(now_ms)?;
+            self.publish_pending_writes(clock)?;
             self.mark_stale_if_due(now_ms);
         }
         Ok(())
@@ -157,19 +170,7 @@ impl<T: OpcUaClientTransport> OpcUaClientWorker<T> {
             });
         match result {
             Ok(session) => {
-                self.active_session_generation = Some(generation);
-                self.active_event_ms = Some(now_ms);
-                self.connected_since_ms = Some(now_ms);
-                self.next_reconnect_after_ms = None;
-                self.shared.mark_connected(
-                    now_ms,
-                    session_detail(
-                        self.read_points.len(),
-                        session.requested_timeout_ms,
-                        session.revised_timeout_ms,
-                        session.recovery_detail,
-                    ),
-                );
+                self.session_started(generation, now_ms, session);
                 Ok(())
             }
             Err(error) => {
@@ -179,6 +180,25 @@ impl<T: OpcUaClientTransport> OpcUaClientWorker<T> {
                 Err(error)
             }
         }
+    }
+
+    fn session_started(&mut self, generation: u64, now_ms: u64, session: OpcUaClientSessionInfo) {
+        self.active_session_generation = Some(generation);
+        self.active_event_ms = Some(now_ms);
+        self.connected_since_ms = Some(now_ms);
+        self.next_reconnect_after_ms = None;
+        let refused = self.transport.take_subscription_refusals();
+        let monitored = self.read_points.len().saturating_sub(refused.len());
+        self.shared.subscribed(refused);
+        self.shared.mark_connected(
+            now_ms,
+            session_detail(
+                monitored,
+                session.requested_timeout_ms,
+                session.revised_timeout_ms,
+                session.recovery_detail,
+            ),
+        );
     }
 
     pub fn transport(&self) -> &T {
@@ -206,19 +226,7 @@ impl<T: OpcUaClientTransport> OpcUaClientWorker<T> {
             sink,
         ) {
             Ok(Some(session)) => {
-                self.active_session_generation = Some(generation);
-                self.active_event_ms = Some(now_ms);
-                self.connected_since_ms = Some(now_ms);
-                self.next_reconnect_after_ms = None;
-                self.shared.mark_connected(
-                    now_ms,
-                    session_detail(
-                        self.read_points.len(),
-                        session.requested_timeout_ms,
-                        session.revised_timeout_ms,
-                        session.recovery_detail,
-                    ),
-                );
+                self.session_started(generation, now_ms, session);
                 Ok(())
             }
             Ok(None) => {
@@ -238,13 +246,17 @@ impl<T: OpcUaClientTransport> OpcUaClientWorker<T> {
     }
 
     fn drain_events(&mut self, now_ms: u64) {
-        while let Ok(event) = self.events.try_recv() {
+        for (_, event) in self.events.drain() {
             match event {
-                OpcUaClientWorkerEvent::Sample { generation, sample } => {
-                    if !self.event_is_current(generation, sample.last_seen_ms.unwrap_or(now_ms)) {
+                OpcUaClientWorkerEvent::Sample {
+                    generation,
+                    at_ms,
+                    sample,
+                } => {
+                    if !self.event_is_current(generation, at_ms) {
                         continue;
                     }
-                    if let Err(detail) = self.shared.apply_sample(sample) {
+                    if let Err(detail) = self.shared.apply_sample(sample, at_ms) {
                         self.active_session_generation = None;
                         self.active_event_ms = None;
                         self.shared.mark_faulted(now_ms, detail);
@@ -286,7 +298,10 @@ impl<T: OpcUaClientTransport> OpcUaClientWorker<T> {
         self.mark_stale_if_due(now_ms);
     }
 
-    fn publish_pending_writes(&mut self, now_ms: u64) -> Result<(), OpcUaClientBridgeError> {
+    fn publish_pending_writes(
+        &mut self,
+        clock: impl FnOnce() -> u64,
+    ) -> Result<(), OpcUaClientBridgeError> {
         let pending = self.shared.pending_write_batch();
         if pending.is_empty() {
             return Ok(());
@@ -304,8 +319,9 @@ impl<T: OpcUaClientTransport> OpcUaClientWorker<T> {
             .iter()
             .map(|(point, value, _)| (point.clone(), value.clone()))
             .collect::<Vec<_>>();
-        let started = std::time::Instant::now();
-        let answers = match self.transport.write_values(transport_writes.as_slice()) {
+        let response = self.transport.write_values(transport_writes.as_slice());
+        let now_ms = clock();
+        let answers = match response {
             Ok(answers) => answers,
             Err(error) if error.is_transport() => {
                 self.handle_runtime_error(now_ms, &error);
@@ -313,15 +329,15 @@ impl<T: OpcUaClientTransport> OpcUaClientWorker<T> {
             }
             Err(error) => vec![Err(error); writes.len()],
         };
-        let waited_ms = u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX);
-        let sampled_ms = now_ms
-            .saturating_add(waited_ms)
-            .saturating_add(self.transport.sampling_interval_ms());
+        let sampled_ms = now_ms.saturating_add(self.transport.sampling_interval_ms());
         for ((point, _, generation), answer) in writes.iter().zip(answers) {
             match answer {
                 Ok(()) => self
                     .shared
                     .accept_write(point, *generation, now_ms, sampled_ms),
+                Err(why) if why.kind == OpcUaClientBridgeErrorKind::Adjusted => {
+                    self.shared.adjusted_write(point, *generation, why.message);
+                }
                 Err(why) => self.shared.refuse_write(point, *generation, now_ms, &why),
             }
         }
@@ -367,10 +383,8 @@ impl<T: OpcUaClientTransport> OpcUaClientWorker<T> {
                 OpcUaClientBridgeError::validation("OPC UA client session generation exhausted")
             })?;
         let generation = self.next_session_generation;
-        Ok((
-            generation,
-            OpcUaClientEventSink::new(self.event_sender.clone(), generation),
-        ))
+        self.events = OpcUaClientEventSink::new(generation, &self.read_points);
+        Ok((generation, self.events.clone()))
     }
 
     fn event_is_current(&mut self, generation: u64, at_ms: u64) -> bool {
@@ -440,7 +454,7 @@ impl<T: OpcUaClientTransport + Send + 'static> OpcUaClientWorker<T> {
             .spawn(move || {
                 let mut worker = self;
                 while !stop_ref.load(std::sync::atomic::Ordering::SeqCst) {
-                    let _ = worker.tick(opcua_client_now_ms());
+                    let _ = worker.tick_with_clock(opcua_client_now_ms(), opcua_client_now_ms);
                     std::thread::park_timeout(interval);
                 }
                 let _ = worker.transport.disconnect();
@@ -478,6 +492,7 @@ pub struct OpcUaWireClientTransport {
     publishing_interval_ms: u64,
     /// The longest sampling interval that the server gave a point.
     sampling_interval_ms: u64,
+    unmonitored: std::collections::BTreeMap<SmolStr, String>,
 }
 
 #[cfg(feature = "opcua-wire")]
@@ -492,6 +507,7 @@ impl OpcUaWireClientTransport {
             runner: None,
             publishing_interval_ms: 250,
             sampling_interval_ms: 0,
+            unmonitored: std::collections::BTreeMap::new(),
         }
     }
 }
@@ -510,6 +526,7 @@ fn opcua_heartbeat_node() -> ::opcua::client::prelude::NodeId {
 fn monitored_value(
     node_id: ::opcua::client::prelude::NodeId,
     sampling_interval: f64,
+    client_handle: u32,
 ) -> ::opcua::client::prelude::MonitoredItemCreateRequest {
     ::opcua::client::prelude::MonitoredItemCreateRequest {
         item_to_monitor: ::opcua::client::prelude::ReadValueId {
@@ -520,7 +537,7 @@ fn monitored_value(
         },
         monitoring_mode: ::opcua::client::prelude::MonitoringMode::Reporting,
         requested_parameters: ::opcua::client::prelude::MonitoringParameters {
-            client_handle: 0,
+            client_handle,
             sampling_interval,
             filter: ::opcua::client::prelude::ExtensionObject::null(),
             queue_size: 1,
@@ -607,25 +624,29 @@ impl OpcUaClientTransport for OpcUaWireClientTransport {
         points: &[OpcUaClientPointConfig],
         sink: OpcUaClientEventSink,
     ) -> Result<(), OpcUaClientBridgeError> {
+        self.unmonitored.clear();
         if points.is_empty() {
             return Ok(());
         }
         let session = self.session.as_ref().ok_or_else(|| {
             OpcUaClientBridgeError::transport("OPC UA client session is not connected")
         })?;
-        let point_map = points
-            .iter()
-            .map(|point| {
-                parse_node_id(point.node_id.as_str())
-                    .map(|node_id| (node_id, point.clone()))
-                    .map_err(|err| OpcUaClientBridgeError::validation(err.to_string()))
-            })
-            .collect::<Result<Vec<_>, _>>()?;
-        let callback_points = point_map.clone();
-        let refusals = sink.clone();
-        let heartbeat = opcua_heartbeat_node();
-        let callback_heartbeat = heartbeat.clone();
+        // The library replaces handle zero. Give each point its own handle even on a shared node.
+        let heartbeat = u32::try_from(points.len() + 1)
+            .map_err(|_| OpcUaClientBridgeError::validation("OPC UA client handles exhausted"))?;
         let publishing_interval = self.publishing_interval_ms as f64;
+        let mut items = Vec::with_capacity(points.len() + 1);
+        for (point, handle) in points.iter().zip(1..heartbeat) {
+            let node = parse_node_id(point.node_id.as_str())
+                .map_err(|err| OpcUaClientBridgeError::validation(err.to_string()))?;
+            items.push(monitored_value(node, 0.0, handle));
+        }
+        items.push(monitored_value(
+            opcua_heartbeat_node(),
+            publishing_interval,
+            heartbeat,
+        ));
+        let callback_points = points.to_vec();
         let subscription_id = {
             let session = session.read();
             ::opcua::client::prelude::SubscriptionService::create_subscription(
@@ -637,31 +658,22 @@ impl OpcUaClientTransport for OpcUaWireClientTransport {
                 0,
                 true,
                 ::opcua::client::prelude::DataChangeCallback::new(move |items| {
+                    let at_ms = opcua_client_now_ms();
                     for item in items {
-                        let node_id = &item.item_to_monitor().node_id;
-                        if node_id == &callback_heartbeat {
-                            let _ = sink.publish_heartbeat(opcua_client_now_ms());
+                        let handle = item.client_handle();
+                        if handle == heartbeat {
+                            let _ = sink.publish_heartbeat(at_ms);
+                        } else if let Some(index) = handle.checked_sub(1)
+                            && let Some(point) = callback_points.get(index as usize)
+                        {
+                            let sample = sample_from_data_value(point, item.last_value(), at_ms);
+                            sink.publish_sample_at(sample, at_ms);
                         }
-                        let Some((_, point)) =
-                            callback_points.iter().find(|(point_node, _)| point_node == node_id)
-                        else {
-                            continue;
-                        };
-                        let sample = sample_from_data_value(point, item.last_value());
-                        let _ = sink.publish_sample(sample);
                     }
                 }),
             )
             .map_err(|err| OpcUaClientBridgeError::transport(err.to_string()))?
         };
-        let items = point_map
-            .into_iter()
-            .map(|(node_id, _)| monitored_value(node_id, 0.0))
-            .chain(std::iter::once(monitored_value(
-                heartbeat,
-                publishing_interval,
-            )))
-            .collect::<Vec<_>>();
         let monitored = {
             let session = session.read();
             ::opcua::client::prelude::MonitoredItemService::create_monitored_items(
@@ -679,10 +691,18 @@ impl OpcUaClientTransport for OpcUaWireClientTransport {
                 let interval_ms = item.revised_sampling_interval.ceil() as u64;
                 self.sampling_interval_ms = self.sampling_interval_ms.max(interval_ms);
             } else {
-                let _ = refusals.publish_sample(refused_node(point, item.status_code));
+                let why = format!(
+                    "The OPC UA server refuses to monitor node '{}': {}",
+                    point.node_id, item.status_code
+                );
+                self.unmonitored.insert(point.var.clone(), why);
             }
         }
         Ok(())
+    }
+
+    fn take_subscription_refusals(&mut self) -> std::collections::BTreeMap<SmolStr, String> {
+        std::mem::take(&mut self.unmonitored)
     }
 
     fn sampling_interval_ms(&self) -> u64 {
@@ -770,33 +790,12 @@ impl Drop for OpcUaWireClientTransport {
     }
 }
 
-/// The sample of a point whose node the server does not monitor, for the reason `status`.
-#[cfg(feature = "opcua-wire")]
-fn refused_node(
-    point: &OpcUaClientPointConfig,
-    status: ::opcua::client::prelude::StatusCode,
-) -> OpcUaClientSample {
-    OpcUaClientSample {
-        var: point.var.clone(),
-        node_id: point.node_id.clone(),
-        data_type: point.data_type,
-        access: point.access,
-        value: None,
-        state: OpcUaClientConnectionState::Faulted,
-        last_seen_ms: Some(opcua_client_now_ms()),
-        detail: format!(
-            "The OPC UA server refuses to monitor node '{}': {status}",
-            point.node_id
-        ),
-    }
-}
-
 #[cfg(feature = "opcua-wire")]
 fn sample_from_data_value(
     point: &OpcUaClientPointConfig,
     data_value: &::opcua::client::prelude::DataValue,
+    now_ms: u64,
 ) -> OpcUaClientSample {
-    let now_ms = opcua_client_now_ms();
     let status = data_value
         .status
         .unwrap_or(::opcua::client::prelude::StatusCode::Good);
@@ -838,7 +837,7 @@ fn sample_from_data_value(
             access: point.access,
             value: None,
             state: OpcUaClientConnectionState::Faulted,
-            last_seen_ms: Some(now_ms),
+            last_seen_ms: None,
             detail: format!(
                 "OPC UA node '{}' returned unsupported value {variant:?}",
                 point.node_id
@@ -863,7 +862,7 @@ fn sample_from_data_value(
             access: point.access,
             value: None,
             state: OpcUaClientConnectionState::Faulted,
-            last_seen_ms: Some(now_ms),
+            last_seen_ms: None,
             detail: error.to_string(),
         },
     }
@@ -886,16 +885,34 @@ fn opcua_write_answers(
             values.len()
         )));
     }
-    let answers = values.iter().zip(statuses).map(|((point, _), status)| {
-        if status.is_good() {
-            return Ok(());
-        }
-        Err(OpcUaClientBridgeError::validation(format!(
-            "OPC UA node '{}' write returned {status}",
-            point.node_id
-        )))
-    });
+    let answers = values
+        .iter()
+        .zip(statuses)
+        .map(|((point, _), status)| opcua_write_answer(point, *status));
     Ok(answers.collect())
+}
+
+#[cfg(feature = "opcua-wire")]
+fn opcua_write_answer(
+    point: &OpcUaClientPointConfig,
+    status: ::opcua::types::StatusCode,
+) -> Result<(), OpcUaClientBridgeError> {
+    if status == ::opcua::types::StatusCode::Good {
+        return Ok(());
+    }
+    if status.is_good() {
+        return Err(OpcUaClientBridgeError {
+            kind: OpcUaClientBridgeErrorKind::Adjusted,
+            message: format!(
+                "The OPC UA server took another value for node '{}': {status}",
+                point.node_id
+            ),
+        });
+    }
+    Err(OpcUaClientBridgeError::validation(format!(
+        "OPC UA node '{}' write returned {status}",
+        point.node_id
+    )))
 }
 
 fn session_detail(

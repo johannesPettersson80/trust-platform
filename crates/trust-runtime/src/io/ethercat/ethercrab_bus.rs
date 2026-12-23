@@ -410,7 +410,7 @@ impl EthercrabBus {
 #[cfg(all(feature = "ethercat-wire", unix))]
 impl EthercatBus for EthercrabBus {
     fn discover(&mut self, _config: &EthercatConfig) -> Result<EthercatDiscovery, RuntimeError> {
-        self.tx_rx()?;
+        // The layout is mapped already. The first read or write owns the exchange and its error.
         self.discovery_snapshot()
     }
 

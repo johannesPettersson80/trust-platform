@@ -8,16 +8,15 @@
 use trust_runtime_core::fault::{FaultSite, LibraryPart};
 use trust_runtime_core::io_address::IoAddress;
 use trust_runtime_core::memory::Generation;
-use trust_runtime_core::native::change::carry;
 use trust_runtime_core::native::fault_place::{
     fault_code_text, fault_place, library_fault_text, FaultPlace,
 };
 use trust_runtime_core::native::image::{Image, TaskRecord};
-use trust_runtime_core::native::memory::{enum_value, pou_symbol};
+use trust_runtime_core::native::memory::pou_symbol;
 use trust_runtime_core::native::variables::CompiledVariables;
 use trust_runtime_core::trace::replay::{
-    as_requested, differing_outputs, located_address, located_bytes, located_value, names_variable,
-    part_place, path_value, recorded_image, replayed_fault, same_layout, task_names, whole_place,
+    differing_outputs, located_address, located_bytes, located_value, names_variable, part_place,
+    path_value, recorded_image, replay_value, replayed_fault, same_layout, task_names, whole_place,
     PartRefusal, RecordedMemory, ReplayedFault,
 };
 use trust_runtime_core::trace::{
@@ -117,13 +116,19 @@ impl CompiledRuntime {
             // A build laid out otherwise takes the recorded values as an online change carries a
             // running program's into a new one (RU-60, "The start"; specification 44 §12.2).
             let memory = RecordedMemory::new(traced, &trace.start.areas);
-            let events = carry(&memory, self.cycle.program_mut()).map_err(|error| {
-                invalid(format!(
-                    "its start state does not carry into the build: {error}"
-                ))
-            })?;
+            let events = self
+                .cycle
+                .program_mut()
+                .carry_replay_start(&memory)
+                .map_err(|error| {
+                    invalid(format!(
+                        "its start state does not carry into the build: {error}"
+                    ))
+                })?;
             notes.extend(events.iter().map(carried_note));
         }
+        // A trace holds no value of a hierarchical address but its variable's.
+        self.cycle.program_mut().publish_hierarchical();
         // The trace's forces start in effect (RU-60, "The start").
         for force in &trace.start.forces {
             self.apply_change(force, &traced, &mut notes);
@@ -204,14 +209,13 @@ impl CompiledRuntime {
 
     /// Applies a change from outside as the runtime applied it before the recorded cycle (RU-60,
     /// "Each cycle"): a variable's write through the checked write, and a link's or library code's as
-    /// the bytes that it wrote, when the build declares the variable with the recorded type
+    /// the bytes that it wrote, when the variable's type has the recorded one's shape in the build
     /// ([`whole_place`]); a force set or released through
     /// Live Values, which holds it from the cycle's start on; an address's write into the process
     /// image; a method call between the scans; a write of part of a variable as its bytes at their
     /// offset in it, the rest of it as it is, when the build declares the variable with the recorded
-    /// type ([`part_place`]). A recorded value is read by the recorded program's image `traced`,
-    /// and a number is given back as the literal the request gave ([`as_requested`]), which the
-    /// checked write types for the build's variable. A trace names a forced variable by its path, a
+    /// type ([`part_place`]). A recorded value is read by the recorded program's image `traced`
+    /// and converted to the build's type. A trace names a forced variable by its path, a
     /// global's name or an instance member's path as the debugger names it, and Live Values forces
     /// a variable named so through the checked write, which reaches either; the checked write takes
     /// the forced value first, so that a value the build refuses is noted rather than dropped at
@@ -223,14 +227,10 @@ impl CompiledRuntime {
             format!("the build has no {what} {path}: its changes are skipped")
         };
         match &change.kind {
-            ChangeKind::VariableWrite {
-                path,
-                type_name,
-                value,
-            } => {
+            ChangeKind::VariableWrite { path, value, .. } => {
                 // A link's and library code's value comes back byte for byte where the build takes it so.
                 if change.source == ChangeSource::Link
-                    && let Some((area, at)) = whole_place(&image, path, type_name, value.len())
+                    && let Some((area, at)) = whole_place(&image, traced, path, value.len())
                 {
                     let program = self.cycle.program_mut();
                     if !CompiledVariables::write_area_bytes(program, area, at, value) {
@@ -238,7 +238,7 @@ impl CompiledRuntime {
                     }
                     return;
                 }
-                let Some(value) = self.requested(traced, path, value, notes) else {
+                let Some(value) = self.requested(traced, path, value, "write", notes) else {
                     return;
                 };
                 if CompiledVariables::write_named(self.cycle.program_mut(), path, &value).is_err() {
@@ -246,7 +246,7 @@ impl CompiledRuntime {
                 }
             }
             ChangeKind::VariableForce { path, value, .. } => {
-                let Some(value) = self.requested(traced, path, value, notes) else {
+                let Some(value) = self.requested(traced, path, value, "force", notes) else {
                     return;
                 };
                 if CompiledVariables::write_named(self.cycle.program_mut(), path, &value).is_err() {
@@ -269,9 +269,10 @@ impl CompiledRuntime {
                 area,
                 bit,
                 offset,
+                further,
                 bytes,
             } => {
-                let (text, address) = address_change(*area, *bit, *offset, bytes);
+                let (text, address) = address_change(&image, *area, *bit, *offset, further, bytes);
                 let Some((address, value)) = address else {
                     return note_once(notes, &lacks("address", &text));
                 };
@@ -285,9 +286,10 @@ impl CompiledRuntime {
                 area,
                 bit,
                 offset,
+                further,
                 bytes,
             } => {
-                let (text, address) = address_change(*area, *bit, *offset, bytes);
+                let (text, address) = address_change(&image, *area, *bit, *offset, further, bytes);
                 let Some((address, value)) = address else {
                     return note_once(notes, &lacks("address", &text));
                 };
@@ -303,12 +305,16 @@ impl CompiledRuntime {
                 area,
                 bit,
                 offset,
+                further,
                 size,
             } => {
-                let bytes = vec![0; usize::try_from(*size).unwrap_or(1).max(1)];
-                if let (Some(debug), (_, Some((address, _)))) =
-                    (&self.debug, address_change(*area, *bit, *offset, &bytes))
-                {
+                let bytes = [0; 8];
+                let bytes = bytes.get(..(*size as usize).max(1)).unwrap_or_default();
+                let (text, address) = address_change(&image, *area, *bit, *offset, further, bytes);
+                let Some((address, _)) = address else {
+                    return note_once(notes, &lacks("address", &text));
+                };
+                if let Some(debug) = &self.debug {
                     debug.release_io(&address);
                 }
             }
@@ -375,14 +381,13 @@ impl CompiledRuntime {
         }
     }
 
-    /// The value of a recorded write or force of the variable `path`, `bytes` read by the recorded
-    /// program's image `traced`, as the request gave it ([`as_requested`]); none, and a note,
-    /// when the build lacks the variable or the trace's bytes do not read.
+    /// Checks the entire write or force before any part of it can reach the program.
     fn requested(
         &self,
         traced: &Image<'_>,
         path: &str,
         bytes: &[u8],
+        request: &str,
         notes: &mut Vec<String>,
     ) -> Option<Value> {
         if !names_variable(&self.image.image(), path) {
@@ -399,15 +404,11 @@ impl CompiledRuntime {
             );
             return None;
         };
-        // An enumeration's value is the build's value of that name, whose number may be another one, as an
-        // online change carries it (specification 44 §12.2).
-        if let Value::Enum(named) = &value
-            && let Some(declared) =
-                enum_value(&self.image.image(), named.type_name(), named.variant_name())
-        {
-            return Some(declared);
+        let converted = replay_value(traced, &self.image.image(), path, value);
+        if converted.is_none() {
+            note_once(notes, &format!("the build refuses a {request} of {path}"));
         }
-        Some(as_requested(value))
+        converted
     }
 
     /// How the cycle just replayed differs from the recorded `cycle`: its outputs, by the trace's
@@ -475,9 +476,11 @@ fn note_once(notes: &mut Vec<String>, note: &str) {
 /// four and eight bytes as BYTE, WORD, DWORD and LWORD (specification 44 §7.3); none for another
 /// length.
 fn address_change(
+    image: &Image<'_>,
     area: IoArea,
     bit: Option<u8>,
     offset: u32,
+    further: &[u32],
     bytes: &[u8],
 ) -> (String, Option<(IoAddress, Value)>) {
     let area = match area {
@@ -485,29 +488,36 @@ fn address_change(
         IoArea::Output => 'Q',
         IoArea::Memory => 'M',
     };
+    // The components of a hierarchical address stand where a flat one has its byte.
+    let place = further.iter().fold(offset.to_string(), |place, component| {
+        format!("{place}.{component}")
+    });
     let typed = match (bit, bytes) {
-        (Some(bit), [byte]) => Some((format!("%{area}X{offset}.{bit}"), Value::Bool(*byte == 1))),
-        (None, [byte]) => Some((format!("%{area}B{offset}"), Value::Byte(*byte))),
+        (Some(bit), [byte]) => Some((format!("%{area}X{place}.{bit}"), Value::Bool(*byte == 1))),
+        (None, [byte]) => Some((format!("%{area}B{place}"), Value::Byte(*byte))),
         (None, &[a, b]) => Some((
-            format!("%{area}W{offset}"),
+            format!("%{area}W{place}"),
             Value::Word(u16::from_le_bytes([a, b])),
         )),
         (None, &[a, b, c, d]) => Some((
-            format!("%{area}D{offset}"),
+            format!("%{area}D{place}"),
             Value::DWord(u32::from_le_bytes([a, b, c, d])),
         )),
         (None, &[a, b, c, d, e, f, g, h]) => Some((
-            format!("%{area}L{offset}"),
+            format!("%{area}L{place}"),
             Value::LWord(u64::from_le_bytes([a, b, c, d, e, f, g, h])),
         )),
         _ => None,
     };
     match typed {
         Some((text, value)) => {
-            let address = IoAddress::parse(&text).ok().map(|address| (address, value));
+            let address = IoAddress::parse(&text)
+                .ok()
+                .filter(|address| image.has_address(address))
+                .map(|address| (address, value));
             (text, address)
         }
-        None => (format!("%{area}{offset} ({} bytes)", bytes.len()), None),
+        None => (format!("%{area}{place} ({} bytes)", bytes.len()), None),
     }
 }
 

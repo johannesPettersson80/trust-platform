@@ -186,6 +186,19 @@ impl AdsTransport for HostAdsClient {
         }
     }
 
+    fn drain_while_settling(
+        &mut self,
+        settling: &std::collections::BTreeMap<String, u64>,
+        reads: &[AdsReadResult],
+    ) -> Result<Vec<AdsNotificationSample>, AdsTransportError> {
+        match &mut self.backend {
+            HostAdsTransportInner::DirectTcp(transport) => transport.drain_notifications(),
+            HostAdsTransportInner::NativeWindowsRouter(transport) => {
+                transport.drain_while_settling(settling, reads)
+            }
+        }
+    }
+
     fn symbol_version(&mut self) -> Result<u32, AdsTransportError> {
         match &mut self.backend {
             HostAdsTransportInner::DirectTcp(transport) => transport.symbol_version(),

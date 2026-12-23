@@ -63,7 +63,8 @@ fn booted(fixture: &Fixture, platform: TestPlatform) -> (TestRunner<'_>, Vec<Cyc
 /// `hang_action` `fault` and the default watchdog action `safe_halt`: the cycle latches `watchdog
 /// timeout`, the safe outputs follow, the fault is logged at time zero, no scan runs, and a warm
 /// `restart` at 11 ms is taken at the faulted wait's poll at 20 ms, which scans at once: the program's
-/// first scan since the boot, with which its time begins at zero (specification 10 §4.3). Catches a
+/// first scan since the boot, with which its time begins at zero, where the restart began the tasks'
+/// timing too (specification 10 §4.3). Catches a
 /// chip that runs its program again after a hang, as it did, one that faults without the safe
 /// outputs or the fault log, and one that a `restart` cannot recover.
 #[test]
@@ -106,7 +107,6 @@ fn a_boot_after_a_watchdog_reset_stays_faulted_until_a_restart() {
                 mode: RestartMode::Warm,
                 source: RetainSource::Memory,
             },
-            CycleCall::TaskTiming(ms(0)),
             CycleCall::Scan {
                 now: ms(0),
                 deadline: None,

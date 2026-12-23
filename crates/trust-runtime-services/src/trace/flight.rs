@@ -41,6 +41,8 @@ pub struct FlightRecorder {
     joined: bool,
     /// Whether the resource faulted, which ended the recording: its trace is then the fault's.
     fault: bool,
+    /// The supervisor still has to handle the fault of the scan just discarded.
+    held_fault: bool,
     /// The UTC time, in milliseconds, when each recording began ([`Self::began`]).
     began_utc_ms: [i64; 2],
 }
@@ -65,6 +67,7 @@ impl FlightRecorder {
             current: 0,
             joined: false,
             fault: false,
+            held_fault: false,
             began_utc_ms: [0; 2],
         })
     }
@@ -83,6 +86,17 @@ impl FlightRecorder {
         &mut self.recordings[self.current]
     }
 
+    /// A replay cannot run a scan that the debugger held. Start afresh in the reserved memory
+    /// with the next cycle's state, even when the held scan faulted (RU-59).
+    pub fn restart_after_hold(&mut self, failed: bool, utc_ms: i64) {
+        self.joined = false;
+        self.held_fault = failed;
+        let recording = self.recorder();
+        recording.continue_empty();
+        recording.continued = false;
+        self.began(utc_ms);
+    }
+
     /// The cycle ends, faulted with `fault` or not ([`Recorder::end_cycle`]). A faulted cycle ends
     /// the recording, whose trace is then the fault's, ending `faulted`, or `memory_full` when the
     /// faulted cycle did not fit; a fault before the cycle began, as a scan's that fails before
@@ -91,6 +105,7 @@ impl FlightRecorder {
     /// hands over to the other one, emptied in place; the fault's trace starts from a complete one
     /// only, since an out of memory recording lacks the cycle it could not keep.
     pub fn end_cycle(&mut self, fault: Option<CycleFault>) -> FlightCycle {
+        self.held_fault = false;
         let recording = &mut self.recordings[self.current];
         let ended = recording.end_cycle(fault);
         if fault.is_some() {
@@ -134,6 +149,10 @@ impl FlightRecorder {
     /// The resource faulted outside a scan: the recording ends with the cycles before, as the
     /// fault's trace.
     pub fn fault(&mut self) {
+        // The supervisor also reports a failed scan here. Its fault belongs to the discarded scan.
+        if core::mem::take(&mut self.held_fault) {
+            return;
+        }
         self.fault = true;
         self.recordings[self.current].finish(TraceEnd::Faulted);
     }

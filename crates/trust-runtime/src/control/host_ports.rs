@@ -165,6 +165,10 @@ impl ResourcePort for ControlState {
         self.resource.pause()
     }
 
+    fn pause_waits(&self) -> bool {
+        self.resource.pause_waits()
+    }
+
     fn resume_resource(&self) -> Result<(), CommandSendError> {
         self.resource.resume()
     }

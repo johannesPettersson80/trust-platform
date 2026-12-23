@@ -5,3 +5,6 @@
   off, so that a stop could start a pump behind it.
 - A link that a `Comm.Link` switched off is on again once an online change has removed the last such block.
   It stayed off until the next start.
+- `Enable` of a `Comm.Link` counts before the drivers read their inputs. The first cycle after a link was
+  switched on again wrote outputs worked out from the old inputs, and the first cycle after it was switched
+  off still read the device.

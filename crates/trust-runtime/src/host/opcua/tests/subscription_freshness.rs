@@ -15,10 +15,14 @@ fn point_state(bridge: &OpcUaClientBridge, var: &str) -> OpcUaClientConnectionSt
 }
 
 /// Publishes a notification of `point` whose status is not good, as the wire transport reports
-/// one: the point is stale, without a value or a time.
-fn emit_bad_status(transport: &MockOpcUaClientTransport, point: &OpcUaClientPointConfig) {
+/// one. The point is stale without a new value or a new time for its last good value.
+pub(super) fn emit_bad_status(
+    transport: &MockOpcUaClientTransport,
+    point: &OpcUaClientPointConfig,
+    at_ms: u64,
+) {
     let sink = transport.sink.as_ref().expect("event sink");
-    assert!(sink.publish_sample(OpcUaClientSample {
+    let sample = OpcUaClientSample {
         var: point.var.clone(),
         node_id: point.node_id.clone(),
         data_type: point.data_type,
@@ -30,7 +34,99 @@ fn emit_bad_status(transport: &MockOpcUaClientTransport, point: &OpcUaClientPoin
             "OPC UA node '{}' subscription returned BadSensorFailure",
             point.node_id
         ),
-    }));
+    };
+    assert!(sink.publish_sample_at(sample, at_ms));
+}
+
+/// Every point keeps its newest report. A fixed queue would lose the 257th point's stop,
+/// and taking the reports in name order would hide earlier changes behind a later one.
+#[test]
+fn a_burst_of_changes_keeps_the_last_report_of_every_point() {
+    let points: Vec<_> = (1..=257)
+        .map(|index| {
+            opcua_point(
+                &format!("run{index}"),
+                &format!("ns=2;i={index}"),
+                OpcUaDataType::Boolean,
+                OpcUaClientPointAccess::Read,
+            )
+        })
+        .collect();
+    let shared = OpcUaSharedClientCache::new(&points);
+    let mut worker = OpcUaClientWorker::new(
+        opcua_connection(points.clone()),
+        MockOpcUaClientTransport::default(),
+        shared.clone(),
+    );
+    worker.tick(0).expect("connect");
+    for batch in points.chunks(256) {
+        for point in batch {
+            worker
+                .transport_mut()
+                .emit_sample(point, Value::Bool(true), 1);
+        }
+        worker.tick(1).expect("initial values");
+    }
+    assert_eq!(shared.snapshot().values["run257"], Value::Bool(true));
+
+    let server = worker.transport_mut();
+    for (point, at) in points.iter().zip(2..) {
+        server.emit_sample(point, Value::Bool(false), at);
+    }
+    for _ in 0..1_000 {
+        server.emit_sample(&points[0], Value::Bool(true), 259);
+    }
+    server.emit_sample(&points[0], Value::Bool(false), 259);
+    server.emit_heartbeat(260);
+    worker.tick(260).expect("all changes");
+    let snapshot = shared.snapshot();
+    assert_eq!(snapshot.values.len(), 257);
+    assert!(snapshot
+        .values
+        .values()
+        .all(|value| *value == Value::Bool(false)));
+    assert_eq!(snapshot.last_seen_ms, Some(260));
+    assert_eq!(snapshot.point_statuses[0].last_seen_ms, Some(259));
+}
+
+/// Reports count in arrival order. Dating the bad report at the worker's turn at 120 ms would
+/// discard the other point's good value of 101 ms.
+#[test]
+fn a_bad_report_cannot_hide_a_later_value_in_the_same_turn() {
+    let storage = storage_with_opcua_globals(vec![("a", Value::Int(0)), ("b", Value::Int(0))]);
+    let points = [("a", "ns=2;i=2"), ("b", "ns=2;i=3")].map(|(var, node)| {
+        opcua_point(
+            var,
+            node,
+            OpcUaDataType::Int16,
+            OpcUaClientPointAccess::Read,
+        )
+    });
+    let (bridge, mut worker) = OpcUaClientBridge::with_transport(
+        opcua_connection(points.to_vec()),
+        MockOpcUaClientTransport::default(),
+        opcua_bindings(&storage, &points),
+    )
+    .expect("the bridge");
+    worker.tick(0).expect("connect");
+    worker
+        .transport_mut()
+        .emit_sample(&points[0], Value::Int(1), 90);
+    worker.tick(90).expect("the last good value");
+    emit_bad_status(worker.transport(), &points[0], 100);
+    worker
+        .transport_mut()
+        .emit_sample(&points[1], Value::Int(7), 101);
+    worker.tick(120).expect("the two reports");
+
+    let snapshot = bridge.snapshot();
+    assert_eq!(snapshot.values.get("b"), Some(&Value::Int(7)));
+    assert_eq!(snapshot.last_seen_ms, Some(101));
+    assert_eq!(snapshot.point_statuses[0].last_seen_ms, Some(90));
+    assert_eq!(
+        snapshot.point_statuses[0].state,
+        OpcUaClientConnectionState::Stale
+    );
 }
 
 /// The subscription's heartbeat keeps a steady subscription live. The server reports `line1_temp`
@@ -178,7 +274,7 @@ fn a_point_its_server_reports_bad_is_stale_alone() {
         .transport_mut()
         .emit_sample(&level, Value::Real(3.0), 10);
     worker.tick(10).expect("the values");
-    emit_bad_status(worker.transport(), &level);
+    emit_bad_status(worker.transport(), &level, 20);
     worker.tick(20).expect("the bad status");
 
     assert_eq!(bridge.state(), OpcUaClientConnectionState::Connected);

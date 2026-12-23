@@ -144,3 +144,66 @@ END_PROGRAM
         }
     }
 }
+
+/// Specification 48 Appendix C. A cold restart clears Guard but leaves its input TRUE.
+/// A replay reconstructs that address from Guard in the start state. Recording FALSE there
+/// would give the first scan a different output even with the same program.
+#[test]
+fn a_recording_starts_with_the_hierarchical_input_the_first_scan_samples() {
+    use trust_runtime::control::{new_traces, FlightSettings};
+    use trust_runtime::error::RuntimeError;
+    use trust_runtime::RestartMode;
+    use trust_runtime_core::native::image::Image;
+    use trust_runtime_core::native::variables::CompiledVariables;
+    use trust_runtime_core::trace::decode;
+    use trust_runtime_core::trace::replay::{recorded_image, RecordedMemory};
+    use trust_runtime_services::trace::requests::{TraceName, TraceState};
+
+    let mut harness = TestHarness::from_source(
+        "PROGRAM Main
+VAR
+    Guard AT %IX1.2.3 : BOOL;
+    Seen AT %QX0.0 : BOOL;
+    Count : INT;
+    Result : INT;
+END_VAR
+Seen := Guard;
+Count := Count + 1;
+Result := 10 / (2 - Count);
+END_PROGRAM",
+    )
+    .expect("the program compiles");
+    harness
+        .set_direct_input("%IX1.2.3", Value::Bool(true))
+        .unwrap();
+    activate(&mut harness);
+    harness
+        .restart(RestartMode::Cold)
+        .expect("restart in place");
+    harness.assert_eq("Guard", Value::Bool(false));
+    let traces = new_traces();
+    harness
+        .runtime_mut()
+        .set_flight_recorder(Some(FlightSettings {
+            cycles: 3,
+            traces: traces.clone(),
+            runtime_id: "test".into(),
+            files: None,
+        }));
+    activate(&mut harness);
+    assert_eq!(at(&harness, "%QX0.0"), Value::Bool(true));
+    harness.advance_time(Duration::from_millis(10));
+    assert_eq!(harness.cycle().errors, [RuntimeError::DivisionByZero]);
+
+    let slot = traces.lock().expect("the fault trace");
+    let TraceState::Ended { bytes, .. } = slot.state(TraceName::Fault) else {
+        panic!("the second cycle must end the recording");
+    };
+    let mut file = vec![0; bytes];
+    assert_eq!(slot.part(TraceName::Fault, 0, &mut file), Some(bytes));
+    let trace = decode(&file).expect("the trace reads").trace;
+    assert_eq!(trace.cycles[0].outputs, [1]);
+    let image = recorded_image(&trace).expect("the recorded tables");
+    let memory = RecordedMemory::new(Image::parse(&image).unwrap(), &trace.start.areas);
+    assert_eq!(memory.read_named("Main.Guard"), Ok(Value::Bool(true)));
+}

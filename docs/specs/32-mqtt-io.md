@@ -276,11 +276,17 @@ A variable that a `write` mapping publishes is an output like any other: a cycle
 that fails before its outputs go to the drivers hands nothing over, and a safe
 state that is written then keeps the value of the last completed cycle
 ([11-runtime-engine.md](11-runtime-engine.md) §6.6), also right after an online
-change, before the changed program's first cycle. Two kinds of variables differ
-then: one that the change declares at a `%Q` address has what the output image
-holds there, as every variable with an address does, and one to which the change
-gave another representation, such as a `DINT` in place of an `INT`, has the value
-that the change gave it.
+change, before the changed program's first cycle. A variable of another type then,
+such as a `DINT` in place of an `INT`, has that value as the change converts a
+value (specification 44 §12.2), an enumeration's by its name, and the value that
+the change gave the variable when the new type does not hold it. A variable that
+the change declares at a `%Q` address has what the output image holds there, as
+every variable with an address does.
+
+A driver whose link the program switched off keeps the value that it took last
+itself, whatever other drivers publish of the same variable (specification 42 §4
+item 6): converted for a variable of another type, 0 when the new type does not
+hold it, and at a `%Q` address that the change gives the variable too.
 
 An online change resolves the mappings again for the changed program and refuses
 the change when one of them does not resolve
@@ -371,6 +377,10 @@ scan-cycle reads and writes use bounded in-memory snapshot/handoff state. A
 broker outage, absent inbound message, pending publish, or reconnect attempt
 cannot block the scheduler indefinitely or hold the PLC at scan zero.
 
+The scan takes every whole message in the queue, even if the connection has
+closed or opened again. Only an unfinished packet is lost when the connection
+ends.
+
 When one raw-input worker operation drains multiple messages, the newest payload
 is the authoritative snapshot. Reconnection uses a nonzero bounded backoff and
 cannot busy-loop. While a session is connected, the client sends a PINGREQ
@@ -405,8 +415,9 @@ accepted message, or the subscription when no message was accepted since, is
 more than `stale_after_ms` old, which suits a topic that publishes cyclically or
 a heartbeat. The age is the driver's: a message accepted on any of its input
 topics renews it for all of them. A read without a new message is also stale
-while the broker has refused a subscription of the driver, and it keeps the
-condition of a message that did not convert until a later message converts. Stale
+while the broker has refused a subscription of the driver. A conversion error
+stays until a later message converts, even across a reconnect or an online
+change. If the change removes the mapping, its error goes with it. Stale
 input is reported under the policy below, but a connected session stays
 connected, starts no backoff and keeps publishing outputs.
 

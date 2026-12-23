@@ -19,12 +19,11 @@ pub fn build_program_image(
     for_this_computer: bool,
 ) -> anyhow::Result<BundleBuildReport> {
     use crate::native::{
-        build_project_with_language, debug_hooks, language_profile, project_key, sign, triple,
-        Options,
+        debug_hooks, language_profile, project_key, sign, triple, Options, ProjectBuild,
     };
+    use trust_runtime_core::deployment::sha256;
     // Held to the end of the build: another build of the project waits (specification 11 §6.8.1d).
-    let _lock = crate::native::lock_project_build(bundle_root)
-        .with_context(|| format!("lock the build of {}", bundle_root.display()))?;
+    let locked = ProjectBuild::lock(bundle_root)?;
     let layout = inspect_project_layout(bundle_root, sources)?;
     let files = collect_project_sources_labelled(bundle_root, sources)?;
     if files.is_empty() {
@@ -38,10 +37,9 @@ pub fn build_program_image(
     let build_folder = bundle_root.join("build");
     let work = build_folder.join("native").join(triple(target));
     // With the project's Rust crate when it declares Rust POUs (specification 48 §9).
-    let mut built = build_project_with_language(
-        bundle_root,
+    let mut built = locked.build(
         &files,
-        &[],
+        sources,
         &Options {
             target,
             hooks: debug,
@@ -108,10 +106,12 @@ pub fn build_program_image(
         "target": triple(target),
         "debug": debug,
         "image": image.display().to_string(),
+        "image_sha256": hex::encode(sha256(&built.image)),
         "image_bytes": built.image.len(),
         "signer": signer,
         "record": record.display().to_string(),
         "install": install.display().to_string(),
+        "install_sha256": hex::encode(sha256(&container)),
         "memory_figure": {
             "areas": figure.areas,
             "stack": figure.stack,

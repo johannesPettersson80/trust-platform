@@ -25,7 +25,9 @@ pub fn run_simulator(project: PathBuf) -> anyhow::Result<()> {
     // The simulator starts no I/O driver (below), so a project whose `io.toml` enables a physical
     // one runs as any other; `run --simulation`, whose drivers run, refuses it.
     let SimulationPlan {
-        warning, controller, ..
+        warning,
+        controller,
+        ..
     } = simulation_plan(Some(&bundle), true, 1)?;
     runtime.set_simulation_enabled(true);
 
@@ -36,7 +38,7 @@ pub fn run_simulator(project: PathBuf) -> anyhow::Result<()> {
     let identify = trust_runtime::io::IdentifyHandle::new();
     let io_snapshot = Arc::new(Mutex::new(None));
     let io_snapshot_seen_ms = Arc::new(std::sync::atomic::AtomicU64::new(0));
-    debug.set_local_io_slot(Arc::clone(&io_snapshot));
+    debug.set_local_io_slot(Arc::clone(&io_snapshot), Arc::clone(&io_snapshot_seen_ms));
     let event_capacity = bundle.runtime.event_store_capacity();
     let events = Arc::new(Mutex::new(VecDeque::with_capacity(event_capacity + 1)));
     {

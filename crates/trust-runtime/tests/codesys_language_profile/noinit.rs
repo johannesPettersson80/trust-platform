@@ -177,3 +177,94 @@ fn a_restart_runs_a_noinit_instances_fb_init_and_gives_the_instance_back() {
         (Some(Value::Int(102)), Some(Value::Int(1)))
     );
 }
+
+// Specification 10 §4.8. Each Count survives both restarts at its own offset. Keeping the
+// entire array would also keep Session. Only the ten marked fields need hidden symbols.
+#[test]
+fn noinit_keeps_each_meter_in_an_array_and_in_nested_arrays_of_structures() {
+    use trust_runtime_core::native::image::SymbolRecord;
+
+    let source = "
+FUNCTION_BLOCK FB_Plain
+VAR_OUTPUT Count : DINT; END_VAR
+END_FUNCTION_BLOCK
+
+FUNCTION_BLOCK FB_Meter
+VAR_INPUT
+    StepSize : DINT;
+END_VAR
+VAR_OUTPUT
+    {attribute 'noinit'}
+    Count : DINT;
+    Session : DINT;
+END_VAR
+Count := Count + StepSize;
+Session := Session + 1;
+END_FUNCTION_BLOCK
+
+TYPE Rack :
+STRUCT
+    Tag : INT;
+    Cells : ARRAY[6..7] OF FB_Meter;
+END_STRUCT
+END_TYPE
+
+PROGRAM Main
+VAR
+    Meters : ARRAY[1..2] OF FB_Meter;
+    Racks : ARRAY[2..3,4..5] OF Rack;
+    Spare : ARRAY[1..1024] OF FB_Plain;
+    First, Second, Nested, Fresh : DINT;
+END_VAR
+Meters[1](StepSize := 1);
+Meters[2](StepSize := 2);
+Racks[3,4].Cells[7](StepSize := 5);
+First := Meters[1].Count;
+Second := Meters[2].Count;
+Nested := Racks[3,4].Cells[7].Count;
+Fresh := Racks[3,4].Cells[7].Session;
+END_PROGRAM
+";
+    let mut harness = codesys_run(source, 0);
+    harness.runtime().with_program_view(|program| {
+        let image = program.program_image();
+        let symbols = image.table::<SymbolRecord>().expect("the symbol table");
+        let mut indexed = Vec::new();
+        for symbol in symbols.iter() {
+            let name = image.string(symbol.display).expect("a display name");
+            if name.contains('[') {
+                assert!(symbol.noinit && symbol.hidden, "{name}");
+                indexed.push(name);
+            }
+        }
+        assert_eq!(
+            indexed,
+            [
+                "Main.Meters[1].Count",
+                "Main.Meters[2].Count",
+                "Main.Racks[2,4].Cells[6].Count",
+                "Main.Racks[2,4].Cells[7].Count",
+                "Main.Racks[2,5].Cells[6].Count",
+                "Main.Racks[2,5].Cells[7].Count",
+                "Main.Racks[3,4].Cells[6].Count",
+                "Main.Racks[3,4].Cells[7].Count",
+                "Main.Racks[3,5].Cells[6].Count",
+                "Main.Racks[3,5].Cells[7].Count",
+            ]
+        );
+    });
+    let scan = |harness: &mut TestHarness, expected: [i32; 4]| {
+        let cycle = harness.cycle();
+        assert!(cycle.errors.is_empty(), "{:?}", cycle.errors);
+        assert_eq!(
+            ["First", "Second", "Nested", "Fresh"].map(|name| harness.get_output(name)),
+            expected.map(|value| Some(Value::DInt(value)))
+        );
+    };
+    scan(&mut harness, [1, 2, 5, 1]);
+    scan(&mut harness, [2, 4, 10, 2]);
+    harness.restart(RestartMode::Cold).expect("cold restart");
+    scan(&mut harness, [3, 6, 15, 1]);
+    harness.restart(RestartMode::Warm).expect("warm restart");
+    scan(&mut harness, [4, 8, 20, 1]);
+}

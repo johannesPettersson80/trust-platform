@@ -78,8 +78,9 @@ pub(super) struct HostedCompiledScan<'a> {
     /// Whether the program drives physical I/O, so that a Control Studio commit needs the approval
     /// its request carries (specification 35 A2.4).
     pub(super) physical_target: bool,
-    /// The program's `Comm.Link` blocks and the drivers whose links they show (specification 42);
-    /// none in a replay, which writes back what the blocks showed (specification 42 §4 item 10).
+    /// The program's `Comm.Link` blocks and the drivers whose links they switch and show
+    /// (specification 42); none in a replay, which writes back what the blocks showed (specification
+    /// 42 §4 item 10).
     pub(super) links: Option<&'a mut LinkSubsystem>,
     /// The program's socket blocks (specification 49); none in a replay, which has no
     /// network (specification 49 §11).
@@ -147,8 +148,36 @@ impl HostedCompiledScan<'_> {
     }
 }
 
+/// The I/O snapshot after a safe state drove the outputs of `images` (specification 11, "Safe state
+/// in the reads"): these outputs, with the number, the inputs, the memory and the outputs that no driver
+/// takes of `last`, the snapshot of the last scan that completed.
+pub(super) fn safe_state_snapshot(
+    last: IoSnapshot,
+    bindings: &[PreparedIoBinding],
+    binding_names: &[Option<SmolStr>],
+    images: &FlatImages,
+    debug: &DebugControl,
+) -> IoSnapshot {
+    let now = io_snapshot(bindings, binding_names, 0, images, debug);
+    // No driver takes the output at a hierarchical address (specification 44 §5.6), so the safe state
+    // changes none, and `images` can hold what a scan that failed gave it.
+    let shown = |entry: IoSnapshotEntry| {
+        if entry.address.path.len() <= 1 {
+            return entry;
+        }
+        let same = |old: &&IoSnapshotEntry| old.address == entry.address && old.name == entry.name;
+        last.outputs.iter().find(same).cloned().unwrap_or(entry)
+    };
+    IoSnapshot {
+        outputs: now.outputs.into_iter().map(shown).collect(),
+        forced: now.forced,
+        safe_state: true,
+        ..last
+    }
+}
+
 /// The I/O snapshot of the scan `cycle` that ended: each binding's value read from the process
-/// images the scan left, with the forced addresses.
+/// images the scan left, with the addresses whose forces held in the scan.
 pub(super) fn io_snapshot(
     bindings: &[PreparedIoBinding],
     binding_names: &[Option<SmolStr>],
@@ -158,14 +187,12 @@ pub(super) fn io_snapshot(
 ) -> IoSnapshot {
     let mut snapshot = IoSnapshot {
         scan: Some(cycle),
-        forced: debug
-            .forced_snapshot()
-            .io
-            .into_iter()
-            .map(|(address, _)| address)
-            .collect(),
         ..IoSnapshot::default()
     };
+    debug.with_forces(&mut |_, io| {
+        let forced = io.iter().map(|(address, _)| address.clone());
+        snapshot.forced = forced.collect();
+    });
     for (binding, name) in bindings.iter().zip(binding_names) {
         // The image holds the bits; the binding's codec gives them the variable's type, as the
         // snapshot of a chip decodes them.
@@ -259,7 +286,7 @@ impl CycleHooks for HostedCompiledScan<'_> {
                     });
                 }
             }
-            CyclePhase::BackgroundStart => {
+            CyclePhase::BackgroundStart(_) => {
                 if let Some(debugger) = self.debugger {
                     debugger.set_thread(self.background_thread());
                 }
@@ -274,28 +301,12 @@ impl CycleHooks for HostedCompiledScan<'_> {
                     self.metrics.record_call("program", name, start.elapsed());
                 }
             }
-            CyclePhase::AfterOutputSample => {
-                let held = self
-                    .debug
-                    .as_ref()
-                    .map_or(
-                        std::time::Duration::ZERO,
-                        DebugControl::watchdog_pause_elapsed,
-                    )
-                    .saturating_sub(self.held_at_start);
-                if self
-                    .output_deadline
-                    .map(|deadline| deadline.checked_add(held).unwrap_or(deadline))
-                    .is_some_and(|deadline| Instant::now() >= deadline)
-                {
-                    return Err(RuntimeError::WatchdogTimeout);
-                }
-                // The scan's I/O snapshot reaches Live Values, the recordings and the experiments
-                // once, at the scan's end (`CompiledRuntime::execute_cycle`).
-            }
+            // The scan's I/O snapshot reaches Live Values, the recordings and the experiments once, at the
+            // scan's end (`CompiledRuntime::execute_cycle`).
             CyclePhase::BeforeInputSample
             | CyclePhase::BackgroundEnd
             | CyclePhase::BeforeOutputSample
+            | CyclePhase::AfterOutputSample
             | CyclePhase::CycleEnd => {}
         }
         Ok(())
@@ -336,7 +347,15 @@ impl CycleHooks for HostedCompiledScan<'_> {
             let recordings = recordings(&mut self.trace, &mut self.flight);
             debug.apply_compiled_live_values(point, self.generation, variables, now, recordings)?;
         }
+        let now_ms = u64::try_from(now.as_millis()).unwrap_or(0);
         if point == CompiledAccessPoint::CycleStart {
+            // What the program's `Comm.Link` blocks switched in the last scan counts before the
+            // drivers read their inputs (specification 42, §4 item 6).
+            if let Some(links) = self.links.as_deref_mut() {
+                let now_ms = i64::try_from(now_ms).unwrap_or(i64::MAX);
+                let mut drivers = lock_drivers(self.drivers);
+                links.switch_links(&Access(&mut *variables), &mut drivers, now_ms);
+            }
             if let Some(session) = self.trace.as_deref_mut() {
                 let (recorder, pending) = session.shared.recorder_and_start();
                 take_forces(recorder, pending, self.debug.as_ref(), variables);
@@ -351,7 +370,6 @@ impl CycleHooks for HostedCompiledScan<'_> {
                 );
             }
         }
-        let now_ms = u64::try_from(now.as_millis()).unwrap_or(0);
         match point {
             // Control Studio commits a pending parameter set or controller transfer at the start of
             // the task that runs its controller, and confirms or reverts it once the task has run,
@@ -377,14 +395,18 @@ impl CycleHooks for HostedCompiledScan<'_> {
             CompiledAccessPoint::AfterInputs => self.take_from_links(variables, now, now_ms),
             CompiledAccessPoint::AfterExchange => self.end_the_exchange(variables, now, now_ms),
             CompiledAccessPoint::LinkOutputs => {
+                self.outputs_in_time()?;
                 capture_output_tags(self.tags, self.extra, &*variables)?;
                 if let Some(s7) = self.s7.as_deref_mut() {
                     s7.capture_outputs(&*variables);
                 }
+                self.outputs_in_time()?;
                 self.ads.capture_outputs_compiled(variables, now_ms)?;
+                self.outputs_in_time()?;
                 if let Some(enip) = self.enip.as_deref_mut() {
                     enip.capture_outputs_compiled(variables)?;
                 }
+                self.outputs_in_time()?;
                 self.opcua.capture_outputs_compiled(variables, now_ms)
             }
             // A variable that an MQTT tag fills keeps its own value while no message came
@@ -395,6 +417,26 @@ impl CycleHooks for HostedCompiledScan<'_> {
             }
             CompiledAccessPoint::BeforeOutputs | CompiledAccessPoint::HoldEnd => Ok(()),
         }
+    }
+
+    /// The deadline is moved by the time that the debugger held the scan.
+    fn outputs_in_time(&self) -> Result<(), RuntimeError> {
+        let held = self
+            .debug
+            .as_ref()
+            .map_or(
+                std::time::Duration::ZERO,
+                DebugControl::watchdog_pause_elapsed,
+            )
+            .saturating_sub(self.held_at_start);
+        let expired = self
+            .output_deadline
+            .map(|deadline| deadline.checked_add(held).unwrap_or(deadline))
+            .is_some_and(|deadline| Instant::now() >= deadline);
+        if expired {
+            return Err(RuntimeError::WatchdogTimeout);
+        }
+        Ok(())
     }
 
     fn records_changes(&self) -> bool {
@@ -572,7 +614,6 @@ impl HostedCompiledScan<'_> {
         if self.trace.is_none() && self.flight.is_none() {
             return;
         }
-        let held = matches!(phase, CyclePhase::CycleEnd) && self.held_in_scan();
         let cycle = self.cycle;
         match phase {
             CyclePhase::CycleStart => {
@@ -588,7 +629,7 @@ impl HostedCompiledScan<'_> {
                 }
                 readings::arm();
             }
-            CyclePhase::TaskStart(index) => {
+            CyclePhase::TaskStart(index) | CyclePhase::BackgroundStart(index) => {
                 let task = u32::try_from(index).unwrap_or(u32::MAX);
                 recordings(&mut self.trace, &mut self.flight)
                     .each(|recorder| recorder.activation(task, now.as_nanos()));
@@ -596,31 +637,31 @@ impl HostedCompiledScan<'_> {
             // The output image is the scan's own here (`CycleHooks::on_compiled_phase`).
             CyclePhase::AfterOutputSample => recordings(&mut self.trace, &mut self.flight)
                 .each(|recorder| recorder.outputs(&images.outputs)),
-            // A breakpoint or a step that held this scan ends a recording on demand `paused` with
-            // the cycles before; the held cycle is not one a replay could run (specification 48
-            // RU-59). The flight recorder starts again after the scan.
-            CyclePhase::CycleEnd if held => {
-                take_readings(recordings(&mut self.trace, &mut self.flight));
-                if let Some(session) = self.trace.as_deref_mut() {
-                    session.shared.recorder().finish(TraceEnd::Paused);
-                }
-                if let Some(session) = self.flight.as_deref_mut() {
-                    session.rearm_pending = true;
-                }
-            }
-            CyclePhase::CycleEnd => {
-                take_readings(recordings(&mut self.trace, &mut self.flight));
-                if let Some(session) = self.trace.as_deref_mut() {
-                    session.shared.recorder().end_cycle(None);
-                }
-                // A recording that took over takes its start state once the scan has returned.
-                if let Some(session) = self.flight.as_deref_mut()
-                    && session.recorder.end_cycle(None) == FlightCycle::StartDue
-                {
-                    session.handover_pending = true;
-                }
-            }
+            CyclePhase::CycleEnd => self.end_recorded_cycle(None),
             _ => {}
+        }
+    }
+
+    /// A replay cannot run a scan the debugger held, however it ended (RU-59).
+    pub(super) fn end_recorded_cycle(
+        &mut self,
+        fault: Option<trust_runtime_core::trace::CycleFault>,
+    ) {
+        take_readings(recordings(&mut self.trace, &mut self.flight));
+        let held = self.held_in_scan();
+        if let Some(session) = self.trace.as_deref_mut() {
+            if held {
+                session.shared.recorder().finish(TraceEnd::Paused);
+            } else {
+                session.shared.recorder().end_cycle(fault);
+            }
+        }
+        if let Some(session) = self.flight.as_deref_mut() {
+            if held {
+                session.rearm_pending = true;
+            } else if session.recorder.end_cycle(fault) == FlightCycle::StartDue {
+                session.handover_pending = true;
+            }
         }
     }
 
@@ -636,13 +677,8 @@ impl HostedCompiledScan<'_> {
 /// The start state of a recording's first cycle, while it is `pending`: each area before the
 /// cycle's writes.
 fn take_start(recorder: &mut Recorder, pending: bool, variables: &dyn CompiledVariables) {
-    if !pending {
-        return;
-    }
-    for id in 1..=6 {
-        if let Some(area) = recorder.start_area(id) {
-            variables.read_area_bytes(id, 0, area);
-        }
+    if pending {
+        recorder.start_memory(variables);
     }
 }
 
@@ -752,10 +788,8 @@ mod tests {
             },
         }];
         let names = [Some(SmolStr::new("Vat.RegState"))];
-        let images = FlatImages {
-            memory: vec![0xFE, 0xFF],
-            ..FlatImages::default()
-        };
+        let mut images = FlatImages::default();
+        images.memory = vec![0xFE, 0xFF];
         let snapshot = io_snapshot(&bindings, &names, 7, &images, &DebugControl::new());
         assert_eq!(snapshot.scan, Some(7));
         assert!(matches!(

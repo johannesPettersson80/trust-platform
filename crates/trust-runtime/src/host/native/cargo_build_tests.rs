@@ -144,6 +144,48 @@ fn the_compiler_knows_each_librarys_files_by_the_librarys_place() {
 }
 
 #[test]
+fn a_build_with_only_a_library_uses_the_projects_configuration() {
+    // RU-75 always takes the project's configuration. Catches a library-only build that
+    // leaves out that folder or takes the library's configuration instead.
+    let root = trust_test_support::unique_temp_path("library-configuration");
+    let sdk = root.join("sdk");
+    std::fs::create_dir_all(&sdk).expect("an SDK folder");
+    let toolchain = Toolchain {
+        rustc: root.join("unused"),
+        linker: root.join("unused"),
+        libraries: root.clone(),
+        version: String::new(),
+        cargo: Some(root.join("unused")),
+        sdk: Some(sdk),
+        macros: None,
+        vendor: None,
+        cargo_home: root.join("home"),
+    };
+    let config = root.join(".cargo/config.toml");
+    std::fs::create_dir_all(root.join(".cargo")).expect("the configuration folder");
+    std::fs::write(&config, "[source").expect("a broken configuration");
+    let libraries = [LibraryCrate {
+        library: "Comm".into(),
+        folder: root.join("comm/native"),
+        project: root.clone(),
+        label: "comm/native".into(),
+        sources: root.join("comm/src"),
+        package: "comm".into(),
+        name: "comm".into(),
+        families: Vec::new(),
+    }];
+    let crates = Crates {
+        project: None,
+        libraries: &libraries,
+    };
+    let built = write_package(&toolchain, "", Target::Wasm, &root.join("work"), crates);
+    let Err(NativeError::Compile(message)) = built else {
+        panic!("the project's broken configuration must stop the build");
+    };
+    assert!(message.contains(&config.display().to_string()), "{message}");
+}
+
+#[test]
 fn a_folder_given_to_cargo_is_absolute_and_plain() {
     // The build's cargo runs in the build's own folder. Catches a crate named as the project names it
     // (`rust` of a project `.`), which cargo would look for below that folder, and one whose `..` stays

@@ -1,8 +1,8 @@
 //! The Live Values of a compiled program at its scan's boundaries (specification 44 §13.3;
 //! specification 13, Live Values mutation lifetime), against a stand-in program that records each
-//! write it takes and refuses what it does not hold: the variables `MAIN.SPEED` and `MAIN.COUNT`,
-//! the retained `@program/Main/Hours`, the member `PRESET` of the instance whose symbol is 4, and
-//! the first two bytes of each process image.
+//! write it takes and refuses what it does not hold: the variables `MAIN.SPEED` and `MAIN.COUNT`, up to
+//! 100, the retained `@program/Main/Hours`, the member `PRESET` of the instance whose symbol is 4, and
+//! the first two bytes of each process image, a bit of which takes a `BOOL`.
 
 use alloc::format;
 use alloc::string::{String, ToString};
@@ -10,7 +10,7 @@ use alloc::vec;
 use alloc::vec::Vec;
 
 use trust_runtime_core::error::RuntimeError;
-use trust_runtime_core::io_address::IoAddress;
+use trust_runtime_core::io_address::{IoAddress, IoSize};
 use trust_runtime_core::memory::{FrameId, Generation, InstanceId, IoArea};
 use trust_runtime_core::native::image::Image;
 use trust_runtime_core::native::reflect::Located;
@@ -43,6 +43,9 @@ impl CompiledVariables for Program {
     fn write_named(&mut self, name: &str, value: &Value) -> Result<(), RuntimeError> {
         if !matches!(name, "MAIN.SPEED" | "MAIN.COUNT") {
             return Err(RuntimeError::UndefinedVariable(name.into()));
+        }
+        if matches!(value, Value::Int(value) if *value > 100) {
+            return Err(RuntimeError::Overflow);
         }
         self.written.push((name.to_string(), value.clone()));
         Ok(())
@@ -78,6 +81,9 @@ impl CompiledVariables for Program {
     fn write_image(&mut self, address: &IoAddress, value: Value) -> Result<(), RuntimeError> {
         if address.byte > 1 {
             return Err(RuntimeError::IoAddress("outside the image".into()));
+        }
+        if address.size == IoSize::Bit && !matches!(value, Value::Bool(_)) {
+            return Err(RuntimeError::TypeMismatch);
         }
         self.written.push((format!("{address:?}"), value));
         Ok(())
@@ -437,7 +443,7 @@ impl WriteSink for Recorded {
 
     fn forced(&mut self, effect: ForceEffect<'_>, _variables: &dyn CompiledVariables) {
         self.0.push(match effect {
-            ForceEffect::VariableSet(target) => format!("set {target:?}"),
+            ForceEffect::VariableSet(target, _) => format!("set {target:?}"),
             ForceEffect::VariableReleased(target) => format!("released {target:?}"),
             ForceEffect::AddressSet(address, value) => format!("set {address:?} {value:?}"),
             ForceEffect::AddressReleased(address) => format!("released {address:?}"),
@@ -454,8 +460,8 @@ fn a_force_change_is_reported_once_as_the_cycle_start_leaves_it() {
     // Specification 48 RU-59: a cycle trace records a force where it is set or released, once, as
     // the cycle start leaves it. Between two cycle starts, MAIN.SPEED is forced at 5; MAIN.COUNT is
     // forced and released; MAIN.NOTHING, which the program does not hold, is forced; %QW0 is forced
-    // at 9 and then at 10. The cycle start refuses NOTHING, then reports, in the order of each
-    // target's last change: SPEED set, COUNT released, %QW0 set at 10. It does not report NOTHING's
+    // at 9 and then at 10. The cycle start refuses NOTHING, then reports COUNT released,
+    // SPEED set and %QW0 set at 10. It does not report NOTHING's
     // set, which never took effect. The next cycle start reports nothing, though the forces still
     // hold, and lost changes are reported. Catches a force reported in each cycle it holds, a change
     // reported twice, an earlier value reported, and a refused force reported as set.
@@ -488,8 +494,8 @@ fn a_force_change_is_reported_once_as_the_cycle_start_leaves_it() {
         sink.0,
         vec![
             "refused MAIN.NOTHING".to_string(),
-            format!("set {speed:?}"),
             format!("released {count:?}"),
+            format!("set {speed:?}"),
             format!("set {level:?} {:?}", Value::Word(10)),
         ]
     );
@@ -571,33 +577,61 @@ fn a_cycle_keeps_the_forces_that_it_started_with_whatever_is_asked_for_meanwhile
 }
 
 #[test]
-fn a_force_that_the_running_cycle_refuses_is_withdrawn_from_the_next_one_too() {
-    // Specification 11, "Live Values": a refused force is reported once and not applied again. The
-    // force of `%QX9.0`, outside the image, is refused before the outputs, after a tool forced another
-    // address in the same cycle, and SPEED's, which was forced to a new value meanwhile, stays with it.
-    // Catches a refusal that is reported in every cycle, and a new force withdrawn for an old one.
-    let (outside, inside) = (address("%QX9.0"), address("%QX1.0"));
+fn a_force_that_the_running_cycle_refuses_is_withdrawn_unless_a_tool_changed_it_meanwhile() {
+    // Specification 11, "Live Values": a refused force is reported once and not applied again. The cycle
+    // starts with SPEED forced to 200, past the 100 that the stand-in holds, `%QX1.0` to a BYTE and
+    // `%QX9.0`, outside the image. While it runs, a tool forces SPEED to 8 and `%QX1.0` to TRUE: the
+    // cycle still refuses the three that it started with, and the next one has the tool's two and not
+    // `%QX9.0`. Catches a refusal that is reported in every cycle, and one of an old force that takes the
+    // new force of the same variable or address away with it.
+    let speed = ForcedVarTarget::Global("MAIN.SPEED".into());
+    let (output, outside) = (address("%QX1.0"), address("%QX9.0"));
     let mut queues = LiveValueQueues::new();
+    for (target, value) in [(&output, Value::Byte(3)), (&outside, Value::Bool(true))] {
+        queues
+            .try_upsert_forced_io(target.clone(), value)
+            .expect("the force is taken");
+    }
     queues
-        .try_upsert_forced_io(outside.clone(), Value::Bool(true))
+        .try_upsert_forced_var(speed.clone(), Value::Int(200))
         .expect("the force is taken");
     let (mut program, mut sink) = (Program::default(), Refusals::default());
+
     queues.begin_cycle();
-    compiled_cycle_start(&mut queues, NOW, &mut program, at(10), &mut sink).expect("it starts");
     queues
-        .try_upsert_forced_io(inside.clone(), Value::Bool(true))
+        .try_upsert_forced_var(speed.clone(), Value::Int(8))
         .expect("the force is taken");
+    queues
+        .try_upsert_forced_io(output.clone(), Value::Bool(true))
+        .expect("the force is taken");
+    compiled_cycle_start(&mut queues, NOW, &mut program, at(10), &mut sink).expect("it starts");
     compiled_before_outputs(&mut queues, NOW, &mut program, at(10), &mut sink).expect("it ends");
-    assert_eq!(sink.0.len(), 1);
+
+    let refused: Vec<&RuntimeError> = sink.0.iter().map(|(_, error, _)| error).collect();
+    assert_eq!(
+        refused,
+        [
+            &RuntimeError::Overflow,
+            &RuntimeError::TypeMismatch,
+            &RuntimeError::IoAddress("outside the image".into()),
+        ]
+    );
+    assert_eq!(program.written, vec![]);
+    assert_eq!(queues.forced_var_value(&speed), Some(Value::Int(8)));
+    assert_eq!(queues.forced_io_value(&output), Some(Value::Bool(true)));
     assert_eq!(queues.forced_io_value(&outside), None);
 
     queues.begin_cycle();
     compiled_cycle_start(&mut queues, NOW, &mut program, at(20), &mut sink).expect("it starts");
+    program.written.clear();
     compiled_before_outputs(&mut queues, NOW, &mut program, at(20), &mut sink).expect("it ends");
-    assert_eq!(sink.0.len(), 1, "the refusal is reported once");
+    assert_eq!(sink.0.len(), 3, "each refusal is reported once");
     assert_eq!(
         program.written,
-        vec![(format!("{inside:?}"), Value::Bool(true))]
+        vec![
+            ("MAIN.SPEED".to_string(), Value::Int(8)),
+            (format!("{output:?}"), Value::Bool(true)),
+        ]
     );
 }
 

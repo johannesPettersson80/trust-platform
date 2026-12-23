@@ -109,6 +109,11 @@ impl ResourceCell {
         Ok(())
     }
 
+    /// Whether the last pause or resume that waits for the program's next boundary is a pause.
+    pub(super) fn pause_waits(&self) -> bool {
+        self.last_command.get() == Some(RunningCommandEffect::Pause)
+    }
+
     /// Takes every queued command and returns the effect of the last pause or resume among them,
     /// the state that trust-runtime's scan thread leaves when it applies them in order.
     pub(super) fn take_commands(&self) -> Option<RunningCommandEffect> {

@@ -35,12 +35,14 @@ impl OpcUaClientSubsystem {
         config: OpcUaClientConnectionConfig,
         bridge: OpcUaClientBridge,
         worker: Option<OpcUaClientWorkerThread>,
+        port: &mut (impl super::GlobalPort + ?Sized),
     ) {
         self.connections.push(OpcUaRuntimeClientConnection {
             config,
             bridge,
             worker,
         });
+        self.note_starting_values(port);
     }
 
     /// The configured client connections, each a link to a device that is not simulated
@@ -117,10 +119,24 @@ impl OpcUaClientSubsystem {
         }
     }
 
-    /// The program starts again.
-    pub(super) fn program_restarted(&mut self) {
+    /// The program has started, including any restore of retained values.
+    pub(super) fn program_started(&mut self, port: &mut (impl super::GlobalPort + ?Sized)) {
         for connection in &mut self.connections {
-            connection.bridge.program_restarted();
+            connection.bridge.program_started(port);
+        }
+    }
+
+    /// The program stopped or faulted.
+    pub(super) fn program_stopped(&self) {
+        for connection in &self.connections {
+            connection.bridge.program_stopped();
+        }
+    }
+
+    /// Only newly bound globals start here. Other points keep their commands.
+    pub(super) fn note_starting_values(&mut self, port: &mut (impl super::GlobalPort + ?Sized)) {
+        for connection in &mut self.connections {
+            connection.bridge.note_starting_values(port);
         }
     }
 

@@ -5,8 +5,9 @@ use crate::{
     memory::IoArea,
     value::Value,
 };
-use alloc::{format, vec::Vec};
-use smol_str::SmolStr;
+use alloc::{format, sync::Arc, vec::Vec};
+use core::ops::Range;
+use smol_str::{format_smolstr, SmolStr};
 mod coercion;
 mod prepared;
 pub use coercion::{
@@ -15,9 +16,9 @@ pub use coercion::{
 };
 pub use prepared::{IoValueCodec, PreparedIoBinding};
 
-/// A copy of the flat process images, `%I`, `%Q` and `%M`, which a runtime keeps to read its
-/// bindings after a scan without the engine (checklist P1-6). A copy keeps its storage, so copying
-/// images of the sizes copied before allocates nothing.
+/// A copy of the process images, `%I`, `%Q` and `%M`, with the values at the hierarchical addresses,
+/// which a runtime keeps to read its bindings after a scan without the engine (checklist P1-6). A
+/// copy keeps its storage, so copying images of the sizes copied before allocates nothing.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct FlatImages {
     /// The input image.
@@ -26,6 +27,11 @@ pub struct FlatImages {
     pub outputs: Vec<u8>,
     /// The marker image.
     pub memory: Vec<u8>,
+    /// The values at the hierarchical addresses that the program binds, which lie in none of the
+    /// images: a slot of [`HIERARCHICAL_SLOT`] bytes each.
+    hierarchical: Vec<u8>,
+    /// Each hierarchical address with its slot's first byte, the program's own list.
+    hierarchical_keys: Arc<[(IoAddressKey, usize)]>,
 }
 
 impl FlatImages {
@@ -39,14 +45,30 @@ impl FlatImages {
         }
     }
 
-    /// The raw value at the flat `address`, read as the engine reads it from its process image: an
-    /// address that is not concrete, is hierarchical or reaches beyond its area's image is refused.
+    /// Copies `slots`, the values at the hierarchical addresses that a program binds, `keys` naming
+    /// each with its slot's first byte. Inline, so that it lies with the scan that calls it (specification 44
+    /// §10.3).
+    #[inline]
+    pub(crate) fn copy_hierarchical(&mut self, slots: &[u8], keys: &Arc<[(IoAddressKey, usize)]>) {
+        self.hierarchical.clear();
+        self.hierarchical.extend_from_slice(slots);
+        if !Arc::ptr_eq(&self.hierarchical_keys, keys) {
+            self.hierarchical_keys = Arc::clone(keys);
+        }
+    }
+
+    /// The raw value at `address`, read as the engine reads it from its process image: an address
+    /// that is not concrete, reaches beyond its area's image, or is a hierarchical one that no
+    /// variable binds is refused.
     ///
     /// # Errors
     ///
     /// [`RuntimeError::InvalidIoAddress`] for such an address.
     pub fn read(&self, address: &IoAddress) -> Result<Value, RuntimeError> {
         validate_process_image_address(address)?;
+        if address.path.len() > 1 {
+            return read_hierarchical(&self.hierarchical, &self.hierarchical_keys, address);
+        }
         let image = self.area(address.area);
         check_image_window(address, image.len())?;
         read_flat_image(image, address)
@@ -240,6 +262,57 @@ fn validate_flat_address(address: &IoAddress) -> Result<(), RuntimeError> {
     Ok(())
 }
 
+/// The bytes of a slot in the hierarchical image, which holds the value at one hierarchical address:
+/// a long word, the widest value of an address.
+pub const HIERARCHICAL_SLOT: usize = 8;
+
+/// The slot of the hierarchical image of the hierarchical `address`, which a variable binds (IEC
+/// §6.5.5.2; specification 44 §5.6), `keys` naming each address with its slot's first byte.
+///
+/// # Errors
+///
+/// [`RuntimeError::InvalidIoAddress`] for an address no variable binds.
+pub(crate) fn hierarchical_slot(
+    keys: &[(IoAddressKey, usize)],
+    address: &IoAddress,
+) -> Result<Range<usize>, RuntimeError> {
+    keys.iter()
+        .find(|(held, _)| held.names(address))
+        .map(|(_, slot)| *slot..*slot + HIERARCHICAL_SLOT)
+        .ok_or_else(|| {
+            RuntimeError::InvalidIoAddress(format_smolstr!(
+                "no variable is bound at the hierarchical address {:?}",
+                address.path
+            ))
+        })
+}
+
+/// The value at the hierarchical `address` in `slots`, whose addresses `keys` name.
+///
+/// # Errors
+///
+/// As [`hierarchical_slot`].
+pub(crate) fn read_hierarchical(
+    slots: &[u8],
+    keys: &[(IoAddressKey, usize)],
+    address: &IoAddress,
+) -> Result<Value, RuntimeError> {
+    let slot = slots.get(hierarchical_slot(keys, address)?).unwrap_or(&[]);
+    read_flat_image(slot, &slot_address(address))
+}
+
+/// The address of the value of hierarchical `address` in its slot: its first byte, a bit at bit 0.
+pub(crate) fn slot_address(address: &IoAddress) -> IoAddress {
+    IoAddress {
+        area: address.area,
+        size: address.size,
+        byte: 0,
+        bit: 0,
+        path: Vec::new(),
+        wildcard: false,
+    }
+}
+
 /// Owned identity for a hierarchical process-image value.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct IoAddressKey {
@@ -247,6 +320,14 @@ pub struct IoAddressKey {
     size: IoSize,
     path: Vec<u32>,
     bit: u8,
+}
+
+impl IoAddressKey {
+    /// Whether it is the identity of `address`.
+    pub(crate) fn names(&self, address: &IoAddress) -> bool {
+        (self.area, self.size, self.bit) == (address.area, address.size, address.bit)
+            && self.path == address.path
+    }
 }
 
 impl From<&IoAddress> for IoAddressKey {

@@ -4,6 +4,33 @@ use std::sync::{Arc, Mutex};
 use super::*;
 use crate::runtime::NamedGlobals;
 
+/// A lost connection revokes every good reading. Dropping a write during the call must not protect
+/// the old reading as if a newer command were waiting.
+#[test]
+fn a_write_dropped_during_a_timeout_cannot_leave_a_good_reading() {
+    let command = binding(point(
+        "command",
+        "MAIN.Command",
+        PointAccess::ReadWrite,
+        UpdateMode::Notify,
+    ));
+    let transport = ScriptedAdsTransport::for_bindings(std::slice::from_ref(&command));
+    let (shared, mut worker) = worker_fixture(vec![command], transport);
+    worker.connect(0).expect("the client connects");
+    shared.take_reading("command", Some(Value::Real(40.0)), PointQuality::good(1));
+    shared.queue_write("command".into(), Value::Real(1.0));
+    let restarting = shared.clone();
+    worker
+        .transport_mut()
+        .on_write(move || restarting.drop_write("command"));
+    worker.transport_mut().script_write_error("timeout");
+
+    worker.tick(2).expect_err("the write timed out");
+    let snapshot = shared.snapshot();
+    assert_eq!(snapshot.pending_writes.get("command"), None);
+    assert_eq!(snapshot.qualities["command"].state, QualityState::Stale);
+}
+
 #[test]
 fn write_response_cardinality_and_failure_quality_fail_closed() {
     let bindings = vec![

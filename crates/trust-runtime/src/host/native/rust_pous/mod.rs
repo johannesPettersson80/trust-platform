@@ -633,18 +633,34 @@ pub(super) fn links(krate: &RustCrate) -> std::collections::HashMap<String, Rust
 /// that calls it, which the build never inlines, or in a function of the crate that names the POU's item.
 pub(super) fn pou_named(krate: &RustCrate, function: &str) -> Option<String> {
     let last = function.rsplit("::").next().unwrap_or(function);
-    let pou = krate.pous.iter().find(|pou| {
+    let mut found = None;
+    for pou in &krate.pous {
         let prefix = match pou.pou.kind {
             trust_plc_decl::Kind::FunctionBlock => "fb_",
             trust_plc_decl::Kind::Function => "f_",
             trust_plc_decl::Kind::Program => "prog_",
         };
         let glue = format!("{prefix}{}", super::types::mangle(&pou.pou.name));
+        if last == glue {
+            found = Some(pou);
+            break;
+        }
+        // Only a program has a second body for retained instances. Keep looking for an exact name.
+        if pou.pou.kind == trust_plc_decl::Kind::Program && last == format!("{glue}_RETAIN") {
+            found = Some(pou);
+        }
         let item = format!("{}::{}", krate.name, pou.path.join("::"));
-        // A program's instances declared `RETAIN` have a body of their own (specification 11
-        // §6.7).
-        last == glue || last == format!("{glue}_RETAIN") || function.contains(&item)
-    })?;
+        let names_item = function.match_indices(&item).any(|(start, _)| {
+            let identifier = |c: char| c.is_alphanumeric() || c == '_';
+            !function[..start].ends_with("::")
+                && !function[..start].ends_with(identifier)
+                && !function[start + item.len()..].starts_with(identifier)
+        });
+        if names_item {
+            found.get_or_insert(pou);
+        }
+    }
+    let pou = found?;
     Some(format!(
         "the Rust POU {} ({}:{})",
         pou.pou.name, pou.file, pou.line

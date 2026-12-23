@@ -22,7 +22,7 @@ use core::fmt;
 use core::ops::Range;
 
 use trust_runtime_core::deployment::{
-    AdmissionRefusal, DeploymentRecord, DeviceDescriptor, ProgramVersion,
+    admit_needs, AdmissionRefusal, DeploymentRecord, DeviceDescriptor, ProgramVersion,
 };
 use trust_runtime_core::error::RuntimeError;
 use trust_runtime_core::native::program as native;
@@ -426,6 +426,12 @@ pub fn check_bytes(
 ) -> Result<Checked, InstallError> {
     let SequencedAdmitted { admitted, .. } =
         installation::admit_sequenced_bytes(container, device).map_err(InstallError::Admission)?;
+    // A computer takes a populated configuration at install, even though it boots from files.
+    let configuration = &admitted.record.configuration;
+    if !device.configured_by_record && !configuration.resource_name.is_empty() {
+        admit_needs(configuration.needs(), device)
+            .map_err(|error| InstallError::Admission(AdmissionError::Deployment(error)))?;
+    }
     check_image(admitted.program, device, &admitted.record)?;
     retain_check(&admitted).map_err(retain_refusal)?;
     Ok(Checked {

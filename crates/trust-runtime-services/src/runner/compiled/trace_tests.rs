@@ -15,10 +15,10 @@ use trust_runtime_core::deployment::ControlMode;
 use trust_runtime_core::native::program::ModuleCode;
 use trust_runtime_core::native::KERNEL_FUNCTIONS;
 use trust_runtime_core::trace::{
-    decode, Change, ChangeKind, ChangeSource, CycleFault, CycleFaultSite, TraceEnd,
+    decode, Activation, Change, ChangeKind, ChangeSource, CycleFault, CycleFaultSite, TraceEnd,
 };
 
-use super::tests::{cycle_with, image_of, Clock, Cycle, Drivers};
+use super::tests::{cycle_with, image_of, image_without_a_task, Clock, Cycle, Drivers};
 use super::CompiledCycle;
 use crate::runner::Runner;
 use crate::tests::runner_platform::TestPlatform;
@@ -169,6 +169,83 @@ fn a_scan_the_debugger_holds_ends_a_recording_paused_with_the_cycles_before() {
     assert_eq!(state["state"], json!("ended"), "{replies:?}");
     assert_eq!(state["reason"], json!("paused"), "{replies:?}");
     assert_eq!(state["cycles"], json!(1), "{replies:?}");
+}
+
+#[test]
+fn a_held_scan_that_faults_keeps_only_the_cycles_before_the_hold() {
+    // RU-59. The scan at 20 ms reaches the breakpoint with COUNT at 151, then divides
+    // by zero on resume. Only the scan at 10 ms belongs to the recording.
+    let bytes = image_of(40, true);
+    let platform = TestPlatform {
+        debug_enabled: true,
+        control_mode: ControlMode::Debug,
+        ..TestPlatform::default()
+    };
+    let (mut runner, link, wait) = recording(debugged(&bytes), platform);
+    runner.set_flight_recorder(2);
+    let replies = exchange(
+        &mut runner,
+        &link,
+        &wait,
+        alloc::vec![
+            (
+                12,
+                json!({"id": 2, "type": "set", "params": {"target": "global:MAIN.COUNT", "value": "150"}})
+            ),
+            (
+                13,
+                json!({"id": 3, "type": "breakpoints.set", "params": {"source": "main.st", "lines": [1]}})
+            ),
+            (26, json!({"id": 4, "type": "resume"})),
+            (
+                27,
+                json!({"id": 5, "type": "trace.read", "params": {"trace": 1}})
+            ),
+        ],
+    );
+    for id in 2..=4 {
+        assert_eq!(reply(&replies, id)["ok"], json!(true), "{replies:?}");
+    }
+    assert_eq!(
+        runner.last_error(),
+        Some(trust_runtime_core::error::RuntimeError::DivisionByZero)
+    );
+    let state = &reply(&replies, 5)["result"];
+    assert_eq!(state["reason"], json!("paused"), "{replies:?}");
+    assert_eq!(state["cycles"], json!(1), "{replies:?}");
+    let request = json!({"id": 6, "type": "trace.read", "params": {"trace": "fault"}});
+    assert_eq!(
+        ask(&mut runner, &link, &request)["result"],
+        json!({"state": "none"})
+    );
+    assert!(runner
+        .shell
+        .traces()
+        .with(|traces| traces.flight_reserved_bytes())
+        .flatten()
+        .is_some());
+}
+
+/// Specification 48 RU-59, "Each cycle": the programs without a task are one activation, of the image's task
+/// record for them, here its only one. Worked by hand: the five recorded scans run at 10 to 50 ms. Catches a
+/// recording without them, whose replay runs no program.
+#[test]
+fn a_recording_holds_the_programs_without_a_task_as_an_activation() {
+    let bytes = image_without_a_task(0);
+    let (mut runner, link, wait) = recording(debugged(&bytes), TestPlatform::default());
+    let read = json!({"id": 2, "type": "trace.read", "params": {"trace": 1}});
+    let replies = exchange(&mut runner, &link, &wait, alloc::vec![(55, read)]);
+    let state = &reply(&replies, 2)["result"];
+    assert_eq!(state["reason"], json!("complete"), "{replies:?}");
+
+    let file = file_of(&mut runner, &link, state);
+    let cycles = decode(&file).expect("the served file decodes").trace.cycles;
+    let activations: Vec<_> = cycles.into_iter().map(|cycle| cycle.activations).collect();
+    let at = |ms: i64| {
+        let now_ns = ms * 1_000_000;
+        alloc::vec![Activation { task: 0, now_ns }]
+    };
+    assert_eq!(activations, [10, 20, 30, 40, 50].map(at));
 }
 
 #[test]

@@ -18,7 +18,7 @@ use super::front::Front;
 use super::library_crates::LibraryCrate;
 use super::model::Model;
 use super::rust_pous::LibraryFamily;
-use super::types::{Elem, Kind, Member, Ty, Types};
+use super::types::{elements, indices, Elem, Kind, Member, Ty, Types};
 use super::NativeError;
 
 /// The most steps from a variable to an instance in it (NX-24).
@@ -492,26 +492,6 @@ impl Search<'_, '_> {
 fn members<'t>(types: &'t Types<'_>, ty: Ty) -> impl Iterator<Item = (u32, &'t Member)> {
     let members = (0_u32..).zip(types.info(ty).members());
     members.filter(|(_, member)| is_step(&member.name))
-}
-
-/// The elements of an array of the dimensions `dims`, which its type counts in 32 bits.
-fn elements(dims: &[(i64, i64)]) -> u32 {
-    let lengths = dims.iter().map(|(lower, upper)| lower.abs_diff(*upper) + 1);
-    u32::try_from(lengths.product::<u64>()).unwrap_or(u32::MAX)
-}
-
-/// The indices of the element at `position` of an array of the dimensions `dims`, as a path writes
-/// them: the last dimension moves fastest.
-fn indices(dims: &[(i64, i64)], position: u32) -> String {
-    let mut rest = i64::from(position);
-    let mut texts = Vec::new();
-    for (lower, upper) in dims.iter().rev() {
-        let length = upper - lower + 1;
-        texts.push((lower + rest % length).to_string());
-        rest /= length;
-    }
-    texts.reverse();
-    texts.join(",")
 }
 
 /// The numbers of the members that the code of the family names, in each type that `instances` have.

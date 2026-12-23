@@ -102,16 +102,19 @@ fn report(
     at_ms: u64,
 ) {
     client
-        .apply_sample(OpcUaClientSample {
-            var: point.var.clone(),
-            node_id: point.node_id.clone(),
-            data_type: point.data_type,
-            access: point.access,
-            value: Some(value),
-            state: OpcUaClientConnectionState::Connected,
-            last_seen_ms: Some(at_ms),
-            detail: "a sample".into(),
-        })
+        .apply_sample(
+            OpcUaClientSample {
+                var: point.var.clone(),
+                node_id: point.node_id.clone(),
+                data_type: point.data_type,
+                access: point.access,
+                value: Some(value),
+                state: OpcUaClientConnectionState::Connected,
+                last_seen_ms: Some(at_ms),
+                detail: "a sample".into(),
+            },
+            at_ms,
+        )
         .expect("a sample of the point");
 }
 
@@ -194,9 +197,39 @@ fn a_sample_that_comes_while_a_scan_refuses_the_one_before_is_taken() {
     );
 }
 
-/// Specification 11: a node gets the name of an enumeration's value, so a name that an online change
-/// gives the same number goes out. `Idle` = 1 came from the server; the changed program has `Stopped`
-/// = 1. Catches a point that compares the numbers alone and leaves `Idle` at the server.
+/// An online change that renames an enumeration member starts the point anew. Comparing only the
+/// enumeration's name and size would send the old name to the server.
+#[test]
+fn a_changed_enumeration_drops_the_old_name() {
+    let mut binding = state(OpcUaClientPointAccess::ReadWrite);
+    let mut bridge = OpcUaClientBridge::new(vec![binding.clone()]).expect("the point");
+    let idle = modes().value_named("Idle").expect("Idle");
+    let mut globals = NamedGlobals(BTreeMap::from([("state", idle)]));
+    bridge.program_started(&mut globals);
+    globals
+        .0
+        .insert("state", modes().value_named("Running").expect("Running"));
+    bridge
+        .capture_outputs_compiled(&mut globals, 1)
+        .expect("the write");
+    bridge.rebind(vec![binding.clone()]);
+    assert!(bridge.pending_write("state").is_some());
+
+    let modes = binding.enumeration.as_mut().expect("Mode");
+    modes.variants[1].0 = "Active".into();
+    globals
+        .0
+        .insert("state", modes.value_named("Active").expect("Active"));
+    bridge.rebind(vec![binding]);
+    bridge.note_starting_values(&mut globals);
+    bridge
+        .capture_outputs_compiled(&mut globals, 2)
+        .expect("the first scan");
+    assert_eq!(bridge.pending_write("state"), None);
+}
+
+/// A node gets the name the program writes, even for the same number. Comparing numbers alone
+/// would leave `Idle` at the server after the program wrote `Stopped`.
 #[test]
 fn a_new_name_of_the_same_number_goes_to_the_node() {
     let binding = state(OpcUaClientPointAccess::ReadWrite);

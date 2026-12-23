@@ -6,12 +6,15 @@ use alloc::vec;
 
 use trust_runtime_core::deployment::sha256;
 use trust_runtime_core::trace::{
-    decode, ChangeKind, ChangeSource, CycleFaultSite, Trace, TraceEnd, TraceOrigin,
+    decode, Change, ChangeKind, ChangeSource, CycleFaultSite, Trace, TraceEnd, TraceOrigin,
 };
+use trust_runtime_core::value::Value;
 
 use super::super::requests::TraceState;
-use super::super::tests::{identity, image, ms, read_in_parts, sizes, WRITE};
+use super::super::tests::{identity, image, ms, read_in_parts, sizes, Variables, WRITE};
 use super::*;
+use crate::live_values::apply::ForceEffect;
+use crate::live_values::queues::ForcedVarTarget;
 use crate::trace::{Begin, Budget, FlightRecorder};
 
 /// A cycle at `at` milliseconds of the runtime's count `100 + at`: task 0's activation and the
@@ -117,6 +120,44 @@ fn a_fault_keeps_the_full_recording_and_the_faulted_one_from_the_full_ones_start
     assert_eq!(changes, [1, 0, 1]);
     assert_eq!(trace.cycles[2].fault, Some(fault()));
     assert_eq!(trace.cycles[0].outputs, [0, 0, 0, 20]);
+}
+
+#[test]
+fn a_force_set_after_a_hand_over_is_the_next_cycles_change() {
+    // RU-59, "The flight recorder": a recording that took over starts with the forces as the cycle
+    // before left them, so that a force set after it is its first cycle's change. Worked by hand for
+    // n = 2: the cycles at 0 and 10 hand over, and the INT `Level` (42, the bytes 2A 00) is forced
+    // before the cycle at 20, which faults. Catches a fault's trace that has the force nowhere, so
+    // that its replay runs without it.
+    let target = ForcedVarTarget::Global("Level".into());
+    let mut flight = FlightRecorder::arm(2, sizes(), Budget::COMPUTER).expect("armed");
+    cycle(&mut flight, 0, None);
+    assert_eq!(cycle(&mut flight, 10, None), FlightCycle::StartDue);
+    let recorder = flight.recorder();
+    recorder.begin_cycle(ms(20), 120);
+    let value = Value::Int(42);
+    let set = ForceEffect::VariableSet(&target, &value);
+    recorder.forced(ChangeSource::ControlLink, set, &Variables);
+    recorder.inputs(&[1, 0]);
+    recorder.outputs(&[0, 0, 0, 20]);
+    assert_eq!(flight.end_cycle(Some(fault())), FlightCycle::Faulted);
+
+    let trace = read(&flight);
+    assert_eq!(times(&trace), [0, 10, 20]);
+    let forced = Change {
+        source: ChangeSource::ControlLink,
+        kind: ChangeKind::VariableForce {
+            path: "Level".into(),
+            type_name: "INT".into(),
+            value: vec![0x2A, 0],
+        },
+    };
+    let changes: Vec<_> = trace
+        .cycles
+        .into_iter()
+        .map(|cycle| cycle.changes)
+        .collect();
+    assert_eq!(changes, [vec![], vec![], vec![forced]]);
 }
 
 /// The debugger's name for the screen's write's variable, `Main.x`, which the recordings keep as the

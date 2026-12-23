@@ -32,6 +32,7 @@ mod s7_subsystem;
 #[cfg(test)]
 mod safe_state_publish_tests;
 mod socket_subsystem;
+mod standstill;
 #[cfg(test)]
 mod test_fixtures;
 pub(crate) mod types;
@@ -60,6 +61,7 @@ pub use program_access::{Access, Located, PathError, ProgramRead, ProgramWrite, 
 pub use socket_subsystem::{
     diagnose_link, new_traffic, LinkTimes, LinkView, SharedTraffic, TrafficStore,
 };
+pub(crate) use standstill::Standstill;
 #[cfg(test)]
 pub(crate) use test_fixtures::{bound_runtime, empty_runtime};
 pub use trust_runtime_core::retain::{RestartMode, RetainPolicy};

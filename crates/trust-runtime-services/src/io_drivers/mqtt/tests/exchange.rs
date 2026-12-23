@@ -203,6 +203,85 @@ fn a_stale_read_under_warn_keeps_the_last_snapshot() {
     assert_eq!(exchange.health(), degraded("mqtt input not fresh"));
 }
 
+/// Specification 32 §8 keeps a whole stop command across a disconnect, even if the next packet
+/// is incomplete. Catch losing it on close or reconnect, or changing the image on a faulted read.
+#[test]
+fn a_whole_message_survives_the_end_of_its_session() {
+    let lost = "mqtt reconnect backoff active (mqtt disconnected: broker closed)";
+    for policy in ["warn", "ignore", "fault"] {
+        let params = concat!(
+            r#"{"broker":"127.0.0.1:1883","on_error":"POLICY","input_points":["#,
+            r#"{"data_type":"bool","image_bit":0,"image_offset":0,"topic":"stop"}]}"#
+        );
+        let mut exchange = exchange_of(&params.replace("POLICY", policy));
+        connect(&mut exchange, 0);
+        deliver(&mut exchange, 1, &[("stop", b"true")]);
+        exchange.received(1, b"\x30\x0b\x00\x04stopfals");
+        exchange.closed(1, "broker closed");
+
+        let mut image = [0xA0];
+        let read = exchange.read_inputs(2, &mut image);
+        if policy == "fault" {
+            assert_eq!(read, Err(RuntimeError::IoFreshness(lost.into())));
+            assert_eq!(image, [0xA0]);
+            assert_eq!(exchange.health(), faulted(lost));
+        } else {
+            assert_eq!(read, Ok(()));
+            assert_eq!(image, [0xA1]);
+            assert_eq!(exchange.health(), degraded(lost));
+        }
+        assert_eq!(exchange.batches_read(), 1);
+        connect(&mut exchange, 501);
+        assert_eq!(exchange.read_inputs(502, &mut image), Ok(()));
+        assert_eq!(image, [0xA1]);
+        assert_eq!(exchange.batches_read(), 1);
+    }
+
+    let mut raw = exchange_of(r#"{"broker":"127.0.0.1:1883"}"#);
+    connect(&mut raw, 0);
+    deliver(&mut raw, 1, &[("trust/io/in", &[7])]);
+    raw.closed(1, "broker closed");
+    connect(&mut raw, 501);
+    let mut image = [0, 0xFF];
+    assert_eq!(raw.read_inputs(502, &mut image), Ok(()));
+    assert_eq!(image, [7, 0]);
+}
+
+/// Specification 32 §8 gives the program the good count on the next successful read under fault.
+/// Catch losing the count on reconnect or exposing it on the next scan while the temperature still fails.
+#[test]
+fn a_good_value_waits_for_the_next_successful_read_under_fault() {
+    let mut exchange = exchange_of(COUNT_AND_TEMPERATURE);
+    connect(&mut exchange, 0);
+    deliver(
+        &mut exchange,
+        1,
+        &[("line/in/count", b"9"), ("line/in/temp", b"NaN")],
+    );
+    exchange.closed(1, "broker closed");
+    let mut image = [0xAA; 6];
+    assert_eq!(
+        exchange.read_inputs(2, &mut image),
+        Err(RuntimeError::IoFreshness(
+            "mqtt reconnect backoff active (mqtt disconnected: broker closed)".into()
+        ))
+    );
+    assert_eq!(image, [0xAA; 6]);
+    connect(&mut exchange, 501);
+    for now in [502, 503] {
+        assert_eq!(
+            exchange.read_inputs(now, &mut image),
+            Err(RuntimeError::IoDriver(
+                r#"mqtt numeric payload must be finite; topic "line/in/temp""#.into()
+            ))
+        );
+        assert_eq!(image, [0xAA; 6]);
+    }
+    deliver(&mut exchange, 504, &[("line/in/temp", b"1")]);
+    assert_eq!(exchange.read_inputs(505, &mut image), Ok(()));
+    assert_eq!(image, [9, 0, 0, 0, 0x80, 0x3F]);
+}
+
 /// A message that does not convert changes nothing and takes no other message with it (specification 32
 /// §7): after a count of 7 and 21.5 °C (`0x41AC_0000`), a count of 9 and a temperature of `NaN` come in
 /// one read, which `fault` refuses with the image unchanged; the count is the program's as soon as reads

@@ -8,6 +8,47 @@ use super::{
     DECLARATIONS_FILE,
 };
 
+#[test]
+fn an_exact_generated_name_wins_over_a_programs_retained_body() {
+    // RU-45 must not blame PICK for a panic in PICK_RETAIN.
+    let code = "#[trust_function(name = \"PICK\")]\n#[budget(\"1us\")]\n\
+                pub fn pick(_cx: &mut Cx) -> Result<i32, Fault> { Ok(1) }\n\
+                #[trust_function(name = \"PICK_RETAIN\")]\n#[budget(\"1us\")]\n\
+                pub fn second(_cx: &mut Cx) -> Result<i32, Fault> { Ok(2) }\n\
+                #[trust_program(name = \"CELL\")]\n#[budget(\"1us\")]\npub struct Cell;\n\
+                #[trust_program(name = \"CELL_RETAIN\")]\n#[budget(\"1us\")]\npub struct Other;\n";
+    let root = project(&[("rust/Cargo.toml", MANIFEST), ("rust/src/lib.rs", code)]);
+    let krate = read(&root).expect("the crate reads").expect("a crate");
+    for (symbol, pou, line) in [
+        ("f_PICK_RETAIN", "PICK_RETAIN", 6),
+        ("prog_CELL_RETAIN", "CELL_RETAIN", 12),
+        ("prog_CELL_RETAIN_RETAIN", "CELL_RETAIN", 12),
+    ] {
+        assert_eq!(
+            super::pou_named(&krate, symbol),
+            Some(format!("the Rust POU {pou} (rust/src/lib.rs:{line})"))
+        );
+    }
+    assert_eq!(super::pou_named(&krate, "f_PICK_RETAIN_RETAIN"), None);
+}
+
+#[test]
+fn a_symbol_names_a_whole_pou_item() {
+    // RU-45 names the POU that uses a constant with addresses. Catches a refusal that blames
+    // read for a table in read_table, or a POU for a function of another crate.
+    let code = "#[trust_function(name = \"READ\")]\n#[budget(\"1us\")]\n\
+                pub fn read(_cx: &mut Cx) -> Result<i32, Fault> { Ok(1) }\n\
+                #[trust_function(name = \"READ_TABLE\")]\n#[budget(\"1us\")]\n\
+                pub fn read_table(_cx: &mut Cx) -> Result<i32, Fault> { Ok(2) }\n";
+    let root = project(&[("rust/Cargo.toml", MANIFEST), ("rust/src/lib.rs", code)]);
+    let krate = read(&root).expect("the crate reads").expect("a crate");
+    assert_eq!(
+        super::pou_named(&krate, "filling_line::read_table").as_deref(),
+        Some("the Rust POU READ_TABLE (rust/src/lib.rs:6)")
+    );
+    assert_eq!(super::pou_named(&krate, "other_filling_line::read"), None);
+}
+
 /// A project folder holding `files`, each a path relative to it and its text.
 pub(super) fn project(files: &[(&str, &str)]) -> PathBuf {
     let root = trust_test_support::unique_temp_path("rust-pous");

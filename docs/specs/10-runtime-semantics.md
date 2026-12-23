@@ -1505,8 +1505,8 @@ One successful scan cycle has this transaction order:
 6. reapply forced variable values, so that a forced variable holds its forced
    value between scans and a forced output variable reaches its output whatever
    the program wrote, then the forced output addresses; materialize
-   process/protocol outputs, enforce the output-commit deadline, and write every
-   registered driver;
+   process/protocol outputs, and write every registered driver, the output-commit
+   deadline enforced before either (specification 11 §6.6);
 7. publish OpenOT scan telemetry, refresh I/O health, record metrics and debug
    events, then saturating-increment the cycle number.
 
@@ -1527,7 +1527,9 @@ zero; non-negative milliseconds project exactly until the `u64` boundary.
 I/O health snapshots replace, rather than append to, the previous sink content
 and preserve driver registration order and names. Applying a non-empty safe
 state first updates the complete output image, then asks every driver to write
-that same image. The operation returns the first write or non-OK-health
+that same image; a driver whose link the program switched off writes the outputs
+that it took last, with the safe values over them, in its place (specification 42
+§4 item 6). The operation returns the first write or non-OK-health
 failure, but still attempts later drivers and refreshes the health snapshot.
 An empty safe state performs no output write and only refreshes health.
 
@@ -1555,6 +1557,13 @@ a variable marked `{attribute 'noinit'}`, which survives both restarts (below).
 dates, enums, and recursively retainable arrays/structures may be retained;
 runtime references and instance identities are never retained, including when
 nested in an aggregate.
+
+For retention, initialization and the implicit calls below, a function's
+`VAR_STAT` is a global. A method's `VAR_STAT` belongs to each instance of its
+program, function block or class (specification 44 §5.7). The instance's own
+variables come first, then its methods' statics in declaration order. Each
+static keeps its declaration's qualifiers, attributes, initial value and
+`FB_init` arguments.
 
 Function block and class instances follow IEC 61131-3 Ed.3 §6.5.6.2. The
 rules decide which variables of an instance keep their values over a warm
@@ -1667,8 +1676,8 @@ function block and the method). Such a method takes no inputs, which the vendor
 refuses ("VAR_INPUT declarations ... lead to compile errors"), and gives a `BOOL`
 or no result, which is not read; any other is refused at build. A method marked
 alone, in a block that is not, is not called, as the vendor's attribute on the
-block is what enables it. The vendor's call at an online change is not made, as
-`FB_init`'s is not (§12).
+block is what enables it. At an online change such a method is called after each
+`FB_init` that the change calls (below).
 
 Under the same profiles the method `FB_exit` of every instance whose type
 declares it is called before the instance's memory is started again or replaced,
@@ -1721,7 +1730,7 @@ deleted instances"):
   returns a `BOOL` or nothing; the build refuses another signature, as it
   refuses an `FB_init` it cannot call (specification 44 NX-09).
 
-An instance that a function or a method declares, or the `VAR_TEMP` of a
+An instance in a function's or method's `VAR` or `VAR_TEMP`, or in the `VAR_TEMP` of a
 program or a function block, lives for one call: CODESYS starts it again at each
 call (CODESYS help, "Object: Method": the method's variables are "reinitialized
 each time the method is called"). Under the CODESYS profiles each call starts
@@ -1810,8 +1819,9 @@ block's or class's `VAR`, `VAR_STAT`, input or output:
   every variable does. An online change keeps its value, as it keeps every
   variable's;
 - the members of a marked variable are kept with it, and a marked variable of
-  a function block or class is kept in each of its instances;
-- a function's or a method's own variables and a `VAR_TEMP` are initialized at
+  a function block or class is kept in each of its instances, including those
+  in an array or a structure at any depth;
+- a function's or a method's `VAR` and every `VAR_TEMP` are initialized at
   each call whatever their attribute, as truST never leaves a value from an
   earlier call on the stack.
 

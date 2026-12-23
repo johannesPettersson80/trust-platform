@@ -451,10 +451,33 @@ impl AdsTransport for WindowsAdsTransport {
     }
 
     fn drain_notifications(&mut self) -> Result<Vec<AdsNotificationSample>, AdsTransportError> {
+        self.drain_while_settling(&BTreeMap::new(), &[])
+    }
+
+    fn drain_while_settling(
+        &mut self,
+        settling: &BTreeMap<String, u64>,
+        reads: &[AdsReadResult],
+    ) -> Result<Vec<AdsNotificationSample>, AdsTransportError> {
+        let settled: BTreeMap<_, _> = reads
+            .iter()
+            .filter(|read| settling.contains_key(&read.point_name))
+            .map(|read| (read.point_name.as_str(), read))
+            .collect();
         let subscriptions = self
             .subscriptions
-            .iter()
-            .map(|(id, subscription)| (*id, subscription.clone()))
+            .iter_mut()
+            .filter_map(|(id, subscription)| {
+                let name = subscription.handle.point_name.as_str();
+                if !settling.contains_key(name) {
+                    return Some((*id, subscription.clone()));
+                }
+                if let Some(read) = settled.get(name) {
+                    subscription.last_quality = Some(read.quality.state);
+                    subscription.last_value.clone_from(&read.value);
+                }
+                None
+            })
             .collect::<Vec<_>>();
         let mut samples = Vec::new();
         for (subscription_id, subscription) in subscriptions {
@@ -540,6 +563,7 @@ mod tests {
 
     #[derive(Debug, Default)]
     struct FakeNativeState {
+        value: i32,
         targets: Vec<AmsAddress>,
         read_write_names: Vec<Vec<u8>>,
         writes: Vec<(u32, u32, Vec<u8>)>,
@@ -592,7 +616,8 @@ mod tests {
                 ads::index::SYM_DT_UPLOAD => assert!(buffer.is_empty()),
                 ads::index::SYM_UPLOAD => buffer.copy_from_slice(&self.symbol_upload),
                 ads::index::RW_SYMVAL_BYHANDLE => {
-                    buffer.copy_from_slice(&123_i32.to_le_bytes());
+                    let value = self.state.lock().expect("fake native state").value;
+                    buffer.copy_from_slice(&value.to_le_bytes());
                 }
                 ads::index::GET_SYMVERSION => buffer.copy_from_slice(&[7]),
                 other => panic!("unexpected native read group {other:#x}"),
@@ -690,7 +715,10 @@ mod tests {
 
     #[test]
     fn adapter_uploads_symbols_and_supports_live_reads_and_writes() {
-        let state = Arc::new(Mutex::new(FakeNativeState::default()));
+        let state = Arc::new(Mutex::new(FakeNativeState {
+            value: 123,
+            ..Default::default()
+        }));
         let mut transport = WindowsAdsTransport::with_test_port(
             native_route(851),
             FakeNativePort::new(Arc::clone(&state)),
@@ -734,5 +762,44 @@ mod tests {
                 && *offset == 42
                 && bytes.as_slice() == 456_i32.to_le_bytes()
         }));
+    }
+
+    /// The controller returns to 8 after the read of 1. Neither the old 8 nor a poll discarded
+    /// during the wait may hide that change from the first poll after the read.
+    #[test]
+    fn on_change_compares_the_next_poll_with_the_settling_read() {
+        let state = Arc::new(Mutex::new(FakeNativeState::default()));
+        let mut transport = WindowsAdsTransport::with_test_port(
+            native_route(851),
+            FakeNativePort::new(Arc::clone(&state)),
+        );
+        let handle = AdsResolvedHandle {
+            point_name: "value".into(),
+            address: AdsPointAddress::Symbol("MAIN.value".into()),
+            data_type: AdsDataTypeDescriptor::scalar("DINT", IecDataType::Dint),
+            handle: 42,
+        };
+        transport
+            .subscribe(AdsSubscribeRequest {
+                handle: handle.clone(),
+                mode: UpdateMode::Notify,
+                notification_mode: AdsNotificationMode::OnChange,
+            })
+            .expect("subscribe");
+        let set = |value| state.lock().expect("fake native state").value = value;
+        set(8);
+        let first = transport.drain_notifications().expect("initial poll");
+        assert_eq!(first[0].value, Some(Value::DInt(8)));
+
+        let settling = BTreeMap::from([("value".to_string(), 200)]);
+        set(1);
+        let reads = transport.sumup_read(&[handle]).expect("settling read");
+        assert_eq!(reads[0].value, Some(Value::DInt(1)));
+        set(8);
+        let discarded = transport.drain_while_settling(&settling, &reads);
+        assert!(discarded.expect("still settling").is_empty());
+        let changed = transport.drain_notifications().expect("first poll");
+        assert_eq!(changed[0].value, Some(Value::DInt(8)));
+        assert!(transport.drain_notifications().expect("steady").is_empty());
     }
 }

@@ -7,10 +7,13 @@ use trust_s7::address::Address;
 use trust_s7::Cause;
 
 use super::super::blocks::Order;
+use super::super::bridge::{Binding, Bridge};
 use super::super::config::parse_s7_toml;
 use super::super::fake::{Behaviour, FakeCpu, DATA_BLOCK};
 use super::super::shared::{LinkKind, Quality, State};
 use super::*;
+use crate::runtime::{BoundGlobal, NamedGlobals};
+use crate::value::Value;
 
 /// How long a test waits for the stand-in and the worker.
 const WAIT: Duration = Duration::from_secs(20);
@@ -122,6 +125,79 @@ fn a_change_of_the_list_applies_from_the_next_attempt() {
         1,
         "the worker did not reach the CPU again after the list took it away"
     );
+}
+
+/// Specification 51 §5 requires the latest write on every connection. A restart with no reads
+/// and no new writes catches a worker that leaves DB10.DBD4 at zero instead of restoring REAL 100.
+#[test]
+fn an_idle_write_point_restores_the_area_after_the_cpu_restarts() {
+    let cpu = FakeCpu::start(Behaviour::default());
+    cpu.set(DATA_BLOCK, 10, &[0; 8]);
+    let mut connection = connection(cpu.port(), 100);
+    Arc::make_mut(&mut connection).points[0].access = crate::s7::Access::Write;
+    let shared = Arc::new(Shared::new(&connection));
+    shared.lock().hand_over(0, vec![0x42, 0xC8, 0, 0]);
+    let allow = Arc::new(AllowList::default());
+    allow.set(allowing(cpu.port()));
+    let worker = spawn(connection, Arc::clone(&shared), allow).expect("a thread starts");
+    wait_until(&shared, |state| state.points[0].quality == Quality::Good);
+    cpu.set(DATA_BLOCK, 10, &[0; 8]);
+    cpu.drop_connections();
+    wait_until(&shared, |state| {
+        state.history.counts().connections >= 2 && state.points[0].quality == Quality::Good
+    });
+    shared.close();
+    worker.join().expect("the worker ends");
+
+    let state = shared.lock();
+    assert_eq!(cpu.connections(), 2);
+    assert_eq!(state.history.counts().requests, 2);
+    assert!(matches!(
+        state.last_error.as_ref().map(Failure::cause),
+        Some(Cause::ClosedByPeer | Cause::ConnectionLost)
+    ));
+    assert_eq!(cpu.get(DATA_BLOCK, 10), [0, 0, 0, 0, 0x42, 0xC8, 0, 0]);
+}
+
+/// Specification 51 §5 item 4: the CPU restarts while the program is faulted. Catches a worker that gives it
+/// the REAL 100 of before the fault at once, and a scan that changes nothing and leaves the CPU without it.
+#[test]
+fn a_cpu_that_connects_while_the_program_is_faulted_waits_for_a_scan() {
+    let cpu = FakeCpu::start(Behaviour::default());
+    cpu.set(DATA_BLOCK, 10, &[0; 8]);
+    let mut connection = connection(cpu.port(), 100);
+    Arc::make_mut(&mut connection).points[0].access = crate::s7::Access::Write;
+    let shared = Arc::new(Shared::new(&connection));
+    let speed = Binding {
+        point: 0,
+        ty: connection.points[0].ty,
+        access: crate::s7::Access::Write,
+        target: BoundGlobal("speed".into()),
+        quality: None,
+    };
+    let mut bridge = Bridge::new(&connection, vec![speed], Arc::clone(&shared));
+    let globals = NamedGlobals([("speed", Value::Real(100.0))].into());
+    bridge.capture_outputs(&globals);
+    let allow = Arc::new(AllowList::default());
+    allow.set(allowing(cpu.port()));
+    let worker = spawn(connection, Arc::clone(&shared), allow).expect("a thread starts");
+    let good = |state: &State| state.points[0].quality == Quality::Good;
+    wait_until(&shared, good);
+
+    shared.lock().standstill.begins();
+    cpu.set(DATA_BLOCK, 10, &[0; 8]);
+    cpu.drop_connections();
+    wait_until(&shared, |state| state.history.counts().connections >= 2);
+    // Five of the worker's cycles.
+    std::thread::sleep(Duration::from_millis(100));
+    assert_eq!(cpu.get(DATA_BLOCK, 10), [0; 8]);
+    assert_eq!(shared.lock().points[0].quality, Quality::Stale);
+
+    bridge.capture_outputs(&globals);
+    wait_until(&shared, good);
+    assert_eq!(cpu.get(DATA_BLOCK, 10), [0, 0, 0, 0, 0x42, 0xC8, 0, 0]);
+    shared.close();
+    worker.join().expect("the worker ends");
 }
 
 /// Specification 51 §7 item 6 at the host, worked by hand. The CPU holds data block 10, and the

@@ -424,8 +424,10 @@ pub enum ChangeKind {
         area: IoArea,
         /// The bit, for one bit.
         bit: Option<u8>,
-        /// The byte offset.
+        /// The byte offset, or the first component of a hierarchical address (IEC 61131-3 §6.5.5.2).
         offset: u32,
+        /// The components of a hierarchical address after its first; none for a flat one.
+        further: Vec<u32>,
         /// The bytes written.
         bytes: Vec<u8>,
     },
@@ -435,8 +437,10 @@ pub enum ChangeKind {
         area: IoArea,
         /// The bit, for one bit.
         bit: Option<u8>,
-        /// The byte offset.
+        /// The byte offset, or the first component of a hierarchical address (IEC 61131-3 §6.5.5.2).
         offset: u32,
+        /// The components of a hierarchical address after its first; none for a flat one.
+        further: Vec<u32>,
         /// The forced bytes.
         bytes: Vec<u8>,
     },
@@ -446,8 +450,10 @@ pub enum ChangeKind {
         area: IoArea,
         /// The bit, for one bit.
         bit: Option<u8>,
-        /// The byte offset.
+        /// The byte offset, or the first component of a hierarchical address (IEC 61131-3 §6.5.5.2).
         offset: u32,
+        /// The components of a hierarchical address after its first; none for a flat one.
+        further: Vec<u32>,
         /// The size in bytes.
         size: u32,
     },

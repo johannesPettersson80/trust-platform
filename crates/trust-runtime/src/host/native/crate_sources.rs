@@ -49,12 +49,21 @@ pub(super) fn lay_out(
             }
             continue;
         };
-        if let Some(other) = held.find(|other| !other.agrees_with(first)) {
-            errors.push(format!(
-                "{} and {} hold the crate {pin} with two contents (specification 48 RU-91)",
-                first.folder.display(),
-                other.folder.display()
-            ));
+        // Different versions of cargo vendor leave different files out. Keep the first copy
+        // that lists each file, even if the build's copy does not list it.
+        let mut seen = BTreeMap::new();
+        'copies: for copy in std::iter::once(first).chain(held) {
+            for (file, sum) in &copy.listing.files {
+                let (previous, folder) = *seen.entry(file).or_insert((sum, &copy.folder));
+                if sum != previous {
+                    errors.push(format!(
+                        "{} and {} hold the crate {pin} with two contents (specification 48 RU-91)",
+                        folder.display(),
+                        copy.folder.display()
+                    ));
+                    break 'copies;
+                }
+            }
         }
         chosen.entry(&pin.source).or_default().push(first);
     }
@@ -191,14 +200,6 @@ impl Copy {
         self.package.name == pin.name
             && self.package.version == pin.version.to_string()
             && self.listing.package.as_ref() == archive
-    }
-
-    /// Whether the files that both copies list have one content. A `cargo vendor` of another version leaves
-    /// other files out, such as a crate's tests.
-    fn agrees_with(&self, other: &Self) -> bool {
-        let other = &other.listing.files;
-        let mut files = self.listing.files.iter();
-        files.all(|(file, sum)| other.get(file).is_none_or(|other| other == sum))
     }
 
     /// Makes the folder `to` hold the crate's listed files and no others.

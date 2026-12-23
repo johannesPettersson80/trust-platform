@@ -9,7 +9,7 @@ use trust_runtime_services::events::EnipRecord;
 
 use super::link_subsystem::{LinkReading, LinkState};
 use super::socket_subsystem::Written;
-use super::{ProgramNames, UnfitVariable};
+use super::{GlobalPort, ProgramNames, UnfitVariable};
 use crate::enip::{Binding, Bridge, Link, Standing, Worker};
 use crate::error::RuntimeError;
 
@@ -79,10 +79,24 @@ impl EnipSubsystem {
         }
     }
 
-    /// The program starts again.
-    pub(super) fn program_restarted(&mut self) {
+    /// The program has started, before the first scan takes any writes from a tool.
+    pub(super) fn program_started(&mut self, port: &mut (impl GlobalPort + ?Sized)) {
         for connection in &mut self.connections {
-            connection.bridge.program_restarted();
+            connection.bridge.program_started(port);
+        }
+    }
+
+    /// The program stopped or faulted.
+    pub(super) fn program_stopped(&self) {
+        for connection in &self.connections {
+            connection.bridge.program_stopped();
+        }
+    }
+
+    /// The changed program's starting values for the shared globals that begin anew.
+    pub(super) fn program_changed(&mut self, port: &mut (impl GlobalPort + ?Sized)) {
+        for connection in &mut self.connections {
+            connection.bridge.program_changed(port);
         }
     }
 

@@ -248,6 +248,17 @@ impl S7Subsystem {
         })
     }
 
+    /// The program faulted: a CPU that connects from now on gets nothing before the next scan (§5 item 4).
+    pub(super) fn program_stopped(&self) {
+        let running = self
+            .connections
+            .iter()
+            .filter_map(|connection| connection.running.as_ref());
+        for running in running {
+            running.bridge.shared().lock().standstill.begins();
+        }
+    }
+
     /// Tells each worker that the program stops, before the rest of the stop closes anything: an end
     /// that its connection meets from then on is the stop's, which [`Self::reset`] records as
     /// `closed` with no cause (§5 item 7, §8 item 2). A peer that the stop itself closes, a

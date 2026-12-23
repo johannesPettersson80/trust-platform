@@ -11,9 +11,8 @@
 use trust_hir::symbols::ParamDirection;
 
 use super::fb_init::VariableCalls;
-use super::front::Front;
 use super::lower::Need;
-use super::model::Model;
+use super::model::{program_variables, Model};
 use super::types::{rust_field, Kind, Ty};
 use super::NativeError;
 
@@ -37,15 +36,15 @@ pub(super) struct FbExit {
 ///
 /// [`NativeError`] for an `FB_exit` whose inputs are not the one `BOOL` input CODESYS passes, or
 /// with an output or a result other than `BOOL` (NX-09).
-pub(super) fn calls(front: &Front, model: &Model<'_>) -> Result<FbExit, NativeError> {
+pub(super) fn calls(model: &Model<'_>) -> Result<FbExit, NativeError> {
     let mut calls = FbExit::default();
     if !model.language.is_codesys() {
         return Ok(calls);
     }
     for instance in model.instances.iter().rev() {
         let program = &model.program_types[instance.program];
-        for var in program.def.vars.iter().rev().filter(|var| !var.external) {
-            let Some((member, retained)) = program.member(&var.name) else {
+        for (name, var) in program_variables(program.def).rev() {
+            let Some((member, retained)) = program.member(&name) else {
                 continue;
             };
             let place = format!(
@@ -58,33 +57,17 @@ pub(super) fn calls(front: &Front, model: &Model<'_>) -> Result<FbExit, NativeEr
             calls.close(format!(
                 "{}.{}",
                 instance.name.to_ascii_uppercase(),
-                var.name.to_ascii_uppercase()
+                name.to_ascii_uppercase()
             ));
         }
     }
-    let declared: Vec<_> = front
-        .lowered
-        .globals
-        .iter()
-        .chain(
-            front
-                .lowered
-                .configuration
-                .iter()
-                .flat_map(|configuration| configuration.globals.iter()),
-        )
-        .collect();
     for global in model.globals.iter().rev() {
         let area = if global.retained { "r" } else { "g" };
-        let no_exit = declared
-            .iter()
-            .find(|declared| declared.name.eq_ignore_ascii_case(&global.name))
-            .is_some_and(|declared| declared.no_exit);
         calls.instance(
             model,
             &format!("w.{area}.{}", rust_field(&global.name)),
             global.ty,
-            no_exit,
+            global.no_exit,
             0,
         )?;
         calls.close(global.name.to_ascii_uppercase());
@@ -146,12 +129,7 @@ impl FbExit {
                 let owner = model.types.owner(&def);
                 for member in members.iter().rev().filter(|member| member.via.is_empty()) {
                     let marked = owner
-                        .and_then(|owner| {
-                            owner
-                                .vars()
-                                .iter()
-                                .find(|var| var.name.eq_ignore_ascii_case(&member.name))
-                        })
+                        .and_then(|owner| owner.variable(&member.name))
                         .is_some_and(|var| var.no_exit);
                     self.instance(
                         model,

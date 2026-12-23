@@ -25,7 +25,8 @@ use super::shape::Ty;
 use crate::error::RuntimeError;
 use crate::native::image::{type_kind as kind, TypeRecord};
 use crate::native::memory::ProgramMemory;
-use crate::native::values::{damaged, variant_of, width, Types};
+use crate::native::values::{damaged, variant_of, width, Types, Writer};
+use crate::value::Value;
 
 /// An elementary type: a number of a kind from `BOOL` to `WCHAR`, an enumeration, a subrange or a
 /// text.
@@ -127,6 +128,49 @@ pub(super) fn read<'i>(
                 Held::Text(bytes)
             }
         }
+    })
+}
+
+/// `value` of the elementary type `ty`, the type `index` of `types`, as [`read`] gives the value of a
+/// variable; `None` for a value of another kind.
+///
+/// # Errors
+///
+/// The error of a value that the type does not hold.
+pub(super) fn held<'v>(
+    value: &'v Value,
+    ty: &Elementary,
+    index: u32,
+    types: &Types<'_>,
+) -> Result<Option<Held<'v>>, RuntimeError> {
+    Ok(match (*ty, value) {
+        (Elementary::Enumeration(_), Value::Enum(value)) => {
+            Some(Held::Variant(Some(value.variant_name().as_str())))
+        }
+        (Elementary::Text { wide: false, .. }, Value::String(text)) => {
+            Some(Held::Text(text.as_bytes().to_vec()))
+        }
+        (Elementary::Text { wide: true, .. }, Value::WString(text)) => {
+            Some(Held::Wide(text.encode_utf16().collect()))
+        }
+        (Elementary::Number(kind) | Elementary::Subrange { base: kind, .. }, value) => {
+            let mut bytes = [0u8; 8];
+            let staged = width(kind)
+                .and_then(|width| bytes.get_mut(..width))
+                .ok_or_else(|| damaged("type table"))?;
+            let starting = &[];
+            let mut writer = Writer {
+                types,
+                staged,
+                starting,
+            };
+            writer.write(index, 0, value, 0)?;
+            Some(Held::Number {
+                kind,
+                bits: u64::from_le_bytes(bytes),
+            })
+        }
+        _ => None,
     })
 }
 

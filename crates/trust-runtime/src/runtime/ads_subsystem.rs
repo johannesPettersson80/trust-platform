@@ -52,6 +52,7 @@ impl AdsSubsystem {
         route: AdsRoute,
         bridge: AdsConnectionBridge,
         worker: AdsWorkerThread,
+        port: &mut (impl super::GlobalPort + ?Sized),
     ) {
         let name = route.name.clone();
         self.connections.push(AdsRuntimeConnection {
@@ -60,6 +61,7 @@ impl AdsSubsystem {
             bridge,
             worker: Some(worker),
         });
+        self.note_starting_values(port);
     }
 
     pub(super) fn status_report(&self) -> AdsStatusReport {
@@ -160,10 +162,24 @@ impl AdsSubsystem {
         }
     }
 
-    /// The program starts again.
-    pub(super) fn program_restarted(&mut self) {
+    /// The program has started, including any restore of retained values.
+    pub(super) fn program_started(&mut self, port: &mut (impl super::GlobalPort + ?Sized)) {
         for connection in &mut self.connections {
-            connection.bridge.program_restarted();
+            connection.bridge.program_started(port);
+        }
+    }
+
+    /// The program stopped or faulted.
+    pub(super) fn program_stopped(&self) {
+        for connection in &self.connections {
+            connection.bridge.program_stopped();
+        }
+    }
+
+    /// Only newly bound globals start here. Other points keep their commands.
+    pub(super) fn note_starting_values(&mut self, port: &mut (impl super::GlobalPort + ?Sized)) {
+        for connection in &mut self.connections {
+            connection.bridge.note_starting_values(port);
         }
     }
 

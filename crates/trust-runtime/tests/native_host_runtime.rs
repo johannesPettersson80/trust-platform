@@ -763,7 +763,7 @@ output_points = [
     let linked: Vec<&str> = links.iter().map(|link| link.name.as_str()).collect();
     assert_eq!(linked, vec!["P.level", "P.doubled", "P.lamp"]);
 
-    runtime.link_mqtt_tags(&links).expect("the tags link");
+    runtime.link_mqtt_tags(0, &links).expect("the tags link");
     let driven = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
     runtime.add_io_driver(
         "tags",
@@ -823,7 +823,7 @@ mappings = [{ tag = "P.level", topic = "plant/level", direction = "read" }]
         let links = resolved_tags(&runtime, &params)
             .map(|tags| tags.links)
             .expect("the tag resolves");
-        runtime.link_mqtt_tags(&links).expect("the tag links");
+        runtime.link_mqtt_tags(0, &links).expect("the tag links");
         runtime.add_io_driver(
             "tags",
             Box::new(TagDriver {

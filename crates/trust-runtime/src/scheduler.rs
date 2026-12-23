@@ -33,8 +33,7 @@ use trust_runtime_services::resource::commands::{
     running_command_effect, CommandClass, RunningCommandEffect,
 };
 use trust_runtime_services::resource::supervisor::{
-    automatic_restart_backoff, cycle_error_action, stop_outcome, watchdog_overrun_action,
-    AutomaticRestartLimiter, CycleErrorAction, OverrunAction,
+    automatic_restart_backoff, stop_outcome, watchdog_overrun, AutomaticRestartLimiter,
 };
 
 mod cycle_timing;

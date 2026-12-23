@@ -56,6 +56,9 @@ fn main() {
                 .add_directive(tracing::Level::INFO.into()),
         )
         .with_writer(std::io::stderr)
+        // VS Code closes the pipe when a session ends. A line that finds it closed is dropped;
+        // otherwise the thread that wrote it would end with a panic.
+        .log_internal_errors(false)
         .init();
 
     info!("Starting trust-debug adapter");

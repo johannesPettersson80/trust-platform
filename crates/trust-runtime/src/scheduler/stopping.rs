@@ -43,10 +43,10 @@ fn end_run<C: Clock + Clone>(
     shared: &LoopShared<'_>,
 ) -> Result<(), RuntimeError> {
     let safe_state = runner.runtime.apply_io_safe_state();
-    let held = runner.runtime.settle_library(FaultDecision {
+    let held = runner.runtime.settle_library(Some(FaultDecision {
         action: FaultAction::Halt,
         apply_safe_state: false,
-    });
+    }));
     let calls = runner.library_calls();
     let ended = runner.runtime.end_run(&calls);
     if let Some(fault) = held {

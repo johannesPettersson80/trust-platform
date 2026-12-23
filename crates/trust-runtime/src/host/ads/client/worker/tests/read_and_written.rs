@@ -31,6 +31,7 @@ impl Rig {
             worker,
             now_ms: 0,
         };
+        rig.bridge.program_started(&mut rig.globals);
         rig.device_sets(40.0);
         rig.turn();
         if mode == UpdateMode::Notify {
@@ -162,6 +163,49 @@ fn a_notification_of_before_a_write_does_not_come_back() {
     assert_eq!(rig.worker.transport().sumup_read_batches(), 1);
 }
 
+/// The one read is due 200 ms after the answer. Starting the wait at 10 ms would read too soon
+/// when the worker only gets the answer at 500 ms.
+#[test]
+fn the_wait_for_a_notification_read_starts_at_the_answer() {
+    let mut rig = Rig::new(UpdateMode::Notify);
+    rig.scan(Some(1.0));
+    rig.worker
+        .tick_with_clock(10, || 500)
+        .expect("the write succeeds");
+    rig.worker.tick(699).expect("still settling");
+    assert_eq!(rig.worker.transport().sumup_read_batches(), 0);
+    rig.worker.tick(700).expect("the reading is due");
+    assert_eq!(rig.worker.transport().sumup_read_batches(), 1);
+}
+
+/// Notifications count again after one read, even when it fails. A queued 40 must not displace
+/// the written 1, and retrying the failed read would hide the next notification of 8.
+#[test]
+fn a_failed_read_ends_the_wait_for_notifications() {
+    let mut rig = Rig::new(UpdateMode::Notify);
+    rig.scan(Some(1.0));
+    rig.turn();
+    let device = rig.worker.transport_mut();
+    device.set_value(
+        "command",
+        Value::Real(0.0),
+        PointQuality::error(500, "busy"),
+    );
+    device
+        .emit_notification("command", Value::Real(40.0), PointQuality::good(10))
+        .expect("a queued notification");
+    rig.now_ms = 5_000;
+    rig.turn();
+    assert_eq!(rig.quality().state, QualityState::Error);
+    assert_eq!(
+        rig.bridge.shared.snapshot().values["command"],
+        Value::Real(1.0)
+    );
+    rig.notify(8.0);
+    assert_eq!(rig.worker.transport().sumup_read_batches(), 1);
+    assert_eq!(rig.scan(None), 8.0);
+}
+
 /// A restart drops the 1 that waits: the point has the quality of its last reading again, the start's 5
 /// is never written, and the device's 40 replaces it. Catches a command of before the restart that goes
 /// out after it, checklist G917's initial value at the device, and a point that says that a write waits
@@ -172,12 +216,49 @@ fn a_restart_drops_a_waiting_write_and_takes_the_devices_value() {
     rig.scan(Some(1.0));
     assert_eq!(rig.quality().detail.as_deref(), Some("ADS write pending"));
     rig.globals.0.insert("command", Value::Real(5.0));
-    rig.bridge.program_restarted();
+    rig.bridge.program_started(&mut rig.globals);
     assert_eq!(rig.quality().state, QualityState::Good);
     assert_eq!(rig.scan(None), 40.0);
     rig.turn();
     assert_eq!(rig.device_holds(), 40.0);
     assert_eq!(rig.scan(None), 40.0);
+}
+
+/// The failed poll must survive replacement of the waiting command and a restart. Otherwise
+/// the first scan takes the old 40 as good before the device has given another reading.
+#[test]
+fn dropping_a_replacement_write_keeps_the_failed_reading() {
+    let mut rig = Rig::new(UpdateMode::Poll);
+    rig.scan(Some(1.0));
+    rig.device_sets(f32::NAN);
+    rig.now_ms = 10;
+    rig.worker.poll_reads(rig.now_ms).expect("a point error");
+    let failed = rig.quality();
+    assert_eq!(failed.state, QualityState::Error);
+    assert_eq!(failed.last_update_ms, Some(10));
+
+    rig.scan(Some(2.0));
+    assert_eq!(rig.bridge.pending_write("command"), Some(Value::Real(2.0)));
+    rig.globals.0.insert("command", Value::Real(5.0));
+    rig.bridge.program_started(&mut rig.globals);
+    assert_eq!(rig.quality(), failed);
+    assert_eq!(rig.scan(None), 5.0);
+    rig.device_sets(8.0);
+    rig.turn();
+    assert_eq!(rig.scan(None), 8.0);
+}
+
+/// A tool's change after a restart counts before the first scan. The cached 40 must not replace
+/// the tool's 7 or prevent it from reaching the device.
+#[test]
+fn a_tools_first_write_after_a_restart_reaches_the_device() {
+    let mut rig = Rig::new(UpdateMode::Poll);
+    rig.globals.0.insert("command", Value::Real(5.0));
+    rig.bridge.program_started(&mut rig.globals);
+    rig.globals.0.insert("command", Value::Real(7.0));
+    assert_eq!(rig.scan(None), 7.0);
+    rig.turn();
+    assert_eq!(rig.device_holds(), 7.0);
 }
 
 /// The device has the program's 1, loses its connection and starts again with 40. Catches a new connection

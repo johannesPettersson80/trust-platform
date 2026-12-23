@@ -22,6 +22,7 @@ use serde_json::{json, Value as Json};
 use trust_runtime::debug::{DebugControl, RuntimeEvent};
 use trust_runtime::error::RuntimeError;
 use trust_runtime::harness::SourceFile;
+use trust_runtime::io::IoAddress;
 use trust_runtime::native::{build, Options, Target, Toolchain};
 use trust_runtime::value::{Duration, Value};
 use trust_runtime::{CompiledDebugger, CompiledRuntime, RestartMode};
@@ -392,13 +393,12 @@ fn a_force_of_an_element_at_a_hold_is_written_at_once_and_holds_until_it_is_rele
 fn a_force_set_at_a_hold_that_its_input_cannot_hold_is_refused_before_the_outputs() {
     // Specification 44 §13.2 and §13.3, worked by hand: the scan holds at `Waited := Delay;`,
     // having sampled 0 ms into `Delay`, and the client forces `Delay` to 50 days, 4,320,000,000
-    // ms, more than whole unsigned 32-bit milliseconds hold (4,294,967,295). The hold's end writes
-    // the force into the held scan, whose inputs are sampled, so the held statement gives `Waited`
-    // 50 days. After the scan the force applies again and its input cannot hold it: it is refused
-    // (one write_rejected) and withdrawn, and `Delay` takes back its input's 0. The next scan
-    // samples 0 into `Delay`, `Waited` takes it, and nothing is refused. Catches the refusal
-    // skipped after the scan, which leaves `Delay` at 50 days and the force in place until the
-    // next scan's inputs refuse it.
+    // ms, more than whole unsigned 32-bit milliseconds hold (4,294,967,295). The next scan samples
+    // `Delay` from the input that the hold's end writes, and the input cannot hold the value: the
+    // force is refused there (one write_rejected) and withdrawn, and the held statement gives
+    // `Waited` the sampled 0. The next scan samples 0 again and nothing is refused. Catches a
+    // program that computes with 50 days for the rest of the held scan, and a force that stays in
+    // place and is refused in every scan.
     let (runtime, debug, debugger) = start_image(time_image());
     let line = TIME_SOURCE
         .lines()
@@ -413,7 +413,7 @@ fn a_force_set_at_a_hold_that_its_input_cannot_hold_is_refused_before_the_output
     let stop = next_stop(&debugger);
     let fifty_days = Value::Time(Duration::from_millis(50 * 86_400_000));
     debug
-        .try_force_global("Main.Delay", fifty_days.clone())
+        .try_force_global("Main.Delay", fifty_days)
         .expect("a new target is inside the bound");
     let cleared = ask(&debugger, "breakpoints.clear_all", None);
     debugger.resume();
@@ -438,12 +438,103 @@ fn a_force_set_at_a_hold_that_its_input_cannot_hold_is_refused_before_the_output
     let zero = Value::Time(Duration::from_millis(0));
     assert_eq!(
         held,
-        ((zero.clone(), fifty_days), 1),
-        "the held statement saw the force, which was refused before the outputs"
+        ((zero.clone(), zero.clone()), 1),
+        "the force is refused before the held statement runs"
     );
     assert_eq!(
         next,
         ((zero.clone(), zero), 0),
         "the refused force was withdrawn"
     );
+}
+
+/// Every kind of address that a tool writes, with a copy of its variable that the program takes in each scan.
+const ADDRESS_SOURCE: &str = r#"
+PROGRAM Main
+VAR
+    Scans : DINT;
+    Mark AT %MX0.0 : BOOL;
+    Level AT %IB1 : USINT;
+    Motor AT %QX0.1 : BOOL;
+    Wait AT %MD4 : TIME;
+    Slot AT %IW1.2.3 : INT;
+    SawMark : BOOL;
+    SawLevel : USINT;
+    SawMotor : BOOL;
+    SawWait : TIME;
+    SawSlot : INT;
+END_VAR
+Scans := Scans + DINT#1;
+SawMark := Mark;
+SawLevel := Level;
+SawMotor := Motor;
+SawWait := Wait;
+SawSlot := Slot;
+END_PROGRAM
+"#;
+
+#[test]
+fn a_write_and_a_force_at_an_address_at_a_hold_reach_the_rest_of_the_held_scan() {
+    // Specification 11 §6.9 and specification 44 §13.2 and §13.3, worked by hand: the first scan holds at
+    // `SawMark := Mark;`. Four writes and a force at addresses wait there: TRUE at `%MX0.0`, 7 at `%IB1`,
+    // 1,500 at `%MD4`, which are 1.5 s, 9 at `%IW1.2.3`, and `%QX0.1` forced TRUE. The hold's end applies them,
+    // so the held statements read all five. No driver gives the inputs another value, so the next scan samples
+    // 7 and 9 as well, and the program writes neither marker nor output, so those stay too.
+    // Catches a write at an address that waits for the next scan, so that a value changed at a breakpoint is
+    // not the one the program goes on with, and an input's that the next scan's sample takes away again.
+    let (runtime, debug, debugger) = start_image(built(ADDRESS_SOURCE));
+    let line = ADDRESS_SOURCE
+        .lines()
+        .position(|line| line.contains("SawMark := Mark;"))
+        .expect("the source has the held statement");
+    let set = ask(
+        &debugger,
+        "breakpoints.set",
+        Some(json!({ "source": PATH, "lines": [line] })),
+    );
+    let scan = scan_on_thread(runtime);
+    let stop = next_stop(&debugger);
+    let at = |address| IoAddress::parse(address).expect("an address");
+    for (address, value) in [
+        ("%MX0.0", Value::Bool(true)),
+        ("%IB1", Value::Byte(7)),
+        ("%MD4", Value::DWord(1_500)),
+        ("%IW1.2.3", Value::Word(9)),
+    ] {
+        debug
+            .try_enqueue_io_write(at(address), value)
+            .expect("a new target is inside the bound");
+    }
+    debug
+        .try_force_io(at("%QX0.1"), Value::Bool(true))
+        .expect("a new target is inside the bound");
+    let cleared = ask(&debugger, "breakpoints.clear_all", None);
+    debugger.resume();
+    let (mut runtime, result) = scan.join().expect("the scan thread ends");
+    let saw = |runtime: &CompiledRuntime| {
+        [
+            "Scans", "SawMark", "SawLevel", "SawMotor", "SawWait", "SawSlot",
+        ]
+        .map(|name| read(runtime, &format!("Main.{name}")))
+    };
+    let held = saw(&runtime);
+    runtime.execute_cycle().expect("the next scan");
+    let next = saw(&runtime);
+
+    assert_eq!(set["ok"], json!(true), "{set}");
+    assert_eq!(stop.as_deref(), Some("breakpoint"), "the scan holds");
+    assert_eq!(cleared["ok"], json!(true), "{cleared}");
+    assert_eq!(result, Ok(()), "the released scan ends");
+    let after = |scans| {
+        [
+            Value::DInt(scans),
+            Value::Bool(true),
+            Value::USInt(7),
+            Value::Bool(true),
+            Value::Time(Duration::from_millis(1_500)),
+            Value::Int(9),
+        ]
+    };
+    assert_eq!(held, after(1), "the held scan");
+    assert_eq!(next, after(2), "the next scan");
 }

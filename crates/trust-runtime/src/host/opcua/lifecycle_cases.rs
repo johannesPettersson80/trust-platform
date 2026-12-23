@@ -101,7 +101,7 @@ struct LifecycleFixture {
 impl LifecycleFixture {
     fn new(scenario: &str) -> Result<Self, String> {
         // The program declares `line1_value : REAL := 0.0`.
-        let globals = NamedGlobals(BTreeMap::from([("line1_value", Value::Real(0.0))]));
+        let mut globals = NamedGlobals(BTreeMap::from([("line1_value", Value::Real(0.0))]));
         let point = OpcUaClientPointConfig {
             var: SmolStr::new("line1_value"),
             node_id: "ns=2;i=2".to_string(),
@@ -137,9 +137,10 @@ impl LifecycleFixture {
             timeout_ms: 50,
             points: vec![point.clone()],
         };
-        let (bridge, worker) =
+        let (mut bridge, worker) =
             OpcUaClientBridge::with_transport(connection, transport, vec![binding])
                 .map_err(|error| error.to_string())?;
+        bridge.program_started(&mut globals);
         Ok(Self {
             globals,
             point,

@@ -2,10 +2,14 @@
 //! measurement current, the hash of what the image is built from, and the record of each in
 //! `trust.toml` `[timing.measured]`.
 
-use std::path::Path;
+use std::collections::BTreeMap;
+use std::path::{Path, PathBuf};
 
 use sha2::{Digest, Sha256};
 use toml_edit::{DocumentMut, InlineTable, Item, Table, Value};
+
+use crate::harness::SourceFile;
+use crate::native::cargo_build::cargo_path;
 
 /// One POU's measurement on one target.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -30,6 +34,37 @@ pub struct Measured {
 ///
 /// The text of a file that cannot be read.
 pub fn code(project: &Path, triple: &str) -> Result<String, String> {
+    let sources = crate::bundle_builder::collect_project_sources_labelled(project, &[])
+        .map_err(|error| format!("the project's sources: {error}"))?;
+    code_for_sources(project, triple, &sources)
+}
+
+/// The identity of a bench's inputs, before adding its own test programs.
+///
+/// # Errors
+///
+/// As for [`code`].
+pub fn code_for_sources(
+    project: &Path,
+    triple: &str,
+    sources: &[SourceFile],
+) -> Result<String, String> {
+    let libraries =
+        crate::native::library_crate_folders(project).map_err(|error| error.to_string())?;
+    let folders = libraries.into_iter().map(|(_, folder)| folder).collect();
+    image_code(project, project, triple, sources, folders, &BTreeMap::new())
+}
+
+/// The compiler's inputs. For an isolated run, the files are in `project`, the source labels are relative to
+/// `origin`, and `originals` holds the project's own text of each file that the copy changed.
+pub(in crate::native) fn image_code(
+    project: &Path,
+    origin: &Path,
+    triple: &str,
+    sources: &[SourceFile],
+    libraries: Vec<PathBuf>,
+    originals: &BTreeMap<PathBuf, String>,
+) -> Result<String, String> {
     let mut hash = Sha256::new();
     let mut part = |label: &str, bytes: &[u8]| {
         hash.update(label.as_bytes());
@@ -40,18 +75,29 @@ pub fn code(project: &Path, triple: &str) -> Result<String, String> {
     part("trust-rust-code/2", b"");
     part("bundle", env!("CARGO_PKG_VERSION").as_bytes());
     part("target", triple.as_bytes());
-    let mut sources = crate::bundle_builder::collect_project_sources_labelled(project, &[])
-        .map_err(|error| format!("the project's sources: {error}"))?;
-    sources.sort_by(|left, right| left.path.cmp(&right.path));
-    for source in &sources {
-        part(
-            &format!("st {}", source.path.as_deref().unwrap_or_default()),
-            source.text.as_bytes(),
-        );
+    let root = origin
+        .canonicalize()
+        .unwrap_or_else(|_| origin.to_path_buf());
+    let root = cargo_path(&root);
+    let mut labelled: Vec<_> = sources
+        .iter()
+        .map(|source| {
+            let path = Path::new(source.path.as_deref().unwrap_or_default());
+            let path = cargo_path(path);
+            (
+                super::label(Path::new(&root), Path::new(&path)),
+                &source.text,
+            )
+        })
+        .collect();
+    labelled.sort_by(|left, right| left.0.cmp(&right.0));
+    for (label, text) in labelled {
+        part(&format!("st {label}"), text.as_bytes());
     }
     let layout = super::layout(project).map_err(|message| format!("trust.toml: {message}"))?;
     let folder = project.join(&layout.crate_folder);
-    part("rust", &super::code_files::hash(project, &folder)?);
+    let rust = super::code_files::hash(project, &folder, libraries, originals)?;
+    part("rust", &rust);
     Ok(hex::encode(hash.finalize()))
 }
 
@@ -186,19 +232,20 @@ pub fn read(
 /// current measurement, one of the image's `code`; with them, the text that names each POU of
 /// `reached` without one and the command that measures it, which refuses the image, when there is
 /// one. `on_this_computer` says whether the target is this computer's, which `trust-dev rust bench`
-/// measures without `--device`.
+/// measures without `--device`. The command repeats the source `folders` the build selected.
 ///
 /// # Errors
 ///
-/// The errors of [`code`] and [`read`].
+/// The errors of [`read`].
 pub(crate) fn production_budgets(
     project: &Path,
     triple: &str,
+    current: &str,
     on_this_computer: bool,
+    folders: &[PathBuf],
     reached: &[String],
     budgets: &std::collections::HashMap<String, u64>,
 ) -> Result<(std::collections::HashMap<String, u64>, Option<String>), String> {
-    let current = code(project, triple)?;
     let measured = read(project)?;
     let mut summed = budgets.clone();
     let mut missing = Vec::new();
@@ -215,10 +262,24 @@ pub(crate) fn production_budgets(
     if missing.is_empty() {
         return Ok((summed, None));
     }
+    let mut bench = String::from("trust-dev rust bench");
+    for folder in folders {
+        let name = folder.to_string_lossy();
+        bench.push_str(" --sources ");
+        if !name.is_empty()
+            && name
+                .chars()
+                .all(|c| c.is_alphanumeric() || "/._-".contains(c))
+        {
+            bench.push_str(&name);
+        } else {
+            bench.push_str(&crate::computer_install::plan::shell_quote(&name));
+        }
+    }
     let command = if on_this_computer {
-        "`trust-dev rust bench`".to_string()
+        format!("`{bench}`")
     } else {
-        format!("`trust-dev rust bench --device <port> --target {triple}` on the device")
+        format!("`{bench} --device <port> --target {triple}` on the device")
     };
     let unmeasured = format!(
         "a production build needs a current measurement for {triple} of each Rust POU its tasks \

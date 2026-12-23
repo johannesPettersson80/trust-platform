@@ -86,32 +86,15 @@ pub fn run_runtime(
         identify: identify.clone(),
         traces: traces.clone(),
         traffic: traffic.clone(),
-        runtime_id: runtime_identity.as_ref().map(|identity| identity.id.clone()),
+        runtime_id: runtime_identity
+            .as_ref()
+            .map(|identity| identity.id.clone()),
         logger: logger.clone(),
         mesh: bundle.as_ref().map(|bundle| bundle.runtime.mesh.clone()),
     };
     let io_snapshot = Arc::new(Mutex::new(None));
     let io_snapshot_seen_ms = Arc::new(std::sync::atomic::AtomicU64::new(0));
-    let (io_tx, io_rx) = std::sync::mpsc::channel();
-    debug.set_io_sender(io_tx);
-    {
-        let io_snapshot = io_snapshot.clone();
-        let io_snapshot_seen_ms = io_snapshot_seen_ms.clone();
-        std::thread::spawn(move || {
-            for snapshot in io_rx {
-                if let Ok(mut guard) = io_snapshot.lock() {
-                    *guard = Some(snapshot);
-                    io_snapshot_seen_ms.store(
-                        std::time::SystemTime::now()
-                            .duration_since(std::time::UNIX_EPOCH)
-                            .map(|duration| duration.as_millis() as u64)
-                            .unwrap_or(0),
-                        std::sync::atomic::Ordering::Relaxed,
-                    );
-                }
-            }
-        });
-    }
+    debug.set_local_io_slot(Arc::clone(&io_snapshot), Arc::clone(&io_snapshot_seen_ms));
 
     match &missing_program {
         Some(reason) => attach_without_program(&mut runtime, &wiring, reason),
@@ -494,7 +477,11 @@ pub fn run_runtime(
     };
     // A mesh that does not start says so; the runtime runs on without it (specification 11).
     if let Some(reason) = _mesh.as_ref().and_then(|mesh| mesh.degraded_reason()) {
-        logger.log(LogLevel::Warn, "mesh_unavailable", json!({ "reason": reason }));
+        logger.log(
+            LogLevel::Warn,
+            "mesh_unavailable",
+            json!({ "reason": reason }),
+        );
     }
     // A mesh says which peers come, go or stay away (specification 11).
     if let (Some(mesh), Some(bundle)) = (_mesh.as_ref(), &bundle) {
@@ -574,9 +561,9 @@ pub fn run_runtime(
                  pause: set runtime.control.debug_enabled = true or mode = \"debug\""
             );
         }
-        control
-            .pause()
-            .map_err(|error| anyhow::anyhow!("pause the resource before its first scan: {error}"))?;
+        control.pause().map_err(|error| {
+            anyhow::anyhow!("pause the resource before its first scan: {error}")
+        })?;
     }
     start_gate.open();
 

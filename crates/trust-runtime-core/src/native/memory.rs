@@ -88,6 +88,10 @@ pub trait ProgramMemory {
         &[]
     }
 
+    /// Samples the hierarchical inputs into a recording's copy of area `id`. Memory without
+    /// hierarchical inputs leaves the copy as it is.
+    fn sample_inputs_into(&self, _id: u8, _area: &mut [u8]) {}
+
     /// The frames of the held scan's call stack, innermost first; none between scans.
     fn frames(&self) -> Vec<StopFrame> {
         Vec::new()
@@ -105,7 +109,9 @@ pub trait ProgramMemory {
         false
     }
 
-    /// Writes `value` at the process-image `address`.
+    /// Writes `value` at the process-image `address`, which gives it to the variables bound there: a
+    /// marker's or an output's at once, an input's at the next sample, and in a held scan every one at
+    /// once, an input's address also where the next scan samples it (specification 44 §13.2, §13.3).
     ///
     /// # Errors
     ///
@@ -116,9 +122,8 @@ pub trait ProgramMemory {
     /// Writes the variable of type `type_index` at `place` out to each input or marker image that
     /// binds it, where the next sample reads it, so that a write or a force of the variable
     /// reaches the program, and to its outputs while they are held ([`Self::hold_outputs`];
-    /// specification 44 §5.6, §13.3; [`NativeProgram::hold_bound`]). The default holds nothing: a
-    /// memory whose images no sample reads, such as a held scan's, which sampled its inputs before
-    /// it stopped.
+    /// specification 44 §5.6, §13.3; [`NativeProgram::hold_bound`]). The default holds nothing
+    /// for a memory without a process image.
     ///
     /// # Errors
     ///

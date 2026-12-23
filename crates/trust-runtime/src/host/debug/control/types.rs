@@ -3,7 +3,31 @@
 #[derive(Debug)]
 enum IoDelivery {
     Stream(Sender<IoSnapshot>),
-    Local(Arc<Mutex<Option<IoSnapshot>>>),
+    Local(LocalIoSlot),
+}
+
+/// The snapshot that the control requests read, and when it came, in milliseconds since 1970.
+#[derive(Debug, Clone)]
+struct LocalIoSlot {
+    snapshot: Arc<Mutex<Option<IoSnapshot>>>,
+    seen_ms: Arc<std::sync::atomic::AtomicU64>,
+}
+
+impl LocalIoSlot {
+    /// Puts `snapshot` in the slot, whose lock the readers hold for a copy alone. On poison they report
+    /// the existing snapshot-unavailable error.
+    fn put(&self, snapshot: Option<IoSnapshot>) {
+        let Ok(mut current) = self.snapshot.lock() else {
+            return;
+        };
+        if snapshot.is_some() {
+            let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH);
+            let now = now.map_or(0, |now| u64::try_from(now.as_millis()).unwrap_or(u64::MAX));
+            self.seen_ms
+                .store(now, std::sync::atomic::Ordering::Relaxed);
+        }
+        *current = snapshot;
+    }
 }
 
 #[derive(Debug)]

@@ -6,6 +6,7 @@ use std::cell::Cell;
 use std::sync::Arc;
 use std::time::{Duration as StdDuration, Instant};
 
+use trust_runtime_core::fault::FaultSite;
 use trust_runtime_core::native::library_code::CallWatch;
 
 use super::supervisor::ScanSupervision;
@@ -72,18 +73,24 @@ impl<C: Clock + Clone> ResourceRunner<C> {
     }
 
     /// Changes the running program online to that of the image `bytes`: the change's result, and the
-    /// watchdog's fault when a call of library code that prepared it returned only after the supervisor had
-    /// declared the thread hung. The change is refused then, and the watchdog's action applies to the
-    /// program that runs on.
+    /// watchdog's fault when a call of library code that prepared it hung ([`Self::late_change`]).
     pub(super) fn change_program(
         &mut self,
         bytes: &[u8],
     ) -> (Result<(), RuntimeError>, Option<RuntimeError>) {
         let calls = self.library_calls();
         let changed = self.runtime.apply_online_change_watched(bytes, &calls);
-        let hung = calls
-            .declared_hung()
-            .then_some(RuntimeError::WatchdogTimeout);
-        (changed, hung)
+        (changed, self.late_change(&calls))
+    }
+
+    /// The watchdog's fault of an online change, one of whose `calls` of library code returned only after
+    /// the supervisor had declared the thread hung. The change was refused then, and the watchdog's action
+    /// applies to the program that runs on. The fault is judged and latched here, before a command that
+    /// follows could change the action (specification 11 §6.6); a program that has faulted keeps its own.
+    pub(super) fn late_change(&mut self, calls: &LibraryCalls) -> Option<RuntimeError> {
+        (calls.declared_hung() && !self.runtime.faulted()).then(|| {
+            self.runtime
+                .fault_in_cycle(RuntimeError::WatchdogTimeout, FaultSite::None)
+        })
     }
 }

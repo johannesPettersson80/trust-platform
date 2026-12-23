@@ -47,6 +47,7 @@ impl OpcUaClientBinding {
 enum OpcUaClientBridgeErrorKind {
     Validation,
     Transport,
+    Adjusted,
     Execution(RuntimeError),
 }
 
@@ -206,18 +207,57 @@ impl OpcUaClientBridge {
     /// (specification 11 §6.7.1). A global whose type the change replaced begins anew.
     pub(crate) fn rebind(&mut self, bindings: Vec<OpcUaClientBinding>) {
         for (before, after) in self.bindings.iter().zip(&bindings) {
-            if before.shape != after.shape {
+            if before.shape != after.shape || before.enumeration != after.enumeration {
+                self.shared.drop_write(&after.point.var);
                 self.seen.forget(&after.point.var);
             }
         }
         self.bindings = bindings;
     }
 
-    /// The program starts again: a change that waits to be written is dropped, and what the globals
-    /// hold next is the start's (specification 11, "Points that are read and written" item 4).
-    pub(crate) fn program_restarted(&mut self) {
+    /// Drop waiting commands and note the starting values before the first scan's tool writes.
+    pub(crate) fn program_started(
+        &mut self,
+        port: &mut (impl crate::runtime::GlobalPort + ?Sized),
+    ) {
         self.seen.forget_all();
-        self.shared.drop_writes();
+        self.note_starting_values(port);
+    }
+
+    /// The program stopped or faulted: a server that connects from now on gets nothing before the next scan.
+    pub(crate) fn program_stopped(&self) {
+        self.shared.program_stopped();
+    }
+
+    /// A server connects, in a test without a worker.
+    #[cfg(test)]
+    pub(crate) fn connects(&self) {
+        self.shared.subscribed(std::collections::BTreeMap::new());
+    }
+
+    /// Whether a worker would write something now.
+    #[cfg(test)]
+    pub(crate) fn sends(&self) -> bool {
+        !self.shared.pending_write_batch().is_empty()
+    }
+
+    /// An online change starts only the globals whose types it replaced.
+    pub(crate) fn note_starting_values(
+        &mut self,
+        port: &mut (impl crate::runtime::GlobalPort + ?Sized),
+    ) {
+        for binding in &self.bindings {
+            let var = &binding.point.var;
+            if !binding.point.access.can_write()
+                || !self.seen.begins(var, &binding.target, &binding.shape, port)
+            {
+                continue;
+            }
+            self.shared.drop_write(var);
+            let held = port.read(&binding.target).ok();
+            self.seen
+                .note(var, held.and_then(|held| binding.node_value(&held).ok()));
+        }
     }
 
     pub fn state(&self) -> OpcUaClientConnectionState {
@@ -332,7 +372,10 @@ fn validate_opcua_client_global(
         ));
     }
     global.check_filled().map_err(|why| {
-        let why = format!("OPC UA client connection '{}': global {why}", connection.name);
+        let why = format!(
+            "OPC UA client connection '{}': global {why}",
+            connection.name
+        );
         RuntimeError::InvalidConfig(why.into())
     })
 }

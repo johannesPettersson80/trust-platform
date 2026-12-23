@@ -4,6 +4,9 @@
 //! access.
 
 use smol_str::SmolStr;
+use trust_runtime_core::native::image::Image;
+use trust_runtime_core::native::memory::subrange_bounds;
+use trust_runtime_core::native::reflect::{array_shape, resolve_path};
 use trust_runtime_core::native::variables::CompiledVariables;
 
 use crate::error::RuntimeError;
@@ -28,6 +31,11 @@ pub(crate) trait GlobalPort {
 
     /// Writes `value` to the global `target`.
     fn write(&mut self, target: &BoundGlobal, value: Value) -> Result<(), RuntimeError>;
+
+    /// Bounds of a subrange global or of its array elements, when the port has a type table.
+    fn subrange(&self, _target: &BoundGlobal) -> Option<(i64, i64)> {
+        None
+    }
 }
 
 /// A compiled program's variables at the boundaries of its scan (specification 44 §13.3).
@@ -39,6 +47,21 @@ impl<V: CompiledVariables + ?Sized> GlobalPort for V {
     fn write(&mut self, target: &BoundGlobal, value: Value) -> Result<(), RuntimeError> {
         self.write_named(target.name(), &value)
     }
+
+    fn subrange(&self, target: &BoundGlobal) -> Option<(i64, i64)> {
+        let image = self.program_image();
+        let index = resolve_path(&image, target.name()).ok()?.type_index;
+        point_bounds(&image, index).ok().flatten()
+    }
+}
+
+/// An array's shape names the base type of a subrange but omits its limits.
+pub(super) fn point_bounds(
+    image: &Image<'_>,
+    index: u32,
+) -> Result<Option<(i64, i64)>, RuntimeError> {
+    let element = array_shape(image, index)?.map_or(index, |array| array.element);
+    subrange_bounds(image, element)
 }
 
 /// The program's globals as a protocol client writes them, with the names of those whose value a
@@ -79,10 +102,20 @@ pub(crate) fn write_noted(
     Ok(())
 }
 
-/// Whether `held` and `written` are the same value of a global: for an enumeration, the same member
-/// of it, whatever name the type is given.
+/// A trace keeps the stored bits of floating-point values and the number of an enumeration member.
 fn same(held: &Value, written: &Value) -> bool {
     match (held, written) {
+        (Value::Real(held), Value::Real(written)) => held.to_bits() == written.to_bits(),
+        (Value::LReal(held), Value::LReal(written)) => held.to_bits() == written.to_bits(),
+        (Value::Array(held), Value::Array(written)) => {
+            held.dimensions() == written.dimensions()
+                && held.elements().len() == written.elements().len()
+                && held
+                    .elements()
+                    .iter()
+                    .zip(written.elements())
+                    .all(|(held, written)| same(held, written))
+        }
         (Value::Enum(held), Value::Enum(written)) => {
             held.numeric_value() == written.numeric_value()
         }
@@ -182,7 +215,34 @@ mod tests {
 
     use super::test_support::NamedGlobals;
     use super::{write_noted, BoundGlobal};
-    use crate::value::{EnumValue, Value};
+    use crate::value::{ArrayValue, EnumValue, Value};
+
+    /// A trace keeps the sign of zero, also in an array. Numeric equality would hide the first write
+    /// and leave positive zero in the replay.
+    #[test]
+    fn a_trace_records_a_change_of_the_sign_of_zero_once() {
+        let array = |value| {
+            Value::Array(Box::new(ArrayValue::from_canonical_parts(
+                vec![value],
+                vec![(1, 1)],
+            )))
+        };
+        let target = BoundGlobal("speed".into());
+        for (start, written) in [
+            (Value::Real(0.0), Value::Real(-0.0)),
+            (Value::LReal(0.0), Value::LReal(-0.0)),
+            (array(Value::Real(0.0)), array(Value::Real(-0.0))),
+            (array(Value::LReal(0.0)), array(Value::LReal(-0.0))),
+        ] {
+            let mut globals = NamedGlobals(BTreeMap::from([("speed", start)]));
+            let mut changed = Vec::new();
+            for _ in 0..2 {
+                write_noted(&mut globals, &target, &written, Some(&mut changed))
+                    .expect("the global takes the value");
+            }
+            assert_eq!(changed, ["speed"], "{written:?}");
+        }
+    }
 
     /// Specification 48 RU-59: a cycle trace holds the writes of a link that changed a variable. The
     /// program spells the type of a point's quality `Ads_Quality` and holds `Good`; the ADS client

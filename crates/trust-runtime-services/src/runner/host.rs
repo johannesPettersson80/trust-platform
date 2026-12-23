@@ -365,6 +365,10 @@ impl<P: RunnerPlatform, C> ResourcePort for RunnerHost<'_, P, C> {
         self.resource.command(CommandClass::Pause)
     }
 
+    fn pause_waits(&self) -> bool {
+        self.resource.pause_waits()
+    }
+
     fn resume_resource(&self) -> Result<(), CommandSendError> {
         self.resource.command(CommandClass::Resume)
     }

@@ -82,6 +82,11 @@ impl TraceSlot {
         self.fault = Some(Box::new(trace));
     }
 
+    /// A fault in a held scan replaces the previous fault but has no trace of its own (RU-59).
+    pub fn clear_fault(&mut self) {
+        self.fault = None;
+    }
+
     /// A recording starts: its identity, which replaces the last trace's (specification 11,
     /// "Cycle traces").
     fn begin(&mut self) -> u64 {
@@ -214,7 +219,8 @@ impl Program<'_> {
         })
     }
 
-    /// The recorded image's located variables (Appendix C, C.4), from its prepared bindings.
+    /// The recorded image's located variables (Appendix C, C.4), from its prepared bindings: those of
+    /// the process images, which hold no variable at a hierarchical address.
     #[must_use]
     pub fn located(&self) -> Vec<Located> {
         let image = self.image;
@@ -222,6 +228,7 @@ impl Program<'_> {
         self.bindings
             .iter()
             .zip(self.binding_names)
+            .filter(|(binding, _)| binding.address.path.len() < 2)
             .map(|(binding, name)| {
                 let address = &binding.address;
                 let type_index = symbols

@@ -394,6 +394,18 @@ impl Recorder {
             .get_mut(start..start + self.sizes.areas[index])
     }
 
+    /// The program's memory at the start: each area as `variables` holds it, with every variable at a
+    /// hierarchical input address as the first cycle samples it, which a replay takes that address's
+    /// value from (specification 48 Appendix C, C.5).
+    pub fn start_memory(&mut self, variables: &dyn CompiledVariables) {
+        for id in 1..=6 {
+            if let Some(area) = self.start_area(id) {
+                variables.read_area_bytes(id, 0, area);
+                variables.sample_hierarchical_inputs(id, area);
+            }
+        }
+    }
+
     /// A force in effect at the start, on the trace's first cycle ([`Begin::First`]).
     pub fn start_force(&mut self, source: ChangeSource, force: &ChangeRef<'_>) {
         if !fits(&self.start_forces, change_len(force), self.limits.forces) {
@@ -796,7 +808,10 @@ fn fits(buffer: &[u8], bytes: usize, limit: usize) -> bool {
         .is_some_and(|len| len <= limit)
 }
 
-fn copy_image(cycle: &mut Scratch, image: &[u8], inputs: bool, limit: usize) {
+/// Copies the program's own bytes of `image`, its first `own`: the drivers exchange the bytes of an
+/// earlier program after them once an online change took its last inputs or outputs (specification 44
+/// §12.2), which the program neither reads nor writes.
+fn copy_image(cycle: &mut Scratch, image: &[u8], inputs: bool, own: usize) {
     if !cycle.open {
         return;
     }
@@ -805,10 +820,6 @@ fn copy_image(cycle: &mut Scratch, image: &[u8], inputs: bool, limit: usize) {
     } else {
         &mut cycle.outputs
     };
-    if image.len() > limit {
-        cycle.overflow = true;
-        return;
-    }
     target.clear();
-    target.extend_from_slice(image);
+    target.extend_from_slice(&image[..image.len().min(own)]);
 }

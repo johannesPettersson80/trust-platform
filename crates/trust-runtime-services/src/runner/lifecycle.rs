@@ -11,6 +11,7 @@ use trust_runtime_core::watchdog::FaultDecision;
 
 use super::{Operations, ResourceCycle, Runner, RunnerPlatform};
 use crate::events::RuntimeEvent;
+use crate::resource::supervisor::judge_fault;
 
 impl<L, W, Y, P, C> Runner<L, W, Y, P, C>
 where
@@ -22,15 +23,21 @@ where
 {
     /// Quiesces the operations of the program's library code for a stop or a restart, and decides the
     /// faults that they ended with. The first is the program's, unless the program has faulted already:
-    /// it is recorded, `decision` acts on the outputs, and it comes back as the resource reports it.
-    pub(super) fn settle_library(&mut self, decision: FaultDecision) -> Option<RuntimeError> {
+    /// it is recorded, `decision` acts on the outputs, that of the shared rules without one
+    /// ([`judge_fault`]), and it comes back as the resource reports it.
+    pub(super) fn settle_library(
+        &mut self,
+        decision: Option<FaultDecision>,
+    ) -> Option<RuntimeError> {
         let faulted = self.cycle.faulted();
         let settled = self.cycle.operations_mut()?.settle(faulted);
         let fault = settled.err().map(|fault| {
             // It ends the flight recorder's recording (specification 48 RU-59).
             self.end_trace(TraceEnd::Faulted);
             let site = self.library_fault_site(&fault);
-            self.apply_fault_at(fault.fault.error, site, decision)
+            let watchdog = self.cycle.watchdog().normalized_for_runtime();
+            let judged = judge_fault(watchdog, self.cycle.fault_policy(), fault.fault.error);
+            self.apply_fault_at(judged.error, site, decision.unwrap_or(judged.decision))
         });
         self.record_later_library_faults();
         fault

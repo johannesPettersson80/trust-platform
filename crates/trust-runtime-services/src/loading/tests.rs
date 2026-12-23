@@ -175,7 +175,7 @@ fn erased_store() -> (Shared, ProgramStore) {
 /// The deployment record of `program` as an image's record (specification 44 §10.1): the program's
 /// SHA-256 and length, the version 44.1, no limit, and no capability, import or task
 /// (specification 34 §5.1.1).
-fn record_of(program: &[u8]) -> DeploymentRecord {
+pub(super) fn record_of(program: &[u8]) -> DeploymentRecord {
     DeploymentRecord {
         application: ApplicationIdentity {
             program_sha256: sha256(program),

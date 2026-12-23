@@ -8,7 +8,7 @@
 
 use super::fb_init::VariableCalls;
 use super::lower::Need;
-use super::model::Model;
+use super::model::{program_variables, Model};
 use super::types::{rust_field, Kind, Member, Ty};
 use super::NativeError;
 
@@ -48,8 +48,8 @@ pub(super) fn calls(model: &Model<'_>) -> Result<FbReinit, NativeError> {
     }
     for instance in &model.instances {
         let program = &model.program_types[instance.program];
-        for var in program.def.vars.iter().filter(|var| !var.external) {
-            let Some((member, retained)) = program.member(&var.name) else {
+        for (name, _) in program_variables(program.def) {
+            let Some((member, retained)) = program.member(&name) else {
                 continue;
             };
             let place = format!(
@@ -62,7 +62,7 @@ pub(super) fn calls(model: &Model<'_>) -> Result<FbReinit, NativeError> {
             calls.close(format!(
                 "{}.{}",
                 instance.name.to_ascii_uppercase(),
-                var.name.to_ascii_uppercase()
+                name.to_ascii_uppercase()
             ));
         }
     }

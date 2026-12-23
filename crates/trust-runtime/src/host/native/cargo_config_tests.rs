@@ -103,6 +103,7 @@ fn the_configurations_go_to_cargo_in_the_order_in_which_the_nearer_wins() {
     let Configured {
         files,
         vendored: downloaded,
+        ..
     } = configured;
     let texts: Vec<String> = files
         .iter()

@@ -3,22 +3,7 @@
 
 use super::*;
 use crate::error::RuntimeError;
-use crate::retain::RetainStore;
-use crate::runtime::RetainSnapshot;
-
-/// A retain store on a full disk.
-#[derive(Debug)]
-struct FullDisk;
-
-impl RetainStore for FullDisk {
-    fn load(&self) -> Result<RetainSnapshot, RuntimeError> {
-        Ok(RetainSnapshot::default())
-    }
-
-    fn store(&self, _snapshot: &RetainSnapshot) -> Result<(), RuntimeError> {
-        Err(RuntimeError::RetainStore("the disk is full".into()))
-    }
-}
+use crate::retain::full_disk::FullDisk;
 
 /// Specification 10 §4.7: a scan stages its retained values before its outputs go to the links. `kept`
 /// counts the scans and is the setpoint, and its save fails, so that a later scan ends with that error:

@@ -250,8 +250,10 @@ impl<C: Clock + Clone> ResourceControl<C> {
     pub fn read_variables(
         &self,
         paths: &[String],
-    ) -> Result<trust_runtime_services::variables::ReadSet, trust_runtime_services::variables::ReadRefusal>
-    {
+    ) -> Result<
+        trust_runtime_services::variables::ReadSet,
+        trust_runtime_services::variables::ReadRefusal,
+    > {
         use trust_runtime_services::variables::ReadRefusal;
         let (sender, receiver) = std::sync::mpsc::channel();
         self.send_command(ResourceCommand::ReadVariables {
@@ -259,9 +261,11 @@ impl<C: Clock + Clone> ResourceControl<C> {
             respond_to: sender,
         })
         .map_err(|error| ReadRefusal::Unavailable(error.to_string()))?;
-        receiver
-            .recv_timeout(VARIABLES_ANSWER)
-            .unwrap_or_else(|_| Err(ReadRefusal::Unavailable("the scan did not answer".to_string())))
+        receiver.recv_timeout(VARIABLES_ANSWER).unwrap_or_else(|_| {
+            Err(ReadRefusal::Unavailable(
+                "the scan did not answer".to_string(),
+            ))
+        })
     }
 
     /// Attaches the speed of a resource that runs on simulation time.
@@ -344,8 +348,14 @@ impl<C: Clock + Clone> ResourceControl<C> {
     /// Pause the runtime cycles.
     pub fn pause(&self) -> Result<(), CommandSendError> {
         self.send_command(ResourceCommand::Pause)?;
+        self.supervision.pause_queued();
         self.clock.wake();
         Ok(())
+    }
+
+    /// Whether a pause waits for the scan thread, so that the state does not show it yet.
+    pub(crate) fn pause_waits(&self) -> bool {
+        self.supervision.pause_waits()
     }
 
     /// Resume the runtime cycles.

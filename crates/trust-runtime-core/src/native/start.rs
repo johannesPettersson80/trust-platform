@@ -19,15 +19,30 @@ use super::image::{
 use super::library_code::LibraryCode;
 use super::program::{
     process_image, slot, AdmittedImage, Binding, ImageBytes, Memory, ModuleCode, NativeProgram,
-    NativeTask, HIERARCHICAL_SLOT, STACK,
+    NativeTask, STACK,
 };
 use super::retain;
 use super::values::Types;
 use crate::error::RuntimeError;
-use crate::io_image::IoAddressKey;
-use crate::retain::{RetainApplyEvent, RetainSnapshot};
+use crate::io_image::{hierarchical_slot, IoAddressKey, HIERARCHICAL_SLOT};
+use crate::retain::{RestartMode, RetainApplyEvent, RetainSnapshot};
 use crate::task::TaskState;
 use crate::value::Duration;
+
+/// The heap that a restart leaves free beside its copy of the program's memory: the links of a chip go on
+/// while its program restarts, and an online change keeps as much free for them (specification 34 §11.3).
+const FREE_BESIDE_A_COPY: usize = 8 * 1024;
+
+/// What a program had before a restart, which a restart that fails puts back.
+enum Before {
+    /// The variables and the process images, with the values at hierarchical addresses.
+    All {
+        areas: [Memory; STACK],
+        hierarchical: Vec<u8>,
+    },
+    /// The retained values alone.
+    Retained(Vec<retain::Kept>),
+}
 
 impl<C: ModuleCode> NativeProgram<'static, C> {
     /// The program of the admitted `image`, which it keeps, with its module at `code`, its areas
@@ -120,13 +135,18 @@ impl<'i, C: ModuleCode> NativeProgram<'i, C> {
             let Some(symbol) = symbols.get(binding.symbol) else {
                 continue;
             };
-            // A hierarchical address takes the next slot of the hierarchical image.
+            // Each hierarchical address has a slot of the hierarchical image, which the variables bound
+            // there share.
             let (byte, bit) = if binding.is_hierarchical() {
                 let address = image
                     .binding_address(&binding)
                     .ok_or(Refusal::Image(ImageError::Table(SectionId::IoBind)))?;
-                let slot = hierarchical_keys.len() * HIERARCHICAL_SLOT;
-                hierarchical_keys.push((IoAddressKey::from(&address), slot));
+                let next = hierarchical_keys.len() * HIERARCHICAL_SLOT;
+                let slot =
+                    hierarchical_slot(&hierarchical_keys, &address).map_or(next, |slot| slot.start);
+                if slot == next {
+                    hierarchical_keys.push((IoAddressKey::from(&address), slot));
+                }
                 (u32::try_from(slot).unwrap_or(u32::MAX), 0)
             } else {
                 (binding.byte, binding.bit)
@@ -213,7 +233,7 @@ impl<'i, C: ModuleCode> NativeProgram<'i, C> {
             inputs,
             outputs,
             hierarchical,
-            hierarchical_keys,
+            hierarchical_keys: hierarchical_keys.into(),
             enum_values,
             started: false,
             ran: false,
@@ -227,16 +247,17 @@ impl<'i, C: ModuleCode> NativeProgram<'i, C> {
         // The process images take their starting memory once; a restart carries them over
         // (specification 11 §6.7, "Directly represented variables at restart").
         program
-            .start_memory(process_image)
+            .start_memory(process_image, &[])
             .map_err(|_| Refusal::Image(ImageError::Table(SectionId::Areas)))?;
         Ok(program)
     }
 
-    /// Copies the starting memory into the areas `starts` selects by their id (specification 44
-    /// §6.7, §7.4).
+    /// Copies the starting memory into the selected areas, leaving the retained variables in
+    /// place so that a warm restart needs no second copy of them (specification 34 §10).
     pub(super) fn start_memory(
         &mut self,
         starts: impl Fn(u32) -> bool,
+        retained: &[(u8, usize, usize)],
     ) -> Result<(), RuntimeError> {
         // The image is read from its own fields, so that the areas can be written meanwhile.
         let image = Image::over(self.bytes.as_slice(), &self.shape);
@@ -252,11 +273,32 @@ impl<'i, C: ModuleCode> NativeProgram<'i, C> {
                 continue;
             }
             let memory = &mut self.areas[index];
-            memory.clear();
-            if area.flags & AREA_HAS_INIT != 0 {
-                let start = area.init_offset as usize;
-                let bytes = init.get(start..start + memory.len).unwrap_or(&[]);
-                memory.write(0, bytes);
+            let length = memory.len;
+            let mut places = retained
+                .iter()
+                .filter(|(id, _, _)| u32::from(*id) == area.id)
+                .map(|&(_, offset, size)| (offset, size))
+                .peekable();
+            if area.flags & AREA_HAS_INIT == 0 && places.peek().is_none() {
+                memory.clear();
+                continue;
+            }
+            let start = area.init_offset as usize;
+            let mut from = 0;
+            for (to, size) in places.chain(core::iter::once((length, 0))) {
+                if from < to {
+                    if area.flags & AREA_HAS_INIT != 0 {
+                        let bytes = init
+                            .get(start + from..start + to)
+                            .ok_or_else(|| super::values::damaged("starting memory"))?;
+                        memory.write(from, bytes);
+                    } else {
+                        for offset in from..to {
+                            memory.write(offset, &[0]);
+                        }
+                    }
+                }
+                from = from.max(to + size);
             }
         }
         Ok(())
@@ -280,41 +322,106 @@ impl<'i, C: ModuleCode> NativeProgram<'i, C> {
     ///
     /// # Errors
     ///
-    /// The fault of the initialization, which leaves the program as it was (`or_as_it_was`).
+    /// The refusal or fault of the restart (specification 34 §10).
     pub fn cold_start(&mut self, now: Duration) -> Result<(), RuntimeError> {
-        self.or_as_it_was(|program| {
+        self.restart(now, RestartMode::Cold, &[])
+    }
+
+    /// Reserves everything the restart needs before any instance leaves. On a fault it restores
+    /// the program's memory, or just its retained values on a small heap (specification 34 §10).
+    fn restart(
+        &mut self,
+        now: Duration,
+        mode: RestartMode,
+        staged: &[retain::Kept],
+    ) -> Result<(), RuntimeError> {
+        let mut uninitialized = self.reserve_noinit()?;
+        let mut places = if mode == RestartMode::Warm {
+            retain::places(&self.image())?
+        } else {
+            Vec::new()
+        };
+        let before = if !self.started {
+            None
+        } else if let Some(copy) = self.copied() {
+            Some(copy)
+        } else {
+            if mode == RestartMode::Cold {
+                places = retain::places(&self.image())?;
+            }
+            let mut kept = Vec::new();
+            for &(area, offset, size) in &places {
+                kept.try_reserve(1).map_err(retain::no_room)?;
+                kept.push(retain::Kept {
+                    area,
+                    offset,
+                    bytes: retain::zeroed(size)?,
+                });
+            }
+            self.read_kept(&mut kept)?;
+            Some(Before::Retained(kept))
+        };
+        let mut restart = |program: &mut Self| {
             program.exit(now)?;
-            let uninitialized = program.noinit_bytes()?;
-            program.start_memory(|id| !process_image(id))?;
-            if let Some(entry) = program.cold {
+            program.keep(staged)?;
+            program.read_kept(&mut uninitialized)?;
+            let (entry, retained) = match mode {
+                RestartMode::Cold => (program.cold, &[][..]),
+                RestartMode::Warm => (program.warm, places.as_slice()),
+            };
+            program.start_memory(|id| !process_image(id), retained)?;
+            if let Some(entry) = entry {
                 program.call(entry, u32::MAX, now, None)?;
             }
             program.keep(&uninitialized)?;
             program.has_started(now)
+        };
+        restart(self).inspect_err(|_| match before {
+            Some(Before::All {
+                areas,
+                hierarchical,
+            }) => {
+                for (area, before) in self.areas.iter_mut().zip(areas) {
+                    *area = before;
+                }
+                self.hierarchical = hierarchical;
+            }
+            Some(Before::Retained(kept)) => {
+                let _ = self.keep(&kept);
+            }
+            None => {}
         })
     }
 
-    /// Runs `restart` on a program that has started, and puts its variables and its process images back
-    /// when it fails (specification 34 §10, "An initialization or budget failure"). On a device whose heap
-    /// has no room for the copy, a restart that fails leaves what it wrote.
-    fn or_as_it_was<T>(
-        &mut self,
-        restart: impl FnOnce(&mut Self) -> Result<T, RuntimeError>,
-    ) -> Result<T, RuntimeError> {
-        // The stack holds nothing between two calls.
-        let copied = |areas: &[Memory]| areas[..STACK].iter().map(Memory::copied).collect();
-        let before: Option<Vec<Memory>> = self.started.then(|| copied(&self.areas)).flatten();
-        let hierarchical = self.hierarchical.clone();
-        let result = restart(self);
-        if result.is_err()
-            && let Some(before) = before
-        {
-            for (area, before) in self.areas.iter_mut().zip(before) {
-                *area = before;
-            }
-            self.hierarchical = hierarchical;
-        }
-        result
+    /// The stack holds nothing between calls. The six other areas need no heap for their descriptors.
+    pub(super) fn copied_areas(&self) -> Option<[Memory; STACK]> {
+        Some([
+            self.areas[0].copied()?,
+            self.areas[1].copied()?,
+            self.areas[2].copied()?,
+            self.areas[3].copied()?,
+            self.areas[4].copied()?,
+            self.areas[5].copied()?,
+        ])
+    }
+
+    /// A copy of the variables and the process images, or `None` when the heap has no room for it and
+    /// for [`FREE_BESIDE_A_COPY`].
+    fn copied(&self) -> Option<Before> {
+        let areas = self.copied_areas()?;
+        let mut hierarchical = Vec::new();
+        hierarchical
+            .try_reserve_exact(self.hierarchical.len())
+            .ok()?;
+        hierarchical.extend_from_slice(&self.hierarchical);
+        let mut free = Vec::<u8>::new();
+        free.try_reserve_exact(FREE_BESIDE_A_COPY).ok()?;
+        // A compiler may leave out an allocation that nothing uses, and then takes it as given.
+        core::hint::black_box(&free);
+        Some(Before::All {
+            areas,
+            hierarchical,
+        })
     }
 
     /// The end of a start: the variables located at `%M` in the marker image, and then the tasks'
@@ -335,27 +442,9 @@ impl<'i, C: ModuleCode> NativeProgram<'i, C> {
     ///
     /// # Errors
     ///
-    /// The fault of the initialization, which leaves the program as it was (`or_as_it_was`).
+    /// The refusal or fault of the restart (specification 34 §10).
     pub fn warm_start(&mut self, now: Duration) -> Result<(), RuntimeError> {
-        self.or_as_it_was(|program| {
-            program.exit(now)?;
-            program.restart_warm(now)
-        })
-    }
-
-    /// The warm restart of [`Self::warm_start`] once the instances have left.
-    fn restart_warm(&mut self, now: Duration) -> Result<(), RuntimeError> {
-        let kept = retain::retained_bytes(&self.image(), |id| {
-            slot(id).and_then(|index| self.areas.get(index))
-        })?;
-        let uninitialized = self.noinit_bytes()?;
-        self.start_memory(|id| !process_image(id))?;
-        self.keep(&kept)?;
-        if let Some(entry) = self.warm {
-            self.call(entry, u32::MAX, now, None)?;
-        }
-        self.keep(&uninitialized)?;
-        self.has_started(now)
+        self.restart(now, RestartMode::Warm, &[])
     }
 
     /// A warm restart from the checkpoint `snapshot`: the checkpoint is restored into the retained
@@ -366,39 +455,17 @@ impl<'i, C: ModuleCode> NativeProgram<'i, C> {
     ///
     /// # Errors
     ///
-    /// The refusal of a value, which changes nothing, or the fault of the initialization, which leaves
-    /// the program as it was (`or_as_it_was`).
+    /// The refusal of a value, which changes nothing, or the refusal or fault of the restart
+    /// (specification 34 §10).
     pub fn warm_start_from(
         &mut self,
         now: Duration,
         snapshot: &RetainSnapshot,
     ) -> Result<Vec<RetainApplyEvent>, RuntimeError> {
-        self.or_as_it_was(|program| program.restore_and_start(now, snapshot))
-    }
-
-    /// The restore and the warm restart of [`Self::warm_start_from`].
-    fn restore_and_start(
-        &mut self,
-        now: Duration,
-        snapshot: &RetainSnapshot,
-    ) -> Result<Vec<RetainApplyEvent>, RuntimeError> {
-        self.exit(now)?;
-        let current: Vec<(u8, Vec<u8>)> = [
-            trust_plc_abi::AREA_GLOBALS,
-            trust_plc_abi::AREA_RETAIN,
-            trust_plc_abi::AREA_INSTANCES,
-        ]
-        .into_iter()
-        .filter_map(|id| Some((id, self.areas.get(slot(id)?)?.bytes())))
-        .collect();
         let (staged, events) = retain::stage(&self.image(), snapshot, |id| {
-            current
-                .iter()
-                .find(|(area, _)| *area == id)
-                .map(|(_, bytes)| bytes.as_slice())
+            slot(id).and_then(|index| self.areas.get(index))
         })?;
-        self.keep(&staged)?;
-        self.restart_warm(now)?;
+        self.restart(now, RestartMode::Warm, &staged)?;
         Ok(events)
     }
 
@@ -418,10 +485,9 @@ impl<'i, C: ModuleCode> NativeProgram<'i, C> {
         }
     }
 
-    /// The bytes of every variable marked `noinit` (§5.7) that a restart starts again, which it
-    /// gives back after the initialization (specification 44 §6.7; specification 10 §4.8): none
-    /// before the program's first start, whose variables take their starting memory.
-    fn noinit_bytes(&self) -> Result<Vec<retain::Kept>, RuntimeError> {
+    /// Reserves the bytes of every variable marked `noinit` before the exits, whose writes a
+    /// restart keeps through the initialization (specification 44 §6.7; specification 10 §4.8).
+    fn reserve_noinit(&self) -> Result<Vec<retain::Kept>, RuntimeError> {
         if !self.started {
             return Ok(Vec::new());
         }
@@ -441,20 +507,30 @@ impl<'i, C: ModuleCode> NativeProgram<'i, C> {
             };
             let offset = usize::try_from(symbol.offset).map_err(|_| RuntimeError::Overflow)?;
             let size = usize::try_from(symbol.size).map_err(|_| RuntimeError::Overflow)?;
-            let mut bytes = vec![0u8; size];
-            if !super::values::AreaBytes::read(memory, offset, &mut bytes) {
+            if offset.checked_add(size).is_none_or(|end| end > memory.len) {
                 return Err(super::values::damaged("symbol table"));
             }
+            kept.try_reserve(1).map_err(retain::no_room)?;
             kept.push(retain::Kept {
                 area: symbol.area,
                 offset,
-                bytes,
+                bytes: retain::zeroed(size)?,
             });
         }
         Ok(kept)
     }
 
-    /// Writes the bytes of retained variables back where they lie.
+    /// Reads the bytes into the space reserved before any exit ran.
+    fn read_kept(&self, kept: &mut [retain::Kept]) -> Result<(), RuntimeError> {
+        for variable in kept {
+            if !self.read(variable.area, variable.offset, &mut variable.bytes) {
+                return Err(super::values::damaged("retain map"));
+            }
+        }
+        Ok(())
+    }
+
+    /// Writes the bytes of the variables back where they lie.
     fn keep(&mut self, kept: &[retain::Kept]) -> Result<(), RuntimeError> {
         for variable in kept {
             let written = slot(variable.area)

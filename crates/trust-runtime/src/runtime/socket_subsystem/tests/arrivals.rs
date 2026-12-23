@@ -249,6 +249,42 @@ fn on_a_port(test: impl FnOnce(u16, &mut SocketSubsystem, &mut Memory)) {
     panic!("another socket took each of ten chosen ports");
 }
 
+/// Specification 49 §4 items 1 and 3 and §5 item 2 keep the peer's last bytes until the program
+/// disables or moves the block. Catch writing the old telegram after either change.
+#[test]
+fn disabling_or_moving_a_block_discards_the_bytes_its_peer_left() {
+    for (member, value) in [
+        ("Enable", Value::Bool(false)),
+        ("LocalHost", Value::String("".into())),
+    ] {
+        on_a_port(|port, sockets, memory| {
+            let mut client = TcpStream::connect(("127.0.0.1", port)).expect("a client");
+            client.write_all(&[0x55; 65_536]).expect("the telegram");
+            drop(client);
+            let connection = sockets.blocks[0]
+                .connection
+                .as_ref()
+                .expect("the first block");
+            let deadline = Instant::now() + Duration::from_secs(5);
+            while connection.left() == 0 && Instant::now() < deadline {
+                thread::yield_now();
+            }
+            assert_eq!(connection.left(), 65_536);
+            memory.set("Main.first", member, &value);
+            memory.scan();
+            sockets.apply(memory, false);
+            assert_eq!(memory.output("Main.first", "Received"), Value::UDInt(0));
+            assert_eq!(
+                sockets.blocks[0]
+                    .connection
+                    .as_ref()
+                    .map_or(0, |new| new.left()),
+                0
+            );
+        });
+    }
+}
+
 /// Specification 49 §5 item 1: the writes before one scan show the clients that had connected when
 /// the first of them began. Two clients connect as the runtime writes `first`, which showed none:
 /// the first client is `first`'s and the second `second`'s, whose turn comes next. So neither

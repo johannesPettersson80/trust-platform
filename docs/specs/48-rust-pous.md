@@ -239,9 +239,10 @@ project it is required and holds the configuration too (§14.2). Its schema is A
 **RU-08.** The crate is a library (`[lib]`, crate type `rlib`), edition 2024, without a
 `[[bin]]`. It depends on `trust-plc` at exactly the version of the truST release that builds it
 (`trust-plc = "=0.42.0"` for truST 0.42.0); `trust-runtime new` and Create Project write that line,
-and the build refuses another version with the version it needs. The crate's root carries
-`#![cfg_attr(not(test), no_std)]` and `#![forbid(unsafe_code)]`; the build refuses a crate without
-them, naming the line to add.
+and the build refuses another version with the version it needs. For `trust-plc.workspace = true`
+the build checks the requirement in `[workspace.dependencies]`, also for a library's crate (RU-90).
+The crate's root carries `#![cfg_attr(not(test), no_std)]` and `#![forbid(unsafe_code)]`.
+The build refuses a crate without them, naming the line to add.
 
 **RU-09. Dependencies.** The crate may depend on other crates, from crates.io or vendored into the
 project (`cargo vendor`), with `Cargo.lock` committed. Every crate of the scan crate graph keeps
@@ -260,6 +261,10 @@ the lock and never resolves a version on its own. It pins the graph to the proje
 libraries' locks and then compiles with `--frozen` (RU-92). It downloads nothing: it takes a crate from the folders of
 downloaded crates that the project's cargo configuration names, as `cargo vendor` prints it (RU-75), and
 fails when none of them holds the crate, naming the crate and `cargo vendor`.
+A crate below a workspace is a member when the workspace's `members` name it or when the root package
+or a member takes it by its path, directly or through other such crates, as cargo has it.
+For a member the build ignores a lock beside it. Any other crate keeps its own lock, also when it
+lies below the workspace's folder.
 
 ### 4.3 The SDK
 
@@ -309,7 +314,7 @@ example that needs a running runtime or service is compiled and not run (`no_run
 its `trust-lsp.toml` names, relative to the library's root, as `[native] crate = "<folder>"`
 (specification 52 RC-20). The crate is part of the library: it is versioned, copied and pinned with
 the library's Structured Text (specification 14, "Dependency graph, trust, and lock integrity"). So
-the build refuses a folder outside the library's, and one without a `Cargo.toml`.
+the build follows links and refuses a folder outside the library's, and one without a `Cargo.toml`.
 - **Which crates the build compiles:** the crate of every library the project selects, the libraries
   its `[dependencies]` name and the libraries they depend on, whether or not the project has a crate
   of its own. A library without `[native]` has no Rust.
@@ -328,8 +333,8 @@ the build refuses a folder outside the library's, and one without a `Cargo.toml`
   it or another library depends on it. Two libraries whose names differ in case alone would have no
   order: they are two sources of one dependency, which the build refuses (specification 14).
 
-**RU-91. Sources.** A build needs no network for a library's crate (RU-75). Its folder holds,
-beside the crate's `Cargo.toml`, the crate's `Cargo.lock` and, in `vendor/`, the sources of every
+**RU-91. Sources.** A build needs no network for a library's crate (RU-75). The crate takes its
+`Cargo.lock` from the folder RU-10 names. Its own folder holds, in `vendor/`, the sources of every
 crate that lock pins from a registry or a git repository, as `cargo vendor` writes them, with their
 checksum files.
 - **One replacement for each source:** the build assembles in its own folder one directory of
@@ -356,7 +361,9 @@ checksum files.
 (RU-10). It makes the lock of the scan crate graph in its own folder (RU-43) in two stages.
 1. **The pins.** It reads the project's `Cargo.lock`, when the project has a crate, and each
    library crate's `Cargo.lock`, leaving out development dependencies and the crates that are always
-   the bundle's (RU-91). A pin is a crate's name, source and version, with its checksum from a
+   the bundle's (RU-91). The build matches each dependency by package name, source and version
+   requirement, taking these from the workspace when the crate inherits the dependency.
+   A pin is a crate's name, source and version, with its checksum from a
    registry or its full commit from a git repository, whose source is its address and the reference
    the manifest asks for.
     - Two pins of one crate from a registry whose versions cargo treats as one (they agree up to
@@ -1141,7 +1148,8 @@ project's `build/trust_st/`, outside version control (the folder's own `.gitigno
 rust-analyzer and `cargo test` find it (§16.3); its code is the same for every target and image: the
 debugger's statement hooks (specification 44 §13) are its cargo feature `hooks`, which the build turns
 on for a debug image, and a `SIZEOF` of an address follows the pointer width of the target it is
-compiled for. A crate that
+compiled for. Every writer takes the project's build lock once and holds it until the build
+or the writing of the declarations ends (specification 11 §6.8.1d). A crate that
 calls Structured Text names it in `[dependencies]`, `trust_st = { path = "../build/trust_st" }`
 (`build/trust_st` in a Rust-first project), and the build refuses a crate that writes `st::` without
 it, naming the line, as it names RU-08's. The crate names each Structured Text POU it calls,
@@ -1385,9 +1393,11 @@ In detail:
   in which each Rust POU's longest call is recorded (RU-49), and runs it in the simulator, on the
   computer, or with `--device <endpoint> --target <target>` on a device by stepped scans, whose
   replies give the records (specification 11 §6.8.1), as `trust-dev test` runs the project's tests
-  (specification 22). On a device, a program's case gives values of the kinds a step's inputs
-  carry (a `BOOL`, an integer, a bit string, a real, a `TIME`, an `LTIME` or a `STRING`); a value of
-  another kind ends the case as a fault does. Each case calls its POU once a scan for 1,000 scans, or `--scans <n>`, on one
+  (specification 22). The bench takes `--sources` as the build does (specification 11 §6.8.1d),
+  once for each source folder in place of `src/`. On a device, a program's case gives values of the
+  kinds a step's inputs carry (a `BOOL`, an integer, a bit string, a real, a `TIME`, an `LTIME` or a
+  `STRING`). A value of another kind ends the case as a fault does. Each case calls its POU once a
+  scan for 1,000 scans, or `--scans <n>`, on one
   instance, so that a function block keeps its state from one call to the next as on the PLC: a
   function's or a function block's case from a test program the bench generates, a method's on an
   instance of its block at its declared initial values, and a program's on each of its instances,
@@ -1405,17 +1415,24 @@ In detail:
   name, `"AXIS.JOG"`): `longest`, the measured time in nanoseconds; `code`, the hash of the code it
   measured (below), which identifies the image; and `device`, where it ran: `computer` in the
   simulator, and on a device the runtime ID that its `status` reports. The command keeps every other
-  entry and every comment of the file.
+  entry and every comment of the file. It compares `code` before building the image and before
+  writing the record, holding the project's build lock from the second reading until it has written
+  `trust.toml`. If they differ, it writes nothing and says that the project's code changed
+  while it was measured and to measure again.
 - **A current measurement.** `code` is the SHA-256 of what the image is built from: the project's
-  Structured Text sources, the files that its Rust code comes from, the version of the bundle, which
+  Structured Text sources selected for this build (including any chosen with `--sources`),
+  the files that its Rust code comes from, the version of the bundle, which
   fixes the SDK, the vendored crates and the pinned `rustc` (§16), and the target. The Rust code is
   that of the project's crate, of its libraries' crates (RU-90) and of each crate in a folder that
   one of these or a cargo configuration of the project names (RU-75), without the toolchain's own:
-  of each crate its `Cargo.toml` and `Cargo.lock`, every Rust file but those of its `tests`,
+  of each crate its `Cargo.toml` and the lock of RU-10, every Rust file but those of its `tests`,
   `benches` and `examples`, every file below `src/`, and each other file that a string of these Rust
   files names, as `include_str!("../table.csv")` and `#[path = "../shared/gain.rs"]` do; and with
   them the cargo configurations, and the lock and the manifest of a cargo workspace that the crate
-  belongs to. `trust.toml`, which holds the measurements, and where the project lies are no part of
+  belongs to. The build follows folder links and counts files named by `include!`, `include_str!`,
+  `include_bytes!` and `#[path]` even when their names have no extension. In an include macro,
+  `concat!` gives the name by joining its own string literals in order.
+  `trust.toml`, which holds the measurements, and where the project lies are no part of
   it. The bench's generated test programs
   and the choice of a debug or a release image are no part of it, so that the image the bench
   measures and the image a deployment builds have the same `code`; a change to any of these files
@@ -1424,10 +1441,13 @@ In detail:
 - **Production.** In a `production` profile (RU-47) the build refuses the image when a Rust POU or
   method that the tasks' scans can call, one whose budget RU-47's sum counts, has no current
   measurement for the build's target, and names each such POU and the command that measures it,
-  `trust-dev rust bench`, with `--device` and `--target` for a device's target. RU-47's sum then
-  takes for each of them the larger of its budget for the target (RU-46) and its measured time.
-  The images that `trust-dev test` and `trust-dev rust bench` build hold test programs and are
-  never deployed, so they need no measurement; their sum takes the budgets. A `development`
+  `trust-dev rust bench`, with the build's `--sources` when given and with `--device` and `--target`
+  for a device's target. RU-47's sum then takes for each of them the larger of its budget for the
+  target (RU-46) and its measured time.
+  After compiling and linking, the build computes `code` again and refuses the image if the crate's
+  code changed, asking for another build.
+  The images that `trust-dev test` and `trust-dev rust bench` build are never deployed, so they need
+  no measurement even when they hold no test programs. Their sum takes the budgets. A `development`
   profile neither requires measurements nor uses them.
 
 **RU-49. On the device.** The kernel measures each Rust POU's call time in a debug image and reports a call that exceeds its declared budget as the event
@@ -1586,14 +1606,17 @@ resource faults. A trace is a `.trusttrace` file (Appendix C); specification 11 
 traces", gives the requests.
 
 - **Its start.** The program's memory at the start of the trace's first cycle, before that cycle's
-    writes: the areas of specification 44 §7.1, `%I` to `P`, without the stack. It also holds the
-    forces then in effect, and the recorded image's tables that name that memory: its area, task, I/O
+    writes: the areas of specification 44 §7.1, `%I` to `P`, without the stack. It holds each force
+    then in effect with the value the program took for it, also when another force holds over it.
+    It also holds the recorded image's tables that name that memory: its area, task, I/O
     binding, symbol and type tables and its string pool (specification 44 §5.5 to §5.8), with which a
     replay carries the state into another build (RU-60).
 - **Each cycle.** A trace holds, for each cycle:
     - the cycle's logical time;
     - each task activation in it, in the order the tasks ran, with the task's logical time
-        (`TIME()`, the kernel's `now_ns`, specification 44 §8.2);
+        (`TIME()`, the kernel's `now_ns`, specification 44 §8.2). The programs without a task are one
+        activation after them (specification 10 §4), of the image's task record for them
+        (specification 44 §5.6);
     - every change made to the program from outside before the cycle, in the order the runtime
         applied it, with its source. A change made between two cycles, such as a method call or a
         screen's write (specification 39 §18), is the next cycle's; one made before the trace's
@@ -1603,7 +1626,9 @@ traces", gives the requests.
             such as OPC UA's, or a plant's, the measurement it gives a `Control.PID` instance
             included (specification 46 §13.2);
         - a force set or released, on a variable or on an address, in the cycle it is set or
-            released before, not in each cycle it holds;
+            released before, not in each cycle it holds. The releases come first, once for each
+            target released, then the forces set, in the order they hold. A replacement keeps its
+            place. A target released and forced again comes last when it is forced again;
         - an address's write: a one-shot write, the control link's `io.write` or Control
             Studio's, or a plant's feedback at an address;
         - a method call, a tool's (`method.call`) or a screen command's (specification 39 §21.2),
@@ -1613,7 +1638,8 @@ traces", gives the requests.
             clock (`CURRENT_DT`) that the call made, in order, since a call between two cycles
             reads the clock between them;
     - the input image as the cycle's scan sampled it, and the output image the cycle wrote, `%I`
-        and `%Q` whole;
+        and `%Q` whole: the bytes that the program has. Those that the drivers exchange after them
+        for the program before an online change (specification 44 §12.2) are no part of a trace;
     - each reading of the wall clock (`CURRENT_DT`) in the cycle, in order. The wall clock is the
         one input from the platform that is not memory (specification 44 §8.2), so a replay gives a
         program what it read;
@@ -1630,8 +1656,9 @@ traces", gives the requests.
     size; Ctrl+C ends the recording and keeps what it holds.
 - **When a recording ends early.** A recording ends early when the resource stops, restarts or
     faults (the faulted cycle is the last), when the program changes online, and when the program
-    pauses at a breakpoint, a pause or a step. The trace holds the cycles until then and says why it
-    ended.
+    pauses at a breakpoint, a pause or a step. A scan that a breakpoint or a step held ends a
+    recording on demand `paused` with the cycles before it, even when that scan faults. The flight
+    recorder starts again after the held scan and keeps no trace of a fault in it.
 - **The flight recorder.** With `[runtime.trace] flight_recorder = <n>`, the runtime always keeps
     the last `n` to `2n` cycles. It keeps their records, and the program's state at the first of
     them, which it takes every `n` cycles: the memory and the forces as the cycle before that one
@@ -1678,7 +1705,7 @@ The replay starts from the trace's state. It runs cycle by cycle with the trace'
 task activations, changes from outside, input images and wall-clock readings, and compares each
 cycle's output image with the trace's (specification 11 §6.8.1, `simulator.replay`).
 
-- **The start.** A build whose area, symbol and type tables equal the trace's lays its memory out
+- **The start.** A build whose area, symbol and type tables and string pool equal the trace's lays its memory out
     as the recorded program did, and takes the recorded memory byte for byte. Another build takes it
     as an online change carries a running program's state into a new one
     (specification 44 §12.2, the copy plan, worked out between the trace's tables and the build's
@@ -1699,10 +1726,13 @@ cycle's output image with the trace's (specification 11 §6.8.1, `simulator.repl
         another type, or bytes that reach past the variable's end, is reported once and the write
         skipped: bytes laid out for one type would mean something else in another. A whole value that
         a link or library code wrote (C.6, kind 1 from source 8) comes back as its bytes too when the
-        build declares the variable with that type, so that a `NaN` and a text of any bytes are what
-        they were. A build that declares another type, and a value of an enumeration or a
-        subrange, takes it as it takes a tool's: converted, an enumeration's by its name, and refused
-        when the type does not hold it, which is reported once.
+        variable's type has the same shape in the build (specification 44 §12.2), so that a `NaN` and a
+        text of any bytes are what they were. A build that declares another type, or an enumeration's
+        values with other numbers, takes it as it takes a tool's write or force, by the rules of an
+        online change (specification 44 §12.2). Each enumeration takes the value of the same name in
+        the destination type, also in an array or a structure. A text must fit whole and a number
+        exactly, also an integer in a `REAL` or `LREAL`. Otherwise the replay skips the write or
+        force, leaves the variable as it was and reports the refusal once.
     - It gives the scan the trace's input image, the bytes both images have at the same offsets,
         and the trace's wall-clock readings in order, the last one again when the build reads the
         clock more often.
@@ -2223,6 +2253,7 @@ and of every folder above it, the user's home folder among them. So the build ru
 computer's root folder; a configuration there or in that home, which would count for every project,
 fails the build, naming the file.
 
+The project's cargo configuration counts even when only a library has Rust code.
 Of the project's own cargo configuration, in the project's folder and in the crate's (`rust/`),
 whose settings win over the project's, the build takes what says where crates come from: each folder
 of downloaded crates that a `[source]` names as its `directory` (RU-91), the table `[patch]`, the
@@ -2555,7 +2586,9 @@ a trace whose header, section table or required section is damaged, and names wh
 ### C.4 `SYMS`
 
 A record count (4) and a reserved word (4) come first. Then follow 24-byte records, one for each
-located variable of the recorded image, in the order of its I/O binding table:
+located variable of the recorded image, in the order of its I/O binding table. A variable at a
+hierarchical address, such as `%QX1.2.4`, lies in no process image (specification 44 §5.6) and has no
+record:
 
 | Offset | Bytes | Field |
 |---|---|---|
@@ -2572,6 +2605,8 @@ located variable of the recorded image, in the order of its I/O binding table:
 
 An area count (4) and a reserved word (4) come first. Then follows each area of specification 44
 §7.1 but the stack, by id: its id (4), its length (4), and its bytes, padded to a multiple of 8.
+A variable at a hierarchical input address holds the value sampled at that address when the
+recording starts, before the first cycle's writes (specification 44 §5.6).
 Last come the forces in effect: a count (4), a reserved word (4), and each force as a change of
 kind 2 or 5 (C.6).
 
@@ -2606,11 +2641,15 @@ A change's kind and data:
 | 1 | a variable's write | its path (text), its type's name (text), its value's bytes at the declared size (a length of 4, then the bytes) |
 | 2 | a force set on a variable | as 1 |
 | 3 | a force released on a variable | its path (text) |
-| 4 | an address's one-shot write | the area (1: 1 `%I`, 2 `%Q`, 3 `%M`), the bit (1, 255 for whole bytes), reserved (2), the byte offset (4), the bytes (a length of 4, then the bytes): the address's bytes as the write left them, or for a bit one byte, 0 or 1 |
+| 4 | an address's one-shot write | the area (1: 1 `%I`, 2 `%Q`, 3 `%M`), the bit (1, 255 for whole bytes), the number of a hierarchical address's components after its first (2, 0 for a flat address), the byte offset or that first component (4), the bytes (a length of 4, then the bytes): the address's bytes as the write left them, or for a bit one byte, 0 or 1; then each further component (4) |
 | 5 | a force set on an address | as 4 |
-| 6 | a force released on an address | the area (1), the bit (1), reserved (2), the byte offset (4), the size (4) |
+| 6 | a force released on an address | the area (1), the bit (1), the number of further components (2), the byte offset or the first component (4), the size (4), then each further component (4) |
 | 7 | a method call | the instance's path, the interface's qualified name and the method's name (texts), the number of inputs (2), each input's name and Structured Text literal (texts), the number of the wall clock's readings the call made (2), and each reading: the UTC time in milliseconds, as `CURRENT_DT` encodes it (8) |
 | 8 | a write of part of a variable (specifications 49 §11 and 50 §10) | its path (text), its type's name (text), the offset within the variable of the first byte written (4), and the bytes written (a length of 4, then the bytes); a replay writes those bytes there and leaves the rest of the variable as it is |
+
+Until 23 December 2026 a trace kept the first component of a hierarchical address and its bit alone, so
+that a replay changed the flat address of that byte. A reader from before then refuses a change of a
+hierarchical address, whose data is longer than it expects, and reads every other trace.
 
 A change's source: 1 the control link (the debugger, Live Values and `ctl` among its clients), 2 a
 screen, 3 Control Studio, 4 a service, 5 the mesh, 6 a protocol server, 7 a plant, 8 a link (the

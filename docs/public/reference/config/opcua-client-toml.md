@@ -63,6 +63,11 @@ matter. With `auth = "anonymous"`, leave `username` and `password` out.
 
 Use nested `[[connections.points]]` entries under the owning connection.
 
+Each global can have only one point in the file, even across connections.
+The runtime ignores case and a leading `global.` when it compares `var` names.
+If two points name the same global, such as `Speed` and `global.speed`, remove
+one of the two. Different globals may read the same node.
+
 | Key | Type | Required | Default | Notes |
 | --- | --- | --- | --- | --- |
 | `var` | string | yes | none | The program's global variable that the node binds. Each variable is bound once in the file. |

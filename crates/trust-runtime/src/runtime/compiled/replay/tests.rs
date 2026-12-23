@@ -8,8 +8,8 @@ use trust_runtime_core::native::image::{
 };
 use trust_runtime_core::trace::replay::recorded_image;
 use trust_runtime_core::trace::{
-    encode, Change, ChangeKind, ChangeSource, Cycle, CycleFault, CycleFaultSite, LibraryTables,
-    Trace, TraceEnd,
+    encode, Change, ChangeKind, ChangeSource, Cycle, CycleFault, CycleFaultSite, IoArea,
+    LibraryTables, Trace, TraceEnd,
 };
 use trust_runtime_services::simulator_replay::ReplayReport;
 
@@ -17,7 +17,7 @@ use super::super::trace::{ended_trace, record_cycles};
 use crate::debug::DebugControl;
 use crate::error::RuntimeError;
 use crate::harness::TestHarness;
-use crate::io::IoDriver;
+use crate::io::{IoAddress, IoDriver};
 use crate::value::{Duration, Value};
 
 /// A program whose 4 bytes `rx` give its first 4 located outputs, in a task of 10 ms that a
@@ -124,6 +124,27 @@ fn replayed(trace: &Trace) -> ReplayReport {
 }
 
 #[test]
+fn the_first_replay_sample_reads_the_converted_flat_marker() {
+    // RU-60 and specification 44 §12.2. The two bytes FF FF alone would give DINT 65535.
+    let source = "
+PROGRAM Main
+VAR
+    count AT %MW0 : INT := -1;
+    negative AT %QX0.0 : BOOL;
+END_VAR
+negative := count < 0;
+END_PROGRAM
+";
+    let trace = recorded(source, 1, |_, _| {});
+    assert_eq!(trace.cycles[0].outputs[0], 1);
+    let changed = source.replace("%MW0 : INT := -1", "%MD0 : DINT := 0");
+    let mut replay = TestHarness::from_source(&changed).unwrap();
+    let report = replay.runtime_mut().replay_trace(&encode(&trace)).unwrap();
+    assert_eq!(report.first_difference, None, "{report:?}");
+    assert_eq!(replay.get_output("Main.count"), Some(Value::DInt(-1)));
+}
+
+#[test]
 fn a_part_write_is_replayed_at_its_offset_and_leaves_the_rest() {
     // Specification 49 §11 and specification 48 RU-60, "Each cycle": a replay writes a part
     // write's bytes at their offset within the variable and leaves the rest of it as it is. The
@@ -202,27 +223,38 @@ fn a_part_write_the_build_does_not_take_is_noted_once_and_skipped() {
     );
 }
 
-/// A program that gives at `%QX0.0` whether `level` is a number, at `%QX0.1` whether `mode` is `Manual`, in `%QB1`
-/// the length of `name` and in `%QB2` `step`, and counts its scans in `%QB3`. `modes` are the values of the
-/// enumeration `Mode` and `last` is the upper bound of `step`.
+/// A program that gives at `%QX0.0` whether `level` is a number, at `%QX0.1` whether `mode` is `Manual`, at
+/// `%QX0.2` whether the second of `each` is, at `%QX0.3` whether `pair` is `Manual` with 5, in `%QB1` the length
+/// of `name` and in `%QB2` `step`, and counts its scans in `%QB3`. `modes` are the values of the enumeration
+/// `Mode` and `last` is the upper bound of `step`.
 fn linked(modes: &str, last: i16) -> String {
     format!(
         "
 TYPE Mode : ({modes}); END_TYPE
+TYPE Pair : STRUCT
+    count : INT;
+    mode : Mode := Mode#Auto;
+END_STRUCT; END_TYPE
 PROGRAM Main
 VAR
     level : REAL := 1.0;
     name : STRING[4] := 'abc';
     mode : Mode := Mode#Auto;
+    each : ARRAY[1..2] OF Mode := [Mode#Auto, Mode#Auto];
+    pair : Pair;
     step : INT (0..{last}) := 1;
     valid AT %QX0.0 : BOOL;
     manual AT %QX0.1 : BOOL;
+    second AT %QX0.2 : BOOL;
+    both AT %QX0.3 : BOOL;
     length AT %QB1 : USINT;
     steps AT %QB2 : USINT;
     scans AT %QB3 : USINT;
 END_VAR
 valid := IS_VALID(level);
 manual := mode = Mode#Manual;
+second := each[2] = Mode#Manual;
+both := pair.mode = Mode#Manual AND pair.count = 5;
 length := INT_TO_USINT(LEN(name));
 steps := INT_TO_USINT(step);
 scans := scans + 1;
@@ -252,34 +284,273 @@ fn whole_write(path: &str, type_name: &str, value: &[u8]) -> Change {
 #[test]
 fn a_links_value_is_replayed_byte_for_byte_and_a_changed_types_by_what_it_means() {
     // Specification 48 RU-60, "Each cycle": what a link or library code wrote comes back as its bytes when the build
-    // declares the variable with the recorded type. Before the second cycle the link gave `level` a NaN, which no
-    // checked write takes, and `name` the 2 bytes FF FE, which are no UTF-8; the program then gives FALSE for
-    // `IS_VALID` and the length 2 in place of TRUE and 3. A value of an enumeration or a subrange goes through the
-    // checked write: `mode` got the number 1, `Manual` in the recorded program and `Auto` in the build, which must
-    // take it by its name, and `step` 50, past the build's bound of 10, so that it stays 1 and the report says so. The
-    // outputs of that cycle are written into the trace by hand. Catches a value that a replay skips though the device
-    // had it, and a number that means something else in the build.
+    // declares the variable with a type of the same shape. Before the second cycle the link gave `level` a NaN,
+    // which no checked write takes, and `name` the 2 bytes FF FE, which are no UTF-8; the program then gives FALSE
+    // for `IS_VALID` and the length 2 in place of TRUE and 3. A type that changed takes the value through the checked
+    // write: `mode`, the second of `each` and `pair.mode` got the number 1, `Manual` in the recorded program and
+    // `Auto` in the build, which must take them by their name, and `step` 50, past the build's bound of 10, so that it
+    // stays 1 and the report says so. The outputs of that cycle are written into the trace by hand. Catches a value
+    // that a replay skips though the device had it, as an array of enumerations was until 23 December 2026, and a
+    // number that means something else in the build, as a structure's member did.
     let mut trace = recorded(&linked("Auto, Manual", 100), 2, |_, _| {});
     assert_eq!(outputs(&trace), [[1, 3, 1, 2], [1, 3, 1, 3]]);
     trace.cycles[1].changes = vec![
         whole_write("P1.level", "REAL", &f32::NAN.to_le_bytes()),
         whole_write("P1.name", "STRING[4]", &[2, 0, 0xFF, 0xFE, 0, 0]),
         whole_write("P1.mode", "Mode", &[1, 0]),
+        whole_write("P1.each", "ARRAY[1..2] OF Mode", &[0, 0, 1, 0]),
+        whole_write("P1.pair", "Pair", &[5, 0, 1, 0]),
         whole_write("P1.step", "INT (0..100)", &[50, 0]),
     ];
-    trace.cycles[1].outputs[..4].copy_from_slice(&[0b10, 2, 1, 3]);
+    trace.cycles[1].outputs[..4].copy_from_slice(&[0b1110, 2, 1, 3]);
 
-    let mut replayer = TestHarness::from_source(&linked("Manual, Auto", 10)).unwrap();
+    // The destination also renamed the enumeration. Looking up the old type loses all three writes.
+    let changed = linked("Manual, Auto", 10).replace("Mode", "NewMode");
+    let mut replayer = TestHarness::from_source(&changed).unwrap();
     let report = replayer.runtime_mut().replay_trace(&encode(&trace));
     let report = report.expect("a replay");
     assert_eq!(report.cycles, 2);
     assert_eq!(report.first_difference, None, "{report:?}");
     let changed = |path| format!("{path}: declaration changed: the trace's value converted to it");
     let refused = "the build refuses a write of P1.step".to_owned();
+    let paths = ["P1.each", "P1.mode", "P1.pair.mode", "P1.step"];
+    assert_eq!(report.notes[..4], paths.map(changed));
+    assert_eq!(report.notes[4..], [refused]);
+}
+
+#[test]
+fn a_replay_refuses_a_write_or_force_that_would_cut_text_once() {
+    // RU-60. Neither two-byte STRING nor two-unit WSTRING can hold ABCD. Both keep OK.
+    let source =
+        linked("Auto, Manual", 100).replace("'abc';", "'OK'; wide : WSTRING[4] := \"OK\";");
+    let mut trace = recorded(&source, 2, |_, _| {});
+    for cycle in &mut trace.cycles {
+        cycle.changes = vec![
+            whole_write("P1.name", "STRING[4]", &[4, 0, 65, 66, 67, 68]),
+            Change {
+                source: ChangeSource::ControlLink,
+                kind: ChangeKind::VariableForce {
+                    path: "P1.wide".into(),
+                    type_name: "WSTRING[4]".into(),
+                    value: vec![4, 0, 65, 0, 66, 0, 67, 0, 68, 0],
+                },
+            },
+        ];
+    }
+    let mut replay = TestHarness::from_source(&source.replace("STRING[4]", "STRING[2]")).unwrap();
+    replay.runtime_mut().set_debug_control(DebugControl::new());
+    let report = replay.runtime_mut().replay_trace(&encode(&trace)).unwrap();
+    assert_eq!(
+        replay.get_output("P1.name"),
+        Some(Value::String("OK".into()))
+    );
+    assert_eq!(
+        replay.get_output("P1.wide"),
+        Some(Value::WString("OK".into()))
+    );
+    for refusal in [
+        "the build refuses a write of P1.name",
+        "the build refuses a force of P1.wide",
+    ] {
+        assert_eq!(
+            report.notes.iter().filter(|note| *note == refusal).count(),
+            1,
+            "{report:?}"
+        );
+    }
+}
+
+#[test]
+fn a_replayed_text_of_one_character_reaches_a_character() {
+    // RU-60 with specification 44 §12.2: an online change keeps a text of one character in a CHAR or WCHAR, and so
+    // does a replay. `A` and `é` reach the build's characters before the first cycle; `AB` fits none before the second.
+    let texts = "VAR\n    mark : STRING[4];\n    wide : WSTRING[4];\n";
+    let source = COUNTS.replacen("VAR\n", texts, 1);
+    let mut trace = recorded(&source, 2, |_, _| {});
+    trace.cycles[0].changes = vec![
+        whole_write("P1.mark", "STRING[4]", &[1, 0, 65, 0, 0, 0]),
+        whole_write("P1.wide", "WSTRING[4]", &[1, 0, 0xE9, 0, 0, 0, 0, 0, 0, 0]),
+    ];
+    trace.cycles[1].changes = vec![whole_write("P1.mark", "STRING[4]", &[2, 0, 65, 66, 0, 0])];
+    let changed = source
+        .replace("WSTRING[4]", "WCHAR")
+        .replace("STRING[4]", "CHAR");
+    let mut replay = TestHarness::from_source(&changed).unwrap();
+    let report = replay.runtime_mut().replay_trace(&encode(&trace)).unwrap();
+    assert_eq!(replay.get_output("P1.mark"), Some(Value::Char(65)));
+    assert_eq!(replay.get_output("P1.wide"), Some(Value::WChar(0xE9)));
+    let refused = |note: &&String| note.contains("refuses");
+    let refused: Vec<&String> = report.notes.iter().filter(refused).collect();
+    assert_eq!(
+        refused,
+        ["the build refuses a write of P1.mark"],
+        "{report:?}"
+    );
+}
+
+#[test]
+fn a_replayed_integer_write_reaches_a_real_only_when_exact() {
+    // RU-60. The REAL holds 42 but would round 2^24 + 1 to 2^24, so the latter must leave 42.
+    let source = COUNTS.replacen("VAR\n", "VAR\n    amount : DINT;\n", 1);
+    let mut trace = recorded(&source, 3, |_, _| {});
+    for (cycle, value) in trace.cycles.iter_mut().zip([42i32, 16_777_217, 16_777_217]) {
+        cycle.changes.push(Change {
+            source: ChangeSource::ControlLink,
+            kind: ChangeKind::VariableWrite {
+                path: "P1.amount".into(),
+                type_name: "DINT".into(),
+                value: value.to_le_bytes().to_vec(),
+            },
+        });
+    }
+    let mut replay = TestHarness::from_source(&source.replace("DINT", "REAL")).unwrap();
+    let report = replay.runtime_mut().replay_trace(&encode(&trace)).unwrap();
+    assert_eq!(replay.get_output("P1.amount"), Some(Value::Real(42.0)));
+    let refusal = "the build refuses a write of P1.amount";
+    assert_eq!(
+        report.notes.iter().filter(|note| *note == refusal).count(),
+        1,
+        "{report:?}"
+    );
+}
+
+/// A program that shows in `%QB0` what the variables at its hierarchical addresses hold: `guard` at bit 0,
+/// `valve` and `again`, two names of one address, at bits 1 and 2. `%QX1.4` has the first component and the
+/// bit of theirs.
+const HIERARCHICAL: &str = "
+PROGRAM Main
+VAR
+    guard AT %IX1.2.3 : BOOL;
+    valve AT %QX1.2.4 : BOOL;
+    again AT %QX1.2.4 : BOOL;
+    flat AT %QX1.4 : BOOL;
+    safe AT %QX0.0 : BOOL;
+    open AT %QX0.1 : BOOL;
+    both AT %QX0.2 : BOOL;
+END_VAR
+safe := guard;
+open := valve;
+both := again;
+END_PROGRAM
+CONFIGURATION Plant
+RESOURCE Probe ON PLC
+    TASK Fast (INTERVAL := T#10ms, PRIORITY := 1);
+    PROGRAM P1 WITH Fast : Main;
+END_RESOURCE
+END_CONFIGURATION
+";
+
+#[test]
+fn a_change_at_a_hierarchical_address_is_replayed_there() {
+    // Specification 48 Appendix C, C.4 and C.6, and specification 44 §5.6: a trace names a hierarchical address with
+    // all its components. A tool gave `%IX1.2.3` TRUE before the recording began, which then holds only the
+    // variable; it writes TRUE at `%QX1.2.4` before the second recorded cycle and forces it FALSE before the third. An
+    // output's force counts once the program of its cycle has run (§13.3), so the fourth cycle reads it. Worked by
+    // hand, `%QB0` is 1, 7, 7 and 1, and `%QB1`, whose bit 4 is the flat address, stays 0. The table of the located
+    // variables names those of the images alone. Catches a write replayed at `%QX1.4`, an input that a replay begins
+    // without, and a write that reaches one name of its address and not the other (0.48.0 had all three).
+    let mut recorder = TestHarness::from_source(HIERARCHICAL).unwrap();
+    let debug = DebugControl::new();
+    recorder.runtime_mut().set_debug_control(debug.clone());
+    recorder
+        .set_direct_input("%IX1.2.3", Value::Bool(true))
+        .unwrap();
+    recorder.cycle();
+    let valve = IoAddress::parse("%QX1.2.4").unwrap();
+    let traces = record_cycles(recorder.runtime_mut(), 4);
+    for cycle in 0..4 {
+        if cycle == 1 {
+            debug
+                .try_enqueue_io_write(valve.clone(), Value::Bool(true))
+                .expect("the write is queued");
+        }
+        if cycle == 2 {
+            debug
+                .try_force_io(valve.clone(), Value::Bool(false))
+                .expect("the force is accepted");
+        }
+        recorder.advance_time(Duration::from_millis(10));
+        recorder.cycle();
+    }
+    let trace = ended_trace(&traces);
+    let images: Vec<&[u8]> = trace
+        .cycles
+        .iter()
+        .map(|cycle| &cycle.outputs[..])
+        .collect();
+    assert_eq!(images, [[0b001, 0], [0b111, 0], [0b111, 0], [0b001, 0]]);
+    let located: Vec<&str> = trace.located.iter().map(|at| at.path.as_str()).collect();
+    assert_eq!(located, ["P1.flat", "P1.safe", "P1.open", "P1.both"]);
+
+    let mut replayer = TestHarness::from_source(HIERARCHICAL).unwrap();
+    replayer
+        .runtime_mut()
+        .set_debug_control(DebugControl::new());
+    let report = replayer.runtime_mut().replay_trace(&encode(&trace));
+    let report = report.expect("a replay");
+    assert_eq!(report.cycles, 4);
+    assert_eq!(report.first_difference, None, "{report:?}");
+    assert!(report.notes.is_empty(), "{report:?}");
+}
+
+#[test]
+fn a_missing_address_is_reported_once_before_any_change_is_queued() {
+    // RU-60. The input moved and the flat output image ends before byte 2. A release must
+    // report the missing address too, and no rejected force should reach the scan.
+    let mut trace = recorded(HIERARCHICAL, 2, |_, _| {});
+    for (area, offset, further, bit) in [
+        (IoArea::Input, 1, vec![2], Some(3)),
+        (IoArea::Output, 2, vec![], None),
+    ] {
+        let control = |kind| Change {
+            source: ChangeSource::ControlLink,
+            kind,
+        };
+        trace.cycles[0]
+            .changes
+            .push(control(ChangeKind::AddressRelease {
+                area,
+                offset,
+                further: further.clone(),
+                bit,
+                size: 1,
+            }));
+        trace.cycles[1]
+            .changes
+            .push(control(ChangeKind::AddressForce {
+                area,
+                offset,
+                further: further.clone(),
+                bit,
+                bytes: vec![1],
+            }));
+        trace.cycles[1]
+            .changes
+            .push(control(ChangeKind::AddressWrite {
+                area,
+                offset,
+                further,
+                bit,
+                bytes: vec![1],
+            }));
+    }
+    let changed = HIERARCHICAL.replace("%IX1.2.3", "%IX1.2.4");
+    let mut replay = TestHarness::from_source(&changed).unwrap();
+    let debug = DebugControl::new();
+    replay.runtime_mut().set_debug_control(debug.clone());
+    let report = replay.runtime_mut().replay_trace(&encode(&trace)).unwrap();
+    assert_eq!(report.first_difference, None, "{report:?}");
     assert_eq!(
         report.notes,
-        [changed("P1.mode"), changed("P1.step"), refused]
+        [
+            "the build has no address %IX1.2.3: its changes are skipped",
+            "the build has no address %QB2: its changes are skipped",
+        ]
     );
+    assert!(debug.drain_runtime_events().iter().all(|event| !matches!(
+        event,
+        trust_runtime_services::events::RuntimeEvent::WriteRejected { .. }
+    )));
 }
 
 const ALARM: &str = include_str!("../../../../../../libraries/alarm/src/alarm.st");

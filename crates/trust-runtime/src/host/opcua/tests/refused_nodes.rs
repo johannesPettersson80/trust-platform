@@ -36,6 +36,7 @@ fn a_point_that_the_server_refuses_shows_its_status_and_the_others_go_on() {
     let client = OpcUaWireClientTransport::new(folder("opcua-refused-nodes"));
     let (mut bridge, worker) =
         OpcUaClientBridge::with_transport(connection, client, bindings).expect("the bridge");
+    bridge.program_started(&mut globals);
     let _worker = worker.spawn(Duration::from_millis(5)).expect("the worker");
 
     let mut scan_until =

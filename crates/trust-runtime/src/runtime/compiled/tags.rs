@@ -84,6 +84,8 @@ pub(crate) fn lock(images: &Mutex<ExtraImages>) -> MutexGuard<'_, ExtraImages> {
 /// A tag's variable, and where its value lies in the extra image of its area.
 #[derive(Debug, Clone)]
 pub(crate) struct TagLink {
+    /// The place among the drivers of `io.toml` of the driver whose mapping it is.
+    place: usize,
     name: SmolStr,
     area: IoArea,
     /// The address within the extra image.
@@ -91,11 +93,24 @@ pub(crate) struct TagLink {
     codec: IoValueCodec,
 }
 
-impl TagLink {
-    /// The process image that the tag's bytes follow.
-    pub(super) fn area(&self) -> IoArea {
-        self.area
-    }
+/// What an output holds right after an online change, before the changed program's first cycle, which
+/// a safe state that comes then hands out.
+#[derive(Debug)]
+pub(super) enum HeldOutput {
+    /// What its driver took last, as the changed program's image holds it.
+    Taken(Value),
+    /// Nothing: its driver keeps the outputs that it took last, and took none that the output holds.
+    Nothing,
+    /// The value that the change gave the variable.
+    Variable,
+}
+
+/// The bytes that the output tags of `tags` reach in the extra output image.
+pub(super) fn output_bytes<'t>(tags: impl Iterator<Item = &'t TagLink>) -> usize {
+    tags.filter(|tag| tag.area == IoArea::Output)
+        .map(|tag| end(&tag.address))
+        .max()
+        .unwrap_or(0)
 }
 
 /// The bytes of the process image area `area` of `image`.
@@ -165,19 +180,23 @@ impl CompiledRuntime {
             .fold(own.max(running.outputs.len()), usize::max)
     }
 
-    /// Binds the MQTT tags of `links`, which lie past the program's own process image: the drivers
-    /// read and drive their bytes with the image from now on, and each scan writes an input tag's
-    /// value into its variable after the drivers read the inputs and an output tag's variable into
-    /// its bytes after the scan.
+    /// Binds the MQTT tags of `links`, those of the driver at `place` of `io.toml`, which lie past
+    /// the program's own process image: the drivers read and drive their bytes with the image from
+    /// now on, and each scan writes an input tag's value into its variable after the drivers read
+    /// the inputs and an output tag's variable into its bytes after the scan.
     ///
     /// # Errors
     ///
     /// [`RuntimeError::InvalidConfig`] for a link before the first byte of the tags or in the marker
     /// image.
-    pub fn link_mqtt_tags(&mut self, links: &[MqttTagLink]) -> Result<(), RuntimeError> {
+    pub fn link_mqtt_tags(
+        &mut self,
+        place: usize,
+        links: &[MqttTagLink],
+    ) -> Result<(), RuntimeError> {
         let [inputs, outputs] =
             [IoArea::Input, IoArea::Output].map(|area| self.tags_start(&self.names(), area));
-        let tags = tag_links(inputs, outputs, links)?;
+        let tags = tag_links(place, inputs, outputs, links)?;
         let mut images = lock(&self.extra);
         images.outputs_start = outputs;
         images.reach(&tags);
@@ -186,42 +205,63 @@ impl CompiledRuntime {
         Ok(())
     }
 
-    /// What the drivers hold of the variable that `tag`, an output tag of an online change's
-    /// program, names, in the representation that the tag has: the bytes that they last took for it,
-    /// `kept` for a driver that is switched off, as a tag or at the variable's own output address. None
-    /// for a variable that they hold in another representation or not at all.
-    pub(super) fn held_output(&self, tag: &TagLink, kept: Option<&KeptOutputs>) -> Option<Value> {
-        let same = |codec: &IoValueCodec, size: IoSize| {
-            codec.wire_type == tag.codec.wire_type && size == tag.address.size
-        };
-        let mut running = outputs(&self.tags);
-        if let Some(old) = running.find(|old| old.name.eq_ignore_ascii_case(&tag.name)) {
-            let read = || match kept {
-                Some(kept) => read_flat_image(&kept.mapped, &old.address),
-                None => read_flat_image(&lock(&self.extra).committed, &old.address),
-            };
-            return same(&old.codec, old.address.size)
-                .then(|| read().ok())
-                .flatten();
+    /// What `output`, a variable that the driver at `place` of `io.toml` publishes in the program
+    /// `changed` of an online change, holds right after the change: what that driver took for it last,
+    /// `kept` when it keeps its outputs, converted as the change converts a value (specification 44
+    /// §12.2; specification 32 §5).
+    pub(super) fn held_output(
+        &self,
+        changed: &ProgramNames<'_>,
+        place: usize,
+        output: &PublishedOutput<'_>,
+        kept: Option<&KeptOutputs>,
+    ) -> HeldOutput {
+        match self.taken_output(changed, place, output, kept) {
+            Some(taken) => HeldOutput::Taken(taken),
+            None if kept.is_some() => HeldOutput::Nothing,
+            None => HeldOutput::Variable,
         }
+    }
+
+    /// The value of [`Self::held_output`] that the driver took; none for a variable that no driver
+    /// holds, and for a value that the changed variable's type does not hold.
+    fn taken_output(
+        &self,
+        changed: &ProgramNames<'_>,
+        place: usize,
+        output: &PublishedOutput<'_>,
+        kept: Option<&KeptOutputs>,
+    ) -> Option<Value> {
         let names = self.names();
-        let symbol = names.program_variable(&tag.name)?.symbol;
-        let address = names
-            .bound_addresses(symbol)
-            .into_iter()
-            .find(|address| address.area == IoArea::Output && address.path.len() <= 1)?;
-        let own = kept.map_or(self.cycle.committed_outputs(), |kept| &kept.own);
-        same(&names.io_codec(symbol), address.size)
-            .then(|| read_flat_image(own, &address).ok())
-            .flatten()
+        let symbol = names.program_variable(output.name)?.symbol;
+        let mut running = outputs(&self.tags).filter(|tag| tag.place == place);
+        let (codec, bytes) = match running.find(|tag| tag.name.eq_ignore_ascii_case(output.name)) {
+            Some(tag) => {
+                let bytes = match kept {
+                    Some(kept) => read_flat_image(&kept.mapped, &tag.address),
+                    None => read_flat_image(&lock(&self.extra).committed, &tag.address),
+                };
+                (tag.codec.clone(), bytes)
+            }
+            None => {
+                let mut own = names.bound_addresses(symbol).into_iter();
+                let address =
+                    own.find(|address| address.area == IoArea::Output && address.path.len() <= 1)?;
+                let image = kept.map_or(self.cycle.committed_outputs(), |kept| &kept.own);
+                (names.io_codec(symbol), read_flat_image(image, &address))
+            }
+        };
+        let value = codec.decode(bytes.ok()?).ok()?;
+        let new = changed.program_variable(output.name)?.symbol;
+        let value = changed.kept_value(new, &names, symbol, &value)?;
+        output.codec.encode(value, output.size).ok()
     }
 
     /// Puts `tags`, those of an online change's program, in the place of the runtime's, whose bytes
-    /// are gone. An output tag goes on with what the drivers hold of its variable, `held`
-    /// ([`Self::held_output`]), and otherwise with the variable's value: a safe state that comes
-    /// before the changed program's first scan hands it out. The input tags take their variables'
-    /// values as that scan starts.
-    pub(super) fn replace_mqtt_tags(&mut self, tags: Vec<(TagLink, Option<Value>)>) {
+    /// are gone. An output tag goes on with what it holds ([`Self::held_output`]): a safe state that
+    /// comes before the changed program's first scan hands it out. The input tags take their
+    /// variables' values as that scan starts.
+    pub(super) fn replace_mqtt_tags(&mut self, tags: Vec<(TagLink, HeldOutput)>) {
         let (tags, held): (Vec<_>, Vec<_>) = tags.into_iter().unzip();
         let mut images = ExtraImages {
             outputs_start: self.tags_start(&self.names(), IoArea::Output),
@@ -234,8 +274,11 @@ impl CompiledRuntime {
             }
             // A value that the image does not hold fails the scan that captures it.
             let _ = match held {
-                Some(held) => write_flat_image(&mut images.committed, &tag.address, held),
-                None => capture(tag, &mut images.committed, self.cycle.program()),
+                HeldOutput::Taken(taken) => {
+                    write_flat_image(&mut images.committed, &tag.address, taken)
+                }
+                HeldOutput::Nothing => Ok(()),
+                HeldOutput::Variable => capture(tag, &mut images.committed, self.cycle.program()),
             };
         }
         self.cycle.process_io().keep_mapped(&images.committed);
@@ -244,14 +287,34 @@ impl CompiledRuntime {
     }
 }
 
-/// The tags of `links`, each with its address within the extra image of its area: from the byte
-/// `inputs_start` of the input image and `outputs_start` of the output image on
-/// ([`CompiledRuntime::tags_start`]).
+/// A variable that an `mqtt` driver publishes, as the changed program's image holds it.
+pub(super) struct PublishedOutput<'a> {
+    /// The variable's full name.
+    pub(super) name: &'a str,
+    pub(super) codec: &'a IoValueCodec,
+    pub(super) size: IoSize,
+}
+
+impl TagLink {
+    /// The variable that the tag, an output tag, publishes; none for an input tag.
+    pub(super) fn published(&self) -> Option<PublishedOutput<'_>> {
+        (self.area == IoArea::Output).then(|| PublishedOutput {
+            name: &self.name,
+            codec: &self.codec,
+            size: self.address.size,
+        })
+    }
+}
+
+/// The tags of `links`, those of the driver at `place` of `io.toml`, each with its address within the
+/// extra image of its area: from the byte `inputs_start` of the input image and `outputs_start` of
+/// the output image on ([`CompiledRuntime::tags_start`]).
 ///
 /// # Errors
 ///
 /// [`RuntimeError::InvalidConfig`] for a link before those bytes or in the marker image.
 pub(super) fn tag_links(
+    place: usize,
     inputs_start: usize,
     outputs_start: usize,
     links: &[MqttTagLink],
@@ -280,6 +343,7 @@ pub(super) fn tag_links(
                     )
                 })?;
             Ok(TagLink {
+                place,
                 name: link.name.clone(),
                 area,
                 address: IoAddress {

@@ -30,6 +30,9 @@ pub(super) struct Snapshot {
     /// E8.2); none for a project without a crate.
     #[serde(default)]
     pub crate_files: Vec<super::crate_files::CrateFile>,
+    /// The project's relative path when its Cargo workspace lies above it.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub project_in_workspace: String,
     /// The project's libraries with Rust code, whose crates the worker reads where they lie (protocol
     /// annex E8.2); none for a project without such a library.
     #[serde(default)]
@@ -74,11 +77,22 @@ pub(super) fn digest(value: impl std::fmt::Debug) -> String {
 /// part out, so that its revision is the one it had before the part existed.
 pub(super) fn project_revision(
     identity: &str,
+    member: &str,
     sources: &[Source],
     crate_files: &[super::crate_files::CrateFile],
     crates_in_place: &[super::crates_in_place::CrateInPlace],
     simulation: &str,
 ) -> String {
+    if !member.is_empty() {
+        return digest((
+            identity,
+            member,
+            sources,
+            crate_files,
+            crates_in_place,
+            simulation,
+        ));
+    }
     match (crate_files, crates_in_place) {
         ([], []) => digest((identity, sources, simulation)),
         (_, []) => digest((identity, sources, crate_files, simulation)),
@@ -134,13 +148,14 @@ pub(super) fn load(state: &ControlState) -> Result<Snapshot, String> {
         .map_err(|e| e.to_string())?
         .to_string_lossy()
         .into_owned();
-    let crate_files = super::crate_files::read(root)?;
+    let (project_in_workspace, crate_files) = super::crate_files::read(root)?;
     let crates_in_place = super::crates_in_place::read(root)?;
     if let Some(running) = state.program_image() {
         super::crates_in_place::check_complete(&running.image(), &crates_in_place)?;
     }
     let project_revision = project_revision(
         &project_identity,
+        &project_in_workspace,
         &sources,
         &crate_files,
         &crates_in_place,
@@ -168,6 +183,7 @@ pub(super) fn load(state: &ControlState) -> Result<Snapshot, String> {
         process_inputs_revision,
         conversion_profile,
         crate_files,
+        project_in_workspace,
         crates_in_place,
     })
 }

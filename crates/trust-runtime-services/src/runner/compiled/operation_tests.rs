@@ -20,6 +20,7 @@ use trust_runtime_core::io_image::FlatImages;
 use trust_runtime_core::native::library_code::LibraryCode;
 use trust_runtime_core::native::variables::{CompiledAccessPoint, CompiledVariables};
 use trust_runtime_core::native::KERNEL_FUNCTIONS;
+use trust_runtime_core::ports::MonotonicInstant;
 use trust_runtime_core::value::{Duration, Value};
 
 use super::tests::{started, Clock, Driven, Drivers};
@@ -220,15 +221,15 @@ fn a_worker_runs_the_operations_between_the_exchange_points() {
     assert_eq!(asked(), ["quiesce"]);
 }
 
-/// The observer of a scan during whose phase `at` the supervisor declares the operation hung, and which
+/// The observer of a scan during whose phase `at` it `happens` that no device may take its values, and which
 /// notes whether the scan gave its values to the links, as a computer's observer does before the outputs.
-struct Hangs {
+struct EndsAt<F> {
     at: CyclePhase,
-    hung: Arc<AtomicBool>,
+    happens: F,
     linked: bool,
 }
 
-impl CycleHooks for Hangs {
+impl<F: FnMut()> CycleHooks for EndsAt<F> {
     fn on_compiled_phase(
         &mut self,
         phase: CyclePhase,
@@ -236,7 +237,7 @@ impl CycleHooks for Hangs {
         _: &FlatImages,
     ) -> Result<(), RuntimeError> {
         if phase == self.at {
-            self.hung.store(true, Ordering::Relaxed);
+            (self.happens)();
         }
         Ok(())
     }
@@ -253,15 +254,17 @@ impl CycleHooks for Hangs {
 }
 
 /// NX-33: once the supervisor has declared a call of an operation hung, no output image is committed. The
-/// scan that runs then ends with the watchdog's fault: for a hang declared while its task runs before its
-/// values reach a link, and for one declared after all its other work before it drives its outputs. Catches
-/// a machine that goes on with outputs computed without its communication, a message or a tag that carries
-/// the values of a failed scan, and outputs driven after the resource was faulted.
+/// scan that runs then ends with the watchdog's fault: for a hang declared while its task runs, or after
+/// the check that follows its tasks, before its values reach a link, and for one declared after all its
+/// other work before it drives its outputs. Catches a machine that goes on with outputs computed without
+/// its communication, a message or a tag that carries the values of a failed scan, and outputs driven after
+/// the resource was faulted.
 #[test]
 fn no_output_is_committed_once_an_operation_hangs() {
     let bytes = image();
     let declared = [
         (CyclePhase::TaskStart(0), false),
+        (CyclePhase::BeforeOutputSample, false),
         (CyclePhase::AfterOutputSample, true),
     ];
     for (at, linked) in declared {
@@ -272,16 +275,44 @@ fn no_output_is_committed_once_an_operation_hangs() {
         let first = cycle.run_scan(Duration::ZERO, None, &mut Unobserved);
         assert_eq!(first, Ok(()));
 
-        let mut hangs = Hangs {
+        let mut hangs = EndsAt {
             at,
-            hung,
+            happens: || hung.store(true, Ordering::Relaxed),
             linked: false,
         };
         let second = cycle.run_scan(Duration::from_millis(10), None, &mut hangs);
 
         assert_eq!(second, Err(RuntimeError::WatchdogTimeout), "{at:?}");
-        assert!(hangs.hung.load(Ordering::Relaxed), "{at:?}");
         assert_eq!(hangs.linked, linked, "{at:?}");
+        assert!(hung.load(Ordering::Relaxed), "{at:?}");
         assert_eq!(driven.borrow().outputs.len(), 1, "{at:?}");
+    }
+}
+
+/// Specification 11 §6.6: a scan whose deadline passes gives its values to no device after it, also when the
+/// time went into its work after its tasks, such as saving the retained values. Its deadline is at 4 ms here,
+/// and the clock goes to 5 ms in the phase named. Catches a tag or a command that the scan of a program about
+/// to fault hands to a link, and outputs that it drives after the links took theirs.
+#[test]
+fn a_scan_whose_deadline_passes_after_its_tasks_commands_no_device() {
+    let bytes = image();
+    let passes = [
+        (CyclePhase::BeforeOutputSample, false),
+        (CyclePhase::AfterOutputSample, true),
+    ];
+    for (at, linked) in passes {
+        let (mut cycle, driven, time) = started(program(&bytes, &WITHOUT_DEBUGGER), Vec::new());
+        let mut late = EndsAt {
+            at,
+            happens: || time.set(5_000),
+            linked: false,
+        };
+        let deadline = MonotonicInstant::from_micros(4_000);
+
+        let scan = cycle.run_scan(Duration::ZERO, Some(deadline), &mut late);
+
+        assert_eq!(scan, Err(RuntimeError::ExecutionTimeout), "{at:?}");
+        assert_eq!(late.linked, linked, "{at:?}");
+        assert!(driven.borrow().outputs.is_empty(), "{at:?}");
     }
 }

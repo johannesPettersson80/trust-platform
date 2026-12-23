@@ -2,6 +2,7 @@
 //! specification 48 §9): the project's Rust crate and those of its libraries, the generated crate, the
 //! budgets of its Rust code, the linked module and the tables.
 
+use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
 use trust_hir::Dialect;
@@ -31,7 +32,7 @@ use super::{
 /// What a build takes from the project beyond its Structured Text; nothing of a project without a
 /// folder.
 #[derive(Default)]
-pub(super) struct ProjectParts {
+pub(super) struct ProjectParts<'a> {
     /// Its Rust crate, when the build takes it ([`crate_build`]).
     crate_build: Option<CrateBuild>,
     /// The crates of its libraries (specification 48 RU-90).
@@ -39,6 +40,8 @@ pub(super) struct ProjectParts {
     /// The Rust POUs' budgets for the build's target (specification 48 RU-46), and whether the
     /// deployment's profile is `production`, which makes RU-47's findings errors.
     timing: rust_pous::Timing,
+    /// The source selection to measure in production. Test and bench images need no measurements.
+    measurement_folders: Option<&'a [PathBuf]>,
     /// The variables that its services may write (specification 48 §9, RU-63).
     services: Vec<rust_pous::ServiceWrites>,
     /// Its `[build] embed_source`; none for its target's default (specification 44 §5.3).
@@ -50,21 +53,32 @@ pub(super) struct ProjectParts {
 /// The Rust crate a build compiles with the program, and the crate cargo links (specification 48
 /// §9).
 pub(super) struct CrateBuild {
-    /// The project's folder, whose `trust.toml` holds the measured times (specification 48 RU-48).
-    root: PathBuf,
+    /// The folder the compiler's source paths refer to, also for an isolated copy.
+    origin: PathBuf,
+    /// The project's own text of each file that the copy of an isolated run changed (RU-48).
+    originals: BTreeMap<PathBuf, String>,
     pub(super) project: ProjectCrate,
     pub(super) krate: rust_pous::RustCrate,
 }
 
-impl ProjectParts {
+impl<'a> ProjectParts<'a> {
     /// What a build for `options` takes from the project in folder `project`.
     ///
     /// # Errors
     ///
     /// Those of [`crate_build`] and of [`library_crates::read`], and [`NativeError::Compile`] for a file
     /// of the project's settings that does not read.
-    pub(super) fn read(project: &Path, options: &Options) -> Result<Self, NativeError> {
-        Self::with_libraries(project, options, library_crates::read(project)?)
+    pub(super) fn read(
+        project: &Path,
+        options: &Options,
+        measurement_folders: Option<&'a [PathBuf]>,
+    ) -> Result<Self, NativeError> {
+        Self::with_libraries(
+            project,
+            options,
+            library_crates::read(project)?,
+            measurement_folders,
+        )
     }
 
     /// [`Self::read`] with the crates `libraries`.
@@ -72,6 +86,7 @@ impl ProjectParts {
         project: &Path,
         options: &Options,
         libraries: Vec<LibraryCrate>,
+        measurement_folders: Option<&'a [PathBuf]>,
     ) -> Result<Self, NativeError> {
         let crate_build = crate_build(project, options, &libraries)?;
         let services = rust_pous::service_writes(project)
@@ -88,6 +103,7 @@ impl ProjectParts {
             crate_build,
             libraries,
             timing,
+            measurement_folders,
             services,
             embed_source: settings::embed_source(project)?,
             sockets: crate::socket_literals::allow_list(project),
@@ -100,7 +116,7 @@ impl ProjectParts {
     ///
     /// Those of [`Self::read`].
     pub(super) fn of_isolated_run(
-        run: &IsolatedRun<'_>,
+        run: IsolatedRun<'_>,
         options: &Options,
     ) -> Result<Self, NativeError> {
         let libraries = if run.libraries {
@@ -121,12 +137,41 @@ impl ProjectParts {
                 ..Self::default()
             });
         };
-        let mut parts = Self::with_libraries(copy, options, libraries)?;
-        // The measured times are those of the project's code, all of which the copy does not hold.
+        let mut parts = Self::with_libraries(copy, options, libraries, Some(&[]))?;
         if let Some(found) = &mut parts.crate_build {
-            found.root = run.project.to_path_buf();
+            found.origin = run.project.to_path_buf();
+            found.originals = run.originals;
         }
         Ok(parts)
+    }
+
+    /// The compiler holds the selected Structured Text in memory, but reads the crate from disk.
+    fn production_code(
+        &self,
+        sources: &[SourceFile],
+        target: Target,
+    ) -> Result<Option<String>, NativeError> {
+        let Some(found) = &self.crate_build else {
+            return Ok(None);
+        };
+        if !self.timing.production || self.measurement_folders.is_none() {
+            return Ok(None);
+        }
+        let libraries = self
+            .libraries
+            .iter()
+            .map(|lib| lib.folder.clone())
+            .collect();
+        rust_pous::measured::image_code(
+            &found.project.root,
+            &found.origin,
+            triple(target),
+            sources,
+            libraries,
+            &found.originals,
+        )
+        .map(Some)
+        .map_err(NativeError::Compile)
     }
 }
 
@@ -166,7 +211,8 @@ pub(super) fn crate_build(
     let bindings =
         (!krate.structured_text.is_empty()).then(|| project.join(rust_pous::BINDINGS_FOLDER));
     Ok(Some(CrateBuild {
-        root: project.to_path_buf(),
+        origin: project.to_path_buf(),
+        originals: BTreeMap::new(),
         project: ProjectCrate::of(project, &krate, bindings, options.hooks),
         krate,
     }))
@@ -255,7 +301,7 @@ pub(super) fn build_sources(
     language: Dialect,
     toolchain: &Toolchain,
     work: &Path,
-    parts: ProjectParts,
+    parts: ProjectParts<'_>,
 ) -> Result<Build, NativeError> {
     let krate = parts.crate_build.as_ref().map(|found| &found.krate);
     let project = parts.crate_build.as_ref().map(|found| &found.project);
@@ -272,16 +318,14 @@ pub(super) fn build_sources(
         generation.entry_abi,
     );
     write_layer_one(&front, tests, options, &prepared.generated, project)?;
-    // The image of a build with test programs, which `trust-dev test` and `trust-dev rust bench` make,
-    // needs no measurement.
-    let measured = tests.is_empty();
+    let checked = parts.production_code(sources, options.target)?;
     warnings.extend(rust_work(
         &front,
         &prepared.model,
         &parts,
         &families,
         options.target,
-        measured,
+        checked.as_deref(),
     )?);
     // A debug image's Rust POUs with their budgets for the build's target, in the order of the
     // Rust POU table, by which its generated code names their records (specification 44 §5.13).
@@ -314,6 +358,11 @@ pub(super) fn build_sources(
         crates,
         rust,
     )?;
+    if checked.is_some() && parts.production_code(sources, options.target)? != checked {
+        return Err(NativeError::Compile(
+            "the project's code changed while it was built. Please build again.".into(),
+        ));
+    }
     let program = symbols.iter().take(program_entries).map(String::as_str);
     let stack = linked.chains.figure(program)?;
     let figures = library_layer::figures(&linked.records, &linked.chains, families.len())?;
@@ -387,22 +436,24 @@ pub(super) fn build_sources(
 fn rust_work(
     front: &front::Front,
     model: &Model<'_>,
-    parts: &ProjectParts,
+    parts: &ProjectParts<'_>,
     families: &[ProgramFamily<'_>],
     target: Target,
-    measured: bool,
+    measured: Option<&str>,
 ) -> Result<Vec<String>, NativeError> {
     let timing = &parts.timing;
     if parts.crate_build.is_none() && families.is_empty() {
         return Ok(Vec::new());
     }
-    let (budgets, unmeasured) = match &parts.crate_build {
-        Some(CrateBuild { root, .. }) if timing.production && measured => {
+    let (budgets, unmeasured) = match (&parts.crate_build, measured, parts.measurement_folders) {
+        (Some(found), Some(current), Some(folders)) => {
             let reached = rust_budget::reached(front, model, &timing.budgets);
             rust_pous::measured::production_budgets(
-                root,
+                &found.project.root,
                 triple(target),
+                current,
                 Target::this_cpu() == Some(target),
+                folders,
                 &reached,
                 &timing.budgets,
             )

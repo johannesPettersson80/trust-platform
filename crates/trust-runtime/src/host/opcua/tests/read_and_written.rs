@@ -15,7 +15,7 @@ struct Rig {
 impl Rig {
     /// The client is connected, and the server has not reported a value yet.
     fn connected() -> Self {
-        let globals = storage_with_opcua_globals(vec![("command", Value::Int(5))]);
+        let mut globals = storage_with_opcua_globals(vec![("command", Value::Int(5))]);
         let access = OpcUaClientPointAccess::ReadWrite;
         let point = opcua_point("command", "ns=2;i=3", OpcUaDataType::Int16, access);
         let mut connection = opcua_connection(vec![point.clone()]);
@@ -25,8 +25,9 @@ impl Rig {
             ..Default::default()
         };
         let bindings = opcua_bindings(&globals, std::slice::from_ref(&point));
-        let (bridge, mut worker) =
+        let (mut bridge, mut worker) =
             OpcUaClientBridge::with_transport(connection, server, bindings).expect("the bridge");
+        bridge.program_started(&mut globals);
         worker.tick(0).expect("the client connects");
         Self {
             globals,
@@ -169,6 +170,138 @@ fn what_the_server_holds_counts_again_once_it_sampled_the_node() {
     }
 }
 
+/// A report of 1 before the answer cannot confirm the write of 1. Nor can a 7 received
+/// before the answer move freshness back. The last report counts on the third heartbeat.
+#[test]
+fn reports_during_a_write_do_not_confirm_or_replace_it() {
+    for before_answer in [true, false] {
+        let mut rig = Rig::new();
+        rig.scan_alone(Some(1));
+        let mut server = MockOpcUaClientTransport {
+            sink: rig.worker.transport().sink.clone(),
+            ..Default::default()
+        };
+        rig.worker
+            .tick_with_clock(90, || {
+                server.emit_sample(&rig.point, Value::Int(1), 100);
+                if before_answer {
+                    server.emit_sample(&rig.point, Value::Int(7), 101);
+                }
+                110
+            })
+            .expect("the server takes 1 at 110 ms");
+        rig.worker
+            .tick(111)
+            .expect("reports from before the answer");
+        let snapshot = rig.bridge.snapshot();
+        assert_eq!(snapshot.point_statuses[0].last_seen_ms, Some(110));
+        assert_eq!(snapshot.values["command"], Value::Int(1));
+        rig.now_ms = 111;
+        if !before_answer {
+            rig.report(7);
+        }
+        assert_eq!(rig.scan(None), 1);
+        rig.heartbeat(210);
+        rig.heartbeat(211);
+        assert_eq!(rig.scan(None), 1);
+        rig.heartbeat(213);
+        assert_eq!(rig.scan(None), 7);
+    }
+}
+
+/// Only heartbeats at least one sampling interval after the answer count. Counting from the
+/// start of the turn at 10 ms would release the written 1 on the heartbeat at 601 ms.
+#[test]
+fn the_three_heartbeats_count_from_the_write_answer() {
+    let mut rig = Rig::new();
+    rig.scan_alone(Some(1));
+    rig.worker
+        .tick_with_clock(10, || 500)
+        .expect("the server takes 1 at 500 ms");
+    for at in [599, 600, 601] {
+        rig.heartbeat(at);
+    }
+    assert_eq!(rig.scan_alone(None), 1);
+    rig.heartbeat(603);
+    assert_eq!(rig.scan(None), 40);
+}
+
+/// Only plain Good confirms 120. GoodClamped must release even an earlier write's hold on reports,
+/// without showing 120 as live or waiting three heartbeats for 100.
+#[cfg(feature = "opcua-wire")]
+#[test]
+fn a_clamped_write_uses_the_servers_report_immediately() {
+    for (mut rig, reported) in [(Rig::new(), Some(40)), (Rig::connected(), None)] {
+        rig.scan(Some(50));
+        if reported.is_some() {
+            rig.report(40);
+        }
+        rig.worker.transport_mut().write_status = Some(::opcua::types::StatusCode::GoodClamped);
+        rig.scan(Some(120));
+
+        let snapshot = rig.bridge.snapshot();
+        let status = &snapshot.point_statuses[0];
+        assert_eq!(status.value, reported.map(Value::Int));
+        assert_eq!(
+            snapshot.values.get("command"),
+            reported.map(Value::Int).as_ref()
+        );
+        assert!(status.detail.contains("took another value"));
+        assert!(status.detail.contains("GoodClamped"));
+        assert!(snapshot.pending_writes.is_empty());
+        if reported.is_some() {
+            assert_eq!(rig.scan(None), 40);
+        }
+        rig.report(100);
+        assert_eq!(rig.scan(None), 100);
+        assert_eq!(rig.written(), ints([50, 120]));
+    }
+}
+
+/// A refused write must not keep the global at 120 after the server clamps it to the last
+/// reported 40. An independent failure of the reading must still keep that 40 out.
+#[cfg(feature = "opcua-wire")]
+#[test]
+fn a_clamped_write_clears_only_the_write_fault() {
+    use super::OpcUaClientConnectionState::{Connected, Faulted, Stale};
+    use ::opcua::types::StatusCode;
+
+    for (state, reason, held) in [
+        (Connected, "GoodClamped", 40),
+        (Stale, "BadSensorFailure", 120),
+        (Faulted, "outside the subrange", 120),
+    ] {
+        let mut rig = Rig::new();
+        if state == Stale {
+            rig.now_ms += 1;
+            super::subscription_freshness::emit_bad_status(
+                rig.worker.transport(),
+                &rig.point,
+                rig.now_ms,
+            );
+            rig.worker.tick(rig.now_ms).expect("a failed reading");
+        } else if state == Faulted {
+            rig.bridge.shared.refuse_sample(
+                &rig.point,
+                Some(&Value::Int(40)),
+                rig.now_ms,
+                reason.into(),
+            );
+        }
+        rig.worker.transport_mut().write_status = Some(StatusCode::BadUserAccessDenied);
+        rig.scan(Some(50));
+        assert_eq!(rig.bridge.snapshot().point_statuses[0].state, Faulted);
+        rig.worker.transport_mut().write_status = Some(StatusCode::GoodClamped);
+        rig.scan(Some(120));
+        let snapshot = rig.bridge.snapshot();
+        let status = &snapshot.point_statuses[0];
+        assert!(status.detail.contains("GoodClamped"));
+        assert_eq!(status.state, state);
+        assert!(status.detail.contains(reason));
+        assert_eq!(rig.scan(None), held);
+    }
+}
+
 /// A tool or the HMI writes 2 between two scans, once in the same moment in which the server reports 41.
 /// The program runs with the 2, and the server gets it. Catches checklist G929: the server's value put
 /// over it before the program ran.
@@ -186,6 +319,42 @@ fn a_tools_change_goes_to_the_server() {
     }
 }
 
+/// The client sees the starting 5 before the first tool write. Taking 7 for the starting value
+/// would let the server's 40 overwrite it before the program runs.
+#[test]
+fn a_tools_first_write_precedes_the_first_input() {
+    let mut rig = Rig::connected();
+    rig.report(40);
+    rig.set(7);
+    assert_eq!(rig.scan(None), 7);
+    assert_eq!(rig.written(), ints([7]));
+}
+
+/// A point whose type changes starts afresh. A queued INT 300 must not reach the server on
+/// reconnect after its global became a SINT, and a late answer for 300 must not confirm a new write.
+#[test]
+fn a_changed_type_drops_the_command_and_its_generation() {
+    use trust_runtime_core::native::image::type_kind;
+    use trust_runtime_core::native::memory::TypeShape;
+
+    let mut rig = Rig::new();
+    rig.bridge.bindings[0].shape = TypeShape::Elementary(type_kind::INT);
+    rig.worker.mark_reconnecting(10, "offline");
+    rig.scan_alone(Some(300));
+    let generation = rig.bridge.shared.pending_write_batch()["command"].generation;
+    let mut changed = rig.bridge.bindings.clone();
+    changed[0].shape = TypeShape::Elementary(type_kind::SINT);
+    rig.bridge.rebind(changed);
+    assert_eq!(rig.bridge.pending_write("command"), None);
+    rig.worker.tick(2_010).expect("reconnect");
+    assert_eq!(rig.written(), ints([]));
+
+    let cache = &rig.bridge.shared;
+    cache.queue_write(&rig.point, Value::SInt(7)).expect("7");
+    cache.accept_write(&rig.point, generation, 2_011, 2_111);
+    assert_eq!(rig.bridge.pending_write("command"), Some(Value::SInt(7)));
+}
+
 /// The 5 with which the global starts is never sent, and the server's 40 replaces it, also after a
 /// restart, which drops the 1 that waits. Catches checklist G917: a runtime that starts and gives the
 /// server its program's initial value, and a command of before the restart that goes out after it.
@@ -199,7 +368,7 @@ fn the_value_of_a_start_is_never_sent() {
 
     rig.scan_alone(Some(1));
     rig.set(5);
-    rig.bridge.program_restarted();
+    rig.bridge.program_started(&mut rig.globals);
     assert_eq!(rig.scan(None), 40);
     assert_eq!(rig.written(), ints([]));
 }
@@ -236,6 +405,7 @@ fn a_refused_value_leaves_the_others_of_its_batch_written() {
     let connection = opcua_connection(points.to_vec());
     let (mut bridge, mut worker) =
         OpcUaClientBridge::with_transport(connection, server, bindings).expect("the bridge");
+    bridge.program_started(&mut globals);
     worker.tick(0).expect("the client connects");
     bridge
         .apply_inputs_compiled(&mut globals, 1)

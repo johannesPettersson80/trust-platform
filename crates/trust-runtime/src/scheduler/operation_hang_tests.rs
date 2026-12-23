@@ -18,6 +18,7 @@ use crate::debug::DebugControl;
 use crate::error::RuntimeError;
 use crate::harness::TestHarness;
 use crate::io::{IoAddress, IoDriver, IoSafeState};
+use crate::metrics::RuntimeMetrics;
 use crate::runtime::communication_worker::stand_ins::{gated, install, lend, wait_until, Gate};
 use crate::value::{Duration, Value};
 use crate::watchdog::{FaultPolicy, HangAction, WatchdogAction, WatchdogPolicy};
@@ -98,6 +99,7 @@ pub(super) struct Resource {
     pub(super) handle: ResourceHandle<StdClock>,
     pub(super) control: ResourceControl<StdClock>,
     outputs: Arc<Mutex<Vec<u8>>>,
+    metrics: Arc<Mutex<RuntimeMetrics>>,
     pub(super) restart: Arc<Mutex<Option<RestartMode>>>,
 }
 
@@ -131,6 +133,8 @@ impl Resource {
         });
         runtime.set_fault_policy(setup.fault_policy);
         runtime.set_watchdog_policy(setup.watchdog);
+        let metrics = Arc::new(Mutex::new(RuntimeMetrics::new()));
+        runtime.set_metrics_sink(Arc::clone(&metrics));
         if let Some(debug) = setup.debug {
             runtime.set_debug_control(debug.clone());
         }
@@ -144,12 +148,25 @@ impl Resource {
             control: handle.control(),
             handle,
             outputs,
+            metrics,
             restart,
         }
     }
 
     pub(super) fn last_output(&self) -> Option<u8> {
         self.outputs.lock().expect("the outputs").last().copied()
+    }
+
+    /// How often the safe outputs were driven.
+    pub(super) fn safe_outputs(&self) -> usize {
+        let driven = self.outputs.lock().expect("the outputs");
+        driven.iter().filter(|output| **output == SAFE).count()
+    }
+
+    /// How many faults the program's counters have.
+    pub(super) fn counted_faults(&self) -> usize {
+        let metrics = self.metrics.lock().expect("the counters").snapshot();
+        usize::try_from(metrics.faults).expect("a few faults")
     }
 
     /// Asks for a warm restart, as the control plane does, and waits until the scan thread took it.

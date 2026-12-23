@@ -3,6 +3,7 @@ use std::sync::{Arc, Mutex};
 
 use trust_ads_core::{PointQuality, PointStatus, QualityState};
 
+use crate::runtime::Standstill;
 use crate::value::Value;
 
 use super::{AdsBinding, AdsConnectionState};
@@ -18,9 +19,11 @@ struct AdsCacheState {
     values: BTreeMap<String, Value>,
     qualities: BTreeMap<String, PointQuality>,
     pending_writes: BTreeMap<String, PendingWrite>,
+    next_write_generation: u64,
     write_generations: BTreeMap<String, u64>,
     /// The newest value that the runtime gave each point to write.
     given: BTreeMap<String, Value>,
+    standstill: Standstill,
 }
 
 /// The detail of a point's quality while a write of it waits.
@@ -58,8 +61,10 @@ impl AdsSharedCache {
                 values: BTreeMap::new(),
                 qualities,
                 pending_writes: BTreeMap::new(),
+                next_write_generation: 0,
                 write_generations: BTreeMap::new(),
                 given: BTreeMap::new(),
+                standstill: Standstill::default(),
             })),
         }
     }
@@ -100,27 +105,14 @@ impl AdsSharedCache {
         quality: PointQuality,
     ) {
         let mut guard = self.inner.lock().unwrap_or_else(|err| err.into_inner());
-        let state = &mut *guard;
-        let good = quality.state == QualityState::Good;
-        if let Some(value) = value.filter(|_| good) {
-            state.values.insert(point_name.to_string(), value);
+        if let Some(value) = value.filter(|_| quality.state == QualityState::Good) {
+            guard.values.insert(point_name.to_string(), value);
         }
-        let shown = match state.pending_writes.get_mut(point_name) {
-            Some(pending) if good => {
-                pending.reading = quality;
-                PointQuality::stale(WRITE_PENDING)
-            }
-            _ => quality,
-        };
-        state.qualities.insert(point_name.to_string(), shown);
+        set_reading_quality(&mut guard, point_name, quality);
     }
 
     pub(super) fn set_quality(&self, point_name: &str, quality: PointQuality) {
-        self.inner
-            .lock()
-            .unwrap_or_else(|err| err.into_inner())
-            .qualities
-            .insert(point_name.to_string(), quality);
+        self.take_reading(point_name, None, quality);
     }
 
     /// Gives the point the quality `error` for `sample`, which its global did not take. A value that
@@ -134,15 +126,18 @@ impl AdsSharedCache {
     ) {
         let mut guard = self.inner.lock().unwrap_or_else(|err| err.into_inner());
         if guard.values.get(point_name) == sample {
-            guard
-                .qualities
-                .insert(point_name.to_string(), error.clone());
+            set_reading_quality(&mut guard, point_name, error.clone());
         }
     }
 
     pub(super) fn revoke_good_authority(&self, point_names: &[&str], detail: &str) {
         let mut guard = self.inner.lock().unwrap_or_else(|err| err.into_inner());
         for point_name in point_names {
+            if let Some(pending) = guard.pending_writes.get_mut(*point_name)
+                && pending.reading.state == QualityState::Good
+            {
+                pending.reading.mark_stale(detail);
+            }
             let Some(quality) = guard.qualities.get_mut(*point_name) else {
                 continue;
             };
@@ -158,10 +153,23 @@ impl AdsSharedCache {
         queue(&mut guard, point_name, value)
     }
 
-    /// Writes each of `points` once more with the newest value that it was given: the device of a new
-    /// connection may have been started again (specification 11, "Points that are read and written").
-    pub(super) fn write_again<'p>(&self, points: impl Iterator<Item = &'p str>) {
+    /// The program stopped or faulted.
+    pub(super) fn program_stopped(&self) {
         let mut guard = self.inner.lock().unwrap_or_else(|err| err.into_inner());
+        guard.standstill.begins();
+    }
+
+    /// A scan gave the values of every point.
+    pub(super) fn program_scanned(&self) {
+        let mut guard = self.inner.lock().unwrap_or_else(|err| err.into_inner());
+        guard.standstill.ends();
+    }
+
+    /// The device is connected anew and may have been started again: each of `points` is written once more
+    /// with the newest value that it was given (specification 11, "Points that are read and written").
+    pub(super) fn connected<'p>(&self, points: impl Iterator<Item = &'p str>) {
+        let mut guard = self.inner.lock().unwrap_or_else(|err| err.into_inner());
+        guard.standstill.connected();
         for point in points {
             if guard.pending_writes.contains_key(point) {
                 continue;
@@ -176,10 +184,11 @@ impl AdsSharedCache {
     /// again.
     pub(super) fn drop_write(&self, point_name: &str) {
         let mut guard = self.inner.lock().unwrap_or_else(|err| err.into_inner());
+        guard.given.remove(point_name);
+        guard.write_generations.remove(point_name);
         let Some(dropped) = guard.pending_writes.remove(point_name) else {
             return;
         };
-        next_generation(&mut guard, point_name);
         if let Some(quality) = guard.qualities.get_mut(point_name)
             && quality.detail.as_deref() == Some(WRITE_PENDING)
         {
@@ -187,10 +196,14 @@ impl AdsSharedCache {
         }
     }
 
+    /// The writes that go out now, and each point's newest.
     pub(super) fn pending_write_batch(
         &self,
     ) -> (BTreeMap<String, PendingWrite>, BTreeMap<String, u64>) {
         let guard = self.inner.lock().unwrap_or_else(|err| err.into_inner());
+        if guard.standstill.keeps_back() {
+            return (BTreeMap::new(), BTreeMap::new());
+        }
         (
             guard.pending_writes.clone(),
             guard.write_generations.clone(),
@@ -279,8 +292,11 @@ impl AdsSharedCache {
         let protected = write_generation_baseline
             .map(|baseline| changed_write_points(&guard, baseline))
             .unwrap_or_default();
+        for pending in guard.pending_writes.values_mut() {
+            pending.reading.mark_stale(detail.clone());
+        }
         for (point_name, quality) in &mut guard.qualities {
-            if protected.contains(point_name) {
+            if quality.state != QualityState::Good && protected.contains(point_name) {
                 continue;
             }
             quality.mark_stale(detail.clone());
@@ -311,8 +327,11 @@ impl AdsSharedCache {
         let protected = write_generation_baseline
             .map(|baseline| changed_write_points(&guard, baseline))
             .unwrap_or_default();
+        for pending in guard.pending_writes.values_mut() {
+            pending.reading.mark_error(now_ms, detail.clone());
+        }
         for (point_name, quality) in &mut guard.qualities {
-            if protected.contains(point_name) {
+            if quality.state != QualityState::Good && protected.contains(point_name) {
                 continue;
             }
             quality.mark_error(now_ms, detail.clone());
@@ -346,6 +365,17 @@ impl AdsSharedCache {
     }
 }
 
+/// A replacement write inherits the last reading's quality, even when the reading failed.
+fn set_reading_quality(state: &mut AdsCacheState, point_name: &str, mut quality: PointQuality) {
+    if let Some(pending) = state.pending_writes.get_mut(point_name) {
+        pending.reading = quality.clone();
+        if quality.state == QualityState::Good {
+            quality = PointQuality::stale(WRITE_PENDING);
+        }
+    }
+    state.qualities.insert(point_name.to_string(), quality);
+}
+
 /// Lets `value` wait to be written to the point, in place of one that waits. The write's generation.
 fn queue(state: &mut AdsCacheState, point_name: String, value: Value) -> u64 {
     let generation = next_generation(state, point_name.as_str());
@@ -368,12 +398,9 @@ fn queue(state: &mut AdsCacheState, point_name: String, value: Value) -> u64 {
 }
 
 fn next_generation(state: &mut AdsCacheState, point_name: &str) -> u64 {
-    let generation = state
-        .write_generations
-        .get(point_name)
-        .copied()
-        .unwrap_or(0)
-        .wrapping_add(1);
+    // Dropping a command removes its generation from the point without ever reusing it for the next one.
+    state.next_write_generation = state.next_write_generation.wrapping_add(1);
+    let generation = state.next_write_generation;
     state
         .write_generations
         .insert(point_name.to_string(), generation);

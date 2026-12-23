@@ -44,7 +44,10 @@ pub(super) fn step<C: Clock + Clone>(
     // the cycle restarts it at `restart_at` when the request still asks for a restart.
     let mut request = request.clone();
     request.restart = restart;
-    let outcome = runner.runtime.step(&request, restart_at)?;
-    steps.last = Some(request.time);
-    Ok(outcome)
+    let outcome = runner.runtime.step(&request, restart_at);
+    // The scan has run too when a watched value could not be read after it.
+    if matches!(outcome, Ok(_) | Err(StepRefusal::Read { .. })) {
+        steps.last = Some(request.time);
+    }
+    outcome
 }

@@ -482,6 +482,7 @@ fn persistent_worker_rejected_write_marks_point_without_reconnecting() {
     let (mut bridge, mut worker) =
         OpcUaClientBridge::with_transport(connection, transport, bindings).expect("bridge");
 
+    bridge.program_started(&mut storage);
     worker.tick(0).expect("connect");
     bridge
         .apply_inputs_compiled(&mut storage, 11)
@@ -781,8 +782,11 @@ struct MockOpcUaClientTransport {
     disconnect_count: usize,
     write_batches: Vec<Vec<(SmolStr, Value)>>,
     write_error: Option<OpcUaClientBridgeError>,
+    #[cfg(feature = "opcua-wire")]
+    write_status: Option<::opcua::types::StatusCode>,
     /// The variable of the point whose values the server refuses.
     refused: Option<&'static str>,
+    unmonitored: std::collections::BTreeMap<SmolStr, String>,
     /// How often the server samples its nodes.
     sampling_interval_ms: u64,
     sink: Option<OpcUaClientEventSink>,
@@ -824,6 +828,7 @@ impl MockOpcUaClientTransport {
                 status: Some(::opcua::client::prelude::StatusCode::Good),
                 ..Default::default()
             },
+            opcua_client_now_ms(),
         );
         assert!(sink.publish_sample(sample));
     }
@@ -865,6 +870,10 @@ impl OpcUaClientTransport for MockOpcUaClientTransport {
         Ok(())
     }
 
+    fn take_subscription_refusals(&mut self) -> std::collections::BTreeMap<SmolStr, String> {
+        std::mem::take(&mut self.unmonitored)
+    }
+
     fn write_values(
         &mut self,
         values: &[(OpcUaClientPointConfig, Value)],
@@ -878,6 +887,10 @@ impl OpcUaClientTransport for MockOpcUaClientTransport {
                 .map(|(point, value)| (point.var.clone(), value.clone()))
                 .collect(),
         );
+        #[cfg(feature = "opcua-wire")]
+        if let Some(status) = self.write_status {
+            return opcua_write_answers(values, &vec![status; values.len()]);
+        }
         let answers = values.iter().map(|(point, _)| {
             if self.refused != Some(point.var.as_str()) {
                 return Ok(());

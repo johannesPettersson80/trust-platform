@@ -15,8 +15,8 @@ use trust_runtime::config::{IoConfig, RuntimeConfig};
 use trust_runtime::control::ControlEndpoint;
 use trust_runtime::harness::SourceFile;
 use trust_runtime::native::{
-    build_project_with_language, debug_hooks, lock_project_build, triple, NativeError, Options,
-    RustDiagnostic, RustSeverity, Target, Toolchain,
+    build_project_with_language, debug_hooks, triple, NativeError, Options, RustDiagnostic,
+    RustSeverity, Target, Toolchain,
 };
 use trust_runtime::scheduler::{
     ResourceHandle, ResourceRunner, SimulationSpeed, StartGate, StdClock,
@@ -102,8 +102,6 @@ pub(super) fn build_reporting(
     let target = Target::this_cpu()
         .ok_or_else(|| failed(String::from("this computer's CPU runs no compiled program")))?;
     let hooks = debug_hooks(root).map_err(|error| failed(error.to_string()))?;
-    let _lock = lock_project_build(root)
-        .map_err(|error| failed(format!("the project's build lock: {error}")))?;
     let work = root.join("build").join("simulator").join(triple(target));
     match build_project_with_language(
         root,

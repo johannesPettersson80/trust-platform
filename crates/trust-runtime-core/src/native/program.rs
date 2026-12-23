@@ -18,8 +18,8 @@ use trust_plc_abi::kernel::{call_with_sink, Entry, InPlace, LibEntry};
 use trust_plc_abi::{Cx, FaultCode, FaultRecord, RustTime};
 
 use super::image::{
-    EntryKind, EntryRecord, Image, Shape, StmtRecord, SymbolRecord, BACKGROUND_PRIORITY,
-    BIND_TIME_MILLIS, NONE, SYMBOL_PROGRAM,
+    EntryKind, EntryRecord, Image, Shape, StmtRecord, SymbolRecord, BACKGROUND_PRIORITY, NONE,
+    SYMBOL_PROGRAM,
 };
 use super::library_code::LibraryCode;
 use super::memory::{read_place, retained_place, symbol_place, write_by_symbol, write_place};
@@ -29,9 +29,7 @@ use super::values::{AreaBytes, Types};
 use super::variables::CompiledVariables;
 use crate::cycle::{sort_ready_tasks_by_priority, ReadyTask};
 use crate::error::{ExecutionLimitKind, RuntimeError};
-use crate::io_address::{IoAddress, IoSize};
-use crate::io_image::{read_flat_image, write_flat_image, FlatImages, IoAddressKey};
-use crate::memory::IoArea;
+use crate::io_image::{FlatImages, IoAddressKey};
 use crate::retain::capture::RetainCapture;
 use crate::task::{evaluate_task_readiness, TaskState};
 use crate::value::{DateTimeError, Duration, Value};
@@ -64,6 +62,8 @@ impl ModuleCode for InPlace {
 
 use super::admission::admit_with;
 pub use super::admission::{admit, admit_prehashed, admit_recorded, read, Device, Refusal};
+use bound::HeldImages;
+pub(super) use bound::{whole_millis, Binding};
 pub use rust_times::RustPouReport;
 
 /// One area's memory: 8-byte words, so that the module's views are aligned.
@@ -120,13 +120,6 @@ impl Memory {
         self.words.as_mut_ptr().cast::<u8>()
     }
 
-    /// The area's bytes, copied.
-    pub(super) fn bytes(&self) -> Vec<u8> {
-        let mut bytes = vec![0; self.len];
-        self.read(0, &mut bytes);
-        bytes
-    }
-
     /// A copy of the area, or `None` when the heap has no room for it.
     pub(super) fn copied(&self) -> Option<Self> {
         let mut words = Vec::new();
@@ -148,44 +141,6 @@ impl AreaBytes for Memory {
         Memory::read(self, offset, out)
     }
 }
-
-/// A variable bound to a process image address.
-#[derive(Clone, Copy)]
-pub(super) struct Binding {
-    /// 1 inputs, 2 outputs, 3 markers.
-    pub(super) image: u8,
-    /// 0 a bit, else a width in bytes.
-    pub(super) width: u32,
-    pub(super) byte: u32,
-    pub(super) bit: u8,
-    /// The bound leaf's area and offset: the variable's, plus the leaf's offset within it.
-    pub(super) area: u8,
-    pub(super) offset: u32,
-    /// The codec: [`BIND_RAW`] or [`BIND_TIME_MILLIS`].
-    pub(super) codec: u32,
-    /// Whether the address is hierarchical: then `byte` is the binding's slot in the hierarchical
-    /// image and `bit` is 0 (specification 44 §5.6).
-    pub(super) hierarchical: bool,
-    /// For a variable of an enumeration, its declared values: the first and the count in the
-    /// program's `enum_values`, and the enumeration's name, a string offset; a value that is none
-    /// of them is refused at the sample.
-    pub(super) declared: Option<(u32, u32, u32)>,
-    /// The bytes of the `REAL` (4) or `LREAL` (8) the binding binds, whose input bits the sample
-    /// refuses when they are no finite number; 0 for every other type.
-    pub(super) float: u8,
-}
-
-/// The whole milliseconds, truncated toward zero, that an address bound in milliseconds holds for
-/// a `TIME` of `nanos` nanoseconds: `None` for a negative one or one past `u32::MAX` milliseconds.
-pub(super) fn whole_millis(nanos: i64) -> Option<u32> {
-    u64::try_from(nanos)
-        .ok()
-        .and_then(|nanos| u32::try_from(nanos / 1_000_000).ok())
-}
-
-/// The bytes of a binding's slot in the hierarchical image: a long word, the widest value of an
-/// address.
-pub(super) const HIERARCHICAL_SLOT: usize = 8;
 
 /// A task with the entry points of its programs.
 pub(super) struct NativeTask {
@@ -344,11 +299,11 @@ pub struct NativeProgram<'i, C> {
     /// The output image the drivers drive (`%Q`).
     pub outputs: Vec<u8>,
     /// The values at the hierarchical addresses the program binds (`%IX1.2.3`, IEC §6.5.5.2), one
-    /// slot of [`HIERARCHICAL_SLOT`] bytes per binding, which no driver fills; Live Values and a
-    /// test write and read them by address (specification 44 §5.6).
+    /// slot of [`HIERARCHICAL_SLOT`] bytes per address, which the variables bound there share and no
+    /// driver fills; Live Values and a test write and read them by address (specification 44 §5.6).
     pub(super) hierarchical: Vec<u8>,
     /// Each hierarchical address with its slot's offset in `hierarchical`.
-    pub(super) hierarchical_keys: Vec<(IoAddressKey, usize)>,
+    pub(super) hierarchical_keys: Arc<[(IoAddressKey, usize)]>,
     /// The declared values of the enumerations of the bound variables, which their bindings name.
     pub(super) enum_values: Vec<i64>,
     /// Whether the areas hold the values of a started program, so that a restart gives the
@@ -367,18 +322,6 @@ pub struct NativeProgram<'i, C> {
     /// The code of its block families, with its memory (specification 44 §8.11), until the
     /// program's cycle takes it.
     pub(super) library: LibraryCode,
-}
-
-/// The address of the value of hierarchical `address` in its slot: its first byte, a bit at bit 0.
-fn slot_address(address: &IoAddress) -> IoAddress {
-    IoAddress {
-        area: address.area,
-        size: address.size,
-        byte: 0,
-        bit: 0,
-        path: vec![0],
-        wildcard: false,
-    }
 }
 
 /// The index of area `id` in a program's memory, 1 to 7.
@@ -497,6 +440,7 @@ impl<'i, C: ModuleCode> NativeProgram<'i, C> {
             self.areas[area].read(0, image);
         }
         images.outputs.clone_from(&self.outputs);
+        images.copy_hierarchical(&self.hierarchical, &self.hierarchical_keys);
     }
 
     /// Refills `capture` with the checkpoint of the retained variables as they are now: each
@@ -558,44 +502,12 @@ impl<'i, C: ModuleCode> NativeProgram<'i, C> {
     /// [`RuntimeError::IoDriver`] naming the value and the enumeration.
     fn check_declared(&self) -> Result<(), RuntimeError> {
         for binding in &self.bindings {
-            let Some((first, count, name)) = binding.declared else {
-                continue;
-            };
-            if binding.image == 2 {
+            if binding.declared.is_none() || binding.image == 2 {
                 continue;
             }
-            let width = binding.width as usize;
             let mut bytes = [0u8; 8];
-            if binding.hierarchical {
-                let start = binding.byte as usize;
-                if let Some(held) = self.hierarchical.get(start..start + width) {
-                    bytes[..width].copy_from_slice(held);
-                }
-            } else if binding.image == 1 {
-                let start = binding.byte as usize;
-                if let Some(held) = self.inputs.get(start..start + width) {
-                    bytes[..width].copy_from_slice(held);
-                }
-            } else {
-                self.areas[2].read(binding.byte as usize, &mut bytes[..width]);
-            }
-            // The image holds the base's bits, signed or not, which the type table does not say.
-            let unsigned = u64::from_le_bytes(bytes);
-            let shift = 64 - u32::try_from(width * 8).unwrap_or(64).min(64);
-            let signed = (unsigned.cast_signed() << shift) >> shift;
-            let declared = self
-                .enum_values
-                .get(first as usize..(first + count) as usize)
-                .unwrap_or(&[])
-                .iter()
-                .any(|value| *value == signed || *value == unsigned.cast_signed());
-            if !declared {
-                let image = self.image();
-                return Err(RuntimeError::IoDriver(SmolStr::new(alloc::format!(
-                    "process-image value {signed} is not declared by enum {}",
-                    image.string(name).unwrap_or("")
-                ))));
-            }
+            self.sampled_read(binding, &mut bytes[..binding.image_bytes()]);
+            binding.check_declared(self, &self.enum_values, &bytes)?;
         }
         Ok(())
     }
@@ -613,29 +525,9 @@ impl<'i, C: ModuleCode> NativeProgram<'i, C> {
             if binding.float == 0 || binding.image != 1 {
                 continue;
             }
-            let width = usize::from(binding.float);
-            let start = binding.byte as usize;
-            let held = if binding.hierarchical {
-                self.hierarchical.get(start..start + width)
-            } else {
-                self.inputs.get(start..start + width)
-            };
-            let Some(held) = held else {
-                continue;
-            };
             let mut bytes = [0u8; 8];
-            bytes[..width].copy_from_slice(held);
-            let (finite, name) = if width == 4 {
-                let [b0, b1, b2, b3, ..] = bytes;
-                (f32::from_le_bytes([b0, b1, b2, b3]).is_finite(), "REAL")
-            } else {
-                (f64::from_le_bytes(bytes).is_finite(), "LREAL")
-            };
-            if !finite {
-                return Err(RuntimeError::IoDriver(SmolStr::new(alloc::format!(
-                    "typed {name} process-image value must be finite"
-                ))));
-            }
+            self.sampled_read(binding, &mut bytes[..usize::from(binding.float)]);
+            binding.check_finite(&bytes)?;
         }
         Ok(())
     }
@@ -658,249 +550,6 @@ impl<'i, C: ModuleCode> NativeProgram<'i, C> {
         }
     }
 
-    /// Copies the image of `binding` in to its variable: a bit, a `TIME` from whole milliseconds, or the binding's bytes.
-    fn sample_binding(&mut self, binding: Binding) {
-        let Some(area) = slot(binding.area) else {
-            return;
-        };
-        if binding.width == 0 {
-            let mut byte = [0u8];
-            self.image_read(&binding, &mut byte);
-            let value = (byte[0] >> binding.bit) & 1;
-            self.areas[area].write(binding.offset as usize, &[value]);
-        } else if binding.codec == BIND_TIME_MILLIS {
-            // Whole milliseconds in, nanoseconds in the variable.
-            let mut millis = [0u8; 4];
-            self.image_read(&binding, &mut millis);
-            let nanos = i64::from(u32::from_le_bytes(millis)) * 1_000_000;
-            self.areas[area].write(binding.offset as usize, &nanos.to_le_bytes());
-        } else {
-            let mut bytes = [0u8; 8];
-            let width = binding.width as usize;
-            self.image_read(&binding, &mut bytes[..width]);
-            self.areas[area].write(binding.offset as usize, &bytes[..width]);
-        }
-    }
-
-    /// Carries a write at the flat output or marker `address`, which its image already holds, into the program: an
-    /// output's bytes into the output area, and every variable bound to the bytes, or to the bit, that it wrote. The program
-    /// and the runtime's links then read the written value, and each scan's publication carries it on, an output's to the
-    /// drivers, until the program writes the variable itself (specification 44 §13.3).
-    pub(super) fn take_write(&mut self, address: &IoAddress) -> Result<(), RuntimeError> {
-        let Some(end) = address.flat_byte_end()? else {
-            return Ok(());
-        };
-        let (start, end) = (address.byte as usize, end as usize);
-        let output = address.area == IoArea::Output;
-        let length = self.outputs.len().min(self.areas[1].len);
-        if output && start < length {
-            self.areas[1].write(start, &self.outputs[start..end.min(length)]);
-        }
-        let image = if output { 2 } else { 3 };
-        let bit = (address.size == IoSize::Bit).then_some(address.bit);
-        for index in 0..self.bindings.len() {
-            let binding = self.bindings[index];
-            if binding.image != image || binding.hierarchical {
-                continue;
-            }
-            let binding_start = binding.byte as usize;
-            let binding_end = binding_start + (binding.width as usize).max(1);
-            let covered = binding_start < end
-                && start < binding_end
-                && (binding.width != 0 || bit.is_none_or(|bit| bit == binding.bit));
-            if covered {
-                self.sample_binding(binding);
-            }
-        }
-        Ok(())
-    }
-
-    /// Copies the bytes of the flat output `binding` from the output area into the output image,
-    /// where the drivers take them: the byte of a bit, else the binding's bytes. Bytes past the
-    /// program's outputs are left as they are.
-    pub(super) fn output_binding_to_image(&mut self, binding: &Binding) {
-        let start = binding.byte as usize;
-        let end = start + (binding.width as usize).max(1);
-        if end <= self.outputs.len().min(self.areas[1].len) {
-            self.areas[1].read(start, &mut self.outputs[start..end]);
-        }
-    }
-
-    /// Reads `out.len()` bytes of the image of `binding` from its byte: its process image, or its
-    /// slot of the hierarchical image.
-    fn image_read(&self, binding: &Binding, out: &mut [u8]) {
-        let start = binding.byte as usize;
-        if binding.hierarchical {
-            if let Some(bytes) = self.hierarchical.get(start..start + out.len()) {
-                out.copy_from_slice(bytes);
-            }
-        } else {
-            self.areas[usize::from(binding.image - 1)].read(start, out);
-        }
-    }
-
-    /// Writes `data` into the image of `binding` from its byte: its process image, or its slot of
-    /// the hierarchical image.
-    fn image_write(&mut self, binding: &Binding, data: &[u8]) {
-        let start = binding.byte as usize;
-        if binding.hierarchical {
-            if let Some(bytes) = self.hierarchical.get_mut(start..start + data.len()) {
-                bytes.copy_from_slice(data);
-            }
-        } else {
-            self.areas[usize::from(binding.image - 1)].write(start, data);
-        }
-    }
-
-    /// Reads `out.len()` bytes of the image of `binding` where its next sample reads them: the
-    /// input image the drivers fill for a flat input address, else as [`Self::image_read`] does.
-    pub(super) fn sampled_read(&self, binding: &Binding, out: &mut [u8]) {
-        if binding.image == 1 && !binding.hierarchical {
-            let start = binding.byte as usize;
-            if let Some(bytes) = self.inputs.get(start..start + out.len()) {
-                out.copy_from_slice(bytes);
-            }
-        } else {
-            self.image_read(binding, out);
-        }
-    }
-
-    /// Writes `data` into the image of `binding` where its next sample reads it: the input image
-    /// the drivers fill for a flat input address, else as [`Self::image_write`] does.
-    fn sampled_write(&mut self, binding: &Binding, data: &[u8]) {
-        if binding.image == 1 && !binding.hierarchical {
-            let start = binding.byte as usize;
-            if let Some(bytes) = self.inputs.get_mut(start..start + data.len()) {
-                bytes.copy_from_slice(data);
-            }
-        } else {
-            self.image_write(binding, data);
-        }
-    }
-
-    /// Copies the bound variable of `binding` out to its image, where the next sample reads it: its
-    /// output or marker image after the tasks ran, and its input or marker image when a write or a
-    /// force of it is held there ([`Self::hold_bound`]).
-    ///
-    /// # Errors
-    ///
-    /// [`RuntimeError::Overflow`] for a `TIME` that whole unsigned 32-bit milliseconds cannot
-    /// hold; the image keeps its bytes.
-    pub(super) fn publish_binding(&mut self, binding: Binding) -> Result<(), RuntimeError> {
-        let Some(area) = slot(binding.area) else {
-            return Ok(());
-        };
-        if binding.width == 0 {
-            let mut value = [0u8];
-            self.areas[area].read(binding.offset as usize, &mut value);
-            let mut byte = [0u8];
-            self.sampled_read(&binding, &mut byte);
-            let mask = 1u8 << binding.bit;
-            byte[0] = if value[0] != 0 {
-                byte[0] | mask
-            } else {
-                byte[0] & !mask
-            };
-            self.sampled_write(&binding, &byte);
-        } else if binding.codec == BIND_TIME_MILLIS {
-            // Nanoseconds in the variable, whole milliseconds out, truncated toward zero.
-            let mut nanos = [0u8; 8];
-            self.areas[area].read(binding.offset as usize, &mut nanos);
-            let millis = whole_millis(i64::from_le_bytes(nanos)).ok_or(RuntimeError::Overflow)?;
-            self.sampled_write(&binding, &millis.to_le_bytes());
-        } else {
-            let mut bytes = [0u8; 8];
-            let width = binding.width as usize;
-            self.areas[area].read(binding.offset as usize, &mut bytes[..width]);
-            self.sampled_write(&binding, &bytes[..width]);
-        }
-        Ok(())
-    }
-
-    /// Copies bit `bit` of the first byte of the bound leaf of `binding` out to its image, as
-    /// [`Self::publish_binding`] copies the whole leaf, and leaves the other bits of that byte of
-    /// the image as they are: the bit that a `BOOL` member of a `STRUCT OVERLAP` takes (specification
-    /// 44 §5.8), when a write or a force of it is held there ([`Self::hold_bound`]).
-    pub(super) fn publish_bit(&mut self, binding: Binding, bit: u8) {
-        let Some(area) = slot(binding.area) else {
-            return;
-        };
-        let mut value = [0u8];
-        self.areas[area].read(binding.offset as usize, &mut value);
-        let mut byte = [0u8];
-        self.sampled_read(&binding, &mut byte);
-        let mask = 1u8 << bit;
-        byte[0] = (byte[0] & !mask) | (value[0] & mask);
-        self.sampled_write(&binding, &byte);
-    }
-
-    /// The slot in the hierarchical image of the hierarchical address `address`, which a variable
-    /// binds (IEC §6.5.5.2; specification 44 §5.6).
-    fn hierarchical_slot(&self, address: &IoAddress) -> Result<usize, RuntimeError> {
-        let key = IoAddressKey::from(address);
-        self.hierarchical_keys
-            .iter()
-            .find(|(held, _)| *held == key)
-            .map(|(_, slot)| *slot)
-            .ok_or_else(|| {
-                RuntimeError::InvalidIoAddress(SmolStr::new(alloc::format!(
-                    "no variable is bound at the hierarchical address {:?}",
-                    address.path
-                )))
-            })
-    }
-
-    /// The value at the hierarchical address `address`, as its variable was last sampled from or
-    /// published to it.
-    ///
-    /// # Errors
-    ///
-    /// [`RuntimeError::InvalidIoAddress`] for an address no variable binds.
-    pub(crate) fn read_hierarchical(&self, address: &IoAddress) -> Result<Value, RuntimeError> {
-        let slot = self.hierarchical_slot(address)?;
-        let bytes = &self.hierarchical[slot..slot + HIERARCHICAL_SLOT];
-        read_flat_image(bytes, &slot_address(address))
-    }
-
-    /// Writes `value` at the hierarchical address `address`: an input's is sampled into its variable
-    /// by the next scan, an output's or a marker's is the variable's at once ([`Self::take_write`]).
-    ///
-    /// # Errors
-    ///
-    /// [`RuntimeError::InvalidIoAddress`] for an address no variable binds, and the error of a
-    /// value of another size than the address's.
-    pub(crate) fn write_hierarchical(
-        &mut self,
-        address: &IoAddress,
-        value: Value,
-    ) -> Result<(), RuntimeError> {
-        let slot = self.hierarchical_slot(address)?;
-        let mut bytes = self.hierarchical[slot..slot + HIERARCHICAL_SLOT].to_vec();
-        write_flat_image(&mut bytes, &slot_address(address), value)?;
-        self.hierarchical[slot..slot + HIERARCHICAL_SLOT]
-            .copy_from_slice(&bytes[..HIERARCHICAL_SLOT]);
-        for index in 0..self.bindings.len() {
-            let binding = self.bindings[index];
-            if binding.hierarchical && binding.image != 1 && binding.byte as usize == slot {
-                self.sample_binding(binding);
-            }
-        }
-        Ok(())
-    }
-
-    /// Publishes the variables located at `%M` into the marker image, so that the first scan's
-    /// sample finds their starting or retained values there (specification 11 §6.7). Every other
-    /// byte of the image keeps its value.
-    pub(super) fn publish_markers(&mut self) -> Result<(), RuntimeError> {
-        for index in 0..self.bindings.len() {
-            let binding = self.bindings[index];
-            if binding.image == 3 {
-                self.publish_binding(binding)?;
-            }
-        }
-        Ok(())
-    }
-
     /// Copies the bound variables out to the output and marker images after the tasks ran, and
     /// the output area to the output image.
     fn publish(&mut self) -> Result<(), RuntimeError> {
@@ -908,7 +557,7 @@ impl<'i, C: ModuleCode> NativeProgram<'i, C> {
         for index in 0..self.bindings.len() {
             let binding = self.bindings[index];
             if binding.image != 1 {
-                self.publish_binding(binding)?;
+                self.publish_binding(binding, None)?;
             }
         }
         // A safe-state write may have grown the output image past the program's outputs
@@ -1069,6 +718,14 @@ impl<'i, C: ModuleCode> NativeProgram<'i, C> {
                     hooks,
                     image: Image::over(self.bytes.as_slice(), &self.shape),
                     bits: &self.breakpoints,
+                    images: HeldImages {
+                        bindings: &self.bindings,
+                        enum_values: &self.enum_values,
+                        inputs: Cell::from_mut(self.inputs.as_mut_slice()).as_slice_of_cells(),
+                        hierarchical: Cell::from_mut(self.hierarchical.as_mut_slice())
+                            .as_slice_of_cells(),
+                        hierarchical_keys: &self.hierarchical_keys,
+                    },
                     error: None,
                 };
                 let code = call_with_sink(function, &mut self.cx, &mut sink);
@@ -1303,8 +960,8 @@ pub fn fault_error(record: &FaultRecord, code: u32, budget: u32) -> RuntimeError
 }
 
 mod assertions;
+pub(super) mod bound;
 mod library;
-mod online_change;
 mod replay;
 mod rust_times;
 #[cfg(test)]

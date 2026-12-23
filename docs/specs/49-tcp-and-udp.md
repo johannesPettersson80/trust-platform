@@ -212,8 +212,9 @@ listen = [2000, "192.168.10.5:2222"]
    - Each block has its own connection; two blocks may connect to the same host and port.
    - An attempt that has not connected within `Timeout` fails; the resolution of a name is part
      of the attempt. After a failed attempt or a lost connection, the runtime waits `RetryTime`
-     and tries again, for as long as `Enable` stays TRUE. The next connection also waits until the
-     block has taken the last bytes of the one before (item 3).
+     and tries again, for as long as `Enable` stays TRUE. After the peer closes the connection
+     or the connection is lost, the next attempt also waits for the block to take the last bytes
+     (item 3).
    - Windows tries again itself when a host refuses a connection, and reports the refusal only
      after those tries, about 2 s later. So on Windows a block whose `Timeout` is shorter reports
      `NoAnswer` where Linux and macOS report `Refused`.
@@ -226,7 +227,8 @@ listen = [2000, "192.168.10.5:2222"]
    - A change of `Host` or `Port` closes the connection and connects to the new address. A send
      in progress then ends with `Aborted` (§7).
    - `Enable` FALSE closes the connection. Bytes already handed to the network still go, and a
-     send in progress ends with `Aborted`.
+     send in progress ends with `Aborted`. Both `Enable` FALSE and a change of `Host` or `Port`
+     drop the bytes the block has yet to take.
    - The runtime acts on the inputs as the block's last call left them. Before its first call a
      block does nothing. A block the program stops calling keeps its connection, its retries and
      its keep-alive, and its received bytes wait, and with them its next connection (item 3).
@@ -249,13 +251,13 @@ listen = [2000, "192.168.10.5:2222"]
    - Elements beyond `Received` keep what they held.
    - A program that reads more slowly than the peer sends slows the peer down, through TCP's flow
      control. No byte is lost or reordered. On a computer, the runtime keeps at most 64 KiB that a
-     block has not taken, and reads no more of its connection until the block takes some.
-   - The bytes of a connection that ended wait for the block, and **the next connection waits
-     until the block has taken the last of them**: a client connects again only then, and a server
-     serves its next client only then (§5 item 1). So nothing is lost when a device sends, closes
-     and is back before the program has seen it, and a write never gives the bytes of two
-     connections. Only a block whose `RxBuffer` is out of reach (item 5) makes nobody wait: the
-     bytes that a connection left are then dropped, and the block reports `NoBuffer`.
+     block has not taken. At 64 KiB it looks for one more byte without taking it. If a byte
+     waits, the runtime leaves it until there is room. Otherwise it can see the peer close.
+   - When the peer closes the connection or the connection is lost, its bytes wait for the
+     block. A client connects again and a server serves its next client only once the block has
+     taken the last byte (§5 item 1), unless `RxBuffer` is out of reach (item 5).
+   - `Enable` FALSE or a change of address drops the bytes still waiting (item 1).
+     A write never gives the bytes of two connections.
    - A connection that opens while the runtime writes the blocks shows at the next write, and its
      bytes never come before it: a write gives them only with the outputs that show it, or later.
 4. **Sending:** a rising edge of `Send`, as the block sees it when called, asks for a send. The
@@ -287,8 +289,10 @@ listen = [2000, "192.168.10.5:2222"]
    - A send that the connection's end interrupts ends with `Error` and the connection's cause,
      or with `Aborted` (item 1).
 5. **The buffers:** a block whose `RxBuffer` the runtime cannot reach (§2 item 5) receives
-   nothing. Its bytes wait until their connection has ended (item 3), and it reports `NoBuffer`
-   (§7). A send whose `TxBuffer` the runtime cannot reach ends with `NoBuffer` too.
+   nothing and reports `NoBuffer` (§7). The runtime drops the waiting bytes when the connection
+   ends or the queue fills, even if the connection is still open, so the block cannot hold up
+   the end or the next client. A send whose `TxBuffer` the runtime cannot reach ends with
+   `NoBuffer` too.
    - A program that builds gives buffers the runtime can reach:
      - every call binds both buffers, as every call of a function block binds its in-out
        variables; a call without one does not build;
@@ -339,8 +343,7 @@ listen = [2000, "192.168.10.5:2222"]
      (§4 item 2) shows its new one a write later.
    - A client that finds no free block waits, connected, when the client of one of them has left
      and that block has yet to take its last bytes, and gets the first block that is free. The
-     clients after it wait behind it, in the order they came. So a device that opens a connection
-     for each telegram loses none and is not turned away.
+     clients after it wait behind it, in the order they came.
    - When the clients of all blocks are connected still, the port closes the new client at once,
      and the link of the first block, in the order of the walk, that is enabled on that address
      and port records it as `turned_away` (§8 item 2). So one link records the clients a port
@@ -365,12 +368,13 @@ listen = [2000, "192.168.10.5:2222"]
      operating system's reason>`.
    - A changed `listen` applies at once (§3 item 5): a port that it no longer allows stops
      listening and fails with `NotAllowed`. The clients already connected stay connected.
+     An accepted client waiting for a block still gets the first free one.
    - The runtime stops listening on a port when no enabled block gives it.
-2. **A client's connection that ends** frees the block for the next client, whether the client
-   closed it, it was lost, or `Enable` went FALSE; one that left bytes frees it once the block
-   has taken the last of them (item 1). A block of the SysSocket layer is the exception: it
-   serves one client only, and is free again once it has been switched off and enabled again (§14
-   item 8).
+2. **When the client closes the connection or the connection is lost**, the block is free for
+   the next client once it has taken the last bytes (§4 items 3 and 5). `Enable` FALSE or a
+   change of `LocalHost` or `Port` drops any bytes still waiting.
+   A block of the SysSocket layer serves one client only. It is free again once it has been
+   switched off and enabled again (§14 item 8).
    - `Connected` goes FALSE, `ClientHost` and `ClientPort` become empty and 0, and `State`
      `Connecting`, as the block listens again (item 3), or `Failed` while its port cannot listen
      (item 1). One write shows this also when the next client is there already (§4 item 2).
@@ -459,7 +463,9 @@ listen = [2000, "192.168.10.5:2222"]
      of the socket until the block takes one; the operating system's buffer holds what comes
      meanwhile, as far as it can.
    - The datagrams of a socket that closed wait for the block until the socket opens again. Those
-     it has not taken then are dropped, as a connection's bytes are (§4 item 3).
+     it has not taken then are dropped. When the program changes `LocalHost` or `LocalPort` or
+     sets `Enable` to FALSE, it gives up the waiting datagrams at once, as a TCP block does
+     with its bytes (§4 item 3).
    - With `LocalPort` 0, only datagrams from a host and port that `connect` allows are taken (§3
      item 3). An address or a network entry allows its addresses at its port. A host-name entry
      allows, at its port, the addresses that the name resolved to for the block's sends since the

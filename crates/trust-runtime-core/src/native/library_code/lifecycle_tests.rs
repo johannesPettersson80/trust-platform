@@ -226,7 +226,8 @@ impl CallWatch for Late {
 
 /// NX-33: each Stop is a call that the watchdog times. One that returned after its deadline is the
 /// watchdog's fault of the lifecycle, with code 0 and no instance; the fault that the call itself ended
-/// with came first. Catches a Stop that nobody watches, and one that is late without a word.
+/// with came first. Catches a Stop that nobody watches, and one that is late without a word, also behind
+/// a fault of its own.
 #[test]
 fn a_stop_that_returned_after_its_deadline_is_a_watchdogs_fault() {
     let (_memory, mut library) = running();
@@ -236,8 +237,8 @@ fn a_stop_that_returned_after_its_deadline_is_a_watchdogs_fault() {
     let (ended, _) = end(&mut library, &watch);
 
     assert_eq!(ended, Err(divided(0)));
-    let overdue = FamilyFault {
-        family: 1,
+    let overdue = |family| FamilyFault {
+        family,
         part: LibraryPart::Lifecycle,
         fault: LibraryFault {
             instance: None,
@@ -245,7 +246,9 @@ fn a_stop_that_returned_after_its_deadline_is_a_watchdogs_fault() {
             error: RuntimeError::WatchdogTimeout,
         },
     };
-    assert_eq!(library.later_fault(), Some(overdue));
+    assert_eq!(library.later_fault(), Some(overdue(0)));
+    assert_eq!(library.later_fault(), Some(overdue(1)));
+    assert_eq!(library.later_fault(), None);
     assert_eq!(watch.0.get(), (2, 2));
 }
 

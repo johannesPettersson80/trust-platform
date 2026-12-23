@@ -73,7 +73,7 @@ pub(super) fn word(types: &Types<'_>, record: &TypeRecord) -> Result<u32, Runtim
 /// Whether type `old` of the running program's table and type `new` of the new program's have the
 /// same shape: the same bytes, each with the same meaning, so that a value of the one is a value
 /// of the other.
-pub(super) fn same(
+pub(crate) fn same(
     running: &Types<'_>,
     old: u32,
     changed: &Types<'_>,

@@ -55,6 +55,7 @@ impl AdsConnectionBridge {
             };
             queue_output(&self.shared, &mut self.seen, binding, value, now_ms);
         }
+        self.shared.program_scanned();
         Ok(())
     }
 }
@@ -136,7 +137,7 @@ mod tests {
     }
 
     /// A boundary over the program's one INT global, `probe_depth`.
-    struct OneGlobal(Value);
+    struct OneGlobal(Value, Option<(i64, i64)>);
 
     impl GlobalPort for OneGlobal {
         fn read(&mut self, _target: &BoundGlobal) -> Result<Value, RuntimeError> {
@@ -147,6 +148,33 @@ mod tests {
             self.0 = value;
             Ok(())
         }
+
+        fn subrange(&self, _: &BoundGlobal) -> Option<(i64, i64)> {
+            self.1
+        }
+    }
+
+    /// A change of subrange bounds starts a shared point afresh even with the same base type.
+    /// Comparing only INT would leave 300 waiting, and noting the first scan would lose the tool's 7.
+    #[test]
+    fn a_narrower_subrange_discards_only_the_old_command() {
+        let mut point = binding(PointAccess::ReadWrite);
+        point.shape = TypeShape::Subrange(type_kind::INT);
+        let mut bridge = AdsConnectionBridge::new(vec![point.clone()]).expect("the point");
+        let mut port = OneGlobal(Value::Int(5), Some((0, 500)));
+        bridge.program_started(&mut port);
+        port.0 = Value::Int(300);
+        bridge.capture_outputs_compiled(&mut port, 1).expect("300");
+        bridge.rebind(vec![point.clone()]);
+        bridge.note_starting_values(&mut port);
+        assert_eq!(bridge.pending_write("point"), Some(Value::Int(300)));
+        let mut changed = OneGlobal(Value::Int(5), Some((0, 100)));
+        bridge.rebind(vec![point]);
+        bridge.note_starting_values(&mut changed);
+        assert_eq!(bridge.pending_write("point"), None);
+        changed.0 = Value::Int(7);
+        bridge.capture_outputs_compiled(&mut changed, 2).expect("7");
+        assert_eq!(bridge.pending_write("point"), Some(Value::Int(7)));
     }
 
     #[test]
@@ -182,7 +210,7 @@ mod tests {
         bridge
             .shared
             .take_reading("point", Some(Value::Int(2)), PointQuality::good(10));
-        let mut port = OneGlobal(Value::Int(1));
+        let mut port = OneGlobal(Value::Int(1), None);
         bridge.apply_inputs_with(10, &mut port).unwrap();
         bridge.capture_outputs_through(&mut port, 10).unwrap();
         assert!(

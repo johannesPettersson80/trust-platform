@@ -30,20 +30,24 @@ impl CallWatch for Unwatched {
     }
 }
 
-/// Makes `call` under `watch`. One that returned after its deadline ends with the watchdog's fault, or
-/// with its own, which came first (NX-33).
+/// Makes `call` under `watch`: the first of its faults ([`faults_of`]).
 pub(super) fn watched(
     watch: &dyn CallWatch,
     call: impl FnOnce() -> Result<Returned, LibraryFault>,
 ) -> Result<(), LibraryFault> {
+    faults_of(watch, call).next().map_or(Ok(()), Err)
+}
+
+/// Makes `call` under `watch` and gives its faults: its own, and then the watchdog's when it returned
+/// after its deadline (NX-33).
+fn faults_of(
+    watch: &dyn CallWatch,
+    call: impl FnOnce() -> Result<Returned, LibraryFault>,
+) -> impl Iterator<Item = LibraryFault> {
     watch.call_starts();
-    let returned = call();
-    let in_time = if watch.call_returned() {
-        Err(LibraryFault::overdue())
-    } else {
-        Ok(())
-    };
-    returned.and(in_time)
+    let own = call().err();
+    let late = watch.call_returned().then(LibraryFault::overdue);
+    own.into_iter().chain(late)
 }
 
 impl LibraryCode {
@@ -84,7 +88,7 @@ impl LibraryCode {
                 logical_ns: 0,
             };
             let stop = || memory.family().call(family.lifecycle, invocation, None);
-            if let Err(fault) = watched(watch, stop) {
+            for fault in faults_of(watch, stop) {
                 let fault = FamilyFault {
                     family: index,
                     part: LibraryPart::Lifecycle,

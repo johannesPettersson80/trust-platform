@@ -65,6 +65,11 @@ not implement Symbol Upload or when symbol generation is disabled.
 
 Use nested `[[connections.points]]` entries under the owning connection.
 
+Each global can have only one point in the file, even across connections.
+The runtime ignores case and a leading `global.` when it compares `var` names.
+If two points name the same global, such as `Speed` and `global.speed`, remove
+one of the two. Use the bare name `Speed` for the generated ST variable.
+
 | Key | Type | Required | Default | Notes |
 | --- | --- | --- | --- | --- |
 | `var` | string | yes | none | Generated ST global name. Each `var` may appear once. |

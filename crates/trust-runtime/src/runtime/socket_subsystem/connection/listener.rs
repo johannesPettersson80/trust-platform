@@ -2,7 +2,7 @@
 //! 1). Each address and port is one task of the network thread, however many blocks give it. It
 //! checks the port against `[runtime.sockets] listen` and listens, and hands each client to the
 //! block the core's rules choose (`trust_runtime_core::sockets::server`), whose connection then
-//! runs it as a client's connection runs. A client that finds no block is closed at once. The port
+//! runs it as a client's connection runs. A client may wait for a block to take its last bytes. The port
 //! tries again `RetryTime` after it could not listen, and stops listening when no block gives it.
 //! The task reports to the blocks what the port did; the core decides what each block shows.
 
@@ -295,9 +295,9 @@ impl Group {
     }
 
     /// Waits until the port tries again after it could not listen, at the time its blocks give,
-    /// which a change of them may bring forward or put back (§5 item 1). False once the scan
-    /// closed the port.
-    async fn retried(&self) -> bool {
+    /// which a change of them may bring forward or put back (§5 item 1). An accepted client can
+    /// still take a free block in the meantime. False once the scan closed the port.
+    async fn retried(self: &Arc<Self>, waits: &mut Option<Arrival>) -> bool {
         loop {
             let next = {
                 let state = self.lock();
@@ -309,6 +309,9 @@ impl Group {
                     None => return true,
                 }
             };
+            if let Some(arrival) = waits.take() {
+                *waits = self.place(arrival).await;
+            }
             if std::time::Instant::now() >= next {
                 return true;
             }
@@ -405,6 +408,8 @@ impl Group {
 /// `RetryTime` of its blocks after it could not listen, until the scan closes it (§5 item 1).
 async fn listen(group: Arc<Group>, host: String, port: u16, allow: Arc<AllowList>) {
     let mut changes = allow.changes();
+    // A client we have accepted stays connected even if a changed list closes the listener.
+    let mut waits = None;
     // While the debugger holds the program, what the port's blocks did waits for the scan after
     // it; once a block's holds what its traffic keeps, the next attempt to listen waits for that
     // scan too (§8 item 3).
@@ -413,7 +418,7 @@ async fn listen(group: Arc<Group>, host: String, port: u16, allow: Arc<AllowList
         let failure = match bind(&allowed, &host, port).await {
             Ok(listener) => {
                 group.listening();
-                match accept(&group, &listener, (&host, port), &mut changes).await {
+                match accept(&group, &listener, (&host, port), &mut changes, &mut waits).await {
                     Some(failure) => failure,
                     None => return,
                 }
@@ -421,7 +426,7 @@ async fn listen(group: Arc<Group>, host: String, port: u16, allow: Arc<AllowList
             Err(failure) => failure,
         };
         group.failed(failure);
-        if !group.retried().await {
+        if !group.retried(&mut waits).await {
             return;
         }
     }
@@ -442,17 +447,17 @@ async fn bind(allow: &SocketAllowList, host: &str, port: u16) -> Result<TcpListe
 /// bytes of the client before it (§5 item 1). While the debugger holds the program, what the port's
 /// blocks did waits for the scan after it; once a block's holds what its traffic keeps, the port
 /// takes no client until that scan (§8 item 3). While one client waits, the others wait behind it in
-/// the system's queue, and the port's close or end closes it.
+/// the system's queue. Only the end of the port's task closes a client still waiting.
 async fn accept(
     group: &Arc<Group>,
     listener: &TcpListener,
     (host, port): (&str, u16),
     changes: &mut watch::Receiver<Arc<SocketAllowList>>,
+    waits: &mut Option<Arrival>,
 ) -> Option<Failure> {
-    let mut waits = None;
     loop {
         if let Some(arrival) = waits.take() {
-            waits = group.place(arrival).await;
+            *waits = group.place(arrival).await;
         }
         let takes = waits.is_none() && group.lock().has_room();
         tokio::select! {
@@ -469,7 +474,7 @@ async fn accept(
                 }
             }
             accepted = listener.accept(), if takes => match accepted {
-                Ok((stream, SocketAddr::V4(client))) => waits = Some((stream, client)),
+                Ok((stream, SocketAddr::V4(client))) => *waits = Some((stream, client)),
                 // A port of an IPv4 address has IPv4 clients only.
                 Ok((_, SocketAddr::V6(_))) => {}
                 Err(error) if gone(&error) => {}

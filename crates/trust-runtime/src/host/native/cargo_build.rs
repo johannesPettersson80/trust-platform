@@ -472,7 +472,10 @@ fn write_package(
     // A Rust-first project's crate is the project's folder, which has one configuration (RU-65).
     let mut folders = match crates.project {
         Some(project) => vec![absolute(&project.root)?, absolute(&project.folder)?],
-        None => Vec::new(),
+        None => match crates.libraries.first() {
+            Some(library) => vec![absolute(&library.project)?],
+            None => Vec::new(),
+        },
     };
     folders.dedup();
     let folders: Vec<&Path> = folders.iter().map(PathBuf::as_path).collect();
@@ -486,7 +489,7 @@ fn write_package(
     let bundle: Vec<Own> = sdks.chain(others).collect();
     let names: Vec<&str> = bundle.iter().map(|own| own.name.as_str()).collect();
     let configured = cargo_config::write_sources(&folders, &names, &work)?;
-    let (joined, laid_out) = pin_crates(&linked, &configured.vendored, &bundle, &work)?;
+    let (joined, laid_out) = pin_crates(&linked, &configured, &bundle, &work)?;
     Ok(Package {
         cargo: cargo.clone(),
         sdk: sdk.clone(),
@@ -500,8 +503,8 @@ fn write_package(
 }
 
 /// Joins the locks of the crates `linked` into that of the build's package in `work`, and lays the crates that it
-/// pins out there (RU-91, RU-92): the project's from the folders `vendored`, a library's from its own. It gives the
-/// lock and the configuration that puts these crates in the place of their registries and repositories. The
+/// pins out there (RU-91, RU-92): the project's from the configured folders, a library's from its own.
+/// It gives the lock and the configuration that replaces their registries and repositories. The
 /// toolchain's crates, `bundle`, are none of them.
 ///
 /// # Errors
@@ -510,7 +513,7 @@ fn write_package(
 /// each that no vendored folder holds, and [`NativeError::Toolchain`] when a file cannot be written.
 fn pin_crates(
     linked: &[LinkedCrate],
-    vendored: &[PathBuf],
+    configured: &cargo_config::Configured,
     bundle: &[Own],
     work: &Path,
 ) -> Result<(Joined, PathBuf), NativeError> {
@@ -521,11 +524,12 @@ fn pin_crates(
         package: krate.package.clone(),
         vendored: match krate.library {
             Some(_) => vec![krate.folder.join("vendor")],
-            None => vendored.to_vec(),
+            None => configured.vendored.clone(),
         },
     };
     let owners: Vec<Owner> = linked.iter().map(owner).collect();
-    let joined = crate_locks::join(&owners, bundle).map_err(refused)?;
+    let joined =
+        crate_locks::join_configured(&owners, bundle, &configured.registries).map_err(refused)?;
     let sources = crate_sources::lay_out(&joined.pins, &owners, &work.join("crates"));
     let sources = sources.map_err(refused)?.to_string();
     let configuration = work.join("crates.toml");

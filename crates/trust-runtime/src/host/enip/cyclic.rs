@@ -15,6 +15,7 @@ use super::layout::{Layout, Wire};
 use super::record::Recorder;
 use super::session::{Session, Target};
 use super::tags::{is_point_failure, TagData, MAX_CIP_BYTES};
+use crate::runtime::Standstill;
 use crate::value::Value;
 
 /// How a connection stands (§9).
@@ -75,7 +76,7 @@ pub struct PointState {
     pub layout: Layout,
     /// What the first read learned of the tag.
     pub wire: Option<Wire>,
-    /// The latest value read or written.
+    /// The latest reading or acknowledged write. A write-only point keeps its write for reconnect.
     pub value: Option<Value>,
     /// When the latest read or write succeeded.
     pub updated: Option<Instant>,
@@ -85,8 +86,8 @@ pub struct PointState {
     pub value_error: Option<Failure>,
     /// The value that waits to be written; the newest wins.
     pub pending: Option<Value>,
-    /// The value to be written once after the connection, whatever it is (§5 item 4).
-    pub resend: bool,
+    /// Replies already on the way must not restore a discarded value.
+    generation: u64,
     /// The cause of the latest `point_failed` event, so that only a change records another.
     pub reported: Cause,
 }
@@ -104,8 +105,17 @@ impl PointState {
             error: None,
             value_error: None,
             pending: None,
-            resend: false,
+            generation: 0,
             reported: Cause::None,
+        }
+    }
+
+    /// A discarded command must not go out again when the controller reconnects.
+    pub(super) fn cancel_write(&mut self) {
+        self.generation = self.generation.wrapping_add(1);
+        self.pending = None;
+        if self.access == Access::Write {
+            self.value = None;
         }
     }
 }
@@ -127,6 +137,8 @@ pub struct State {
     pub opened: Option<Instant>,
     /// The points, in the file's order.
     pub points: Vec<PointState>,
+    /// Whether the values that wait are kept back until the program runs a scan (§5 item 4).
+    pub(super) standstill: Standstill,
     /// The link's events, which the scans take (§8 item 2).
     recorder: Recorder,
 }
@@ -167,6 +179,7 @@ impl Shared {
                 next_attempt: None,
                 opened: None,
                 points,
+                standstill: Standstill::default(),
                 recorder,
             }),
             wake: Condvar::new(),
@@ -264,6 +277,15 @@ fn connect_until_stopped(shared: &Shared) -> Option<u64> {
             Ok(session) => {
                 {
                     let mut state = shared.lock();
+                    for point in &mut state.points {
+                        point.wire = None;
+                        point.updated = None;
+                        let last = point.value.take();
+                        if point.access == Access::Write && point.pending.is_none() {
+                            point.pending = last;
+                        }
+                    }
+                    state.standstill.connected();
                     state.phase = Phase::Connected;
                     state.failure = None;
                     state.opened = Some(Instant::now());
@@ -357,9 +379,9 @@ impl State {
     fn refresh_point(&mut self, index: usize) {
         let point = &mut self.points[index];
         let now = point
-            .error
+            .value_error
             .as_ref()
-            .or(point.value_error.as_ref())
+            .or(point.error.as_ref())
             .map(|failure| (failure.cause(), failure.clone()));
         match now {
             Some((cause, failure)) if cause != point.reported => {
@@ -395,8 +417,12 @@ fn cycle(shared: &Shared, session: &mut Session) -> Result<(), Failure> {
             return Ok(());
         }
         next = Instant::now() + config.cycle;
+        session.exchanged = false;
         write_pending(shared, session)?;
         read_points(shared, session)?;
+        if !stopping(shared) {
+            session.check_idle()?;
+        }
     }
 }
 
@@ -416,25 +442,22 @@ fn millis(time: Duration) -> u64 {
     u64::try_from(time.as_millis()).unwrap_or(u64::MAX)
 }
 
-/// Reads each point once to learn its type, checks it against the global's, and sets what is to
-/// be written once after the connection (§5 item 4).
+/// Reads each tag once to check its type against the global's (§5 item 4).
 fn learn(shared: &Shared, session: &mut Session) -> Result<(), Failure> {
     let count = shared.lock().points.len();
     for index in 0..count {
         if stopping(shared) {
             return Ok(());
         }
-        let (tag, var, layout) = {
-            let mut state = shared.lock();
-            let point = &mut state.points[index];
-            point.wire = None;
-            point.value = None;
-            point.updated = None;
-            // A value that already waits is written after the connection too, so it needs no second
-            // write.
-            point.resend =
-                point.access.writes() && !point.access.reads() && point.pending.is_none();
-            (point.tag.clone(), point.var.clone(), point.layout.clone())
+        let (tag, var, layout, generation) = {
+            let state = shared.lock();
+            let point = &state.points[index];
+            (
+                point.tag.clone(),
+                point.var.clone(),
+                point.layout.clone(),
+                point.generation,
+            )
         };
         let elements = u16::try_from(layout.request_elements()).unwrap_or(u16::MAX);
         let outcome = session.read_tag(deadline(shared), &tag, elements);
@@ -445,7 +468,12 @@ fn learn(shared: &Shared, session: &mut Session) -> Result<(), Failure> {
                     state.set_point_error(index, None);
                     let point = &mut state.points[index];
                     point.wire = Some(wire);
-                    if let Ok(value) = layout.decode(&wire, &data.bytes) {
+                    if point.access == Access::Write && point.pending.is_none() {
+                        point.updated = Some(Instant::now());
+                    } else if point.access.reads()
+                        && point.generation == generation
+                        && let Ok(value) = layout.decode(&wire, &data.bytes)
+                    {
                         point.value = Some(value);
                         point.updated = Some(Instant::now());
                     }
@@ -469,8 +497,9 @@ fn learn(shared: &Shared, session: &mut Session) -> Result<(), Failure> {
     Ok(())
 }
 
-/// Writes the value that waits for each point, one request each (§5 item 4). A refused write
-/// leaves the point in error and its value waiting for the next cycle.
+/// Writes the value that waits for each point, one request each (§5 item 4), and nothing before the next
+/// scan to a controller that connected while the program stood still. A refused write leaves the point in
+/// error and its value waiting for the next cycle.
 fn write_pending(shared: &Shared, session: &mut Session) -> Result<(), Failure> {
     let count = shared.lock().points.len();
     for index in 0..count {
@@ -479,15 +508,22 @@ fn write_pending(shared: &Shared, session: &mut Session) -> Result<(), Failure> 
         }
         let job = {
             let state = shared.lock();
+            if state.standstill.keeps_back() {
+                return Ok(());
+            }
             let point = &state.points[index];
             match (&point.pending, point.wire, &point.error) {
-                (Some(value), Some(wire), None) => {
-                    Some((point.tag.clone(), point.layout.clone(), wire, value.clone()))
-                }
+                (Some(value), Some(wire), None) => Some((
+                    point.tag.clone(),
+                    point.layout.clone(),
+                    wire,
+                    value.clone(),
+                    point.generation,
+                )),
                 _ => None,
             }
         };
-        let Some((tag, layout, wire, value)) = job else {
+        let Some((tag, layout, wire, value, generation)) = job else {
             continue;
         };
         let elements = u16::try_from(layout.request_elements()).unwrap_or(u16::MAX);
@@ -506,8 +542,12 @@ fn write_pending(shared: &Shared, session: &mut Session) -> Result<(), Failure> 
         let mut state = shared.lock();
         match result {
             Ok(()) => {
-                state.set_point_error(index, None);
                 let point = &mut state.points[index];
+                // A command that was discarded meanwhile is the point's no more.
+                if point.generation != generation {
+                    continue;
+                }
+                // A newer value, which the program gave while the answer was outstanding, still waits.
                 if point.pending.as_ref() == Some(&value) {
                     point.pending = None;
                 }
@@ -515,11 +555,14 @@ fn write_pending(shared: &Shared, session: &mut Session) -> Result<(), Failure> 
                 // cannot put the old value back into the global (§5 item 4).
                 point.value = Some(value);
                 point.updated = Some(Instant::now());
+                state.set_value_error(index, None);
             }
             Err(failure)
                 if is_point_failure(failure.cause()) || failure.cause() == Cause::BadInput =>
             {
-                state.set_point_error(index, Some(failure));
+                if state.points[index].generation == generation {
+                    state.set_point_error(index, Some(failure));
+                }
             }
             Err(failure) => return Err(failure),
         }
@@ -530,6 +573,7 @@ fn write_pending(shared: &Shared, session: &mut Session) -> Result<(), Failure> 
 /// What a read of one point asks and expects.
 struct Read {
     index: usize,
+    generation: u64,
     tag: String,
     elements: u16,
     wire: Wire,
@@ -561,6 +605,7 @@ fn read_points(shared: &Shared, session: &mut Session) -> Result<(), Failure> {
                 let path = path_len(&point.tag);
                 Some(Read {
                     index,
+                    generation: point.generation,
                     tag: point.tag.clone(),
                     elements,
                     wire,
@@ -633,6 +678,8 @@ fn read_batch(shared: &Shared, session: &mut Session, batch: &[&Read]) -> Result
 fn take(shared: &Shared, read: &Read, answer: Result<TagData, Failure>) -> Result<(), Failure> {
     let mut state = shared.lock();
     match answer {
+        Err(failure) if !is_point_failure(failure.cause()) => Err(failure),
+        _ if state.points[read.index].generation != read.generation => Ok(()),
         Ok(data) => {
             let matches = data.ty == read.wire.ty
                 && data.bytes.len() == usize::from(read.elements) * read.wire.element;
@@ -661,10 +708,9 @@ fn take(shared: &Shared, read: &Read, answer: Result<TagData, Failure>) -> Resul
             }
             Ok(())
         }
-        Err(failure) if is_point_failure(failure.cause()) => {
+        Err(failure) => {
             state.set_point_error(read.index, Some(failure));
             Ok(())
         }
-        Err(failure) => Err(failure),
     }
 }

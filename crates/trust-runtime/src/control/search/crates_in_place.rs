@@ -47,11 +47,11 @@ impl std::fmt::Display for Whose {
 pub(super) fn read(root: &Path) -> Result<Vec<CrateInPlace>, String> {
     let libraries =
         crate::native::library_crate_folders(root).map_err(|error| error.to_string())?;
+    let local = crate_files::configured_crates(root, !libraries.is_empty())?;
     let libraries = libraries
         .into_iter()
         .map(|(library, folder)| (Whose::Library(library), folder));
     let project = root.canonicalize().map_err(|error| error.to_string())?;
-    let local = crate_files::configured_crates(root)?;
     let local = local.into_iter().map(|folder| {
         let named = crate::native::rust_pous::label(&project, &folder);
         (Whose::Folder(named), folder)
@@ -81,15 +81,19 @@ fn revision(folder: &Path) -> Result<String, Unread> {
         if !hashed.insert(folder.clone()) {
             continue;
         }
-        let files = crate_files::contents(&folder, &folder, &[])?;
+        let lock = crate::native::lock_of(&folder);
+        let root = lock.parent().unwrap_or(&folder);
+        let files = crate_files::contents(root, &folder, &[])?;
         hash.update((files.len() as u64).to_le_bytes());
         for (path, bytes) in files {
             for part in [path.as_bytes(), &bytes] {
                 hash.update((part.len() as u64).to_le_bytes());
                 hash.update(part);
             }
-            let manifest = folder.join(path);
-            folders.extend(crate_files::crates_outside(&manifest, &bytes, &folder));
+            let manifest = root.join(path);
+            if manifest.starts_with(&folder) {
+                folders.extend(crate_files::crates_outside(&manifest, &bytes, &folder));
+            }
         }
     }
     Ok(format!("sha256:{}", hex::encode(hash.finalize())))

@@ -162,6 +162,7 @@ fn snapshot(root: &str, sources: Vec<Source>, crates_in_place: Vec<CrateInPlace>
         process_inputs_revision: String::new(),
         conversion_profile: String::new(),
         crate_files: Vec::new(),
+        project_in_workspace: String::new(),
         crates_in_place,
     }
 }
@@ -312,6 +313,40 @@ fn a_library_whose_code_changed_after_the_request_is_named() {
     assert_eq!(check_unchanged(&root, &with_note), changed);
 }
 
+#[test]
+fn a_library_workspace_member_uses_the_workspaces_lock_in_a_search() {
+    // RU-10 and E8.2 count the workspace lock even for a crate read in place. Catches a
+    // library revision that follows the member's ignored lock or misses a changed pin.
+    let root = project("isolated-library-workspace");
+    let tally = root.join("../tally");
+    write(&tally, "Cargo.toml", "[workspace]\nmembers = ['native']\n");
+    write(&tally, "Cargo.lock", "version = 4\n");
+    let before = read(&root).expect("the library");
+    write(&tally, "native/Cargo.lock", "version = 3\n");
+    assert_eq!(check_unchanged(&root, &before), Ok(()));
+    write(&tally, "Cargo.lock", "version = 3\n");
+    assert_eq!(
+        check_unchanged(&root, &before),
+        Err("the Rust code of the library Tally changed after the run was requested".to_owned())
+    );
+}
+
+#[test]
+fn a_library_alone_uses_the_projects_configured_crates() {
+    // RU-75 and E8.2 include the project's patches when only a library has Rust code. Catches
+    // a search that misses a changed patch because the project has no rust/Cargo.toml.
+    let root = project("isolated-library-patch");
+    write(&root, ".cargo/config.toml", "paths = ['gain']\n");
+    write(&root, "gain/Cargo.toml", "[package]\nname = 'gain'\n");
+    write(&root, "gain/src/lib.rs", "pub const GAIN: i32 = 1;\n");
+    let requested = read(&root).expect("the library and the patch");
+    write(&root, "gain/src/lib.rs", "pub const GAIN: i32 = 2;\n");
+    assert_eq!(
+        check_unchanged(&root, &requested),
+        Err("the Rust code in gain changed after the run was requested".to_owned())
+    );
+}
+
 /// E8.2: a local crate that a cargo configuration of the project names is read where it lies as a library's
 /// crate is, with the crates in other folders that its manifest names. The snapshot holds it by its folder.
 /// Catches a run that executes code nobody asked it to, because the libraries alone are compared.
@@ -427,17 +462,24 @@ fn a_linked_module_belongs_to_the_crates_files() {
     let link = |from: &str, to: &str| {
         std::os::unix::fs::symlink(tally.join(from), tally.join(to)).expect("a link");
     };
-    link("shared/count.rs", "native/src/count.rs");
+    write(&tally, "one.rs", "pub const ONE: u32 = 1;\n");
+    link("one.rs", "native/src/one.rs");
     link("shared", "native/shared");
     link("native", "native/again");
     link("nowhere", "native/.#lib.rs");
     let requested = read(&root).expect("the crate is read");
     assert_eq!(check_unchanged(&root, &requested), Ok(()));
-    write(&tally, "shared/count.rs", "pub const START: u32 = 2;\n");
-    assert_eq!(
-        check_unchanged(&root, &requested),
-        Err("the Rust code of the library Tally changed after the run was requested".to_owned())
-    );
+    for path in ["one.rs", "shared/count.rs"] {
+        let before = read(&root).expect("the crate reads");
+        write(&tally, path, "pub const NEW: u32 = 2;\n");
+        assert_eq!(
+            check_unchanged(&root, &before),
+            Err(
+                "the Rust code of the library Tally changed after the run was requested".to_owned()
+            ),
+            "{path}"
+        );
+    }
 }
 
 /// E8.2: the project's revision and that of the program which a run executes hold the libraries' names
@@ -452,7 +494,7 @@ fn the_revisions_change_with_a_librarys_code() {
     let of = |libraries: &[CrateInPlace]| {
         let run = snapshot("/project", sources.to_vec(), libraries.to_vec());
         [
-            project_revision("/project", &sources, &[], libraries, "[plant]"),
+            project_revision("/project", "", &sources, &[], libraries, "[plant]"),
             program_revision(&run),
         ]
     };

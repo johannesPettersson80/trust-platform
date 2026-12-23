@@ -416,9 +416,9 @@ mod stack;
 mod stops;
 
 pub use library::{LibEntry, LibrarySink, StandIn, LIBRARY_API};
-#[cfg(feature = "host")]
-pub use stack::spawn_marked;
 pub use stack::{mark_end, MARK_BYTES};
+#[cfg(feature = "host")]
+pub use stack::{spawn_marked, with_marked_stack};
 pub use stops::{
     area_address, call_with_sink, frames, read_area, stop_to_sink, with_debugger, write_area,
     FrameView, Frames, StopSink, MAX_FRAMES,

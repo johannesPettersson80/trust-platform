@@ -103,13 +103,37 @@ fn with_crates(project: &Path) -> Result<Vec<(Library, PathBuf, String)>, Native
 /// [`NativeError::Settings`] for a settings file that does not read.
 pub(crate) fn folders(project: &Path) -> Result<Vec<(String, PathBuf)>, NativeError> {
     let libraries = with_crates(&canonical(project))?.into_iter();
-    Ok(libraries
-        .map(|(library, _, folder)| (library.name, library.folder.join(folder)))
-        .collect())
+    libraries
+        .map(|(library, settings, folder)| {
+            let path = crate_folder(project, &library, &settings, &folder).map_err(|error| {
+                NativeError::Compile(format!("{error} (the library {})", library.name))
+            })?;
+            Ok((library.name, path))
+        })
+        .collect()
 }
 
 fn canonical(path: &Path) -> PathBuf {
     std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf())
+}
+
+/// The folder must stay inside the library after following links too (RU-90).
+fn crate_folder(
+    project: &Path,
+    library: &Library,
+    settings: &Path,
+    folder: &str,
+) -> Result<PathBuf, RustPouError> {
+    let path = library.folder.join(folder);
+    if !rust_pous::inside(folder) || !canonical(&path).starts_with(canonical(&library.folder)) {
+        let message = format!(
+            "`[native] crate` names \"{folder}\": a library's crate lies in the library's own folder \
+             (specification 48 RU-90)"
+        );
+        let settings = rust_pous::label(project, settings);
+        return Err(RustPouError::of_file(&settings, message));
+    }
+    Ok(path)
 }
 
 /// The crate of `library`, whose settings file `settings` names its folder `folder`.
@@ -119,18 +143,10 @@ fn read_crate(
     settings: &Path,
     folder: &str,
 ) -> Result<LibraryCrate, Vec<RustPouError>> {
-    if !rust_pous::inside(folder) {
-        let message = format!(
-            "`[native] crate` names \"{folder}\": a library's crate lies in the library's own folder \
-             (specification 48 RU-90)"
-        );
-        let settings = rust_pous::label(project, settings);
-        return Err(vec![RustPouError::of_file(&settings, message)]);
-    }
-    let folder = library.folder.join(folder);
+    let folder = crate_folder(project, library, settings, folder).map_err(|error| vec![error])?;
     let label = rust_pous::label(project, &folder.join("Cargo.toml"));
     let manifest = Manifest::read(&folder, label).map_err(|error| vec![error])?;
-    let kept = rust_pous::check_library_crate(project, &manifest);
+    let kept = rust_pous::check_library_crate(project, &folder, &manifest);
     let families = rust_pous::families(project, &manifest.root);
     match (kept, families) {
         (Ok(()), Ok(families)) => Ok(LibraryCrate {

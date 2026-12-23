@@ -99,8 +99,8 @@ impl Block {
 
     /// Writes the bytes that arrived into `RxBuffer`, as many as it holds, from its first element:
     /// how many (§4 item 3); a UDP socket writes the oldest datagram, cut to the buffer, and says
-    /// where it came from (§6 item 2). A buffer out of reach receives nothing, and its bytes
-    /// wait, but those of a connection that has ended (§4 item 5). `written`, when given, takes
+    /// where it came from (§6 item 2). A buffer out of reach receives nothing. TCP drops its
+    /// bytes at the end or when the queue fills (§4 item 5). `written`, when given, takes
     /// the bytes, by the variable the buffer names (§11). A write that shows the end of a
     /// connection brings none of another's bytes (§4 item 2), and one of a block of the SysSocket
     /// layer whose `SockHold` is TRUE brings none at all (§14 item 2).

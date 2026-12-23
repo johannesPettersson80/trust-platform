@@ -45,6 +45,9 @@ async fn main() {
     tracing_subscriber::fmt()
         .with_env_filter(filter)
         .with_writer(std::io::stderr)
+        // A line that finds the pipe closed, as when an editor ends, is dropped; otherwise the thread
+        // that wrote it would end with a panic.
+        .log_internal_errors(false)
         .finish()
         .with(silent_transport)
         .init();

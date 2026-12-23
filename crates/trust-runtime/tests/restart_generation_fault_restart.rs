@@ -8,13 +8,15 @@ use std::sync::atomic::{AtomicU8, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration as StdDuration, Instant};
 
+use trust_runtime::debug::{DebugControl, RuntimeEvent};
 use trust_runtime::error::RuntimeError;
 use trust_runtime::harness::{CompileSession, TestHarness};
 use trust_runtime::io::{IoAddress, IoDriver, IoSafeState};
 use trust_runtime::scheduler::{Clock, ResourceHandle, ResourceRunner, ResourceState};
+use trust_runtime::simulation::{SimulationConfig, SimulationController};
 use trust_runtime::stdlib::conversions::ConversionProfile;
 use trust_runtime::value::{Duration, Value};
-use trust_runtime::watchdog::FaultPolicy;
+use trust_runtime::watchdog::{FaultPolicy, WatchdogAction, WatchdogPolicy};
 use trust_runtime::{CompiledRuntime, RestartMode};
 
 /// A program with one input bit, so the input image has the byte the driver reads.
@@ -351,4 +353,196 @@ fn the_policy_decides_about_the_outputs_of_a_restart_that_fails() {
         assert_eq!(output, Some(expected), "{policy:?}");
         assert_eq!(error, Some(RuntimeError::DivisionByZero), "{policy:?}");
     }
+}
+
+/// Drives [`DRIVEN`], in a scan that never ends by itself while the input byte is 1.
+const SPINS_BY_INPUT: &str = "
+PROGRAM Main
+VAR
+    Lamps AT %QB0 : BYTE;
+    Asked AT %IB0 : BYTE;
+END_VAR
+Lamps := BYTE#1;
+WHILE Asked = BYTE#1 DO
+    Lamps := BYTE#1;
+END_WHILE;
+END_PROGRAM
+";
+
+/// Feeds the input byte to one scan and 0 to the others, notes the first byte of each output image, and
+/// refuses the safe one.
+struct RefusesTheSafeValue {
+    fed: Arc<AtomicU8>,
+    driven: Arc<Mutex<Vec<u8>>>,
+}
+
+impl IoDriver for RefusesTheSafeValue {
+    fn read_inputs(&mut self, inputs: &mut [u8]) -> Result<(), RuntimeError> {
+        inputs[0] = self.fed.swap(0, Ordering::SeqCst);
+        Ok(())
+    }
+
+    fn write_outputs(&mut self, outputs: &[u8]) -> Result<(), RuntimeError> {
+        self.driven.lock().expect("the outputs").push(outputs[0]);
+        if outputs[0] == SAFE {
+            return Err(RuntimeError::IoDriver("the module is offline".into()));
+        }
+        Ok(())
+    }
+}
+
+/// Spec 11 §6.6: a fault is judged once, before an output is made safe, and an exceeded execution limit by the
+/// watchdog's action alone. Here one scan spins past its statements, long before the watchdog's 30 s, the action
+/// is `restart` and the fault policy `safe_halt`: the program restarts, its outputs keep what the last scan drove,
+/// and the log names one fault, by its stable code (specification 44, Appendix A). Catches outputs that go to their
+/// safe values before the first attempt, a restart that is lost because an output refuses its safe value, and a
+/// fault that the log names twice.
+#[test]
+fn the_watchdogs_restart_leaves_the_outputs_to_the_program_whatever_the_fault_policy_is() {
+    let mut runtime = TestHarness::from_source(SPINS_BY_INPUT)
+        .expect("the program compiles")
+        .into_runtime();
+    runtime.set_fault_policy(FaultPolicy::SafeHalt);
+    runtime.set_watchdog_policy(WatchdogPolicy {
+        enabled: true,
+        timeout: Duration::from_secs(30),
+        action: WatchdogAction::Restart,
+    });
+    let debug = DebugControl::new();
+    runtime.set_debug_control(debug.clone());
+    let fed = Arc::new(AtomicU8::new(0));
+    let driven = Arc::new(Mutex::new(Vec::new()));
+    let device = RefusesTheSafeValue {
+        fed: Arc::clone(&fed),
+        driven: Arc::clone(&driven),
+    };
+    runtime.add_io_driver("refuses", Box::new(device));
+    let lamps = IoAddress::parse("%QB0").expect("an address");
+    runtime.set_io_safe_state(IoSafeState {
+        outputs: vec![(lamps, Value::Byte(SAFE))],
+    });
+    let mut handle = ResourceRunner::new(
+        runtime,
+        trust_runtime::scheduler::StdClock::new(),
+        Duration::from_millis(5),
+    )
+    .spawn("the-watchdogs-restart")
+    .expect("the resource starts");
+    let deadline = Instant::now() + StdDuration::from_secs(30);
+    let wait_for_scans = |more: usize| {
+        let scans = driven.lock().expect("the outputs").len() + more;
+        while driven.lock().expect("the outputs").len() < scans {
+            assert!(
+                Instant::now() < deadline,
+                "the program scans no more: {:?}",
+                handle.last_error()
+            );
+            std::thread::sleep(StdDuration::from_millis(1));
+        }
+    };
+    wait_for_scans(1);
+    let _ = debug.drain_runtime_events();
+
+    // The scan that takes the 1 reaches no output, so the scans after it are the restarted program's.
+    fed.store(1, Ordering::SeqCst);
+    while fed.load(Ordering::SeqCst) == 1 {
+        std::thread::sleep(StdDuration::from_millis(1));
+    }
+    wait_for_scans(2);
+
+    assert_eq!(handle.state(), ResourceState::Running);
+    assert_eq!(handle.last_error(), None);
+    let outputs = driven.lock().expect("the outputs").clone();
+    assert!(
+        outputs.iter().all(|output| *output == DRIVEN),
+        "{outputs:?}"
+    );
+    let faults: Vec<String> = debug
+        .drain_runtime_events()
+        .iter()
+        .filter_map(|event| match event {
+            RuntimeEvent::Fault { fault, .. } => Some(fault.code.as_str().to_string()),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(faults, ["runtime_execution_timeout"]);
+    handle.stop();
+    handle.join().expect("the scan thread ends");
+}
+
+/// Commands 5.0, where the plant takes 0 to 1.
+const COMMANDS_TOO_MUCH: &str = "
+PROGRAM Main
+VAR
+    Command AT %QL0 : LREAL;
+    Lamps AT %QB8 : BYTE;
+    Level AT %IL0 : LREAL;
+END_VAR
+Command := 5.0;
+Lamps := 1;
+END_PROGRAM
+";
+
+const NARROW_PLANT: &str = r#"
+[[plants]]
+id = "lag"
+model = "first_order"
+command_sources = ["%QL0"]
+feedback_targets = ["%IL0"]
+
+[plants.parameters]
+time_constant_s = 1.0
+
+[plants.validity]
+input_minimum = [0.0]
+input_maximum = [1.0]
+"#;
+
+/// Spec 11 §6.6: every fault of a program follows its fault policy, also that of a simulated plant, which advances
+/// after the scan. The plant refuses the command 5, so the program halts under `safe_halt` with one fault in the
+/// log, and its lamps get their safe value. Catches a plant's fault that stops the scans, makes no output safe and
+/// reaches no log.
+#[test]
+fn a_simulated_plants_fault_makes_the_outputs_safe() {
+    let file = trust_test_support::unique_temp_path("trust-narrow-plant");
+    std::fs::write(&file, NARROW_PLANT).expect("the simulation is written");
+    let simulation = SimulationConfig::load(&file).expect("the simulation loads");
+    let _ = std::fs::remove_file(&file);
+    let mut runtime = TestHarness::from_source(COMMANDS_TOO_MUCH)
+        .expect("the program compiles")
+        .into_runtime();
+    runtime.set_fault_policy(FaultPolicy::SafeHalt);
+    let lamps = IoAddress::parse("%QB8").expect("an address");
+    runtime.set_io_safe_state(IoSafeState {
+        outputs: vec![(lamps.clone(), Value::Byte(SAFE))],
+    });
+    let debug = DebugControl::new();
+    runtime.set_debug_control(debug.clone());
+    let mut handle = ResourceRunner::new(
+        runtime,
+        trust_runtime::scheduler::StdClock::new(),
+        Duration::from_millis(5),
+    )
+    .with_simulation(SimulationController::new(simulation))
+    .spawn("a-plants-fault")
+    .expect("the resource starts");
+    wait_for_fault(&handle);
+
+    let Some(RuntimeError::SimulationFault(why)) = handle.last_error() else {
+        panic!("no fault of the simulation: {:?}", handle.last_error());
+    };
+    let refused = "plant 'lag' validity input channel 0 value 5 outside [0, 1]";
+    assert!(why.contains(refused), "{why}");
+    let reads = debug.latest_io_snapshot().expect("a scan completed");
+    let driven = reads.outputs.iter().find(|entry| entry.address == lamps);
+    let driven = driven.map(|entry| format!("{:?}", entry.value));
+    assert!(reads.safe_state);
+    assert_eq!(driven.as_deref(), Some("Value(Byte(2))"));
+    let events = debug.drain_runtime_events();
+    let faults = events
+        .iter()
+        .filter(|event| matches!(event, RuntimeEvent::Fault { .. }));
+    assert_eq!(faults.count(), 1);
+    handle.stop();
+    handle.join().expect("the scan thread ends");
 }

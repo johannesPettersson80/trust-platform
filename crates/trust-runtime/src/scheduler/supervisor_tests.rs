@@ -57,6 +57,39 @@ fn a_hang_of_a_faulted_resource_keeps_its_root_fault() {
     assert_eq!(fault, Some(RuntimeError::DivisionByZero));
 }
 
+/// Specification 11 §6.6, "Hosted hang supervision": the report on standard error is no part of the
+/// supervision. The test runs itself again with an error stream that nobody reads, as the runtime's is
+/// once the program that started it has ended. Catches a supervisor that ends with a panic over its own
+/// report, so that `hang_action = "abort"` never ends the process.
+#[test]
+fn a_hang_is_declared_although_nobody_reads_the_error_stream() {
+    const AGAIN: &str = "TRUST_TEST_HANG_WITHOUT_A_READER";
+    if std::env::var_os(AGAIN).is_some() {
+        let supervision = supervision();
+        let start = Instant::now();
+        std::thread::sleep(StdDuration::from_millis(20));
+        supervision.publish(start, Duration::from_millis(1), StdDuration::ZERO);
+        assert!(supervision.declare_hang_if_overdue(no_hold, &mut None));
+        return;
+    }
+    let (reader, writer) = std::io::pipe().expect("a pipe");
+    drop(reader);
+    let test = concat!(
+        module_path!(),
+        "::a_hang_is_declared_although_nobody_reads_the_error_stream"
+    );
+    let (_, test) = test.split_once("::").expect("the crate's name before it");
+    let output = std::process::Command::new(std::env::current_exe().expect("the tests' program"))
+        .args([test, "--exact", "--nocapture"])
+        .env(AGAIN, "1")
+        .stderr(writer)
+        .output()
+        .expect("the tests' program runs again");
+    let said = String::from_utf8_lossy(&output.stdout);
+    assert!(output.status.success(), "{said}");
+    assert!(said.contains("1 passed"), "{said}");
+}
+
 #[test]
 fn one_stalled_cycle_is_declared_once() {
     let supervision = supervision();

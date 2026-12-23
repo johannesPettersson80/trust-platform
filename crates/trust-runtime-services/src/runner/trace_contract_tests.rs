@@ -208,6 +208,7 @@ fn a_chip_records_keeps_and_serves_a_cycle_trace_as_a_computer_does() {
                 area: IoArea::Input,
                 bit: Some(0),
                 offset: 0,
+                further: alloc::vec![],
                 bytes: alloc::vec![1],
             },
         }]
@@ -275,6 +276,7 @@ fn a_recording_starts_from_the_programs_memory_and_the_forces_in_effect() {
                 area: IoArea::Output,
                 bit: Some(0),
                 offset: 0,
+                further: alloc::vec![],
                 bytes: alloc::vec![1],
             },
         }]
@@ -635,6 +637,76 @@ fn a_chip_keeps_its_flight_recorders_trace_of_a_fault() {
     fixture.pass_at(&mut runner, 50);
     let kept = fixture.call_at(&mut runner, 50, &read_fault(5));
     assert_eq!(kept["result"], state["result"], "{kept}");
+}
+
+/// Specification 48 RU-59, "The flight recorder", with Appendix C, C.5: the state at the first of the kept cycles
+/// holds a variable at a hierarchical input address as that cycle samples it, since a replay takes the address's
+/// value from there. Worked by hand for `led := button; button := FALSE` with `%IX1.2.3` TRUE from the scan at
+/// 10 ms on and `flight_recorder = 2`: the first recording holds the scans at 0 and 10 ms, and the fault's trace
+/// starts after them, with the button TRUE though the program has cleared it. Catches a replay whose led is off.
+#[test]
+fn a_chips_kept_cycles_start_with_the_hierarchical_input_that_they_sample() {
+    let fixture = Fixture::with_a_taken_button_at("%IX1.2.3");
+    let mut runner = fixture.runner_with(chip_platform(200_000));
+    runner.set_flight_recorder(2);
+    fixture.pass_at(&mut runner, 0);
+    let write = json!({"address": "%IX1.2.3", "value": "TRUE"});
+    let write = json!({"id": 1, "type": "io.write", "params": write});
+    let written = fixture.call_at(&mut runner, 5, &write);
+    assert_eq!(written["ok"], json!(true), "{written}");
+    for at in [10, 20, 30] {
+        fixture.pass_at(&mut runner, at);
+    }
+    let failure = RuntimeError::DivisionByZero;
+    fixture.script.borrow_mut().failing_scans.push_back(failure);
+    fixture.pass_at(&mut runner, 40);
+
+    let trace = served_fault(&fixture, &mut runner, 40);
+    let cycles = trace.cycles.iter();
+    let led: Vec<_> = cycles.map(|cycle| cycle.outputs.clone()).collect();
+    assert_eq!(led, [[1], [1]]);
+    let instances = u32::from(trust_plc_abi::AREA_INSTANCES);
+    let mut areas = trace.start.areas.iter();
+    let (_, plant) = areas.find(|(id, _)| *id == instances).expect("the area");
+    assert_eq!(plant[..2], [1, 1]);
+}
+
+#[test]
+fn restarting_the_same_container_after_shutdown_records_only_the_new_run() {
+    // RU-59. Before shutdown the recorder has two cycles or a fault with two cycles.
+    // The next fault must show just the first scan of the new run in either case.
+    for faulted in [false, true] {
+        let fixture = probe();
+        let mut runner = fixture.runner_with(chip_platform(200_000));
+        runner.set_flight_recorder(4);
+        fixture.pass_at(&mut runner, 0);
+        fixture.pass_at(&mut runner, 10);
+        let fail = || {
+            fixture
+                .script
+                .borrow_mut()
+                .failing_scans
+                .push_back(RuntimeError::DivisionByZero);
+        };
+        if faulted {
+            fail();
+            fixture.pass_at(&mut runner, 20);
+            assert_eq!(served_fault(&fixture, &mut runner, 20).cycles.len(), 2);
+        }
+        let stop = if faulted { 30 } else { 20 };
+        let reply = fixture.call_at(&mut runner, stop - 5, &request(1, "shutdown"));
+        assert_eq!(reply["ok"], json!(true), "{reply}");
+        fixture.pass_at(&mut runner, stop);
+        let start = stop + 2;
+        let restart = json!({"id": 2, "type": "restart", "params": {"mode": "cold"}});
+        let reply = fixture.call_at(&mut runner, start, &restart);
+        assert_eq!(reply["ok"], json!(true), "{reply}");
+        fail();
+        fixture.pass_at(&mut runner, start + 10);
+        let trace = served_fault(&fixture, &mut runner, start + 10);
+        assert_eq!(trace.cycles.len(), 1);
+        assert_eq!(trace.cycles[0].time_ns, 0);
+    }
 }
 
 #[test]

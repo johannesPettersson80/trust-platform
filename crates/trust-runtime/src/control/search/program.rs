@@ -71,12 +71,12 @@ impl IsolatedProgram {
         };
         let project = Path::new(&snapshot.project_identity);
         let in_place = &snapshot.crates_in_place;
-        let copy = if snapshot.crate_files.is_empty() {
-            None
+        let (copy, originals) = if snapshot.crate_files.is_empty() {
+            (None, BTreeMap::new())
         } else {
             let copy = work.join("project");
-            write_project(&copy, snapshot)?;
-            Some(copy)
+            let originals = write_project(&copy, snapshot)?;
+            (Some(copy.join(&snapshot.project_in_workspace)), originals)
         };
         let output = match &copy {
             Some(copy) => copy.join("build").join("native"),
@@ -85,9 +85,10 @@ impl IsolatedProgram {
         let run = IsolatedRun {
             project,
             copy: copy.as_deref(),
+            originals,
             libraries: !in_place.is_empty(),
         };
-        let built = build_isolated_run(&run, sources, &options, profile, &toolchain, &output);
+        let built = build_isolated_run(run, sources, &options, profile, &toolchain, &output);
         // A folder that cannot be removed stays in the temporary folder.
         let _ = std::fs::remove_dir_all(&work);
         let built = built.map_err(|error| error.to_string())?;
@@ -318,10 +319,16 @@ fn program_instances(program: &dyn ProgramRead) -> Vec<String> {
 
 /// Writes the project of a run with a Rust crate into `project`: the crate's files (E8.2), and each
 /// source of `snapshot` that lies inside the project where it lies there, which the build reads
-/// (the generated declarations among them, specification 48 RU-24).
-fn write_project(project: &std::path::Path, snapshot: &Snapshot) -> Result<(), String> {
+/// (the generated declarations among them, specification 48 RU-24). Gives the project's own text of each file
+/// whose paths it made absolute.
+fn write_project(
+    project: &Path,
+    snapshot: &Snapshot,
+) -> Result<BTreeMap<std::path::PathBuf, String>, String> {
     let identity = std::path::Path::new(&snapshot.project_identity);
-    super::crate_files::write(&snapshot.crate_files, project, identity)?;
+    let member = &snapshot.project_in_workspace;
+    let originals = super::crate_files::write(&snapshot.crate_files, project, identity, member)?;
+    let project = project.join(member);
     for source in &snapshot.sources {
         let path = std::path::Path::new(&source.path);
         // The project's identity is its canonical folder, and a source may name it through a link.
@@ -352,7 +359,7 @@ fn write_project(project: &std::path::Path, snapshot: &Snapshot) -> Result<(), S
         std::fs::write(&target, &source.text)
             .map_err(|error| format!("{}: {error}", target.display()))?;
     }
-    Ok(())
+    Ok(originals)
 }
 
 #[cfg(test)]

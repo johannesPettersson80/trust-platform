@@ -440,7 +440,7 @@ fn restart_while_running_restarts_in_place_at_the_next_boundary_and_keeps_a_paus
     fixture.pass_at(&mut runner, 30);
     assert_eq!(
         fixture.take_calls(),
-        [in_place(RestartMode::Cold), CycleCall::TaskTiming(ms(30))],
+        [in_place(RestartMode::Cold)],
         "the pause is taken first, then the restart, and the paused program runs no scan"
     );
     assert_eq!(runner.resource_state(), ResourceState::Paused);
@@ -452,6 +452,15 @@ fn restart_while_running_restarts_in_place_at_the_next_boundary_and_keeps_a_paus
     );
     fixture.pass_at(&mut runner, 40);
     assert_eq!(fixture.take_calls(), [] as [CycleCall; 0]);
+
+    let _ = fixture.call_at(&mut runner, 43, &request(5, "resume"));
+    fixture.pass_at(&mut runner, 50);
+    assert_eq!(
+        fixture.take_calls(),
+        [CycleCall::TaskTiming(ms(50)), scan(50)],
+        "the tasks' timing begins with the restarted program's first scan (specification 10 §4.3), \
+         so that the pause before it is no missed cycle"
+    );
 }
 
 #[test]

@@ -135,7 +135,9 @@ pub fn run_test(
             target,
             token.as_deref(),
         )?,
-        TestRunner::Native => execute_native_tests(&project_root, &discovered, &tests, timeout)?,
+        TestRunner::Native => trust_runtime::native::on_program_stack(|| {
+            execute_native_tests(&project_root, &discovered, &tests, timeout)
+        })??,
     };
     let total_duration_ms = elapsed_ms(total_started.elapsed());
 

@@ -17,9 +17,9 @@ use trust_runtime_services::resource::commands::{faulted_command_effect, Faulted
 
 use super::supervisor::{sync_hang_supervisor, ScanSupervision};
 use super::{
-    apply_runner_command, command_class, recover_mutex_lock, set_last_error, set_resource_state,
-    AutomaticRestartLimiter, Clock, ResourceCommand, ResourceRunner, ResourceState, RuntimeError,
-    StepRefusal,
+    apply_runner_command, command_class, failed_restart, recover_mutex_lock, set_last_error,
+    set_resource_state, AutomaticRestartLimiter, Clock, ResourceCommand, ResourceRunner,
+    ResourceState, RuntimeError, StepRefusal,
 };
 
 /// Poll period of the faulted wait, the shared one. A command wakes the wait at once. A restart
@@ -112,8 +112,15 @@ pub(super) fn wait_while_faulted<C: Clock + Clone>(
                     supervision,
                     automatic_restarts,
                 )),
-                // The resource stays faulted, and the new error replaces the root fault.
+                // The resource stays faulted, and the new fault replaces the root fault. It is recorded as
+                // the fault of a running program's restart is; a program that did not start after a stop
+                // has none.
                 Err(err) => {
+                    let err = if runner.reload_required {
+                        err
+                    } else {
+                        failed_restart(runner, err, false)
+                    };
                     set_last_error(last_error, err);
                     None
                 }

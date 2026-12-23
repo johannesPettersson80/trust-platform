@@ -65,9 +65,7 @@ pub fn check_project_with_language(
     }
     // The crates are checked in the build's work folder, which a build of the project does not
     // write meanwhile (specification 11 §6.8.1d).
-    let _lock = super::lock_project_build(project).map_err(|error| {
-        NativeError::Compile(format!("lock the build of {}: {error}", project.display()))
-    })?;
+    let _build = super::ProjectBuild::lock(project)?;
     let krate = crate_build.as_ref().map(|found| &found.krate);
     let front = front_of(sources, &[], language, krate)?;
     let mut prepared = prepare::generate(&front, &[], generation, options.hooks)?;

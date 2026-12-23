@@ -33,7 +33,7 @@ use trust_runtime_core::watchdog::{FaultPolicy, RetainMode, WatchdogPolicy};
 
 use super::CompiledCycle;
 use crate::runner::cycle::{CycleSettings, ResourceCycle, RetainSource};
-use crate::runner::process_io::ProcessIo;
+use crate::runner::process_io::{InTime, ProcessIo};
 use crate::runner::{newest_checkpoint, CheckpointBuffer, RetainConfig};
 use crate::status::IoDriverStatus;
 
@@ -215,7 +215,7 @@ impl ProcessIo for NoLines {
         Ok(())
     }
 
-    fn write_outputs(&mut self, _image: &[u8]) -> Result<(), RuntimeError> {
+    fn write_outputs(&mut self, _image: &[u8], _: &InTime<'_>) -> Result<(), RuntimeError> {
         Ok(())
     }
 

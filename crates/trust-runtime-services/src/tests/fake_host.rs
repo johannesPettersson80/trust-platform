@@ -142,6 +142,8 @@ pub(crate) struct FakeHost {
     pub(crate) hung_call: &'static str,
     /// Refuses every scheduler command with this error and then reports this state.
     pub(crate) command_refusal: Option<(CommandSendError, ResourceState)>,
+    /// Whether a queued pause waits for the scan.
+    pub(crate) pause_waits: bool,
     pub(crate) debug_mode: bool,
     pub(crate) actions: RefCell<Vec<Action>>,
     pub(crate) pending_restart: RefCell<Option<RestartMode>>,
@@ -262,6 +264,7 @@ impl FakeHost {
             hung: false,
             hung_call: "resource scan thread",
             command_refusal: None,
+            pause_waits: false,
             debug_mode: false,
             actions: RefCell::new(Vec::new()),
             pending_restart: RefCell::new(None),
@@ -486,6 +489,10 @@ impl ResourcePort for FakeHost {
 
     fn resume_resource(&self) -> Result<(), CommandSendError> {
         self.send(Action::SchedulerResume)
+    }
+
+    fn pause_waits(&self) -> bool {
+        self.pause_waits
     }
 
     fn debug_control_mode(&self) -> bool {

@@ -152,6 +152,12 @@ pub trait ResourcePort {
     /// The [`CommandSendError`] of a command the scheduler did not take.
     fn pause_resource(&self) -> Result<(), CommandSendError>;
 
+    /// Whether a queued pause waits for the scan, so that the resource's state does not show it yet. The
+    /// default is a platform whose pause acts at once.
+    fn pause_waits(&self) -> bool {
+        false
+    }
+
     /// Queues a resume of the scan cycles without waiting.
     ///
     /// # Errors

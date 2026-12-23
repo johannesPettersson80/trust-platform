@@ -33,8 +33,8 @@ pub enum CyclePhase {
     ProgramStart(usize),
     /// Finish the body of the same entry, also when it faulted.
     ProgramEnd(usize),
-    /// Begin the programs that run outside every task.
-    BackgroundStart,
+    /// Begin the programs that run outside every task, which are the task of this index in the image.
+    BackgroundStart(usize),
     /// Finish the programs that run outside every task.
     BackgroundEnd,
     /// Save retain state before any output image sampling.
@@ -77,6 +77,17 @@ pub trait CycleHooks {
         _now: Duration,
         _variables: &mut dyn CompiledVariables,
     ) -> Result<(), RuntimeError> {
+        Ok(())
+    }
+
+    /// Whether the scan's outputs may still go to the next driver, which the scan asks before each: an
+    /// error ends it. The default is yes; a platform that keeps a deadline of its own refuses them once
+    /// it has passed (specification 11 §6.6).
+    ///
+    /// # Errors
+    ///
+    /// The fault that ends the scan.
+    fn outputs_in_time(&self) -> Result<(), RuntimeError> {
         Ok(())
     }
 

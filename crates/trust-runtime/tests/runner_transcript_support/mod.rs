@@ -64,7 +64,7 @@ use trust_runtime_services::ports::{
 };
 use trust_runtime_services::protocol::{ControlAfterResponse, ControlRequest, ControlResponse};
 use trust_runtime_services::runner::{
-    CompiledCycle, CycleSettings, DeviceLiveValues, ProcessIo, Runner, RunnerPlatform,
+    CompiledCycle, CycleSettings, DeviceLiveValues, InTime, ProcessIo, Runner, RunnerPlatform,
 };
 use trust_runtime_services::status::{
     absent_realtime_profile, disabled_openot_persistence, IoDriverStatus, StatusSettings,
@@ -542,7 +542,7 @@ impl ProcessIo for ReplayIo {
         Ok(())
     }
 
-    fn write_outputs(&mut self, _image: &[u8]) -> Result<(), RuntimeError> {
+    fn write_outputs(&mut self, _image: &[u8], _: &InTime<'_>) -> Result<(), RuntimeError> {
         Ok(())
     }
 

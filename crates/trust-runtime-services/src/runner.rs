@@ -111,7 +111,7 @@ pub use install::{check_image_retained_values, newest_checkpoint, newest_checkpo
 pub use live::DeviceLiveValues;
 pub use online_change::{unwired_binding, Candidate, ChangeMemory};
 pub use operations::{OperationWorker, Operations};
-pub use process_io::ProcessIo;
+pub use process_io::{InTime, ProcessIo};
 pub use reload::{Loaded, ProgramLoader};
 pub use retain::CycleRetain;
 pub use retain::{CheckpointBuffer, RetainConfig, RetainStore};
@@ -187,9 +187,8 @@ pub struct Runner<L, W, Y, P, C> {
     /// Where the program's logical time starts: the start of its first scan (specification 10
     /// §4.3).
     program_start: MonotonicInstant,
-    /// Whether the program's first scan since its start is still to come: its logical time stays at
-    /// zero until then.
-    before_first_scan: bool,
+    /// What the program's next scan begins anew.
+    next_scan: NextScan,
     /// The program's next boundary, where the loop takes the requests that wait for it: when the
     /// next scan is due while running, the next cycle interval while paused, the next poll of
     /// the faulted wait while faulted; none once the program has ended.
@@ -221,6 +220,19 @@ pub struct Runner<L, W, Y, P, C> {
     /// that work, which spends it only when no step fits in that pass and the work holds the
     /// requests back ([`HashBudget`]).
     hash_grant: bool,
+}
+
+/// What a program's next scan begins anew when it starts, not when the start or the restart before it
+/// ended (specification 10 §4.3).
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum NextScan {
+    /// Its logical time, which stays at zero until then, with the tasks' timing and the cycle grid: the
+    /// first scan since the program started.
+    First,
+    /// The tasks' timing and the cycle grid: the first scan since a restart, whose time goes on.
+    AfterRestart,
+    /// Nothing.
+    GoesOn,
 }
 
 /// What the loop assumes a step of the work on an upload's signature takes until it has measured
@@ -352,7 +364,7 @@ where
             tasks,
             programs,
             program_start: start,
-            before_first_scan: true,
+            next_scan: NextScan::First,
             next_boundary: Some(start),
             cycle_count: 0,
             program_time: value::Duration::ZERO,
@@ -406,7 +418,7 @@ where
             tasks: Vec::new(),
             programs: Vec::new(),
             program_start: start,
-            before_first_scan: true,
+            next_scan: NextScan::First,
             next_boundary: None,
             cycle_count: 0,
             program_time: value::Duration::ZERO,
@@ -717,7 +729,7 @@ where
         if let Some(time) = self.simulation_time() {
             return time;
         }
-        if self.before_first_scan {
+        if self.next_scan == NextScan::First {
             return value::Duration::ZERO;
         }
         let since_start = instant.saturating_since(self.program_start).as_nanos();

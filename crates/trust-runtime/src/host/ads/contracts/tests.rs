@@ -74,6 +74,17 @@ fn rejects_duplicate_connection_names_with_distinct_point_bindings() {
 }
 
 #[test]
+fn a_global_prefix_cannot_bind_a_second_point_on_another_connection() {
+    let first = connection("line1", "5.23.91.12.1.1", None, "Speed");
+    let other = connection("line2", "5.23.91.13.1.1", None, "GLOBAL.speed");
+    assert_invalid(
+        "two points for Speed",
+        &format!("{first}{other}"),
+        "ADS point 'GLOBAL.speed' is bound more than once",
+    );
+}
+
+#[test]
 fn rejects_noncanonical_target_ams_net_ids_during_configuration_parse() {
     for target_net_id in [
         "1.2.3.4.5",

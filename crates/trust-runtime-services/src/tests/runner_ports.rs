@@ -56,7 +56,8 @@ use trust_runtime_core::native::fault_place::RaisedFault;
 use trust_runtime_core::native::image::{
     type_kind, AreaRecord, CodeImage, EntryKind, EntryRecord, FileRecord, ImageWriter,
     IoBindRecord, MemoryFigure, RetainRecord, SectionId, StmtRecord, StringPool, SymbolRecord,
-    Target, TaskRecord, TypeRecord, AREA_HAS_INIT, NONE, SYMBOL_DIRECT, SYMBOL_PROGRAM,
+    Target, TaskRecord, TypeRecord, AREA_HAS_INIT, BIND_HIERARCHICAL, NONE, SYMBOL_DIRECT,
+    SYMBOL_PROGRAM,
 };
 use trust_runtime_core::native::live::io_bindings;
 use trust_runtime_core::native::program::{admit, Device, ModuleCode, NativeProgram};
@@ -75,7 +76,7 @@ use crate::cycle_step::{StepOutcome, StepRefusal, StepRequest};
 use crate::events::EVENT_STORE_CAPACITY;
 use crate::method_call::MethodCall;
 use crate::runner::{
-    CompiledCycle, CompiledView, CycleSettings, DeviceLiveValues, HoldHandle, ProcessIo,
+    CompiledCycle, CompiledView, CycleSettings, DeviceLiveValues, HoldHandle, InTime, ProcessIo,
     ResourceCycle, RetainSource, Runner, TaskDescriptor,
 };
 use crate::status::IoDriverStatus;
@@ -84,6 +85,8 @@ use crate::status::IoDriverStatus;
 const BODY: u32 = 0;
 /// The code offset of the board probe's cold initialization, which does nothing.
 const COLD_INIT: u32 = 16;
+/// The code offset of the body that takes its button.
+const TAKING_BODY: u32 = 32;
 
 macro_rules! entry {
     ($name:ident, $body:expr) => {
@@ -113,16 +116,24 @@ entry!(probe_body, |cx, areas| {
     Ok(())
 });
 
+// `led := button; button := FALSE`, as a program takes a request once.
+entry!(taking_body, |cx, areas| {
+    let plant: &[Cell<u8>; 8] = areas.view(cx, AREA_INSTANCES)?;
+    plant[1].set(plant[0].replace(0));
+    Ok(())
+});
+
 entry!(nothing, |_, _| Ok(()));
 
-/// The board probe's stand-in module: its body at [`BODY`] and its cold initialization at
-/// [`COLD_INIT`].
+/// The board probe's stand-in module: its body at [`BODY`] or [`TAKING_BODY`] and its cold
+/// initialization at [`COLD_INIT`].
 pub(crate) struct ProbeCode;
 
 impl ModuleCode for ProbeCode {
     fn entry(&self, offset: u32) -> Option<Entry> {
         match offset {
             BODY => Some(Entry::from_fn(probe_body)),
+            TAKING_BODY => Some(Entry::from_fn(taking_body)),
             COLD_INIT => Some(Entry::from_fn(nothing)),
             _ => None,
         }
@@ -139,6 +150,12 @@ const PROGRAM_TYPE: u32 = 2;
 /// area of 8 bytes; one byte of `%I` and one of `%Q`, with `Plant.button` bound to `%IX0.0` and
 /// `Plant.led` to `%QX0.0`; the file `gpio.st` and no statement table.
 pub(crate) fn board_probe_image() -> Vec<u8> {
+    board_probe_with(BODY, None, None)
+}
+
+/// [`board_probe_image`] with the body at `body`, and with `Plant.button` and `Plant.led` at the
+/// hierarchical addresses `button` and `led` when there are any.
+fn board_probe_with(body: u32, button: Option<&str>, led: Option<&str>) -> Vec<u8> {
     let mut strings = StringPool::new();
     let scan = strings.add("Scan");
     let gpio = strings.add("Gpio");
@@ -147,19 +164,20 @@ pub(crate) fn board_probe_image() -> Vec<u8> {
         Target::this_cpu().unwrap_or(Target::X86_64),
         u16::try_from(trust_plc_abi::INTERFACE_VERSION).expect("the interface version is a u16"),
     );
-    board_probe_layout(&mut writer, scan, gpio);
+    board_probe_layout(&mut writer, body, scan, gpio);
     board_probe_symbols(&mut writer, &mut strings);
     // `Plant.button` (symbol 1) at `%IX0.0` and `Plant.led` (symbol 3) at `%QX0.0`.
-    let bit = |symbol, area| IoBindRecord {
+    let mut bit = |symbol, area, hierarchical: Option<&str>| IoBindRecord {
         symbol,
         area,
         size: 0,
-        byte: 0,
+        byte: hierarchical.map_or(0, |address| strings.add(address)),
         bit: 0,
-        kind: 0,
+        kind: hierarchical.map_or(0, |_| BIND_HIERARCHICAL),
         flags: 0,
     };
-    writer.table(&[bit(1, 1), bit(3, 2)], &[]);
+    let bindings = [bit(1, 1, button), bit(3, 2, led)];
+    writer.table(&bindings, &[]);
     writer.table::<StmtRecord>(&[], &[]);
     writer.table::<RetainRecord>(&[], &[]);
     writer.table(
@@ -188,7 +206,7 @@ pub(crate) fn board_probe_image() -> Vec<u8> {
 
 /// Writes the module of [`board_probe_image`] and its entry, area, task and type tables, with the
 /// globals' starting memory: the task `scan` and the program type `gpio`.
-fn board_probe_layout(writer: &mut ImageWriter, scan: u32, gpio: u32) {
+fn board_probe_layout(writer: &mut ImageWriter, body: u32, scan: u32, gpio: u32) {
     writer.module(CodeImage {
         code: vec![0; 64],
         rodata: Vec::new(),
@@ -199,7 +217,7 @@ fn board_probe_layout(writer: &mut ImageWriter, scan: u32, gpio: u32) {
             EntryRecord {
                 kind: EntryKind::ProgramBody as u32,
                 index: 0,
-                code_offset: BODY,
+                code_offset: body,
             },
             EntryRecord {
                 kind: EntryKind::ColdInit as u32,
@@ -694,7 +712,7 @@ impl ProcessIo for TestIo {
         Ok(())
     }
 
-    fn write_outputs(&mut self, image: &[u8]) -> Result<(), RuntimeError> {
+    fn write_outputs(&mut self, image: &[u8], _: &InTime<'_>) -> Result<(), RuntimeError> {
         let mut state = self.state.borrow_mut();
         state.steps.push(IoStep::WriteOutputs(image.to_vec()));
         state.write_error.take().map_or(Ok(()), Err)
@@ -1077,10 +1095,25 @@ impl Fixture {
         Self::with_frames_of(4_096)
     }
 
+    /// The board probe with `Plant.led` at the hierarchical address `address`.
+    pub(crate) fn with_the_led_at(address: &str) -> Self {
+        Self::of(board_probe_with(BODY, None, Some(address)), 4_096)
+    }
+
+    /// The board probe with `Plant.button` at the hierarchical address `address`, whose program clears the
+    /// button once it has read it.
+    pub(crate) fn with_a_taken_button_at(address: &str) -> Self {
+        Self::of(board_probe_with(TAKING_BODY, Some(address), None), 4_096)
+    }
+
     /// The board probe on a link that moves frames of up to `max_frame_len` bytes.
     pub(crate) fn with_frames_of(max_frame_len: usize) -> Self {
+        Self::of(board_probe_image(), max_frame_len)
+    }
+
+    fn of(image: Vec<u8>, max_frame_len: usize) -> Self {
         let clock = TestClock::default();
-        let image: &'static [u8] = Box::leak(board_probe_image().into_boxed_slice());
+        let image: &'static [u8] = Box::leak(image.into_boxed_slice());
         let admitted = admit(image, &probe_device()).expect("the board probe is admitted");
         let (bindings, names) = io_bindings(&admitted).expect("the board probe's bindings read");
         let live = DeviceLiveValues::for_compiled(bindings, names)

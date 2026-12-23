@@ -311,3 +311,28 @@ fn restart_and_reload_follow_the_scan_thread_state() {
         "a refused restart leaves no pending request"
     );
 }
+
+#[test]
+fn a_resume_after_the_mode_changed_ends_a_pause_that_still_waits() {
+    // Specification 11 §6.9: a production `pause` waits in the scheduler's queue, `config.set` changes the
+    // control mode to debug, and `resume` comes before the scan has taken the pause. Catches a resume that
+    // reads the resource's state alone, `running`: it would release the debugger only, and the program
+    // would stop when the scan takes the pause.
+    use crate::config::ControlMode;
+    use crate::scheduler::{ResourceCommand, ResourceState};
+    let (state, cmd_rx) = resource_state_fixture(ControlMode::Production, ResourceState::Running);
+    let paused = handle_request_value(json!({"id": 1, "type": "pause"}), &state, None);
+    assert_eq!(paused.result, Some(json!({"status": "paused"})));
+
+    *state.control_mode.lock().expect("control mode lock") = ControlMode::Debug;
+    debugger_pause(&state.debug);
+    let resumed = handle_request_value(json!({"id": 2, "type": "resume"}), &state, None);
+    assert_eq!(resumed.result, Some(json!({"status": "running"})));
+    assert!(!debugger_holds(&state.debug));
+    let sent: Vec<ResourceCommand> = cmd_rx.try_iter().collect();
+    assert!(
+        matches!(sent[..], [ResourceCommand::Pause, ResourceCommand::Resume]),
+        "{} commands",
+        sent.len()
+    );
+}

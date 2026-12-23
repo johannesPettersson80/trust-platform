@@ -85,10 +85,14 @@ pub(super) fn is_inexact_math(raw: &str) -> bool {
 }
 
 /// Whether `function` is the program's generated code, whose recursion is Structured Text's own
-/// (specification 44 §6.4): the generated crate's functions and its entry points, whose symbols are
-/// no Rust names.
+/// (specification 44 §6.4): the functions of the generated crate, those of the Structured Text that the
+/// project's crate calls (layer 1, specification 48 §9.2), and the entry points, whose symbols are no
+/// Rust names.
 pub(super) fn is_generated(function: &Function) -> bool {
-    function.name.starts_with("trust_module::") || function.raw.starts_with("trust_entry")
+    ["trust_module::", "st::__generated::"]
+        .iter()
+        .any(|generated| function.name.starts_with(generated))
+        || function.raw.starts_with("trust_entry")
 }
 
 /// The writable data of a linked module: the statics that change, each by its name with its section, and

@@ -336,7 +336,9 @@ impl<'i, C: MonotonicClock, I: ProcessIo, K: ModuleCode, H: CompiledHold, R: Cyc
     }
 
     /// The commit of a scan's outputs: the deadline, the output Live Values, the retained values'
-    /// capture and the drivers, in that order (specification 10 §4.7, steps 5 and 6).
+    /// capture and the drivers, in that order (specification 10 §4.7, steps 5 and 6). The scan ends
+    /// before the next device takes its outputs once its `deadline` has passed (specification 34
+    /// TIME-04) or a call of an operation is hung (specification 44 NX-33).
     fn commit(
         &mut self,
         now: Duration,
@@ -344,18 +346,20 @@ impl<'i, C: MonotonicClock, I: ProcessIo, K: ModuleCode, H: CompiledHold, R: Cyc
         held_before: TimeSpan,
         observer: &mut dyn CycleHooks,
     ) -> Result<(), RuntimeError> {
-        // The scan's deadline is checked before anything is published, as the engine checks it
-        // before it publishes its outputs (specification 34 TIME-04); the debugger's holds in the
-        // scan are no active time and move it (specification 11 §6.6).
-        let held = self
-            .debug
-            .holds
-            .held_at(|| self.clock.now())
-            .saturating_sub(held_before);
-        if deadline.is_some_and(|deadline| self.clock.now() > deadline.saturating_add(held)) {
-            return Err(RuntimeError::ExecutionTimeout);
-        }
-        self.refuse_beside_a_hang()?;
+        // The debugger's holds since `held_before` are no active time and move the deadline
+        // (specification 11 §6.6).
+        let (clock, holds, library) = (&self.clock, &self.debug.holds, &self.library);
+        let in_time = || {
+            let held = holds.held_at(|| clock.now()).saturating_sub(held_before);
+            if deadline.is_some_and(|deadline| clock.now() > deadline.saturating_add(held)) {
+                return Err(RuntimeError::ExecutionTimeout);
+            }
+            if library.is_hung() {
+                return Err(RuntimeError::WatchdogTimeout);
+            }
+            Ok(())
+        };
+        in_time()?;
         observer.on_compiled_access(CompiledAccessPoint::BeforeOutputs, now, &mut self.program)?;
         self.program.copy_images(&mut self.images);
         observer.on_compiled_phase(CyclePhase::BeforeOutputSample, now, &self.images)?;
@@ -365,20 +369,15 @@ impl<'i, C: MonotonicClock, I: ProcessIo, K: ModuleCode, H: CompiledHold, R: Cyc
             let program = &self.program;
             retain.capture_with(now, &mut |capture| program.capture_retain(capture))?;
         }
+        // The deadline can pass and the supervisor can declare a hang at any moment, so nothing comes
+        // between this and the links, or between the next one and the drivers.
+        in_time()?;
         observer.on_compiled_access(CompiledAccessPoint::LinkOutputs, now, &mut self.program)?;
         observer.on_compiled_phase(CyclePhase::AfterOutputSample, now, &self.images)?;
-        // The supervisor can declare a hang at any moment, so nothing comes between this and the drivers.
-        self.refuse_beside_a_hang()?;
-        self.io.write_outputs(&self.program.outputs)
-    }
-
-    /// Ends the scan once a call of an operation is hung: no output image is committed then
-    /// (specification 44 NX-33).
-    fn refuse_beside_a_hang(&self) -> Result<(), RuntimeError> {
-        if self.library.is_hung() {
-            return Err(RuntimeError::WatchdogTimeout);
-        }
-        Ok(())
+        let observer = &*observer;
+        let in_time = || in_time().and_then(|()| observer.outputs_in_time());
+        in_time()?;
+        self.io.write_outputs(&self.program.outputs, &in_time)
     }
 
     /// The exchange point of the program's library code in the cycle at `now` (specification 44
@@ -395,6 +394,131 @@ impl<'i, C: MonotonicClock, I: ProcessIo, K: ModuleCode, H: CompiledHold, R: Cyc
         self.library.go_on();
         self.library_fault = result.as_ref().err().map(FamilyFault::raised);
         result.map_err(|fault| fault.fault.error)
+    }
+
+    /// One stepped scan ([`ResourceCycle::step`]). The names are found in the image's symbol table before
+    /// anything changes. A restart restarts the program at `restart_at`, as the conformance runner's
+    /// kernel restarts it, installs the next generation and calls `restarted` before the scan runs. The
+    /// scan runs without hooks, so no driver, observer or capture of the retained values takes part, and
+    /// the outputs it publishes stay in the output image; a step that runs a program instance runs its
+    /// body by the number its root symbol carries.
+    ///
+    /// # Errors
+    ///
+    /// The [`StepRefusal`] of a request the program does not take.
+    pub fn step_from(
+        &mut self,
+        request: &StepRequest,
+        restart_at: Duration,
+        deadline: Option<MonotonicInstant>,
+        restarted: &mut dyn FnMut(&mut NativeProgram<'i, K>),
+    ) -> Result<StepOutcome, StepRefusal> {
+        let image = self.program.image();
+        let find = |name: &SmolStr| {
+            image
+                .find_variable(name)
+                .map_err(|error| StepRefusal::name(name, error.to_string()))
+        };
+        let inputs = request
+            .inputs
+            .iter()
+            .map(|(name, value)| Ok((name, find(name)?, value)))
+            .collect::<Result<Vec<_>, StepRefusal>>()?;
+        let watch = request
+            .watch
+            .iter()
+            .map(|name| Ok((name, find(name)?)))
+            .collect::<Result<Vec<_>, StepRefusal>>()?;
+        let run = request
+            .run
+            .as_ref()
+            .map(|name| {
+                image
+                    .find_program_instance(name)
+                    .ok_or_else(|| StepRefusal::name(name, "names no program instance"))
+            })
+            .transpose()?;
+        if let Some(mode) = request.restart {
+            let generation = self
+                .generation
+                .next()
+                .ok_or(StepRefusal::Restart(RuntimeError::Overflow))?;
+            match mode {
+                RestartMode::Cold => self.program.cold_start(restart_at),
+                RestartMode::Warm => self.program.warm_start(restart_at),
+            }
+            .map_err(StepRefusal::Restart)?;
+            self.generation = generation;
+            self.fault = None;
+            restarted(&mut self.program);
+        }
+        for (name, symbol, value) in inputs {
+            self.program
+                .write_symbol(symbol, value)
+                .map_err(|error| StepRefusal::write(name, &error))?;
+        }
+        for (text, address, value) in &request.direct_inputs {
+            self.program
+                .write_address(address, value.clone())
+                .map_err(|error| StepRefusal::write(text, &error))?;
+        }
+        self.now = request.time;
+        let mut error = match run {
+            Some(instance) if request.io => {
+                self.program.run_instance_with_io(instance, request.time)
+            }
+            Some(instance) => self.program.run_instance(instance, request.time),
+            None => self.program.scan(request.time, &mut NoHooks),
+        }
+        .err();
+        if error.is_none() && deadline.is_some_and(|deadline| self.clock.now() > deadline) {
+            error = Some(RuntimeError::ExecutionTimeout);
+        }
+        self.program.copy_images(&mut self.images);
+        let program = &self.program;
+        let values = watch
+            .into_iter()
+            .map(|(name, symbol)| {
+                program
+                    .read_symbol(symbol)
+                    .map(|value| (name.clone(), value))
+                    .map_err(|error| StepRefusal::read(name, &error))
+            })
+            .collect::<Result<Vec<_>, _>>()?;
+        let direct = request
+            .watch_direct
+            .iter()
+            .map(|(text, address)| {
+                program
+                    .read_address(address)
+                    .map(|value| (text.clone(), value))
+                    .map_err(|error| StepRefusal::read(text, &error))
+            })
+            .collect::<Result<Vec<_>, _>>()?;
+        let error_at = error.as_ref().and_then(|_| fault_at(&self.program));
+        let assertion = error.as_ref().and_then(|_| self.program.failed_assertion());
+        Ok(StepOutcome {
+            values,
+            direct,
+            error,
+            error_at,
+            assertion,
+            rust_pous: self.rust_pou_stats(),
+        })
+    }
+
+    /// The Rust POU records the step's calls left, which a bench on a device reads from the reply
+    /// (specification 48 RU-48).
+    fn rust_pou_stats(&self) -> Vec<RustPouStats> {
+        (0u32..)
+            .zip(self.program.rust_times())
+            .map(|(pou, time)| RustPouStats {
+                name: SmolStr::new(self.program.rust_pou_name(pou).unwrap_or_default()),
+                budget_ns: time.budget_ns,
+                longest_ns: time.longest_ns,
+                over_budget: time.over,
+            })
+            .collect()
     }
 
     /// Restarts the program for [`ResourceCycle::restart`], and gives the retained values that it
@@ -725,119 +849,13 @@ impl<C: MonotonicClock, I: ProcessIo, K: ModuleCode, H: CompiledHold, R: CycleRe
         self.program.reset_task_timing(now);
     }
 
-    /// The names are found in the image's symbol table before anything changes. A restart restarts
-    /// the program at `restart_at`, as the conformance runner's kernel restarts it, and installs the
-    /// next generation. The scan runs without hooks, so no driver, observer or capture of the
-    /// retained values takes part, and the outputs it publishes stay in the output image; a step
-    /// that runs a program instance runs its body by the number its root symbol carries.
     fn step(
         &mut self,
         request: &StepRequest,
         restart_at: Duration,
         deadline: Option<MonotonicInstant>,
     ) -> Result<StepOutcome, StepRefusal> {
-        let image = self.program.image();
-        let find = |name: &SmolStr| {
-            image
-                .find_variable(name)
-                .map_err(|error| StepRefusal::name(name, error.to_string()))
-        };
-        let inputs = request
-            .inputs
-            .iter()
-            .map(|(name, value)| Ok((name, find(name)?, value)))
-            .collect::<Result<Vec<_>, StepRefusal>>()?;
-        let watch = request
-            .watch
-            .iter()
-            .map(|name| Ok((name, find(name)?)))
-            .collect::<Result<Vec<_>, StepRefusal>>()?;
-        let run = request
-            .run
-            .as_ref()
-            .map(|name| {
-                image
-                    .find_program_instance(name)
-                    .ok_or_else(|| StepRefusal::name(name, "names no program instance"))
-            })
-            .transpose()?;
-        if let Some(mode) = request.restart {
-            let generation = self
-                .generation
-                .next()
-                .ok_or(StepRefusal::Restart(RuntimeError::Overflow))?;
-            match mode {
-                RestartMode::Cold => self.program.cold_start(restart_at),
-                RestartMode::Warm => self.program.warm_start(restart_at),
-            }
-            .map_err(StepRefusal::Restart)?;
-            self.generation = generation;
-            self.fault = None;
-        }
-        for (name, symbol, value) in inputs {
-            self.program
-                .write_symbol(symbol, value)
-                .map_err(|error| StepRefusal::write(name, &error))?;
-        }
-        for (text, address, value) in &request.direct_inputs {
-            self.program
-                .write_address(address, value.clone())
-                .map_err(|error| StepRefusal::write(text, &error))?;
-        }
-        self.now = request.time;
-        let mut error = match run {
-            Some(instance) if request.io => {
-                self.program.run_instance_with_io(instance, request.time)
-            }
-            Some(instance) => self.program.run_instance(instance, request.time),
-            None => self.program.scan(request.time, &mut NoHooks),
-        }
-        .err();
-        if error.is_none() && deadline.is_some_and(|deadline| self.clock.now() > deadline) {
-            error = Some(RuntimeError::ExecutionTimeout);
-        }
-        self.program.copy_images(&mut self.images);
-        let program = &self.program;
-        let values = watch
-            .into_iter()
-            .map(|(name, symbol)| {
-                program
-                    .read_symbol(symbol)
-                    .map(|value| (name.clone(), value))
-                    .map_err(|error| StepRefusal::read(name, &error))
-            })
-            .collect::<Result<Vec<_>, _>>()?;
-        let direct = request
-            .watch_direct
-            .iter()
-            .map(|(text, address)| {
-                program
-                    .read_address(address)
-                    .map(|value| (text.clone(), value))
-                    .map_err(|error| StepRefusal::read(text, &error))
-            })
-            .collect::<Result<Vec<_>, _>>()?;
-        let error_at = error.as_ref().and_then(|_| fault_at(&self.program));
-        let assertion = error.as_ref().and_then(|_| self.program.failed_assertion());
-        // The Rust POU records the step's calls left, which a bench on a device reads from the
-        // reply (specification 48 RU-48).
-        let rust_pous = (0u32..)
-            .zip(self.program.rust_times())
-            .map(|(pou, time)| RustPouStats {
-                name: SmolStr::new(self.program.rust_pou_name(pou).unwrap_or_default()),
-                budget_ns: time.budget_ns,
-                longest_ns: time.longest_ns,
-                over_budget: time.over,
-            })
-            .collect();
-        Ok(StepOutcome {
-            values,
-            direct,
-            error,
-            error_at,
-            assertion,
-            rust_pous,
-        })
+        self.step_from(request, restart_at, deadline, &mut |_| {})
     }
 
     fn generation(&self) -> Generation {

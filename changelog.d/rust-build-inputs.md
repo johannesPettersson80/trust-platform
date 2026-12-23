@@ -19,3 +19,6 @@
 - A controller search or an isolated simulation of a project with a Rust crate builds with the cargo
   configuration that the project's own builds take, also with one in `rust/.cargo/`. (Control Studio runtime
   protocol E8.2.)
+- **Rust workspaces.** Builds, measurements and controller searches use the versions in the
+  workspace's `Cargo.lock` even if an old lock file remains beside the project's crate. A crate
+  can inherit its `trust-plc` version with `trust-plc.workspace = true`.

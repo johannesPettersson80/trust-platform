@@ -86,7 +86,7 @@ impl<H: CompiledHold> ScanHooks for TaskPhases<'_, '_, H> {
         self.forward(
             task,
             CyclePhase::TaskStart,
-            Some(CyclePhase::BackgroundStart),
+            Some(CyclePhase::BackgroundStart(task)),
         );
     }
 

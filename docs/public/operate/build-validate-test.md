@@ -67,9 +67,10 @@ project with it and without it: the compiler puts small functions into their cal
 count for the caller.
 
 `Memory figure` is the memory that the program needs while it runs, which is another matter than the
-size of its image.
+size of its image. When a library of the project has Rust code that keeps data of its own, the build
+prints below it how many bytes that code needs more; a chip needs both.
 
-A computer runs a program of any size. A chip keeps the program and its deployment record in a slot
+A computer runs a program image of any size, whose `stack` may be at most 1 MiB. A chip keeps the program and its deployment record in a slot
 of a fixed size ([Supported Chips](../hardware/supported-chips.md)). When no chip of the target has a
 slot that holds the program, the build refuses it, and names both sizes and the parts.
 

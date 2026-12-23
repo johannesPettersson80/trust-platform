@@ -842,35 +842,35 @@ impl<'a> Types<'a> {
                 fields.push((edge_trigger_name(&param.name), self.edge_trigger(edge), 0));
             }
         }
-        for var in owner.vars() {
-            if var.external {
-                continue;
-            }
+        for (name, var) in owner.variables() {
             let ty = self.of(var.type_id)?;
             let mut flags = if var.constant { SYMBOL_CONSTANT } else { 0 };
             if matches!(self.info(ty).kind, Kind::Fb { .. } | Kind::StdFb(_)) {
                 flags |= SYMBOL_INSTANCE;
             }
-            fields.push((var.name.clone(), ty, flags));
-        }
-        // A method's `VAR_STAT` variables live in the instance, one of each per instance and method
-        // (specification 01 §3), under their hidden names.
-        for method in owner.methods() {
-            for local in &method.static_locals {
-                let ty = self.of(local.type_id)?;
-                let mut flags = if local.constant { SYMBOL_CONSTANT } else { 0 };
-                if matches!(self.info(ty).kind, Kind::Fb { .. } | Kind::StdFb(_)) {
-                    flags |= SYMBOL_INSTANCE;
-                }
-                fields.push((
-                    method_static_name(owner.name(), &method.name, &local.name),
-                    ty,
-                    flags,
-                ));
-            }
+            fields.push((name, ty, flags));
         }
         Ok(fields)
     }
+}
+
+/// The array type counts its elements in 32 bits.
+pub(super) fn elements(dims: &[(i64, i64)]) -> u32 {
+    let lengths = dims.iter().map(|(lower, upper)| lower.abs_diff(*upper) + 1);
+    u32::try_from(lengths.product::<u64>()).unwrap_or(u32::MAX)
+}
+
+/// In an element's path the last index moves fastest.
+pub(super) fn indices(dims: &[(i64, i64)], position: u32) -> String {
+    let mut rest = i64::from(position);
+    let mut texts = Vec::new();
+    for (lower, upper) in dims.iter().rev() {
+        let length = upper - lower + 1;
+        texts.push((lower + rest % length).to_string());
+        rest /= length;
+    }
+    texts.reverse();
+    texts.join(",")
 }
 
 /// The bit offset a relative member address (`%B2`, `%W4`, `%X3.1`) gives, from the start of its

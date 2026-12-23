@@ -11,7 +11,6 @@ use trust_runtime_core::native::tool::MethodCallError;
 use super::CompiledRuntime;
 use crate::error::RuntimeError;
 use crate::value::Value;
-use crate::watchdog::FaultDecision;
 
 impl CompiledRuntime {
     /// Calls method `method` of interface `interface` on the function block or class instance at
@@ -55,8 +54,7 @@ impl CompiledRuntime {
             Err(MethodCallError::Refused(error)) => Err(error),
             Err(MethodCallError::Fault(error)) => {
                 let site = self.program_fault_site();
-                let decision = FaultDecision::from_fault_policy(self.fault_policy);
-                Err(self.apply_fault_at(error, site, decision))
+                Err(self.fault_in_cycle(error, site))
             }
         }
     }

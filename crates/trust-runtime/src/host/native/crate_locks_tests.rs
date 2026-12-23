@@ -275,10 +275,102 @@ fn a_version_that_tests_alone_use_settles_nothing() {
 }
 
 #[test]
-fn a_crate_without_a_lock_has_that_of_its_workspace() {
-    // RU-10: cargo writes one lock for a workspace, beside its manifest. A library brings its own (RU-91), so a workspace
-    // above it says nothing for it. Catches a project whose vendored crates the build does not find because its
-    // crate is a member of a workspace.
+fn a_patched_test_dependency_cannot_replace_a_library_pin() {
+    // RU-92 leaves out diagnostics and its gain 2.4 even though the lock gives it a local source.
+    let manifest = "[dev-dependencies]\ndiagnostics = '1'\n\
+                    [patch.crates-io]\ndiagnostics = { path = 'diagnostics' }\n";
+    let lock = [
+        local("rules", &["diagnostics"]),
+        "\n[[package]]\nname = 'diagnostics'\nversion = '1.0.0'\ndependencies = ['gain']\n"
+            .to_owned(),
+        registry("gain", "2.4.0", "24", &[]),
+    ];
+    let rules = owner(None, "rules", manifest, &lock);
+    let pulse = library(
+        "Pulse",
+        &[
+            local("pulse", &["gain"]),
+            registry("gain", "2.1.0", "21", &[]),
+        ],
+    );
+    assert_eq!(pinned(&[rules, pulse]), ["gain 2.1.0"]);
+}
+
+#[test]
+fn a_path_or_inherited_dependency_does_not_promote_a_test_pin() {
+    // RU-92 leaves the project's test-only gain 2.4 out. Catches a path or an inherited
+    // dependency matching every source and version, replacing the library's gain 2.1.
+    let pins = [
+        "\n[[package]]\nname = 'gain'\nversion = '1.0.0'\n".to_owned(),
+        registry("gain", "2.4.0", "24", &[]),
+        local("rules", &["gain 1.0.0", "gain 2.4.0"]),
+    ];
+    let pulse = library(
+        "Pulse",
+        &[
+            registry("gain", "2.1.0", "21", &[]),
+            local("pulse", &["gain"]),
+        ],
+    );
+    let tests = "[dev-dependencies]\nnext = { package = 'gain', version = '2' }\n";
+    let direct = format!("[dependencies]\ngain = {{ path = 'gain' }}\n{tests}");
+    let own = owner(None, "rules", &direct, &pins);
+    assert_eq!(pinned(&[own, pulse.clone()]), ["gain 2.1.0"]);
+
+    // At the same version the unqualified reference is the path crate, which alone uses relay.
+    let same = [
+        registry("gain", "2.4.0", "24", &[]),
+        "\n[[package]]\nname = 'gain'\nversion = '2.4.0'\ndependencies = ['relay']\n".to_owned(),
+        registry("relay", "1.0.0", "10", &[]),
+        local(
+            "rules",
+            &["gain 2.4.0", &format!("gain 2.4.0 ({REGISTRY})")],
+        ),
+    ];
+    let own = owner(None, "rules", &direct, &same);
+    assert_eq!(pinned(&[own, pulse.clone()]), ["gain 2.1.0", "relay 1.0.0"]);
+
+    let inherited = format!("[dependencies]\ngain.workspace = true\n{tests}");
+    let member = owner(None, "rules", &inherited, &[]);
+    let workspace = member.folder.parent().expect("the workspace");
+    std::fs::write(
+        workspace.join("Cargo.toml"),
+        "[workspace]\nmembers = ['rules']\n[workspace.dependencies]\ngain = { path = 'gain' }\n",
+    )
+    .expect("the workspace manifest");
+    std::fs::write(workspace.join("Cargo.lock"), pins.concat()).expect("the workspace lock");
+    assert_eq!(pinned(&[member.clone(), pulse.clone()]), ["gain 2.1.0"]);
+
+    // The inherited requirement counts too when both versions come from the registry.
+    std::fs::write(
+        workspace.join("Cargo.toml"),
+        "[workspace]\nmembers = ['rules']\n[workspace.dependencies]\ngain = '1'\n",
+    )
+    .expect("the inherited version");
+    let pins = [
+        registry("gain", "1.0.0", "10", &[]),
+        pins[1].clone(),
+        pins[2].clone(),
+    ];
+    std::fs::write(workspace.join("Cargo.lock"), pins.concat()).expect("the workspace lock");
+    assert_eq!(pinned(&[member, pulse]), ["gain 1.0.0", "gain 2.1.0"]);
+}
+
+#[test]
+fn a_relative_crate_finds_the_lock_above_the_current_folder() {
+    // RU-10 gives this crate the workspace lock even when the lookup starts at dot.
+    let runtime = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let workspace = runtime
+        .parent()
+        .and_then(Path::parent)
+        .expect("the workspace");
+    assert_eq!(super::lock_of(Path::new(".")), workspace.join("Cargo.lock"));
+}
+
+#[test]
+fn only_a_workspace_member_takes_the_workspaces_lock() {
+    // RU-10 gives every member the workspace lock. Catches a stale member lock taking precedence
+    // and a crate outside the workspace taking its pins merely because it lies below it.
     let lock = [
         registry("gain", "1.4.0", "14", &[]),
         local("rules", &["gain"]),
@@ -291,15 +383,62 @@ fn a_crate_without_a_lock_has_that_of_its_workspace() {
     )
     .expect("the workspace");
     let text = format!("version = 4\n{}", lock.concat());
-    std::fs::write(workspace.join("Cargo.lock"), text).expect("its lock");
-    assert_eq!(pinned(std::slice::from_ref(&member)), Vec::<String>::new());
+    std::fs::write(workspace.join("Cargo.lock"), &text).expect("its lock");
+    assert_eq!(pinned(std::slice::from_ref(&member)), ["gain 1.4.0"]);
     std::fs::remove_file(member.folder.join("Cargo.lock")).expect("the crate's own lock");
     assert_eq!(pinned(std::slice::from_ref(&member)), ["gain 1.4.0"]);
     let library = Owner {
         library: Some("Rules".to_owned()),
-        ..member
+        ..member.clone()
     };
-    assert_eq!(pinned(&[library]), Vec::<String>::new());
+    assert_eq!(pinned(&[library]), ["gain 1.4.0"]);
+    // Only the path dependency makes the crate a member, even before Cargo writes the lock.
+    let names = |members: &str| {
+        let manifest = format!("[workspace]\n{members}\n");
+        std::fs::write(workspace.join("Cargo.toml"), manifest).expect("another workspace");
+    };
+    names("members = ['other']");
+    let other = workspace.join("other");
+    std::fs::create_dir(&other).expect("the other member");
+    let manifest = other.join("Cargo.toml");
+    std::fs::write(&manifest, "[package]\nname = 'rules'\n").expect("the namesake");
+    assert!(pinned(std::slice::from_ref(&member)).is_empty());
+    std::fs::write(
+        &manifest,
+        "[package]\nname = 'other'\n[dependencies]\nrules = { path = '../rules' }\n",
+    )
+    .expect("a path dependency");
+    assert_eq!(pinned(std::slice::from_ref(&member)), ["gain 1.4.0"]);
+    names("members = ['oth*']");
+    assert_eq!(pinned(std::slice::from_ref(&member)), ["gain 1.4.0"]);
+    std::fs::remove_file(workspace.join("Cargo.lock")).expect("remove the old lock");
+    names(
+        "[package]\nname = 'top'\n[dependencies]\nother.workspace = true\n\
+           [workspace.dependencies]\nother = { path = 'other' }",
+    );
+    assert_eq!(super::lock_of(&member.folder), workspace.join("Cargo.lock"));
+    std::fs::write(workspace.join("Cargo.lock"), text).expect("restore the workspace lock");
+    names("members = ['*']\nexclude = ['rules']");
+    assert_eq!(
+        super::lock_of(&member.folder),
+        member.folder.join("Cargo.lock")
+    );
+    assert!(pinned(std::slice::from_ref(&member)).is_empty());
+    std::fs::write(manifest, "[package]\nname = 'other'\n").expect("no path dependency");
+    let others = [
+        registry("gain", "1.4.0", "14", &[]),
+        local("other", &["gain"]),
+    ];
+    let text = format!("version = 4\n{}", others.concat());
+    std::fs::write(workspace.join("Cargo.lock"), text).expect("a lock without the crate");
+    names("members = ['other']");
+    assert!(pinned(std::slice::from_ref(&member)).is_empty());
+    let lock = [
+        registry("gain", "2.0.0", "20", &[]),
+        local("rules", &["gain"]),
+    ];
+    std::fs::write(member.folder.join("Cargo.lock"), lock.concat()).expect("its own lock");
+    assert_eq!(pinned(&[member]), ["gain 2.0.0"]);
 }
 
 #[test]

@@ -32,6 +32,50 @@ fn refusal(result: Result<(), RuntimeError>) -> String {
 }
 
 #[test]
+fn discovery_checks_the_layout_before_the_first_exchange() {
+    // Specification 11 keeps discovery separate from the first exchange. Catch a transport error
+    // hiding an empty chain during discovery or faulting both paths on the first read under warn.
+    let params = toml::from_str("adapter = 'mock'\non_error = 'warn'").expect("parameters");
+    let mut driver = EthercatIoDriver::from_params(&params).expect("a driver");
+    let (_, _, pdu_loop) = adapter_pdu_storage("ethercat-first-exchange")
+        .try_split()
+        .expect("an offline bus");
+    let mut bus = EthercrabBus {
+        runtime: tokio::runtime::Builder::new_current_thread()
+            .build()
+            .expect("a runtime"),
+        maindevice: Arc::new(MainDevice::new(
+            pdu_loop,
+            Timeouts::default(),
+            MainDeviceConfig::default(),
+        )),
+        group: EthercrabGroup::default(),
+        devices: Vec::new(),
+        transport_error: Arc::new(Mutex::new(Some("transport stopped".into()))),
+    };
+    assert_eq!(
+        bus.discover(&driver.config),
+        Err(RuntimeError::IoDriver(
+            "ethercat discovery found no subdevices".into()
+        ))
+    );
+
+    // Use the mock's valid layout, then let the same offline transport fail the first read.
+    driver.ensure_discovered().expect("the configured layout");
+    driver.bus = Box::new(bus);
+    let mut image = [0xA5];
+    assert_eq!(driver.read_inputs(&mut image), Ok(()));
+    assert_eq!(image, [0xA5]);
+    assert_eq!(
+        driver.health(),
+        IoDriverHealth::Degraded {
+            error: "ethercat read: i/o driver error 'transport stopped'".into()
+        }
+    );
+    assert_eq!(driver.output_health(), IoDriverHealth::Ok);
+}
+
+#[test]
 fn an_exchange_with_the_whole_chain_succeeds() {
     // Specification 11: the inputs count 1, the outputs 2, so this chain's counter is 0 + 1 + 2 + 3 = 6,
     // and 7 when the frames' border lies in a terminal's inputs. Catches a coupler that is expected to

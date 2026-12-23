@@ -107,7 +107,7 @@ mappings = [
     );
     assert!(links.is_empty(), "a reused binding must not add a binding");
     runtime
-        .link_mqtt_tags(&links)
+        .link_mqtt_tags(0, &links)
         .expect("install the mapping set");
     let probe = ImageProbe::default();
     runtime.add_io_driver("probe", Box::new(probe.clone()));

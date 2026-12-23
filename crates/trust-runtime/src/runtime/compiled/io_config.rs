@@ -44,7 +44,8 @@ impl CompiledRuntime {
     ///
     /// # Errors
     ///
-    /// The error of a tag mapping or a driver that does not build.
+    /// The error of a tag mapping or a driver that does not build, and that of a safe state which the
+    /// program's outputs cannot take (specification 34 STATE-02).
     pub fn add_io_config(&mut self, io: &IoConfig) -> Result<(), RuntimeError> {
         self.set_io_safe_state(io.safe_state.clone());
         let registry = IoDriverRegistry::default_registry();
@@ -66,7 +67,7 @@ impl CompiledRuntime {
                 None => self.add_io_driver(name, started),
             }
         }
-        Ok(())
+        self.reserve_safe_state()
     }
 
     /// The MQTT driver of `mqtt`, its worker started. An online change gives a driver with tag
@@ -154,7 +155,7 @@ impl CompiledRuntime {
                     &driver.params,
                     &mut storage,
                 )?;
-                self.link_mqtt_tags(&tags.links)?;
+                self.link_mqtt_tags(position, &tags.links)?;
                 let mqtt = PlannedMqtt {
                     place: position,
                     configured: driver.params.clone(),
