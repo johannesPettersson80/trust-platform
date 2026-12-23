@@ -677,13 +677,14 @@ pub(super) fn mesh_fields() -> Vec<CommFieldSchema> {
             "string",
             json!("1.7.2"),
             true,
-            "Expected zenohd version for managed deployments.",
+            "The version of Zenoh that you deploy. The mesh starts only with a 1.7 version.",
         )),
         advanced(json_object_field(
             "plugin_versions",
             "Plugin versions",
             json!({}),
-            "Optional plugin version pins.",
+            "The Zenoh plugins that you deploy with a router, each with its version. A router needs at \
+             least one.",
         )),
     ]
 }

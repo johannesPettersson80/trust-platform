@@ -40,11 +40,14 @@ fn the_example_reads_with_the_defaults_of_the_table() {
     assert_eq!(press1.name, "press1");
     assert_eq!(press1.host, "10.0.1.7");
     assert_eq!(press1.port, 102);
-    assert_eq!(press1.route, Route::RackSlot {
+    assert_eq!(
+        press1.route,
+        Route::RackSlot {
             rack: 0,
             slot: 1,
             kind: ConnectionType::Pg
-        });
+        }
+    );
     assert_eq!(
         press1.tsaps,
         Tsaps {

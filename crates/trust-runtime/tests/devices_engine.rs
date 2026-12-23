@@ -14,7 +14,7 @@ use std::time::{Duration, Instant};
 
 use serde_json::{json, Map, Value};
 
-use trust_devices::actions::{fleet_lifecycle, lifecycle_reached};
+use trust_devices::actions::{fleet_lifecycle, lifecycle_reached, FleetStep};
 use trust_devices::engine::DevicesEngine;
 use trust_devices::request::{
     ActOp, ActRequest, GatherMode, HostFacts, HostSettings, RunMode, Token, ViewOptions,
@@ -543,7 +543,7 @@ fn a_managed_runtime_follows_its_process_on_the_canvas() {
         fs::write(folder.path().join("runtime.toml"), runtime_toml("line"))
             .expect("write the project's runtime.toml");
         let _ = scaffold_runtime(folder.path());
-        let started = fleet_lifecycle(&executable, folder.path(), true, CELL)
+        let started = fleet_lifecycle(&executable, folder.path(), FleetStep::Start, CELL)
             .expect("the tool answers a start");
         if lifecycle_reached(true, status_of(&started)) || !found_a_port_taken(folder.path()) {
             break (folder, cleanup, started);
@@ -579,11 +579,14 @@ fn a_managed_runtime_follows_its_process_on_the_canvas() {
         "a running runtime needs nothing"
     );
     assert_eq!(
-        runtimes(&running).map(|runtime| runtime.name.as_str()).collect::<Vec<_>>(),
+        runtimes(&running)
+            .map(|runtime| runtime.name.as_str())
+            .collect::<Vec<_>>(),
         ["Simulator", CELL]
     );
 
-    let stopped = fleet_lifecycle(&executable, root, false, CELL).expect("the tool answers a stop");
+    let stopped =
+        fleet_lifecycle(&executable, root, FleetStep::Stop, CELL).expect("the tool answers a stop");
     assert!(lifecycle_reached(false, status_of(&stopped)), "{stopped}");
     let stopped = shows("Stopped");
     let next = cell(&stopped).and_then(|cell| cell.next.as_ref());

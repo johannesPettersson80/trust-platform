@@ -196,7 +196,9 @@ fn one_more_symbol_keeps_the_points_that_the_project_has() {
         into_finished(&["MAIN.Setpoint", "MAIN.Temperature"]),
     )
     .expect("one more symbol");
-    let end_of_kept = FINISHED.find("[[connections.points]]\nvar = \"Old\"").expect("Old");
+    let end_of_kept = FINISHED
+        .find("[[connections.points]]\nvar = \"Old\"")
+        .expect("Old");
     let added = "[[connections.points]]\nvar = \"line1_main_temperature\"\n\
         symbol = \"MAIN.Temperature\"\ntype = \"REAL\"\naccess = \"read\"\nmode = \"poll\"\n";
     assert_eq!(
@@ -212,7 +214,8 @@ fn one_more_symbol_keeps_the_points_that_the_project_has() {
 fn an_import_never_takes_the_encryption_of_a_connection_away() {
     let artifacts = apply_symbol_import(Some(FINISHED), into_finished(&["MAIN.Temperature"]))
         .expect("an import");
-    let settings = |text: &str| text[..text.find("[[connections.points]]").expect("a point")].to_owned();
+    let settings =
+        |text: &str| text[..text.find("[[connections.points]]").expect("a point")].to_owned();
     let kept = settings(&artifacts.ads_toml);
     assert!(kept.contains("transport = \"secure\""), "{kept}");
     assert!(kept.contains("local_net_id = \"10.0.0.9.1.1\""), "{kept}");

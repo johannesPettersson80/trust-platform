@@ -18,6 +18,23 @@ use super::collect_project_source_files;
 /// from the project's folder.
 pub const WITHOUT_DEVICE: &str = "src/generated/without_device.st";
 
+/// How each file begins that truST keeps for the variables of a client.
+const HEADER: &str = "(* The variables that this project's ";
+
+/// Where the variables of a client are declared in `project`, seen from its folder: at `path`, unless the
+/// user has a file of that name, which stays theirs.
+#[must_use]
+pub fn own_file(project: &Path, path: &str) -> String {
+    let theirs = match std::fs::read_to_string(project.join(path)) {
+        Ok(text) => !text.trim().is_empty() && !text.starts_with(HEADER),
+        Err(error) => error.kind() != std::io::ErrorKind::NotFound,
+    };
+    match path.strip_suffix(".st").filter(|_| theirs) {
+        Some(name) => format!("{name}_devices.st"),
+        None => path.to_owned(),
+    }
+}
+
 /// A file of the project and the text that it takes, or none for one that goes.
 pub type FileChange = (PathBuf, Option<String>);
 
@@ -35,7 +52,8 @@ pub struct ProjectNames {
 /// The file with the declarations of one client.
 #[derive(Debug, Clone, Copy)]
 pub struct ClientFile<'a> {
-    /// Where it is, seen from the project's folder.
+    /// Where it is, seen from the project's folder, unless that is a file of the user
+    /// ([`own_file`]).
     pub path: &'a str,
     /// The client in the words of the file's first line, such as `OPC UA client`.
     pub client: &'a str,
@@ -162,8 +180,11 @@ fn identifier(text: &str) -> String {
 /// The files that change once the client of `file` has `devices`; none for a client that is removed.
 #[must_use]
 pub fn declare(project: &Path, file: ClientFile<'_>, devices: &[Device<'_>]) -> Vec<FileChange> {
-    let mut declared: BTreeSet<String> =
-        ProjectNames::of(project, file.path).globals.into_keys().collect();
+    let path = own_file(project, file.path);
+    let mut declared: BTreeSet<String> = ProjectNames::of(project, &path)
+        .globals
+        .into_keys()
+        .collect();
     let mut body = String::new();
     for device in devices {
         let mut heading = Some(format!(
@@ -187,13 +208,13 @@ pub fn declare(project: &Path, file: ClientFile<'_>, devices: &[Device<'_>]) -> 
     }
     let text = (!body.is_empty()).then(|| {
         format!(
-            "(* The variables that this project's {} fills. Devices & Connections keeps this file:\n   \
+            "{HEADER}{} fills. Devices & Connections keeps this file:\n   \
              a change made here is gone after the next one made there. *)\n\
              VAR_GLOBAL\n{body}END_VAR\n",
             file.client
         )
     });
-    settle(project, file.path, text)
+    settle(project, &path, text)
 }
 
 /// The files that change once the file `own` with a client's declarations takes `text`: the file
@@ -308,7 +329,13 @@ fn written(node: &SyntaxNode) -> String {
 /// Text of a device as a comment can hold it.
 fn comment(text: &str) -> String {
     text.chars()
-        .map(|character| if character.is_control() { ' ' } else { character })
+        .map(|character| {
+            if character.is_control() {
+                ' '
+            } else {
+                character
+            }
+        })
         .collect::<String>()
         .replace("*)", "* )")
         .replace("(*", "( *")

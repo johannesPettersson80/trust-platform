@@ -118,11 +118,7 @@ pub(super) fn picker_entry(protocol: &str) -> Option<PickerEntry> {
             "PWM",
             "Dim, heat or drive a motor by switching fast.",
         ),
-        "counter" => (
-            "Counters",
-            "CNT",
-            "Count pulses, or follow an encoder.",
-        ),
+        "counter" => ("Counters", "CNT", "Count pulses, or follow an encoder."),
         "can" => (
             "CAN",
             "CAN",
@@ -314,7 +310,12 @@ fn list_texts(
                 .fields
                 .iter()
                 .filter(|property| description.starts_with(property.id))
-                .map(|property| (property.id.to_owned(), Value::String(property.start.to_owned())))
+                .map(|property| {
+                    (
+                        property.id.to_owned(),
+                        Value::String(property.start.to_owned()),
+                    )
+                })
                 .collect(),
         )
     } else if description.item_type.is_some() {

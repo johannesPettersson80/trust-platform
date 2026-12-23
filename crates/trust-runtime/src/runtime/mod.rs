@@ -41,6 +41,7 @@ pub(crate) use bound_global::test_support::NamedGlobals;
 pub use bound_global::BoundGlobal;
 pub(crate) use bound_global::GlobalPort;
 pub use builder::RuntimeBuilder;
+pub(crate) use client_link::ClientLink;
 pub use compiled::flight::FlightSettings;
 pub(crate) use compiled::trace::lock as lock_traces;
 #[cfg(test)]
@@ -50,7 +51,6 @@ pub use compiled::{
     CompiledDebugger, CompiledRuntime, CompiledState, CompiledVariable, NamedVariable,
 };
 pub(crate) use hmi_methods::InvocationError;
-pub(crate) use client_link::ClientLink;
 #[cfg(test)]
 pub(crate) use link_subsystem::LinkReading;
 pub(crate) use link_subsystem::LinkState;

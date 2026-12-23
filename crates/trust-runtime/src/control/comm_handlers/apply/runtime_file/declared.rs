@@ -86,7 +86,13 @@ pub fn with_declarations(project_root: &Path, mut files: Vec<FileChange>) -> Vec
     let file_of = |protocol: &str, default: &str| {
         let named = named
             .as_ref()
-            .and_then(|runtime| runtime.get("runtime")?.get(protocol)?.get("config_path")?.as_str())
+            .and_then(|runtime| {
+                runtime
+                    .get("runtime")?
+                    .get(protocol)?
+                    .get("config_path")?
+                    .as_str()
+            })
             .unwrap_or(default);
         path_policy::project_sidecar_path(project_root, named).ok()
     };

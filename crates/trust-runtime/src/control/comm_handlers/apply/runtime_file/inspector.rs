@@ -4,7 +4,7 @@
 use super::{field_error, runtime_section, CommApplyAction, CommApplyRequest, CommFieldError};
 use crate::fleet_topology::same_params;
 use serde_json::{json, Value};
-use toml_edit::DocumentMut;
+use toml_edit::{value, DocumentMut, Item};
 
 /// Bring a changed ADS client back to the file's representation. A status
 /// summary cannot supply local_net_id, insecure_transport or an absent
@@ -98,6 +98,30 @@ pub(super) fn untouched_connections(request: &CommApplyRequest) -> bool {
         })
 }
 
+/// Turns on the service `protocol` that `runtime.toml` holds already, and leaves its other settings as
+/// they are written. Answers whether it holds it.
+fn turn_on(doc: &mut DocumentMut, protocol: &str) -> bool {
+    let section = runtime_section(protocol).unwrap_or(protocol);
+    let service = doc
+        .get_mut("runtime")
+        .and_then(|runtime| runtime.get_mut(section))
+        .and_then(Item::as_table_like_mut);
+    let Some(service) = service else {
+        return false;
+    };
+    match service.get_mut("enabled").and_then(Item::as_value_mut) {
+        Some(enabled) => {
+            let layout = enabled.decor().clone();
+            *enabled = true.into();
+            *enabled.decor_mut() = layout;
+        }
+        None => {
+            service.insert("enabled", value(true));
+        }
+    }
+    true
+}
+
 pub(super) fn patch(
     doc: &mut DocumentMut,
     protocol: &str,
@@ -105,6 +129,9 @@ pub(super) fn patch(
     params: &toml::Table,
     normal: impl FnOnce(&mut DocumentMut) -> Result<(), CommFieldError>,
 ) -> Result<(), CommFieldError> {
+    if request.params == json!({ "enabled": true }) && turn_on(doc, protocol) {
+        return Ok(());
+    }
     let Some(shown) = request
         .expected_params
         .as_ref()

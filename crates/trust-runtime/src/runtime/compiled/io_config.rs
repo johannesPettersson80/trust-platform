@@ -4,6 +4,8 @@
 //! `trust-runtime validate`, which builds none, finds from it the composed drivers that would fill
 //! the same input bytes (specification 11 §6.5).
 
+use std::path::Path;
+
 use smol_str::SmolStr;
 
 use super::CompiledRuntime;
@@ -26,16 +28,19 @@ struct PlannedDriver {
 impl CompiledRuntime {
     /// Takes `io`, a project's `io.toml`, as trust-runtime starts a compiled program
     /// (specification 44 §8.8): its safe outputs, and each enabled driver after the others, an MQTT
-    /// driver with its tag mappings bound to the program's variables first (§13.3).
+    /// driver with its tag mappings bound to the program's variables first (§13.3). `project` is the
+    /// folder of the project's files, where the files lie that a driver names by a relative path
+    /// (specification 32 §3).
     ///
     /// # Errors
     ///
     /// The error of a tag mapping or a driver that does not build.
-    pub fn add_io_config(&mut self, io: &IoConfig) -> Result<(), RuntimeError> {
+    pub fn add_io_config(&mut self, io: &IoConfig, project: &Path) -> Result<(), RuntimeError> {
         self.set_io_safe_state(io.safe_state.clone());
         let registry = IoDriverRegistry::default_registry();
         for driver in self.plan_io_drivers(io)? {
-            if let Some(spec) = registry.build(driver.name.as_str(), &driver.params)? {
+            let params = crate::io::params_in_project(&driver.name, &driver.params, project);
+            if let Some(spec) = registry.build(driver.name.as_str(), &params)? {
                 self.cycle.process_io_mut().add_configured_driver(
                     spec.name,
                     driver.link.map(SmolStr::from),

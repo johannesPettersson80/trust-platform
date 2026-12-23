@@ -205,7 +205,13 @@ impl S7Subsystem {
                 points = status
                     .points
                     .into_iter()
-                    .map(|point| (point.var.into(), point.quality == s7::Quality::Good, point.error))
+                    .map(|point| {
+                        (
+                            point.var.into(),
+                            point.quality == s7::Quality::Good,
+                            point.error,
+                        )
+                    })
                     .collect();
             }
             ClientLink {

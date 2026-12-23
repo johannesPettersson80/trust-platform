@@ -18,6 +18,9 @@ pub(crate) type DriverParams = [(String, Json)];
 /// parameters, the configuration that a runtime without an `io.toml` reads.
 const LAST_DRIVER: &str = "loopback";
 
+/// The refusal of a file that names its drivers in both forms.
+pub(crate) const BOTH_DRIVER_FORMS: &str = "use either io.driver/io.params or io.drivers, not both";
+
 /// How the `[io]` table of a file holds its drivers.
 enum Form {
     /// One driver, as `driver` and `params`.
@@ -187,6 +190,10 @@ fn io_table(document: &mut DocumentMut) -> Result<&mut Table, RuntimeError> {
 
 fn form(io: &Table) -> Result<Form, RuntimeError> {
     if io.contains_key("driver") {
+        // The runtime refuses such a file, and a change here would drop one of the two.
+        if io.contains_key("drivers") {
+            return Err(invalid(BOTH_DRIVER_FORMS.to_owned()));
+        }
         return Ok(Form::Single);
     }
     match io.get("drivers") {

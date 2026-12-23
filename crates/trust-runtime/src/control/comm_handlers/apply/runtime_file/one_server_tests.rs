@@ -10,7 +10,8 @@ use smol_str::SmolStr;
 use crate::bundle_template::render_runtime_toml;
 use crate::control::comm_handlers::apply::apply_project_value;
 
-const BOILER: &str = "[[connections]]\nname = \"boiler\"\nendpoint_url = \"opc.tcp://192.0.2.4:4840\"\n\
+const BOILER: &str =
+    "[[connections]]\nname = \"boiler\"\nendpoint_url = \"opc.tcp://192.0.2.4:4840\"\n\
     security_policy = \"basic256sha256\"\nsecurity_mode = \"sign_and_encrypt\"\n\
     auth = \"username\"\nusername = \"operator\"\npassword = \"s3cret\"\n\n\
     # The level of the drum.\n[[connections.points]]\nvar = \"Level\"\nnode_id = \"ns=2;s=Level\"\n\
@@ -28,10 +29,9 @@ struct Project(PathBuf);
 impl Project {
     fn new(name: &str, client: &str) -> Self {
         let project = Self(trust_test_support::unique_temp_path(name));
-        let mut runtime: toml_edit::DocumentMut =
-            render_runtime_toml(&SmolStr::new("line"), 10)
-                .parse()
-                .expect("the template is TOML");
+        let mut runtime: toml_edit::DocumentMut = render_runtime_toml(&SmolStr::new("line"), 10)
+            .parse()
+            .expect("the template is TOML");
         runtime["runtime"]["opcua_client"]["enabled"] = toml_edit::value(true);
         project.write("runtime.toml", &runtime.to_string());
         project.write("opcua_client.toml", client);
@@ -54,7 +54,8 @@ impl Project {
     }
 
     fn apply(&self, request: Value) -> Value {
-        let mut whole = json!({"protocol": "opcua_client", "credential_channel": "trusted_same_host"});
+        let mut whole =
+            json!({"protocol": "opcua_client", "credential_channel": "trusted_same_host"});
         for (key, value) in request.as_object().expect("a request") {
             whole[key] = value.clone();
         }
@@ -91,7 +92,10 @@ fn removing_one_server_leaves_the_others_as_they_are_written() {
         "action": "remove", "instance_id": "opcua_client:1", "expected_params": shown_press(),
     }));
     assert_eq!(answer["applied"], true, "{answer}");
-    assert_eq!(project.text("opcua_client.toml").trim_end(), BOILER.trim_end());
+    assert_eq!(
+        project.text("opcua_client.toml").trim_end(),
+        BOILER.trim_end()
+    );
     let declared = project.text("src/generated/opcua_client.st");
     assert!(declared.contains("Level : REAL;"), "{declared}");
     assert!(!declared.contains("Force"), "{declared}");
@@ -151,7 +155,10 @@ fn an_edit_changes_what_it_names_and_declares_the_new_variable() {
     let mut checked = request.clone();
     checked["dry_run"] = true.into();
     assert_eq!(project.apply(checked)["lifecycle_effect"], "validate_only");
-    assert_eq!(project.text("opcua_client.toml"), format!("{BOILER}{PRESS}"));
+    assert_eq!(
+        project.text("opcua_client.toml"),
+        format!("{BOILER}{PRESS}")
+    );
     assert_eq!(project.text("src/generated/opcua_client.st"), "");
 
     assert_eq!(project.apply(request)["applied"], true);
@@ -192,7 +199,10 @@ fn a_saved_password_stays_with_the_server_that_it_was_saved_for() {
             "action": "edit", "instance_id": "opcua_client:0", "expected_params": shown_boiler(),
             "params": params, "dry_run": true,
         }));
-        assert_eq!(taken["lifecycle_effect"], "validate_only", "{change}: {taken}");
+        assert_eq!(
+            taken["lifecycle_effect"], "validate_only",
+            "{change}: {taken}"
+        );
     }
 }
 
@@ -213,7 +223,10 @@ fn a_mistake_in_another_server_blocks_nothing() {
     }));
     assert_eq!(removed["applied"], true, "{removed}");
     let file = project.text("opcua_client.toml");
-    assert!(!file.contains("nowhere") && file.contains("timeout_ms = 500"), "{file}");
+    assert!(
+        !file.contains("nowhere") && file.contains("timeout_ms = 500"),
+        "{file}"
+    );
 }
 
 /// Catches a server that the reader refuses and that is written all the same.
@@ -227,5 +240,50 @@ fn an_edit_that_the_runtime_would_refuse_writes_nothing() {
         "params": {"points": points},
     }));
     assert_eq!(answer["applied"], false, "{answer}");
+    assert_eq!(project.text("opcua_client.toml"), BOILER);
+}
+
+/// Catches an ID that names none of the servers and stands for all of them: a removal then took the whole
+/// client with every other server.
+#[test]
+fn an_id_that_names_no_server_changes_none() {
+    let file = format!("{BOILER}{PRESS}");
+    let project = Project::new("one-server-id", &file);
+    let runtime = project.text("runtime.toml");
+    for id in ["1", "opcua_client", "opcua_client:first", "ads:0"] {
+        let answer = project.apply(json!({"action": "remove", "instance_id": id, "params": {}}));
+        assert_eq!(answer["applied"], false, "{id}: {answer}");
+        assert_eq!(answer["field_errors"][0]["field"], "instance_id", "{id}");
+        assert_eq!(
+            answer["field_errors"][0]["message"],
+            format!("{id:?} names no connection. Use opcua_client:0 for the first one."),
+        );
+    }
+    assert_eq!(project.text("opcua_client.toml"), file);
+    assert_eq!(project.text("runtime.toml"), runtime);
+}
+
+/// Specification 11, "Communication apply mutation and security": turning a client on changes nothing else of
+/// it. Catches the interval that the user chose going back to the default.
+#[test]
+fn turning_a_client_on_keeps_its_settings() {
+    let project = Project::new("one-server-on", BOILER);
+    let off = project
+        .text("runtime.toml")
+        .replace("poll_interval_ms = 250", "poll_interval_ms = 40 # fast")
+        .replace(
+            "[runtime.opcua_client]\nenabled = true",
+            "[runtime.opcua_client]\nenabled = false # for now",
+        );
+    assert!(off.contains("= 40 # fast") && off.contains("enabled = false # for now"));
+    project.write("runtime.toml", &off);
+
+    let answer = project.apply(json!({"action": "upsert", "params": {"enabled": true}}));
+
+    assert_eq!(answer["applied"], true, "{answer}");
+    assert_eq!(
+        project.text("runtime.toml"),
+        off.replace("enabled = false # for now", "enabled = true # for now")
+    );
     assert_eq!(project.text("opcua_client.toml"), BOILER);
 }

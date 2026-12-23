@@ -107,10 +107,7 @@ fn discover_round(
             .as_deref()
             .map(str::trim)
             .filter(|name| !name.is_empty())
-            .map_or_else(
-                || format!("TwinCAT {}", target.ams_net_id),
-                str::to_owned,
-            );
+            .map_or_else(|| format!("TwinCAT {}", target.ams_net_id), str::to_owned);
         sink.found(DiscoverCandidate {
             id: format!("ads:{}", sanitize_id(target.ams_net_id.as_str())),
             label,

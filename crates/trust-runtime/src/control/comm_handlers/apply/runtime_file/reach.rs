@@ -29,8 +29,16 @@ pub(super) fn for_client(
     }
     let (before, after) = (addresses(before), addresses(after));
     let mut document = runtime.parse::<DocumentMut>().ok()?;
-    let gone = before.iter().filter(|address| !after.contains(address));
-    let new: Vec<_> = after.iter().filter(|address| !before.contains(address)).collect();
+    // `PLC1` and `plc1` are one host.
+    let has = |list: &[(String, u16)], (host, port): &(String, u16)| {
+        list.iter()
+            .any(|(other, its)| its == port && other.eq_ignore_ascii_case(host))
+    };
+    let gone = before.iter().filter(|address| !has(&after, address));
+    let new: Vec<_> = after
+        .iter()
+        .filter(|address| !has(&before, address))
+        .collect();
     let mut changed = false;
     if let Some(list) = list(&mut document, "connect", !new.is_empty()) {
         for (host, port) in gone {
@@ -121,7 +129,9 @@ fn addresses(text: Option<&str>) -> Vec<(String, u16)> {
         .flatten()
         .filter_map(|plc| {
             let host = plc.get("host")?.as_str()?.trim();
-            let port = plc.get("port").map_or(Some(S7_PORT), toml::Value::as_integer)?;
+            let port = plc
+                .get("port")
+                .map_or(Some(S7_PORT), toml::Value::as_integer)?;
             Some((host.to_owned(), u16::try_from(port).ok()?))
         })
         .filter(|(host, port)| format!("{host}:{port}").parse::<ConnectEntry>().is_ok())

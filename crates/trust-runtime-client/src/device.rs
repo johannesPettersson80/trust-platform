@@ -21,8 +21,13 @@ const STOPPED: &str = "stopped";
 /// A chip's own settings, as the chip reports them.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Stored {
+    /// Which chip it is (`runtime_id`).
+    pub runtime_id: String,
     /// Whether its program is stopped, which storing settings needs.
     pub stopped: bool,
+    /// The number of the stored settings, which every change of them raises; `None` while none are
+    /// stored.
+    pub sequence: Option<u64>,
     /// The settings, with `password_set` and `token_set` in the place of the credentials; an empty
     /// object while none are stored.
     pub settings: Value,
@@ -35,24 +40,29 @@ pub struct Stored {
 /// The chip refuses the request, as a runtime that keeps no settings of its own does, or the
 /// connection fails.
 pub fn read(client: &mut ControlClient) -> Result<Stored, ControlError> {
-    let stopped = is_stopped(client)?;
+    let status = client.request("status", None)?;
     let reply = client.request("device.get", None)?;
-    let settings = reply.get("settings").filter(|settings| settings.is_object());
+    let settings = reply
+        .get("settings")
+        .filter(|settings| settings.is_object());
     Ok(Stored {
-        stopped,
+        runtime_id: text(&status, "runtime_id"),
+        stopped: text(&status, "state") == STOPPED,
+        sequence: sequence(&reply),
         settings: settings.cloned().unwrap_or_else(|| json!({})),
     })
 }
 
-/// Stores `settings` in a chip whose program is stopped. The chip uses them from its next start.
+/// Stores `settings` in a chip whose program is stopped, and gives their number. The chip uses them
+/// from its next start.
 ///
 /// # Errors
 ///
 /// The chip refuses the settings, or its program runs.
-pub fn store(client: &mut ControlClient, settings: &Value) -> Result<(), ControlError> {
+pub fn store(client: &mut ControlClient, settings: &Value) -> Result<Option<u64>, ControlError> {
     client
         .request("device.set", Some(json!({ "settings": settings })))
-        .map(|_| ())
+        .map(|reply| sequence(&reply))
 }
 
 /// Starts the chip again, whose program is stopped. It starts its program with it.
@@ -64,9 +74,9 @@ pub fn restart(client: &mut ControlClient) -> Result<(), ControlError> {
     client.request("device.reset", None).map(|_| ())
 }
 
-/// Stores `settings` and restarts the chip, which uses them from then on. A program that runs stops
-/// for it and starts again with the chip, also when the chip refuses the settings: then it goes on
-/// with the ones that it had.
+/// Stores `settings`, gives their number, and restarts the chip, which uses them from then on. A
+/// program that runs stops for it and starts again with the chip, also when the chip refuses the
+/// settings: then it goes on with the ones that it had.
 ///
 /// # Errors
 ///
@@ -74,7 +84,7 @@ pub fn restart(client: &mut ControlClient) -> Result<(), ControlError> {
 pub fn store_and_restart(
     client: &mut ControlClient,
     settings: &Value,
-) -> Result<(), ControlError> {
+) -> Result<Option<u64>, ControlError> {
     let running = !is_stopped(client)?;
     if running {
         client.request("shutdown", None)?;
@@ -107,12 +117,11 @@ pub fn connect_when_started(
 ) -> Result<(ControlClient, Value), ControlError> {
     let end = Instant::now() + wait;
     loop {
-        let answered = ControlClient::connect(endpoint, auth, START_REPLY_WAIT).and_then(
-            |mut client| {
+        let answered =
+            ControlClient::connect(endpoint, auth, START_REPLY_WAIT).and_then(|mut client| {
                 let status = client.request("status", None)?;
                 Ok((client, status))
-            },
-        );
+            });
         match answered {
             Err(error) if error.auth_failure().is_none() && Instant::now() < end => {
                 thread::sleep(PAUSE);
@@ -141,7 +150,10 @@ pub struct Network {
 /// The chip refuses the request, or the connection fails.
 pub fn network(client: &mut ControlClient) -> Result<Option<Network>, ControlError> {
     let capabilities = client.request("capabilities", None)?;
-    let Some(network) = capabilities.get("network").filter(|network| network.is_object()) else {
+    let Some(network) = capabilities
+        .get("network")
+        .filter(|network| network.is_object())
+    else {
         return Ok(None);
     };
     let text = |key: &str| network.get(key).and_then(Value::as_str).map(str::to_owned);
@@ -160,5 +172,14 @@ pub fn network(client: &mut ControlClient) -> Result<Option<Network>, ControlErr
 
 fn is_stopped(client: &mut ControlClient) -> Result<bool, ControlError> {
     let status = client.request("status", None)?;
-    Ok(status.get("state").and_then(Value::as_str) == Some(STOPPED))
+    Ok(text(&status, "state") == STOPPED)
+}
+
+fn text(reply: &Value, key: &str) -> String {
+    let text = reply.get(key).and_then(Value::as_str);
+    text.unwrap_or_default().to_owned()
+}
+
+fn sequence(reply: &Value) -> Option<u64> {
+    reply.get("sequence").and_then(Value::as_u64)
 }

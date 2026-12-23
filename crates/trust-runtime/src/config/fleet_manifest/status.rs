@@ -110,6 +110,16 @@ pub fn managed_status(
             error
         }
     })?;
+    if let ControlExchange::Response(status) = &answer
+        && !paths.pid.exists()
+        && let Some(name) = status["resource"].as_str()
+        && resource_name(&project_path).is_some_and(|own| own != name)
+    {
+        return Err(anyhow::Error::new(AnotherProgram {
+            endpoint: runtime.control_endpoint.clone(),
+            answer: format!("it is the runtime {name}"),
+        }));
+    }
     match answer {
         ControlExchange::Response(result) => Ok(FleetRuntimeLifecycleResponse {
             schema_version: FLEET_MANIFEST_SCHEMA_VERSION,
@@ -136,6 +146,13 @@ pub fn managed_status(
             failure: None,
         }),
     }
+}
+
+/// What the project at `project_path` calls its runtime.
+fn resource_name(project_path: &Path) -> Option<String> {
+    let text = fs::read_to_string(project_path.join("runtime.toml")).ok()?;
+    let file: toml::Table = text.parse().ok()?;
+    Some(file.get("resource")?.get("name")?.as_str()?.to_owned())
 }
 
 /// Whether a failed status read shows a program that is not the runtime asked for: it refuses the

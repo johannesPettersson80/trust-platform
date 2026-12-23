@@ -608,19 +608,21 @@ fn ads_runtime_start_is_disabled_noop_and_missing_config_is_fail_closed() {
     let mut bundle = test_bundle();
     let mut factory_calls = 0;
 
-    runtime.start_ads_client_with(&bundle, |_connection| {
-        factory_calls += 1;
-        Ok(trust_runtime::ads::MockAdsTransport::new(Vec::new()))
-    })
-    .expect("disabled ADS startup must be a no-op");
+    runtime
+        .start_ads_client_with(&bundle, |_connection| {
+            factory_calls += 1;
+            Ok(trust_runtime::ads::MockAdsTransport::new(Vec::new()))
+        })
+        .expect("disabled ADS startup must be a no-op");
     assert_eq!(factory_calls, 0);
 
     bundle.runtime.ads.enabled = true;
-    let error = runtime.start_ads_client_with(&bundle, |_connection| {
-        factory_calls += 1;
-        Ok(trust_runtime::ads::MockAdsTransport::new(Vec::new()))
-    })
-    .expect_err("enabled ADS without configuration must reject");
+    let error = runtime
+        .start_ads_client_with(&bundle, |_connection| {
+            factory_calls += 1;
+            Ok(trust_runtime::ads::MockAdsTransport::new(Vec::new()))
+        })
+        .expect_err("enabled ADS without configuration must reject");
     assert!(error
         .to_string()
         .contains("runtime.ads.enabled=true but no ADS client config was loaded"));
@@ -735,20 +737,22 @@ type = "REAL"
         .expect("parse ADS config"),
     );
 
-    runtime.start_ads_client_with(&bundle, |_connection| {
-        let mut transport = trust_runtime::ads::MockAdsTransport::new(vec![SymbolDescriptor::new(
-            "MAIN.Temperature",
-            AdsDataTypeDescriptor::scalar("REAL", IecDataType::Real),
-            0x4020,
-            0,
-            4,
-        )
-        .with_flag(SymbolFlag::Read)
-        .with_flag(SymbolFlag::Write)]);
-        transport.set_value("line1_temp", Value::Real(42.5), PointQuality::good(10));
-        Ok(transport)
-    })
-    .expect("start ADS runtime");
+    runtime
+        .start_ads_client_with(&bundle, |_connection| {
+            let mut transport =
+                trust_runtime::ads::MockAdsTransport::new(vec![SymbolDescriptor::new(
+                    "MAIN.Temperature",
+                    AdsDataTypeDescriptor::scalar("REAL", IecDataType::Real),
+                    0x4020,
+                    0,
+                    4,
+                )
+                .with_flag(SymbolFlag::Read)
+                .with_flag(SymbolFlag::Write)]);
+            transport.set_value("line1_temp", Value::Real(42.5), PointQuality::good(10));
+            Ok(transport)
+        })
+        .expect("start ADS runtime");
 
     assert_eq!(runtime.ads_status_report().connections.len(), 1);
     for _ in 0..50 {
@@ -863,10 +867,9 @@ access = "read"
         .expect("parse OPC UA client config"),
     );
 
-    runtime.start_opcua_client_with(&bundle, |_connection| {
-        Ok(NoopOpcUaTransport)
-    })
-    .expect("start OPC UA client runtime");
+    runtime
+        .start_opcua_client_with(&bundle, |_connection| Ok(NoopOpcUaTransport))
+        .expect("start OPC UA client runtime");
 
     assert_eq!(runtime.opcua_client_status_report().connections.len(), 1);
     assert_eq!(
@@ -926,7 +929,9 @@ access = "read"
         .expect("parse OPC UA client config"),
     );
 
-    runtime.start_project_clients(&bundle).expect("start OPC UA client runtime");
+    runtime
+        .start_project_clients(&bundle)
+        .expect("start OPC UA client runtime");
     let in_store = |folder: &std::path::Path| {
         folder
             .join("security")
@@ -972,16 +977,17 @@ fn opcua_runtime_start_is_disabled_noop_and_missing_config_is_fail_closed() {
     let mut bundle = test_bundle();
     let mut factory_calls = 0;
 
-    runtime.start_opcua_client_with(&bundle, |_connection| {
-        factory_calls += 1;
-        Ok(NoopOpcUaTransport)
-    })
-    .expect("disabled OPC UA client startup must be a no-op");
+    runtime
+        .start_opcua_client_with(&bundle, |_connection| {
+            factory_calls += 1;
+            Ok(NoopOpcUaTransport)
+        })
+        .expect("disabled OPC UA client startup must be a no-op");
     assert_eq!(factory_calls, 0);
 
     bundle.runtime.opcua_client.enabled = true;
-    let error =
-        runtime.start_opcua_client_with(&bundle, |_connection| {
+    let error = runtime
+        .start_opcua_client_with(&bundle, |_connection| {
             factory_calls += 1;
             Ok(NoopOpcUaTransport)
         })

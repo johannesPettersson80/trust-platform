@@ -13,8 +13,16 @@ mod worker_integrity;
 #[test]
 fn a_client_reads_and_writes_values_of_one_byte() {
     for (data_type, sent, value) in [
-        (OpcUaDataType::SByte, OpcUaVariant::SByte(-128), Value::SInt(-128)),
-        (OpcUaDataType::Byte, OpcUaVariant::Byte(255), Value::USInt(255)),
+        (
+            OpcUaDataType::SByte,
+            OpcUaVariant::SByte(-128),
+            Value::SInt(-128),
+        ),
+        (
+            OpcUaDataType::Byte,
+            OpcUaVariant::Byte(255),
+            Value::USInt(255),
+        ),
     ] {
         assert_eq!(
             value_from_opcua_variant(data_type, sent.clone()).expect("the node's own type"),

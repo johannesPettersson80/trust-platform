@@ -161,16 +161,33 @@ impl IoDriverRegistry {
         (entry.validate)(params)
     }
 
-    /// Checks `params` by the rules of the driver `driver` as [`IoDriverRegistry::validate`] does,
-    /// but opens no file that they name, as a chip reads them: the runtime reads an MQTT driver's
-    /// TLS files where it runs, with paths that may be relative to the folder it runs in
-    /// (specification 11, I/O configuration routes). Every other driver's check opens nothing.
+    /// [`IoDriverRegistry::check_text`] for a save of several drivers: the refusal names the driver
+    /// first ([`named_refusal`]).
     ///
     /// # Errors
     ///
-    /// `unsupported io.driver '<driver>'`, and the driver's refusal of `params`, which names the
-    /// driver first ([`named_refusal`]).
+    /// Those of [`IoDriverRegistry::check_text`].
     pub(crate) fn validate_text(
+        &self,
+        driver: &str,
+        params: &toml::Value,
+    ) -> Result<(), RuntimeError> {
+        self.check_text(driver, params)
+            .map_err(|error| match self.canonical_name(driver) {
+                Some(canonical) => named_refusal(&canonical, error),
+                None => error,
+            })
+    }
+
+    /// Checks `params` by the rules of the driver `driver` as [`IoDriverRegistry::validate`] does,
+    /// but opens no file that they name, as a chip reads them: the runtime reads an MQTT driver's
+    /// TLS files where it runs, which may be another computer (specification 11, I/O configuration
+    /// routes; specification 32 §3). Every other driver's check opens nothing.
+    ///
+    /// # Errors
+    ///
+    /// `unsupported io.driver '<driver>'`, and the driver's refusal of `params`.
+    pub(crate) fn check_text(
         &self,
         driver: &str,
         params: &toml::Value,
@@ -184,12 +201,11 @@ impl IoDriverRegistry {
             .ok_or_else(|| {
                 RuntimeError::InvalidConfig(format!("unsupported io.driver '{driver}'").into())
             })?;
-        let checked = if entry.canonical == "mqtt" {
+        if entry.canonical == "mqtt" {
             MqttIoDriver::read_params(params).map(drop)
         } else {
             (entry.validate)(params)
-        };
-        checked.map_err(|error| named_refusal(&entry.canonical, error))
+        }
     }
 
     pub fn build(

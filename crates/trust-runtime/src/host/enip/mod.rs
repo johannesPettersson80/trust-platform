@@ -31,8 +31,8 @@ pub(crate) use config::{
     read_enip_toml, DEFAULT_CYCLE_MS, DEFAULT_PORT, DEFAULT_RETRY_MS, DEFAULT_TIMEOUT_MS,
     MIN_CYCLE_MS, MIN_RETRY_MS, MIN_TIMEOUT_MS, POINT_TYPES,
 };
-pub use declarations::{enip_declarations, ENIP_DECLARATIONS};
 pub(crate) use cyclic::Quality;
+pub use declarations::{enip_declarations, ENIP_DECLARATIONS};
 pub use failure::Failure;
 pub use message::{BlockState, Done, Machine, Message, Outcome, Service, Snapshot, IDLE};
 pub use session::Allow;

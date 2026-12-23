@@ -7,7 +7,7 @@ use smol_str::SmolStr;
 mod modbus;
 pub use modbus::ModbusTcpDriver;
 mod mqtt;
-pub use mqtt::MqttIoDriver;
+pub use mqtt::{params_in_project, MqttIoDriver};
 mod mqtt_tag_mapping;
 pub use mqtt_tag_mapping::{resolve_compiled_mqtt_tag_mappings, takes_tag_mappings, MqttTagLink};
 mod ethercat;

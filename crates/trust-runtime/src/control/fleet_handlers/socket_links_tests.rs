@@ -423,7 +423,14 @@ fn summary(views: Vec<LinkView>) -> Vec<[String; 4]> {
 #[test]
 fn a_codesys_program_shows_the_sockets_that_it_used() {
     let views = vec![
-        view(false, "Main.Scale.Client", None, Some(LinkState::Disabled), None, ""),
+        view(
+            false,
+            "Main.Scale.Client",
+            None,
+            Some(LinkState::Disabled),
+            None,
+            "",
+        ),
         of_layer(view(
             false,
             "SysSocket.Tcp[1]",
@@ -508,10 +515,19 @@ fn a_listener_of_a_codesys_program_is_one_endpoint_with_its_clients() {
         ]
     );
     let served = vec![
-        counting(counts(1), switched_off(true, "SysSocket.Srv[1]", Some(("", 2000)), false)),
-        counting(counts(1), listens("SysSocket.Srv[2]", 2000, Some("10.0.0.9:51234"))),
+        counting(
+            counts(1),
+            switched_off(true, "SysSocket.Srv[1]", Some(("", 2000)), false),
+        ),
+        counting(
+            counts(1),
+            listens("SysSocket.Srv[2]", 2000, Some("10.0.0.9:51234")),
+        ),
         listens("SysSocket.Srv[3]", 2000, None),
-        counting(counts(1), listens("SysSocket.Srv[4]", 2000, Some("10.0.0.8:40022"))),
+        counting(
+            counts(1),
+            listens("SysSocket.Srv[4]", 2000, Some("10.0.0.8:40022")),
+        ),
     ];
     let waiting = answer(&endpoints_of(RUNTIME, waiting));
     let served = answer(&endpoints_of(RUNTIME, served));

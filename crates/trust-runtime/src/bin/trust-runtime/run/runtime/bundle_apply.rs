@@ -18,7 +18,7 @@ fn apply_bundle_services(
 
     // The safe outputs, then each enabled driver after the others under its link, an MQTT driver
     // with its tag mappings bound first (specification 44 §8.8, §13.3; specification 42 §2).
-    program.add_io_config(&bundle.io)?;
+    program.add_io_config(&bundle.io, &bundle.root)?;
 
     match bundle.runtime.retain_mode {
         trust_runtime::watchdog::RetainMode::File => {

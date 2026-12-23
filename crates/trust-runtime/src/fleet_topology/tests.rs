@@ -85,6 +85,7 @@ fn minimal_runtime() -> FleetRuntime {
         detail: "Configured in project files; runtime is not running.".into(),
         problems: Vec::new(),
         restart_to_apply: false,
+        saved: Vec::new(),
         endpoints: vec![FleetEndpoint {
             id: "endpoint:RESOURCE:ethercat:1".into(),
             kind: "field".into(),
@@ -173,6 +174,7 @@ fn full_topology() -> FleetTopology {
                 detail: "Running.".into(),
                 problems: Vec::new(),
                 restart_to_apply: true,
+                saved: Vec::new(),
                 endpoints: vec![FleetEndpoint {
                     id: "endpoint:RESOURCE:ethercat".into(),
                     kind: "field".into(),

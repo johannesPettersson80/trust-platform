@@ -18,6 +18,8 @@ use crate::settings::RuntimeSettings;
 #[path = "offline/readable.rs"]
 mod readable;
 
+pub(super) use readable::REFUSED;
+
 #[cfg(test)]
 #[path = "offline/contract_tests.rs"]
 mod contract_tests;
@@ -95,6 +97,7 @@ pub(super) fn build_project_fleet_topology(project_root: &Path) -> Result<FleetT
         problems,
         restart_to_apply: false,
         endpoints,
+        saved: Vec::new(),
         source: Some("config".to_string()),
         last_seen_ms: None,
     });

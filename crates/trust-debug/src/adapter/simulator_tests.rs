@@ -383,7 +383,9 @@ fn a_named_start_that_fails_asks_for_no_dialog() {
     let refused = |arguments: Value| {
         let mut adapter = DebugAdapter::new(crate::DebugSession::new());
         adapter.dispatch_request(request(1, "initialize", json!({})));
-        let mut answers = adapter.dispatch_request(request(2, "launch", arguments)).responses;
+        let mut answers = adapter
+            .dispatch_request(request(2, "launch", arguments))
+            .responses;
         answers.extend(
             adapter
                 .dispatch_request(request(3, "configurationDone", json!({})))
@@ -402,7 +404,10 @@ fn a_named_start_that_fails_asks_for_no_dialog() {
     assert_eq!(named["body"]["error"]["showUser"], false);
 
     let other = refused(json!({}));
-    assert_eq!((&other["success"], &other["message"]), (&json!(false), &json!(reason)));
+    assert_eq!(
+        (&other["success"], &other["message"]),
+        (&json!(false), &json!(reason))
+    );
     assert_eq!(other["body"], Value::Null);
 }
 
@@ -485,11 +490,16 @@ fn the_simulator_connects_what_the_project_connects() {
         .expect("TRUST_TOOLCHAIN names the toolchain of specification 44 §4.6");
     let peers = ["EtherNet/IP", "OPC UA", "S7", "socket"].map(|name| {
         let listener = TcpListener::bind("127.0.0.1:0").expect("a peer");
-        listener.set_nonblocking(true).expect("a peer that is asked");
+        listener
+            .set_nonblocking(true)
+            .expect("a peer that is asked");
         (name, listener)
     });
     let port = |name: &str| {
-        let (_, listener) = peers.iter().find(|(peer, _)| *peer == name).expect("a peer");
+        let (_, listener) = peers
+            .iter()
+            .find(|(peer, _)| *peer == name)
+            .expect("a peer");
         listener.local_addr().expect("its address").port()
     };
     let project = Project::with_main(&format!(

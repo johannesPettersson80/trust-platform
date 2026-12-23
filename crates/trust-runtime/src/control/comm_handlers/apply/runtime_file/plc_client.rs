@@ -13,8 +13,8 @@ use super::super::super::schema;
 use super::publish::publish;
 use super::{
     blocked_response, declared, ensure_table, field_error, load_runtime_doc, normalized_params,
-    one_server, publish_refusal, reach, saved, sidecar_changes, sidecar_text, validated, CommApplyAction,
-    CommApplyRequest, CommApplyResponse, CommFieldError,
+    one_server, publish_refusal, reach, saved, sidecar_changes, sidecar_text, validated,
+    CommApplyAction, CommApplyRequest, CommApplyResponse, CommFieldError,
 };
 
 pub(super) fn apply(
@@ -120,7 +120,11 @@ fn change(
         text.as_deref(),
     ));
     if let Err(failure) = publish(&changes) {
-        return Ok(publish_refusal(protocol.to_owned(), request.action, failure));
+        return Ok(publish_refusal(
+            protocol.to_owned(),
+            request.action,
+            failure,
+        ));
     }
     Ok(answer(saved(
         protocol.to_owned(),
@@ -161,11 +165,15 @@ fn without_defaults(protocol: &str, mut params: Table) -> Table {
 /// name does not stand before the reason.
 fn refused_field(protocol: &str, plc: &Table, refused: String) -> CommFieldError {
     let name = plc.get("name").and_then(Value::as_str).unwrap_or_default();
-    let reason = [format!("connection '{name}': "), "connection 1: ".to_owned(), "connection #1: ".to_owned()]
-        .iter()
-        .find_map(|start| refused.strip_prefix(start.as_str()))
-        .unwrap_or(&refused)
-        .to_owned();
+    let reason = [
+        format!("connection '{name}': "),
+        "connection 1: ".to_owned(),
+        "connection #1: ".to_owned(),
+    ]
+    .iter()
+    .find_map(|start| refused.strip_prefix(start.as_str()))
+    .unwrap_or(&refused)
+    .to_owned();
     let no_points = plc
         .get("points")
         .and_then(Value::as_array)

@@ -64,7 +64,10 @@ fn what_two_searches_found_on_one_board_is_one_device() {
     )]);
     let in_network = found(vec![runtime("cell", 2).keyed(
         "cell".to_owned(),
-        vec![address("192.168.1.30"), DeviceKey::UsbSerial("0671FF".to_owned())],
+        vec![
+            address("192.168.1.30"),
+            DeviceKey::UsbSerial("0671FF".to_owned()),
+        ],
     )]);
 
     let all = joined(on_usb.iter().chain(&in_network));
@@ -79,9 +82,8 @@ fn what_two_searches_found_on_one_board_is_one_device() {
 // A result that a later search sees again moves its time forward; it is not listed twice.
 #[test]
 fn a_result_seen_again_is_listed_once_with_its_latest_time() {
-    let keyed = |seen| {
-        runtime("cell", seen).keyed("cell".to_owned(), vec![address("192.168.1.30")])
-    };
+    let keyed =
+        |seen| runtime("cell", seen).keyed("cell".to_owned(), vec![address("192.168.1.30")]);
     let (first, second) = (found(vec![keyed(10)]), found(vec![keyed(40)]));
 
     let all = joined(first.iter().chain(&second));

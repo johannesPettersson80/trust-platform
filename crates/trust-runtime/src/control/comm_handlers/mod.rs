@@ -9,7 +9,9 @@ use crate::scheduler::ResourceCommand;
 use super::{ControlResponse, ControlState};
 
 mod apply;
-pub use apply::{allow_address, restore_project_client_logins, with_declarations, write_project_files};
+pub use apply::{
+    allow_address, restore_project_client_logins, with_declarations, write_project_files,
+};
 mod browse_symbols;
 mod capabilities_discovery;
 mod capabilities_plc;
@@ -19,7 +21,7 @@ mod probe;
 mod schema;
 mod search;
 
-pub(crate) use apply::ads_runtime::ensure_ads_runtime_enabled;
+pub(crate) use apply::ads_runtime::{ads_runtime_enabled, ensure_ads_runtime_enabled};
 pub(super) use schema::protocol_to_driver;
 
 #[cfg(test)]
@@ -216,7 +218,9 @@ fn build_capabilities_response(state: &ControlState) -> CommCapabilitiesResponse
         .and_then(|guard| guard.clone());
     let opcua_client_status = opcua_client_status_report(state);
     let clients = super::fleet_handlers::fleet_client_status(state);
-    let plcs = clients.as_ref().map(|clients| clients.industrial.as_slice());
+    let plcs = clients
+        .as_ref()
+        .map(|clients| clients.industrial.as_slice());
     let board_io = |id, name| {
         io_driver_capability(
             id,

@@ -73,7 +73,11 @@ impl UnknownCertificate {
     /// Its SHA-256 sum as 64 lowercase hexadecimal digits, as known runtimes record it.
     #[must_use]
     pub fn sum(&self) -> String {
-        self.sum.iter().map(|byte| format!("{byte:02x}")).collect()
+        self.sum
+            .iter()
+            .flat_map(|byte| [byte >> 4, byte & 15])
+            .filter_map(|digit| char::from_digit(digit.into(), 16))
+            .collect()
     }
 }
 

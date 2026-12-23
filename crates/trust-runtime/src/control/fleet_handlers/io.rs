@@ -110,7 +110,19 @@ pub(super) fn driver_endpoint_address(params: &toml::Value) -> Option<String> {
         .filter_map(|key| params.get(key).and_then(toml::Value::as_str))
         .map(str::trim)
         .find(|value| !value.is_empty())
-        .map(ToOwned::to_owned)
+        .map(without_login)
+}
+
+/// `address` without the login that an address can carry (`mqtt://user:password@broker`). The driver
+/// refuses such an address, and nobody else gets to see the password.
+fn without_login(address: &str) -> String {
+    let (scheme, rest) = address
+        .find("://")
+        .map_or(("", address), |end| address.split_at(end + "://".len()));
+    match rest.rsplit_once('@') {
+        Some((_, place)) => format!("{scheme}{place}"),
+        None => address.to_owned(),
+    }
 }
 
 /// How many of `drivers` before the one at `index` are of its protocol.
@@ -202,6 +214,9 @@ pub(super) fn toml_to_json_redacted(value: &toml::Value, key: &str) -> serde_jso
         return serde_json::Value::String("<redacted>".to_string());
     }
     match value {
+        toml::Value::String(value) if matches!(key, "address" | "broker") => {
+            serde_json::Value::String(without_login(value))
+        }
         toml::Value::String(value) => serde_json::Value::String(value.clone()),
         toml::Value::Integer(value) => json!(value),
         toml::Value::Float(value) => json!(value),

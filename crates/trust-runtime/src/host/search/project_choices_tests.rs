@@ -39,9 +39,17 @@ fn an_address_is_written_one_way() {
     for (typed, kept, host) in [
         (" 192.168.1.30 ", "192.168.1.30", "192.168.1.30"),
         ("pi@192.168.1.30:22", "192.168.1.30", "192.168.1.30"),
-        ("RaspberryPi.local", "raspberrypi.local", "raspberrypi.local"),
+        (
+            "RaspberryPi.local",
+            "raspberrypi.local",
+            "raspberrypi.local",
+        ),
         ("192.168.1.30:2222", "192.168.1.30:2222", "192.168.1.30"),
-        ("builder.example:2222", "builder.example:2222", "builder.example"),
+        (
+            "builder.example:2222",
+            "builder.example:2222",
+            "builder.example",
+        ),
         ("fe80::1", "fe80::1", "fe80::1"),
         ("[fe80::1]:2222", "[fe80::1]:2222", "fe80::1"),
     ] {
@@ -49,7 +57,13 @@ fn an_address_is_written_one_way() {
         assert_eq!((computer.address.as_str(), computer.host()), (kept, host));
         assert_eq!(Computer::at(kept).expect(kept), computer, "read back");
     }
-    for typed in ["", "  ", "two words", "tls://192.168.1.30:9901", "10.0.0.1:0"] {
+    for typed in [
+        "",
+        "  ",
+        "two words",
+        "tls://192.168.1.30:9901",
+        "10.0.0.1:0",
+    ] {
         let refused = Computer::at(typed).expect_err(typed);
         assert!(refused.starts_with("Enter a host name or an IP address"));
     }
@@ -103,7 +117,7 @@ fn computers_are_kept_beside_the_search_choices() {
     let before = folder.text();
     save_computers(project, &computers(project).expect("the computers")).expect("nothing to do");
     assert_eq!(folder.text(), before);
-    save_computers(project, &[builder.clone()]).expect("saved");
+    save_computers(project, std::slice::from_ref(&builder)).expect("saved");
     assert_eq!(computers(project), Ok(vec![builder]));
     save_computers(project, &[]).expect("saved");
     assert_eq!(computers(project), Ok(Vec::new()));
@@ -114,7 +128,10 @@ fn computers_are_kept_beside_the_search_choices() {
 /// Catches a hand-written list with one computer twice, or with an address that is none.
 #[test]
 fn a_list_of_computers_is_checked() {
-    assert_eq!(check_settings("[[computers]]\naddress = \"10.0.0.7\"\n"), Ok(()));
+    assert_eq!(
+        check_settings("[[computers]]\naddress = \"10.0.0.7\"\n"),
+        Ok(())
+    );
     let twice = "[[computers]]\naddress = \"10.0.0.7\"\n[[computers]]\naddress = \"10.0.0.7:22\"\n";
     assert_eq!(
         check_settings(twice),
@@ -125,4 +142,21 @@ fn a_list_of_computers_is_checked() {
     let same = [named("10.0.0.7", "a"), named("10.0.0.7", "b")];
     assert!(save_computers(&folder.0, &same).is_err());
     assert!(!path(&folder.0).exists(), "nothing is written");
+}
+
+/// Specification 25 §5.6. Catches what another version of truST or the user wrote for a computer and that a
+/// new name for it, or for another one, throws away.
+#[test]
+fn a_computer_keeps_what_this_version_does_not_know() {
+    let folder = Folder::new("unknown");
+    let project = folder.0.as_path();
+    let file = path(project);
+    fs::create_dir_all(file.parent().expect("a folder")).expect("its folder");
+    let before = "# the hall\n[[computers]]\naddress = \"192.0.2.7\"\nname = \"Press\"\ncolour = \"blue\"\n\n\
+        [[computers]]\naddress = \"192.0.2.8\"\n";
+    fs::write(&file, before).expect("the file");
+    let mut own = computers(project).expect("the computers");
+    own[0].name = "Press line 2".to_owned();
+    save_computers(project, &own).expect("saved");
+    assert_eq!(folder.text(), before.replace("Press", "Press line 2"));
 }

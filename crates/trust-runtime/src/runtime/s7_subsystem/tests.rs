@@ -615,13 +615,19 @@ fn live_industrial_links_s7_without_a_link_block() {
     assert_eq!(readings.len(), 1);
     assert_eq!(readings[0].address.as_ref(), Some(&address));
     assert_eq!(readings[0].reading.name, "s7:press1");
-    assert_eq!(readings[0].reading.state, crate::runtime::LinkState::Unknown);
+    assert_eq!(
+        readings[0].reading.state,
+        crate::runtime::LinkState::Unknown
+    );
     assert!(rig.cpu.seen().is_empty());
     rig.scan_until("the first CPU read", |rig| {
         rig.quality("press1_speed_quality").0 == "Good"
     });
     let readings = rig.harness.runtime().industrial_links();
-    assert_eq!(readings[0].reading.state, crate::runtime::LinkState::Connected);
+    assert_eq!(
+        readings[0].reading.state,
+        crate::runtime::LinkState::Connected
+    );
     // The variable has the value that the CPU's REAL 100.0 (16#42C80000) gives the program.
     let speed = &readings[0].points[0];
     assert_eq!(speed.name, "press1_speed");

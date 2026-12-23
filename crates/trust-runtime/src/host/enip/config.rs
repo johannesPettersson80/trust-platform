@@ -313,7 +313,10 @@ fn parse_point(
                 .into_iter()
                 .find(|name| name.eq_ignore_ascii_case(text.trim()))
                 .ok_or_else(|| {
-                    fail(format!("type '{text}': write one of {}", POINT_TYPES.join(", ")))
+                    fail(format!(
+                        "type '{text}': write one of {}",
+                        POINT_TYPES.join(", ")
+                    ))
                 })?,
         ),
         Some(_) => return Err(fail("type: expected a text".into())),

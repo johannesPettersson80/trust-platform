@@ -83,8 +83,7 @@ const EARLIER_CLIENT_IDENTITIES: [(&str, &str); 4] = [
 /// certificate and checks its URI keeps accepting the client (OPC UA Part 4 §5.6.2); else the
 /// client's one name and URI (specification 11).
 fn client_identity(pki_dir: &Path) -> (&'static str, &'static str) {
-    let (certificate, _) =
-        CertificateStore::new(pki_dir).read_own_cert_and_pkey_optional();
+    let (certificate, _) = CertificateStore::new(pki_dir).read_own_cert_and_pkey_optional();
     certificate
         .and_then(|certificate| {
             let name = certificate.common_name().ok()?;
@@ -92,8 +91,7 @@ fn client_identity(pki_dir: &Path) -> (&'static str, &'static str) {
                 .into_iter()
                 .find(|(earlier, uri)| {
                     *earlier == name
-                        && certificate.is_application_uri_valid(uri)
-                            == StatusCode::Good
+                        && certificate.is_application_uri_valid(uri) == StatusCode::Good
                 })
         })
         .unwrap_or((OPCUA_CLIENT_APPLICATION_NAME, OPCUA_CLIENT_APPLICATION_URI))

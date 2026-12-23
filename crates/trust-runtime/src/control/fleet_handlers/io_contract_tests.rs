@@ -135,8 +135,16 @@ fn fleet_io_contract_display_name_appends_one_based_ordinal_after_first() {
 /// device stands before it in io.toml.
 #[test]
 fn fleet_io_contract_a_driver_is_numbered_among_its_own_kind() {
-    let drivers = ["modbus-tcp", "can", "analog", "can", "pwm", "counter", "gpio"]
-        .map(|name| driver_config(name, true, params("")));
+    let drivers = [
+        "modbus-tcp",
+        "can",
+        "analog",
+        "can",
+        "pwm",
+        "counter",
+        "gpio",
+    ]
+    .map(|name| driver_config(name, true, params("")));
     let names: Vec<String> = (0..drivers.len())
         .map(|index| {
             endpoint_from_driver_config(
@@ -903,4 +911,24 @@ fn fleet_io_contract_format_value_distinguishes_value_error_and_unresolved() {
     assert_eq!(format_io_value(&value), json!("7"));
     assert_eq!(format_io_value(&error), json!({"error": "bad read"}));
     assert_eq!(format_io_value(&unresolved), json!("unresolved"));
+}
+
+/// Specification 11 (fleet endpoint parameters) and specification 32 §3: a login that stands in the
+/// broker's address, which the driver refuses, is told to nobody. Catches a password on a card.
+#[test]
+fn a_login_in_an_address_is_shown_nowhere() {
+    for (written, shown) in [
+        ("mqtt://operator:EXAMPLE@broker:1883", "mqtt://broker:1883"),
+        ("operator:EX@MPLE@broker:1883", "broker:1883"),
+        ("mqtts://broker.example:8883", "mqtts://broker.example:8883"),
+        ("10.0.0.7:1883", "10.0.0.7:1883"),
+    ] {
+        let value = params(&format!("broker = {written:?}"));
+        assert_eq!(driver_endpoint_address(&value).as_deref(), Some(shown));
+        assert_eq!(
+            driver_display_name("mqtt", 0, &value),
+            format!("MQTT broker {shown}")
+        );
+        assert_eq!(redacted_toml_params(&value)["broker"], shown);
+    }
 }

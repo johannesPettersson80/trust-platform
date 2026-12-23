@@ -26,11 +26,13 @@ pub(super) struct FleetRuntimeLogsResponse {
     pub(super) lines: Vec<String>,
 }
 
-/// Starts the runtime `name` (specification 11 §6.8.3). A start that a port of another program, an
-/// error of the program or the runtime's own end stopped is an answer with its `failure`.
+/// Starts the runtime `name` with the restart mode `mode`, `cold` or `warm` (specification 11
+/// §6.8.3). A start that a port of another program, an error of the program or the runtime's own end
+/// stopped is an answer with its `failure`.
 pub(super) fn start_runtime(
     fleet_root: &Path,
     name: &str,
+    mode: &str,
 ) -> anyhow::Result<FleetRuntimeLifecycleResponse> {
     let (runtime, project_path) = resolve_manifest_runtime(fleet_root, name)?;
     let paths = lifecycle_paths(fleet_root, runtime.name.as_str());
@@ -54,7 +56,7 @@ pub(super) fn start_runtime(
     };
     if current.status == "running" {
         if program_state(&current) == Some("stopped") {
-            return start_stopped_program(fleet_root, &runtime, &project_path, current);
+            return start_stopped_program(fleet_root, &runtime, &project_path, mode, current);
         }
         return Ok(FleetRuntimeLifecycleResponse {
             message: "Runtime is already running.".to_string(),
@@ -96,6 +98,7 @@ pub(super) fn start_runtime(
             .arg("run")
             .arg("--project")
             .arg(&project_path)
+            .args(["--restart", mode])
             .stdin(Stdio::null())
             .stdout(Stdio::from(stdout))
             .stderr(Stdio::from(log))
@@ -191,13 +194,14 @@ fn program_state(response: &FleetRuntimeLifecycleResponse) -> Option<&str> {
 }
 
 /// Starts the program of a managed runtime whose process answers while its program is stopped
-/// (specification 11 section 6.8.3; specification 34 STATE-08): `restart` with the mode `cold`, the
-/// mode of a new process, and then the wait for the state `running`. A program that faults on
+/// (specification 11 section 6.8.3; specification 34 STATE-08): `restart` with the mode that a new
+/// process would have got, and then the wait for the state `running`. A program that faults on
 /// its start is an error naming the fault.
 fn start_stopped_program(
     fleet_root: &Path,
     runtime: &FleetManifestRuntime,
     project_path: &Path,
+    mode: &str,
     current: FleetRuntimeLifecycleResponse,
 ) -> anyhow::Result<FleetRuntimeLifecycleResponse> {
     let auth = read_control_auth_token(project_path)?;
@@ -205,7 +209,7 @@ fn start_stopped_program(
         runtime.control_endpoint.as_str(),
         auth.as_deref(),
         "restart",
-        Some(serde_json::json!({ "mode": "cold" })),
+        Some(serde_json::json!({ "mode": mode })),
     )
     .with_context(|| format!("failed to start the program of runtime '{}'", runtime.name))?;
 

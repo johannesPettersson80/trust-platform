@@ -5,7 +5,6 @@ use std::path::Path;
 use serde::{Deserialize, Serialize};
 use trust_ads_core::{PointAccess, SymbolFlag, SymbolSnapshot};
 
-use crate::bundle_builder::device_variables::{settle, ProjectNames};
 use crate::ads::diagnostics::{
     CredentialChannelClassification, LocalIdentity, RoutePlan, TargetIdentity,
 };
@@ -14,6 +13,7 @@ use crate::ads::onboarding::{
     upload_failure_implies_missing_return_route, OnboardingWireError, RoutePlanRequest,
     RoutePlanRole, SymbolImportApplyRequest, SymbolImportRequest,
 };
+use crate::bundle_builder::device_variables::{settle, ProjectNames};
 
 use super::super::{ControlResponse, ControlState};
 
@@ -286,8 +286,7 @@ fn apply_import_to_project(
         let readable = candidate.descriptor.flags.contains(&SymbolFlag::Read);
         let writable = candidate.descriptor.flags.contains(&SymbolFlag::Write);
         candidate.access = import_access(readable, writable, params.write_acknowledged);
-        candidate.suggested_var =
-            names.free_name(&candidate.suggested_var, None, &BTreeSet::new());
+        candidate.suggested_var = names.free_name(&candidate.suggested_var, None, &BTreeSet::new());
     }
     let candidate_count = response.candidates.len();
     let existing_ads_toml = read_optional_project_file(&artifact_paths.ads_toml)?;
@@ -333,13 +332,15 @@ fn apply_import_to_project(
         (artifact_paths.snapshot.clone(), Some(snapshot_json)),
         (artifact_paths.ads_toml.clone(), Some(artifacts.ads_toml)),
     ]);
-    super::super::write_project_files(&files)?;
-    // The import also enables the ADS client where it writes (spec 25 §5.8).
-    let (runtime_toml_changed, runtime_toml_error) =
-        match super::super::comm_handlers::ensure_ads_runtime_enabled(project_root, "ads.toml") {
-            Ok(changed) => (changed, None),
-            Err(message) => (false, Some(message)),
+    // The import also enables the ADS client where it writes (spec 25 §5.8), in the same change.
+    let (runtime_toml, runtime_toml_error) =
+        match super::super::comm_handlers::ads_runtime_enabled(project_root, "ads.toml") {
+            Ok(text) => (text, None),
+            Err(message) => (None, Some(message)),
         };
+    let runtime_toml_changed = runtime_toml.is_some();
+    files.extend(runtime_toml.map(|text| (project_root.join("runtime.toml"), Some(text))));
+    super::super::write_project_files(&files)?;
     Ok(ImportSymbolsApplyReport {
         schema_version: 1,
         applied: true,

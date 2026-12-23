@@ -201,7 +201,10 @@ fn a_source_that_only_listens_has_finished_at_the_deadline() {
     assert_eq!(running.sources[0].state, SourceState::Searching);
     let status = wait_for_end(&registry, &search_id);
     std::thread::sleep(Duration::from_millis(100));
-    for status in [status, registry.status(&search_id, None).expect("kept search")] {
+    for status in [
+        status,
+        registry.status(&search_id, None).expect("kept search"),
+    ] {
         assert_eq!(
             source_states(&status),
             [

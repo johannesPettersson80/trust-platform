@@ -60,10 +60,13 @@ fn client(points: &str) -> OpcUaClientConfig {
 }
 
 fn point(var: &str, node: &str, data_type: &str) -> String {
-    format!("[[connections.points]]\nvar = \"{var}\"\nnode_id = \"{node}\"\ntype = \"{data_type}\"\n")
+    format!(
+        "[[connections.points]]\nvar = \"{var}\"\nnode_id = \"{node}\"\ntype = \"{data_type}\"\n"
+    )
 }
 
-const PROGRAM: &str = "PROGRAM Main\nVAR_EXTERNAL\n    Tank_Level : REAL;\nEND_VAR\nVAR\n    High : BOOL;\n\
+const PROGRAM: &str =
+    "PROGRAM Main\nVAR_EXTERNAL\n    Tank_Level : REAL;\nEND_VAR\nVAR\n    High : BOOL;\n\
                        END_VAR\nHigh := Tank_Level > 80.0;\nEND_PROGRAM\n";
 
 /// Catches a point whose variable no program has, with which the runtime does not start, a second
@@ -74,7 +77,10 @@ fn a_point_gets_the_variable_that_the_program_lacks() {
         "opcua-declarations",
         &[
             ("src/Main.st", PROGRAM),
-            ("src/Globals.st", "VAR_GLOBAL\n    Running : BOOL;\nEND_VAR\n"),
+            (
+                "src/Globals.st",
+                "VAR_GLOBAL\n    Running : BOOL;\nEND_VAR\n",
+            ),
         ],
     );
     let points = [
@@ -97,8 +103,8 @@ fn a_point_gets_the_variable_that_the_program_lacks() {
             "Count : DINT; (* ns=2;i=7 *)"
         ]
     );
-    let sources = crate::bundle_builder::collect_project_source_files(&project.0, &[])
-        .expect("the sources");
+    let sources =
+        crate::bundle_builder::collect_project_source_files(&project.0, &[]).expect("the sources");
     CompileSession::from_sources(sources)
         .declarations()
         .expect("the program knows the variables that it uses");
@@ -124,8 +130,8 @@ fn a_variable_outlives_its_point_only_while_the_program_uses_it() {
     assert_eq!(own, "");
     assert!(left.contains("Tank_Level : REAL;"), "{left}");
     assert!(!left.contains("Unused"), "{left}");
-    let sources = crate::bundle_builder::collect_project_source_files(&project.0, &[])
-        .expect("the sources");
+    let sources =
+        crate::bundle_builder::collect_project_source_files(&project.0, &[]).expect("the sources");
     CompileSession::from_sources(sources)
         .declarations()
         .expect("the program still builds");
@@ -149,7 +155,10 @@ fn a_folder_without_sources_and_a_client_without_new_variables_get_no_file() {
     let _ = std::fs::remove_dir_all(&bundle);
     let project = Project::new(
         "opcua-own",
-        &[("src/Globals.st", "VAR_GLOBAL\n    Tank_Level : REAL;\nEND_VAR\n")],
+        &[(
+            "src/Globals.st",
+            "VAR_GLOBAL\n    Tank_Level : REAL;\nEND_VAR\n",
+        )],
     );
     assert_eq!(client_declarations(&project.0, Some(&client(&points))), []);
 }
@@ -157,7 +166,10 @@ fn a_folder_without_sources_and_a_client_without_new_variables_get_no_file() {
 /// Catches a server's text that ends the comment and becomes part of the program.
 #[test]
 fn a_servers_text_stays_inside_its_comment() {
-    let project = Project::new("opcua-comment", &[("src/Main.st", "PROGRAM Main\nEND_PROGRAM\n")]);
+    let project = Project::new(
+        "opcua-comment",
+        &[("src/Main.st", "PROGRAM Main\nEND_PROGRAM\n")],
+    );
     let [text, _] = project.declare(Some(&client(&point(
         "Level",
         "ns=2;s=*) Injected : INT; (*",
@@ -192,9 +204,47 @@ fn a_new_variable_takes_a_name_that_is_free() {
     assert_eq!(names.free_name("Count", Some("DINT"), &taken), "Count_2");
     assert_eq!(names.free_name("Boiler", Some("BOOL"), &taken), "Boiler_2");
     assert_eq!(names.free_name("Mode", Some("BOOL"), &taken), "Mode_2");
-    assert_eq!(names.free_name("Program", Some("BOOL"), &taken), "Program_2");
-    assert_eq!(names.free_name("1st stage--temp", Some("REAL"), &taken), "V1st_stage_temp");
+    assert_eq!(
+        names.free_name("Program", Some("BOOL"), &taken),
+        "Program_2"
+    );
+    assert_eq!(
+        names.free_name("1st stage--temp", Some("REAL"), &taken),
+        "V1st_stage_temp"
+    );
     assert_eq!(names.free_name("温度", Some("REAL"), &taken), "Value");
     taken.clear();
     assert_eq!(names.free_name("Level", None, &taken), "Level_2");
+}
+
+/// Catches a file of the user with the client's name, whose text goes when the first device is added.
+#[test]
+fn a_file_of_the_user_keeps_its_text() {
+    let theirs = "(* my own blocks *)\nFUNCTION_BLOCK Reader\nEND_FUNCTION_BLOCK\n";
+    let project = Project::new(
+        "opcua-declarations-own",
+        &[("src/Main.st", PROGRAM), (CLIENT_DECLARATIONS, theirs)],
+    );
+    let level = point("Tank_Level", "ns=2;s=Tank.Level", "float");
+    let beside = "src/generated/opcua_client_devices.st";
+    let read = |path: &str| std::fs::read_to_string(project.0.join(path)).unwrap_or_default();
+
+    let [text, _] = project.declare(Some(&client(&level)));
+    assert_eq!(text, theirs);
+    assert!(
+        read(beside).contains("Tank_Level : REAL;"),
+        "{}",
+        read(beside)
+    );
+
+    // The next change finds its own file again, and the last one takes it away.
+    let two = format!("{level}{}", point("Count", "ns=2;i=7", "dint"));
+    project.declare(Some(&client(&two)));
+    assert!(read(beside).contains("Count : DINT;"), "{}", read(beside));
+    let [text, left] = project.declare(None);
+    assert_eq!((text.as_str(), read(beside).as_str()), (theirs, ""));
+    assert!(
+        left.contains("Tank_Level : REAL;"),
+        "the program still uses it: {left}"
+    );
 }

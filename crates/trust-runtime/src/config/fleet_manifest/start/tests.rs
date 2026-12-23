@@ -51,7 +51,9 @@ fn a_runtime_gets_a_free_port_in_the_place_of_a_taken_one() {
     let web = taken.checked_add(1).expect("a port above");
     let (root, press) = fleet("taken", taken, web);
 
-    let clash = port_clash(&root, &press).expect("both files").expect("a clash");
+    let clash = port_clash(&root, &press)
+        .expect("both files")
+        .expect("a clash");
     let control = clash.control.expect("the control endpoint's port");
     assert_eq!(control.taken, taken);
     assert!(control.free != taken && control.free != web, "{clash:?}");
@@ -59,13 +61,18 @@ fn a_runtime_gets_a_free_port_in_the_place_of_a_taken_one() {
         .reason
         .starts_with(&format!("Port {taken} is in use")));
 
-    let moved = use_free_ports(&root, "Press").expect("written").expect("moved");
+    let moved = use_free_ports(&root, "Press")
+        .expect("written")
+        .expect("moved");
     let control = moved.control.expect("the control endpoint's port").free;
     let web = moved.web.map_or(web, |port| port.free);
     let read = |name: &str| fs::read_to_string(root.join(name)).expect("the file");
     assert_eq!(read("fleet.toml"), manifest(control, web));
     assert_eq!(read("Press/runtime.toml"), settings(control, web));
-    let press = load_manifest(&root.join("fleet.toml")).expect("valid").runtime[0].clone();
+    let press = load_manifest(&root.join("fleet.toml"))
+        .expect("valid")
+        .runtime[0]
+        .clone();
     assert_eq!(port_clash(&root, &press).expect("both files"), None);
     fs::remove_dir_all(root).ok();
 }
@@ -93,18 +100,31 @@ fn another_runtime_at_the_endpoint_is_told_from_this_one() {
     let listener = TcpListener::bind("127.0.0.1:0").expect("the other runtime");
     let port = listener.local_addr().expect("its address").port();
     let server = std::thread::spawn(move || {
-        for _ in 0..2 {
+        let refused: &[u8] = b"{\"id\":1,\"ok\":false,\"error\":\"invalid auth token\",\"error_code\":\"invalid_auth_token\"}\n";
+        let status: &[u8] =
+            b"{\"id\":1,\"ok\":true,\"result\":{\"resource\":\"oven\",\"state\":\"running\"}}\n";
+        for answer in [refused, status, refused] {
             let (stream, _) = listener.accept().expect("a connection");
             let mut writer = stream.try_clone().expect("the stream");
             let mut request = String::new();
-            BufReader::new(stream).read_line(&mut request).expect("a request");
-            let _ = writer.write_all(b"{\"id\":1,\"ok\":false,\"error\":\"invalid auth token\",\"error_code\":\"invalid_auth_token\"}\n");
+            BufReader::new(stream)
+                .read_line(&mut request)
+                .expect("a request");
+            let _ = writer.write_all(answer);
         }
     });
     let (web, _) = free_ports();
     let (root, press) = fleet("another", port, web);
     let error = managed_status(&root, &press).expect_err("its state is unknown");
     assert!(error.is::<AnotherProgram>(), "{error:#}");
+
+    // One that takes any token, or none, gives its own name.
+    let error = managed_status(&root, &press).expect_err("its state is unknown");
+    assert!(error.is::<AnotherProgram>(), "{error:#}");
+    assert!(
+        format!("{error:#}").contains("it is the runtime oven"),
+        "{error:#}"
+    );
 
     let paths = lifecycle_paths(&root, "Press");
     fs::create_dir_all(&paths.dir).expect("the lifecycle folder");

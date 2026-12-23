@@ -5,6 +5,9 @@ use serde_json::Value;
 
 use super::*;
 
+#[path = "mistake_tests.rs"]
+mod mistakes;
+
 static PROJECT_SEQUENCE: AtomicU64 = AtomicU64::new(0);
 
 struct TestProject {
@@ -185,86 +188,6 @@ fn fleet_offline_contract_missing_runtime_file_is_an_error() {
     assert!(error.contains("failed to load runtime.toml"), "{error}");
 }
 
-/// Specification 11 §6.8.1a, "A project with a mistake". Catches a canvas that loses every device
-/// because of one line in `runtime.toml`.
-#[test]
-fn a_runtime_file_that_is_no_toml_keeps_the_runtime_and_its_devices() {
-    let project = TestProject::new("malformed-runtime");
-    project.write("runtime.toml", "[resource]\nname = \"Mixer\n");
-    project.write(
-        "io.toml",
-        "[[io.drivers]]\nname = \"modbus-tcp\"\nparams = { address = \"192.0.2.7:502\" }\n",
-    );
-    let topology = build(&project);
-    let runtime = &topology.hosts[0].runtimes[0];
-    assert_eq!(
-        runtime.name,
-        project
-            .path()
-            .file_name()
-            .and_then(|name| name.to_str())
-            .expect("a name"),
-        "the folder names a runtime whose own name cannot be read"
-    );
-    assert_eq!(
-        runtime
-            .endpoints
-            .iter()
-            .filter(|endpoint| endpoint.kind == "field")
-            .map(|e| e.address.as_deref())
-            .collect::<Vec<_>>(),
-        [Some("192.0.2.7:502")]
-    );
-    let problems = problems(&project);
-    assert_eq!(problems.len(), 1, "{problems:?}");
-    assert_eq!(
-        (problems[0].0.as_str(), problems[0].1),
-        ("runtime.toml", Some(2))
-    );
-}
-
-/// Specification 11 §6.8.1a. Catches a wrong cycle time that also hides the server beside it, and a
-/// mistake that is reported for the wrong section.
-#[test]
-fn a_mistake_in_a_section_hides_no_other_section() {
-    let project = TestProject::new("section-mistakes");
-    let text = runtime_toml(
-        "[runtime.opcua]\nenabled = true\nlisten = \"127.0.0.1:4840\"\nallow_anonymous = true\n",
-    )
-    .replacen("cycle_interval_ms = 100", "cycle_interval_ms = 0", 1)
-    .replacen("advertise = true", "advertise = 7", 1);
-    assert!(
-        text.contains("cycle_interval_ms = 0\n") && text.contains("advertise = 7"),
-        "the fixture has both mistakes"
-    );
-    project.write("runtime.toml", &text);
-    let topology = build(&project);
-    let runtime = &topology.hosts[0].runtimes[0];
-    assert!(
-        runtime
-            .endpoints
-            .iter()
-            .any(|endpoint| endpoint.protocol == "opcua"),
-        "{:?}",
-        runtime.problems
-    );
-    let mut messages: Vec<String> = problems(&project)
-        .into_iter()
-        .map(|(file, line, message)| {
-            assert_eq!((file.as_str(), line), ("runtime.toml", None));
-            message
-        })
-        .collect();
-    messages.sort();
-    assert_eq!(messages.len(), 2, "each mistake is named: {messages:?}");
-    assert!(
-        messages
-            .iter()
-            .any(|message| message.contains("cycle_interval_ms")),
-        "{messages:?}"
-    );
-}
-
 #[test]
 fn fleet_offline_contract_missing_optional_io_file_is_empty_driver_set() {
     let project = TestProject::new("missing-io");
@@ -275,55 +198,6 @@ fn fleet_offline_contract_missing_optional_io_file_is_empty_driver_set() {
         .endpoints
         .iter()
         .all(|endpoint| endpoint.kind != "field"));
-}
-
-/// Specification 11 §6.8.1a. Catches one wrong device that hides the others, and a device whose own
-/// check fails only when the runtime starts.
-#[test]
-fn a_device_with_a_mistake_stays_beside_the_others_and_says_what_is_wrong() {
-    let project = TestProject::new("io-mistakes");
-    project.write("runtime.toml", runtime_toml(""));
-    project.write(
-        "io.toml",
-        "[[io.drivers]]\nname = \"modbus-tcp\"\nparams = { address = \"192.0.2.7:502\" }\n\n\
-         [[io.drivers]]\nname = \"mqtt\"\nparams = { broker = \"192.0.2.8:1883\" }\n\
-         enabled = \"often\"\n\n\
-         [[io.drivers]]\nname = \"modbus-tcp\"\nparams = { unit_id = 3 }\n",
-    );
-    let topology = build(&project);
-    let endpoints: Vec<_> = topology.hosts[0].runtimes[0]
-        .endpoints
-        .iter()
-        .filter(|endpoint| endpoint.kind == "field")
-        .collect();
-    assert_eq!(
-        endpoints
-            .iter()
-            .map(|e| (e.protocol.as_str(), e.health.as_str()))
-            .collect::<Vec<_>>(),
-        [
-            ("modbus_tcp", "configured_policy"),
-            ("mqtt", "refused"),
-            ("modbus_tcp", "refused")
-        ]
-    );
-    assert!(
-        endpoints[2].detail.contains("address"),
-        "{}",
-        endpoints[2].detail
-    );
-    assert_eq!(problems(&project), [], "each mistake belongs to its device");
-}
-
-/// Specification 11 §6.8.1a. Catches a mistake outside the devices that nobody is told of.
-#[test]
-fn a_mistake_in_io_toml_outside_the_devices_is_the_files() {
-    let project = TestProject::new("malformed-io");
-    project.write("runtime.toml", runtime_toml(""));
-    project.write("io.toml", "[io]\ndrivers = 42");
-    let problems = problems(&project);
-    assert_eq!(problems.len(), 1, "{problems:?}");
-    assert_eq!(problems[0].0, "io.toml");
 }
 
 #[test]
@@ -415,6 +289,26 @@ drivers = [
     assert_eq!(broker.status, "configured_policy");
 }
 
+/// Specification 32 §3: the files that a broker's settings name lie where the runtime runs. Catches a
+/// connection of a runtime on another computer drawn as refused because this one lacks its files.
+#[test]
+fn a_certificate_on_the_runtimes_computer_refuses_no_connection() {
+    let project = TestProject::new("broker-certificate");
+    project.write("runtime.toml", runtime_toml(""));
+    project.write(
+        "io.toml",
+        "[io]\ndriver = \"mqtt\"\n[io.params]\nbroker = \"mqtts://broker.example.test:8883\"\n\
+         tls_ca_path = \"/etc/trust/certs/not-on-this-computer.pem\"\n",
+    );
+    let topology = build(&project);
+    let endpoints = &topology.hosts[0].runtimes[0].endpoints;
+    let mqtt = endpoints
+        .iter()
+        .find(|endpoint| endpoint.protocol == "mqtt")
+        .expect("MQTT endpoint");
+    assert_eq!(mqtt.health, "configured_policy", "{}", mqtt.detail);
+}
+
 #[test]
 fn fleet_offline_contract_disabled_driver_is_not_testable() {
     let project = TestProject::new("disabled-driver");
@@ -492,26 +386,6 @@ producer_instances = ["Main.Telemetry"]
     assert_eq!(endpoint.health, "configured_policy");
     assert!(endpoint.live.is_none());
     assert_eq!(endpoint.source.as_deref(), Some("config"));
-}
-
-#[test]
-fn an_enabled_client_without_its_file_says_which_file_is_missing() {
-    for (section, file) in [
-        ("ads", "ads.toml"),
-        ("opcua_client", "opcua_client.toml"),
-        ("s7", "s7.toml"),
-        ("enip", "enip.toml"),
-    ] {
-        let project = TestProject::new("sidecar-missing");
-        project.write(
-            "runtime.toml",
-            runtime_toml(&format!("[runtime.{section}]\nenabled = true\n")),
-        );
-        assert_eq!(
-            problems(&project),
-            [(file.to_owned(), None, "the file is missing".to_owned())]
-        );
-    }
 }
 
 #[test]
@@ -657,54 +531,6 @@ config_path = "config/opcua_client.toml"
     assert_eq!(endpoint["health"], "configured_policy");
     assert_eq!(endpoint["supports_test"], true);
     assert!(endpoint.get("live").is_none());
-}
-
-/// Specification 11 §6.8.1a. Catches a password in the reason of a refusal, a refused connection that
-/// hides the good one, and a refused one that a form would write back without its points.
-#[test]
-fn a_refused_client_connection_stands_beside_the_good_one_without_its_login() {
-    let secret = "malformed-sidecar-secret";
-    let project = TestProject::new("sidecar-secret-error");
-    project.write(
-        "runtime.toml",
-        runtime_toml("[runtime.opcua_client]\nenabled = true\n"),
-    );
-    project.write(
-        "opcua_client.toml",
-        format!(
-            "{}\n[[connections]]\nname = \"press\"\nendpoint_url = \"opc.tcp://192.0.2.11:4840\"\n\
-             auth = \"username\"\nusername = \"operator\"\npassword = [\"{secret}\"]\n",
-            opcua_client_toml(secret)
-        ),
-    );
-    let topology = build(&project);
-    let endpoint = topology.hosts[0].runtimes[0]
-        .endpoints
-        .iter()
-        .find(|endpoint| endpoint.protocol == "opcua_client")
-        .expect("the client is drawn");
-    assert_eq!(endpoint.health, "refused");
-    let params = endpoint.params.as_ref().expect("params");
-    let names = |key: &str| {
-        params[key]
-            .as_array()
-            .expect("a list")
-            .iter()
-            .map(|entry| entry["name"].as_str().expect("a name").to_owned())
-            .collect::<Vec<_>>()
-    };
-    assert_eq!(names("connections").len(), 1);
-    assert_eq!(names("refused_connections"), ["press"]);
-    assert_eq!(params["refused_connections"][0]["index"], 1);
-    assert_eq!(
-        params["refused_connections"][0]["address"],
-        "opc.tcp://192.0.2.11:4840"
-    );
-    let told = serialized(&project).to_string();
-    assert!(
-        !told.contains(secret) && !told.contains("operator"),
-        "{told}"
-    );
 }
 
 #[test]
@@ -871,7 +697,11 @@ tag = "Line_Speed"
         .filter(|e| matches!(e.protocol.as_str(), "s7" | "enip"))
         .map(|e| e.health.as_str())
         .collect();
-    assert_eq!(clients, ["disabled", "disabled"], "a client that is off stays drawn");
+    assert_eq!(
+        clients,
+        ["disabled", "disabled"],
+        "a client that is off stays drawn"
+    );
 }
 
 #[test]
@@ -901,28 +731,4 @@ fn offline_industrial_links_refuse_paths_and_do_not_echo_credentials() {
             assert!(!told.contains("private-fixture"), "{told}");
         }
     }
-}
-
-/// Specification 11 §6.8.1a. Catches an S7 connection that vanishes from the canvas because one of its
-/// settings is missing.
-#[test]
-fn an_unfinished_industrial_connection_is_drawn_with_what_it_needs() {
-    let project = TestProject::new("industrial-unfinished");
-    project.write(
-        "runtime.toml",
-        runtime_toml("[runtime.s7]\nenabled = true\n"),
-    );
-    project.write(
-        "s7.toml",
-        "[[connections]]\nname = \"press\"\nhost = \"192.0.2.5\"\nrack = 0\nslot = 1\n\n\
-         [[connections]]\nname = \"mixer\"\nhost = \"192.0.2.6\"\n",
-    );
-    let (health, detail) = connection(&project, "press");
-    assert_eq!(health, "configured_policy", "{detail}");
-    let (health, detail) = connection(&project, "mixer");
-    assert_eq!(health, "refused");
-    assert!(
-        !detail.is_empty() && !detail.contains("connection 'mixer'"),
-        "{detail}"
-    );
 }

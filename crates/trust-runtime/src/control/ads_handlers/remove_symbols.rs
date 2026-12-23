@@ -123,10 +123,7 @@ pub(crate) fn remove_symbols_from_project(
         matched: true,
         removed_count: removal.removed_count,
         restart_required: true,
-        files_written: vec![
-            "ads.toml".to_string(),
-            ADS_DECLARATIONS.to_string(),
-        ],
+        files_written: vec!["ads.toml".to_string(), ADS_DECLARATIONS.to_string()],
         message: format!(
             "Removed {} ADS {}.",
             removal.removed_count,

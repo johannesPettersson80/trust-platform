@@ -203,9 +203,8 @@ pub fn apply_symbol_import(
         .iter()
         .find(|stored| stored.name == connection_name);
     let connection = imported_connection(&request, before, &mut used_names)?;
-    let had = |var: &str| {
-        before.is_some_and(|before| before.points.iter().any(|point| point.var == var))
-    };
+    let had =
+        |var: &str| before.is_some_and(|before| before.points.iter().any(|point| point.var == var));
     let added_variables = connection
         .points
         .iter()

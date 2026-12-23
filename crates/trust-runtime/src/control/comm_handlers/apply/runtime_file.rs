@@ -175,7 +175,7 @@ fn write_checked(
     }
 
     if request.dry_run || request.action == CommApplyAction::Validate {
-        return validated(protocol, &request, &runtime_path);
+        return validated(protocol, request, runtime_path);
     }
 
     let runtime = Change::Write {
@@ -188,8 +188,8 @@ fn write_checked(
 
     saved(
         protocol,
-        &request,
-        &runtime_path,
+        request,
+        runtime_path,
         "Runtime communication configuration saved. Restart the runtime to apply it.",
     )
 }

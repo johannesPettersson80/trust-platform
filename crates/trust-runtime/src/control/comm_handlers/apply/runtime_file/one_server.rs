@@ -28,7 +28,7 @@ pub(super) fn apply(
     protocol: &str,
     request: &CommApplyRequest,
 ) -> Option<CommApplyResponse> {
-    let entry = Entry::of(protocol, request.instance_id.as_deref()?)?;
+    let instance_id = request.instance_id.as_deref()?;
     let one = matches!(
         request.action,
         CommApplyAction::Edit | CommApplyAction::Remove
@@ -36,7 +36,16 @@ pub(super) fn apply(
     if !one {
         return None;
     }
-    match change(project_root, protocol, request, &entry) {
+    let changed = match Entry::of(protocol, instance_id) {
+        Some(entry) => change(project_root, protocol, request, &entry),
+        // An ID that names none of the client's connections does not stand for all of them.
+        None if default_file(protocol).is_empty() => return None,
+        None => Err(field_error(
+            "instance_id",
+            no_connection(protocol, instance_id),
+        )),
+    };
+    match changed {
         Ok(response) => response,
         Err(error) => Some(blocked_response(
             protocol.to_owned(),
@@ -47,6 +56,16 @@ pub(super) fn apply(
             request.instance_id.clone(),
         )),
     }
+}
+
+/// The refusal of an ID that names no connection of the client `protocol`.
+fn no_connection(protocol: &str, instance_id: &str) -> String {
+    let form = if named(protocol) {
+        format!("{protocol}:<name>")
+    } else {
+        format!("{protocol}:0 for the first one")
+    };
+    format!("{instance_id:?} names no connection. Use {form}.")
 }
 
 fn change(
@@ -270,12 +289,7 @@ const LOGIN_CHANGED: &str =
 /// The points of `server` as the request gives them: one that is as it was shown stays as it is
 /// written.
 fn points(server: &Table, shown: Option<&Json>, given: &Json) -> Vec<Value> {
-    let list = |points: Option<&Json>| {
-        points
-            .and_then(Json::as_array)
-            .cloned()
-            .unwrap_or_default()
-    };
+    let list = |points: Option<&Json>| points.and_then(Json::as_array).cloned().unwrap_or_default();
     let shown = list(shown);
     let stored = server.get("points").and_then(Value::as_array);
     list(Some(given))
@@ -286,8 +300,7 @@ fn points(server: &Table, shown: Option<&Json>, given: &Json) -> Vec<Value> {
                 .into_iter()
                 .flatten()
                 .find(|stored| {
-                    untouched
-                        && stored.get("var").and_then(Value::as_str) == point["var"].as_str()
+                    untouched && stored.get("var").and_then(Value::as_str) == point["var"].as_str()
                 })
                 .cloned()
                 .unwrap_or_else(|| {

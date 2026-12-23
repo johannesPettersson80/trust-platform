@@ -264,10 +264,7 @@ impl AdsSharedCache {
     }
 
     /// The points `names`, each with its latest value.
-    pub(super) fn reports<'a>(
-        &self,
-        names: impl Iterator<Item = &'a str>,
-    ) -> Vec<PointReport> {
+    pub(super) fn reports<'a>(&self, names: impl Iterator<Item = &'a str>) -> Vec<PointReport> {
         let guard = self.inner.lock().unwrap_or_else(|err| err.into_inner());
         names
             .map(|name| {

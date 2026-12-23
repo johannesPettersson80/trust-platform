@@ -204,7 +204,7 @@ impl Simulator {
         if io_toml.is_file() {
             io = IoConfig::load(&io_toml).map_err(|error| error.to_string())?;
             program
-                .add_io_config(&io)
+                .add_io_config(&io, root)
                 .map_err(|error| format!("io.toml: {error}"))?;
         }
         let physical_io = attaches_physical_io(&io);

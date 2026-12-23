@@ -42,9 +42,10 @@ pub fn run_fleet(action: FleetAction) -> anyhow::Result<()> {
             FleetRuntimeAction::Start {
                 fleet_root,
                 name,
+                restart,
                 json,
             } => {
-                let response = start_runtime(&fleet_root, &name)?;
+                let response = start_runtime(&fleet_root, &name, &restart)?;
                 print_lifecycle_response(response, json)
             }
             FleetRuntimeAction::Stop {

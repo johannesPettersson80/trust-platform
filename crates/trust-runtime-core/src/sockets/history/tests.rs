@@ -87,7 +87,10 @@ fn a_switched_off_block_keeps_where_it_was_used_and_whether_that_failed() {
     history.note(&refused(), 10, utc(10));
     assert_eq!(history.last_use(), None);
     close(&mut history, 20);
-    assert_eq!((history.target(), history.last_use()), (None, Some(&used(true))));
+    assert_eq!(
+        (history.target(), history.last_use()),
+        (None, Some(&used(true)))
+    );
 
     history.order(&connect("10.0.0.5"), 30, utc(30), Carried::default());
     history.note(&Event::Connected(ENDS), 40, utc(40));

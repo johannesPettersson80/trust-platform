@@ -16,7 +16,9 @@ fn runtime(sockets: &str) -> String {
 fn a_new_plc_joins_the_list() {
     let first = for_client("s7", &runtime(""), None, Some(PLCS)).expect("a list");
     let parsed: toml::Table = first.parse().expect("runtime.toml");
-    let connect = parsed["runtime"]["sockets"]["connect"].as_array().expect("a list");
+    let connect = parsed["runtime"]["sockets"]["connect"]
+        .as_array()
+        .expect("a list");
     let entries: Vec<_> = connect.iter().filter_map(toml::Value::as_str).collect();
     assert_eq!(entries, ["192.0.2.20:102", "oven.plant.local:1102"]);
 
@@ -31,7 +33,11 @@ fn a_new_plc_joins_the_list() {
         )),
         "the network allows the press already"
     );
-    assert_eq!(for_client("s7", &second, None, Some(PLCS)), None, "nothing is listed twice");
+    assert_eq!(
+        for_client("s7", &second, None, Some(PLCS)),
+        None,
+        "nothing is listed twice"
+    );
 }
 
 /// Catches a list that keeps an address nobody uses any more, and one that loses an address that
@@ -40,7 +46,9 @@ fn a_new_plc_joins_the_list() {
 fn an_address_leaves_the_list_with_its_last_plc() {
     let sockets = "[runtime.sockets]\nconnect = [\"192.0.2.20:102\", \"192.0.2.0/24:102\", \
                    \"10.0.0.5:4001\"]\n";
-    let moved = PLCS.replace("192.0.2.20", "198.51.100.7").replace("oven.plant.local", "192.0.2.21");
+    let moved = PLCS
+        .replace("192.0.2.20", "198.51.100.7")
+        .replace("oven.plant.local", "192.0.2.21");
     assert_eq!(
         for_client("s7", &runtime(sockets), Some(PLCS), Some(&moved)).expect("another list"),
         runtime(
@@ -48,10 +56,17 @@ fn an_address_leaves_the_list_with_its_last_plc() {
              \"198.51.100.7:102\", \"192.0.2.21:1102\"]\n"
         )
     );
-    let twins = format!("{PLCS}\n[[connections]]\nname = \"door\"\nhost = \"192.0.2.20\"\nslot = 3\n");
-    assert_eq!(for_client("s7", &runtime(sockets), Some(&twins), Some(PLCS)), None);
+    let twins =
+        format!("{PLCS}\n[[connections]]\nname = \"door\"\nhost = \"192.0.2.20\"\nslot = 3\n");
+    assert_eq!(
+        for_client("s7", &runtime(sockets), Some(&twins), Some(PLCS)),
+        None
+    );
     let none = for_client("s7", &runtime(sockets), Some(PLCS), None).expect("a shorter list");
-    assert!(!none.contains("192.0.2.20") && none.contains("192.0.2.0/24:102"), "{none}");
+    assert!(
+        !none.contains("192.0.2.20") && none.contains("192.0.2.0/24:102"),
+        "{none}"
+    );
 
     // Each comment belongs to the address on its line, and goes with it.
     let noted = "[runtime.sockets]\nconnect = [\n    \"10.0.0.5:4001\", # the scale\n    \
@@ -76,10 +91,16 @@ fn a_settings_save_brings_the_address_along() {
     std::fs::create_dir_all(&project).expect("a project");
     let sockets = "[runtime.sockets]\nconnect = [\"192.0.2.20:102\"]\n";
     std::fs::write(project.join("runtime.toml"), runtime(sockets)).expect("runtime.toml");
-    std::fs::write(project.join("s7.toml"), PLCS.split("\n\n").next().expect("the press"))
-        .expect("s7.toml");
+    std::fs::write(
+        project.join("s7.toml"),
+        PLCS.split("\n\n").next().expect("the press"),
+    )
+    .expect("s7.toml");
     let moved = "[[connections]]\nname = \"press\"\nhost = \"192.0.2.99\"\nslot = 1\n";
-    let files = with_declarations(&project, vec![(project.join("s7.toml"), Some(moved.to_owned()))]);
+    let files = with_declarations(
+        &project,
+        vec![(project.join("s7.toml"), Some(moved.to_owned()))],
+    );
     let written = files
         .iter()
         .find(|(path, _)| path.ends_with("runtime.toml"))
@@ -108,7 +129,10 @@ fn one_address_is_allowed_on_request() {
         allow("connect", "10.0.0.5:4001").expect("allowed already"),
         serde_json::json!(["10.0.0.5:4001"])
     );
-    assert_eq!(allow("listen", "2000").expect("a port"), serde_json::json!([2000]));
+    assert_eq!(
+        allow("listen", "2000").expect("a port"),
+        serde_json::json!([2000])
+    );
     assert_eq!(
         allow("listen", "192.0.2.4:2222").expect("a port of one address"),
         serde_json::json!([2000, "192.0.2.4:2222"])
@@ -119,4 +143,14 @@ fn one_address_is_allowed_on_request() {
     let after = std::fs::read_to_string(project.join("runtime.toml")).expect("runtime.toml");
     assert_eq!(after, before);
     let _ = std::fs::remove_dir_all(&project);
+}
+
+/// Catches a PLC whose host was written in other letters and that lost its permission: the runtime then
+/// refused the connection that it had allowed.
+#[test]
+fn a_host_is_the_same_in_other_letters() {
+    let list =
+        runtime("\n[runtime.sockets]\nconnect = [\"192.0.2.20:102\", \"oven.plant.local:1102\"]\n");
+    let renamed = PLCS.replace("oven.plant.local", "Oven.Plant.Local");
+    assert_eq!(for_client("s7", &list, Some(PLCS), Some(&renamed)), None);
 }

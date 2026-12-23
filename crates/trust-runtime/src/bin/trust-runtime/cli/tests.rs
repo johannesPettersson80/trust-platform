@@ -541,10 +541,12 @@ mod tests {
                     FleetRuntimeAction::Start {
                         fleet_root,
                         name,
+                        restart,
                         json,
                     } => {
                         assert_eq!(fleet_root, PathBuf::from("fleet"));
                         assert_eq!(name, "cell");
+                        assert_eq!(restart, "cold");
                         assert!(json);
                     }
                     other => panic!("expected fleet runtime start, got {other:?}"),

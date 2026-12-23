@@ -163,9 +163,7 @@ fn the_chip_is_the_one_port_with_its_boot_loaders_identity() {
         usb("/dev/ttyACM1", 0x303A, 0x1001),
     ];
     assert_eq!(
-        find_port(&two, &c6())
-            .expect_err("two chips")
-            .to_string(),
+        find_port(&two, &c6()).expect_err("two chips").to_string(),
         "two chips are connected that can be an ESP32-C6, at /dev/ttyACM0 and at /dev/ttyACM1: \
          choose one with --port"
     );

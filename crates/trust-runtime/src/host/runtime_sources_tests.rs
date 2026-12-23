@@ -281,10 +281,7 @@ fn a_project_inside_the_folder_has_a_program_of_its_own() {
         own
     );
     // The program of the runtime inside, started from the same folder.
-    assert_eq!(
-        launch(&press, &every),
-        ["press_config.st", "press_main.st"]
-    );
+    assert_eq!(launch(&press, &every), ["press_config.st", "press_main.st"]);
     assert_eq!(
         launch(&entry, &["src/*.st", "Press/src/press_main.st"]),
         ["press_main.st", "Main.st", "config.st"]

@@ -211,7 +211,7 @@ fn fleet_runtime_start_removes_pid_when_child_exits_before_ready() {
     let root = temp_dir("fleet-runtime-start-early-exit");
     add_runtime(&root, "cell", FleetRuntimeTemplateArg::Simulate, None, None).expect("add runtime");
 
-    let answer = start_runtime(&root, "cell").expect("a start that failed is an answer");
+    let answer = start_runtime(&root, "cell", "cold").expect("a start that failed is an answer");
 
     assert_eq!(answer.status, "stopped");
     // The test program is no runtime: it refuses the arguments and says so as a runtime does.
@@ -259,7 +259,7 @@ fn a_start_that_cannot_work_says_what_to_do() {
     let text = fs::read_to_string(&source).expect("the program");
     let broken = text.replace("Count := Count + 1;", "Cuont := Count + 1;");
     fs::write(&source, broken).expect("a mistyped name");
-    let failure = start_runtime(&root, "cell")
+    let failure = start_runtime(&root, "cell", "cold")
         .expect("a start that failed is an answer")
         .failure
         .expect("why");
@@ -271,7 +271,7 @@ fn a_start_that_cannot_work_says_what_to_do() {
     let other = std::net::TcpListener::bind("127.0.0.1:0").expect("another program");
     let taken = other.local_addr().expect("its address").port();
     point_control_endpoint(&root, "cell", taken);
-    let failure = start_runtime(&root, "cell")
+    let failure = start_runtime(&root, "cell", "cold")
         .expect("a start that failed is an answer")
         .failure
         .expect("why");
@@ -287,7 +287,8 @@ fn fleet_runtime_start_aborts_when_pid_persistence_fails() {
     let paths = lifecycle_paths(&root, "cell");
     fs::create_dir_all(&paths.pid).expect("make PID path unwritable as a file");
 
-    let error = start_runtime(&root, "cell").expect_err("PID persistence failure must abort start");
+    let error =
+        start_runtime(&root, "cell", "cold").expect_err("PID persistence failure must abort start");
 
     assert!(
         error.to_string().contains("failed to write"),

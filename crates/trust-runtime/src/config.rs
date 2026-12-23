@@ -51,7 +51,7 @@ pub use identify::IdentifyOutputConfig;
 pub(crate) use io_driver_edit::set_io_driver_params;
 pub(crate) use io_driver_list_edit::{
     add_io_driver, push_list_entry, remove_io_driver, remove_list_entry, replace_io_drivers,
-    set_driver_enabled,
+    set_driver_enabled, BOTH_DRIVER_FORMS,
 };
 pub use key_edit::{edit_runtime_toml_keys, RuntimeTomlKey, RuntimeTomlValue};
 pub use key_removal::remove_runtime_toml_key;

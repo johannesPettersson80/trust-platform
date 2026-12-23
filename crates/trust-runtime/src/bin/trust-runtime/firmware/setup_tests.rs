@@ -34,7 +34,10 @@ fn the_wishes_change_only_what_they_name() {
         moved["network"]["wifi"],
         json!({ "ssid": "Hall 4", "password": "a new password" })
     );
-    assert_eq!((&moved["device"], &moved["time"]), (&stored["device"], &stored["time"]));
+    assert_eq!(
+        (&moved["device"], &moved["time"]),
+        (&stored["device"], &stored["time"])
+    );
 
     let again = wishes(None, Some(("Hall 3", "the new password"))).on(stored);
     assert_eq!(
@@ -58,8 +61,15 @@ fn wrong_wishes_are_refused_before_the_chip_is_written() {
         .map(|_| ())
         .map_err(|error| error.to_string())
     };
-    assert_eq!(asked(Some("line-3"), Some("Hall 3"), Some("12345678")), Ok(()));
-    assert_eq!(asked(None, Some("Guests"), Some("")), Ok(()), "an open network");
+    assert_eq!(
+        asked(Some("line-3"), Some("Hall 3"), Some("12345678")),
+        Ok(())
+    );
+    assert_eq!(
+        asked(None, Some("Guests"), Some("")),
+        Ok(()),
+        "an open network"
+    );
     let name = asked(Some("line 3"), None, None).expect_err("a space");
     assert!(name.starts_with("device.name"), "{name}");
     let password = asked(None, Some("Hall 3"), Some("1234567")).expect_err("seven characters");

@@ -42,7 +42,7 @@ const CREDENTIALS: [&str; 8] = [
 ];
 
 /// The health word of a connection that the runtime refuses.
-pub(super) const REFUSED: &str = "refused";
+pub(in crate::control::fleet_handlers) const REFUSED: &str = "refused";
 
 type Refusal = fn(&str) -> Option<ConfigRefusal>;
 
@@ -115,8 +115,13 @@ pub(super) fn runtime(
     for (path, value) in left {
         let mut alone = taken.clone();
         set(&mut alone, &path, value);
-        if let Some(refused) = runtime_toml_refusal(&alone.to_string()) {
-            problems.push(problem(FILE, None, &refused.message, &written));
+        let alone = alone.to_string();
+        if let Some(refused) = runtime_toml_refusal(&alone) {
+            let message = match setting(&alone, &refused) {
+                Some((table, key)) => format!("{table}.{key}: {}", refused.message),
+                None => refused.message,
+            };
+            problems.push(problem(FILE, None, &message, &written));
         }
     }
     if problems.len() == before {
@@ -190,11 +195,12 @@ pub(super) fn io_drivers(
     drivers
         .into_iter()
         .map(|(driver, refusal)| {
-            // The driver itself knows what its settings must hold.
+            // The driver itself knows what its settings must hold. The files that they name lie where
+            // the runtime runs, which may be another computer (specification 32 §3).
             let refusal = refusal.or_else(|| {
                 let refused = driver.enabled.then(|| {
                     registry
-                        .validate(driver.name.as_str(), &driver.params)
+                        .check_text(driver.name.as_str(), &driver.params)
                         .err()
                 })??;
                 Some(without_credentials(&reason(&refused), &written))
@@ -404,8 +410,9 @@ fn text_of(
     }
 }
 
-/// The entries of the list at `path`, each read alone. What the reader refuses about the file apart
-/// from one entry is a problem of the file.
+/// The entries of the list at `path`, each read alone and then beside those before it: of two with the
+/// same name the later one is refused. What the reader refuses about the file apart from one entry is a
+/// problem of the file.
 fn entries(
     file: &str,
     text: &str,
@@ -424,19 +431,35 @@ fn entries(
         })
         .flatten()
         .and_then(Value::as_array);
-    let entries: Vec<Entry> = list
+    let judged = |entries: &[&Table], own: &Table| {
+        let text = holding(path, entries).to_string();
+        let refused = refusal(&text)?;
+        let message = match setting(&text, &refused) {
+            Some((_, key)) => format!("{key}: {}", refused.message),
+            None => of_entry(&refused.message).to_owned(),
+        };
+        Some(without_credentials(&message, own))
+    };
+    let mut entries: Vec<Entry> = list
         .into_iter()
         .flatten()
         .filter_map(Value::as_table)
-        .map(|table| {
-            let alone = only(path, table);
-            Entry {
-                table: table.clone(),
-                refusal: refusal(&alone.to_string())
-                    .map(|refused| without_credentials(of_entry(&refused.message), table)),
-            }
+        .map(|table| Entry {
+            table: table.clone(),
+            refusal: judged(&[table], table),
         })
         .collect();
+    let all: Vec<&Table> = entries.iter().map(|entry| &entry.table).collect();
+    if entries.iter().all(|entry| entry.refusal.is_none()) && judged(&all, &written).is_some() {
+        let mut taken: Vec<Table> = Vec::new();
+        for entry in &mut entries {
+            let beside: Vec<&Table> = taken.iter().chain([&entry.table]).collect();
+            entry.refusal = judged(&beside, &entry.table);
+            if entry.refusal.is_none() {
+                taken.push(entry.table.clone());
+            }
+        }
+    }
     if entries.iter().all(|entry| entry.refusal.is_none())
         && let Some(refused) = refusal(text)
     {
@@ -450,12 +473,10 @@ fn entries(
     entries
 }
 
-/// A file whose list at `path` holds `entry` alone.
-fn only(path: &[&str], entry: &Table) -> Table {
-    let (Some((last, parents)), list) = (
-        path.split_last(),
-        Value::Array(vec![Value::Table(entry.clone())]),
-    ) else {
+/// A file whose list at `path` holds `entries` and nothing else.
+fn holding(path: &[&str], entries: &[&Table]) -> Table {
+    let list = entries.iter().map(|entry| Value::Table((*entry).clone()));
+    let (Some((last, parents)), list) = (path.split_last(), Value::Array(list.collect())) else {
         return Table::new();
     };
     let within = Table::from_iter([((*last).to_owned(), list)]);
@@ -488,6 +509,18 @@ fn problem(file: &str, line: Option<usize>, message: &str, written: &Table) -> F
         line,
         message: without_credentials(message, written),
     }
+}
+
+/// The table and the key of the setting whose value is of the wrong kind: TOML's reading says where
+/// it stands in `text`, and not what it is called. The text is one that TOML wrote itself.
+fn setting<'a>(text: &'a str, refused: &ConfigRefusal) -> Option<(&'a str, &'a str)> {
+    let at = refused.span.as_ref()?.start;
+    let before = text.get(..at)?;
+    let start = before.rfind('\n').map_or(0, |end| end + 1);
+    // What the reading says of a key names it.
+    let (key, _) = before.get(start..)?.split_once(" = ")?;
+    let table = before.lines().rev().find(|line| line.starts_with('['))?;
+    Some((table.trim_matches(['[', ']']), key))
 }
 
 /// The line where TOML's reading of `text` stopped.

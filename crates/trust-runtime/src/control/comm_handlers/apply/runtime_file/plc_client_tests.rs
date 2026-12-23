@@ -11,12 +11,14 @@ use smol_str::SmolStr;
 use crate::bundle_template::render_runtime_toml;
 use crate::control::comm_handlers::apply::apply_project_value;
 
-const PRESS: &str = "# The press of line 1.\n[[connections]]\nname = \"press\"\nhost = \"192.0.2.20\"\n\
+const PRESS: &str =
+    "# The press of line 1.\n[[connections]]\nname = \"press\"\nhost = \"192.0.2.20\"\n\
     slot = 1\ntimeout_ms = 900\n\n\
     # In kilonewton.\n[[connections.points]]\nvar = \"Force\"\naddress = \"DB1.DBD4\"\n\
     type = \"REAL\"\n";
 
-const OVEN: &str = "\n# The oven behind it.\n[[connections]]\nname = \"oven\"\nhost = \"192.0.2.21\"\n\
+const OVEN: &str =
+    "\n# The oven behind it.\n[[connections]]\nname = \"oven\"\nhost = \"192.0.2.21\"\n\
     slot = 2\n\n\
     [[connections.points]]\nvar = \"Heat\"\naddress = \"DB7.DBW0\"\ntype = \"INT\"\n";
 
@@ -42,7 +44,10 @@ impl Project {
     fn with_s7(name: &str, plcs: &str) -> Self {
         let project = Self::new(name);
         project.write("s7.toml", plcs);
-        let on = project.apply("s7", json!({"action": "upsert", "params": {"enabled": true}}));
+        let on = project.apply(
+            "s7",
+            json!({"action": "upsert", "params": {"enabled": true}}),
+        );
         assert_eq!(on["applied"], true, "{on}");
         project
     }
@@ -125,7 +130,10 @@ fn one_more_plc_leaves_the_others_as_they_are_written() {
     let file = project.text("s7.toml");
     assert!(file.starts_with(PRESS.trim_end()), "{file}");
     let parsed: toml::Table = file.parse().expect("s7.toml");
-    assert_eq!(parsed["connections"][1]["host"].as_str(), Some("192.0.2.21"));
+    assert_eq!(
+        parsed["connections"][1]["host"].as_str(),
+        Some("192.0.2.21")
+    );
     let declared = project.text("src/generated/s7.st");
     assert!(
         declared.contains("Force : REAL;") && declared.contains("Heat : INT;"),
@@ -160,7 +168,11 @@ fn a_refusal_stands_at_the_field_that_is_wrong() {
         ("s7", oven(json!({"host": ""})), "host"),
         ("s7", oven(json!({"slot": 99})), "slot"),
         ("s7", oven(json!({"pdu_size": 12})), "pdu_size"),
-        ("s7", oven(json!({"points": point("DB7.nothing")})), "points"),
+        (
+            "s7",
+            oven(json!({"points": point("DB7.nothing")})),
+            "points",
+        ),
         ("enip", motor(json!({"name": ""})), "name"),
         ("enip", motor(json!({"host": ""})), "host"),
         ("enip", motor(json!({"cycle_ms": 1})), "cycle_ms"),
@@ -254,10 +266,16 @@ fn the_only_plc_takes_its_client_along() {
 fn a_client_is_turned_off_and_on_with_its_plcs() {
     let plcs = format!("{PRESS}{OVEN}");
     let project = Project::with_s7("plc-off", &plcs);
-    assert_eq!(project.apply("s7", json!({"action": "disable"}))["applied"], true);
+    assert_eq!(
+        project.apply("s7", json!({"action": "disable"}))["applied"],
+        true
+    );
     assert_eq!(project.enabled("s7"), Some(false));
     assert_eq!(project.text("s7.toml"), plcs);
-    let on = project.apply("s7", json!({"action": "upsert", "params": {"enabled": true}}));
+    let on = project.apply(
+        "s7",
+        json!({"action": "upsert", "params": {"enabled": true}}),
+    );
     assert_eq!(on["applied"], true, "{on}");
     assert_eq!(project.enabled("s7"), Some(true));
     assert_eq!(project.text("s7.toml"), plcs);

@@ -15,7 +15,7 @@ use super::{
     MqttIoDriver,
 };
 use crate::error::RuntimeError;
-use crate::io::IoDriver;
+use crate::io::{params_in_project, IoDriver};
 
 /// The path of the fixture `name` beside these tests, as a TOML string holds it on every system:
 /// - `another-authority.pem`, a certificate of another authority, `CN=another-broker`, which did
@@ -241,6 +241,23 @@ fn a_tls_file_that_cannot_be_read_is_refused() {
             "{key_name}: {error}"
         );
     }
+}
+
+/// A TLS file named by a relative path lies in the folder of the project's files, and one named by
+/// its full path lies there (specification 32 §3). Catches a project that starts only while its
+/// process happens to run in that folder, and a full path that is moved into it.
+#[test]
+fn a_tls_file_named_by_a_relative_path_lies_in_the_project() {
+    let project = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("src/io/mqtt");
+    let key = own_fixture("client-key-sec1.pem");
+    let params = table(&format!(
+        "broker = \"mqtts://127.0.0.1:8883\"\ntls_ca_path = \"tests/another-authority.pem\"\n\
+         tls_client_cert_path = \"tests/client-cert.pem\"\ntls_client_key_path = \"{key}\""
+    ));
+    assert!(MqttIoDriver::validate_params(&params).is_err());
+    let taken = params_in_project("mqtt", &params, &project);
+    assert_eq!(taken["tls_client_key_path"].as_str(), Some(key.as_str()));
+    assert_eq!(MqttIoDriver::validate_params(&taken), Ok(()));
 }
 
 /// A file that does not hold what its key names is refused when the driver is validated and when

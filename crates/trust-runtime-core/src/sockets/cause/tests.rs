@@ -427,6 +427,10 @@ fn a_refusal_names_the_entry_that_is_missing() {
         (Failure::port_in_use(502), None),
         (Failure::not_in_connect(&long, 2000), None),
     ] {
-        assert_eq!(Failure::missing_entry(failure.text()), missing, "{failure:?}");
+        assert_eq!(
+            Failure::missing_entry(failure.text()),
+            missing,
+            "{failure:?}"
+        );
     }
 }

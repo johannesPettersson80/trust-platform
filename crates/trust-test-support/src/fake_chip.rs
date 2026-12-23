@@ -20,6 +20,10 @@ const CREDENTIALS: [(&str, &str, &str); 2] = [
 /// What the chip holds.
 #[derive(Debug, Default)]
 pub struct ChipState {
+    /// Which chip it is.
+    pub runtime_id: String,
+    /// The number of its settings, which every change of them raises.
+    pub sequence: u64,
     /// The settings that it uses, with the credentials.
     pub settings: Value,
     /// The settings that it uses after its next reset.
@@ -69,7 +73,6 @@ impl FakeChip {
     }
 
     /// What it holds now.
-    #[must_use]
     pub fn state(&self) -> MutexGuard<'_, ChipState> {
         self.state.lock().unwrap_or_else(PoisonError::into_inner)
     }
@@ -110,6 +113,7 @@ impl ChipState {
             "status" => Ok(json!({
                 "state": if self.running { "running" } else { "stopped" },
                 "resource": "Controller",
+                "runtime_id": self.runtime_id,
                 "version": "0.48.0",
                 "platform": "esp32c6",
             })),
@@ -117,16 +121,16 @@ impl ChipState {
                 self.running = false;
                 Ok(json!({ "status": "stopping" }))
             }
-            "device.get" => Ok(json!({ "settings": self.reported(), "sequence": 1 })),
-            "device.set" if self.running => Err("the program runs".to_owned()),
-            "device.set" => match &self.refuses {
-                Some(reason) => Err(reason.clone()),
-                None => {
-                    self.next = Some(self.with_kept(params["settings"].clone())?);
-                    Ok(json!({ "status": "stored", "sequence": 2, "applies": "boot" }))
+            "device.get" => Ok(json!({ "settings": self.reported(), "sequence": self.sequence })),
+            "device.set" | "device.reset" if self.running => Err("the program runs".to_owned()),
+            "device.set" => {
+                if let Some(reason) = &self.refuses {
+                    return Err(reason.clone());
                 }
-            },
-            "device.reset" if self.running => Err("the program runs".to_owned()),
+                self.next = Some(self.with_kept(params["settings"].clone())?);
+                self.sequence += 1;
+                Ok(json!({ "status": "stored", "sequence": self.sequence, "applies": "boot" }))
+            }
             "device.reset" => {
                 if let Some(next) = self.next.take() {
                     self.settings = next;
@@ -144,10 +148,7 @@ impl ChipState {
     fn reported(&self) -> Value {
         let mut settings = self.next.clone().unwrap_or_else(|| self.settings.clone());
         for (section, key, mark) in CREDENTIALS {
-            if let Some(section) = settings
-                .pointer_mut(section)
-                .and_then(Value::as_object_mut)
-            {
+            if let Some(section) = settings.pointer_mut(section).and_then(Value::as_object_mut) {
                 let is_set = section.remove(key).is_some();
                 section.insert(mark.to_owned(), json!(is_set));
             }
@@ -163,10 +164,7 @@ impl ChipState {
         let same_network = network(&settings) == network(stored);
         for (section, key, mark) in CREDENTIALS {
             let kept = stored.pointer(&format!("{section}/{key}")).cloned();
-            let Some(table) = settings
-                .pointer_mut(section)
-                .and_then(Value::as_object_mut)
-            else {
+            let Some(table) = settings.pointer_mut(section).and_then(Value::as_object_mut) else {
                 continue;
             };
             if table.remove(mark) != Some(json!(true)) {

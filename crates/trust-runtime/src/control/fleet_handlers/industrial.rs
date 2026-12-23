@@ -31,7 +31,13 @@ pub(super) fn settings(protocol: &str, entry: &toml::Table) -> Option<Value> {
     if protocol == "s7" {
         Some(parse_s7_toml(&alone).ok()?.connections.first()?.settings())
     } else {
-        Some(parse_enip_toml(&alone).ok()?.connections.first()?.settings())
+        Some(
+            parse_enip_toml(&alone)
+                .ok()?
+                .connections
+                .first()?
+                .settings(),
+        )
     }
 }
 
@@ -109,7 +115,9 @@ fn said(link: &ClientLink, shown: bool) -> Option<Value> {
         live["cause"] = json!(cause);
         live["check"] = json!(check);
     }
-    live.as_object().is_some_and(|live| !live.is_empty()).then_some(live)
+    live.as_object()
+        .is_some_and(|live| !live.is_empty())
+        .then_some(live)
 }
 
 /// The variables of a connection with their values, as the other clients report theirs.

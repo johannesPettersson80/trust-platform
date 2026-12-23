@@ -47,7 +47,8 @@ pub struct Computer {
 }
 
 /// Why an address names no computer.
-const NO_COMPUTER: &str = "Enter a host name or an IP address, such as 192.168.1.30. Add its SSH port, \
+const NO_COMPUTER: &str =
+    "Enter a host name or an IP address, such as 192.168.1.30. Add its SSH port, \
                            such as :2222, only when that is not 22.";
 
 impl Computer {
@@ -58,7 +59,9 @@ impl Computer {
     /// The text names no computer.
     pub fn at(typed: &str) -> Result<Self, String> {
         let typed = typed.trim().to_lowercase();
-        let place = typed.rsplit_once('@').map_or(typed.as_str(), |(_, place)| place);
+        let place = typed
+            .rsplit_once('@')
+            .map_or(typed.as_str(), |(_, place)| place);
         let place = match place.parse::<Ipv6Addr>() {
             Ok(address) => format!("[{address}]"),
             Err(_) => place.to_owned(),
@@ -81,7 +84,9 @@ impl Computer {
     pub fn host(&self) -> &str {
         let address = self.address.trim();
         if let Some(bracketed) = address.strip_prefix('[') {
-            return bracketed.split_once(']').map_or(bracketed, |(host, _)| host);
+            return bracketed
+                .split_once(']')
+                .map_or(bracketed, |(host, _)| host);
         }
         match address.split_once(':') {
             Some((host, port)) if !port.contains(':') => host,
@@ -112,7 +117,8 @@ impl Computer {
             (Err(_), Err(_)) => {
                 let name = |text: &str| {
                     let text = text.trim_end_matches('.').to_lowercase();
-                    text.strip_suffix(".local").map_or(text.clone(), str::to_owned)
+                    text.strip_suffix(".local")
+                        .map_or(text.clone(), str::to_owned)
                 };
                 !other.is_empty() && name(own) == name(other)
             }
@@ -244,11 +250,35 @@ pub fn save_computers(project: &Path, computers: &[Computer]) -> Result<(), Stri
     check_computers(computers)?;
     change(project, "", |before, document| {
         if before.computers != computers {
-            let list = (!computers.is_empty()).then(|| json!(computers));
-            set(document, "computers", list);
+            let kept = document.get("computers").and_then(Value::as_array).cloned();
+            let kept = kept.unwrap_or_default();
+            let list: Vec<Value> = (computers.iter().enumerate())
+                .map(|(place, computer)| written(computer, place, computers.len(), &kept))
+                .collect();
+            set(
+                document,
+                "computers",
+                (!list.is_empty()).then(|| json!(list)),
+            );
         }
         Ok(())
     })
+}
+
+/// The entry of `computer`, the one at `place` of `many`: the entry that it has among those `kept` in
+/// the file, with what another version of truST or the user wrote there, else a new one. A computer
+/// whose address changed is at the same place of as many.
+fn written(computer: &Computer, place: usize, many: usize, kept: &[Value]) -> Value {
+    let own = kept
+        .iter()
+        .find(|entry| entry["address"] == computer.address)
+        .or_else(|| kept.get(place).filter(|_| kept.len() == many));
+    let mut entry = own.and_then(Value::as_object).cloned().unwrap_or_default();
+    let fields = json!(computer);
+    for key in ["address", "name", "runtimes"] {
+        set(&mut entry, key, fields.get(key).cloned());
+    }
+    Value::Object(entry)
 }
 
 fn set(table: &mut Map<String, Value>, key: &str, value: Option<Value>) {

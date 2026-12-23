@@ -32,6 +32,8 @@ pub(super) fn runtime_node(runtime_id: &str, inputs: &FleetRuntimeInputs<'_>) ->
     endpoints.extend(service_client_endpoints(runtime_id, inputs.state));
     endpoints.extend(socket_link_endpoints(runtime_id, &inputs.state.traffic));
     endpoints.extend(industrial::live(runtime_id, inputs.industrial));
+    let (saved, unsaved) =
+        saved_clients(inputs.state.project_root.as_deref(), runtime_id, &endpoints);
 
     let metrics = inputs
         .state
@@ -68,8 +70,9 @@ pub(super) fn runtime_node(runtime_id: &str, inputs: &FleetRuntimeInputs<'_>) ->
         health,
         detail: runtime_detail(inputs.state),
         problems: Vec::new(),
-        restart_to_apply: runs_an_unsaved_driver(inputs.io_health, inputs.io_drivers),
+        restart_to_apply: unsaved || runs_an_unsaved_driver(inputs.io_health, inputs.io_drivers),
         endpoints,
+        saved,
         source: Some("self".to_string()),
         last_seen_ms: Some(now_ms()),
     }

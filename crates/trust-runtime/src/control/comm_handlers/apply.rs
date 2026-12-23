@@ -490,6 +490,12 @@ fn load_editable_io_config(path: &Path) -> Result<LoadedIoConfig, RuntimeError> 
 fn io_drivers_from_toml(
     io: &toml::map::Map<String, toml::Value>,
 ) -> Result<Vec<IoDriverConfig>, RuntimeError> {
+    if io.contains_key("driver") && io.contains_key("drivers") {
+        return Err(RuntimeError::IoDriver(SmolStr::new(format!(
+            "invalid io.toml: {}",
+            crate::config::BOTH_DRIVER_FORMS
+        ))));
+    }
     let mut drivers = Vec::new();
     if let Some(driver) = io
         .get("driver")
@@ -650,8 +656,10 @@ fn validate_driver_config(protocol: &str, driver: &IoDriverConfig) -> Vec<CommFi
     if !errors.is_empty() {
         return errors;
     }
+    // The files that the settings name lie where the runtime runs, which may be another computer:
+    // a save checks what the settings say, not the files (specification 32 §3).
     if let Err(error) =
-        IoDriverRegistry::default_registry().validate(driver.name.as_str(), &driver.params)
+        IoDriverRegistry::default_registry().check_text(driver.name.as_str(), &driver.params)
     {
         errors.push(field_error(
             field_from_error(&error.to_string()),

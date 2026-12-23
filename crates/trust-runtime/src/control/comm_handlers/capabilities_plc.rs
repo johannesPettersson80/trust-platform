@@ -27,7 +27,11 @@ pub(super) fn plc_client_capability(
     let readings: Vec<_> = links
         .iter()
         .filter_map(|link| {
-            let name = link.reading.name.strip_prefix(protocol)?.strip_prefix(':')?;
+            let name = link
+                .reading
+                .name
+                .strip_prefix(protocol)?
+                .strip_prefix(':')?;
             Some((name, &link.reading))
         })
         .collect();
@@ -139,7 +143,10 @@ mod tests {
                 "press: Cannot connect to 192.0.2.20:102",
             ),
             (
-                Some(vec![oven.clone(), press(LinkState::Degraded, Some("DB1.DBD4"))]),
+                Some(vec![
+                    oven.clone(),
+                    press(LinkState::Degraded, Some("DB1.DBD4")),
+                ]),
                 CommHealth::Degraded,
                 true,
                 "press: DB1.DBD4",
@@ -167,7 +174,11 @@ mod tests {
             assert_eq!(status.detail, detail);
             assert_eq!(status.health, health, "{detail}");
             assert_eq!(status.configured, configured, "{detail}");
-            assert_eq!(status.operational, health == CommHealth::Connected, "{detail}");
+            assert_eq!(
+                status.operational,
+                health == CommHealth::Connected,
+                "{detail}"
+            );
         }
     }
 }

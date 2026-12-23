@@ -241,6 +241,7 @@ pub(super) fn discovered_runtime(
         problems: Vec::new(),
         restart_to_apply: false,
         endpoints,
+        saved: Vec::new(),
         source: Some("discovery".to_string()),
         last_seen_ms: Some(discovery_last_seen_ms(entry)),
     }

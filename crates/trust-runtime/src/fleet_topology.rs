@@ -198,14 +198,18 @@ pub struct FleetRuntime {
     /// is `refused`: it would not start with them.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub problems: Vec<FleetProblem>,
-    /// Whether its program runs an I/O driver that its files do not hold any more, because the
-    /// driver was changed, turned off or removed since the program started: a restart takes the
-    /// files over.
+    /// Whether its program runs an I/O driver or a client's connection that its files do not hold
+    /// any more, because it was changed, turned off or removed since the program started: a restart
+    /// takes the files over.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub restart_to_apply: bool,
     /// The runtime's connections and services.
     #[serde(default)]
     pub endpoints: Vec<FleetEndpoint>,
+    /// The connections of its S7, EtherNet/IP, ADS and OPC UA clients as its files hold them, while
+    /// the program does not use all of them yet: a restart takes them over.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub saved: Vec<FleetEndpoint>,
     /// Where the facts come from.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub source: Option<String>,

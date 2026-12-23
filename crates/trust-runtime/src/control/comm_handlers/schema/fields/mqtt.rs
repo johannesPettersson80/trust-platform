@@ -61,7 +61,8 @@ pub(in crate::control::comm_handlers::schema) fn mqtt_fields() -> Vec<CommFieldS
             "boolean",
             json!(false),
             false,
-            "Encrypts the connection with TLS. The broker must offer it, most often at port 8883.",
+            "Encrypts the connection with TLS. The broker must offer it, most often at port 8883, and \
+             its CA certificate is needed.",
         ),
         field(
             "allow_insecure_remote",
@@ -105,7 +106,8 @@ pub(in crate::control::comm_handlers::schema) fn mqtt_fields() -> Vec<CommFieldS
             "path",
             json!(""),
             false,
-            "The file that proves who the broker is. Left empty, the certificates of the computer do.",
+            "The PEM file that proves who the broker is. Needed for Encrypt. A relative path starts in \
+             the project folder.",
         ))),
         advanced(optional(field(
             "tls_client_cert_path",

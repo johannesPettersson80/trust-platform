@@ -219,17 +219,13 @@ fn held(address: SocketAddr) -> bool {
 
 /// `address`, which ends with a port, with `port` in its place.
 fn with_port(address: &str, port: u16) -> String {
-    let host = address
-        .rsplit_once(':')
-        .map_or(address, |(host, _)| host);
+    let host = address.rsplit_once(':').map_or(address, |(host, _)| host);
     format!("{host}:{port}")
 }
 
 /// Writes `values` at their keys in the entry of the runtime `name`, each comment kept.
 fn set_entry(document: &mut DocumentMut, name: &str, values: Vec<(&str, Value)>) -> Option<()> {
-    let named = |entry: &dyn TableLike| {
-        entry.get("name").and_then(Item::as_str) == Some(name)
-    };
+    let named = |entry: &dyn TableLike| entry.get("name").and_then(Item::as_str) == Some(name);
     let entry: &mut dyn TableLike = match document.get_mut("runtime")? {
         Item::ArrayOfTables(entries) => entries.iter_mut().find(|entry| named(*entry))?,
         Item::Value(Value::Array(entries)) => entries

@@ -140,8 +140,9 @@ pub(super) fn start(usb: &str, wishes: &Wishes, report: &Report) -> anyhow::Resu
             settings["control"]["token"] = json!(new);
             token = Some(new);
         }
-        device::store_and_restart(&mut client, &settings)
-            .map_err(|error| anyhow!("truST is on the chip, but it refused its settings: {error}"))?;
+        device::store_and_restart(&mut client, &settings).map_err(|error| {
+            anyhow!("truST is on the chip, but it refused its settings: {error}")
+        })?;
         drop(client);
         thread::sleep(RESTART_PAUSE);
         (client, status) = device::connect_when_started(&endpoint, token.as_deref(), START_WAIT)
@@ -198,7 +199,11 @@ fn joined(client: &mut ControlClient) -> Result<Result<String, String>, ControlE
             }) => return Ok(Ok(format!("{address}:{port}"))),
             Some(network) => reason = network.error.or(reason),
         }
-        let patience = if reason.is_some() { RETRY_WAIT } else { JOIN_WAIT };
+        let patience = if reason.is_some() {
+            RETRY_WAIT
+        } else {
+            JOIN_WAIT
+        };
         if start.elapsed() >= patience {
             return Ok(Err(
                 reason.unwrap_or_else(|| "the network gave it no address".to_owned())

@@ -481,7 +481,13 @@ fn a_connection_that_ends_is_closed_and_opened_again_after_the_retry_time() {
 #[test]
 fn a_connection_that_only_writes_sees_that_the_controller_is_gone() {
     let controller = Controller::start(0);
-    controller.add("Setpoint", DataType::Atomic(code::DINT), 4, dints(&[10]), true);
+    controller.add(
+        "Setpoint",
+        DataType::Atomic(code::DINT),
+        4,
+        dints(&[10]),
+        true,
+    );
     let point = dint_point("setpoint", "setpoint_quality", "Setpoint", Access::Write);
     let timing = Timing {
         retry: 60_000,

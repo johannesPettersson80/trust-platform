@@ -6,6 +6,8 @@ use serde_json::json;
 
 use super::*;
 
+mod certificates;
+
 static NEXT_PROJECT_ID: AtomicU64 = AtomicU64::new(0);
 
 fn project(label: &str) -> PathBuf {

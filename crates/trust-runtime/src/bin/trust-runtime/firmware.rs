@@ -49,13 +49,12 @@ pub fn run_firmware(action: FirmwareAction) -> anyhow::Result<()> {
             json,
         } => {
             let report = Report::new(json);
-            let installed = Wishes::ask(name, wifi, |ssid| report.password(ssid)).and_then(
-                |wishes| {
+            let installed =
+                Wishes::ask(name, wifi, |ssid| report.password(ssid)).and_then(|wishes| {
                     let port = install(&chip, port, folder, reset_settings, &report)?;
                     let reached = setup::start(&format!("serial://{port}"), &wishes, &report)?;
                     Ok((port, reached))
-                },
-            );
+                });
             match &installed {
                 Ok((port, reached)) => report.end(&chip, port, reached),
                 // The error output says it too.
@@ -88,7 +87,10 @@ impl Report {
     /// The step `name`, which starts now.
     fn step(&self, name: &'static str, text: &str) {
         self.step.set(name);
-        self.line(text, &json!({"step": name, "state": "started", "text": text}));
+        self.line(
+            text,
+            &json!({"step": name, "state": "started", "text": text}),
+        );
     }
 
     /// The bytes of the firmware that the chip holds so far.
@@ -340,7 +342,10 @@ fn install(
         other => bail!("truST cannot install firmware on {other} through its boot loader yet"),
     };
     let model = &file.identity.model;
-    report.step(INSTALL, &format!("Installing truST on the {model} at {name}"));
+    report.step(
+        INSTALL,
+        &format!("Installing truST on the {model} at {name}"),
+    );
     let serial = opened(&name).map_err(|error| not_opened(&name, &error))?;
     let connection = Connection::new(
         serial,
@@ -349,8 +354,8 @@ fn install(
         ResetBeforeOperation::DefaultReset,
         115_200,
     );
-    let mut flasher = Flasher::connect(connection, true, true, false, Some(target), None)
-        .map_err(|error| {
+    let mut flasher =
+        Flasher::connect(connection, true, true, false, Some(target), None).map_err(|error| {
             anyhow!(
                 "the {model} at {name} did not answer. Hold its BOOT button, press RESET, let go \
                  of BOOT, then try again. ({error})"
@@ -369,7 +374,10 @@ fn install(
             .map_err(|error| anyhow!("erase the device settings: {error}"))?;
     }
     if !settings.is_empty() {
-        report.step(INSTALL, "The chip forgot its settings, its token and its pairings");
+        report.step(
+            INSTALL,
+            "The chip forgot its settings, its token and its pairings",
+        );
     }
     flasher
         .write_bins_to_flash(&segments, &mut Progress::new(&parts, report))

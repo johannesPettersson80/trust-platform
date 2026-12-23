@@ -337,8 +337,8 @@ fn known_addresses(hosts: Vec<String>) -> Result<Vec<String>, SearchError> {
     for host in hosts {
         let host = host.trim();
         // An IPv6 address without a port needs no brackets.
-        let known = host.parse::<Ipv6Addr>().is_ok()
-            || authority_host_and_port(host, "search").is_ok();
+        let known =
+            host.parse::<Ipv6Addr>().is_ok() || authority_host_and_port(host, "search").is_ok();
         if !known {
             return Err(SearchError::Invalid(format!(
                 "targets.hosts: '{host}' is not a host name or IP address with an optional port"
