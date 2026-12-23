@@ -677,7 +677,7 @@ impl OpcUaClientTransport for OpcUaWireClientTransport {
         let write_values = values
             .iter()
             .map(|(point, value)| {
-                let mapped = map_iec_value(value).ok_or_else(|| {
+                let mapped = map_point_value(point.data_type, value).ok_or_else(|| {
                     OpcUaClientBridgeError::validation(format!(
                         "OPC UA point '{}' has unsupported value {value:?}",
                         point.var

@@ -74,8 +74,9 @@ fn the_lists_of_connections_and_points_are_required() {
             "- **`access`** · text: `\"read\"` or `\"read_write\"`. Default: `\"read\"`.",
             "- **`node_id`** · text · required: The node's ID on the server, such as \
              `ns=2;s=Line1.Temperature` or `ns=3;i=1001`.",
-            "- **`type`** · text · required: `\"bool\"`, `\"int\"`, `\"dint\"`, `\"lint\"`, \
-             `\"uint\"`, `\"udint\"`, `\"ulint\"`, `\"real\"`, `\"lreal\"` or `\"string\"`.",
+            "- **`type`** · text · required: `\"bool\"`, `\"sint\"`, `\"int\"`, `\"dint\"`, \
+             `\"lint\"`, `\"usint\"`, `\"uint\"`, `\"udint\"`, `\"ulint\"`, `\"real\"`, `\"lreal\"` \
+             or `\"string\"`.",
             "- **`var`** · text · required: The global variable of the program that the node \
              binds, which the program declares with a type that fits `type`.",
             "- **`writable`** · `true` or `false`: The older form of `access`: `true` is \
@@ -131,20 +132,26 @@ fn a_points_type_and_access_say_what_they_take() {
              The case does not matter.",
             "**Values**",
             "- **`\"bool\"`**: Boolean, for a `BOOL` variable. Also written `boolean`.",
-            "- **`\"int\"`**: 16-bit integer, for an `INT` variable. Also written `int16`.",
+            "- **`\"sint\"`**: 8-bit integer, for a `SINT` variable. Also written `sbyte` or \
+             `int8`.",
+            "- **`\"int\"`**: 16-bit integer, for an `INT` or a `SINT` variable. Also written \
+             `int16`.",
             "- **`\"dint\"`**: 32-bit integer, for a `DINT` variable. Also written `int32`.",
             "- **`\"lint\"`**: 64-bit integer, for a `LINT` variable. Also written `int64`.",
-            "- **`\"uint\"`**: Unsigned 16-bit integer, for a `UINT` variable. Also written \
-             `uint16`.",
-            "- **`\"udint\"`**: Unsigned 32-bit integer, for a `UDINT` variable. Also written \
-             `uint32`.",
-            "- **`\"ulint\"`**: Unsigned 64-bit integer, for a `ULINT` variable. Also written \
-             `uint64`.",
+            "- **`\"usint\"`**: Unsigned 8-bit integer, for a `USINT` or a `BYTE` variable. Also \
+             written `byte` or `uint8`.",
+            "- **`\"uint\"`**: Unsigned 16-bit integer, for a `UINT`, `USINT`, `WORD` or `BYTE` \
+             variable. Also written `uint16`.",
+            "- **`\"udint\"`**: Unsigned 32-bit integer, for a `UDINT` or a `DWORD` variable. Also \
+             written `uint32`.",
+            "- **`\"ulint\"`**: Unsigned 64-bit integer, for a `ULINT` or an `LWORD` variable. Also \
+             written `uint64`.",
             "- **`\"real\"`**: 32-bit floating point, for a `REAL` variable. Also written `float` \
              or `float32`.",
             "- **`\"lreal\"`**: 64-bit floating point, for an `LREAL` variable. Also written \
              `double` or `float64`.",
-            "- **`\"string\"`**: Text, for a `STRING` variable.",
+            "- **`\"string\"`**: Text, for a `STRING`, `WSTRING`, `CHAR` or `WCHAR` variable, or the \
+             name of an enumeration's value.",
         ])
     );
     assert_eq!(

@@ -79,18 +79,29 @@ node before it reports the point good.
 | `type` | Also written | Server type | Program variable |
 | --- | --- | --- | --- |
 | `bool` | `boolean` | Boolean | `BOOL` |
-| `int` | `int16` | Int16 | `INT` |
+| `sint` | `sbyte`, `int8` | SByte | `SINT` |
+| `int` | `int16` | Int16 | `INT`, `SINT` |
 | `dint` | `int32` | Int32 | `DINT` |
 | `lint` | `int64` | Int64 | `LINT` |
-| `uint` | `uint16` | UInt16 | `UINT` |
-| `udint` | `uint32` | UInt32 | `UDINT` |
-| `ulint` | `uint64` | UInt64 | `ULINT` |
+| `usint` | `byte`, `uint8` | Byte | `USINT`, `BYTE` |
+| `uint` | `uint16` | UInt16 | `UINT`, `USINT`, `WORD`, `BYTE` |
+| `udint` | `uint32` | UInt32 | `UDINT`, `DWORD` |
+| `ulint` | `uint64` | UInt64 | `ULINT`, `LWORD` |
 | `real` | `float`, `float32` | Float | `REAL` |
 | `lreal` | `double`, `float64` | Double | `LREAL` |
-| `string` | | String | `STRING` |
+| `string` | | String | `STRING`, `WSTRING`, `CHAR`, `WCHAR`, an enumeration |
 
-The case of a type does not matter. When the runtime starts, it checks that each
-point's variable exists and has a type that matches the point's.
+The case of a type does not matter. A node takes values of its own type alone, so a `read_write`
+point on a node of the type SByte or Byte needs `sint` or `usint`; an `int` or a `uint` point reads
+such a node, too. When the runtime starts, it checks that each point's variable exists and has a
+type that matches the point's; a subrange, such as `INT (0..100)`, counts as its base type.
+
+A variable that cannot hold a value keeps its own, and the point reports a fault
+with the reason until a value fits: 300 for a `BYTE`, a number outside a subrange,
+or a text of two characters for a `CHAR`. An enumeration takes the name of one of
+its values, such as `Running`, in any case. A text longer than the variable's
+`STRING` is cut to its length, and a text that is null at the server is an empty
+one.
 
 ## Reading, Writing and Staleness
 
@@ -105,8 +116,8 @@ and their variables keep their last values. The next notification makes them
 live again.
 
 A `read_write` point writes the variable's value to the node whenever the value
-changes. A `real` or `lreal` value that is not finite is never sent; the point
-reports a fault instead.
+changes; a value that came from the node is not sent back. A `real` or `lreal`
+value that is not finite is never sent; the point reports a fault instead.
 
 ## Certificates
 

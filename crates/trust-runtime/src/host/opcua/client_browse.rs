@@ -258,8 +258,10 @@ fn variable_metadata(session: &Session, node_id: NodeId) -> (String, String, boo
 fn opcua_data_type_for_apply(data_type_id: &str) -> Option<&'static str> {
     match data_type_id {
         "i=1" | "ns=0;i=1" => Some("bool"),
-        "i=2" | "ns=0;i=2" | "i=4" | "ns=0;i=4" => Some("int16"),
-        "i=3" | "ns=0;i=3" | "i=5" | "ns=0;i=5" => Some("uint16"),
+        "i=2" | "ns=0;i=2" => Some("sbyte"),
+        "i=3" | "ns=0;i=3" => Some("byte"),
+        "i=4" | "ns=0;i=4" => Some("int16"),
+        "i=5" | "ns=0;i=5" => Some("uint16"),
         "i=6" | "ns=0;i=6" => Some("int32"),
         "i=7" | "ns=0;i=7" => Some("uint32"),
         "i=8" | "ns=0;i=8" => Some("int64"),

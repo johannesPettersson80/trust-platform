@@ -41,3 +41,20 @@ fn a_subranges_value_is_represented_as_one_of_its_base_type() {
         assert_eq!(codec.decode(Value::Word(0xFFFD)), Ok(Value::Int(-3)));
     }
 }
+
+/// Specification 44 §5.8: a variable's type and an array's element type may be an alias. In the test
+/// image `Mode` is `(Idle := 1, Stopped := -3)`, `State` an alias of it and `States` two values of
+/// `State`: each is the enumeration `Mode`. The subrange `Level` is none. truST's own build writes no
+/// alias for such a variable, so only an image like this one shows it. Catches a protocol client's
+/// point on it that takes neither the number nor the name of a value.
+#[test]
+fn an_enumeration_is_found_through_aliases_and_an_arrays_elements() {
+    let bytes = variables::image();
+    let image = Image::parse(&bytes).expect("the image parses");
+    for of in [variables::MODE, variables::STATE, variables::STATES] {
+        let found = super::type_enumeration(&image, of).expect("an enumeration");
+        assert_eq!(found.type_name, "Mode");
+        assert_eq!(found.variants, [("Idle".into(), 1), ("Stopped".into(), -3)]);
+    }
+    assert!(super::type_enumeration(&image, variables::LEVEL).is_none());
+}

@@ -101,7 +101,10 @@ pub(super) fn queue_output(
     {
         return;
     }
-    shared.queue_write(binding.point.point_name.clone(), value.clone());
+    shared.queue_write(
+        binding.point.point_name.clone(),
+        binding.device_value(&value),
+    );
     previous.insert(binding.point.point_name.clone(), value);
 }
 
@@ -121,6 +124,7 @@ mod tests {
                 notification_mode: crate::ads::AdsNotificationMode::OnChange,
                 allow_retain_read: false,
             },
+            enumeration: None,
             target: BoundGlobal("probe_depth".into()),
             quality_target: None,
             retain: false,

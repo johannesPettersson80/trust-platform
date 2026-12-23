@@ -3,6 +3,26 @@ pub struct OpcUaClientBinding {
     pub point: OpcUaClientPointConfig,
     /// The global the point reads into or writes from.
     pub target: crate::runtime::BoundGlobal,
+    /// The shape of the global's declared type, whose value a sample becomes.
+    pub shape: trust_runtime_core::native::memory::TypeShape,
+    /// The names and numbers of the global's enumeration.
+    pub enumeration: Option<trust_runtime_core::io_image::IoEnumBinding>,
+}
+
+impl OpcUaClientBinding {
+    /// What the global takes of `sample`, the last value that the server gave.
+    ///
+    /// # Errors
+    ///
+    /// The reason, for a value that the global's type does not have, and for none.
+    fn program_value(&self, sample: Option<&Value>) -> Result<Value, String> {
+        let var = &self.point.var;
+        let value = sample.cloned().ok_or_else(|| {
+            format!("OPC UA cache has connected status without a value for '{var}'")
+        })?;
+        client_samples::declared_value(value, &self.shape, self.enumeration.as_ref())
+            .map_err(|why| format!("OPC UA input '{var}': {why}"))
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -128,38 +148,29 @@ impl OpcUaClientBridge {
             if status.state != OpcUaClientConnectionState::Connected {
                 continue;
             }
-            let Some(value) = snapshot.values.get(binding.point.var.as_str()).cloned() else {
-                self.shared.set_point_status(
-                    &binding.point,
-                    OpcUaClientConnectionState::Faulted,
-                    Some(now_ms),
-                    None,
-                    format!(
-                        "OPC UA cache has connected status without a value for '{}'",
-                        binding.point.var
-                    ),
-                );
-                continue;
-            };
-            if let Err(error) = port.write(&binding.target, value.clone()) {
-                self.shared.set_point_status(
-                    &binding.point,
-                    OpcUaClientConnectionState::Faulted,
-                    Some(now_ms),
-                    None,
-                    format!(
-                        "Failed to write OPC UA input '{}': {} ({})",
-                        binding.point.var,
-                        error,
-                        error.stable_code()
-                    ),
-                );
-                client_cycle_port::propagate_execution_error(error)?;
+            let var = &binding.point.var;
+            let sample = snapshot.values.get(var.as_str());
+            let mut failure = None;
+            let taken = binding.program_value(sample).and_then(|value| {
+                port.write(&binding.target, value).map_err(|error| {
+                    let code = error.stable_code();
+                    let why = format!("Failed to write OPC UA input '{var}': {error} ({code})");
+                    failure = Some(error);
+                    why
+                })
+            });
+            if let Err(why) = taken {
+                self.shared
+                    .refuse_sample(&binding.point, sample, now_ms, why);
+                failure.map_or(Ok(()), client_cycle_port::propagate_execution_error)?;
                 continue;
             }
-            if binding.point.access.can_write() {
+            // What the global holds now, a text cut to its length too, is no output of the program.
+            if binding.point.access.can_write()
+                && let Ok(held) = port.read(&binding.target)
+            {
                 self.last_queued_values
-                    .insert(binding.point.var.clone(), value);
+                    .insert(binding.point.var.clone(), held);
             }
         }
         Ok(())
@@ -216,7 +227,9 @@ pub fn resolve_compiled_opcua_client_bindings(
         validate_opcua_client_global(connection, point, &global)?;
         bindings.push(OpcUaClientBinding {
             point: point.clone(),
+            enumeration: program.enumeration(global.symbol),
             target: crate::runtime::BoundGlobal(global.name),
+            shape: global.shape,
         });
     }
     Ok(bindings)
@@ -243,14 +256,14 @@ fn validate_opcua_client_bindings(
     Ok(())
 }
 
-/// Whether `global` fits the point: the OPC UA type of its values is the point's, the point is
+/// Whether `global` fits the point: its type is one that the point's type binds, the point is
 /// readable, and the global takes values.
 fn validate_opcua_client_global(
     connection: &OpcUaClientConnectionConfig,
     point: &OpcUaClientPointConfig,
     global: &crate::runtime::NamedVariable,
 ) -> Result<(), RuntimeError> {
-    let Some(data_type) = map_iec_shape(&global.shape) else {
+    if map_iec_shape(&global.shape).is_none() {
         return Err(RuntimeError::InvalidConfig(
             format!(
                 "OPC UA client connection '{}': global '{}' is {}, whose values no OPC UA point takes",
@@ -258,14 +271,14 @@ fn validate_opcua_client_global(
             )
             .into(),
         ));
-    };
-    if data_type != point.data_type {
+    }
+    if !point_fits_shape(point.data_type, &global.shape) {
         return Err(RuntimeError::InvalidConfig(
             format!(
                 "OPC UA client connection '{}': global '{}' is {}, but point expects {}",
                 connection.name,
                 point.var,
-                data_type.as_config_value(),
+                global.type_name,
                 point.data_type.as_config_value()
             )
             .into(),

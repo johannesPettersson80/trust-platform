@@ -99,6 +99,23 @@ impl AdsSharedCache {
             .insert(point_name.to_string(), quality);
     }
 
+    /// Gives the point the quality `error` for `sample`, which its global did not take. A value that
+    /// the device gave meanwhile keeps its own quality: a point that only reports changes might never
+    /// give it again.
+    pub(super) fn refuse_sample(
+        &self,
+        point_name: &str,
+        sample: Option<&Value>,
+        error: &PointQuality,
+    ) {
+        let mut guard = self.inner.lock().unwrap_or_else(|err| err.into_inner());
+        if guard.values.get(point_name) == sample {
+            guard
+                .qualities
+                .insert(point_name.to_string(), error.clone());
+        }
+    }
+
     pub(super) fn revoke_good_authority(&self, point_names: &[&str], detail: &str) {
         let mut guard = self.inner.lock().unwrap_or_else(|err| err.into_inner());
         for point_name in point_names {

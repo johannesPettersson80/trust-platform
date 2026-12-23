@@ -628,6 +628,8 @@ fn to_wire_security_mode(mode: OpcUaMessageSecurityMode) -> ::opcua::types::Mess
 fn to_wire_variant(value: &OpcUaVariant) -> ::opcua::types::Variant {
     match value {
         OpcUaVariant::Boolean(value) => ::opcua::types::Variant::Boolean(*value),
+        OpcUaVariant::SByte(value) => ::opcua::types::Variant::SByte(*value),
+        OpcUaVariant::Byte(value) => ::opcua::types::Variant::Byte(*value),
         OpcUaVariant::Int16(value) => ::opcua::types::Variant::Int16(*value),
         OpcUaVariant::Int32(value) => ::opcua::types::Variant::Int32(*value),
         OpcUaVariant::Int64(value) => ::opcua::types::Variant::Int64(*value),
@@ -644,6 +646,8 @@ fn to_wire_variant(value: &OpcUaVariant) -> ::opcua::types::Variant {
 fn from_wire_variant(value: &::opcua::types::Variant) -> Option<OpcUaVariant> {
     match value {
         ::opcua::types::Variant::Boolean(value) => Some(OpcUaVariant::Boolean(*value)),
+        ::opcua::types::Variant::SByte(value) => Some(OpcUaVariant::SByte(*value)),
+        ::opcua::types::Variant::Byte(value) => Some(OpcUaVariant::Byte(*value)),
         ::opcua::types::Variant::Int16(value) => Some(OpcUaVariant::Int16(*value)),
         ::opcua::types::Variant::Int32(value) => Some(OpcUaVariant::Int32(*value)),
         ::opcua::types::Variant::Int64(value) => Some(OpcUaVariant::Int64(*value)),
@@ -652,7 +656,10 @@ fn from_wire_variant(value: &::opcua::types::Variant) -> Option<OpcUaVariant> {
         ::opcua::types::Variant::UInt64(value) => Some(OpcUaVariant::UInt64(*value)),
         ::opcua::types::Variant::Float(value) => Some(OpcUaVariant::Float(*value)),
         ::opcua::types::Variant::Double(value) => Some(OpcUaVariant::Double(*value)),
-        ::opcua::types::Variant::String(value) => Some(OpcUaVariant::String(value.to_string())),
+        // A null text is an empty one; the library would show it as `[null]`.
+        ::opcua::types::Variant::String(value) => Some(OpcUaVariant::String(
+            value.value().clone().unwrap_or_default(),
+        )),
         _ => None,
     }
 }

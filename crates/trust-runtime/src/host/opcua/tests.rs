@@ -4,8 +4,52 @@ use crate::value::{EnumValue, Value};
 use smol_str::SmolStr;
 
 mod client_contracts;
+#[cfg(feature = "opcua-wire")]
+mod one_byte_nodes;
 mod subscription_freshness;
 mod worker_integrity;
+
+/// Specification 11, OPC UA client points: a value of one byte keeps its type in both directions. A
+/// client that reads it as a 16-bit integer marks every such point faulted, and one that writes it
+/// so is refused by the server, as controllers with `BYTE` and `SINT` variables showed.
+#[test]
+fn a_client_reads_and_writes_values_of_one_byte() {
+    for (data_type, sent, value) in [
+        (
+            OpcUaDataType::SByte,
+            OpcUaVariant::SByte(-128),
+            Value::SInt(-128),
+        ),
+        (
+            OpcUaDataType::Byte,
+            OpcUaVariant::Byte(255),
+            Value::USInt(255),
+        ),
+    ] {
+        assert_eq!(
+            value_from_opcua_variant(data_type, sent.clone()).expect("the node's own type"),
+            value
+        );
+        assert_eq!(
+            map_point_value(data_type, &value),
+            Some(OpcUaValue {
+                data_type,
+                value: sent,
+            })
+        );
+    }
+    // A project that names the next wider type reads the node too.
+    assert_eq!(
+        value_from_opcua_variant(OpcUaDataType::Int16, OpcUaVariant::SByte(-128)).expect("INT"),
+        Value::Int(-128)
+    );
+    assert_eq!(
+        value_from_opcua_variant(OpcUaDataType::UInt16, OpcUaVariant::Byte(255)).expect("UINT"),
+        Value::UInt(255)
+    );
+    // The sign would get lost.
+    assert!(value_from_opcua_variant(OpcUaDataType::UInt16, OpcUaVariant::SByte(-1)).is_err());
+}
 
 #[test]
 fn maps_scalar_numeric_and_string_types() {
@@ -903,6 +947,8 @@ fn opcua_bindings(
             OpcUaClientBinding {
                 point: point.clone(),
                 target: crate::runtime::BoundGlobal(point.var.clone()),
+                shape: trust_runtime_core::native::memory::TypeShape::Other,
+                enumeration: None,
             }
         })
         .collect()

@@ -83,7 +83,7 @@ pub(super) fn queue_output(
 ) -> Result<(), OpcUaClientBridgeError> {
     if previous
         .get(binding.point.var.as_str())
-        .is_some_and(|last| last == &value)
+        .is_some_and(|last| same_for_the_node(last, &value))
     {
         return Ok(());
     }
@@ -105,8 +105,20 @@ pub(super) fn queue_output(
     Ok(())
 }
 
+/// Whether the node gets the same for `one` as for `other`. An enumeration's value goes out as its
+/// name, and a changed program can have another name for the number.
+fn same_for_the_node(one: &Value, other: &Value) -> bool {
+    let name = |value: &Value| match value {
+        Value::Enum(value) => Some(value.variant_name().clone()),
+        _ => None,
+    };
+    one == other && name(one) == name(other)
+}
+
 #[cfg(test)]
 mod tests {
+    use trust_runtime_core::native::memory::TypeShape;
+
     use super::*;
     use crate::runtime::NamedGlobals;
 
@@ -129,6 +141,8 @@ mod tests {
         let bridge = OpcUaClientBridge::new(vec![OpcUaClientBinding {
             point: point.clone(),
             target,
+            shape: TypeShape::Other,
+            enumeration: None,
         }])
         .unwrap();
         bridge
