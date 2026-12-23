@@ -15,6 +15,7 @@ fn qualified_live_write_commits_one_generation_and_preserves_readonly_rejection(
             notification_mode: AdsNotificationMode::OnChange,
             allow_retain_read: false,
         },
+        enumeration: None,
         target: BoundGlobal("point".into()),
         quality_target: None,
         retain: false,

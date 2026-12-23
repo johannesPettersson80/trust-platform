@@ -926,8 +926,9 @@ The server value projection takes `BOOL` as an OPC UA Boolean; `SINT` and `INT`
 as Int16, `DINT` as Int32 and `LINT` as Int64; `USINT`, `UINT`, `BYTE` and
 `WORD` as UInt16, `UDINT` and `DWORD` as UInt32, and `ULINT` and `LWORD` as
 UInt64; `REAL` as Float and `LREAL` as Double; and `STRING`, `WSTRING`, `CHAR`
-and `WCHAR` as String. A declared enum, also a type of named values (IEC
-61131-3 §6.4.4.3), exports its selected variant name as an OPC UA String.
+and `WCHAR` as String. An enumeration exports its selected value's name as an
+OPC UA String; a type of named values (IEC 61131-3 §6.4.4.3), whose variable may
+hold a number without a name, is its base type (specification 02 §3.2).
 Null, references, time and date values, arrays,
 structures, and other unsupported runtime values are omitted rather than
 invented as another scalar type. (Until 12 December 2026, checklist G657, this
@@ -1395,6 +1396,30 @@ means read access. Access accepts `read`, `write`, and
 rule. Read and read/write points are supported, while write-only points are
 rejected because the runtime requires read evidence before reporting green
 status. A point whose variable is a constant refuses the start.
+
+A point takes a global of every type that the server value projection above
+gives the point's type, and any other global refuses the start: an `int` point
+fills a `SINT` or an `INT`; a `uint` point a `USINT`, a `UINT`, a `BYTE` or a
+`WORD`; a `udint` point a `UDINT` or a `DWORD`; a `ulint` point a `ULINT` or an
+`LWORD`; a `string` point a `STRING`, a `WSTRING`, a `CHAR`, a `WCHAR` or an
+enumeration; and each other point the type of its name. A subrange and a type of
+named values count as their base type. The global takes the sample as a value of
+its own type: a number as the same number, a bit string its bits, a `CHAR` or a
+`WCHAR` the text's one character, and an enumeration the value of the name that
+the text gives, compared without regard to case. A sample that the type has no
+value for, such as 300 for a `BYTE`, a text of two characters for a `CHAR` or a
+name that the enumeration does not declare, faults the point with the reason and
+leaves the global, until a later sample fits. A text longer than its `STRING` or
+`WSTRING` is cut to the declared length, and a null text is an empty one. A
+`read_write` point does not write to the node the value that the global took from
+a sample, a cut text among them. An enumeration goes to the node as its value's
+name, and so does a new name that an online change gives the same number.
+
+(Until 23 December 2026, checklist G909, a point on a global of the types `SINT`,
+`USINT`, `BYTE`, `WORD`, `DWORD`, `LWORD`, `WSTRING`, `CHAR`, `WCHAR` or of an
+enumeration started and wrote the global's value to the node, but never gave the
+program a sample, a `read_write` point on a `STRING` sent a cut text back to the
+node, and a null text gave the program the six characters `[null]`.)
 
 The OPC UA client is one OPC UA application with one identity. Each session
 that it opens, for a connection of `opcua_client.toml`, for `comm.test`, for
@@ -6655,9 +6680,9 @@ descriptors are:
   dimension's declared bounds, `ARRAY [0..1,1..2] OF DINT` for two
   dimensions, and the bytes of all its elements.
 
-A `WSTRING`, `CHAR`, `WCHAR`, enum (also a type of named values, IEC 61131-3
-§6.4.4.3), time or date value, array of arrays, structure, reference or
-instance has none. A symbol is always readable and becomes writable only when
+A type of named values (IEC 61131-3 §6.4.4.3) is described as its base type, as
+a subrange is. A `WSTRING`, `CHAR`, `WCHAR`, enumeration, time or date value,
+array of arrays, structure, reference or instance has none. A symbol is always readable and becomes writable only when
 both the global write gate and a writable glob authorize it. A global whose
 type has no supported descriptor is omitted without suppressing supported
 sibling symbols.
@@ -6897,6 +6922,19 @@ after the scan it takes the globals of the writing points. So a program sees eac
 value with its quality, and a cycle trace holds both (specification 48 RU-59). A
 constant takes neither: one that a reading point or a quality would fill refuses
 the start, naming it.
+
+A global of an enumeration takes a point of an integer type of its size, and an
+array of an enumeration a point of such an array: the device exchanges the number
+of the enumeration's value. A number that the device gives becomes the value that
+the enumeration declares for it, and the program's value goes out as its number,
+in both directions with the same bits, whether the point's type is signed or not.
+A number that the enumeration does not declare, also in one element of an array,
+gives the point the quality error with the reason and leaves the global, until a
+later sample fits. The program sees that error in `<name>_quality` in the same
+scan, as for every value that the global does not take, such as one outside a
+subrange. (Until 23 December 2026, checklist G908, a point on an enumeration
+started and exchanged no value, and a value that a subrange does not have showed
+the program the quality good in the scan that refused it.)
 
 Secure transport remains an unresolved product decision: the configuration
 schema currently recognizes a reserved `secure` value while the implemented

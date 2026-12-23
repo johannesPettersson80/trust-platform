@@ -310,6 +310,7 @@ pub(super) fn binding(point: AdsPointConfig) -> AdsBinding {
     AdsBinding {
         target: BoundGlobal(point.point_name.as_str().into()),
         point,
+        enumeration: None,
         quality_target: None,
         retain: false,
     }

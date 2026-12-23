@@ -358,6 +358,26 @@ impl OpcUaSharedClientCache {
         status.detail = detail;
     }
 
+    /// Faults the point with the reason `why` for `sample`, which its global did not take. A value
+    /// that the server gave meanwhile keeps its point live: a node that only reports changes might
+    /// never give it again.
+    fn refuse_sample(
+        &self,
+        point: &OpcUaClientPointConfig,
+        sample: Option<&Value>,
+        now_ms: u64,
+        why: String,
+    ) {
+        let mut guard = self.inner.lock().unwrap_or_else(|err| err.into_inner());
+        if guard.values.get(point.var.as_str()) != sample {
+            return;
+        }
+        let status = point_status_mut(&mut guard, point, OpcUaClientConnectionState::Faulted);
+        status.state = OpcUaClientConnectionState::Faulted;
+        status.last_seen_ms = Some(now_ms);
+        status.detail = why;
+    }
+
     fn pending_write_batch(&self) -> std::collections::BTreeMap<SmolStr, OpcUaPendingWrite> {
         self.inner
             .lock()

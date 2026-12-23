@@ -235,6 +235,12 @@ At runtime, ADS workers own the socket I/O. The scan cycle only copies the
 latest cached read/notification values into generated globals at the input
 phase and queues changed write values at the output phase.
 
+A global can also be of an enumeration of your program. Give its point the
+integer type of its size, `INT` for an enumeration declared without a type: the
+PLC gives and takes the number of the enumeration's value, and your program
+works with the names. A number that the enumeration does not declare leaves the
+global as it is, and the point reports the quality `Error` with the reason.
+
 ## Routes And Security
 
 Classic ADS over port 48898 is cleartext and relies on AMS route trust rather

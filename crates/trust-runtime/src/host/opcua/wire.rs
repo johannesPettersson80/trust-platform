@@ -652,7 +652,10 @@ fn from_wire_variant(value: &::opcua::types::Variant) -> Option<OpcUaVariant> {
         ::opcua::types::Variant::UInt64(value) => Some(OpcUaVariant::UInt64(*value)),
         ::opcua::types::Variant::Float(value) => Some(OpcUaVariant::Float(*value)),
         ::opcua::types::Variant::Double(value) => Some(OpcUaVariant::Double(*value)),
-        ::opcua::types::Variant::String(value) => Some(OpcUaVariant::String(value.to_string())),
+        // A null text is an empty one; the library would show it as `[null]`.
+        ::opcua::types::Variant::String(value) => Some(OpcUaVariant::String(
+            value.value().clone().unwrap_or_default(),
+        )),
         _ => None,
     }
 }

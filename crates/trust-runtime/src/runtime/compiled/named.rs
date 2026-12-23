@@ -5,11 +5,11 @@
 //! one that an online change would start (specification 11 §6.7.1).
 
 use smol_str::SmolStr;
-use trust_runtime_core::io_image::{IoValueCodec, PreparedIoBinding};
+use trust_runtime_core::io_image::{IoEnumBinding, IoValueCodec, PreparedIoBinding};
 use trust_runtime_core::native::image::{
     Image, SymbolRecord, NONE, SYMBOL_CONSTANT, SYMBOL_PROGRAM, SYMBOL_RETAINED,
 };
-use trust_runtime_core::native::live::symbol_codec;
+use trust_runtime_core::native::live::{symbol_codec, symbol_enumeration};
 use trust_runtime_core::native::memory::{subrange_bounds, type_name, type_shape, TypeShape};
 
 use super::{tags, CompiledRuntime};
@@ -104,6 +104,13 @@ impl<'a> ProgramNames<'a> {
     #[must_use]
     pub fn io_codec(&self, symbol: u32) -> IoValueCodec {
         symbol_codec(&self.image, symbol)
+    }
+
+    /// The declared name and values of the enumeration that the variable whose symbol is `symbol`
+    /// has as its type, or as its elements' type; none for any other variable.
+    #[must_use]
+    pub fn enumeration(&self, symbol: u32) -> Option<IoEnumBinding> {
+        symbol_enumeration(&self.image, symbol)
     }
 
     /// The bytes of the program's own process image of `area`.

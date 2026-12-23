@@ -10,6 +10,8 @@ use verification_cases::{
 
 use super::*;
 use crate::runtime::NamedGlobals;
+use trust_runtime_core::native::image::type_kind;
+use trust_runtime_core::native::memory::TypeShape;
 use trust_runtime_core::native::variables::CompiledVariables;
 
 const TEST_ID: &str = "TEST_OPCUA_CLIENT_LIFECYCLE_TRACE_001";
@@ -109,6 +111,8 @@ impl LifecycleFixture {
         let binding = OpcUaClientBinding {
             point: point.clone(),
             target: crate::runtime::BoundGlobal(point.var.clone()),
+            shape: TypeShape::Elementary(type_kind::REAL),
+            enumeration: None,
         };
         let transport = LifecycleTransport {
             recover_succeeds: scenario == "SUBSCRIPTION_TRANSFER_RECOVERY",

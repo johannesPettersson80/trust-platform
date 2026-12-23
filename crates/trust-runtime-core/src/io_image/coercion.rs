@@ -5,12 +5,43 @@ use alloc::{boxed::Box, format, vec::Vec};
 use smol_str::SmolStr;
 
 /// Enum identity and named values used by process-image conversion.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct IoEnumBinding {
     /// Declared enum type name.
     pub type_name: SmolStr,
     /// Declared variant names and their integer representation.
     pub variants: Vec<(SmolStr, i64)>,
+}
+
+impl IoEnumBinding {
+    /// The enumeration's value whose number is `number`; none for a number that it does not
+    /// declare.
+    #[must_use]
+    pub fn value_of(&self, number: i64) -> Option<Value> {
+        self.value(|_, declared| declared == number)
+    }
+
+    /// The enumeration's value whose name is `name`, compared without regard to case; none for a
+    /// name that it does not declare.
+    #[must_use]
+    pub fn value_named(&self, name: &str) -> Option<Value> {
+        self.value(|declared, _| declared.eq_ignore_ascii_case(name))
+    }
+
+    /// The first declared value whose name and number `is` takes.
+    fn value(&self, is: impl Fn(&str, i64) -> bool) -> Option<Value> {
+        let (name, number) = self
+            .variants
+            .iter()
+            .find(|(name, number)| is(name, *number))?;
+        Some(Value::Enum(Box::new(
+            crate::value::EnumValue::from_canonical_parts(
+                self.type_name.clone(),
+                name.clone(),
+                *number,
+            ),
+        )))
+    }
 }
 
 /// Return the fixed image width of a supported scalar category.
@@ -88,26 +119,15 @@ pub fn coerce_binding_from_io(
         return Ok(value);
     };
     let numeric_value = crate::numeric::to_i64(&value)?;
-    let Some((variant_name, _)) = enum_type
-        .variants
-        .iter()
-        .find(|(_, declared)| *declared == numeric_value)
-    else {
-        return Err(RuntimeError::IoDriver(
+    enum_type.value_of(numeric_value).ok_or_else(|| {
+        RuntimeError::IoDriver(
             format!(
                 "process-image value {numeric_value} is not declared by enum {}",
                 enum_type.type_name
             )
             .into(),
-        ));
-    };
-    Ok(Value::Enum(Box::new(
-        crate::value::EnumValue::from_canonical_parts(
-            enum_type.type_name.clone(),
-            variant_name.clone(),
-            numeric_value,
-        ),
-    )))
+        )
+    })
 }
 
 /// Encode an optional scalar or enum binding to the requested image width.

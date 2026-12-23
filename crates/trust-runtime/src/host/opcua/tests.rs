@@ -903,6 +903,8 @@ fn opcua_bindings(
             OpcUaClientBinding {
                 point: point.clone(),
                 target: crate::runtime::BoundGlobal(point.var.clone()),
+                shape: trust_runtime_core::native::memory::TypeShape::Other,
+                enumeration: None,
             }
         })
         .collect()

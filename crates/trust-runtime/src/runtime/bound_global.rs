@@ -100,6 +100,7 @@ pub(crate) mod test_support {
     use trust_runtime_core::native::reflect::Located;
     use trust_runtime_core::native::variables::CompiledVariables;
 
+    use super::{BoundGlobal, GlobalPort};
     use crate::error::RuntimeError;
     use crate::value::Value;
 
@@ -151,6 +152,26 @@ pub(crate) mod test_support {
 
         fn write_located(&mut self, _at: &Located, _value: &Value) -> Result<(), RuntimeError> {
             Err(RuntimeError::InvalidExecutionState)
+        }
+    }
+
+    /// The globals of a stand-in program beside whose scan a client goes on: `meanwhile` runs as the
+    /// scan writes the first of them.
+    pub(crate) struct Interrupted<'a> {
+        pub(crate) globals: &'a mut NamedGlobals,
+        pub(crate) meanwhile: Option<Box<dyn FnOnce() + 'a>>,
+    }
+
+    impl GlobalPort for Interrupted<'_> {
+        fn read(&mut self, target: &BoundGlobal) -> Result<Value, RuntimeError> {
+            self.globals.read(target)
+        }
+
+        fn write(&mut self, target: &BoundGlobal, value: Value) -> Result<(), RuntimeError> {
+            if let Some(meanwhile) = self.meanwhile.take() {
+                meanwhile();
+            }
+            self.globals.write(target, value)
         }
     }
 }

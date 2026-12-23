@@ -5,6 +5,7 @@ use smol_str::SmolStr;
 use trust_ads_core::{
     AdsDataTypeDescriptor, IecDataType, PointQuality, PointStatus, QualityState, SymbolDescriptor,
 };
+use trust_runtime_core::io_image::IoEnumBinding;
 use trust_runtime_core::native::image::type_kind;
 use trust_runtime_core::native::memory::TypeShape;
 
@@ -21,6 +22,7 @@ mod cache;
 #[cfg(test)]
 mod compiled_tests;
 mod cycle_port;
+mod enumerations;
 #[cfg(test)]
 mod management_tests;
 mod worker;
@@ -115,9 +117,39 @@ pub struct AdsBinding {
     pub point: AdsPointConfig,
     /// The global the point reads into or writes from.
     pub target: BoundGlobal,
+    /// The names and numbers of the enumeration that the global, or its elements, are of.
+    pub enumeration: Option<IoEnumBinding>,
     /// The global `<point>_quality` that takes the point's quality, when the program declares one.
     pub quality_target: Option<BoundGlobal>,
     pub retain: bool,
+}
+
+impl AdsBinding {
+    /// What the global takes of `sample`, the last value that the device gave.
+    ///
+    /// # Errors
+    ///
+    /// The reason, for a value that the global's type does not have, and for none.
+    fn program_value(&self, sample: Option<&Value>) -> Result<Value, String> {
+        let name = &self.point.point_name;
+        let value = sample
+            .ok_or_else(|| format!("ADS cache has good quality without value for '{name}'"))?;
+        match &self.enumeration {
+            Some(enumeration) => {
+                enumerations::program_value(&self.point.data_type, enumeration, value)
+                    .map_err(|why| format!("ADS input '{name}': {why}"))
+            }
+            None => Ok(value.clone()),
+        }
+    }
+
+    /// What the device gets of `value`, which the global holds.
+    fn device_value(&self, value: &Value) -> Value {
+        match &self.enumeration {
+            Some(_) => enumerations::device_value(&self.point.data_type, value),
+            None => value.clone(),
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -199,6 +231,7 @@ pub fn resolve_compiled_bindings(
         }
         bindings.push(AdsBinding {
             point: point.clone(),
+            enumeration: program.enumeration(global.symbol),
             target: BoundGlobal(global.name),
             quality_target,
             retain: global.retained,
@@ -262,7 +295,8 @@ impl AdsConnectionBridge {
         self.bindings = bindings;
     }
 
-    /// Gives the program each point's quality and the value of each point that it reads.
+    /// Gives the program the value of each point that it reads, and with it each point's quality: an
+    /// error for a value that the global did not take.
     fn apply_inputs_with(
         &mut self,
         now_ms: u64,
@@ -287,52 +321,40 @@ impl AdsConnectionBridge {
                 );
                 continue;
             };
-            self.write_quality_with(binding, quality, now_ms, port)?;
             if !reads || quality.state != QualityState::Good {
+                self.write_quality_with(binding, quality, now_ms, port)?;
                 continue;
             }
-            let Some(value) = snapshot
-                .values
-                .get(binding.point.point_name.as_str())
-                .cloned()
-            else {
-                self.shared.set_quality(
-                    binding.point.point_name.as_str(),
-                    PointQuality::error(
-                        now_ms,
-                        format!(
-                            "ADS cache has good quality without value for '{}'",
-                            binding.point.point_name
-                        ),
-                    ),
-                );
-                continue;
+            let name = binding.point.point_name.as_str();
+            let sample = snapshot.values.get(name);
+            let mut failure = None;
+            let taken = binding.program_value(sample).and_then(|value| {
+                match port.write(&binding.target, value.clone()) {
+                    Ok(()) => Ok(value),
+                    Err(error) => {
+                        let code = error.stable_code();
+                        let why = format!("failed to write ADS input '{name}': {error} ({code})");
+                        failure = Some(error);
+                        Err(why)
+                    }
+                }
+            });
+            let refused;
+            let quality = match taken {
+                Ok(value) => {
+                    if point_writes(binding.point.access) {
+                        self.last_queued_values.insert(name.to_owned(), value);
+                    }
+                    quality
+                }
+                Err(why) => {
+                    refused = PointQuality::error(now_ms, why);
+                    self.shared.refuse_sample(name, sample, &refused);
+                    failure.map_or(Ok(()), cycle_port::propagate_execution_error)?;
+                    &refused
+                }
             };
-            let baseline = if point_writes(binding.point.access) {
-                Some(value.clone())
-            } else {
-                None
-            };
-            if let Err(error) = port.write(&binding.target, value) {
-                self.shared.set_quality(
-                    binding.point.point_name.as_str(),
-                    PointQuality::error(
-                        now_ms,
-                        format!(
-                            "failed to write ADS input '{}': {} ({})",
-                            binding.point.point_name,
-                            error,
-                            error.stable_code()
-                        ),
-                    ),
-                );
-                cycle_port::propagate_execution_error(error)?;
-                continue;
-            }
-            if let Some(value) = baseline {
-                self.last_queued_values
-                    .insert(binding.point.point_name.clone(), value);
-            }
+            self.write_quality_with(binding, quality, now_ms, port)?;
         }
         Ok(())
     }

@@ -88,10 +88,16 @@ const PUMP_SET: u32 = 8;
 pub(crate) const LEVEL: u32 = 9;
 /// `Tank`, an alias of `Level`.
 pub(crate) const TANK: u32 = 10;
+/// `Mode`, the enumeration `(Idle := 1, Stopped := -3)`.
+pub(crate) const MODE: u32 = 11;
+/// `State`, an alias of `Mode`.
+pub(crate) const STATE: u32 = 12;
+/// `ARRAY[1..2] OF State`.
+pub(crate) const STATES: u32 = 13;
 
 /// The type table of the declarations above and its detail list.
 fn types(strings: &mut StringPool) -> (Vec<TypeRecord>, Vec<u8>) {
-    let count = 11usize;
+    let count = 14usize;
     let base = TABLE_PREFIX_BYTES + count * TypeRecord::BYTES;
     let mut details = Vec::new();
     let at = |details: &[u8]| u32::try_from(base + details.len()).unwrap();
@@ -140,6 +146,20 @@ fn types(strings: &mut StringPool) -> (Vec<TypeRecord>, Vec<u8>) {
     details.extend_from_slice(&20i64.to_le_bytes());
     let tank = at(&details);
     details.extend_from_slice(&LEVEL.to_le_bytes());
+    // An enumeration's detail is the name and the number of each value (§5.8).
+    let mode = at(&details);
+    for (name, number) in [("Idle", 1i64), ("Stopped", -3)] {
+        details.extend_from_slice(&strings.add(name).to_le_bytes());
+        details.extend_from_slice(&0u32.to_le_bytes());
+        details.extend_from_slice(&number.to_le_bytes());
+    }
+    let state = at(&details);
+    details.extend_from_slice(&MODE.to_le_bytes());
+    let states = at(&details);
+    details.extend_from_slice(&STATE.to_le_bytes());
+    details.extend_from_slice(&0u32.to_le_bytes());
+    details.extend_from_slice(&1i64.to_le_bytes());
+    details.extend_from_slice(&2i64.to_le_bytes());
     let record = |kind, name, size, alignment, detail, count| TypeRecord {
         kind,
         name,
@@ -167,6 +187,9 @@ fn types(strings: &mut StringPool) -> (Vec<TypeRecord>, Vec<u8>) {
         record(type_kind::ALIAS, strings.add("PumpSet"), 18, 2, pump_set, 0),
         record(type_kind::SUBRANGE, strings.add("Level"), 2, 2, level, 0),
         record(type_kind::ALIAS, strings.add("Tank"), 2, 2, tank, 0),
+        record(type_kind::ENUM, strings.add("Mode"), 2, 2, mode, 2),
+        record(type_kind::ALIAS, strings.add("State"), 2, 2, state, 0),
+        record(type_kind::ARRAY, 0, 4, 2, states, 1),
     ];
     assert_eq!(types.len(), count);
     (types, details)

@@ -36,7 +36,7 @@ pub(crate) mod types;
 mod watchdog_subsystem;
 
 #[cfg(test)]
-pub(crate) use bound_global::test_support::NamedGlobals;
+pub(crate) use bound_global::test_support::{Interrupted, NamedGlobals};
 pub use bound_global::BoundGlobal;
 pub(crate) use bound_global::{write_noted, GlobalPort};
 pub use builder::RuntimeBuilder;
