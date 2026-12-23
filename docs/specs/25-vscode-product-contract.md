@@ -1143,8 +1143,8 @@ several (owner, 17 October 2026).
 - A computer's panel shows its address, how it is reached, its system, board, temperature, up time and load as far as a
   runtime reports them, and its runtimes with their states. Beside the computer's name the canvas shows its board in few
   words, such as `Raspberry Pi 5`, and then its system. It never cuts the name for them, and leaves the system out whole
-  where it does not fit; the panel has everything. A chip's shows its model, clock, flash and memory and the parts
-  that its firmware holds. A container with one runtime is a line on that runtime; one with several is a frame.
+  where it does not fit; the panel has everything. A chip's shows the same as far as the chip reports it, with its
+  model as the board. A container with one runtime is a line on that runtime; one with several is a frame.
 
 ### 5.13 Devices, systems and connections
 

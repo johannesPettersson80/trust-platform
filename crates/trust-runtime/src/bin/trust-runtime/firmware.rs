@@ -175,8 +175,7 @@ impl Report {
 
     /// A panel reads the lines through a pipe while the chip is written, so each leaves at once.
     fn json_line(value: &Value) {
-        outln!("{value}");
-        let _ = crate::output::flush();
+        crate::output::print_now(format_args!("{value}"));
     }
 }
 

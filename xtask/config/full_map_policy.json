@@ -867,6 +867,14 @@
       "rationale": "tests take each test's own temporary path from the shared test support (specification 22, Native test and docs-capture lifecycle portability)"
     },
     {
+      "from": "trust-chips",
+      "to": "trust-test-support",
+      "kind": "dev",
+      "status": "allowed",
+      "owner": "verification",
+      "rationale": "tests take each test's own temporary path from the shared test support (specification 22, Native test and docs-capture lifecycle portability)"
+    },
+    {
       "from": "trust-devices",
       "to": "trust-test-support",
       "kind": "dev",
@@ -2613,12 +2621,12 @@
       },
       {
         "crate_name": "trust-devices",
-        "module_name": "canvas",
-        "path": "crates/trust-devices/src/canvas",
-        "owner": "devices/canvas",
-        "rationale": "the Network Canvas's rules moved from TypeScript into Rust (inventory rows D1-D12, 26 October 2026): fleet view, local items, ADS, OPC UA, plans and their tests; each file stays below 1000 lines",
-        "review_date": "2026-10-26",
-        "split_plan": "split canvas into canvas::fleet (view, controls) and canvas::comm (forms, ADS, OPC UA, plans) when either half grows"
+        "module_name": "topology",
+        "path": "crates/trust-devices/src/topology",
+        "owner": "VS Code Devices & Connections",
+        "rationale": "the one picture of a plant that Devices & Connections shows (specification 25 §5.6): who is whom across the project, the runtimes' reports and the finds, in focused child modules (wire, clients, computers, announced, identity, merge, synthetic), half of it their tests; each file stays below 1000 lines",
+        "review_date": "2026-12-23",
+        "split_plan": "move the decoding of what runtimes answer (wire, clients) to a module of its own when it grows"
       },
       {
         "crate_name": "trust-runtime-services",
@@ -2786,14 +2794,6 @@
         "split_plan": "Split per endpoint family while preserving the single fleet response contract."
       },
       {
-        "path": "crates/trust-runtime/src/control/comm_handlers/schema.rs",
-        "name": "schema_v4_exposes_categories_config_homes_and_ads_protocols_without_profiles",
-        "owner": "runtime/communication tests",
-        "rationale": "Schema v4 coverage locks protocol categories, config homes, and ADS exposure in one compatibility assertion",
-        "review_date": "2026-07-08",
-        "split_plan": "Split schema tests by category once protocol schema churn settles."
-      },
-      {
         "path": "crates/trust-runtime/src/host/ads/onboarding/doctor.rs",
         "name": "run_step",
         "owner": "runtime/ADS onboarding",
@@ -2832,14 +2832,6 @@
         "rationale": "OPC UA client apply currently owns validation, runtime.toml mutation, and point projection in one writeback path",
         "review_date": "2026-07-08",
         "split_plan": "Extract validation and TOML serialization helpers after protocol journey acceptance."
-      },
-      {
-        "path": "crates/trust-runtime/src/control/comm_handlers/apply/runtime_file.rs",
-        "name": "apply_ads_protocol",
-        "owner": "runtime/communication",
-        "rationale": "ADS apply currently owns route, point mapping, and runtime.toml writeback in one protocol-specific path",
-        "review_date": "2026-07-08",
-        "split_plan": "Extract ADS validation and writeback helpers after TwinCAT browse/use acceptance."
       },
       {
         "path": "crates/trust-runtime/src/web/aux_routes.rs",
