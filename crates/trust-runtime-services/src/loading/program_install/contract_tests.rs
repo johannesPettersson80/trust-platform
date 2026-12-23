@@ -325,10 +325,12 @@ fn an_install_that_accepts_broken_bindings_installs_and_lists_them() {
 fn the_hmi_bindings_are_judged_after_every_other_check() {
     // Specification 34 §11.2: the binding check is the last check, so a program that is refused for
     // another reason is refused for that reason, even when it also breaks a binding: here its retained
-    // values, and its memory, which a device with 1 byte for programs cannot hold. A binding check that
-    // cannot run refuses the install with its reason. Wrong behaviour: the binding refusal is the reply,
-    // so the client accepts the broken bindings only to meet the real refusal on its next try, or a
-    // check that cannot run lets the program in unchecked.
+    // values, and its memory, which a device with 1 byte for programs cannot hold. The retained values
+    // come after the image's own checks (44 §10.2, step 7), so the second program, which breaks all
+    // three, is refused for its memory. A binding check that cannot run refuses the install with its
+    // reason. Wrong behaviour: the binding refusal is the reply, so the client accepts the broken
+    // bindings only to meet the real refusal on its next try; a program that this device cannot run at
+    // all is refused for a retained value; or a check that cannot run lets the program in unchecked.
     let mut retained = store_host();
     retained.retained_refusal =
         Some("invalid retained value for 'r': value 100 outside declared subrange 0..10");
@@ -343,6 +345,7 @@ fn the_hmi_bindings_are_judged_after_every_other_check() {
 
     let mut small = store_host();
     small.device_descriptor.program_memory_bytes = Some(1);
+    small.retained_refusal = retained.retained_refusal;
     small.hmi_bindings = Ok(vec![broken_level()]);
     let id = upload(&small, &transfer_of(program()));
     let refused = install_of(&small, 2, &id);

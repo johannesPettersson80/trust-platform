@@ -1,15 +1,16 @@
 //! The tables of library code (specification 44 §8.11): the family table `FAMILIES` (NX-23), and the
 //! kinds `KINDS` and the instances `INSTANCES` of the block families (NX-24), with the checks of
-//! step 5 that NX-34 adds for them, the entries of library code (kinds 10 to 12) included. The walk of
-//! the program's instances and the size of the library area are checked apart.
+//! step 5 that NX-34 adds for them, the entries of library code (kinds 10 to 12) and the size of the
+//! library area included. Where an instance lies is checked in `places`.
 
+use core::ops::Range;
+
+use super::places::Place;
 use super::records::u32_at;
 use super::{
-    record, type_kind, EntryKind, EntryRecord, Image, ImageError, Record, SectionId, Table,
-    TypeRecord, NONE,
+    record, type_kind, EntryKind, EntryRecord, Image, ImageError, Record, SectionId, Table, NONE,
 };
-use crate::native::reflect::class_base;
-use crate::native::values::{Types, MAX_TYPE_NESTING};
+use crate::native::values::Types;
 
 /// One block family: 64 bytes (specification 44 NX-23).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -49,7 +50,52 @@ pub struct FamilyRecord {
     pub instances: u32,
 }
 
+/// Where the parts of one family lie in the library area (specification 44 NX-23), each at a
+/// multiple of 8.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct FamilyParts {
+    /// Its state block: the shared record and the record of each instance.
+    pub state: Range<u32>,
+    /// Its staging queue (NX-28).
+    pub queue: Range<u32>,
+    /// The kernel's records of it: [`FAMILY_RECORD_BYTES`], and for each instance its kind and then
+    /// the one that it continues, 4 bytes each.
+    pub kernel: Range<u32>,
+}
+
+/// The most bytes of a staged record: a queue keeps its length in 28 bits, beside its form (NX-28).
+pub const LARGEST_RECORD: u32 = 0x0FFF_FFFF;
+
+/// The bytes of the kernel's records of a family before those of its instances (NX-23).
+pub const FAMILY_RECORD_BYTES: u32 = 64;
+
 impl FamilyRecord {
+    /// The parts of this family when the family before it ends at `end`; `None` when they pass
+    /// `0xFFFF_FFFF` bytes. In the state block, the shared record and the record of each instance are
+    /// each rounded up to the family's alignment.
+    fn parts_after(&self, end: u32) -> Option<FamilyParts> {
+        let rounded = |bytes: u32| bytes.checked_next_multiple_of(self.alignment.max(1));
+        let state = rounded(self.instance_bytes)?
+            .checked_mul(self.instances)?
+            .checked_add(rounded(self.shared_bytes)?)?;
+        let kernel = self
+            .instances
+            .checked_mul(8)?
+            .checked_add(FAMILY_RECORD_BYTES)?;
+        let after = |end: u32, bytes: u32| {
+            let start = end.checked_next_multiple_of(8)?;
+            Some(start..start.checked_add(bytes)?)
+        };
+        let state = after(end, state)?;
+        let queue = after(state.end, self.queue_bytes)?;
+        let kernel = after(queue.end, kernel)?;
+        Some(FamilyParts {
+            state,
+            queue,
+            kernel,
+        })
+    }
+
     fn fields(&self) -> [u32; 16] {
         [
             self.library,
@@ -146,8 +192,10 @@ pub struct InstanceRecord {
     pub area: u32,
     /// Its offset in that area.
     pub offset: u32,
+    /// The variable that holds it, an index in `SYMBOLS`: a program instance's own or a global.
+    pub variable: u32,
     /// Reserved, 0.
-    pub reserved: u64,
+    pub reserved: u32,
 }
 
 impl Record for InstanceRecord {
@@ -161,7 +209,8 @@ impl Record for InstanceRecord {
             type_index: u32_at(bytes, 12),
             area: u32_at(bytes, 16),
             offset: u32_at(bytes, 20),
-            reserved: u64::from(u32_at(bytes, 24)) | u64::from(u32_at(bytes, 28)) << 32,
+            variable: u32_at(bytes, 24),
+            reserved: u32_at(bytes, 28),
         }
     }
     fn write(&self, out: &mut [u8]) {
@@ -171,8 +220,18 @@ impl Record for InstanceRecord {
         out[12..16].copy_from_slice(&self.type_index.to_le_bytes());
         out[16..20].copy_from_slice(&self.area.to_le_bytes());
         out[20..24].copy_from_slice(&self.offset.to_le_bytes());
-        out[24..32].copy_from_slice(&self.reserved.to_le_bytes());
+        out[24..28].copy_from_slice(&self.variable.to_le_bytes());
+        out[28..32].copy_from_slice(&self.reserved.to_le_bytes());
     }
+}
+
+/// The refusal of the family `index` whose parts take the library area past 32 bits.
+fn past_the_area(index: u32) -> ImageError {
+    record(
+        SectionId::Families,
+        index,
+        "library area past 0xFFFF_FFFF bytes",
+    )
 }
 
 /// The kinds of the entries of library code, in the order of a family's parts (specification 44
@@ -182,13 +241,6 @@ const LIBRARY_ENTRIES: [EntryKind; 3] = [
     EntryKind::LibraryOperation,
     EntryKind::LibraryLifecycle,
 ];
-
-/// The reason for a type that its aliases do not lead to a type of `TYPES` within
-/// [`MAX_TYPE_NESTING`] of them (§5.8).
-const UNRESOLVED: &str = "type outside TYPES, or its aliases do not end";
-
-/// The reason for a block or class whose base or interfaces do not read (§5.8).
-const UNREADABLE: &str = "type's base or interfaces do not read";
 
 impl<'a> Image<'a> {
     /// Whether the image holds library code: its family table (specification 44 NX-22).
@@ -202,9 +254,9 @@ impl<'a> Image<'a> {
         self.string(offset).filter(|text| !text.is_empty())
     }
 
-    /// Specification 44 NX-34's checks of the tables, the families, their kinds and instances and the
-    /// entries of library code, but the walk and the sizes. They read the tables where they lie and
-    /// allocate nothing (§10.2).
+    /// Specification 44 NX-34's checks of the tables, the families, their kinds and instances, the
+    /// entries of library code and the sizes. They read the tables where they lie and allocate nothing
+    /// (§10.2).
     pub(super) fn check_families(&self) -> Result<(), ImageError> {
         let tables = [SectionId::Families, SectionId::Kinds, SectionId::Instances];
         let present = tables.map(|id| self.section(id).is_some());
@@ -249,14 +301,64 @@ impl<'a> Image<'a> {
                 check_kind(number, index, &kinds, &types)?;
             }
             let last = family.first_instance.saturating_add(family.instances);
+            let mut before: Option<(Place, u32)> = None;
             for number in family.first_instance..last {
                 let instance = instances
                     .get(number)
                     .ok_or(ImageError::Table(SectionId::Instances))?;
-                self.check_instance(number, index, &family, &instance, &kinds, &types)?;
+                let (place, size) = self
+                    .check_instance(index, &family, &instance, &kinds, &types)
+                    .map_err(|reason| record(SectionId::Instances, number, reason))?;
+                if before.is_some_and(|(before, size)| !place.follows(&before, size)) {
+                    return Err(record(
+                        SectionId::Instances,
+                        number,
+                        "instance not after the one before it",
+                    ));
+                }
+                before = Some((place, size));
             }
         }
-        Ok(())
+        self.library_area().map(|_| ())
+    }
+
+    /// The bytes of the library area (NX-23): each family's parts, in the table's order. An area past
+    /// `0xFFFF_FFFF` bytes is refused (NX-34). Zero without library code.
+    ///
+    /// # Errors
+    ///
+    /// [`ImageError::Record`] for the family whose parts take the area past `0xFFFF_FFFF` bytes, and
+    /// the table's errors.
+    pub fn library_area(&self) -> Result<u32, ImageError> {
+        if !self.has_library_code() {
+            return Ok(0);
+        }
+        let mut end = 0;
+        for (index, family) in (0u32..).zip(self.table::<FamilyRecord>()?.iter()) {
+            end = family
+                .parts_after(end)
+                .ok_or(past_the_area(index))?
+                .kernel
+                .end;
+        }
+        Ok(end)
+    }
+
+    /// The record of the family `index` and where its parts lie in the library area (NX-23).
+    ///
+    /// # Errors
+    ///
+    /// As [`Self::library_area`], and [`ImageError::Table`] for an index outside the table.
+    pub fn family(&self, index: u32) -> Result<(FamilyRecord, FamilyParts), ImageError> {
+        let mut end = 0;
+        for (number, family) in (0u32..).zip(self.table::<FamilyRecord>()?.iter()) {
+            let parts = family.parts_after(end).ok_or(past_the_area(number))?;
+            if number == index {
+                return Ok((family, parts));
+            }
+            end = parts.kernel.end;
+        }
+        Err(ImageError::Table(SectionId::Families))
     }
 
     /// A family's names, unique with those of the families before it, and its fields (NX-34).
@@ -287,9 +389,11 @@ impl<'a> Image<'a> {
             return Err(fail("converts from a version not below its own"));
         }
         let needs = u64::from(family.largest_record).next_multiple_of(8) + 8;
-        if family.largest_record == 0 || u64::from(family.queue_bytes) < needs {
+        if !(1..=LARGEST_RECORD).contains(&family.largest_record)
+            || u64::from(family.queue_bytes) < needs
+        {
             return Err(fail(
-                "largest record of no bytes, or a queue that cannot hold it",
+                "largest record not 1 to 0x0FFF_FFFF bytes, or a queue that cannot hold it",
             ));
         }
         if family.kinds == 0 || family.instances == 0 {
@@ -347,54 +451,52 @@ impl<'a> Image<'a> {
         Ok(())
     }
 
-    /// An instance: its family's, of one of its family's kinds, at a path of the pool, of its kind's
-    /// type or one derived from it, its aliases resolved, inside area 4, 5 or 6, its reserved bytes
-    /// 0 (NX-34).
+    /// An instance: its family's, of one of its family's kinds, of its kind's type or one derived from
+    /// it, its aliases resolved, inside area 4, 5 or 6, where its path leads from its variable, its
+    /// reserved bytes 0 (NX-34). Returns its place and its type's bytes; the reason for one that is
+    /// not so.
     fn check_instance(
         &self,
-        number: u32,
         family: u32,
         of: &FamilyRecord,
         instance: &InstanceRecord,
         kinds: &Table<'a, KindRecord>,
         types: &Types<'_>,
-    ) -> Result<(), ImageError> {
-        let fail = |reason| record(SectionId::Instances, number, reason);
+    ) -> Result<(Place, u32), &'static str> {
         if instance.family != family {
-            return Err(fail("family not the one whose range holds it"));
+            return Err("family not the one whose range holds it");
         }
         if instance.reserved != 0 {
-            return Err(fail("reserved bytes not 0"));
+            return Err("reserved bytes not 0");
         }
         let kind = (instance.kind < of.kinds)
             .then(|| kinds.get(of.first_kind.saturating_add(instance.kind)))
-            .flatten();
-        let Some(kind) = kind else {
-            return Err(fail("kind not one of its family's"));
-        };
-        if self.named(instance.path).is_none() {
-            return Err(fail("path not a string of STRINGS"));
+            .flatten()
+            .ok_or("kind not one of its family's")?;
+        let path = self
+            .named(instance.path)
+            .ok_or("path not a string of STRINGS")?;
+        let (own, ty) = types
+            .resolved(instance.type_index)
+            .ok_or("type outside TYPES")?;
+        if own != kind.type_index && !derives(types, own, |base| base == kind.type_index) {
+            return Err("type neither its kind's nor derived from it");
         }
-        let (own, ty) = resolved(types, instance.type_index).ok_or_else(|| fail(UNRESOLVED))?;
-        if own != kind.type_index && !derives(types, own, |base| base == kind.type_index, &fail)? {
-            return Err(fail("type neither its kind's nor derived from it"));
-        }
-        let area = u8::try_from(instance.area)
+        let length = u8::try_from(instance.area)
             .ok()
             .filter(|area| matches!(area, 4..=6))
-            .and_then(|area| self.area_length(area));
-        let Some(length) = area else {
-            return Err(fail("area not 4, 5 or 6, or absent"));
-        };
+            .and_then(|area| self.area_length(area))
+            .ok_or("area not 4, 5 or 6, or absent")?;
         if u64::from(instance.offset).saturating_add(u64::from(ty.size)) > length {
-            return Err(fail("instance outside its area"));
+            return Err("instance outside its area");
         }
-        Ok(())
+        let place = self.instance_place(types, instance, path, own)?;
+        Ok((place, ty.size))
     }
 }
 
-/// A kind: its family's, a function block type of `TYPES` that no other kind has and that derives
-/// from no other kind's type, its aliases resolved, its reserved bytes 0 (NX-34).
+/// A kind: its family's, a function block type of `TYPES` that takes bytes, that no other kind has
+/// and that derives from no other kind's type, its aliases resolved, its reserved bytes 0 (NX-34).
 fn check_kind(
     number: u32,
     family: u32,
@@ -411,11 +513,12 @@ fn check_kind(
     if kind.reserved != 0 {
         return Err(fail("reserved bytes not 0"));
     }
-    let is_block = types
-        .get(kind.type_index)
-        .is_ok_and(|ty| ty.kind == type_kind::FUNCTION_BLOCK);
-    if !is_block {
-        return Err(fail("type not a function block type of TYPES"));
+    let block = types
+        .find(kind.type_index)
+        .filter(|ty| ty.kind == type_kind::FUNCTION_BLOCK)
+        .ok_or_else(|| fail("type not a function block type of TYPES"))?;
+    if block.size == 0 {
+        return Err(fail("type of no bytes"));
     }
     let of_another = |ty: u32| {
         (0u32..)
@@ -425,64 +528,21 @@ fn check_kind(
     if of_another(kind.type_index) {
         return Err(fail("type of another kind"));
     }
-    if derives(types, kind.type_index, of_another, &fail)? {
+    if derives(types, kind.type_index, of_another) {
         return Err(fail("type derives from another kind's type"));
     }
     Ok(())
 }
 
-/// Type `index` through its aliases, with its record; `None` for a type outside `TYPES` and for more
-/// than [`MAX_TYPE_NESTING`] aliases, which only a cycle or a damaged table has (§5.8). Read in place.
-fn resolved(types: &Types<'_>, index: u32) -> Option<(u32, TypeRecord)> {
-    let mut index = index;
-    for _ in 0..=MAX_TYPE_NESTING {
-        let record = types.get(index).ok()?;
-        if record.kind != type_kind::ALIAS {
-            return Some((index, record));
-        }
-        index = u32_at(types.detail(&record, 4).ok()?, 0);
-    }
-    None
-}
-
-/// Whether a type of kind `from` may extend one of kind `to`: a function block a function block or a
-/// class, a class a class (specification 04 §5; IEC 61131-3 Tables 40 and 48).
-fn may_extend(from: u32, to: u32) -> bool {
-    matches!(
-        (from, to),
-        (
-            type_kind::FUNCTION_BLOCK,
-            type_kind::FUNCTION_BLOCK | type_kind::CLASS
-        ) | (type_kind::CLASS, type_kind::CLASS)
-    )
-}
-
-/// Whether type `index` derives from a type that `is` accepts, each base's aliases resolved and each
-/// base one that its type may extend; read in place. The walk goes on to the root past a match, so
-/// that more than [`MAX_TYPE_NESTING`] bases in all, which only a cycle or a damaged table has
-/// (§5.8), are refused through `fail`.
-fn derives(
-    types: &Types<'_>,
-    index: u32,
-    is: impl Fn(u32) -> bool,
-    fail: &impl Fn(&'static str) -> ImageError,
-) -> Result<bool, ImageError> {
-    let (_, mut current) = resolved(types, index).ok_or_else(|| fail(UNRESOLVED))?;
-    let mut bases = 0;
-    let mut found = false;
-    while let Some(base) = class_base(types, &current).map_err(|_| fail(UNREADABLE))? {
-        bases += 1;
-        if bases > MAX_TYPE_NESTING {
-            return Err(fail("type's bases form a cycle or nest too deep"));
-        }
-        let (base, record) = resolved(types, base).ok_or_else(|| fail(UNRESOLVED))?;
-        if !may_extend(current.kind, record.kind) {
-            return Err(fail("type extends a type that it may not"));
-        }
-        found |= is(base);
-        current = record;
-    }
-    Ok(found)
+/// Whether type `index` derives from a type that `is` accepts, each base's aliases resolved. The walk
+/// ends, as each base comes before the type that extends it, which the check of `TYPES` before this
+/// one has made sure of (§5.8).
+fn derives(types: &Types<'_>, index: u32, is: impl Fn(u32) -> bool) -> bool {
+    let base_of = |index| {
+        let (_, ty) = types.resolved(index)?;
+        types.resolved(types.find_base(&ty)?).map(|(base, _)| base)
+    };
+    core::iter::successors(base_of(index), |&base| base_of(base)).any(is)
 }
 
 #[cfg(test)]

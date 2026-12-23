@@ -165,7 +165,12 @@ fn types(strings: &mut StringPool) -> (Vec<TypeRecord>, Vec<u8>) {
     let details = [
         members(strings, &[("X", INT, 0), ("Y", INT, 2)]),
         dimension(INT, 0, 2),
-        members(strings, &[("Step", INT, 0), ("Count", DINT, 4)]),
+        // The block extends nothing and implements no interface.
+        [
+            members(strings, &[("Step", INT, 0), ("Count", DINT, 4)]),
+            [NONE.to_le_bytes(), 0u32.to_le_bytes()].concat(),
+        ]
+        .concat(),
         dimension(COUNTER, 1, 2),
         members(
             strings,

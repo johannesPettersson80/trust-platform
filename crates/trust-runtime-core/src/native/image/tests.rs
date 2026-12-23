@@ -29,6 +29,10 @@ struct Sample {
     services: &'static [(&'static str, &'static [&'static str])],
     /// With a fourth type, an `ARRAY` of `INT` of one dimension with these bounds.
     array: Option<(i64, i64)>,
+    /// With these types after the others.
+    types: Vec<AddedType>,
+    /// The type of the retained variable, `UDINT` unless a test changes it.
+    retained_type: u32,
     /// With library code: the sample's family, kinds, instances and entries (specification 44
     /// §8.11), as the function changes them.
     library: Option<fn(&mut Library)>,
@@ -36,12 +40,55 @@ struct Sample {
 
 /// The sample with library code, its tables and entries as `change` leaves them, without the
 /// section `without`.
-pub(super) fn sample_with_library(change: fn(&mut Library), without: Option<SectionId>) -> Vec<u8> {
+pub(in crate::native) fn sample_with_library(
+    change: fn(&mut Library),
+    without: Option<SectionId>,
+) -> Vec<u8> {
     sample(&Sample {
         library: Some(change),
         without,
         ..Sample::default()
     })
+}
+
+/// A type that a test adds to the sample's, with the bytes of its detail (specification 44 §5.8).
+#[derive(Clone)]
+pub(super) struct AddedType {
+    pub kind: u32,
+    pub name: u32,
+    pub size: u32,
+    pub count: u32,
+    pub detail: Vec<u8>,
+}
+
+/// The sample with `types` after its own three: `INT` (0), of 2 bytes, the program's (1), of 4, and
+/// `UDINT` (2), of 4.
+pub(super) fn sample_with_types(types: Vec<AddedType>) -> Vec<u8> {
+    sample(&Sample {
+        types,
+        ..Sample::default()
+    })
+}
+
+/// Adds the types `added` after the records `types`, whose details they move on by their 24 bytes
+/// each, and their details after `details`.
+pub(super) fn add_types(types: &mut Vec<TypeRecord>, details: &mut Vec<u8>, added: &[AddedType]) {
+    let moved = u32::try_from(added.len() * TypeRecord::BYTES).unwrap();
+    for ty in types.iter_mut().filter(|ty| ty.detail != 0) {
+        ty.detail += moved;
+    }
+    let start = TABLE_PREFIX_BYTES + (types.len() + added.len()) * TypeRecord::BYTES;
+    for ty in added {
+        types.push(TypeRecord {
+            kind: ty.kind,
+            name: ty.name,
+            size: ty.size,
+            alignment: 4,
+            detail: u32::try_from(start + details.len()).unwrap(),
+            count: ty.count,
+        });
+        details.extend_from_slice(&ty.detail);
+    }
 }
 
 /// The sample with a service table of `services`, each with the paths it may write, for the service
@@ -66,8 +113,10 @@ impl Default for Sample {
             codesys: false,
             crates: false,
             rust_pous: false,
+            retained_type: 2,
             services: &[],
             array: None,
+            types: Vec::new(),
             library: None,
         }
     }
@@ -151,9 +200,9 @@ fn sample(spec: &Sample) -> Vec<u8> {
             .flat_map(|library| library.entries.iter().copied()),
     );
     writer.table(&entries, &[]);
-    let globals = library.as_ref().map(|_| AreaRecord {
+    let globals = library.as_ref().map(|library| AreaRecord {
         id: 4,
-        length: 32,
+        length: library.globals,
         alignment: 4,
         flags: 0,
         init_offset: 0,
@@ -205,15 +254,18 @@ fn sample(spec: &Sample) -> Vec<u8> {
         flags: 0,
     };
     let (mut types, mut details) = sample_types(int, program, &member.bytes(), spec.array);
+    let mut added = spec.types.clone();
     if let Some(library) = &library {
-        library.add_types(&mut types, &mut details, &mut strings);
+        added.extend(library.added_types(&mut strings));
     }
+    add_types(&mut types, &mut details, &added);
     writer.table(&types, &details);
-    let symbols = sample_symbols(
+    let mut symbols = sample_symbols(
         [vat, batches, state],
         [vat_display, batches_display, state_display],
         spec,
     );
+    symbols.extend(library.iter().flat_map(|library| &library.variables));
     writer.table(&symbols, &[]);
     writer.table(
         &[StmtRecord {
@@ -231,7 +283,7 @@ fn sample(spec: &Sample) -> Vec<u8> {
             key: batches_key,
             area: 5,
             offset: 0,
-            type_index: 2,
+            type_index: spec.retained_type,
         }],
         &[],
     );
@@ -342,7 +394,12 @@ fn sample_types(
         records.push(TypeRecord {
             kind: type_kind::ARRAY,
             name: 0,
-            size: 6,
+            // Three elements, or none of its own for an open array.
+            size: if (lower, upper) == (0, i64::MAX) {
+                0
+            } else {
+                6
+            },
             alignment: 2,
             detail: detail_offset + u32::try_from(details.len()).unwrap(),
             count: 1,
@@ -654,6 +711,59 @@ fn a_record_outside_its_bounds_is_refused() {
             reason: "not sorted by canonical name",
         })
     );
+}
+
+/// An open array is the type of no variable (specification 44 §5.8): neither a symbol nor a retained
+/// variable may have it, by itself or through an alias. Catches a list of a program's values that
+/// steps through the 2^63 elements that an open array's sentinel counts.
+#[test]
+fn a_variable_of_an_open_arrays_type_is_refused() {
+    let reason = "open array's type";
+    let refused = |section, index| {
+        Err(ImageError::Record {
+            section,
+            index,
+            reason,
+        })
+    };
+    let of_symbol = sample_with_library(
+        |library| {
+            library.types.push(super::families::tests::LibraryType {
+                kind: type_kind::ARRAY,
+                bounds: vec![(0, i64::MAX)],
+                ..Default::default()
+            });
+            library.variables[0].type_index = 7;
+        },
+        None,
+    );
+    let verdict = Image::parse(&of_symbol).unwrap().check_tables();
+    assert_eq!(verdict, refused(SectionId::Symbols, 3));
+
+    let mut detail = vec![0; 16];
+    detail.extend(i64::MAX.to_le_bytes());
+    let open = AddedType {
+        kind: type_kind::ARRAY,
+        name: 0,
+        size: 0,
+        count: 1,
+        detail,
+    };
+    let alias = AddedType {
+        kind: type_kind::ALIAS,
+        count: 0,
+        detail: vec![3, 0, 0, 0],
+        ..open.clone()
+    };
+    for retained_type in [3, 4] {
+        let retained = sample(&Sample {
+            types: vec![open.clone(), alias.clone()],
+            retained_type,
+            ..Sample::default()
+        });
+        let verdict = Image::parse(&retained).unwrap().check_tables();
+        assert_eq!(verdict, refused(SectionId::Retain, 0));
+    }
 }
 
 /// `RODATA` that would overlap `CODE` cannot be written.

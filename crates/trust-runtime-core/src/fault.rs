@@ -67,6 +67,9 @@ pub enum FaultDetail {
         /// The second number of detail.
         second: i64,
     },
+    /// The first call of the kernel by library code that only faulty library code makes
+    /// (specification 44 NX-25).
+    Misuse(Misuse),
     /// A limit refusal: the exhausted allowance, accepted demand, requested demand and the
     /// admitted limit.
     Limit {
@@ -79,6 +82,57 @@ pub enum FaultDetail {
         /// Admitted maximum for this operation entry.
         limit: u64,
     },
+}
+
+/// The detail of a misuse, which tells a library's author which call to correct (specification 44
+/// NX-25).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Misuse {
+    /// The function: its place in the kernel's functions for library code, from 1; for a function of
+    /// a system family, the family's id times 65,536 plus its place in the family's table, from 1.
+    pub function: u32,
+    /// The wrong argument, by its place after the context, from 1; 0 when the part may not call the
+    /// function.
+    pub argument: u32,
+    /// That argument's value when it is a number or a buffer, whose number it is; 0 otherwise.
+    pub value: i64,
+}
+
+impl Misuse {
+    /// The kernel's functions for library code, by their places (specification 44 NX-25).
+    const FUNCTIONS: [&'static str; 9] = [
+        "member",
+        "read",
+        "write",
+        "buffer",
+        "buffer_read",
+        "buffer_write",
+        "stage",
+        "continues",
+        "answer",
+    ];
+}
+
+impl fmt::Display for Misuse {
+    /// NX-32's text.
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let Self {
+            function,
+            argument,
+            value,
+        } = *self;
+        let verb = if argument == 0 { "called" } else { "misused" };
+        write!(formatter, "library code {verb} ")?;
+        match Self::FUNCTIONS.get((function as usize).wrapping_sub(1)) {
+            Some(name) => formatter.write_str(name)?,
+            None => write!(formatter, "{}.{}", function >> 16, function & 0xFFFF)?,
+        }
+        if argument == 0 {
+            formatter.write_str(", which its part may not call")
+        } else {
+            write!(formatter, ": argument {argument} is {value}")
+        }
+    }
 }
 
 impl FaultDetail {
@@ -125,6 +179,7 @@ impl fmt::Display for FaultDetail {
                 first,
                 second,
             } => write!(formatter, "Rust fault {number} ({first}, {second})"),
+            Self::Misuse(misuse) => write!(formatter, "{misuse}"),
             Self::Limit {
                 kind,
                 used,
@@ -309,6 +364,10 @@ impl FaultRecord {
                     second: *second,
                 },
             ),
+            RuntimeError::LibraryMisuse(misuse) => (
+                StableErrorCode::RuntimeLibraryMisuse,
+                FaultDetail::Misuse(*misuse),
+            ),
             other => (other.stable_code(), FaultDetail::None),
         }
     }
@@ -412,6 +471,7 @@ impl fmt::Display for FaultRecord {
                 first,
                 second,
             } => write!(formatter, "Rust fault {number} ({first}, {second})"),
+            FaultDetail::Misuse(misuse) => write!(formatter, "{misuse}"),
             FaultDetail::Limit {
                 kind,
                 used,

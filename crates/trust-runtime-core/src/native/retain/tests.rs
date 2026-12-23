@@ -166,6 +166,9 @@ fn types(strings: &mut StringPool) -> (Vec<TypeRecord>, Vec<u8>) {
         flags: 0,
     };
     details.extend_from_slice(&q.bytes());
+    // The block extends nothing and implements no interface (specification 44 §5.8).
+    details.extend_from_slice(&NONE.to_le_bytes());
+    details.extend_from_slice(&0u32.to_le_bytes());
     let types = vec![
         elementary(type_kind::UDINT, 4, s("UDINT")),
         elementary(type_kind::REAL, 4, s("REAL")),
