@@ -48,7 +48,9 @@
   pointers count for the rule on recursion (RU-18), no crate's library takes a name by which the
   checks know another crate, and these checks hold for a library of any crate type (RU-20), and
   in-outs and references stand in structures and lists of the crate (RU-29), under the same
-  delegation.
+  delegation. 0.23, 23 December 2026: what counts as `unsafe` code and in which files the build looks
+  for it (RU-20, RU-43), which cargo configuration a build takes (RU-10, RU-75), and no copy in the
+  place of a crate that the SDK is built from (RU-12), under the same delegation.
 - **Owns:** Rust as a language of truST projects: Rust functions, function blocks and programs that
   run in the scan; projects written in Rust whose Structured Text configuration is generated
   (Rust-first projects); Rust services that run beside a runtime; the SDK crates; how the build
@@ -236,9 +238,9 @@ the project's targets fails the build for that target (§18).
 
 **RU-10. The lock.** The build uses `Cargo.lock` as it lies: it never changes the lock and never
 resolves a version on its own. It pins the graph to the project's lock and the libraries' locks and
-then compiles with `--frozen` (RU-92). A build without network uses the vendored sources or the
-cargo cache; a build that would need to download and cannot fails, naming the crate and
-`cargo vendor`.
+then compiles with `--frozen` (RU-92). It downloads nothing: it takes a crate from the sources that
+the project's cargo configuration names, as `cargo vendor` prints it (RU-75), or from the cache of its
+own cargo home, and fails when neither holds the crate, naming the crate and `cargo vendor`.
 
 ### 4.3 The SDK
 
@@ -264,7 +266,9 @@ verified (specification 24, "Publishing the SDK's crates"; `trust-sim` joins whe
 toolchain bundle (§16) carries the sources of the SDK a program is built with: `trust-plc` and
 `trust-plc-macros` with the crates they are built from. The build always compiles the bundle's copy:
 the project's `Cargo.toml` names the version, the build patches those crates to the bundle's sources,
-and a project builds without crates.io when its other dependencies are vendored. `trust-service`,
+and a project builds without crates.io when its other dependencies are vendored. A copy of one of
+them that the project's cargo configuration puts in its place, as the list `paths` does, is refused,
+naming the crate and where the copy lies. `trust-service`,
 `trust-runtime-client` and `trust-sim` are not in the bundle: a service and a machine test are built
 with the user's own Rust (RU-61, RU-58), which takes them from crates.io. A user's own `cargo` resolves the same version
 from crates.io for rust-analyzer and `cargo test` (§16.3). The SDK's crates name each other at the
@@ -630,16 +634,19 @@ module, naming the crate. A crate's own tests may use `std` (`#![cfg_attr(not(te
 
 ### 5.8 No `unsafe`
 
-**RU-20.** No crate of the scan crate graph holds `unsafe` code, except the SDK's
-interface crate (specification 44 §6.9). The project's crate and each library's crate forbid it at
-their root (RU-08, RU-90), and the build refuses every other crate of the graph whose sources hold
-it (§9.3). A Rust POU reaches the
-program's memory, its references and the kernel only through the SDK's safe types. A crate of the
-graph outside the SDK depends on the SDK through the crates RU-12 publishes for projects
-(`trust-plc`, `trust-plc-macros`, `trust-service`, `trust-sim`), never on the crates they are built
-from (`trust-plc-abi`, `trust-plc-lib`, `trust-plc-mem`, `trust-plc-decl`): their functions serve the
-generated code and trust what it gives them, as the interface crate's `run` trusts the kernel's
-context it is handed. The build refuses such a dependency, naming both crates (§9.3).
+**RU-20.** No crate of the scan crate graph holds `unsafe` code, except the SDK's interface crate
+(specification 44 §6.9). `unsafe` code is what the compiler's lint `unsafe_code` names: the keyword,
+and what can stand without it, the attributes `no_mangle`, `export_name` and `link_section`, which
+give an item a name or a place of its own in the module, and the macro `global_asm!`, which writes
+machine code into it. The project's crate and each library's crate forbid it at their root (RU-08,
+RU-90), and the build refuses every other crate of the graph whose sources hold it (§9.3). A Rust
+POU reaches the program's memory, its references and the kernel only through the SDK's safe types. A
+crate of the graph outside the SDK depends on the SDK through the crates RU-12 publishes for
+projects (`trust-plc`, `trust-plc-macros`, `trust-service`, `trust-sim`), never on the crates they
+are built from (`trust-plc-abi`, `trust-plc-lib`, `trust-plc-mem`, `trust-plc-decl`): their
+functions serve the generated code and trust what it gives them, as the interface crate's `run`
+trusts the kernel's context it is handed. The build refuses such a dependency, naming both crates
+(§9.3).
 
 A function's name in the linked module begins with the name of its crate's library, by which the
 checks on the module know whose it is (§9.4, specification 44 §8.5). So no crate of the graph outside
@@ -1184,17 +1191,30 @@ Before it compiles, the build checks the project's crate when there is one (RU-0
 crate (RU-90) and
 the graph as cargo resolves it for the module's target: a crate outside the SDK and the crates the
 SDK is built from that has a build script or is a procedural macro (RU-09), or whose sources hold
-the token `unsafe` (RU-20), or whose library has a name that RU-20 keeps for others, is refused,
-naming the crate, and for `unsafe` the file and the line.
-The check reads the sources as the compiler reads them, so a comment or a string that says "unsafe"
-is none; since no procedural macro of the graph writes code, a crate's code is its source text, so
-the check sees every `unsafe` a crate could compile. (A compiler flag cannot do this: cargo caps the
-lint levels of every crate from a registry.) The user's own `cargo` and toolchain are never used
-(§16). The generated crate of layer 3 is a cargo package that depends on the project's crate when
-there is one and on the libraries' crates, with the SDK's crates patched to the toolchain's sources whatever version a
-manifest names (RU-12), and the build compiles from the lock of RU-92. The package and cargo's
-target folder lie in the build's folder of the target, `build/native/<target>/` in the project,
-which `.gitignore` lists, so a second build compiles only what changed.
+`unsafe` code (RU-20), or whose library has a name that RU-20 keeps for others, is refused,
+naming the crate, and for `unsafe` code the file and the line.
+
+The build looks for `unsafe` code in the text of a crate's files, as the compiler reads it, so a
+comment or a string that says "unsafe" is none; no procedural macro of the graph writes code, so a
+crate has no other. (The compiler's lint alone cannot do this: it passes over the code that a macro
+of one crate writes into another.) Before the compile it looks for the keyword in every Rust file in
+the folder of the crate's library. After the compile, before the image, it looks for all that RU-20
+names in every file that the compiler read for the crate, as the compiler lists them in its
+dependency file: also one outside that folder, which a `path` attribute or `include!` takes in. A
+Rust file among these that the build cannot read is refused, naming it. The list does not say how
+the crate takes a file, so one whose name does not end in `.rs` counts as code when all of it reads
+as what `include!` takes, items or an expression: a README that is the crate's documentation is
+none. The name of one of RU-20's attributes counts in an attribute and among the arguments of a
+macro, which can make an attribute of it, and `global_asm` counts everywhere, so a crate that has
+another use for these names is refused too. The check is for code written in good faith; it does not
+find what a crate hides from it on purpose, and which crates a project takes stays the user's
+decision. The user's own `cargo` and toolchain are never used (§16).
+
+The generated crate of layer 3 is a cargo package that depends on the project's crate when there is
+one and on the libraries' crates, with the SDK's crates patched to the toolchain's sources whatever
+version a manifest names (RU-12), and the build compiles from the lock of RU-92. The package and
+cargo's target folder lie in the build's folder of the target, `build/native/<target>/` in the
+project, which `.gitignore` lists, so a second build compiles only what changed.
 
 **RU-44. Diagnostics.** A Rust compiler error or warning of the project's crate is reported by the
 build with its `.rs` file, line, column and message (`rustc`'s JSON diagnostics), and the VS Code
@@ -2085,10 +2105,22 @@ truST's data folder, the folder `cargo-home` of the installed bundle (of the fol
 `TRUST_TOOLCHAIN` names, for a development toolchain), and an environment without the user's
 cargo settings: without `CARGO` and the `CARGO_` variables, which cargo reads as configuration,
 and without `RUSTFLAGS`, `RUSTDOCFLAGS`, `RUSTC_WRAPPER`, `RUSTC_WORKSPACE_WRAPPER` and
-`RUSTC_BOOTSTRAP`. The bundle's copies of the SDK and of the
-crates.io crates it is built from are all such a build takes from outside the project and its
-libraries, but for the crates of the project's lock that the cache of its own cargo home holds
-(RU-91), so its `cargo` needs no registry.
+`RUSTC_BOOTSTRAP`. Cargo also reads the configuration (`.cargo/config.toml`) of the folder it runs in
+and of every folder above it, the user's home folder among them. So the build runs it in the
+computer's root folder; a configuration there or in that home, which would count for every project,
+fails the build, naming the file.
+
+Of the project's own cargo configuration, in the project's folder and in the crate's (`rust/`),
+whose settings win over the project's, the build takes what says where crates come from: the tables
+`[source]` and `[patch]`, the list `paths` and the `index` of each registry in `[registries]`, as
+they stand in the file itself, not in one that it includes. It leaves out a patch of a crates.io
+crate that it takes from the bundle (RU-12), which counts for the user's own `cargo`. Its other
+settings, such as a profile, compiler flags or a wrapper, are for the user's own `cargo` (§16.3):
+what a program is compiled with is specification 44 §4.5's.
+
+The bundle's copies of the SDK and of the crates.io crates it is built from are all such a build
+takes from outside the project and its libraries, but for the crates of the project's lock that the
+cache of its own cargo home holds (RU-91), so its `cargo` needs no registry.
 
 ### 16.2 Without the user's own Rust
 

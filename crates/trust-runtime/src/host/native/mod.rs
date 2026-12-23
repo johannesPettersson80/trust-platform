@@ -14,6 +14,7 @@ mod build_lock;
 pub mod bundle;
 mod call_graph;
 mod cargo_build;
+pub(crate) mod cargo_config;
 mod check;
 mod classes;
 mod conversion_api;
@@ -54,6 +55,7 @@ mod tables;
 mod toolchain;
 mod tools;
 mod types;
+mod unsafe_code;
 mod wasm;
 
 use std::path::Path;
@@ -559,6 +561,7 @@ pub fn scan_crate_graph(
         )));
     }
     let crate_folder = cargo_build::ProjectCrate {
+        root: project.to_path_buf(),
         folder: project.join(&krate.layout.crate_folder),
         label: krate.layout.crate_folder.replace('\\', "/"),
         package: krate.package.clone(),
@@ -674,6 +677,7 @@ fn crate_build(project: &Path, options: &Options) -> Result<Option<CrateBuild>, 
     Ok(Some(CrateBuild {
         root: project.to_path_buf(),
         project: cargo_build::ProjectCrate {
+            root: project.to_path_buf(),
             folder: project.join(&krate.layout.crate_folder),
             label: krate.layout.crate_folder.replace('\\', "/"),
             package: krate.package.clone(),

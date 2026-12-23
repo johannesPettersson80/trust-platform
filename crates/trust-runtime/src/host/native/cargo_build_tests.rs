@@ -24,6 +24,7 @@ fn the_manifest_names_canonical_folders_as_cargo_reads_them() {
     // vendored crates name their folders without the verbatim prefix. Catches any of the four
     // written as the canonical path gives it.
     let project = ProjectCrate {
+        root: PathBuf::from(r"\\?\D:\a\cell"),
         folder: PathBuf::from(r"\\?\D:\a\cell"),
         label: ".".to_owned(),
         package: "rust-first-cell".to_owned(),
@@ -58,6 +59,7 @@ fn the_webassembly_module_is_a_library_that_a_host_instantiates() {
     // module an executable; the WebAssembly module, as a chip's, takes no trust-plc-mem (§4.5).
     // Catches a WebAssembly build that links an executable, whose entries no host could reach.
     let project = ProjectCrate {
+        root: PathBuf::from("/project"),
         folder: PathBuf::from("/project/rust"),
         label: "rust".to_owned(),
         package: "line".to_owned(),

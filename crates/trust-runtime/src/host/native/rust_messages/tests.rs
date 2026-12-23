@@ -2,7 +2,7 @@
 //! Rust POU build's cargo wrote (`--message-format json`, 18 November 2026), cut to the fields the
 //! build reads; the expected places are counted by hand from each line's text.
 
-use super::{read, RustDiagnostic, RustSeverity};
+use super::{read, CompiledCrate, RustDiagnostic, RustSeverity};
 
 /// The line of the crate's `src/lib.rs` that holds the type error: `"text"` starts after 20
 /// characters, at column 21, and its 6 characters end before column 27.
@@ -128,6 +128,54 @@ fn a_rust_first_projects_crate_files_are_named_from_the_project_folder() {
         messages.text.contains("\n  --> src/lib.rs:10:21\n"),
         "{}",
         messages.text
+    );
+}
+
+#[test]
+fn each_crate_that_the_compiler_compiled_comes_with_its_library() {
+    // RU-43 looks for `unsafe` code in the files of every compiled crate, which the compiler lists beside
+    // the crate's library: `cargo rustc` writes a crate's `.rlib` and `.rmeta`, `cargo check` its `.rmeta`
+    // alone, both also name a crate of an earlier build (`fresh`), and a program has no library. Catches
+    // a crate that is left out, such as a fresh one, or that comes without its library.
+    let line = |package: &str, files: &[&str], fresh: bool| {
+        let files = serde_json::to_string(files).expect("the files");
+        format!(
+            r#"{{"reason":"compiler-artifact","package_id":"{package}","target":{{"name":"x"}},"filenames":{files},"fresh":{fresh}}}"#
+        )
+    };
+    let stdout = [
+        line(
+            "registry+x#gain@1.0.0",
+            &["/t/deps/libgain-1.rlib", "/t/deps/libgain-1.rmeta"],
+            false,
+        ),
+        line(
+            "path+file:///p/rust#rules@0.1.0",
+            &["/t/deps/librules-2.rmeta"],
+            true,
+        ),
+        line(
+            "path+file:///p/build#trust_module@0.0.0",
+            &["/t/release/module"],
+            false,
+        ),
+        TYPE_ERROR.to_owned(),
+    ]
+    .join("\n");
+    let krate = |package: &str, library: Option<&str>| CompiledCrate {
+        package: package.into(),
+        library: library.map(Into::into),
+    };
+    assert_eq!(
+        read(stdout.as_bytes(), "rust").compiled,
+        [
+            krate("registry+x#gain@1.0.0", Some("/t/deps/libgain-1.rlib")),
+            krate(
+                "path+file:///p/rust#rules@0.1.0",
+                Some("/t/deps/librules-2.rmeta")
+            ),
+            krate("path+file:///p/build#trust_module@0.0.0", None),
+        ]
     );
 }
 
