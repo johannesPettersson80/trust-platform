@@ -3,7 +3,9 @@
 
 use core::fmt;
 
-use serde::Deserialize;
+use serde::de::Error as _;
+use serde::{Deserialize, Deserializer};
+use trust_runtime_core::components::Component;
 
 /// One chip description file, `chips/<chip>.toml`.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
@@ -416,95 +418,20 @@ pub struct Firmware {
     /// The firmware binary.
     pub bin: String,
     /// The runtime components the firmware holds.
+    #[serde(deserialize_with = "components")]
     pub components: Vec<Component>,
 }
 
-/// A runtime component (specification 34, ARCH-14 and Appendix H.3): the engine, or one runtime
-/// service of ARCH-11 above it.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
-#[serde(rename_all = "kebab-case")]
-pub enum Component {
-    /// The engine, `trust-runtime-core`: bytecode execution, tasks and cycles, the process image.
-    Engine,
-    /// The control connection and its protocol.
-    Control,
-    /// Live Values: read, write, force and release.
-    LiveValues,
-    /// Debugging.
-    Debug,
-    /// Program loading, including online change.
-    Deploy,
-    /// Access rights: tokens and roles, TLS and signed deployment.
-    Access,
-    /// Discovery and the mesh.
-    Discovery,
-    /// The communication services: the `io.toml` drivers and Bluetooth devices.
-    Communication,
-    /// The web pages and the HMI.
-    WebHmi,
-    /// The `modbus-rtu` driver.
-    ModbusRtu,
-    /// The `ethercat` driver.
-    Ethercat,
-    /// The OPC UA server and client.
-    Opcua,
-    /// The Beckhoff ADS client and server.
-    Ads,
-    /// The runtime cloud, the fleet and pairing.
-    Cloud,
-    /// The historian with its alerts, and the Prometheus metrics.
-    Observability,
-    /// The `OpenOT` telemetry.
-    Openot,
-    /// Simulation.
-    Simulation,
-}
-
-impl Component {
-    /// Every component, in the order of the format.
-    pub const ALL: [Self; 17] = [
-        Self::Engine,
-        Self::Control,
-        Self::LiveValues,
-        Self::Debug,
-        Self::Deploy,
-        Self::Access,
-        Self::Discovery,
-        Self::Communication,
-        Self::WebHmi,
-        Self::ModbusRtu,
-        Self::Ethercat,
-        Self::Opcua,
-        Self::Ads,
-        Self::Cloud,
-        Self::Observability,
-        Self::Openot,
-        Self::Simulation,
-    ];
-
-    /// The component's word in a chip file.
-    #[must_use]
-    pub const fn name(self) -> &'static str {
-        match self {
-            Self::Engine => "engine",
-            Self::Control => "control",
-            Self::LiveValues => "live-values",
-            Self::Debug => "debug",
-            Self::Deploy => "deploy",
-            Self::Access => "access",
-            Self::Discovery => "discovery",
-            Self::Communication => "communication",
-            Self::WebHmi => "web-hmi",
-            Self::ModbusRtu => "modbus-rtu",
-            Self::Ethercat => "ethercat",
-            Self::Opcua => "opcua",
-            Self::Ads => "ads",
-            Self::Cloud => "cloud",
-            Self::Observability => "observability",
-            Self::Openot => "openot",
-            Self::Simulation => "simulation",
-        }
-    }
+/// Reads the runtime components of a chip file by their names in the catalogue (specification 34,
+/// Appendix H.3), which the core keeps for every runtime and tool.
+fn components<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Vec<Component>, D::Error> {
+    Vec::<String>::deserialize(deserializer)?
+        .iter()
+        .map(|name| {
+            Component::from_name(name)
+                .ok_or_else(|| D::Error::custom(format!("`{name}` is no component of a runtime")))
+        })
+        .collect()
 }
 
 /// `[sources]`: where the values come from (specification 34, Appendix H.4).

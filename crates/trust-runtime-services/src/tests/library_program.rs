@@ -190,6 +190,8 @@ pub fn program<'i>(bytes: &'i [u8], api: &'static KernelApi) -> NativeProgram<'i
         task_stack: 4_096,
         max_statements: 1_000,
         trusted_keys: &[],
+        components: &trust_runtime_core::components::Component::ALL,
+        wall_clock: true,
     };
     NativeProgram::new(image, Module, &device, api).expect("the program is built")
 }

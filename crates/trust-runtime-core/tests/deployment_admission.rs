@@ -3,11 +3,12 @@
 //! refusal names its numbers, and admission reads the program only as the bytes the record
 //! describes.
 
+use trust_runtime_core::components::{Component, Need};
 use trust_runtime_core::deployment::{
     admit, sha256, AdmissionRefusal, ApplicationIdentity, Capabilities, Configuration, Contracts,
-    DeploymentRecord, DeviceDescriptor, ImportKind, LimitKind, NativeTarget, NumericContract,
-    ProcessImageSummary, ProgramVersion, RequestedLimits, RequiredImport, SchedulingProfile,
-    TimingEvidence,
+    DeploymentRecord, DeviceDescriptor, ImportKind, IoDriver, LimitKind, NativeTarget,
+    NumericContract, ProcessImageSummary, ProgramVersion, RequestedLimits, RequiredImport,
+    SchedulingProfile, TimingEvidence,
 };
 use trust_runtime_core::error::{RuntimeError, StableErrorCode};
 use trust_runtime_core::native::image::Target;
@@ -21,11 +22,11 @@ const OTHER: &[u8] = b"the bytes of another program image";
 /// The program versions of a device that runs compiled program images (spec 44 §10.1).
 const IMAGES: &[ProgramVersion] = &[ProgramVersion::NATIVE_IMAGE];
 
-/// A computer that runs program images, whatever CPU runs the test.
+/// A computer that runs program images, whatever CPU runs the test, and that holds every component.
 fn computer() -> DeviceDescriptor {
     DeviceDescriptor {
         program_versions: IMAGES,
-        ..DeviceDescriptor::hosted()
+        ..DeviceDescriptor::hosted(&Component::ALL)
     }
 }
 
@@ -63,7 +64,59 @@ fn record_of(program: &[u8]) -> DeploymentRecord {
         imports: Vec::new(),
         configuration: Configuration::default(),
         crates: Vec::new(),
+        needs: Vec::new(),
     }
+}
+
+/// Specification 34 §5.1.1, admission step 5, and specification 52 RC-42: a program needs the system
+/// families that its record lists, at their versions or later ones, and on a device that runs from the
+/// record's configuration, a chip, also the components that this configuration uses; a computer reads
+/// its project's files instead. The refusals are the specification's words. Catches a chip that starts
+/// a program whose PWM output it does not drive, one that takes a later version for its own, and a
+/// computer that refuses a program for a configuration it does not run from.
+#[test]
+fn a_device_lacks_a_component_that_the_program_needs() {
+    let components = &[Component::Engine, Component::Gpio, Component::Net];
+    let runs = |configured_by_record| DeviceDescriptor {
+        components,
+        configured_by_record,
+        ..computer()
+    };
+    let (chip, computer) = (runs(true), runs(false));
+    let need = |component, version| Need { component, version };
+    let mut record = record_of(PROGRAM);
+    record.needs = vec![need(Component::Net, 1)];
+    assert_eq!(admit(&record, PROGRAM, &computer), Ok(()));
+    record.needs = vec![need(Component::Net, 2)];
+    for device in [&chip, &computer] {
+        assert_eq!(
+            refusal(admit(&record, PROGRAM, device)).to_string(),
+            "the program needs net version 2, the device implements net version 1"
+        );
+    }
+    record.needs = vec![need(Component::Can, 1), need(Component::Net, 1)];
+    assert_eq!(
+        refusal(admit(&record, PROGRAM, &chip)).to_string(),
+        "the program needs can, which the device does not implement"
+    );
+
+    // The configuration's own needs.
+    let driver = |name: &str, enabled| IoDriver {
+        name: name.into(),
+        enabled,
+        inputs: Vec::new(),
+        outputs: Vec::new(),
+        params: None,
+    };
+    let mut record = record_of(PROGRAM);
+    record.configuration.io_drivers = vec![driver("gpio", true), driver("pwm", false)];
+    assert_eq!(admit(&record, PROGRAM, &chip), Ok(()));
+    record.configuration.io_drivers[1].enabled = true;
+    assert_eq!(
+        refusal(admit(&record, PROGRAM, &chip)).to_string(),
+        "the program needs pwm, which the device does not implement"
+    );
+    assert_eq!(admit(&record, PROGRAM, &computer), Ok(()));
 }
 
 /// Every limit at `value`.
@@ -120,14 +173,17 @@ fn a_computer_runs_program_images_without_maxima() {
         task_stack_bytes: 1_048_576,
         max_statements: 1_000_000,
     });
+    let components = &[Component::Engine, Component::Gpio];
     assert_eq!(
-        DeviceDescriptor::hosted(),
+        DeviceDescriptor::hosted(components),
         DeviceDescriptor {
             program_versions: if native.is_some() { IMAGES } else { &[] },
             scheduling_profiles: &[SchedulingProfile::COOPERATIVE_RESOURCE_V1],
             numeric_contracts: &[NumericContract::V1],
             timing_evidence: TimingEvidence::UNQUALIFIED,
             capabilities: Capabilities::WALL_CLOCK,
+            components,
+            configured_by_record: false,
             maxima: limits_of(unbounded),
             event_store_default: 1_000,
             event_store_max: 1_000_000,

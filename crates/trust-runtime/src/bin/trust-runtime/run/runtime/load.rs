@@ -6,7 +6,7 @@ fn load_runtime(
     let ide_shell_mode = project.is_none() && config.is_none();
 
     if let Some(project_path) = project {
-        return load_project_program(RuntimeBundle::load(&project_path)?);
+        return load_admitted_program(RuntimeBundle::load(&project_path)?);
     }
 
     if let Some(config_path) = config {
@@ -77,7 +77,7 @@ fn load_runtime_to_run(
                 bundle.image = Vec::new();
                 refusal
             }
-            None => return load_project_program(bundle),
+            None => return load_admitted_program(bundle),
         },
     };
     let runtime =
@@ -89,6 +89,14 @@ fn load_runtime_to_run(
         ide_shell_mode: false,
         missing_program: Some(reason),
     })
+}
+
+/// [`load_project_program`], once this runtime holds every component that the project's configuration
+/// needs: a refusal comes before anything of the program is made, and a restart then leaves the program
+/// that stopped as it is (specification 34 §5.1.1, admission step 5).
+fn load_admitted_program(bundle: RuntimeBundle) -> anyhow::Result<LoadedRuntime> {
+    trust_runtime::components::admit_configuration(&bundle.runtime, &bundle.io)?;
+    load_project_program(bundle)
 }
 
 /// The program that the project `bundle` holds, loaded as a computer loads it, with the project's

@@ -16,8 +16,9 @@ use trust_runtime::config::RuntimeBundle;
 use trust_runtime::deployment::{project_configuration_identity, DEPLOYMENT_RECORD_FILE};
 use trust_runtime::error::{RuntimeError, StableErrorCode};
 use trust_runtime::native::{Target, Toolchain};
+use trust_runtime::runtime_core::components::{Component, Need};
 use trust_runtime::runtime_core::deployment::{
-    sha256, AdmissionRefusal, DeploymentRecord, DeploymentRecordError,
+    sha256, AdmissionRefusal, Capabilities, DeploymentRecord, DeploymentRecordError,
 };
 use trust_runtime::runtime_core::native::image::Image;
 
@@ -137,6 +138,37 @@ fn a_record_of_another_program_is_refused() {
     );
     let _ = std::fs::remove_dir_all(root);
     let _ = std::fs::remove_dir_all(other);
+}
+
+/// Specification 34 §5.1.1, section 11, and 44 §10.2, step 5: the record beside an image lists exactly
+/// what the image needs, and a build writes it so: a program without library code needs nothing. A
+/// record that lists more is refused when the project loads. Catches a computer that believes the
+/// record alone.
+#[test]
+fn a_record_that_lists_other_needs_than_its_image_is_refused() {
+    let root = project("needs", COUNTING);
+    let bytes = std::fs::read(record_path(&root)).expect("read the record");
+    let mut record = DeploymentRecord::decode(&bytes).expect("the build writes a readable record");
+    assert!(record.needs.is_empty());
+    // The runtime implements no system family yet, so it refuses the need itself, by its name.
+    record.needs = vec![Need::of(Component::Net)];
+    std::fs::write(record_path(&root), record.encode().expect("the record")).expect("write");
+    let error = RuntimeBundle::load(&root).expect_err("a need that the runtime does not meet");
+    assert_eq!(
+        error.to_string(),
+        "deployment refused: the program needs net, which the device does not implement"
+    );
+
+    // The wall clock is what a computer has, so only the comparison with the image can refuse it.
+    record.needs.clear();
+    record.contracts.capabilities = Capabilities::WALL_CLOCK;
+    std::fs::write(record_path(&root), record.encode().expect("the record")).expect("write");
+    let error = RuntimeBundle::load(&root).expect_err("the program reads no clock");
+    assert_eq!(
+        error,
+        RuntimeError::DeploymentRefused(AdmissionRefusal::OtherClock)
+    );
+    let _ = std::fs::remove_dir_all(root);
 }
 
 #[test]

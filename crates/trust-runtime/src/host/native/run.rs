@@ -127,7 +127,7 @@ pub fn load_kept(
     device: &Device,
 ) -> Result<NativeProgram<'static, HostCode>, NativeError> {
     let image = Arc::new(
-        AdmittedImage::admit(bytes.into_boxed_slice(), device)
+        AdmittedImage::admit(bytes.into_boxed_slice(), device, None)
             .map_err(|refusal| NativeError::Image(refusal.to_string()))?,
     );
     let code = Executable::load(image.image().module().1)

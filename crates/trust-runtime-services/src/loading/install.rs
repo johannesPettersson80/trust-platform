@@ -411,7 +411,7 @@ pub fn check_bytes(
 ) -> Result<Checked, InstallError> {
     let SequencedAdmitted { admitted, .. } =
         installation::admit_sequenced_bytes(container, device).map_err(InstallError::Admission)?;
-    check_image(admitted.program, device, &admitted.record.configuration)?;
+    check_image(admitted.program, device, &admitted.record)?;
     retain_check(&admitted).map_err(retain_refusal)?;
     Ok(Checked {
         program_bytes: admitted.program.len(),
@@ -420,25 +420,31 @@ pub fn check_bytes(
 }
 
 /// The kernel's own checks of the compiled program image `image`, as a boot runs them, against the
-/// memory `device` has for programs less what the record's `configuration` keeps beside the
-/// program, its debugger's buffer of stops (specification 44 §10.2, steps 2 to 6; specification 34
-/// MEM-12). Admission has already refused an image on a device that does not run images.
+/// memory `device` has for programs less what the configuration of its `record` keeps beside the
+/// program, its debugger's buffer of stops, and against that record (specification 44 §10.2, steps 2
+/// to 6; specification 34 MEM-12). Admission has already refused an image on a device that does not
+/// run images.
 fn check_image(
     image: &[u8],
     device: &DeviceDescriptor,
-    configuration: &trust_runtime_core::deployment::Configuration,
+    record: &trust_runtime_core::deployment::DeploymentRecord,
 ) -> Result<(), InstallError> {
     let Some(target) = device.native else {
         return Err(runs_no_images());
     };
     let default_events = usize::try_from(device.event_store_default).unwrap_or(usize::MAX);
-    let reserve = crate::runner::debug_reserve_bytes(configuration, default_events);
+    let reserve = crate::runner::debug_reserve_bytes(&record.configuration, default_events);
     let memory = device
         .program_memory_bytes
         .map(|bytes| bytes.saturating_sub(u64::try_from(reserve).unwrap_or(u64::MAX)));
-    native::admit(image, &target.device(memory, device.trusted_keys))
-        .map(|_| ())
-        .map_err(InstallError::Image)
+    match native::admit_recorded(image, &target.device(memory, device), record) {
+        Ok(_) => Ok(()),
+        // The record's refusal, as admission gives those of its own checks.
+        Err(Refusal::Record(refusal)) => Err(InstallError::Admission(AdmissionError::Deployment(
+            RuntimeError::DeploymentRefused(refusal),
+        ))),
+        Err(refusal) => Err(InstallError::Image(refusal)),
+    }
 }
 
 /// The refusal of an image on a device that runs none, as admission refuses its record's version.

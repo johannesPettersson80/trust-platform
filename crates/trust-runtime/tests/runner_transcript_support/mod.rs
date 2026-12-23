@@ -39,7 +39,7 @@ use trust_runtime::settings::{
 };
 use trust_runtime::watchdog::{FaultPolicy, RetainMode, WatchdogPolicy};
 use trust_runtime::{CompiledRuntime, RestartMode};
-use trust_runtime_core::deployment::HangAction;
+use trust_runtime_core::deployment::{DeviceDescriptor, HangAction};
 use trust_runtime_core::error::RuntimeError;
 use trust_runtime_core::io_address::IoAddress;
 use trust_runtime_core::memory::{Generation, InstanceId};
@@ -659,6 +659,10 @@ impl StatusPort for BoardPlatform {
     /// A device without an operating system keeps control after `shutdown` (spec 34 STATE-08).
     fn program_control(&self) -> ProgramControl {
         ProgramControl::KeepsControl
+    }
+
+    fn device_descriptor(&self) -> DeviceDescriptor {
+        self.host.device_descriptor()
     }
 
     fn status_settings(&self) -> Option<StatusSettings> {

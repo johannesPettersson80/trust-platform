@@ -50,6 +50,8 @@ fn probe_bindings() -> Vec<PreparedIoBinding> {
         task_stack: 1 << 20,
         max_statements: 1_000_000,
         trusted_keys: &[],
+        components: &trust_runtime_core::components::Component::ALL,
+        wall_clock: true,
     };
     let admitted = admit(&image, &device).expect("the board probe is admitted");
     io_bindings(&admitted)

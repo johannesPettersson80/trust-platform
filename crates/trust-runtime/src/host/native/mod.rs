@@ -103,15 +103,15 @@ pub const TEST_FINISHED_GLOBAL: &str = "TRUST_TEST_FINISHED";
 pub const PROGRAM_IMAGE_FILE: &str = "program.tpi";
 
 /// The device this computer is to a compiled program (specification 44 §8.8, NX-15): its CPU, no
-/// maximum for program memory, and the task stack and statement budget of
-/// [`DeviceDescriptor::hosted`](trust_runtime_core::deployment::DeviceDescriptor::hosted), trusting
-/// every signer, as the tools run the images they build; `None` on a CPU that runs no program
-/// image.
+/// maximum for program memory, and the task stack, the statement budget and the wall clock of
+/// [`DeviceDescriptor::hosted`](trust_runtime_core::deployment::DeviceDescriptor::hosted), with the
+/// components of this runtime, trusting every signer, as the tools run the images they build; `None`
+/// on a CPU that runs no program image.
 #[must_use]
 pub fn this_computer() -> Option<Device> {
-    trust_runtime_core::deployment::DeviceDescriptor::hosted()
-        .native
-        .map(|native| native.device(None, &[]))
+    let computer =
+        trust_runtime_core::deployment::DeviceDescriptor::hosted(crate::components::COMPONENTS);
+    computer.native.map(|native| native.device(None, &computer))
 }
 
 /// [`this_computer`] as trust-runtime admits the program it is given (specification 44 §5.11): with

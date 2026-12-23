@@ -300,6 +300,8 @@ fn device() -> Device {
         task_stack: 1 << 20,
         max_statements: 1000,
         trusted_keys: &[],
+        components: &crate::components::Component::ALL,
+        wall_clock: true,
     }
 }
 

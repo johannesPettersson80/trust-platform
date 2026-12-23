@@ -136,7 +136,9 @@ reserved = [
 [firmware]
 crate = "firmware/trust-stm32u5a9"
 bin = "trust-stm32u5a9"
-components = ["engine"]
+# The components compiled into the firmware (specification 34, Appendix H.3), which a host test of its
+# adapter compares with this list. It keeps no program store yet, so it does not hold `deploy`.
+components = ["engine", "gpio", "control", "live-values", "debug", "traces"]
 
 [sources]
 # No value has been read on a U5A9 yet, so nothing is measured: `measured_on` is absent (H.5 rule 10).

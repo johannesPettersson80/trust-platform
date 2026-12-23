@@ -509,6 +509,24 @@ fn a_new_instance_boots_stopped_and_answers_on_its_link() {
         capabilities["last_reset"]["boot_count"], 1,
         "{capabilities}"
     );
+    // The components of the browser's runtime (specification 34 Appendix H.3).
+    let components: Vec<_> = capabilities["components"]
+        .as_array()
+        .expect("the components")
+        .iter()
+        .map(|component| component["name"].as_str().expect("a name"))
+        .collect();
+    assert_eq!(
+        components,
+        [
+            "control",
+            "debug",
+            "deploy",
+            "engine",
+            "live-values",
+            "traces"
+        ]
+    );
 
     let again = {
         let mut host = device.host();

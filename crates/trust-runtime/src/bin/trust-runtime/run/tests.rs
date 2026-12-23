@@ -1398,6 +1398,35 @@ fn project_loader_refuses_a_bytecode_program_and_loads_a_project_without_sources
 }
 
 #[test]
+fn a_projects_board_io_is_checked_before_its_program_is_loaded_but_not_for_a_simulator() {
+    // Specification 34 §5.1.1, admission step 5 and section 11: a project whose configuration
+    // enables `pwm` is refused by the runtimes of macOS and Windows, which lack it, as its program is
+    // loaded, before any of it is made; Linux's loads it; and a simulator, which starts no driver,
+    // loads it on every computer. Catches a restart that lets the program that stopped go before it
+    // finds that the project cannot run here, and a Linux board's project that no longer simulates
+    // on a Mac or a Windows computer.
+    let root = unique_temp_dir("board-io");
+    write_project(&root, "PROGRAM Main END_PROGRAM");
+    std::fs::write(
+        root.join(trust_runtime::native::PROGRAM_IMAGE_FILE),
+        program_image("PROGRAM Main END_PROGRAM"),
+    )
+    .unwrap();
+    let io = "[io]\ndriver = \"pwm\"\nparams = {}\n";
+    std::fs::write(root.join("io.toml"), io).unwrap();
+
+    let error = super::load_runtime(Some(root.clone()), None, None).err();
+    let named = error.map(|error| error.to_string());
+    let expected = "deployment refused: the program needs pwm, which the device does not implement";
+    let expected = (!cfg!(target_os = "linux")).then(|| expected.to_owned());
+    assert_eq!(named, expected);
+
+    let bundle = trust_runtime::config::RuntimeBundle::load(&root).unwrap();
+    assert!(super::load_project_program(bundle).is_ok());
+    std::fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
 fn a_runtime_fault_line_names_where_the_program_faulted() {
     // Specification 11, the fault entry: a fault that the program raised names its POU, file and
     // line, and the run log's `runtime_fault` line names them as the entries do. Worked by hand

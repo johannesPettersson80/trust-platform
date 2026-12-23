@@ -11,7 +11,7 @@ use alloc::vec;
 use alloc::vec::Vec;
 
 use super::super::tests::{sample_with_library, AddedType};
-use super::super::{ImageWriter, StringPool, SymbolRecord};
+use super::super::{ImageWriter, NeedRecord, StringPool, SymbolRecord};
 use super::*;
 
 /// A type that the sample adds for library code.
@@ -40,6 +40,8 @@ pub(in crate::native) struct Library {
     pub variables: Vec<SymbolRecord>,
     /// Whether the sample writes the three tables; the entries are written in any case.
     pub tables: bool,
+    /// The needs of the library code (§5.15); none writes no table.
+    pub needs: Option<Vec<NeedRecord>>,
     /// The entry that the sample's task runs, its program body (0) unless a test changes it.
     pub task_program: u32,
     /// The bytes of the global area.
@@ -71,8 +73,11 @@ impl Library {
         library
     }
 
-    /// Writes the three tables, unless a test leaves them out.
+    /// Writes the three tables, unless a test leaves them out, and the needs when it gives some.
     pub(in crate::native::image) fn write(&self, writer: &mut ImageWriter) {
+        if let Some(needs) = &self.needs {
+            writer.table(needs, &[]);
+        }
         if self.tables {
             writer.table(&self.families, &[]);
             writer.table(&self.kinds, &[]);
@@ -203,6 +208,7 @@ impl Library {
                 pou: NONE,
             }],
             tables: true,
+            needs: None,
             task_program: 0,
             globals: 32,
             strings: StringPool::new(),

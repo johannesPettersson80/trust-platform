@@ -13,23 +13,24 @@ mod configuration;
 mod identity;
 mod refusal;
 
-pub use admission::{admit, DeviceDescriptor, NativeTarget, HOSTED_MAX_STATEMENTS};
+pub use admission::{admit, admit_needs, DeviceDescriptor, NativeTarget, HOSTED_MAX_STATEMENTS};
 pub use configuration::{
-    Configuration, ControlMode, GpioInput, GpioOutput, HangAction, IoDriver, LogLevel,
-    SafeStateEntry, TaskOverride,
+    configuration_needs, Configuration, ControlMode, GpioInput, GpioOutput, HangAction, IoDriver,
+    LogLevel, SafeStateEntry, TaskOverride,
 };
 pub use identity::{configuration_identity, sha256, sha256_parts, Sha256Stream};
 pub use refusal::{AdmissionRefusal, DeploymentRecordError, LimitKind};
 
+use crate::components::Need;
 pub use crate::native::image::CrateSource;
 use crate::retain::checkpoint::CheckpointIdentity;
 use alloc::vec::Vec;
 use core::fmt;
 use smol_str::SmolStr;
 
-/// The record version this runtime writes; it reads this version and versions 1 to 3
+/// The record version this runtime writes; it reads this version and versions 1 to 4
 /// (specification 34 §5.1.1).
-pub const RECORD_VERSION: u16 = 4;
+pub const RECORD_VERSION: u16 = 5;
 /// The largest record a runtime reads or writes, in bytes.
 pub const RECORD_MAX_BYTES: usize = 65_536;
 
@@ -56,6 +57,10 @@ pub struct DeploymentRecord {
     /// (specification 44 §5.12); none for a program without a Rust crate and in a record of
     /// version 1 or 2.
     pub crates: Vec<RustCrate>,
+    /// Section 11: the system families that the program image's library code needs, in the order of
+    /// its `NEEDS` (specification 44 §5.15; specification 52 RC-42); none for a program without
+    /// library code and in a record of version 1 to 4.
+    pub needs: Vec<Need>,
 }
 
 impl DeploymentRecord {

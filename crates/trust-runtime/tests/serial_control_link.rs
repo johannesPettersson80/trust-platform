@@ -156,7 +156,7 @@ impl ChipProfile for TestChip {
     }
 
     fn device_descriptor() -> DeviceDescriptor {
-        DeviceDescriptor::hosted()
+        DeviceDescriptor::hosted(&trust_runtime_core::components::Component::ALL)
     }
 
     fn checkpoint_step_bytes() -> Option<usize> {

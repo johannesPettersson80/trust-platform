@@ -42,6 +42,8 @@ fn compiled(source: &str) -> (Build, Device) {
         task_stack: TASK_STACK,
         max_statements: 1_000_000,
         trusted_keys: &[],
+        components: &trust_runtime_core::components::Component::ALL,
+        wall_clock: true,
     };
     (built, device)
 }

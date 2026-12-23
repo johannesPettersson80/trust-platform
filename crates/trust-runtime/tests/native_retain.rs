@@ -180,6 +180,8 @@ fn compiled(name: &str) -> (Build, Device) {
         task_stack: 1 << 20,
         max_statements: 1_000,
         trusted_keys: &[],
+        components: &trust_runtime_core::components::Component::ALL,
+        wall_clock: true,
     };
     (built, device)
 }
@@ -411,6 +413,8 @@ fn the_variables_of_instances_are_retained_as_iec_6_5_6_says_in_both_engines() {
         task_stack: 1 << 20,
         max_statements: 1_000,
         trusted_keys: &[],
+        components: &trust_runtime_core::components::Component::ALL,
+        wall_clock: true,
     };
     let mut program = load(&built.image, &device).expect("the image loads");
     program.cold_start(Duration::ZERO).expect("the cold start");
@@ -593,6 +597,8 @@ fn a_retained_program_instance_retains_its_variables_but_not_into_its_instances(
         task_stack: 1 << 20,
         max_statements: 1_000,
         trusted_keys: &[],
+        components: &trust_runtime_core::components::Component::ALL,
+        wall_clock: true,
     };
     let mut program = load(&built.image, &device).expect("the image loads");
     program.cold_start(Duration::ZERO).expect("the cold start");

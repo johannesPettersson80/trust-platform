@@ -394,12 +394,9 @@ pub trait StatusPort {
     /// persistence.
     fn openot_persistence(&self) -> Option<serde_json::Value>;
 
-    /// The device descriptor admission reads (specification 34 §5.1.1, COMPAT-02); the
-    /// `capabilities` operation serves it. The default is a computer's descriptor
-    /// (specification 34, HOST-02).
-    fn device_descriptor(&self) -> DeviceDescriptor {
-        DeviceDescriptor::hosted()
-    }
+    /// The device descriptor admission reads (specification 34 §5.1.1, COMPAT-02), with the
+    /// components of this runtime; the `capabilities` operation serves it.
+    fn device_descriptor(&self) -> DeviceDescriptor;
 
     /// The reset a device without an operating system read at boot, or `None` on a computer, which
     /// starts as a new process (specification 11, the runtime device capabilities contract). The

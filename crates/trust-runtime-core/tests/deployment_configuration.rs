@@ -2,6 +2,7 @@
 //! operating system needs from `runtime.toml` and `io.toml`, its bytes, and every field a reader
 //! refuses.
 
+use trust_runtime_core::components::{Component, Need};
 use trust_runtime_core::crc32;
 use trust_runtime_core::deployment::{
     ApplicationIdentity, Capabilities, Configuration, Contracts, ControlMode, DeploymentRecord,
@@ -81,6 +82,7 @@ fn record_with(configuration: Configuration) -> DeploymentRecord {
         imports: Vec::new(),
         configuration,
         crates: Vec::new(),
+        needs: Vec::new(),
     }
 }
 
@@ -319,8 +321,8 @@ fn the_configuration_section_has_the_specified_bytes() {
     let parts = sections(&bytes);
     assert_eq!(
         parts.len(),
-        10,
-        "one section each, in order, sections 8, 9 and 10 too"
+        11,
+        "one section each, in order, sections 8 to 11 too"
     );
     let (id, reserved, payload) = parts
         .into_iter()
@@ -332,6 +334,50 @@ fn the_configuration_section_has_the_specified_bytes() {
     assert_eq!(payload, PAYLOAD);
     // The payload's own length and the record's length agree with the 71 bytes.
     assert_eq!(record.encoded_len(), bytes.len());
+}
+
+/// Specification 34 §5.1.1, section 11, and Appendix H.3: what a configuration needs of the runtime
+/// that loads it, each at version 1: the board I/O of each enabled driver of that name, `debug` when it
+/// enables debugging, and `traces` when it keeps a flight recorder. A driver of another kind needs no
+/// component, and a driver that is switched off needs nothing. Catches a chip without PWM lines that
+/// takes a program for them, and one that refuses a program for a driver that never starts.
+#[test]
+fn a_configuration_needs_its_board_io_debugging_and_its_flight_recorder() {
+    let driver = |name: &str, enabled| IoDriver {
+        name: name.into(),
+        enabled,
+        inputs: Vec::new(),
+        outputs: Vec::new(),
+        params: None,
+    };
+    let mut configuration = Configuration::default();
+    let needs = |configuration: &Configuration| configuration.needs().collect::<Vec<_>>();
+    assert_eq!(needs(&configuration), []);
+
+    configuration.io_drivers = vec![
+        driver("pwm", true),
+        driver("modbus-tcp", true),
+        driver("gpio", true),
+        driver("analog", false),
+        driver("counter", true),
+    ];
+    let of = |component| Need {
+        component,
+        version: 1,
+    };
+    let lines = [
+        of(Component::Pwm),
+        of(Component::Gpio),
+        of(Component::Counter),
+    ];
+    assert_eq!(needs(&configuration), lines);
+
+    configuration.io_drivers.clear();
+    configuration.control_debug_enabled = true;
+    assert_eq!(needs(&configuration), [of(Component::Debug)]);
+    configuration.control_debug_enabled = false;
+    configuration.flight_recorder = 1;
+    assert_eq!(needs(&configuration), [of(Component::Traces)]);
 }
 
 /// Assert that section 7's payload with one byte changed is refused with `Error::Field(field)`.
@@ -498,7 +544,7 @@ fn section_8_carries_each_drivers_parameters() {
     configuration.io_drivers[1].params = None;
     let record = record_with(configuration);
     let bytes = record.encode().expect("the record encodes");
-    assert_eq!(u16_at(&bytes, 4), 4, "the record is version 4");
+    assert_eq!(u16_at(&bytes, 4), 5, "the record is version 5");
     let parts = sections(&bytes);
     let (id, reserved, payload) = parts
         .iter()
@@ -527,24 +573,17 @@ fn section_8_carries_each_drivers_parameters() {
 /// (a chip refuses such a record's drivers other than `gpio`, specification 34 §5.1.1); a version-1
 /// record with section 8, and a version-2 record without it, are refused. Catches a reader that
 /// drops version 1, and one that takes section 8 under the wrong version. (Section 9, the crates of
-/// version 3, and section 10, the flight recorder of version 4, are left out of these records;
-/// `deployment_record.rs` reads versions 2 and 3 without them.)
+/// version 3, section 10, the flight recorder of version 4, and section 11, the needs of version 5, are
+/// left out of these records; `deployment_record.rs` reads versions 2 to 4 without them.)
 #[test]
 fn a_version_1_record_is_read_without_driver_parameters() {
     let bytes = record_with(full_configuration())
         .encode()
         .expect("the record encodes");
     let mut parts = sections(&bytes);
-    assert_eq!(
-        parts.pop().map(|part| part.0),
-        Some(10),
-        "section 10 is last"
-    );
-    assert_eq!(
-        parts.pop().map(|part| part.0),
-        Some(9),
-        "section 9 is before it"
-    );
+    for section in [11, 10, 9] {
+        assert_eq!(parts.pop().map(|part| part.0), Some(section));
+    }
     let section_8 = parts.pop().expect("section 8");
     let version_1 = DeploymentRecord::decode(&raw(1, 7, &parts)).expect("version 1 reads");
     assert!(version_1
@@ -579,14 +618,14 @@ fn section_8_refuses_another_count_or_a_text_that_is_not_utf8() {
     fewer.extend_from_slice(b"{}");
     parts[last].2 = fewer;
     assert_eq!(
-        DeploymentRecord::decode(&raw(RECORD_VERSION, 10, &parts)).expect_err("one text for two"),
+        DeploymentRecord::decode(&raw(RECORD_VERSION, 11, &parts)).expect_err("one text for two"),
         Error::Field("the driver parameters' count")
     );
     let mut broken = vec![2, 0, 2, 0, 0, 0, 0xFF, 0xFE, 2, 0, 0, 0];
     broken.extend_from_slice(b"{}");
     parts[last].2 = broken;
     assert_eq!(
-        DeploymentRecord::decode(&raw(RECORD_VERSION, 10, &parts)).expect_err("not UTF-8"),
+        DeploymentRecord::decode(&raw(RECORD_VERSION, 11, &parts)).expect_err("not UTF-8"),
         Error::Field("a driver's parameters")
     );
 }

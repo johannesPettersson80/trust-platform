@@ -7,6 +7,7 @@ use trust_chips::{ChipFile, Family, PinReason};
 use trust_platform_stm32::pins::{Pin, PinError, Port, Reserved};
 use trust_platform_stm32u5::chip::{CHIP, STM32U5A9};
 use trust_platform_stm32u5::clock::{FLASH_WAIT_STATES, HSE_HZ, SYSCLK_HZ};
+use trust_platform_stm32u5::components::COMPONENTS;
 
 fn chip_file() -> ChipFile {
     // The file joins the catalog with its firmware crate in S1b-9u, so it is parsed here as the
@@ -33,6 +34,14 @@ const KEPT: [(&str, Reserved); 5] = [
     ("PA14", Reserved::Debug),
     ("PH0", Reserved::Oscillator),
 ];
+
+/// The components that the firmware reports are those that its chip file lists (specification 34
+/// Appendix H.3; specification 52 RC-41). Catches a component added to the firmware alone, or to the
+/// file alone.
+#[test]
+fn the_u5_firmwares_components_are_those_of_the_chip_file() {
+    assert_eq!(COMPONENTS, chip_file().firmware.components);
+}
 
 #[test]
 fn the_u5_chip_table_has_the_identity_and_memory_of_the_chip_file() {

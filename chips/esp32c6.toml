@@ -129,11 +129,24 @@ reserved = [
 [firmware]
 crate = "firmware/trust-esp32c6"
 bin = "trust-esp32c6"
-# Measured on the C6 bench: the control requests (status, start and stop, states, faults and
-# events) and Live Values at the pins (read, write, force and release), 18 October 2026; debugging
-# compiled programs from VS Code and installs with online change, 24 October 2026 (the native
-# list's N3 and N4).
-components = ["engine", "control", "live-values", "debug", "deploy"]
+# The components compiled into the firmware (specification 34, Appendix H.3), which a host test of its
+# adapter compares with this list. It holds neither `access`, since it has no TLS, nor `discovery`, since
+# it finds no Bluetooth devices. Measured on the C6 bench: the control requests (status, start and stop,
+# states, faults and events) and Live Values at the pins (read, write, force and release), 18 October
+# 2026; debugging compiled programs from VS Code and installs with online change, 24 October 2026 (the
+# native list's N3 and N4).
+components = [
+    "engine",
+    "gpio",
+    "analog",
+    "counter",
+    "pwm",
+    "control",
+    "live-values",
+    "debug",
+    "deploy",
+    "traces",
+]
 
 [sources]
 documents = [

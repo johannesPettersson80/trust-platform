@@ -1,8 +1,10 @@
 //! Reading a chip file and checking its rules (specification 34, Appendix H.1 and H.5).
 
+use trust_runtime_core::components::Component;
+
 use crate::model::{
-    ChipFile, Clock, Component, Events, Family, Firmware, Flash, Fpu, Gpio, Identity, Interfaces,
-    Layout, Memory, PortPins, Processor, RamRegion, Region, SectorRun,
+    ChipFile, Clock, Events, Family, Firmware, Flash, Fpu, Gpio, Identity, Interfaces, Layout,
+    Memory, PortPins, Processor, RamRegion, Region, SectorRun,
 };
 use crate::{sources, ChipFileError, Problem};
 

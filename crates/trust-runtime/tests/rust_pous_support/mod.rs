@@ -135,6 +135,8 @@ pub fn built_from(
         task_stack: 1 << 20,
         max_statements: 1_000,
         trusted_keys: &[],
+        components: &trust_runtime_core::components::Component::ALL,
+        wall_clock: true,
     };
     Some((built, device))
 }

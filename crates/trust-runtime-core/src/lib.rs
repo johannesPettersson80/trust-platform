@@ -20,6 +20,8 @@ extern crate std;
 
 /// Portable insertion-ordered collection aliases.
 pub mod collections;
+/// The components of a runtime and what a program needs of them.
+pub mod components;
 /// Shared CRC-32/ISO-HDLC wire checksum, with a compact no_std implementation.
 pub mod crc32;
 /// Portable cycle scheduling helpers.

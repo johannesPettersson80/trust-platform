@@ -5,6 +5,7 @@
 //! A chip never parses the two configuration files; it runs from this section. A computer reads
 //! the files themselves at each start and ignores it.
 
+use crate::components::{Component, Need};
 use crate::io_address::IoAddress;
 use crate::value::{Duration, Value};
 use crate::watchdog::{FaultPolicy, RetainMode, WatchdogPolicy};
@@ -81,6 +82,45 @@ impl Default for Configuration {
             flight_recorder: 0,
         }
     }
+}
+
+impl Configuration {
+    /// What the configuration needs of the runtime ([`configuration_needs`]).
+    pub fn needs(&self) -> impl Iterator<Item = Need> + '_ {
+        let enabled = self.io_drivers.iter().filter(|driver| driver.enabled);
+        configuration_needs(
+            enabled.map(|driver| driver.name.as_str()),
+            self.control_debug_enabled,
+            self.flight_recorder != 0,
+        )
+    }
+}
+
+/// What a configuration needs of the runtime that loads it, each component at version 1
+/// (specification 34 §5.1.1, section 11): the board I/O of each of `drivers`, the names of the
+/// enabled drivers of `io.toml`; `debug` when it enables debugging; and `traces` when it keeps a
+/// flight recorder. A chip reads them from the deployment record, a computer from its project's
+/// files.
+pub fn configuration_needs<'a>(
+    drivers: impl Iterator<Item = &'a str> + 'a,
+    debug_enabled: bool,
+    flight_recorder: bool,
+) -> impl Iterator<Item = Need> + 'a {
+    let board_io = |driver: &str| {
+        [
+            Component::Gpio,
+            Component::Analog,
+            Component::Counter,
+            Component::Pwm,
+        ]
+        .into_iter()
+        .find(|component| component.name().eq_ignore_ascii_case(driver.trim()))
+    };
+    drivers
+        .filter_map(board_io)
+        .chain(debug_enabled.then_some(Component::Debug))
+        .chain(flight_recorder.then_some(Component::Traces))
+        .map(Need::of)
 }
 
 /// `runtime.control.mode`.

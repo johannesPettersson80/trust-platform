@@ -111,6 +111,8 @@ fn a_program_gates_on_the_heartbeat_of_a_service_its_trust_toml_declares() {
         task_stack: 1 << 20,
         max_statements: 1_000,
         trusted_keys: &[],
+        components: &trust_runtime_core::components::Component::ALL,
+        wall_clock: true,
     };
     let mut program = load(&built.image, &device).expect("the image loads");
     program.cold_start(Duration::ZERO).expect("the cold start");

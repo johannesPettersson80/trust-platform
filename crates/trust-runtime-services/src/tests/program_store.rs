@@ -240,7 +240,7 @@ impl ProgramFlash for FlashProbe {
 pub(crate) fn device() -> DeviceDescriptor {
     DeviceDescriptor {
         application_slot_bytes: Some(u64::from(SLOT_BYTES)),
-        ..DeviceDescriptor::hosted()
+        ..DeviceDescriptor::hosted(&trust_runtime_core::components::Component::ALL)
     }
 }
 
@@ -284,6 +284,7 @@ pub(crate) fn record_bytes(retain_mode: RetainMode) -> Vec<u8> {
             ..Configuration::default()
         },
         crates: Vec::new(),
+        needs: Vec::new(),
     }
     .encode()
     .expect("the record encodes")
@@ -468,9 +469,14 @@ fn retained_symbols(writer: &mut ImageWriter, strings: &mut StringPool, program_
 /// The `TRSTA002` container a transfer of [`retaining_image`] carries, with the record the build
 /// writes for it (`DeploymentRecord::for_image`) and `retain_mode` as its `[runtime.retain] mode`.
 pub(crate) fn retaining_transfer(retain_mode: RetainMode) -> Vec<u8> {
+    changed_transfer(|record| record.configuration.retain_mode = retain_mode)
+}
+
+/// The container of [`retaining_image`] with its record as `change` leaves it.
+pub(crate) fn changed_transfer(change: impl FnOnce(&mut DeploymentRecord)) -> Vec<u8> {
     let image = retaining_image();
     let mut record = DeploymentRecord::for_image(&image, [0; 32]).expect("the image has a record");
-    record.configuration.retain_mode = retain_mode;
+    change(&mut record);
     let record = record.encode().expect("the record encodes");
     encode_image(0, &image, &record).expect("the container encodes")
 }

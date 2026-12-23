@@ -151,7 +151,10 @@ fn a_missing_key_a_wrong_type_or_a_word_outside_a_closed_list_is_refused() {
     let message = toml_message(u5(|file| {
         set(file, "firmware", "components", vec!["engine", "printer"]);
     }));
-    assert!(message.contains("unknown variant `printer`"), "{message}");
+    assert!(
+        message.contains("`printer` is no component of a runtime"),
+        "{message}"
+    );
 }
 
 #[test]

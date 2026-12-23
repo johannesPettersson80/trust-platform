@@ -429,6 +429,8 @@ pub(super) fn cycle_with<'b>(
         task_stack: 4_096,
         max_statements: 1_000,
         trusted_keys: &[],
+        components: &trust_runtime_core::components::Component::ALL,
+        wall_clock: true,
     };
     let admitted = admit(bytes, &device).expect("the image is admitted");
     let program =

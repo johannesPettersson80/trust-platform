@@ -5,6 +5,7 @@ use super::{
     identity, AdmissionRefusal, Capabilities, DeploymentRecord, LimitKind, NumericContract,
     ProgramVersion, RequestedLimits, SchedulingProfile, TimingEvidence,
 };
+use crate::components::{Component, Need};
 use crate::error::RuntimeError;
 use crate::native::signature::TrustedKey;
 
@@ -22,6 +23,14 @@ pub struct DeviceDescriptor {
     pub timing_evidence: TimingEvidence,
     /// The capabilities the platform supplies.
     pub capabilities: Capabilities,
+    /// The components compiled into the runtime, each at its version of this release (Appendix H.3;
+    /// specification 52 RC-41): what `capabilities` reports and what a program's needs are checked
+    /// against.
+    pub components: &'static [Component],
+    /// Whether the device runs from the record's configuration (sections 7, 8 and 10), as one without
+    /// an operating system does: admission then checks what that configuration needs. A computer reads
+    /// its project's files, whose needs it checks as it loads them ([`admit_needs`]).
+    pub configured_by_record: bool,
     /// The largest request the device admits for each limit.
     pub maxima: RequestedLimits,
     /// The newest events the device's event store keeps when a project sets none (0 in the
@@ -59,21 +68,25 @@ pub struct NativeTarget {
 
 impl NativeTarget {
     /// The device the kernel admits an image against (specification 44 §10.2), with
-    /// `program_memory_bytes`, the memory the device has for programs, and `trusted_keys`, the keys
-    /// whose signatures it trusts (§5.11); a device without a maximum, a computer, admits every memory
-    /// figure.
+    /// `program_memory_bytes`, the memory the device has for programs, and of `descriptor` the keys
+    /// whose signatures it trusts (§5.11), its components and its wall clock; a device without a
+    /// maximum, a computer, admits every memory figure.
     #[must_use]
     pub fn device(
         self,
         program_memory_bytes: Option<u64>,
-        trusted_keys: &'static [TrustedKey],
+        descriptor: &DeviceDescriptor,
     ) -> crate::native::program::Device {
         crate::native::program::Device {
             target: self.target,
             program_memory: program_memory_bytes.unwrap_or(u64::MAX),
             task_stack: self.task_stack_bytes,
             max_statements: self.max_statements,
-            trusted_keys,
+            trusted_keys: descriptor.trusted_keys,
+            components: descriptor.components,
+            wall_clock: Capabilities::WALL_CLOCK
+                .missing_from(descriptor.capabilities)
+                .is_empty(),
         }
     }
 }
@@ -89,13 +102,13 @@ pub const HOSTED_TASK_STACK_BYTES: u64 = 1 << 20;
 pub const HOSTED_MAX_STATEMENTS: u32 = 1_000_000;
 
 impl DeviceDescriptor {
-    /// A computer: Linux, macOS or Windows. It has no maximum for any limit, keeps the newest 1,000
-    /// events by default and admits at most 1,000,000, and has no application slot (specification
-    /// 34 HOST-02). On a CPU of specification 44 §4.4 it runs program images of that CPU, with a
+    /// A computer, Linux, macOS or Windows, whose runtime has the `components` compiled into it. It has
+    /// no maximum for any limit, keeps the newest 1,000 events by default and admits at most
+    /// 1,000,000, and has no application slot (specification 34 HOST-02). On a CPU of specification 44 §4.4 it runs program images of that CPU, with a
     /// task stack of 1 MiB and a budget of 1,000,000 statements per activation (specification 44
     /// §8.8); on any other CPU it runs no program.
     #[must_use]
-    pub fn hosted() -> Self {
+    pub fn hosted(components: &'static [Component]) -> Self {
         let unbounded = super::wide(usize::MAX);
         let native = crate::native::image::Target::this_cpu().map(|target| NativeTarget {
             target,
@@ -112,6 +125,8 @@ impl DeviceDescriptor {
             numeric_contracts: &[NumericContract::V1],
             timing_evidence: TimingEvidence::UNQUALIFIED,
             capabilities: Capabilities::WALL_CLOCK,
+            components,
+            configured_by_record: false,
             maxima: RequestedLimits::from_values([unbounded; LimitKind::ALL.len()]),
             event_store_default: 1_000,
             event_store_max: 1_000_000,
@@ -121,6 +136,23 @@ impl DeviceDescriptor {
             native,
         }
     }
+}
+
+/// Checks `needs`, those of a program's code or of a configuration, against the components of `device`
+/// (specification 34 §5.1.1, admission step 5).
+///
+/// # Errors
+///
+/// `RuntimeError::DeploymentRefused` with the first component that the device does not implement, or
+/// implements only in an earlier version.
+pub fn admit_needs(
+    needs: impl IntoIterator<Item = Need>,
+    device: &DeviceDescriptor,
+) -> Result<(), RuntimeError> {
+    needs.into_iter().try_for_each(|need| {
+        need.check(device.components)
+            .map_err(|unmet| RuntimeError::DeploymentRefused(AdmissionRefusal::Component(unmet)))
+    })
 }
 
 /// Admit `program` with its `record` on `device`, before any state exists. The checks run in
@@ -170,6 +202,10 @@ pub fn admit(
     let missing = needs.capabilities.missing_from(device.capabilities);
     if !missing.is_empty() {
         return refuse(AdmissionRefusal::Capability(missing));
+    }
+    admit_needs(record.needs.iter().copied(), device)?;
+    if device.configured_by_record {
+        admit_needs(record.configuration.needs(), device)?;
     }
     // A compiled image imports nothing: the program library is compiled into it (specification
     // 34 §5.2.1, specification 44 §6.9). A record that lists an import is another program's.

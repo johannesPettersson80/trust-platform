@@ -504,7 +504,7 @@ impl StatusPort for ControlState {
     fn device_descriptor(&self) -> DeviceDescriptor {
         DeviceDescriptor {
             trusted_keys: crate::native::computer_trusted_keys().unwrap_or(&[]),
-            ..DeviceDescriptor::hosted()
+            ..DeviceDescriptor::hosted(crate::components::COMPONENTS)
         }
     }
 

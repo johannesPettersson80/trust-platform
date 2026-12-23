@@ -278,7 +278,9 @@ impl FakeHost {
             io_snapshot: RefCell::new(IoSnapshotRead::Missing),
             generation: Generation::FIRST,
             missing_program: None,
-            device_descriptor: DeviceDescriptor::hosted(),
+            device_descriptor: DeviceDescriptor::hosted(
+                &trust_runtime_core::components::Component::ALL,
+            ),
             last_reset: None,
             program_control: ProgramControl::Process,
             transfers: None,

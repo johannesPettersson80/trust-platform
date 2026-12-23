@@ -205,7 +205,7 @@ where
             ..
         } = booted;
         let identity = record.checkpoint_identity();
-        let config = record.configuration;
+        let config = &record.configuration;
         // A program that fails to load leaves no record of a running program.
         self.running = None;
         if format != ProgramFormat::Image {
@@ -228,14 +228,14 @@ where
         // A program whose record enables debugging keeps a buffer of stops beside its memory figure,
         // which the memory it is checked against leaves room for.
         let default_events = usize::try_from(descriptor.event_store_default).unwrap_or(usize::MAX);
-        let debug = u64::try_from(debug_reserve_bytes(&config, default_events)).unwrap_or(u64::MAX);
+        let debug = u64::try_from(debug_reserve_bytes(config, default_events)).unwrap_or(u64::MAX);
         let memory = match (descriptor.program_memory_bytes, now) {
             (Some(boot), Some(now)) => Some(boot.min(now)),
             (boot, now) => boot.or(now),
         }
         .map(|memory| memory.saturating_sub(debug));
-        let device = NATIVE_TARGET.device(memory, descriptor.trusted_keys);
-        let admitted = native::admit(image, &device)
+        let device = NATIVE_TARGET.device(memory, &descriptor);
+        let admitted = native::admit_recorded(image, &device, &record)
             .map_err(|refusal| format!("the installed application cannot be loaded: {refusal}"))?;
         let (_, module) = admitted.module();
         let code = self.modules.place(module);
@@ -260,7 +260,7 @@ where
         let retain = if retains {
             Some(retain_config(
                 &mut self.hardware,
-                &config,
+                config,
                 identity,
                 self.checkpoint_buffer.clone(),
             )?)
@@ -272,7 +272,7 @@ where
         // the checkpoint buffer and the debugger's stops, or the program is refused with the
         // numbers rather than run into a heap that runs out (specification 34 MEM-12).
         let before = (self.room)();
-        let io = self.hardware.claim_lines(&config)?;
+        let io = self.hardware.claim_lines(config)?;
         let after = (self.room)();
         let needed = ONLINE_CHANGE_WORKING_MEMORY_BYTES
             .saturating_add(if retains {
@@ -290,7 +290,7 @@ where
                 before.saturating_sub(after)
             ));
         }
-        let mut cycle = CompiledCycle::start(program, io, settings(&config), self.clock)
+        let mut cycle = CompiledCycle::start(program, io, settings(config), self.clock)
             .map_err(|error| format!("the installed application cannot be started: {error}"))?;
         if let Some(retain) = retain {
             cycle = cycle
@@ -312,12 +312,12 @@ where
             Vec::new()
         };
         platform.feed();
-        let event_capacity = event_capacity(&config);
+        let event_capacity = event_capacity(config);
         let flight_recorder = config.flight_recorder;
         self.running = Some(config.clone());
         platform.set_program(ProgramValues {
-            settings: RuntimeSettings::from_record(&config),
-            resource_name: config.resource_name,
+            settings: RuntimeSettings::from_record(config),
+            resource_name: config.resource_name.clone(),
             live,
         });
         Ok(Loaded {
@@ -353,7 +353,7 @@ where
         // is dropped after every value built from the bytes.
         let bytes = unsafe { image.bytes() };
         let descriptor = platform.device_descriptor();
-        let device = NATIVE_TARGET.device(descriptor.program_memory_bytes, descriptor.trusted_keys);
+        let device = NATIVE_TARGET.device(descriptor.program_memory_bytes, &descriptor);
         // The signature of an uploaded image is checked against the hash the transfer built as its
         // parts arrived, so the running program's scans are not held while 90 KB are hashed
         // (specification 44 §5.11).

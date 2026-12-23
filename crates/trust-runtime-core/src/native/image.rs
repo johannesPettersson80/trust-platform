@@ -13,6 +13,7 @@
 
 mod crates;
 mod families;
+mod needs;
 mod places;
 mod records;
 mod rust_pous;
@@ -34,6 +35,7 @@ pub use crates::{CrateRecord, CrateSource};
 pub use families::{
     FamilyParts, FamilyRecord, InstanceRecord, KindRecord, FAMILY_RECORD_BYTES, LARGEST_RECORD,
 };
+pub use needs::NeedRecord;
 pub use records::{
     type_kind, AreaRecord, EntryKind, EntryRecord, FileRecord, IoBindRecord, MemberDetail,
     MemoryFigure, Record, RetainRecord, StmtRecord, SymbolRecord, TaskRecord, TypeRecord,
@@ -129,6 +131,9 @@ pub enum SectionId {
     Kinds = 21,
     /// The instances of the block families (§8.11, NX-24).
     Instances = 22,
+    /// The system families that the library code needs, optional, before the signature (specification
+    /// 44 §5.15).
+    Needs = 23,
 }
 
 /// The number of sections an image can have.
@@ -136,7 +141,7 @@ const SECTION_KINDS: usize = SectionId::ALL.len();
 
 impl SectionId {
     /// Every section, in the order of their ids.
-    pub const ALL: [Self; 22] = [
+    pub const ALL: [Self; 23] = [
         Self::Code,
         Self::Rodata,
         Self::Entry,
@@ -159,6 +164,7 @@ impl SectionId {
         Self::Families,
         Self::Kinds,
         Self::Instances,
+        Self::Needs,
     ];
 
     /// The section numbered `raw`.
@@ -180,6 +186,7 @@ impl SectionId {
                 | Self::Families
                 | Self::Kinds
                 | Self::Instances
+                | Self::Needs
         )
     }
 
@@ -209,6 +216,7 @@ impl SectionId {
             Self::Families => "FAMILIES",
             Self::Kinds => "KINDS",
             Self::Instances => "INSTANCES",
+            Self::Needs => "NEEDS",
         }
     }
 
@@ -629,6 +637,12 @@ impl<'a, R: Record + 'a> Table<'a, R> {
         self.count
     }
 
+    /// The bytes of the section that the count and the records take; a table without trailing data
+    /// takes them all.
+    pub(crate) fn section_bytes(&self) -> usize {
+        TABLE_PREFIX_BYTES + self.records.len()
+    }
+
     /// Whether the table has no records.
     #[must_use]
     pub fn is_empty(&self) -> bool {
@@ -646,7 +660,7 @@ impl<'a, R: Record + 'a> Table<'a, R> {
     }
 
     /// The records in order.
-    pub fn iter(&self) -> impl Iterator<Item = R> + 'a {
+    pub fn iter(&self) -> impl Iterator<Item = R> + use<'a, R> {
         let records = self.records;
         records.chunks_exact(R::BYTES).map(R::read)
     }
@@ -929,6 +943,7 @@ impl<'a> Image<'a> {
         self.check_rust_pous()?;
         self.check_services()?;
         self.check_families()?;
+        self.check_needs()?;
         if self.section_bytes(SectionId::MemFig).len() < MemoryFigure::BYTES {
             return Err(ImageError::Table(SectionId::MemFig));
         }

@@ -133,7 +133,8 @@ fn main() -> ! {
         Err(reason) => serve_stopped(parts, reason),
     };
     let program = admitted.program;
-    let config = admitted.record.configuration;
+    let record = admitted.record;
+    let config = &record.configuration;
 
     // Retain mode `none` until the chip's checkpoint driver exists (design §4.4).
     if config.retain_mode != RetainMode::None {
@@ -164,7 +165,7 @@ fn main() -> ! {
         i: p.GPIOI,
         j: p.GPIOJ,
     };
-    let gpio = match claim(DigitalIo::new(ports, &p.RCC), &config) {
+    let gpio = match claim(DigitalIo::new(ports, &p.RCC), config) {
         Ok(gpio) => gpio,
         Err(reason) => serve_stopped(parts, reason),
     };
@@ -182,14 +183,11 @@ fn main() -> ! {
         ))
         .saturating_sub(PROGRAM_MEMORY_RESERVE_BYTES);
 
-    // The image is checked where it lies, against the chip's CPU, its memory for programs and its
-    // task stack (specification 44 §10.2), and its module runs there: the internal flash is executable
-    // memory with no cache that the program shares (§10.3).
-    let device = NATIVE_TARGET.device(
-        u64::try_from(program_memory).ok(),
-        DEVICE_DESCRIPTOR.trusted_keys,
-    );
-    let admitted = match native::admit(program, &device) {
+    // The image is checked where it lies, against the chip's CPU, its memory for programs, its task
+    // stack and its record (specification 44 §10.2), and its module runs there: the internal flash is
+    // executable memory with no cache that the program shares (§10.3).
+    let device = NATIVE_TARGET.device(u64::try_from(program_memory).ok(), &DEVICE_DESCRIPTOR);
+    let admitted = match native::admit_recorded(program, &device, &record) {
         Ok(admitted) => admitted,
         Err(refusal) => serve_stopped(
             parts,
@@ -257,7 +255,7 @@ fn main() -> ! {
     );
     platform.set_program(ProgramValues {
         resource_name: config.resource_name.clone(),
-        settings: RuntimeSettings::from_record(&config),
+        settings: RuntimeSettings::from_record(config),
         live,
     });
     platform.set_program_memory(program_memory);
@@ -274,7 +272,7 @@ fn main() -> ! {
             cycle,
             platform,
             parts.clock,
-            event_capacity(&config),
+            event_capacity(config),
         )
         .with_transfers(transfer_session(parts.boot_count)),
     );

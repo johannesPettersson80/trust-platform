@@ -326,6 +326,8 @@ fn start_with<'i>(
         task_stack: 4_096,
         max_statements: 1_000,
         trusted_keys: &[],
+        components: &trust_runtime_core::components::Component::ALL,
+        wall_clock: true,
     };
     let program = NativeProgram::new(
         admit(bytes, &device).expect("the image is admitted"),

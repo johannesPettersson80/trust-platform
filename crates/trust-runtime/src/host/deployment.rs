@@ -12,6 +12,7 @@ use std::io;
 use std::path::Path;
 
 use trust_runtime_core::deployment::{configuration_identity, DeploymentRecord};
+use trust_runtime_core::native::program::{admit_recorded, Refusal};
 
 use crate::error::RuntimeError;
 
@@ -43,14 +44,16 @@ pub fn project_configuration_identity(project: &Path) -> io::Result<[u8; 32]> {
 }
 
 /// Admits the program image `image` of `project` by the deployment record beside it, when the build
-/// wrote one: the record must read, name this image and ask for nothing this computer does not run
-/// (specification 44 §10.2, step 1; specification 34 HOST-02). A project without a record is
-/// admitted by the image's own checks.
+/// wrote one: the record must read, name this image, ask for nothing this computer does not run
+/// (specification 44 §10.2, step 1; specification 34 HOST-02) and list what the image needs (step
+/// 5). Every other refusal of an image is that of its own checks as it is loaded, with their own words,
+/// also for a project without a record.
 ///
 /// # Errors
 ///
 /// [`RuntimeError::DeploymentRecordInvalid`] for a record that does not read,
-/// [`RuntimeError::DeploymentRefused`] for one that names another program or asks for more, and
+/// [`RuntimeError::DeploymentRefused`] for one that names another program, asks for more or lists
+/// other needs than the image, and
 /// [`RuntimeError::InvalidBundle`] for one that cannot be read.
 pub fn admit_project_image(project: &Path, image: &[u8]) -> Result<(), RuntimeError> {
     let bytes = match std::fs::read(project.join(DEPLOYMENT_RECORD_FILE)) {
@@ -66,8 +69,15 @@ pub fn admit_project_image(project: &Path, image: &[u8]) -> Result<(), RuntimeEr
     trust_runtime_core::deployment::admit(
         &record,
         image,
-        &trust_runtime_core::deployment::DeviceDescriptor::hosted(),
-    )
+        &trust_runtime_core::deployment::DeviceDescriptor::hosted(crate::components::COMPONENTS),
+    )?;
+    let Ok(Some(device)) = crate::native::runtime_device() else {
+        return Ok(());
+    };
+    match admit_recorded(image, &device, &record) {
+        Err(Refusal::Record(refusal)) => Err(RuntimeError::DeploymentRefused(refusal)),
+        _ => Ok(()),
+    }
 }
 
 /// The identity of the program files of the project folder `project`: the SHA-256 of the length

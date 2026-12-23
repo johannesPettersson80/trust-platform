@@ -27,6 +27,8 @@ fn device() -> Device {
         task_stack: 1 << 20,
         max_statements: 1_000_000,
         trusted_keys: &[],
+        components: &trust_runtime_core::components::Component::ALL,
+        wall_clock: true,
     }
 }
 
@@ -68,14 +70,14 @@ fn the_pasteurizer_runs_natively_and_completes_its_batches() {
     let container = encode_image(1, &built.image, &record).expect("the container encodes");
     let images_only = DeviceDescriptor {
         program_versions: &[ProgramVersion::NATIVE_IMAGE],
-        ..DeviceDescriptor::hosted()
+        ..DeviceDescriptor::hosted(&trust_runtime_core::components::Component::ALL)
     };
     let admitted = admit_sequenced(&container, &images_only).expect("the device admits the image");
     assert_eq!(admitted.admitted.format, ProgramFormat::Image);
     assert_eq!(admitted.admitted.program, built.image.as_slice());
     let no_format = DeviceDescriptor {
         program_versions: &[],
-        ..DeviceDescriptor::hosted()
+        ..DeviceDescriptor::hosted(&trust_runtime_core::components::Component::ALL)
     };
     assert!(admit_sequenced(&container, &no_format).is_err());
 

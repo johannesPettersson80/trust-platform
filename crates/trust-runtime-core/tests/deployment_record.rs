@@ -1,6 +1,7 @@
-//! The deployment record (spec 34 §5.1.1): its version-4 layout, its identities, and that a reader
+//! The deployment record (spec 34 §5.1.1): its version-5 layout, its identities, and that a reader
 //! refuses every malformed record with the reason.
 
+use trust_runtime_core::components::{Component, Need};
 use trust_runtime_core::crc32;
 use trust_runtime_core::deployment::{
     configuration_identity, sha256, ApplicationIdentity, Capabilities, Configuration, Contracts,
@@ -32,6 +33,10 @@ fn import(kind: ImportKind, name: &str, contract_version: u16) -> RequiredImport
         name: name.into(),
         contract_version,
     }
+}
+
+fn need(component: Component, version: u32) -> Need {
+    Need { component, version }
 }
 
 /// A record with every field set, for the layout tests.
@@ -99,6 +104,8 @@ fn sample() -> DeploymentRecord {
             rust_crate("libm", "0.2.16", CrateSource::Registry, [0xAB; 32]),
             rust_crate("trust-ext", "1.0.0", CrateSource::Git, commit(0xCD)),
         ],
+        // Two system families, in the order of their names.
+        needs: vec![need(Component::Can, 1), need(Component::Net, 3)],
     }
 }
 
@@ -159,20 +166,20 @@ fn refused(bytes: &[u8]) -> DeploymentRecordError {
 }
 
 #[test]
-fn a_record_round_trips_through_the_version_4_layout() {
+fn a_record_round_trips_through_the_version_5_layout() {
     let record = sample();
     let bytes = record.encode().unwrap();
     assert_eq!(bytes.len(), record.encoded_len());
     assert_eq!(&bytes[0..4], b"TRDR");
-    assert_eq!(u16_at(&bytes, 4), 4, "version 4 (specification 34 §5.1.1)");
-    assert_eq!(u16_at(&bytes, 6), 10, "ten sections");
+    assert_eq!(u16_at(&bytes, 4), 5, "version 5 (specification 34 §5.1.1)");
+    assert_eq!(u16_at(&bytes, 6), 11, "eleven sections");
     assert_eq!(u32_at(&bytes, 8) as usize, bytes.len());
     let end = bytes.len() - 4;
     assert_eq!(u32_at(&bytes, end), crc32::checksum(&bytes[..end]));
 
     let parts = sections(&bytes);
     let ids: Vec<u16> = parts.iter().map(|part| part.0).collect();
-    assert_eq!(ids, [1, 2, 3, 4, 5, 6, 7, 8, 9, 10]);
+    assert_eq!(ids, [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11]);
     assert!(
         parts.iter().all(|part| part.1 == 0),
         "reserved fields are 0"
@@ -184,10 +191,23 @@ fn a_record_round_trips_through_the_version_4_layout() {
     // the parameters of no driver: its two-byte count, 0. Section 9 is its count and reserved
     // field, then for each crate 36 bytes and its name and version: helper 0.3.1 (6 + 5), libm
     // 0.2.16 (4 + 6) and trust-ext 1.0.0 (9 + 5), 4 + 47 + 46 + 50 = 147. Section 10 is the flight
-    // recorder's cycles, 8 bytes.
+    // recorder's cycles, 8 bytes. Section 11 is its count and reserved field, then for each need 8
+    // bytes and its name: can and net, 4 + 11 + 11 = 26.
     assert_eq!(
         lengths,
-        [108, 8, 88, 16, 4 + 2 * 16, 4 + 3 * 4 + names, 42, 2, 147, 8]
+        [
+            108,
+            8,
+            88,
+            16,
+            4 + 2 * 16,
+            4 + 3 * 4 + names,
+            42,
+            2,
+            147,
+            8,
+            26
+        ]
     );
 
     // Section 1: program SHA-256 and length, program version (44.1) and flags, the two
@@ -243,6 +263,15 @@ fn a_record_round_trips_through_the_version_4_layout() {
     // Section 10: the flight recorder's 600 cycles, 0x258, in 8 bytes little-endian. Catches a
     // flight recorder dropped, written in another width, or into another section.
     assert_eq!(parts[9].2, [0x58, 0x02, 0, 0, 0, 0, 0, 0]);
+    // Section 11: two needs, then for each the length of its name, three reserved bytes, the lowest
+    // version in 4 bytes little-endian and the name. Catches a version written in another width, and a
+    // name before its version.
+    let mut expected = vec![2, 0, 0, 0];
+    expected.extend_from_slice(&[3, 0, 0, 0, 1, 0, 0, 0]);
+    expected.extend_from_slice(b"can");
+    expected.extend_from_slice(&[3, 0, 0, 0, 3, 0, 0, 0]);
+    expected.extend_from_slice(b"net");
+    assert_eq!(parts[10].2, expected);
 
     let decoded = DeploymentRecord::decode(&bytes).unwrap();
     assert_eq!(decoded, record);
@@ -317,11 +346,11 @@ fn the_header_names_what_is_wrong_with_it() {
     magic[0] = b'X';
     assert_eq!(refused(&magic), DeploymentRecordError::Magic);
     let mut version = bytes.clone();
-    version[4] = 5;
-    assert_eq!(refused(&version), DeploymentRecordError::Version(5));
+    version[4] = 6;
+    assert_eq!(refused(&version), DeploymentRecordError::Version(6));
     assert_eq!(
-        DeploymentRecordError::Version(5).to_string(),
-        "record version 5 is unknown; this runtime reads versions 1 to 4"
+        DeploymentRecordError::Version(6).to_string(),
+        "record version 6 is unknown; this runtime reads versions 1 to 5"
     );
     let mut longer = bytes.clone();
     longer.push(0);
@@ -339,10 +368,10 @@ fn the_header_names_what_is_wrong_with_it() {
 }
 
 #[test]
-fn the_sections_of_version_4_are_exactly_1_to_10_in_order() {
+fn the_sections_of_version_5_are_exactly_1_to_11_in_order() {
     assert_eq!(
-        refused(&edited(|parts| parts[9].0 = 11)),
-        DeploymentRecordError::UnknownSection(11)
+        refused(&edited(|parts| parts[10].0 = 12)),
+        DeploymentRecordError::UnknownSection(12)
     );
     assert_eq!(
         refused(&edited(|parts| parts[0].0 = 0)),
@@ -391,8 +420,8 @@ fn the_sections_of_version_4_are_exactly_1_to_10_in_order() {
     );
     // A later version is refused as a whole, whatever its sections.
     assert_eq!(
-        refused(&raw(5, 6, &parts)),
-        DeploymentRecordError::Version(5)
+        refused(&raw(6, 6, &parts)),
+        DeploymentRecordError::Version(6)
     );
     // Version 2 has no section 9, and version 3 needs it.
     assert_eq!(
@@ -405,12 +434,21 @@ fn the_sections_of_version_4_are_exactly_1_to_10_in_order() {
     );
     // Version 3 has no section 10, and version 4 needs it.
     assert_eq!(
-        refused(&raw(3, 10, &parts)),
+        refused(&raw(3, 10, &parts[..10])),
         DeploymentRecordError::UnknownSection(10)
     );
     assert_eq!(
-        refused(&raw(RECORD_VERSION, 9, &parts[..9])),
+        refused(&raw(4, 9, &parts[..9])),
         DeploymentRecordError::MissingSection(10)
+    );
+    // Version 4 has no section 11, and version 5 needs it.
+    assert_eq!(
+        refused(&raw(4, 11, &parts)),
+        DeploymentRecordError::UnknownSection(11)
+    );
+    assert_eq!(
+        refused(&raw(RECORD_VERSION, 10, &parts[..10])),
+        DeploymentRecordError::MissingSection(11)
     );
 }
 
@@ -423,6 +461,7 @@ fn a_version_2_record_reads_without_crates() {
     let parts = sections(&record.encode().unwrap());
     let version_2 = DeploymentRecord::decode(&raw(2, 8, &parts[..8])).expect("version 2 reads");
     record.crates.clear();
+    record.needs.clear();
     record.configuration.flight_recorder = 0;
     assert_eq!(version_2, record);
     let version_1 = DeploymentRecord::decode(&raw(1, 7, &parts[..7])).expect("version 1 reads");
@@ -440,7 +479,101 @@ fn a_version_3_record_reads_without_a_flight_recorder() {
     let parts = sections(&record.encode().unwrap());
     let version_3 = DeploymentRecord::decode(&raw(3, 9, &parts[..9])).expect("version 3 reads");
     record.configuration.flight_recorder = 0;
+    record.needs.clear();
     assert_eq!(version_3, record);
+}
+
+/// A record of version 4, written before section 11, still reads, with its flight recorder and no
+/// needs (specification 34 §5.1.1: a record of version 1 to 4 lists none). Catches a reader that
+/// refuses version 4, so that every program installed before an update stops, or that invents a need.
+#[test]
+fn a_version_4_record_reads_without_needs() {
+    let mut record = sample();
+    let parts = sections(&record.encode().unwrap());
+    let version_4 = DeploymentRecord::decode(&raw(4, 10, &parts[..10])).expect("version 4 reads");
+    record.needs.clear();
+    assert_eq!(version_4, record);
+}
+
+/// Section 11 refuses what specification 34 §5.1.1 refuses: a reserved byte other than 0, a name that
+/// is empty, no UTF-8 or no system family of Appendix H.3, a version of 0, needs out of their order or
+/// repeated, and a count the payload does not hold. The first need, `can`, starts after the count, at 4,
+/// with its name at 12, and the second, `net`, at 15, with its name at 23. Catches a reader that takes a
+/// need nobody checks against the device.
+#[test]
+fn section_11_refuses_a_malformed_list_of_needs() {
+    let needs = |edit: &dyn Fn(&mut Vec<u8>)| refused(&edited(|parts| edit(&mut parts[10].2)));
+    let name = DeploymentRecordError::Field("the name of a needed system family");
+    for reserved in [2, 3, 5, 6, 7] {
+        assert_eq!(
+            needs(&|payload| payload[reserved] = 1),
+            DeploymentRecordError::Reserved,
+            "byte {reserved}"
+        );
+    }
+    // `cat` is no component, `pwm` no system family, and FF no UTF-8.
+    assert_eq!(needs(&|payload| payload[14] = b't'), name);
+    assert_eq!(
+        needs(&|payload| payload[23..26].copy_from_slice(b"pwm")),
+        name
+    );
+    assert_eq!(needs(&|payload| payload[12] = 0xFF), name);
+    // The name of `net`, the payload's last three bytes, taken away with its length.
+    assert_eq!(
+        needs(&|payload| {
+            payload.truncate(23);
+            payload[15] = 0;
+        }),
+        name
+    );
+    assert_eq!(
+        needs(&|payload| payload[8] = 0),
+        DeploymentRecordError::Field("the version of a needed system family")
+    );
+    let order = DeploymentRecordError::Field("the order of the needs");
+    assert_eq!(
+        needs(&|payload| {
+            payload[12..15].copy_from_slice(b"net");
+            payload[23..26].copy_from_slice(b"can");
+        }),
+        order
+    );
+    assert_eq!(
+        needs(&|payload| payload[23..26].copy_from_slice(b"can")),
+        order
+    );
+    assert_eq!(
+        needs(&|payload| payload[0] = 3),
+        DeploymentRecordError::SectionLength(11)
+    );
+}
+
+/// The writer refuses the needs that section 11's reader refuses, so that a build never writes a record
+/// that no runtime reads.
+#[test]
+fn a_writer_refuses_needs_a_reader_would_refuse() {
+    let with = |needs: &[Need]| {
+        let mut record = sample();
+        record.needs = needs.to_vec();
+        record.encode().expect_err("the record is refused")
+    };
+    assert_eq!(
+        with(&[need(Component::Gpio, 1)]),
+        DeploymentRecordError::Field("the name of a needed system family")
+    );
+    assert_eq!(
+        with(&[need(Component::Net, 0)]),
+        DeploymentRecordError::Field("the version of a needed system family")
+    );
+    for needs in [
+        [need(Component::Net, 1), need(Component::Can, 1)],
+        [need(Component::Net, 1), need(Component::Net, 2)],
+    ] {
+        assert_eq!(
+            with(&needs),
+            DeploymentRecordError::Field("the order of the needs")
+        );
+    }
 }
 
 /// Section 9 refuses what specification 34 §5.1.1 refuses: a source other than 1, 2 or 3, a

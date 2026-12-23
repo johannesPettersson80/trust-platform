@@ -21,6 +21,8 @@ use std::cell::{Cell, RefCell};
 use std::collections::VecDeque;
 
 use smol_str::SmolStr;
+use trust_runtime_core::components::Component;
+use trust_runtime_core::deployment::DeviceDescriptor;
 use trust_runtime_core::error::RuntimeError;
 use trust_runtime_core::io_address::IoAddress;
 use trust_runtime_core::memory::{Generation, InstanceId};
@@ -257,6 +259,10 @@ impl StatusPort for FullStore {
 
     fn openot_persistence(&self) -> Option<serde_json::Value> {
         None
+    }
+
+    fn device_descriptor(&self) -> DeviceDescriptor {
+        DeviceDescriptor::hosted(&[Component::Engine])
     }
 }
 

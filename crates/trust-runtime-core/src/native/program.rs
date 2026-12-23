@@ -61,7 +61,8 @@ impl ModuleCode for InPlace {
     }
 }
 
-pub use super::admission::{admit, admit_prehashed, read, Device, Refusal};
+use super::admission::admit_with;
+pub use super::admission::{admit, admit_prehashed, admit_recorded, read, Device, Refusal};
 pub use rust_times::RustPouReport;
 
 /// One area's memory: 8-byte words, so that the module's views are aligned.
@@ -258,13 +259,18 @@ pub struct AdmittedImage {
 }
 
 impl AdmittedImage {
-    /// Admits the image in `bytes` on `device`, as [`admit`] does, and keeps the bytes.
+    /// Admits the image in `bytes` on `device`, as [`admit`] does, or as [`admit_recorded`] does with
+    /// the `record` that came with it, and keeps the bytes.
     ///
     /// # Errors
     ///
     /// The first [`Refusal`].
-    pub fn admit(bytes: Box<[u8]>, device: &Device) -> Result<Self, Refusal> {
-        let shape = admit(&bytes, device)?.shape();
+    pub fn admit(
+        bytes: Box<[u8]>,
+        device: &Device,
+        record: Option<&crate::deployment::DeploymentRecord>,
+    ) -> Result<Self, Refusal> {
+        let shape = admit_with(&bytes, device, None, record)?.shape();
         Ok(Self { bytes, shape })
     }
 

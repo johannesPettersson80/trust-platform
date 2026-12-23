@@ -81,6 +81,8 @@ fn device() -> Device {
         task_stack: 4096,
         max_statements: 1000,
         trusted_keys: &[],
+        components: &crate::components::Component::ALL,
+        wall_clock: true,
     }
 }
 

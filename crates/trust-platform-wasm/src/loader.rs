@@ -15,7 +15,7 @@
 
 use std::sync::Arc;
 
-use trust_runtime_core::deployment::Configuration;
+use trust_runtime_core::deployment::{Configuration, DeploymentRecord};
 use trust_runtime_core::error::RuntimeError;
 use trust_runtime_core::native::library_code::Unwatched;
 use trust_runtime_core::native::live::io_bindings;
@@ -90,18 +90,20 @@ fn device(platform: &Platform) -> Result<Device, String> {
     let target = descriptor
         .native
         .ok_or_else(|| String::from("the instance runs no compiled program"))?;
-    Ok(target.device(descriptor.program_memory_bytes, descriptor.trusted_keys))
+    Ok(target.device(descriptor.program_memory_bytes, &descriptor))
 }
 
-/// The program of the image `bytes` on `device`, its module bound, with the Live Values of its
-/// bindings. The signature of an uploaded image is checked here again, over the image the instance
-/// keeps: the hash a transfer built as the parts arrived serves an image read where it lies.
+/// The program of the image `bytes`, which came with `record` unless an online change gave it, on
+/// `device`, its module bound, with the Live Values of its bindings. The signature of an uploaded image
+/// is checked here again, over the image the instance keeps: the hash a transfer built as the parts
+/// arrived serves an image read where it lies.
 fn prepare(
     bytes: Vec<u8>,
     device: &Device,
+    record: Option<&DeploymentRecord>,
 ) -> Result<(NativeProgram<'static, Code>, DeviceLiveValues), String> {
     let admitted = Arc::new(
-        AdmittedImage::admit(bytes.into_boxed_slice(), device)
+        AdmittedImage::admit(bytes.into_boxed_slice(), device, record)
             .map_err(|refusal| refusal.to_string())?,
     );
     let stack = usize::try_from(device.task_stack).map_err(|error| error.to_string())?;
@@ -161,7 +163,7 @@ impl ProgramLoader<Platform, Cycle> for Loader {
             ..
         } = booted;
         let identity = record.checkpoint_identity();
-        let config = record.configuration;
+        let config = &record.configuration;
         if format != ProgramFormat::Image {
             return Err(String::from(
                 "the installed application is not a compiled program image: rebuild the project",
@@ -169,7 +171,7 @@ impl ProgramLoader<Platform, Cycle> for Loader {
         }
         crate::drivers::check(&config.io_drivers)?;
         let device = device(platform)?;
-        let (program, live) = prepare(program.into_owned(), &device)
+        let (program, live) = prepare(program.into_owned(), &device, Some(&record))
             .map_err(|why| format!("the installed application cannot be loaded: {why}"))?;
         platform.feed();
         if !platform
@@ -181,10 +183,8 @@ impl ProgramLoader<Platform, Cycle> for Loader {
             ));
         }
         let retains = config.retain_mode == RetainMode::File;
-        let retain = retains
-            .then(|| self.retain(&config, identity))
-            .transpose()?;
-        let mut cycle = CompiledCycle::start(program, HostIo, settings(&config), HostClock)
+        let retain = retains.then(|| self.retain(config, identity)).transpose()?;
+        let mut cycle = CompiledCycle::start(program, HostIo, settings(config), HostClock)
             .map_err(|error| start_failure(false, &error))?;
         if let Some(retain) = retain {
             cycle = cycle
@@ -210,8 +210,8 @@ impl ProgramLoader<Platform, Cycle> for Loader {
         };
         let flight_recorder = config.flight_recorder;
         platform.set_program(ProgramValues {
-            settings: RuntimeSettings::from_record(&config),
-            resource_name: config.resource_name,
+            settings: RuntimeSettings::from_record(config),
+            resource_name: config.resource_name.clone(),
             live,
         });
         Ok(Loaded {
@@ -229,7 +229,7 @@ impl ProgramLoader<Platform, Cycle> for Loader {
         program: ReloadImage,
     ) -> Result<Candidate<Cycle>, String> {
         let device = device(platform)?;
-        let (program, live) = prepare(program.bytes, &device)
+        let (program, live) = prepare(program.bytes, &device, None)
             .map_err(|why| format!("the change cannot be loaded: {why}"))?;
         platform.feed();
         // The candidate's process image is the host's, as the running program's is.
