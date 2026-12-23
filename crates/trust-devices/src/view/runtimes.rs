@@ -376,7 +376,7 @@ fn subject_of<'a>(
         run_target_endpoint: trimmed(runtime.control_endpoint.as_deref()),
         attached: runtime.attached,
         simulator: facts.simulator,
-        simulator_failed: facts.simulator_failed,
+        simulator_failed: facts.simulator_failure.is_some(),
         simulates_another: facts.simulates_another,
         simulator_answered: runtime.origin == RuntimeOrigin::Simulator,
         own_word: &runtime.health,

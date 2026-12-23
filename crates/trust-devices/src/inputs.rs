@@ -55,9 +55,8 @@ pub(crate) struct Facts {
     pub(crate) simulator: SimulatorState,
     /// Whether the simulator runs the program of another project of the workspace.
     pub(crate) simulates_another: bool,
-    /// Whether the last start of the simulator failed.
-    pub(crate) simulator_failed: bool,
-    /// The message of the simulator's failed start, which the banner and the issues list show.
+    /// The message of the simulator's failed start, which the banner and the issues list show; none
+    /// when its last start did not fail.
     pub(crate) simulator_failure: Option<String>,
     /// The speed words of the simulator's latest status read (`simulation_speed_text`,
     /// specification 35 B9.2): `×10` or `×7 of ×10`, and empty at 1× and before a read. The
@@ -217,7 +216,6 @@ pub(crate) fn read(
         mode: host.settings.mode,
         simulator: topology.simulator.state,
         simulates_another: host.simulates_another(gathered.project.chosen.as_deref()),
-        simulator_failed: topology.simulator.failure.is_some(),
         simulator_failure: topology.simulator.failure.clone(),
         simulator_speed_text: of(TargetOrigin::Simulator)
             .and_then(|report| match &report.reach {
