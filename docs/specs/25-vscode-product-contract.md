@@ -1096,7 +1096,7 @@ hidden or says why.
   panel or outside is brought into view. The user's own zoom, place and unfolded groups are kept with the
   project. Cards can be dragged.
 - Many devices of one kind at a runtime fold into one card with their count and their worst state, and unfold
-  on a click.
+  on a click. When they are too many for the window, the canvas shows them from their runtime down.
 - `Tab` reaches every item, `Enter` opens its panel, `Escape` closes what is open, `/` goes to the search. Every
   menu that a right click opens can be opened with the keyboard. Colour never stands alone: every state has its
   word. The page takes its colours from the shared `--trust-*` names, follows VS Code's dark, light and high-contrast themes and

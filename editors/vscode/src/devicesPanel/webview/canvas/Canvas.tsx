@@ -33,6 +33,10 @@ const PLACES = 0.4;
 const EASY = 0.8;
 /** Nor larger than this: a plant of one PLC is no poster. */
 const LARGEST = 1.12;
+/** The free space around what the canvas goes to, on screen. */
+const MARGIN = 28;
+/** The heading of a computer's frame above its runtimes, on the plan. */
+const HEADING = 60;
 const ZOOM = { min: 0.2, max: 1.8, step: 1.25 };
 
 /** What the user did to the picture, kept with the project. */
@@ -189,6 +193,12 @@ function Plant({
     }
     onMemory({ ...memory, toggled: [...next] });
   };
+  /** The branch that the user has just opened or folded, until it is drawn that way. */
+  const pressed = React.useRef<string | undefined>(undefined);
+  const press = (branch: string) => {
+    pressed.current = branch;
+    toggle(branch);
+  };
 
   const show = React.useCallback(
     (box: Box, zoom: number, duration: number) => {
@@ -291,6 +301,41 @@ function Plant({
       whole(least);
     }
   }, [plan.width, plan.height, least, whole]);
+  // A branch that is too large for that is shown from its runtime down, as wide as it can be read;
+  // one that the user folded stays where they can open it again.
+  React.useEffect(() => {
+    const branch = pressed.current;
+    if (branch === undefined || flow === undefined) {
+      return;
+    }
+    const group = plan.groups.find((place) => place.branch.id === branch)?.box;
+    const folded = plan.cards.find((place) => place.folded?.id === branch)?.box;
+    if (group === undefined && folded === undefined) {
+      return;
+    }
+    pressed.current = undefined;
+    if (whole(least)) {
+      return;
+    }
+    shown.current = "item";
+    if (group === undefined) {
+      keepInView(folded);
+      return;
+    }
+    const runtime = plan.plcs.find((place) =>
+      place.runtime.branches.some((candidate) => candidate.id === branch),
+    )?.box;
+    const { w } = size();
+    const zoom = Math.max(least, Math.min(1, (w - 2 * MARGIN) / group.w));
+    void flow.setViewport(
+      {
+        x: w / 2 - (group.x + group.w / 2) * zoom,
+        y: MARGIN - ((runtime ?? group).y - HEADING) * zoom,
+        zoom,
+      },
+      { duration: unhurried(320) },
+    );
+  }, [plan, flow, least, whole]);
   // The shelf and the panel at the right take their place from the canvas, and give it back. Until
   // the user moves it, it goes on showing the whole plant, and does not stir when nothing of that
   // is covered. When the plant is too large for that, the card that the panel is about stays visible.
@@ -343,7 +388,7 @@ function Plant({
     ),
     ...plan.groups.map((place) =>
       node(place.id, place.box, true, 1, () => (
-        <GroupFrame branch={place.branch} onToggle={() => toggle(place.branch.id)} />
+        <GroupFrame branch={place.branch} onToggle={() => press(place.branch.id)} />
       )),
     ),
     ...plan.cards.map((place) => {
@@ -362,7 +407,7 @@ function Plant({
                 onSelect={onSelect}
               />
             )
-          : () => <FoldedCard branch={folded} onToggle={() => toggle(folded.id)} />,
+          : () => <FoldedCard branch={folded} onToggle={() => press(folded.id)} />,
       );
     }),
     ...plan.slots.map((place) =>

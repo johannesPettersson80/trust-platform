@@ -24,12 +24,12 @@ in a copy of the shipped project `examples/filling_line`
 lifecycle, Live Values, and test execution remain on their dedicated product
 surfaces rather than leaking into the palette.
 
-How a device is added in Devices & Connections, the Add window and the form of a
-Modbus device of "Add A Device", is captured on a copy of the shipped project
-`examples/memory_marker_counter` (`vscode/devices-add.spec.mjs`). The two
-pictures of "Devices & Connections" show other computers and devices, which this
-lane does not have: they are taken in desktop VS Code in an isolated test
-network and replaced by hand.
+The pictures of "Devices & Connections" show other computers and devices, which
+this lane does not have: they are taken in desktop VS Code in an isolated test
+network and replaced by hand. The two pictures of "Add A Device", the Add window
+and the form of a Modbus device, come from there too at present;
+`vscode/devices-add.spec.mjs` takes them on a copy of the shipped project
+`examples/memory_marker_counter`.
 
 The pictures of "Create A New Project", the truST view of a window without a
 folder and the project that `+ Create project` makes in it, are captured by

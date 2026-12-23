@@ -182,15 +182,15 @@
     },
     {
       "path": "images/vscode/vscode-add-device-modbus-form.png",
-      "class": "vscode-browser-surface",
-      "generator": "playwright",
-      "source": "the form of a Modbus device in the Add window of Devices & Connections on a copy of examples/memory_marker_counter in code-server (scripts/captures/vscode/devices-add.spec.mjs)"
+      "class": "vscode-desktop-surface",
+      "generator": "vscode-cdp-harness",
+      "source": "the form of a Modbus device in the Add window of Devices & Connections in desktop VS Code, in an isolated test network (23 December 2026)"
     },
     {
       "path": "images/vscode/vscode-add-device-picker.png",
-      "class": "vscode-browser-surface",
-      "generator": "playwright",
-      "source": "the Add window of Devices & Connections on a copy of examples/memory_marker_counter in code-server (scripts/captures/vscode/devices-add.spec.mjs)"
+      "class": "vscode-desktop-surface",
+      "generator": "vscode-cdp-harness",
+      "source": "the Add window of Devices & Connections in desktop VS Code, in an isolated test network (23 December 2026)"
     },
     {
       "path": "images/vscode/vscode-create-no-project.png",
