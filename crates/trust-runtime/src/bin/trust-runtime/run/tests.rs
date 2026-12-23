@@ -205,9 +205,19 @@ fn install_tag_mappings(
     program: &mut trust_runtime::CompiledRuntime,
     params: &toml::Value,
 ) -> Result<toml::Value, RuntimeError> {
-    let (lowered, links) = trust_runtime::io::resolve_compiled_mqtt_tag_mappings(program, params)?;
-    program.link_mqtt_tags(&links)?;
-    Ok(lowered)
+    let tags = resolve_tag_mappings(program, params)?;
+    program.link_mqtt_tags(&tags.links)?;
+    Ok(tags.params)
+}
+
+/// The MQTT tag mappings of `params` resolved against `program`, whose only `mqtt` driver has them.
+fn resolve_tag_mappings(
+    program: &trust_runtime::CompiledRuntime,
+    params: &toml::Value,
+) -> Result<trust_runtime::io::MqttTags, RuntimeError> {
+    let names = program.names();
+    let mut storage = trust_runtime::io::TagStorage::after(&names);
+    trust_runtime::io::resolve_compiled_mqtt_tag_mappings(&names, params, &mut storage)
 }
 
 #[test]

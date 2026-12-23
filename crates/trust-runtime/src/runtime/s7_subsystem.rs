@@ -14,6 +14,7 @@ use super::link_subsystem::{s7_state, LinkReading, LinkState};
 use super::program_access::ProgramWrite;
 use super::s7_blocks::S7Blocks;
 use super::socket_subsystem::Written;
+use super::ProgramNames;
 use crate::error::RuntimeError;
 use crate::s7::{self, AllowList, Binding, Bridge, S7Connection, S7LinkStatus, Shared};
 
@@ -59,6 +60,33 @@ impl S7Subsystem {
             bindings,
             running: None,
         });
+    }
+
+    /// Each connection's bindings to `changed`, the program of an online change (specification 11
+    /// §6.7.1).
+    ///
+    /// # Errors
+    ///
+    /// The refusal of the first connection whose points do not fit, as the start words it (§4 item
+    /// 6).
+    pub(super) fn bindings_in(
+        &self,
+        changed: &ProgramNames<'_>,
+    ) -> Result<Vec<Vec<Binding>>, RuntimeError> {
+        self.connections
+            .iter()
+            .map(|connection| s7::resolve_bindings(changed, &connection.config))
+            .collect()
+    }
+
+    /// Goes on with `bindings`, each connection's to the changed program; the connections stay.
+    pub(super) fn rebind(&mut self, bindings: Vec<Vec<Binding>>) {
+        for (connection, bindings) in self.connections.iter_mut().zip(bindings) {
+            if let Some(running) = &mut connection.running {
+                running.bridge.rebind(bindings.clone());
+            }
+            connection.bindings = bindings;
+        }
     }
 
     /// Takes `allow`, `[runtime.sockets]`, as what the connections may reach from their next

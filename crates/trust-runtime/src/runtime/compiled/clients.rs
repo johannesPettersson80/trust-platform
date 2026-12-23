@@ -4,11 +4,10 @@
 //! bytecode engine; the telemetry reads its producers by their full names after the scan. The
 //! program's own socket blocks reach what `[runtime.sockets]` allows (specification 49).
 
-use smol_str::SmolStr;
 use trust_runtime_core::native::variables::CompiledVariables;
 
 use super::super::opcua_client_subsystem::OpcUaClientSubsystem;
-use super::named::{self, NamedVariable};
+use super::named::NamedVariable;
 use super::CompiledRuntime;
 use crate::config::OpenOtTelemetryConfig;
 use crate::debug::RuntimeEvent;
@@ -30,7 +29,7 @@ impl CompiledRuntime {
     /// names no global.
     #[must_use]
     pub fn global(&self, name: &str) -> Option<NamedVariable> {
-        named::global(&self.image.image(), name)
+        self.names().global(name)
     }
 
     /// The program instance's variable `name`, `Instance.Variable`, names, as an MQTT tag binds
@@ -38,14 +37,7 @@ impl CompiledRuntime {
     /// name alone (specification 32 §5).
     #[must_use]
     pub fn program_variable(&self, name: &str) -> Option<NamedVariable> {
-        named::program_variable(&self.image.image(), name)
-    }
-
-    /// The full name, `Main.Green`, of the program instance's variable that `name` names, also by
-    /// its name alone, `Green`, where exactly one program instance declares it: what the refusal
-    /// of a tag that is a variable's name alone tells the user to write.
-    pub(crate) fn program_variable_full_name(&self, name: &str) -> Option<SmolStr> {
-        named::program_variable_full_name(&self.image.image(), name)
+        self.names().program_variable(name)
     }
 
     /// The value of the global `name` names, as the last scan left it.
@@ -85,7 +77,7 @@ impl CompiledRuntime {
         let failed = |err: &dyn std::fmt::Display| {
             format!("ADS connection '{}': {err}", connection.route.name)
         };
-        let bindings = crate::ads::resolve_compiled_bindings(self, connection)
+        let bindings = crate::ads::resolve_compiled_bindings(&self.names(), &connection.points)
             .map_err(|err| RuntimeError::InvalidConfig(failed(&err).into()))?;
         let (bridge, worker) = crate::ads::AdsConnectionBridge::with_transport(transport, bindings)
             .map_err(|err| RuntimeError::IoTransport(failed(&err).into()))?;
@@ -143,7 +135,8 @@ impl CompiledRuntime {
     where
         T: crate::opcua::OpcUaClientTransport + Send + 'static,
     {
-        let bindings = crate::opcua::resolve_compiled_opcua_client_bindings(self, connection)?;
+        let bindings =
+            crate::opcua::resolve_compiled_opcua_client_bindings(&self.names(), connection)?;
         let failed = |err: &dyn std::fmt::Display| {
             RuntimeError::IoTransport(
                 format!("OPC UA client connection '{}': {err}", connection.name).into(),
@@ -210,7 +203,7 @@ impl CompiledRuntime {
     ) -> Result<(), RuntimeError> {
         let mut bound = Vec::with_capacity(config.connections.len());
         for connection in &config.connections {
-            let bindings = crate::s7::resolve_bindings(self, connection)?;
+            let bindings = crate::s7::resolve_bindings(&self.names(), connection)?;
             bound.push((connection, bindings));
         }
         for (connection, bindings) in bound {

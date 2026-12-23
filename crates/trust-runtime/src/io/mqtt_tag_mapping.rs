@@ -1,21 +1,24 @@
-//! The startup adapter from a compiled program's symbols to the typed points of the `mqtt` driver
+//! The adapter from a compiled program's symbols to the typed points of the `mqtt` driver
 //! (specification 32 §5): it lowers each symbolic mapping to an input or an output point before the
-//! driver starts, so that the driver, whose logic is the shared exchange of every runtime, takes
-//! typed points only and never sees the program's storage. The mappings themselves are read by the
-//! driver's shared rules (`tag`, `topic` and `direction`, specification 32 §5); this module holds
-//! what needs the program: resolving each tag, choosing its process-image address, and the links
-//! that copy an unbound variable at the scan's boundaries.
+//! driver starts, and again for the program of an online change, so that the driver, whose logic is
+//! the shared exchange of every runtime, takes typed points only and never sees the program's
+//! storage. The mappings themselves are read by the driver's shared rules (`tag`, `topic` and
+//! `direction`, specification 32 §5); this module holds what needs the program: resolving each tag,
+//! choosing its process-image address, the values that its variable can hold (§6), and the links that
+//! copy an unbound variable at the scan's boundaries.
 
 use smol_str::SmolStr;
 use toml::Value as TomlValue;
 use trust_runtime_core::io_image::IoValueCodec;
 use trust_runtime_core::native::image::type_kind;
 use trust_runtime_core::native::memory::TypeShape;
-use trust_runtime_services::io_drivers::mqtt::{Mapping, MappingDirection};
+use trust_runtime_services::io_drivers::mqtt::{
+    AcceptedValues, Mapping, MappingDirection, MqttParams,
+};
 
 use crate::error::RuntimeError;
 use crate::memory::IoArea;
-use crate::CompiledRuntime;
+use crate::runtime::{NamedVariable, ProgramNames};
 
 use super::{IoAddress, IoSize, MqttIoDriver};
 
@@ -47,7 +50,7 @@ fn points_key(direction: MappingDirection) -> &'static str {
 /// The refusal of the tag of mapping `index`, which names no program instance's variable by its
 /// full name: a variable's name alone, which exactly one program instance declares, is told the
 /// full name to write (specification 32 §5).
-fn unresolved_tag(program: &CompiledRuntime, index: usize, tag: &str) -> RuntimeError {
+fn unresolved_tag(program: &ProgramNames<'_>, index: usize, tag: &str) -> RuntimeError {
     let reason = match program.program_variable_full_name(tag) {
         Some(full) => format!("leaves out its program instance: write '{full}'"),
         None => "names no variable of a program instance".to_owned(),
@@ -67,6 +70,71 @@ struct PlannedMapping {
     mapping: Mapping,
     layout: MqttScalarLayout,
     address: IoAddress,
+    /// The place that an earlier `read` mapping of the same variable fills, which this one fills
+    /// too in place of `address`.
+    shared: Option<IoAddress>,
+    /// The values that the mapping's variable can hold.
+    accepted: AcceptedValues,
+    /// The variable's full name, when the program declares it at an input address and the mapping
+    /// fills it.
+    direct_input: Option<SmolStr>,
+}
+
+/// The process-image bytes that the next tag takes which the program does not bind: past the
+/// program's own image, and past the tags of the drivers before, so that the tags of no two
+/// variables share a byte (specification 32 §5).
+#[derive(Debug, Clone)]
+pub struct TagStorage {
+    /// The next byte of the input image.
+    pub input: usize,
+    /// The next byte of the output image.
+    pub output: usize,
+    /// The variables that `read` mappings fill, by their symbols, and the place of each.
+    filled: Vec<(u32, IoAddress)>,
+}
+
+impl TagStorage {
+    /// The storage past the own process image of `program`, for its first driver.
+    #[must_use]
+    pub fn after(program: &ProgramNames<'_>) -> Self {
+        Self::past(
+            program.process_image_bytes(IoArea::Input),
+            program.process_image_bytes(IoArea::Output),
+        )
+    }
+
+    /// The bytes past the first `input` of the input image and the first `output` of the output
+    /// image.
+    pub(crate) fn past(input: usize, output: usize) -> Self {
+        Self {
+            input,
+            output,
+            filled: Vec::new(),
+        }
+    }
+
+    /// The place that a `read` mapping before this one fills with the variable `symbol`.
+    fn filled(&self, symbol: u32) -> Option<IoAddress> {
+        self.filled
+            .iter()
+            .find(|(filled, _)| *filled == symbol)
+            .map(|(_, address)| address.clone())
+    }
+}
+
+/// An `mqtt` driver's configuration with its tag mappings resolved to points of a program.
+#[derive(Debug, Clone)]
+pub struct MqttTags {
+    /// The driver's parameters with the point of each mapping, after the points they already name.
+    pub params: TomlValue,
+    /// These parameters as the driver reads them, each point of a `read` mapping with the values
+    /// that its variable can hold (specification 32 §6).
+    pub typed: MqttParams,
+    /// The tags whose variables the program does not bind in its process image.
+    pub links: Vec<MqttTagLink>,
+    /// The variables that the program declares at an input address and a `read` mapping fills, by
+    /// their full names, each with the number of its point among the driver's input points.
+    pub(crate) direct_inputs: Vec<(usize, SmolStr)>,
 }
 
 /// An MQTT tag bound to a compiled program's variable at a process-image address that the program
@@ -82,30 +150,28 @@ pub struct MqttTagLink {
     pub codec: IoValueCodec,
 }
 
-/// Resolves MQTT tag mappings into typed point maps (specification 44 §13.3): each tag names a
-/// program instance's variable by its full name, `Instance.Variable` (specification 32 §5), found
-/// through the program's symbol table. A
-/// variable the program binds at a process-image address of the mapping's direction keeps that
-/// address; any other takes the next address past the program's own process image, and its
-/// [`MqttTagLink`] copies it at the scan's boundaries.
+/// Resolves the tag mappings of an `mqtt` driver's `params` into typed point maps (specification 44
+/// §13.3): each tag names a program instance's variable by its full name, `Instance.Variable`
+/// (specification 32 §5), found through the program's symbol table. A variable the program binds at
+/// a flat process-image address of the mapping's direction keeps that address; any other takes the
+/// next address of `storage`, and its [`MqttTagLink`] copies it at the scan's boundaries. The `read`
+/// mappings of one variable, of this driver and of those before it, fill one place.
 ///
 /// # Errors
 ///
 /// [`RuntimeError::InvalidConfig`] for a tag that names no variable of a program instance by its
 /// full name (the refusal of a variable's name alone, which one program instance declares, names
-/// the full name to write), a variable that is no supported MQTT scalar, or a variable bound at
-/// more than one address or at an address of another width.
+/// the full name to write), a variable that is no supported MQTT scalar, a constant that a `read`
+/// mapping would fill, or a variable bound at more than one address or at an address of another
+/// width.
 pub fn resolve_compiled_mqtt_tag_mappings(
-    program: &CompiledRuntime,
+    program: &ProgramNames<'_>,
     params: &TomlValue,
-) -> Result<(TomlValue, Vec<MqttTagLink>), RuntimeError> {
-    let mappings = parse_mappings(params)?;
-    if mappings.is_empty() {
-        return Ok((params.clone(), Vec::new()));
-    }
-
-    let mut next_input = program.process_image_bytes(IoArea::Input);
-    let mut next_output = program.process_image_bytes(IoArea::Output);
+    storage: &mut TagStorage,
+) -> Result<MqttTags, RuntimeError> {
+    let mappings = MqttIoDriver::read_params(params)?
+        .mappings
+        .unwrap_or_default();
     let mut planned = Vec::with_capacity(mappings.len());
     let mut links = Vec::new();
     for (index, mapping) in mappings.into_iter().enumerate() {
@@ -121,46 +187,116 @@ pub fn resolve_compiled_mqtt_tag_mappings(
                 .into(),
             )
         })?;
+        let reads = mapping.direction == MappingDirection::Read;
+        if reads {
+            variable.check_filled().map_err(|why| {
+                RuntimeError::InvalidConfig(
+                    format!("io.params.mappings[{index}].tag: {why}").into(),
+                )
+            })?;
+        }
         let area = direction_area(mapping.direction);
+        // A hierarchical address names a place beside the bytes that the drivers exchange.
         let bound = program
             .bound_addresses(variable.symbol)
             .into_iter()
-            .filter(|address| address.area == area)
+            .filter(|address| address.area == area && address.path.len() <= 1)
             .collect::<Vec<_>>();
         if bound.len() > 1 {
             return Err(RuntimeError::InvalidConfig(
                 "MQTT tag mapping target has multiple compatible process-image bindings".into(),
             ));
         }
-        let address = match bound.into_iter().next() {
-            Some(address) if address.size != layout.io_size => {
-                return Err(RuntimeError::InvalidConfig(
-                    "MQTT tag mapping target has an incompatible process-image width".into(),
-                ));
-            }
-            Some(address) => address,
-            None => {
-                let next = match area {
-                    IoArea::Input => &mut next_input,
-                    IoArea::Output => &mut next_output,
-                    IoArea::Memory => unreachable!("MQTT tag directions never target memory"),
+        let direct = bound.into_iter().next();
+        if direct
+            .as_ref()
+            .is_some_and(|address| address.size != layout.io_size)
+        {
+            return Err(RuntimeError::InvalidConfig(
+                "MQTT tag mapping target has an incompatible process-image width".into(),
+            ));
+        }
+        let shared = storage.filled(variable.symbol).filter(|_| reads);
+        let is_direct = direct.is_some();
+        let address = match direct {
+            Some(address) if shared.is_none() => address,
+            _ => {
+                let next = match mapping.direction {
+                    MappingDirection::Read => &mut storage.input,
+                    MappingDirection::Write => &mut storage.output,
                 };
-                let address = next_address(next, area, &layout)?;
-                links.push(MqttTagLink {
-                    name: variable.name.clone(),
-                    address: address.clone(),
-                    codec: program.io_codec(variable.symbol),
-                });
-                address
+                next_address(next, area, &layout)?
             }
         };
+        if !is_direct && shared.is_none() {
+            links.push(MqttTagLink {
+                name: variable.name.clone(),
+                address: address.clone(),
+                codec: program.io_codec(variable.symbol),
+            });
+        }
+        if reads && shared.is_none() {
+            storage.filled.push((variable.symbol, address.clone()));
+        }
         planned.push(PlannedMapping {
+            accepted: accepted_values(program, &variable),
+            direct_input: (reads && is_direct).then_some(variable.name),
             mapping,
             layout,
             address,
+            shared,
         });
     }
-    Ok((lowered_params(params, &planned)?, links))
+    let mut lowered = params.clone();
+    for plan in &planned {
+        append_point(&mut lowered, plan)?;
+    }
+    // The points are checked as the driver checks its parameters.
+    let mut typed = MqttIoDriver::read_params(&lowered)?;
+    let reads = planned
+        .into_iter()
+        .filter(|plan| plan.mapping.direction == MappingDirection::Read);
+    let mut direct_inputs = Vec::new();
+    // The mappings' points stand last, in the mappings' order.
+    for ((index, point), plan) in typed
+        .input_points
+        .iter_mut()
+        .enumerate()
+        .rev()
+        .zip(reads.rev())
+    {
+        point.accepted = plan.accepted;
+        if let Some(shared) = plan.shared {
+            point.image_offset = shared.byte;
+            point.image_bit = point.image_bit.map(|_| shared.bit);
+        }
+        direct_inputs.extend(plan.direct_input.map(|name| (index, name)));
+    }
+    Ok(MqttTags {
+        params: lowered,
+        typed,
+        links,
+        direct_inputs,
+    })
+}
+
+/// The values that `variable` of `program` can hold beside its type's own bounds (specification 32
+/// §6): a subrange's, and the numbers that an enumeration declares.
+fn accepted_values(program: &ProgramNames<'_>, variable: &NamedVariable) -> AcceptedValues {
+    if let Some((lower, upper)) = variable.bounds {
+        return AcceptedValues::Range { lower, upper };
+    }
+    match program.io_codec(variable.symbol).enum_type {
+        Some(enumeration) => AcceptedValues::Enumeration {
+            name: enumeration.type_name,
+            numbers: enumeration
+                .variants
+                .into_iter()
+                .map(|(_, number)| number)
+                .collect(),
+        },
+        None => AcceptedValues::Every,
+    }
 }
 
 /// The address at `next` in `area` for a value of `layout`, and `next` moved past it.
@@ -185,29 +321,7 @@ fn next_address(
     })
 }
 
-/// `params` with each planned mapping lowered into a point of the driver, checked as the driver
-/// checks its parameters.
-fn lowered_params(
-    params: &TomlValue,
-    planned: &[PlannedMapping],
-) -> Result<TomlValue, RuntimeError> {
-    let mut lowered = params.clone();
-    for plan in planned {
-        append_point(&mut lowered, plan)?;
-    }
-    MqttIoDriver::validate_params(&lowered)?;
-    Ok(lowered)
-}
-
-/// The symbolic mappings of `params`, read with the whole table by the driver's shared rules, so
-/// that a mapping is exactly `tag`, `topic` and `direction` on every runtime; none without
-/// `mappings`.
-fn parse_mappings(params: &TomlValue) -> Result<Vec<Mapping>, RuntimeError> {
-    Ok(MqttIoDriver::read_params(params)?
-        .mappings
-        .unwrap_or_default())
-}
-
+/// Adds the point of `plan` to the driver's `params`.
 fn append_point(params: &mut TomlValue, plan: &PlannedMapping) -> Result<(), RuntimeError> {
     let table = params
         .as_table_mut()
@@ -243,9 +357,9 @@ fn append_point(params: &mut TomlValue, plan: &PlannedMapping) -> Result<(), Run
     Ok(())
 }
 
-/// The layout of a compiled program's variable of `shape`, as [`mqtt_scalar_layout`] gives an
-/// interpreted program's: an elementary type's own, a subrange's base type's, and an enumeration's
-/// by its size, as the type table names no base type (2 bytes as `INT`, the default base).
+/// The layout of a compiled program's variable of `shape`: an elementary type's own, a subrange's
+/// base type's, and an enumeration's by its size, as the type table names no base type (2 bytes as
+/// `INT`, the default base).
 fn compiled_scalar_layout(shape: &TypeShape) -> Option<MqttScalarLayout> {
     let kind = match shape {
         TypeShape::Elementary(kind) | TypeShape::Subrange(kind) => *kind,

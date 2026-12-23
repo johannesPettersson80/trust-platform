@@ -5,11 +5,13 @@
 //! the same input bytes (specification 11 §6.5).
 
 use smol_str::SmolStr;
+use trust_runtime_services::io_drivers::mqtt::MqttParams;
 
+use super::link_change::MqttTagDriver;
 use super::CompiledRuntime;
 use crate::config::IoConfig;
 use crate::error::RuntimeError;
-use crate::io::{InputOverlap, IoDriverRegistry};
+use crate::io::{InputOverlap, IoDriver, IoDriverRegistry, MqttIoDriver, TagStorage};
 
 /// One enabled driver of `io.toml` as the start adds it.
 struct PlannedDriver {
@@ -19,6 +21,16 @@ struct PlannedDriver {
     link: Option<String>,
     /// Its parameters, an MQTT driver's tag mappings resolved to points (specification 32 §5).
     params: toml::Value,
+    /// An MQTT driver's configuration.
+    mqtt: Option<PlannedMqtt>,
+}
+
+/// An MQTT driver's configuration (specification 32 §5).
+struct PlannedMqtt {
+    /// Its parameters of `io.toml`, with its tag mappings, which an online change resolves again.
+    configured: toml::Value,
+    /// Its typed points, with the values that the variables of its tags can hold (§6).
+    typed: MqttParams,
 }
 
 impl CompiledRuntime {
@@ -33,14 +45,42 @@ impl CompiledRuntime {
         self.set_io_safe_state(io.safe_state.clone());
         let registry = IoDriverRegistry::default_registry();
         for driver in self.plan_io_drivers(io)? {
-            if let Some(spec) = registry.build(driver.name.as_str(), &driver.params)? {
-                match driver.link {
-                    Some(link) => self.add_io_driver_with_link(spec.name, link, spec.driver),
-                    None => self.add_io_driver(spec.name, spec.driver),
-                }
+            let (name, started) = match driver.mqtt {
+                Some(mqtt) => (
+                    registry
+                        .canonical_name(driver.name.as_str())
+                        .unwrap_or(driver.name),
+                    self.start_mqtt_driver(mqtt)?,
+                ),
+                None => match registry.build(driver.name.as_str(), &driver.params)? {
+                    Some(spec) => (spec.name, spec.driver),
+                    None => continue,
+                },
+            };
+            match driver.link {
+                Some(link) => self.add_io_driver_with_link(name, link, started),
+                None => self.add_io_driver(name, started),
             }
         }
         Ok(())
+    }
+
+    /// The MQTT driver of `mqtt`, its worker started. An online change gives a driver with tag
+    /// mappings the points that they have in the changed program.
+    fn start_mqtt_driver(&mut self, mqtt: PlannedMqtt) -> Result<Box<dyn IoDriver>, RuntimeError> {
+        let maps = mqtt
+            .typed
+            .mappings
+            .as_ref()
+            .is_some_and(|mappings| !mappings.is_empty());
+        let driver = MqttIoDriver::from_typed(mqtt.typed)?;
+        if maps {
+            self.mqtt.push(MqttTagDriver {
+                params: mqtt.configured,
+                points: driver.points(),
+            });
+        }
+        Ok(Box::new(driver))
     }
 
     /// The composed drivers of `io` that would fill the same bytes of the input image, from their
@@ -66,11 +106,16 @@ impl CompiledRuntime {
                     .link
                     .as_deref()
                     .map_or_else(|| driver.name.clone(), SmolStr::new);
-                registry
-                    .declared_inputs(driver.name.as_str(), &driver.params, outputs)
-                    .map(|bytes| (name, bytes))
+                let bytes = match &driver.mqtt {
+                    // The mappings of one variable have one place, which the points alone say.
+                    Some(mqtt) => crate::io::declared_inputs::mqtt(&mqtt.typed),
+                    None => {
+                        registry.declared_inputs(driver.name.as_str(), &driver.params, outputs)?
+                    }
+                };
+                Ok((name, bytes))
             })
-            .collect::<Result<Vec<_>, _>>()?;
+            .collect::<Result<Vec<_>, RuntimeError>>()?;
         Ok(crate::io::input_overlaps(
             &declared,
             self.driver_input_len(),
@@ -84,6 +129,8 @@ impl CompiledRuntime {
     /// the drivers see has its final size (§13.3).
     fn plan_io_drivers(&mut self, io: &IoConfig) -> Result<Vec<PlannedDriver>, RuntimeError> {
         let mut planned = Vec::new();
+        // Each driver's tags lie past those of the drivers before it (specification 32 §5).
+        let mut storage = TagStorage::past(self.driver_input_len(), self.driver_output_len());
         for (position, driver) in io.drivers.iter().enumerate() {
             let link = crate::io::io_link_name(driver.name.as_str(), position);
             if !driver.enabled {
@@ -92,17 +139,26 @@ impl CompiledRuntime {
                 }
                 continue;
             }
-            let mut params = driver.params.clone();
-            if crate::io::takes_tag_mappings(driver.name.as_str()) {
-                let (lowered, links) =
-                    crate::io::resolve_compiled_mqtt_tag_mappings(self, &driver.params)?;
-                self.link_mqtt_tags(&links)?;
-                params = lowered;
-            }
+            let (params, mqtt) = if crate::io::takes_tag_mappings(driver.name.as_str()) {
+                let tags = crate::io::resolve_compiled_mqtt_tag_mappings(
+                    &self.names(),
+                    &driver.params,
+                    &mut storage,
+                )?;
+                self.link_mqtt_tags(&tags.links)?;
+                let mqtt = PlannedMqtt {
+                    configured: driver.params.clone(),
+                    typed: tags.typed,
+                };
+                (tags.params, Some(mqtt))
+            } else {
+                (driver.params.clone(), None)
+            };
             planned.push(PlannedDriver {
                 name: driver.name.clone(),
                 link,
                 params,
+                mqtt,
             });
         }
         Ok(planned)

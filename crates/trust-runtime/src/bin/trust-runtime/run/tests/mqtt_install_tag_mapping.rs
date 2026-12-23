@@ -95,8 +95,11 @@ mappings = [
 "#,
     )
     .expect("parse write mapping");
-    let (lowered, links) = trust_runtime::io::resolve_compiled_mqtt_tag_mappings(&runtime, &params)
-        .expect("reuse the existing %QW binding");
+    let trust_runtime::io::MqttTags {
+        params: lowered,
+        links,
+        ..
+    } = resolve_tag_mappings(&runtime, &params).expect("reuse the existing %QW binding");
 
     assert_eq!(
         lowered["output_points"][0]["image_offset"].as_integer(),
@@ -191,11 +194,12 @@ mappings = [
 #[test]
 fn mqtt_install_reused_enum_input_binding_reconstructs_member_labels() {
     let mut runtime = compiled_program(ENUM_INPUT_SOURCE);
-    let (lowered, links) = trust_runtime::io::resolve_compiled_mqtt_tag_mappings(
-        &runtime,
-        &install_enum_params("read"),
-    )
-    .expect("reuse the declared enum input");
+    let trust_runtime::io::MqttTags {
+        params: lowered,
+        links,
+        ..
+    } = resolve_tag_mappings(&runtime, &install_enum_params("read"))
+        .expect("reuse the declared enum input");
     assert!(
         links.is_empty(),
         "the declared input binding must be reused"

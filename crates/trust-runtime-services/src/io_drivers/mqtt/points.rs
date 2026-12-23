@@ -131,6 +131,29 @@ pub enum PayloadFormat {
     BinaryBe,
 }
 
+/// The numbers that an input point accepts beside its type's bounds (specification 32 §6). The point
+/// of a tag mapping has them from its variable's type; no key of `params` gives them.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub enum AcceptedValues {
+    /// Every value of the point's type.
+    #[default]
+    Every,
+    /// A subrange's numbers.
+    Range {
+        /// The lowest.
+        lower: i64,
+        /// The highest.
+        upper: i64,
+    },
+    /// An enumeration's numbers.
+    Enumeration {
+        /// The name of its type.
+        name: SmolStr,
+        /// The numbers that it declares.
+        numbers: Vec<i64>,
+    },
+}
+
 /// A typed input point: the payloads of `topic` into the input image.
 #[derive(Debug, Clone, PartialEq)]
 pub struct InputPoint {
@@ -142,12 +165,22 @@ pub struct InputPoint {
     pub image_bit: Option<u8>,
     /// `data_type`.
     pub data_type: PointType,
+    /// The numbers that the point accepts; every one unless a tag mapping says otherwise.
+    pub accepted: AcceptedValues,
     /// `payload_format`.
     pub payload_format: PayloadFormat,
     /// `scale`, finite and not 0: `engineering = raw × scale + offset`; 1 when absent.
     pub scale: f64,
     /// `offset`, finite; 0 when absent.
     pub offset: f64,
+}
+
+impl InputPoint {
+    /// Where its value starts in the input image: the byte, and the bit of a bool point. The tag
+    /// mappings of one variable have one place (specification 32 §5).
+    pub(super) fn place(&self) -> (u32, Option<u8>) {
+        (self.image_offset, self.image_bit)
+    }
 }
 
 /// A typed output point: the value of the output image published to `topic`.
@@ -195,6 +228,7 @@ pub(super) fn input_points(root: &Table<'_>) -> Result<Vec<InputPoint>, ParamsEr
             image_offset: shape.image_offset,
             image_bit: shape.image_bit,
             data_type: shape.data_type,
+            accepted: AcceptedValues::Every,
             payload_format: shape.payload_format,
             scale: shape.scale,
             offset: shape.offset,

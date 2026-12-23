@@ -40,9 +40,9 @@ impl MqttExchange {
     /// the link condition while the session is down, and with `mqtt input not fresh` for a read
     /// without a new message while the broker has refused a subscription or once the input is
     /// older than `stale_after_ms`; [`RuntimeError::IoDriver`] with the text of a payload that
-    /// does not convert, on its read and on every read without a new message after it. Under
-    /// `warn` and `ignore` the same conditions degrade the health, the last accepted snapshot is
-    /// copied, and the read succeeds.
+    /// does not convert and its topic, on its read and on every read without a new message after
+    /// it. Under `warn` and `ignore` the same conditions degrade the health, the last accepted
+    /// snapshot is copied, and the read succeeds.
     pub fn read_inputs(&mut self, now_ms: u64, image: &mut [u8]) -> Result<(), RuntimeError> {
         if !self.params.input_enabled() {
             return Ok(());
@@ -58,16 +58,16 @@ impl MqttExchange {
         };
         let refused = session.refused.clone();
         let since_ms = session.input_since_ms;
-        let failure = session.input_failure.clone();
+        let failure = session.input_failure.as_ref();
+        let failure = failure.map(|(_, reason)| reason.clone());
         if self.params.output_enabled() {
             self.paths.link = IoDriverHealth::Ok;
         }
         let batch: Vec<Message> = self.queue.drain(..).collect();
         self.queued_bytes = 0;
         if batch.is_empty() {
-            if let Some(text) = failure {
-                self.paths.input = self.policy_health(&text);
-                return self.held_inputs(RuntimeError::IoDriver(SmolStr::from(text)), image);
+            if let Some(reason) = failure {
+                return self.failed_inputs(reason, image);
             }
             let too_old = self
                 .params
@@ -93,13 +93,10 @@ impl MqttExchange {
         self.batches_read = self.batches_read.saturating_add(1);
         let accepted = self.accept(batch, image.len());
         if let Link::Connected(session) = &mut self.link {
-            match &accepted {
-                Ok(()) => {
-                    session.input_since_ms = now_ms;
-                    session.input_failure = None;
-                }
-                Err(text) => session.input_failure = Some(text.clone()),
+            if accepted.is_ok() {
+                session.input_since_ms = now_ms;
             }
+            session.input_failure = accepted.as_ref().err().cloned();
         }
         match accepted {
             Ok(()) => {
@@ -107,10 +104,7 @@ impl MqttExchange {
                 self.copy_snapshot(image);
                 Ok(())
             }
-            Err(text) => {
-                self.paths.input = self.policy_health(&text);
-                self.held_inputs(RuntimeError::IoDriver(SmolStr::from(text)), image)
-            }
+            Err((_, reason)) => self.failed_inputs(reason, image),
         }
     }
 
@@ -195,8 +189,19 @@ impl MqttExchange {
     /// Hands `image` off at `now_ms` to a running session with no handoff in flight: its packets
     /// join the outgoing bytes; when they do not fit the outgoing bound yet, the image waits; and
     /// when a point does not convert or the packets are larger than the bound, nothing is published
-    /// and the publish condition says why.
+    /// and the publish condition says why. New data types of Sparkplug metrics come first, by a
+    /// rebirth with the image's values.
     pub(super) fn publish_image(&mut self, now_ms: u64, image: &[u8]) {
+        if self.birth_due {
+            self.last_image = Some(image.to_vec());
+            self.rebirth(now_ms);
+            if !self.is_connected() {
+                // The rebirth found no room and ended the session: the next one begins with its
+                // birth and this image.
+                self.pending = Some(image.to_vec());
+                return;
+            }
+        }
         let seq = self.sparkplug_seq;
         match self.handoff_bytes(now_ms, image) {
             Ok(bytes) if bytes.len() > self.limits.outgoing_bytes => {
@@ -284,10 +289,22 @@ impl MqttExchange {
         Ok(())
     }
 
+    /// A read's result while a message that did not convert stands, for `reason`: under `fault` an
+    /// error with the image unchanged; otherwise the last accepted snapshot, if any, copied. The
+    /// health says the reason also before the first accepted message.
+    fn failed_inputs(&mut self, reason: String, image: &mut [u8]) -> Result<(), RuntimeError> {
+        self.paths.input = self.policy_health(&reason);
+        if self.params.on_error == OnError::Fault {
+            return Err(RuntimeError::IoDriver(SmolStr::from(reason)));
+        }
+        self.copy_snapshot(image);
+        Ok(())
+    }
+
     /// Accepts the batch `batch` into the snapshot for an input image of `image_len` bytes: the
     /// newest payload in raw mode; each message converted to its point otherwise, none taken when
-    /// one fails.
-    fn accept(&mut self, mut batch: Vec<Message>, image_len: usize) -> Result<(), String> {
+    /// one fails, which gives the topic of that message and the reason.
+    fn accept(&mut self, mut batch: Vec<Message>, image_len: usize) -> Result<(), (usize, String)> {
         match &mut self.snapshot {
             Snapshot::Raw(newest) => {
                 if let Some(message) = batch.pop() {
@@ -301,8 +318,21 @@ impl MqttExchange {
                     let Some(point) = self.params.input_points.get(message.topic) else {
                         continue;
                     };
-                    let value = payload::decode_input(point, &message.payload)?;
-                    payload::check_input_fits(point, image_len)?;
+                    let value = payload::decode_input(point, &message.payload)
+                        .and_then(|value| {
+                            payload::check_input_fits(point, image_len).map(|()| value)
+                        })
+                        .map_err(|reason| {
+                            let reason = format!("{reason}; topic {}", quoted(&point.topic));
+                            (message.topic, reason)
+                        })?;
+                    // Of the topics that fill one variable the newest message counts
+                    // (specification 32 §5).
+                    for (held, other) in candidate.iter_mut().zip(&self.params.input_points) {
+                        if other.place() == point.place() {
+                            *held = None;
+                        }
+                    }
                     if let Some(slot) = candidate.get_mut(message.topic) {
                         *slot = Some(value);
                     }

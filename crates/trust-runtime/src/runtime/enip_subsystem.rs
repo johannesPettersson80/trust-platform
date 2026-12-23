@@ -9,7 +9,8 @@ use trust_runtime_services::events::EnipRecord;
 
 use super::link_subsystem::{LinkReading, LinkState};
 use super::socket_subsystem::Written;
-use crate::enip::{Bridge, Link, Standing, Worker};
+use super::ProgramNames;
+use crate::enip::{Binding, Bridge, Link, Standing, Worker};
 use crate::error::RuntimeError;
 
 /// A configured connection: the scan's side and the worker.
@@ -33,6 +34,35 @@ impl EnipSubsystem {
     /// Takes a connection whose worker runs.
     pub(super) fn add_connection(&mut self, bridge: Bridge, worker: Worker) {
         self.connections.push(Connection { bridge, worker });
+    }
+
+    /// Each connection's bindings to `changed`, the program of an online change (specification 11
+    /// §6.7.1).
+    ///
+    /// # Errors
+    ///
+    /// The refusal of the first connection whose points do not fit, as the start words it, or
+    /// whose worker exchanges a tag as another type lays it out.
+    pub(super) fn bindings_in(
+        &self,
+        changed: &ProgramNames<'_>,
+    ) -> Result<Vec<Vec<Binding>>, String> {
+        self.connections
+            .iter()
+            .map(|connection| {
+                let bridge = &connection.bridge;
+                bridge
+                    .bindings_in(changed)
+                    .map_err(|why| format!("EtherNet/IP connection '{}': {why}", bridge.name()))
+            })
+            .collect()
+    }
+
+    /// Goes on with `bindings`, each connection's to the changed program.
+    pub(super) fn rebind(&mut self, bindings: Vec<Vec<Binding>>) {
+        for (connection, bindings) in self.connections.iter_mut().zip(bindings) {
+            connection.bridge.rebind(bindings);
+        }
     }
 
     /// Puts what each connection's worker holds into the program's globals, after the scan's

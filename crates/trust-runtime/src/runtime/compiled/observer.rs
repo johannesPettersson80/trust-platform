@@ -26,7 +26,7 @@ use super::super::opcua_client_subsystem::OpcUaClientSubsystem;
 use super::super::s7_subsystem::S7Subsystem;
 use super::super::socket_subsystem::{SocketSubsystem, Written};
 use super::process_io::lock_drivers;
-use super::tags::{apply_input_tags, capture_output_tags, ExtraImages, TagLink};
+use super::tags::{apply_input_tags, capture_output_tags, hold_input_tags, ExtraImages, TagLink};
 use super::CompiledDebugger;
 use crate::debug::{DebugControl, RuntimeEvent};
 use crate::error::RuntimeError;
@@ -373,111 +373,9 @@ impl CycleHooks for HostedCompiledScan<'_> {
                 }
                 Ok(())
             }
-            CompiledAccessPoint::AfterInputs => {
-                apply_input_tags(self.tags, self.extra, variables)?;
-                self.ads.apply_inputs_compiled(variables, now_ms)?;
-                self.opcua.apply_inputs_compiled(variables, now_ms)?;
-                // The S7 points' values and qualities reach the program, its `Comm.S7Get` and
-                // `Comm.S7Put` blocks take their requests and show what ended, and what the
-                // connections recorded goes into the event store (specification 51 §5 item 3, §6,
-                // §8 item 2). A recording keeps what the runtime wrote into the globals and the
-                // blocks as changes of this cycle (§12).
-                if let Some(s7) = self.s7.as_deref_mut() {
-                    let mut recordings = recordings(&mut self.trace, &mut self.flight);
-                    let written = s7.apply_inputs(variables, !recordings.is_empty())?;
-                    record_link_writes(&mut recordings, &written, &*variables);
-                    s7.apply_blocks(&mut Access(variables), !recordings.is_empty());
-                    record_link_writes(&mut recordings, &s7.take_written(), &*variables);
-                    let records = s7.take_records();
-                    if let Some(debug) = &self.debug {
-                        for record in records {
-                            debug.push_runtime_event(RuntimeEvent::S7 {
-                                record: Box::new(record),
-                                time: now,
-                            });
-                        }
-                    }
-                }
-                // The program's socket blocks take what their connections did and the
-                // bytes that arrived before the program runs (specification 49, §4 item 2), and
-                // what their links recorded goes into the event store (§8 item 2). A recording
-                // keeps what the runtime wrote into them as changes of this cycle (§11).
-                if let Some(sockets) = self.sockets.as_deref_mut() {
-                    let mut recordings = recordings(&mut self.trace, &mut self.flight);
-                    sockets.apply(&mut Access(variables), !recordings.is_empty());
-                    record_link_writes(&mut recordings, &sockets.take_written(), &*variables);
-                    let records = sockets.take_records();
-                    if let Some(debug) = &self.debug {
-                        for record in records {
-                            debug.push_runtime_event(RuntimeEvent::Socket {
-                                record: Box::new(record),
-                                time: now,
-                            });
-                        }
-                    }
-                }
-                // The EtherNet/IP connections give their values and qualities to the program's
-                // globals, and its `Comm.EnipMessage` blocks start and finish their messages
-                // (specification 50 §5 item 4, §6); what their links recorded goes into the event
-                // store (§8 item 2). A recording keeps what the runtime wrote into the globals and
-                // the blocks as changes of this cycle (§10).
-                let mut enip_records = Vec::new();
-                {
-                    let mut recordings = recordings(&mut self.trace, &mut self.flight);
-                    if let Some(enip) = self.enip.as_deref_mut() {
-                        let written =
-                            enip.apply_inputs_compiled(variables, !recordings.is_empty())?;
-                        record_link_writes(&mut recordings, &written, &*variables);
-                        enip_records.extend(enip.take_records());
-                    }
-                    if let Some(messages) = self.enip_messages.as_deref_mut() {
-                        messages.apply(&mut Access(variables), !recordings.is_empty());
-                        record_link_writes(&mut recordings, &messages.take_written(), &*variables);
-                        enip_records.extend(messages.take_records());
-                    }
-                }
-                if let Some(debug) = &self.debug {
-                    for record in enip_records {
-                        debug.push_runtime_event(RuntimeEvent::Enip {
-                            record: Box::new(record),
-                            time: now,
-                        });
-                    }
-                }
-                // The program's `Comm.Link` blocks show their links before the program runs
-                // (specification 42, §4), and a recording keeps what the runtime wrote into them
-                // as changes of this cycle (§4 item 10).
-                if let Some(links) = self.links.as_deref_mut() {
-                    let mut recordings = recordings(&mut self.trace, &mut self.flight);
-                    links.apply_link_states(
-                        &mut Access(variables),
-                        LinkSources {
-                            drivers: &mut lock_drivers(self.drivers),
-                            ads: &*self.ads,
-                            opcua: &*self.opcua,
-                            sockets: self.sockets.as_deref(),
-                            s7: self.s7.as_deref(),
-                            enip: self.enip.as_deref(),
-                            enip_messages: self.enip_messages.as_deref(),
-                            input_len: self.input_len,
-                        },
-                        i64::try_from(now_ms).unwrap_or(i64::MAX),
-                        !recordings.is_empty(),
-                    );
-                    record_link_writes(&mut recordings, &links.take_written(), &*variables);
-                }
-                // A force holds over what the links wrote (specification 44 §13.3).
-                if let Some(debug) = &self.debug {
-                    debug.hold_forces_over_links(self.generation, variables, now)?;
-                }
-                // A recording keeps the input image as the scan samples it, once everything that
-                // writes it before the program has (specification 48 RU-59).
-                recordings(&mut self.trace, &mut self.flight)
-                    .each(|recorder| recorder.inputs(variables.input_image()));
-                Ok(())
-            }
+            CompiledAccessPoint::AfterInputs => self.take_from_links(variables, now, now_ms),
             CompiledAccessPoint::BeforeOutputs => {
-                capture_output_tags(self.tags, self.extra, variables)?;
+                capture_output_tags(self.tags, self.extra, &*variables)?;
                 if let Some(s7) = self.s7.as_deref_mut() {
                     s7.capture_outputs(&*variables);
                 }
@@ -487,7 +385,13 @@ impl CycleHooks for HostedCompiledScan<'_> {
                 }
                 self.opcua.capture_outputs_compiled(variables, now_ms)
             }
-            CompiledAccessPoint::CycleStart | CompiledAccessPoint::HoldEnd => Ok(()),
+            // A variable that an MQTT tag fills keeps its own value while no message came
+            // (specification 32 §5), the one that the tools and the forces gave it included.
+            CompiledAccessPoint::CycleStart => {
+                hold_input_tags(self.tags, self.extra, &*variables);
+                Ok(())
+            }
+            CompiledAccessPoint::HoldEnd => Ok(()),
         }
     }
 
@@ -511,6 +415,129 @@ impl CycleHooks for HostedCompiledScan<'_> {
 }
 
 impl HostedCompiledScan<'_> {
+    /// What the links give the program once the drivers have read the inputs, before the program
+    /// samples them, at the logical time `now`, `now_ms` milliseconds: the values of their points
+    /// and tags, and what their blocks show. The forces then hold over it, and a recording keeps
+    /// the input image. Everything the runtime writes into the program here is a change of this
+    /// cycle for a recording (specification 48 RU-59).
+    fn take_from_links(
+        &mut self,
+        variables: &mut dyn CompiledVariables,
+        now: Duration,
+        now_ms: u64,
+    ) -> Result<(), RuntimeError> {
+        // What the MQTT tags and the points of the ADS and OPC UA clients gave the program
+        // is a change of this cycle for a recording, as the other links' values are.
+        {
+            let mut recordings = recordings(&mut self.trace, &mut self.flight);
+            let record = !recordings.is_empty();
+            let mut written = apply_input_tags(self.tags, self.extra, variables)?;
+            written.extend(self.ads.apply_inputs_compiled(variables, now_ms, record)?);
+            written.extend(
+                self.opcua
+                    .apply_inputs_compiled(variables, now_ms, record)?,
+            );
+            record_link_writes(&mut recordings, &written, &*variables);
+        }
+        // The S7 points' values and qualities reach the program, its `Comm.S7Get` and
+        // `Comm.S7Put` blocks take their requests and show what ended, and what the
+        // connections recorded goes into the event store (specification 51 §5 item 3, §6,
+        // §8 item 2). A recording keeps what the runtime wrote into the globals and the
+        // blocks as changes of this cycle (§12).
+        if let Some(s7) = self.s7.as_deref_mut() {
+            let mut recordings = recordings(&mut self.trace, &mut self.flight);
+            let written = s7.apply_inputs(variables, !recordings.is_empty())?;
+            record_link_writes(&mut recordings, &written, &*variables);
+            s7.apply_blocks(&mut Access(variables), !recordings.is_empty());
+            record_link_writes(&mut recordings, &s7.take_written(), &*variables);
+            let records = s7.take_records();
+            if let Some(debug) = &self.debug {
+                for record in records {
+                    debug.push_runtime_event(RuntimeEvent::S7 {
+                        record: Box::new(record),
+                        time: now,
+                    });
+                }
+            }
+        }
+        // The program's socket blocks take what their connections did and the
+        // bytes that arrived before the program runs (specification 49, §4 item 2), and
+        // what their links recorded goes into the event store (§8 item 2). A recording
+        // keeps what the runtime wrote into them as changes of this cycle (§11).
+        if let Some(sockets) = self.sockets.as_deref_mut() {
+            let mut recordings = recordings(&mut self.trace, &mut self.flight);
+            sockets.apply(&mut Access(variables), !recordings.is_empty());
+            record_link_writes(&mut recordings, &sockets.take_written(), &*variables);
+            let records = sockets.take_records();
+            if let Some(debug) = &self.debug {
+                for record in records {
+                    debug.push_runtime_event(RuntimeEvent::Socket {
+                        record: Box::new(record),
+                        time: now,
+                    });
+                }
+            }
+        }
+        // The EtherNet/IP connections give their values and qualities to the program's
+        // globals, and its `Comm.EnipMessage` blocks start and finish their messages
+        // (specification 50 §5 item 4, §6); what their links recorded goes into the event
+        // store (§8 item 2). A recording keeps what the runtime wrote into the globals and
+        // the blocks as changes of this cycle (§10).
+        let mut enip_records = Vec::new();
+        {
+            let mut recordings = recordings(&mut self.trace, &mut self.flight);
+            if let Some(enip) = self.enip.as_deref_mut() {
+                let written = enip.apply_inputs_compiled(variables, !recordings.is_empty())?;
+                record_link_writes(&mut recordings, &written, &*variables);
+                enip_records.extend(enip.take_records());
+            }
+            if let Some(messages) = self.enip_messages.as_deref_mut() {
+                messages.apply(&mut Access(variables), !recordings.is_empty());
+                record_link_writes(&mut recordings, &messages.take_written(), &*variables);
+                enip_records.extend(messages.take_records());
+            }
+        }
+        if let Some(debug) = &self.debug {
+            for record in enip_records {
+                debug.push_runtime_event(RuntimeEvent::Enip {
+                    record: Box::new(record),
+                    time: now,
+                });
+            }
+        }
+        // The program's `Comm.Link` blocks show their links before the program runs
+        // (specification 42, §4), and a recording keeps what the runtime wrote into them
+        // as changes of this cycle (§4 item 10).
+        if let Some(links) = self.links.as_deref_mut() {
+            let mut recordings = recordings(&mut self.trace, &mut self.flight);
+            links.apply_link_states(
+                &mut Access(variables),
+                LinkSources {
+                    drivers: &mut lock_drivers(self.drivers),
+                    ads: &*self.ads,
+                    opcua: &*self.opcua,
+                    sockets: self.sockets.as_deref(),
+                    s7: self.s7.as_deref(),
+                    enip: self.enip.as_deref(),
+                    enip_messages: self.enip_messages.as_deref(),
+                    input_len: self.input_len,
+                },
+                i64::try_from(now_ms).unwrap_or(i64::MAX),
+                !recordings.is_empty(),
+            );
+            record_link_writes(&mut recordings, &links.take_written(), &*variables);
+        }
+        // A force holds over what the links wrote (specification 44 §13.3).
+        if let Some(debug) = &self.debug {
+            debug.hold_forces_over_links(self.generation, variables, now)?;
+        }
+        // A recording keeps the input image as the scan samples it, once everything that
+        // writes it before the program has (specification 48 RU-59).
+        recordings(&mut self.trace, &mut self.flight)
+            .each(|recorder| recorder.inputs(variables.input_image()));
+        Ok(())
+    }
+
     /// The cycle trace's part of a phase (specification 48 RU-59): the cycle's start, each task's
     /// activation, the input image as the scan sampled it, the output image it wrote, and the
     /// cycle's end with the wall clock's readings.

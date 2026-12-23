@@ -98,7 +98,7 @@ access = "read"
 
     assert_eq!(config.connections.len(), 1);
     let bindings =
-        resolve_compiled_opcua_client_bindings(harness.runtime(), &config.connections[0])
+        resolve_compiled_opcua_client_bindings(&harness.runtime().names(), &config.connections[0])
             .expect("UI-generated global.X point should bind to the program's global");
     assert_eq!(bindings.len(), 1);
     assert_eq!(bindings[0].point.var, "global.ConveyorRunning");

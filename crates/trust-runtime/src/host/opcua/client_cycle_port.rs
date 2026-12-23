@@ -2,14 +2,13 @@
 //! (specification 44 §13.3).
 use super::*;
 use crate::runtime::GlobalPort;
-use trust_runtime_core::native::variables::CompiledVariables;
 
 impl OpcUaClientBridge {
     /// Applies the cached samples at the protocol-input boundary, after the drivers read the inputs.
     /// A rejected destination updates the point's quality and leaves the program executable.
-    pub fn apply_inputs_compiled(
+    pub(crate) fn apply_inputs_compiled(
         &mut self,
-        variables: &mut dyn CompiledVariables,
+        variables: &mut (impl GlobalPort + ?Sized),
         now_ms: u64,
     ) -> Result<(), OpcUaClientBridgeError> {
         self.apply_inputs_with(now_ms, variables)
@@ -17,9 +16,9 @@ impl OpcUaClientBridge {
 
     /// Captures the program's values after its scan, keeping the unchanged-value suppression and
     /// the worker's generation-bound write acknowledgements.
-    pub fn capture_outputs_compiled(
+    pub(crate) fn capture_outputs_compiled(
         &mut self,
-        variables: &mut dyn CompiledVariables,
+        variables: &mut (impl GlobalPort + ?Sized),
         now_ms: u64,
     ) -> Result<(), OpcUaClientBridgeError> {
         self.capture_outputs_through(variables, now_ms)

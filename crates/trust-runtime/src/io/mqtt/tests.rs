@@ -19,6 +19,7 @@ mod incoming_overflow;
 mod input_output_health;
 mod nonfinite_case;
 mod point_map_contract;
+mod program_tags;
 // The verification catalog runs these tests as `io::mqtt::tests::safe_state_cases::*`.
 #[path = "tests/safe_state.rs"]
 mod safe_state_cases;

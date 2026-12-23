@@ -1,3 +1,33 @@
+/// The OPC UA type of the values that a compiled program's variable of `shape` holds, as
+/// [`map_iec_value`] gives it for a value; none for a type whose values no OPC UA point takes.
+#[must_use]
+pub fn map_iec_shape(
+    shape: &trust_runtime_core::native::memory::TypeShape,
+) -> Option<OpcUaDataType> {
+    use trust_runtime_core::native::image::type_kind as kind;
+    use trust_runtime_core::native::memory::TypeShape;
+    let kind = match shape {
+        TypeShape::Elementary(kind) | TypeShape::Subrange(kind) => *kind,
+        TypeShape::Text { .. } | TypeShape::Enumeration { .. } => {
+            return Some(OpcUaDataType::String)
+        }
+        _ => return None,
+    };
+    match kind {
+        kind::BOOL => Some(OpcUaDataType::Boolean),
+        kind::SINT | kind::INT => Some(OpcUaDataType::Int16),
+        kind::USINT | kind::BYTE | kind::UINT | kind::WORD => Some(OpcUaDataType::UInt16),
+        kind::DINT => Some(OpcUaDataType::Int32),
+        kind::UDINT | kind::DWORD => Some(OpcUaDataType::UInt32),
+        kind::LINT => Some(OpcUaDataType::Int64),
+        kind::ULINT | kind::LWORD => Some(OpcUaDataType::UInt64),
+        kind::REAL => Some(OpcUaDataType::Float),
+        kind::LREAL => Some(OpcUaDataType::Double),
+        kind::CHAR | kind::WCHAR => Some(OpcUaDataType::String),
+        _ => None,
+    }
+}
+
 #[must_use]
 pub fn map_iec_value(value: &Value) -> Option<OpcUaValue> {
     match value {

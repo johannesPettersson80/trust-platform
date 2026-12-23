@@ -31,13 +31,62 @@ pub(crate) trait GlobalPort {
 }
 
 /// A compiled program's variables at the boundaries of its scan (specification 44 §13.3).
-impl GlobalPort for dyn CompiledVariables + '_ {
+impl<V: CompiledVariables + ?Sized> GlobalPort for V {
     fn read(&mut self, target: &BoundGlobal) -> Result<Value, RuntimeError> {
         self.read_named(target.name())
     }
 
     fn write(&mut self, target: &BoundGlobal, value: Value) -> Result<(), RuntimeError> {
         self.write_named(target.name(), &value)
+    }
+}
+
+/// The program's globals as a protocol client writes them, with the names of those whose value a
+/// write changed, for a cycle trace (specification 48 RU-59).
+pub(crate) struct NotingPort<'a> {
+    pub(crate) variables: &'a mut dyn CompiledVariables,
+    /// Takes the names; none while nothing records the cycle.
+    pub(crate) changed: Option<&'a mut Vec<SmolStr>>,
+}
+
+impl GlobalPort for NotingPort<'_> {
+    fn read(&mut self, target: &BoundGlobal) -> Result<Value, RuntimeError> {
+        self.variables.read_named(target.name())
+    }
+
+    fn write(&mut self, target: &BoundGlobal, value: Value) -> Result<(), RuntimeError> {
+        write_noted(self.variables, target, &value, self.changed.as_deref_mut())
+    }
+}
+
+/// Writes `value` into the global `target`. `changed`, when given, takes the global's name when
+/// the write changed what the global holds.
+pub(crate) fn write_noted(
+    variables: &mut dyn CompiledVariables,
+    target: &BoundGlobal,
+    value: &Value,
+    changed: Option<&mut Vec<SmolStr>>,
+) -> Result<(), RuntimeError> {
+    let held = changed
+        .is_some()
+        .then(|| variables.read_named(target.name()));
+    variables.write_named(target.name(), value)?;
+    if let (Some(changed), Some(held)) = (changed, held)
+        && !held.is_ok_and(|held| same(&held, value))
+    {
+        changed.push(target.0.clone());
+    }
+    Ok(())
+}
+
+/// Whether `held` and `written` are the same value of a global: for an enumeration, the same member
+/// of it, whatever name the type is given.
+fn same(held: &Value, written: &Value) -> bool {
+    match (held, written) {
+        (Value::Enum(held), Value::Enum(written)) => {
+            held.numeric_value() == written.numeric_value()
+        }
+        _ => held == written,
     }
 }
 
@@ -102,6 +151,43 @@ pub(crate) mod test_support {
 
         fn write_located(&mut self, _at: &Located, _value: &Value) -> Result<(), RuntimeError> {
             Err(RuntimeError::InvalidExecutionState)
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::collections::BTreeMap;
+
+    use super::test_support::NamedGlobals;
+    use super::{write_noted, BoundGlobal};
+    use crate::value::{EnumValue, Value};
+
+    /// Specification 48 RU-59: a cycle trace holds the writes of a link that changed a variable. The
+    /// program spells the type of a point's quality `Ads_Quality` and holds `Good`; the ADS client
+    /// writes `ADS_QUALITY`. `Good` over `Good` is no change, `Error` is one. Catches a change in every
+    /// cycle of a trace because two spellings of one type compare as two types.
+    #[test]
+    fn the_same_member_of_an_enumeration_is_no_change_however_its_type_is_spelled() {
+        let quality = |spelled: &str, member: &str, number: i64| {
+            Value::Enum(Box::new(EnumValue::from_canonical_parts(
+                spelled.into(),
+                member.into(),
+                number,
+            )))
+        };
+        let target = BoundGlobal("speed_quality".into());
+        for (member, number, expected) in [("Good", 1, vec![]), ("Error", 2, vec!["speed_quality"])]
+        {
+            let mut globals = NamedGlobals(BTreeMap::from([(
+                "speed_quality",
+                quality("Ads_Quality", "Good", 1),
+            )]));
+            let mut changed = Vec::new();
+            let written = quality("ADS_QUALITY", member, number);
+            write_noted(&mut globals, &target, &written, Some(&mut changed))
+                .expect("the global takes the value");
+            assert_eq!(changed, expected, "{member}");
         }
     }
 }

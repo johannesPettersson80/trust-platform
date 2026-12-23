@@ -151,7 +151,8 @@ impl ProcessIo for HostIo {
     }
 
     /// Every driver, a switched-off link's too, is attempted with the safe image and the extra
-    /// output bytes after it, by its safe-state write, and the first failure is reported.
+    /// output bytes that the drivers last took after it, by its safe-state write, and the first
+    /// failure is reported.
     fn write_safe_outputs(&mut self, image: &[u8]) -> Result<(), RuntimeError> {
         self.hand_every_driver(image, write_safe_outputs)
     }
@@ -227,18 +228,22 @@ impl HostIo {
     }
 
     /// Each driver whose link is not switched off drives `image` and the extra output bytes after
-    /// it, in turn, timed; the first failure ends the write.
+    /// it, in turn, timed; the first failure ends the write, and the bytes are then not committed.
     fn write_image(&mut self, image: &[u8]) -> Result<(), RuntimeError> {
         let result = {
             let drivers = Arc::clone(&self.drivers);
             let mut drivers = lock_drivers(&drivers);
             let extra = Arc::clone(&self.extra);
-            let extra = lock(&extra);
+            let mut extra = lock(&extra);
             if extra.outputs.is_empty() {
                 io_subsystem::write_outputs(&mut drivers, image)
             } else {
                 self.join(image, &extra.outputs);
-                io_subsystem::write_outputs(&mut drivers, &self.joined)
+                let result = io_subsystem::write_outputs(&mut drivers, &self.joined);
+                if result.is_ok() {
+                    extra.commit();
+                }
+                result
             }
         };
         self.update_health();
@@ -246,8 +251,9 @@ impl HostIo {
     }
 
     /// Every driver, a switched-off link's too, is attempted with `image` and the extra output
-    /// bytes after it by `hand`, the safe state's write or identify's, and the first failure is
-    /// reported; the image is kept as the one the drivers got last, for the waits' turns.
+    /// bytes that the drivers last took after it by `hand`, the safe state's write or identify's,
+    /// and the first failure is reported; the image is kept as the one the drivers got last, for
+    /// the waits' turns. What a failed scan captured stays out (specification 11 §6.6).
     fn hand_every_driver(
         &mut self,
         image: &[u8],
@@ -260,7 +266,7 @@ impl HostIo {
             let extra = lock(&extra);
             self.held.clear();
             self.held.extend_from_slice(image);
-            self.held.extend_from_slice(&extra.outputs);
+            self.held.extend_from_slice(&extra.committed);
             hand(&mut drivers, &self.held)
         };
         self.update_health();

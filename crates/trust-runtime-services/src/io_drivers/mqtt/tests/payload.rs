@@ -1,6 +1,7 @@
 //! The conversion between payloads and process-image scalars (specification 32 §7; specification
 //! 11, typed protocol point-map integration contract), with values worked out by hand.
 
+use alloc::format;
 use alloc::string::String;
 use alloc::vec;
 use alloc::vec::Vec;
@@ -8,7 +9,7 @@ use alloc::vec::Vec;
 use crate::io_drivers::mqtt::payload::{
     check_input_fits, decode_input, encode_output, write_input,
 };
-use crate::io_drivers::mqtt::{InputPoint, OutputPoint, PayloadFormat, PointType};
+use crate::io_drivers::mqtt::{AcceptedValues, InputPoint, OutputPoint, PayloadFormat, PointType};
 
 /// An input point of `data_type` and `payload_format` at byte 0, bit 2 for a bool, unscaled.
 fn input(data_type: PointType, payload_format: PayloadFormat) -> InputPoint {
@@ -17,6 +18,7 @@ fn input(data_type: PointType, payload_format: PayloadFormat) -> InputPoint {
         image_offset: 0,
         image_bit: (data_type == PointType::Bool).then_some(2),
         data_type,
+        accepted: AcceptedValues::Every,
         payload_format,
         scale: 1.0,
         offset: 0.0,
@@ -250,6 +252,72 @@ fn scaling_rounds_half_away_from_zero_and_checks_the_range() {
         read(&real, b"1e39", &[0xA5; 4]),
         failure("mqtt f32 value 1000000000000000000000000000000000000000 is out of range")
     );
+}
+
+/// A point accepts the numbers that its variable can hold (specification 32 §6), of each integer type
+/// and after scaling and rounding (§7): the bounds of a subrange belong to it, and an enumeration has
+/// the numbers that it declares, not those between them. Catches a bound refused, a number checked
+/// before it is scaled or read with the wrong sign, and an undeclared number that reaches the program.
+#[test]
+fn a_point_accepts_only_the_numbers_that_its_variable_holds() {
+    let range = |data_type, lower, upper| InputPoint {
+        accepted: AcceptedValues::Range { lower, upper },
+        ..input(data_type, PayloadFormat::Text)
+    };
+    let signal = |data_type| InputPoint {
+        accepted: AcceptedValues::Enumeration {
+            name: "Signal".into(),
+            numbers: vec![-1, 7],
+        },
+        ..input(data_type, PayloadFormat::Text)
+    };
+    let halved = InputPoint {
+        scale: 0.5,
+        ..range(PointType::I16, -10, 500)
+    };
+    for (point, payload, image) in [
+        (range(PointType::I16, -10, 500), "-10", vec![0xF6, 0xFF]),
+        (range(PointType::I16, -10, 500), "500", vec![0xF4, 0x01]),
+        (range(PointType::U16, 0, 40_000), "40000", vec![0x40, 0x9C]),
+        (
+            range(PointType::U32, 0, 4_000_000_000),
+            "4000000000",
+            vec![0x00, 0x28, 0x6B, 0xEE],
+        ),
+        (range(PointType::I32, -2, -1), "-1", vec![0xFF; 4]),
+        (halved.clone(), "1000", vec![0xF4, 0x01]),
+        (signal(PointType::I16), "-1", vec![0xFF, 0xFF]),
+        (signal(PointType::I32), "7", vec![7, 0, 0, 0]),
+    ] {
+        let zeros = vec![0; image.len()];
+        assert_eq!(read(&point, payload.as_bytes(), &zeros), Ok(image));
+    }
+    for (point, payload, number, reason) in [
+        (range(PointType::I16, -10, 500), "-11", -11, "-10..500"),
+        (range(PointType::I16, -10, 500), "500.5", 501, "-10..500"),
+        (
+            range(PointType::U16, 0, 40_000),
+            "40001",
+            40_001,
+            "0..40000",
+        ),
+        (range(PointType::U32, 5, 9), "0", 0, "5..9"),
+        (range(PointType::I32, -2, -1), "0", 0, "-2..-1"),
+        (halved, "1002", 501, "-10..500"),
+    ] {
+        assert_eq!(
+            read(&point, payload.as_bytes(), &[0; 4]),
+            Err(format!(
+                "mqtt value {number} is outside the variable's range {reason}"
+            ))
+        );
+    }
+    for data_type in [PointType::I16, PointType::I32] {
+        assert_eq!(
+            read(&signal(data_type), b"0", &[0; 4]),
+            failure("mqtt value 0 is no value of the enumeration 'Signal'")
+        );
+    }
 }
 
 /// A point that does not lie within the image is refused before a byte is written: a 16-bit value

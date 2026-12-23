@@ -1,14 +1,14 @@
 //! ADS cache application at a compiled program's variables at the boundaries of its scan
 //! (specification 44 §13.3).
 use super::*;
-use trust_runtime_core::native::variables::CompiledVariables;
 
 impl AdsConnectionBridge {
-    /// Applies the cached samples at the protocol-input boundary, after the drivers read the inputs.
-    /// A rejected destination updates the point's quality and leaves the program executable.
-    pub fn apply_inputs_compiled(
+    /// Applies the cached samples and the qualities of all points at the protocol-input boundary,
+    /// after the drivers read the inputs. A rejected destination updates the point's quality and
+    /// leaves the program executable.
+    pub(crate) fn apply_inputs_compiled(
         &mut self,
-        variables: &mut dyn CompiledVariables,
+        variables: &mut (impl GlobalPort + ?Sized),
         now_ms: u64,
     ) -> Result<(), AdsBridgeError> {
         self.apply_inputs_with(now_ms, variables)
@@ -16,9 +16,9 @@ impl AdsConnectionBridge {
 
     /// Captures the program's values after its scan, keeping the unchanged-value suppression and
     /// the worker's generation-bound write acknowledgements.
-    pub fn capture_outputs_compiled(
+    pub(crate) fn capture_outputs_compiled(
         &mut self,
-        variables: &mut dyn CompiledVariables,
+        variables: &mut (impl GlobalPort + ?Sized),
         now_ms: u64,
     ) -> Result<(), AdsBridgeError> {
         self.capture_outputs_through(variables, now_ms)
@@ -29,15 +29,11 @@ impl AdsConnectionBridge {
         port: &mut (impl GlobalPort + ?Sized),
         now_ms: u64,
     ) -> Result<(), AdsBridgeError> {
-        let snapshot = self.shared.snapshot();
         for binding in self
             .bindings
             .iter()
             .filter(|binding| point_writes(binding.point.access))
         {
-            if let Some(quality) = snapshot.qualities.get(binding.point.point_name.as_str()) {
-                self.write_quality_with(binding, quality, now_ms, port)?;
-            }
             let value = match port.read(&binding.target) {
                 Ok(value) => value,
                 Err(error) => {

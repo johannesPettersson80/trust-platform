@@ -11,6 +11,7 @@ mod enip;
 pub(crate) mod flight;
 mod identify;
 mod io_config;
+mod link_change;
 mod methods;
 mod named;
 mod observer;
@@ -58,7 +59,7 @@ use crate::RestartMode;
 
 pub use debugger::CompiledDebugger;
 use debugger::HostHold;
-pub use named::NamedVariable;
+pub use named::{NamedVariable, ProgramNames};
 pub(crate) use process_io::HostIo;
 pub use state::{CompiledState, CompiledVariable};
 
@@ -97,6 +98,8 @@ pub struct CompiledRuntime {
     /// process I/O shares.
     tags: Vec<tags::TagLink>,
     extra: tags::SharedExtraImages,
+    /// The `mqtt` drivers with tag mappings, which an online change binds to the changed program.
+    mqtt: Vec<link_change::MqttTagDriver>,
     debug: Option<DebugControl>,
     /// The debugger of the program, once a debug control is set (specification 44 §13.2, §8.8).
     debugger: Option<CompiledDebugger>,
@@ -300,6 +303,7 @@ impl CompiledRuntime {
             openot_telemetry: OpenOtTelemetrySubsystem::new(),
             tags: Vec::new(),
             extra,
+            mqtt: Vec::new(),
             debug: None,
             debugger: None,
             current_time: Duration::ZERO,
@@ -668,18 +672,7 @@ impl CompiledRuntime {
             &bindings,
             tags::image_bytes(&image.image(), IoArea::Output),
         )?;
-        // The MQTT tags lie past the process image at the offsets their drivers were given.
-        if !self.tags.is_empty()
-            && [IoArea::Input, IoArea::Output].into_iter().any(|area| {
-                tags::image_bytes(&image.image(), area) != self.process_image_bytes(area)
-            })
-        {
-            return Err(RuntimeError::InvalidConfig(
-                "the changed program's process image has another size, and MQTT tags lie past it: \
-                 restart the runtime with the changed program"
-                    .into(),
-            ));
-        }
+        let links = self.links_in(&ProgramNames::new(image.image(), &bindings))?;
         let mut candidate = HostCycle::candidate(program, HostIo::default(), &self.cycle);
         if let Some(debugger) = &self.debugger {
             candidate.attach_compiled_hold(debugger.hold());
@@ -698,6 +691,7 @@ impl CompiledRuntime {
         self.programs = self.cycle.programs();
         self.bindings = bindings;
         self.binding_names = binding_names;
+        self.rebind_links(links);
         // The committed change restarts the scan counter (specification 11 §6.7.1).
         self.cycle_counter = 0;
         self.sockets.set_cycle(0);
@@ -1065,6 +1059,8 @@ impl CompiledRuntime {
     /// Stops using every driver.
     pub fn clear_io_drivers(&mut self) {
         self.cycle.process_io_mut().clear_drivers();
+        self.mqtt.clear();
+        self.replace_mqtt_tags(Vec::new());
     }
 
     /// Publishes the drivers' health into `sink` from now on.

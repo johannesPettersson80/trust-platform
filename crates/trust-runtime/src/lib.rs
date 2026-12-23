@@ -251,8 +251,8 @@ mod runtime;
 #[cfg(feature = "full")]
 pub use runtime::{
     Access, BoundGlobal, CompiledDebugger, CompiledRuntime, CompiledState, CompiledVariable,
-    Located, NamedVariable, PathError, ProgramRead, ProgramWrite, RestartMode, RetainPolicy,
-    RetainSnapshot, RuntimeBuilder, RuntimeMetadata, View, Walk,
+    Located, NamedVariable, PathError, ProgramNames, ProgramRead, ProgramWrite, RestartMode,
+    RetainPolicy, RetainSnapshot, RuntimeBuilder, RuntimeMetadata, View, Walk,
 };
 
 #[cfg(not(feature = "full"))]

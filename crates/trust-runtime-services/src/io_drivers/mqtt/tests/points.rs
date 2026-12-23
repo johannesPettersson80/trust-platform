@@ -4,7 +4,9 @@
 use alloc::format;
 use alloc::vec::Vec;
 
-use crate::io_drivers::mqtt::{InputPoint, MqttParams, OutputPoint, PayloadFormat, PointType};
+use crate::io_drivers::mqtt::{
+    AcceptedValues, InputPoint, MqttParams, OutputPoint, PayloadFormat, PointType,
+};
 use crate::io_drivers::ParamsError;
 
 /// What a topic must be, as a refusal states it.
@@ -158,6 +160,7 @@ fn a_point_reads_into_its_values() {
             image_offset: 3,
             image_bit: None,
             data_type: PointType::I16,
+            accepted: AcceptedValues::Every,
             payload_format: PayloadFormat::Json,
             scale: 0.5,
             offset: -10.0,

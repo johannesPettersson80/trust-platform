@@ -686,6 +686,16 @@ impl trust_runtime::io::IoDriver for TagDriver {
     }
 }
 
+/// The tag mappings of `params`, the only `mqtt` driver's, resolved against `runtime`'s program.
+fn resolved_tags(
+    runtime: &CompiledRuntime,
+    params: &toml::Value,
+) -> Result<trust_runtime::io::MqttTags, trust_runtime::error::RuntimeError> {
+    let names = runtime.names();
+    let mut storage = trust_runtime::io::TagStorage::after(&names);
+    trust_runtime::io::resolve_compiled_mqtt_tag_mappings(&names, params, &mut storage)
+}
+
 /// Specification 44 §13.3 with specification 32's MQTT tag mappings: a compiled program's tags bind
 /// its program instance's variables by name. The program binds no process image, so the read tag
 /// `P.level` takes the input word at byte 0, and the write tags `P.doubled` and `P.lamp` the output
@@ -721,12 +731,15 @@ mappings = [{ tag = "P.missing", topic = "plant/missing", direction = "read" }]
     )
     .expect("the parameters");
     assert!(
-        trust_runtime::io::resolve_compiled_mqtt_tag_mappings(&runtime, &refused).is_err(),
+        resolved_tags(&runtime, &refused).is_err(),
         "a tag naming no program variable is refused"
     );
 
-    let (lowered, links) = trust_runtime::io::resolve_compiled_mqtt_tag_mappings(&runtime, &params)
-        .expect("the tags resolve");
+    let trust_runtime::io::MqttTags {
+        params: lowered,
+        links,
+        ..
+    } = resolved_tags(&runtime, &params).expect("the tags resolve");
     let points = |key: &str| lowered.get(key).cloned().expect("the lowered points");
     let expected: toml::Value = toml::from_str(
         r#"
@@ -800,7 +813,8 @@ mappings = [{ tag = "P.level", topic = "plant/level", direction = "read" }]
         runtime.set_debug_control(debug.clone());
         runtime.restart(RestartMode::Cold).expect("the cold start");
         runtime.reset_task_timing(Duration::ZERO);
-        let (_, links) = trust_runtime::io::resolve_compiled_mqtt_tag_mappings(&runtime, &params)
+        let links = resolved_tags(&runtime, &params)
+            .map(|tags| tags.links)
             .expect("the tag resolves");
         runtime.link_mqtt_tags(&links).expect("the tag links");
         runtime.add_io_driver(

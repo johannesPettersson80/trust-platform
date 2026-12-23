@@ -165,6 +165,12 @@ impl OpcUaClientBridge {
         Ok(())
     }
 
+    /// Goes on with `bindings`, those of the connection's points to the program of an online change
+    /// (specification 11 §6.7.1).
+    pub(crate) fn rebind(&mut self, bindings: Vec<OpcUaClientBinding>) {
+        self.bindings = bindings;
+    }
+
     pub fn state(&self) -> OpcUaClientConnectionState {
         self.shared.state()
     }
@@ -184,34 +190,30 @@ impl OpcUaClientBridge {
 
 /// The bindings of a connection's points (specification 11's OPC UA client, specification 44
 /// §13.3): each point binds the global of its name, found through the program's symbol table, whose
-/// value as the last scan left it must fit the point.
+/// type must fit the point's.
 ///
 /// # Errors
 ///
-/// [`RuntimeError::InvalidConfig`] for a global the program does not declare or whose value does
+/// [`RuntimeError::InvalidConfig`] for a global the program does not declare or whose type does
 /// not fit the point.
 pub fn resolve_compiled_opcua_client_bindings(
-    program: &crate::CompiledRuntime,
+    program: &crate::runtime::ProgramNames<'_>,
     connection: &OpcUaClientConnectionConfig,
 ) -> Result<Vec<OpcUaClientBinding>, RuntimeError> {
     let mut bindings = Vec::with_capacity(connection.points.len());
     for point in &connection.points {
-        let missing = || {
-            RuntimeError::InvalidConfig(
-                format!(
-                    "OPC UA client connection '{}': global '{}' does not exist",
-                    connection.name, point.var
-                )
-                .into(),
-            )
-        };
         let global = program
             .global(opcua_client_global_storage_name(point.var.as_str()))
-            .ok_or_else(missing)?;
-        let value = program
-            .read_global(global.name.as_str())
-            .map_err(|_| missing())?;
-        validate_opcua_client_value(connection, point, &value)?;
+            .ok_or_else(|| {
+                RuntimeError::InvalidConfig(
+                    format!(
+                        "OPC UA client connection '{}': global '{}' does not exist",
+                        connection.name, point.var
+                    )
+                    .into(),
+                )
+            })?;
+        validate_opcua_client_global(connection, point, &global)?;
         bindings.push(OpcUaClientBinding {
             point: point.clone(),
             target: crate::runtime::BoundGlobal(global.name),
@@ -241,29 +243,29 @@ fn validate_opcua_client_bindings(
     Ok(())
 }
 
-/// Whether the global's current `value` fits the point: its OPC UA type is the point's, and the
-/// point is readable.
-fn validate_opcua_client_value(
+/// Whether `global` fits the point: the OPC UA type of its values is the point's, the point is
+/// readable, and the global takes values.
+fn validate_opcua_client_global(
     connection: &OpcUaClientConnectionConfig,
     point: &OpcUaClientPointConfig,
-    value: &Value,
+    global: &crate::runtime::NamedVariable,
 ) -> Result<(), RuntimeError> {
-    let Some(mapped) = map_iec_value(value) else {
+    let Some(data_type) = map_iec_shape(&global.shape) else {
         return Err(RuntimeError::InvalidConfig(
             format!(
-                "OPC UA client connection '{}': global '{}' has unsupported value {value:?}",
-                connection.name, point.var
+                "OPC UA client connection '{}': global '{}' is {}, whose values no OPC UA point takes",
+                connection.name, point.var, global.type_name
             )
             .into(),
         ));
     };
-    if mapped.data_type != point.data_type {
+    if data_type != point.data_type {
         return Err(RuntimeError::InvalidConfig(
             format!(
                 "OPC UA client connection '{}': global '{}' is {}, but point expects {}",
                 connection.name,
                 point.var,
-                mapped.data_type.as_config_value(),
+                data_type.as_config_value(),
                 point.data_type.as_config_value()
             )
             .into(),
@@ -278,7 +280,10 @@ fn validate_opcua_client_value(
             .into(),
         ));
     }
-    Ok(())
+    global.check_filled().map_err(|why| {
+        let why = format!("OPC UA client connection '{}': global {why}", connection.name);
+        RuntimeError::InvalidConfig(why.into())
+    })
 }
 
 /// The name of the global that an OPC UA client point's `var` binds: the text without a leading
