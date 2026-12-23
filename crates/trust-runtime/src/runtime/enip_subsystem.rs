@@ -9,7 +9,7 @@ use trust_runtime_services::events::EnipRecord;
 
 use super::link_subsystem::{LinkReading, LinkState};
 use super::socket_subsystem::Written;
-use super::ProgramNames;
+use super::{ProgramNames, UnfitVariable};
 use crate::enip::{Binding, Bridge, Link, Standing, Worker};
 use crate::error::RuntimeError;
 
@@ -54,6 +54,20 @@ impl EnipSubsystem {
                 bridge
                     .bindings_in(changed)
                     .map_err(|why| format!("EtherNet/IP connection '{}': {why}", bridge.name()))
+            })
+            .collect()
+    }
+
+    /// The points that [`Self::bindings_in`] refuses, each bound alone.
+    pub(super) fn unfit_in(&self, changed: &ProgramNames<'_>) -> Vec<UnfitVariable> {
+        let bridges = self.connections.iter().map(|connection| &connection.bridge);
+        bridges
+            .flat_map(|bridge| {
+                let unfit = bridge.unfit_in(changed);
+                unfit.into_iter().map(|variable| UnfitVariable {
+                    connection: bridge.name().into(),
+                    variable,
+                })
             })
             .collect()
     }

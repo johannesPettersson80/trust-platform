@@ -42,6 +42,7 @@ use crate::value::{Duration as PlcTime, Value};
 
 mod points_by_type;
 mod read_and_written;
+mod unfit_points;
 
 const ALARM: &str = include_str!("../../../../../../libraries/alarm/src/alarm.st");
 const COMM: &str = include_str!("../../../../../../libraries/comm/src/comm.st");

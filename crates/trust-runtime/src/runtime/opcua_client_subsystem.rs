@@ -9,7 +9,7 @@ use crate::opcua::{
 
 use super::bound_global::NotingPort;
 use super::socket_subsystem::Written;
-use super::ProgramNames;
+use super::{ProgramNames, UnfitVariable};
 
 pub(super) struct OpcUaClientSubsystem {
     connections: Vec<OpcUaRuntimeClientConnection>,
@@ -90,6 +90,24 @@ impl OpcUaClientSubsystem {
             .iter()
             .map(|connection| resolve_compiled_opcua_client_bindings(changed, &connection.config))
             .collect()
+    }
+
+    /// The points that [`Self::bindings_in`] refuses, each bound alone.
+    pub(super) fn unfit_in(&self, changed: &ProgramNames<'_>) -> Vec<UnfitVariable> {
+        let mut unfit = Vec::new();
+        for connection in self.connections.iter().map(|connection| &connection.config) {
+            for point in &connection.points {
+                let mut alone = connection.clone();
+                alone.points = vec![point.clone()];
+                if resolve_compiled_opcua_client_bindings(changed, &alone).is_err() {
+                    unfit.push(UnfitVariable {
+                        connection: connection.name.clone(),
+                        variable: point.var.clone(),
+                    });
+                }
+            }
+        }
+        unfit
     }
 
     /// Goes on with `bindings`, each connection's to the changed program.

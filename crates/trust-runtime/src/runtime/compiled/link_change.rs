@@ -3,6 +3,8 @@
 //! does, and the commit gives each link the changed program's. The sessions and the connections go
 //! on.
 
+use smol_str::SmolStr;
+use trust_runtime_core::error::{LinkPlace, LinksUnfit, UnfitPoint};
 use trust_runtime_core::native::variables::CompiledVariables;
 
 use super::named::ProgramNames;
@@ -15,10 +17,20 @@ use crate::value::Value;
 
 /// An `mqtt` driver of the runtime with tag mappings (specification 32 §5).
 pub(super) struct MqttTagDriver {
+    /// Its place among the drivers of `io.toml`.
+    pub(super) place: usize,
     /// Its parameters of `io.toml`, with the mappings.
     pub(super) params: toml::Value,
     /// The running driver's points.
     pub(super) points: MqttPoints,
+}
+
+/// A point of a connection that does not fit a changed program.
+pub(in crate::runtime) struct UnfitVariable {
+    /// The connection's name.
+    pub(in crate::runtime) connection: SmolStr,
+    /// The variable, as the connection's configuration names it.
+    pub(in crate::runtime) variable: SmolStr,
 }
 
 /// What the runtime's links bind in the program of an online change, each kind of link in the
@@ -40,8 +52,9 @@ impl CompiledRuntime {
     ///
     /// # Errors
     ///
-    /// [`RuntimeError::InvalidConfig`] with the start's words for a variable that the changed
-    /// program does not declare, or declares with a type that the link does not take.
+    /// [`RuntimeError::LinksUnfit`] when the changed program does not declare a variable, or declares it
+    /// with a type that the link does not take: the start's words for the first one, and the points of
+    /// all.
     pub(super) fn links_in(
         &self,
         changed: &ProgramNames<'_>,
@@ -51,10 +64,36 @@ impl CompiledRuntime {
                 RuntimeError::InvalidConfig(why) => why,
                 other => other.to_string().into(),
             };
-            RuntimeError::InvalidConfig(
-                format!("the changed program does not fit the runtime's links: {why}").into(),
-            )
+            let points = self.unfit_points(changed);
+            RuntimeError::LinksUnfit(Box::new(LinksUnfit { why, points }))
         })
+    }
+
+    /// Every point of the runtime's links that does not fit `changed`, each bound alone.
+    fn unfit_points(&self, changed: &ProgramNames<'_>) -> Vec<UnfitPoint> {
+        let mut unfit = Vec::new();
+        for driver in &self.mqtt {
+            let tags = crate::io::unfit_mqtt_tags(changed, &driver.params);
+            unfit.extend(tags.into_iter().map(|variable| UnfitPoint {
+                protocol: "mqtt",
+                link: LinkPlace::Driver(driver.place),
+                variable,
+            }));
+        }
+        let connections = [
+            ("s7", self.s7.unfit_in(changed)),
+            ("enip", self.enip.unfit_in(changed)),
+            ("ads", self.ads.unfit_in(changed)),
+            ("opcua_client", self.opcua_client.unfit_in(changed)),
+        ];
+        for (protocol, points) in connections {
+            unfit.extend(points.into_iter().map(|point| UnfitPoint {
+                protocol,
+                link: LinkPlace::Connection(point.connection),
+                variable: point.variable,
+            }));
+        }
+        unfit
     }
 
     fn bind_links(&self, changed: &ProgramNames<'_>) -> Result<ChangedLinks, RuntimeError> {

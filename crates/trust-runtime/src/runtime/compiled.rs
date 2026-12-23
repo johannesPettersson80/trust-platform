@@ -29,6 +29,7 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration as PhysicalDuration, Instant};
 
 use smol_str::SmolStr;
+use trust_runtime_core::deployment::AdmissionRefusal;
 use trust_runtime_core::fault::FaultSite;
 use trust_runtime_core::io_image::PreparedIoBinding;
 use trust_runtime_core::native::library_code::{CallWatch, Unwatched};
@@ -54,7 +55,7 @@ use crate::error::RuntimeError;
 use crate::io::{IoAddress, IoDriver, IoDriverStatus, IoSafeState};
 use crate::memory::IoArea;
 use crate::metrics::{HostMonotonicClock, RuntimeMetrics};
-use crate::native::HostCode;
+use crate::native::{HostCode, NativeError};
 use crate::retain::{RetainManager, RetainStore};
 use crate::runtime::program_access::{Access, View};
 use crate::value::{Duration, Value};
@@ -63,6 +64,7 @@ use crate::RestartMode;
 
 pub use debugger::CompiledDebugger;
 use debugger::HostHold;
+pub(super) use link_change::UnfitVariable;
 pub use named::{NamedVariable, ProgramNames};
 pub(crate) use process_io::HostIo;
 pub use state::{CompiledState, CompiledVariable};
@@ -166,6 +168,17 @@ fn computer(
     Ok(device)
 }
 
+/// The refusal of a program image, `error`: a program that needs a component which this computer's runtime
+/// does not implement is refused as an installation of it is.
+fn image_refusal(error: NativeError) -> RuntimeError {
+    match error {
+        NativeError::Component(unmet) => {
+            RuntimeError::DeploymentRefused(AdmissionRefusal::Component(unmet))
+        }
+        error => RuntimeError::InvalidBundle(error.to_string().into()),
+    }
+}
+
 impl std::fmt::Debug for CompiledRuntime {
     fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         formatter
@@ -264,8 +277,7 @@ impl CompiledRuntime {
         trusted_keys: &'static [crate::native::TrustedKey],
     ) -> Result<Self, RuntimeError> {
         let device = computer(budget, trusted_keys)?;
-        let mut program = crate::native::load_kept(bytes, &device)
-            .map_err(|error| RuntimeError::InvalidBundle(error.to_string().into()))?;
+        let mut program = crate::native::load_kept(bytes, &device).map_err(image_refusal)?;
         // The program runs on its starting values until a restart chooses otherwise, as power-on
         // starts it; the first generation stays (specification 44 §6.7).
         program.cold_start(Duration::ZERO)?;
@@ -716,8 +728,7 @@ impl CompiledRuntime {
     ) -> Result<(), RuntimeError> {
         self.refuse_beside_a_hung_operation()?;
         let device = computer(self.statement_budget, self.trusted_keys)?;
-        let program = crate::native::load_kept(bytes.to_vec(), &device)
-            .map_err(|error| RuntimeError::InvalidBundle(error.to_string().into()))?;
+        let program = crate::native::load_kept(bytes.to_vec(), &device).map_err(image_refusal)?;
         let (bindings, binding_names) = io_bindings(&program.image())
             .map_err(|error| RuntimeError::InvalidBundle(error.to_string().into()))?;
         let image = program

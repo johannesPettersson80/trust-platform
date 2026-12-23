@@ -43,6 +43,7 @@ pub use rules::{unwired_binding, ChangeMemory};
 use super::program::Program;
 use super::{DeviceLiveValues, ResourceCycle, Runner, RunnerPlatform};
 use crate::events::RuntimeEvent;
+use crate::loading::refused::Refused;
 use crate::loading::reload::{self, ReloadImage, ReloadOutcome, TAKE_WAIT};
 use crate::protocol::ControlResponse;
 
@@ -249,13 +250,15 @@ where
         }
         let candidate = self.prepare_change(program);
         self.shell.feed();
-        match candidate.and_then(|candidate| self.commit_change(candidate)) {
+        let changed =
+            candidate.and_then(|candidate| self.commit_change(candidate).map_err(Refused::from));
+        match changed {
             Ok(()) => {
                 self.shell.finish_change(ReloadOutcome::Applied(()));
                 true
             }
-            Err(reason) => {
-                self.shell.finish_change(ReloadOutcome::Failed(reason));
+            Err(refused) => {
+                self.shell.finish_change(ReloadOutcome::Failed(refused));
                 false
             }
         }
@@ -263,16 +266,17 @@ where
 
     /// Has the device prepare and check the candidate of `program`, while the running program stays
     /// as it is.
-    fn prepare_change(&mut self, program: ReloadImage) -> Result<Candidate<Y>, String> {
+    fn prepare_change(&mut self, program: ReloadImage) -> Result<Candidate<Y>, Refused> {
+        let refused = |why: &str| Refused::from(String::from(why));
         let Program::Installed(running) = &mut self.cycle else {
-            return Err(String::from("there is no installed program to change"));
+            return Err(refused("there is no installed program to change"));
         };
         let Some(loader) = self.loader.as_mut() else {
-            return Err(String::from("the loop has no program loader"));
+            return Err(refused("the loop has no program loader"));
         };
         self.shell
             .with_platform(|platform| loader.prepare_change(platform, running, program))
-            .unwrap_or_else(|| Err(String::from("the loop's platform is in use")))
+            .unwrap_or_else(|| Err(refused("the loop's platform is in use")))
     }
 
     /// The commit: the device hands the lines to the candidate, the candidate becomes the loop's

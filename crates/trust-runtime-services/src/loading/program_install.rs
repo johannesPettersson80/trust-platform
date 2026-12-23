@@ -21,6 +21,7 @@ use trust_runtime_core::scheduler::ResourceState;
 use super::deployment_hold::{self, named_hold};
 use super::hmi_bindings::{self, Change};
 use super::install::{self, InstallError};
+use super::refused::Refused;
 use crate::dispatch::transfers::{take_upload, transfer_member};
 use crate::installation::{Admitted, ContainerBytes};
 use crate::ports::{BrokenBinding, ControlHost, ProgramIdentity};
@@ -153,7 +154,7 @@ fn passed<T>(
     bindings: Result<Vec<BrokenBinding>, String>,
     accept_broken_bindings: bool,
 ) -> Result<(T, Vec<BrokenBinding>), ControlResponse> {
-    let checked = checked.map_err(|error| ControlResponse::error(id, error.to_string()))?;
+    let checked = checked.map_err(|error| Refused::from(&error).reply(id))?;
     let broken = hmi_bindings::judged(id, Change::Install, bindings, accept_broken_bindings)?;
     Ok((checked, broken))
 }

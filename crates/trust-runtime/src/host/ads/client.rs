@@ -288,6 +288,17 @@ impl AdsConnectionBridge {
         resolve_compiled_bindings(changed, &points)
     }
 
+    /// The variables of the points that [`Self::bindings_in`] refuses, each point bound alone.
+    pub(crate) fn unfit_in(&self, changed: &ProgramNames<'_>) -> Vec<SmolStr> {
+        let points = self.bindings.iter().map(|binding| &binding.point);
+        points
+            .filter(|point| {
+                resolve_compiled_bindings(changed, std::slice::from_ref(point)).is_err()
+            })
+            .map(|point| SmolStr::new(&point.point_name))
+            .collect()
+    }
+
     /// Goes on with `bindings`, those of the connection's points to the changed program. A global
     /// whose type the change replaced begins anew.
     pub(crate) fn rebind(&mut self, bindings: Vec<AdsBinding>) {

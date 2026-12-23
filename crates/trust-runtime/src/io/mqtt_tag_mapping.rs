@@ -142,6 +142,25 @@ pub struct MqttTagLink {
     pub codec: IoValueCodec,
 }
 
+/// The tags of the mappings of an `mqtt` driver's `params` that name no variable of `program` which their
+/// mapping takes, each resolved alone.
+pub(crate) fn unfit_mqtt_tags(program: &ProgramNames<'_>, params: &TomlValue) -> Vec<SmolStr> {
+    let mappings = params.get("mappings").and_then(TomlValue::as_array);
+    let fits = |mapping: &TomlValue| {
+        let mut alone = params.clone();
+        if let Some(table) = alone.as_table_mut() {
+            table.insert("mappings".into(), TomlValue::Array(vec![mapping.clone()]));
+        }
+        resolve_compiled_mqtt_tag_mappings(program, &alone, &mut TagStorage::past(0, 0)).is_ok()
+    };
+    mappings
+        .into_iter()
+        .flatten()
+        .filter(|mapping| !fits(mapping))
+        .filter_map(|mapping| mapping.get("tag")?.as_str().map(SmolStr::new))
+        .collect()
+}
+
 /// Resolves the tag mappings of an `mqtt` driver's `params` into typed point maps (specification 44
 /// §13.3): each tag names a program instance's variable by its full name, `Instance.Variable`
 /// (specification 32 §5), found through the program's symbol table. A variable the program binds at

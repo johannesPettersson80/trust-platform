@@ -35,6 +35,7 @@ use trust_runtime_core::value::Duration;
 use super::online_change::Candidate;
 use super::program::{no_program, Program};
 use super::{DeviceLiveValues, ResourceCycle, RetainSource, Runner, RunnerPlatform};
+use crate::loading::refused::Refused;
 use crate::loading::reload::ReloadImage;
 use crate::loading::select::{Booted, ScanError};
 
@@ -113,7 +114,7 @@ pub trait ProgramLoader<P, Y> {
     ///
     /// # Errors
     ///
-    /// The reply to the request: the refusal of the image, the `insufficient memory` refusal with its
+    /// The refusal that the reply gives: that of the image, the `insufficient memory` refusal with its
     /// numbers, a binding that has no line, or the error of the copy plan or the values, as a
     /// computer replies with the error of its transaction. Whatever the call built is dropped.
     fn prepare_change(
@@ -121,7 +122,7 @@ pub trait ProgramLoader<P, Y> {
         platform: &mut P,
         running: &mut Y,
         program: ReloadImage,
-    ) -> Result<Candidate<Y>, String>;
+    ) -> Result<Candidate<Y>, Refused>;
 
     /// The commit of an online change, in the one step that cannot fail: hands the lines and the
     /// checkpoint store of `running` to the candidate without releasing or claiming a line, and gives

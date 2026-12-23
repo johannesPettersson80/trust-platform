@@ -9,7 +9,7 @@ use trust_plc_abi::kernel::{
 };
 use trust_plc_abi::{FaultCode, KernelApi};
 use trust_runtime_core::native::program::{
-    admit, AdmittedImage, Device, ModuleCode, NativeProgram,
+    admit, AdmittedImage, Device, ModuleCode, NativeProgram, Refusal,
 };
 use trust_runtime_core::native::KERNEL_API;
 
@@ -121,14 +121,19 @@ pub fn load<'i>(
 ///
 /// # Errors
 ///
-/// [`NativeError::Image`] with the device's refusal, or the mapping's error.
+/// [`NativeError::Image`] with the device's refusal, or the mapping's error, and
+/// [`NativeError::Component`] for a program that needs what this computer's runtime does not implement.
 pub fn load_kept(
     bytes: Vec<u8>,
     device: &Device,
 ) -> Result<NativeProgram<'static, HostCode>, NativeError> {
     let image = Arc::new(
-        AdmittedImage::admit(bytes.into_boxed_slice(), device, None)
-            .map_err(|refusal| NativeError::Image(refusal.to_string()))?,
+        AdmittedImage::admit(bytes.into_boxed_slice(), device, None).map_err(|refusal| {
+            match refusal {
+                Refusal::Need(unmet) => NativeError::Component(unmet),
+                refusal => NativeError::Image(refusal.to_string()),
+            }
+        })?,
     );
     let code = Executable::load(image.image().module().1)
         .map_err(|error| NativeError::Image(format!("the module cannot be mapped: {error}")))?;

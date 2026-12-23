@@ -2,6 +2,9 @@
 
 #![allow(missing_docs)]
 
+use alloc::boxed::Box;
+use alloc::vec::Vec;
+
 use smol_str::SmolStr;
 use thiserror::Error;
 
@@ -245,6 +248,10 @@ pub enum RuntimeError {
     #[error("invalid config '{0}'")]
     InvalidConfig(SmolStr),
 
+    /// The runtime's links do not fit the program of an online change (specification 11 §6.7.1).
+    #[error("invalid config 'the changed program does not fit the runtime's links: {}'", .0.why)]
+    LinksUnfit(Box<LinksUnfit>),
+
     /// Runtime project folder error.
     #[error("invalid project folder '{0}'")]
     InvalidBundle(SmolStr),
@@ -277,6 +284,36 @@ pub enum RuntimeError {
     /// Control protocol error.
     #[error("control error '{0}'")]
     ControlError(SmolStr),
+}
+
+/// Why the runtime's links do not fit a changed program: every point whose variable the program does not
+/// declare as the point needs it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LinksUnfit {
+    /// The refusal of the first of them, in the words of the start.
+    pub why: SmolStr,
+    /// The points, each kind of link in the order in which the runtime has them.
+    pub points: Vec<UnfitPoint>,
+}
+
+/// A point of a link that does not fit a changed program.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct UnfitPoint {
+    /// The link's protocol, by the name that `comm.schema` gives it.
+    pub protocol: &'static str,
+    /// Which link of that protocol it is.
+    pub link: LinkPlace,
+    /// The variable, as the link's configuration names it.
+    pub variable: SmolStr,
+}
+
+/// How the configuration names a link of a runtime.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum LinkPlace {
+    /// A connection, by its name.
+    Connection(SmolStr),
+    /// A driver of `io.toml`, by its place among the drivers, counted from 0.
+    Driver(usize),
 }
 
 impl RuntimeError {
@@ -331,7 +368,7 @@ impl RuntimeError {
                 StableErrorCode::RuntimeExecutionTimeout
             }
             Self::SimulationFault(_) => StableErrorCode::RuntimeSimulationFault,
-            Self::InvalidConfig(_) => StableErrorCode::RuntimeInvalidConfig,
+            Self::InvalidConfig(_) | Self::LinksUnfit(_) => StableErrorCode::RuntimeInvalidConfig,
             Self::InvalidBundle(_) => StableErrorCode::RuntimeInvalidBundle,
             Self::RetainStore(_) => StableErrorCode::RuntimeRetainStore,
             Self::RetainCorruption(_) => StableErrorCode::RuntimeRetainCorruption,

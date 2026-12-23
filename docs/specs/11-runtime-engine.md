@@ -3314,6 +3314,21 @@ EtherNet/IP point learns the layout of its tag from its variable's type when its
 connection starts, so a change of that layout is refused too, and the refusal says
 that a restart with the changed program takes it.
 
+**Refusals that a tool acts on.** The refusal of a program is a sentence for the
+person who changes it. Two of them also carry a stable `error_code`, and a
+`result` that names what the program or the project lacks, so that a tool can show
+the place without reading the sentence. Both hold on every runtime:
+
+| `error_code` | Refused | `result` |
+| --- | --- | --- |
+| `component_missing` | `program.install`, `bytecode.reload`: the program needs a component that the runtime does not implement, or implements only in an earlier version (specification 44 §10.2, step 5; specification 34 §5.1.1) | `component`, its name in the catalogue (specification 34 Appendix H.3); `version`, the version that the program needs; `implemented`, the runtime's version, or null when it lacks the component |
+| `links_unfit` | `bytecode.reload`: the changed program does not fit the runtime's links (above) | `links`, every point that does not fit, each with its `protocol` as `comm.schema` names it, its `variable` as the link's configuration writes it, and the link: the connection's `name`, or for a driver of `io.toml` its place among the drivers, `driver`, counted from 0 |
+
+The sentence names the first point that does not fit. An example of the second:
+`{"links":[{"protocol":"s7","name":"Press","variable":"speed"},{"protocol":"mqtt","driver":1,"variable":"P1.Level"}]}`.
+A tool that checks a program against the runtime's components before it uploads it
+refuses it in the words of the runtime's own refusal.
+
 After successful preparation, the commit replaces the program as one
 cycle-boundary operation, restarts at the program entry point, and rebinds I/O.
 The candidate's variables keep the values the running program holds (below).

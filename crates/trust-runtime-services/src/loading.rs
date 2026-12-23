@@ -21,6 +21,7 @@ pub mod hmi_bindings;
 pub mod identity;
 pub mod install;
 pub mod program_install;
+pub mod refused;
 pub mod reload;
 pub mod select;
 pub mod upload;

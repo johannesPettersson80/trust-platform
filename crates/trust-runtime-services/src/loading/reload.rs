@@ -24,6 +24,7 @@ use trust_runtime_core::scheduler::ResourceState;
 
 use super::deployment_hold;
 use super::hmi_bindings::{self, Change};
+use super::refused::Refused;
 use crate::dispatch::transfers::{take_complete, transfer_member};
 use crate::ports::{BrokenBinding, ControlHost, ProgramIdentity};
 use crate::protocol::ControlResponse;
@@ -178,8 +179,8 @@ fn decode_bytes(id: u64, params: serde_json::Value) -> Result<Vec<u8>, ControlRe
 pub enum ReloadOutcome<M> {
     /// The scan thread applied the reload. `M` is the metadata of the program it now runs.
     Applied(M),
-    /// The scan thread refused the reload. The text is its error.
-    Failed(String),
+    /// The scan thread refused the reload.
+    Failed(Refused),
     /// The reload was withdrawn before the scan thread took it, so it was never applied.
     Withdrawn,
     /// The scan thread stopped before it applied the reload.
@@ -251,7 +252,7 @@ pub fn reply<M>(
             Ok(kept) => reloaded(id, broken, &kept),
             Err(error) => ControlResponse::error(id, error),
         },
-        ReloadOutcome::Failed(error) => ControlResponse::error(id, error),
+        ReloadOutcome::Failed(refused) => refused.reply(id),
         ReloadOutcome::Withdrawn => ControlResponse::error(id, "reload timeout".to_string()),
         ReloadOutcome::Stopped => ControlResponse::error_with_code(
             id,

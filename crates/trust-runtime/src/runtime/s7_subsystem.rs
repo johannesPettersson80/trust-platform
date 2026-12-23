@@ -14,7 +14,7 @@ use super::link_subsystem::{s7_state, LinkReading, LinkState};
 use super::program_access::ProgramWrite;
 use super::s7_blocks::S7Blocks;
 use super::socket_subsystem::Written;
-use super::ProgramNames;
+use super::{ProgramNames, UnfitVariable};
 use crate::error::RuntimeError;
 use crate::s7::{self, AllowList, Binding, Bridge, S7Connection, S7LinkStatus, Shared};
 
@@ -77,6 +77,26 @@ impl S7Subsystem {
             .iter()
             .map(|connection| s7::resolve_bindings(changed, &connection.config))
             .collect()
+    }
+
+    /// The points that [`Self::bindings_in`] refuses, each bound alone.
+    pub(super) fn unfit_in(&self, changed: &ProgramNames<'_>) -> Vec<UnfitVariable> {
+        let mut unfit = Vec::new();
+        for connection in self.connections.iter().map(|connection| &connection.config) {
+            for point in &connection.points {
+                let alone = S7Connection {
+                    points: vec![point.clone()],
+                    ..S7Connection::clone(connection)
+                };
+                if s7::resolve_bindings(changed, &alone).is_err() {
+                    unfit.push(UnfitVariable {
+                        connection: connection.name.clone(),
+                        variable: point.var.clone(),
+                    });
+                }
+            }
+        }
+        unfit
     }
 
     /// Goes on with `bindings`, each connection's to the changed program; the connections stay.

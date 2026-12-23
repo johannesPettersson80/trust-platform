@@ -19,7 +19,7 @@ use trust_runtime_core::deployment::{Configuration, DeploymentRecord};
 use trust_runtime_core::error::RuntimeError;
 use trust_runtime_core::native::library_code::Unwatched;
 use trust_runtime_core::native::live::io_bindings;
-use trust_runtime_core::native::program::{AdmittedImage, Device, NativeProgram};
+use trust_runtime_core::native::program::{AdmittedImage, Device, NativeProgram, Refusal};
 use trust_runtime_core::ports::{CheckpointStore, HardwareWatchdog};
 use trust_runtime_core::retain::checkpoint::{CheckpointFlash, CheckpointIdentity};
 use trust_runtime_core::retain::RestartMode;
@@ -28,6 +28,7 @@ use trust_runtime_core::watchdog::RetainMode;
 use trust_runtime_services::chip::platform::ProgramValues;
 use trust_runtime_services::chip::watchdog::{cycle_timeout_ms, CycleWatchdog};
 use trust_runtime_services::installation::ProgramFormat;
+use trust_runtime_services::loading::refused::Refused;
 use trust_runtime_services::loading::reload::ReloadImage;
 use trust_runtime_services::loading::select::Booted;
 use trust_runtime_services::ports::StatusPort;
@@ -101,19 +102,18 @@ fn prepare(
     bytes: Vec<u8>,
     device: &Device,
     record: Option<&DeploymentRecord>,
-) -> Result<(NativeProgram<'static, Code>, DeviceLiveValues), String> {
-    let admitted = Arc::new(
-        AdmittedImage::admit(bytes.into_boxed_slice(), device, record)
-            .map_err(|refusal| refusal.to_string())?,
-    );
+) -> Result<(NativeProgram<'static, Code>, DeviceLiveValues), Refused> {
+    let refused = |refusal: Refusal| Refused::of_image(refusal.to_string(), &refusal);
+    let admitted =
+        Arc::new(AdmittedImage::admit(bytes.into_boxed_slice(), device, record).map_err(refused)?);
     let stack = usize::try_from(device.task_stack).map_err(|error| error.to_string())?;
     let code = Code::bind(&admitted.image(), stack)?;
     let (bindings, names) = io_bindings(&admitted.image())
         .map_err(|error| format!("the Live Values cannot be bound: {error}"))?;
     let live = DeviceLiveValues::for_compiled(bindings, names)
         .map_err(|error| format!("the Live Values cannot be bound: {error}"))?;
-    let program = NativeProgram::keeping(admitted, code, device, &KERNEL_FUNCTIONS)
-        .map_err(|refusal| refusal.to_string())?;
+    let program =
+        NativeProgram::keeping(admitted, code, device, &KERNEL_FUNCTIONS).map_err(refused)?;
     Ok((program, live))
 }
 
@@ -227,10 +227,10 @@ impl ProgramLoader<Platform, Cycle> for Loader {
         platform: &mut Platform,
         running: &mut Cycle,
         program: ReloadImage,
-    ) -> Result<Candidate<Cycle>, String> {
+    ) -> Result<Candidate<Cycle>, Refused> {
         let device = device(platform)?;
         let (program, live) = prepare(program.bytes, &device, None)
-            .map_err(|why| format!("the change cannot be loaded: {why}"))?;
+            .map_err(|refused| refused.after("the change cannot be loaded: "))?;
         platform.feed();
         // The candidate's process image is the host's, as the running program's is.
         let mut cycle = CompiledCycle::candidate(program, HostIo, running);

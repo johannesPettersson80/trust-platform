@@ -24,6 +24,7 @@ use super::operation_tests::{operated, Cycle, Worker, AGAIN_AFTER_4_MS};
 use super::tests::{started, Drivers};
 use super::trace_tests::reply;
 use super::CompiledCycle;
+use crate::loading::refused::Refused;
 use crate::loading::reload::ReloadImage;
 use crate::loading::select::Booted;
 use crate::runner::cycle::ResourceCycle;
@@ -58,7 +59,7 @@ impl ProgramLoader<TestPlatform, Cycle<'static>> for Changes {
         _: &mut TestPlatform,
         running: &mut Cycle<'static>,
         upload: ReloadImage,
-    ) -> Result<Candidate<Cycle<'static>>, String> {
+    ) -> Result<Candidate<Cycle<'static>>, Refused> {
         let program = program(upload.bytes.leak(), &KERNEL_FUNCTIONS);
         let mut cycle = CompiledCycle::candidate(program, Drivers::default(), running);
         let report = cycle

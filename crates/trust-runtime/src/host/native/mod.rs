@@ -93,6 +93,7 @@ pub use signing::{
     trusted_key_text, trusted_keys_in, user_key,
 };
 pub use toolchain::{stack_frames, triple, Toolchain, ToolchainSource};
+use trust_runtime_core::components::Unmet;
 pub use trust_runtime_core::native::image::Target;
 use trust_runtime_core::native::image::{Image, MemoryFigure};
 pub use trust_runtime_core::native::program::{Device, NativeProgram, NoHooks, ScanHooks};
@@ -277,6 +278,9 @@ pub enum NativeError {
     Module(String),
     /// The image could not be written or does not read back.
     Image(String),
+    /// The program needs a component that this computer's runtime does not implement (specification 44
+    /// §10.2, step 5).
+    Component(Unmet),
     /// The project's settings file cannot be read, or its build setting is not one the build takes
     /// (specification 44 §13.2).
     Settings(String),
@@ -319,6 +323,7 @@ impl std::fmt::Display for NativeError {
             Self::Rust(failure) => write!(f, "the program's Rust code: {}", failure.report),
             Self::Module(message) => write!(f, "the compiled module: {message}"),
             Self::Image(message) => write!(f, "the program image: {message}"),
+            Self::Component(unmet) => write!(f, "the program image: {unmet}"),
             Self::Settings(message) => write!(f, "the project's settings: {message}"),
             Self::Signing(message) => write!(f, "the signature: {message}"),
         }

@@ -237,6 +237,20 @@ impl Bridge {
         Ok(bindings)
     }
 
+    /// The variables of the points that [`Self::bindings_in`] refuses, each point bound alone.
+    pub(crate) fn unfit_in(&self, changed: &ProgramNames<'_>) -> Vec<SmolStr> {
+        let points = self.shared.config.points.iter().zip(&self.points);
+        points
+            .filter(|(point, slot)| {
+                let bound = resolve(changed, std::slice::from_ref(point));
+                bound.map_or(true, |bound| {
+                    bound.iter().any(|binding| binding.layout != slot.layout)
+                })
+            })
+            .map(|(point, _)| SmolStr::new(&point.var))
+            .collect()
+    }
+
     /// Goes on with `bindings`, those of the connection's points to the changed program. A value
     /// that the change gave a writing point's global is the program's, as any other change of it.
     pub(crate) fn rebind(&mut self, bindings: Vec<Binding>) {
@@ -306,8 +320,8 @@ impl Bridge {
                 .collect()
         };
         for (slot, (value, quality)) in self.points.iter_mut().zip(taken) {
-            let from_a_tool = slot.access == Access::ReadWrite
-                && slot.was_changed(variables.read(&slot.global)?);
+            let from_a_tool =
+                slot.access == Access::ReadWrite && slot.was_changed(variables.read(&slot.global)?);
             if let Some(value) = value.filter(|_| !from_a_tool) {
                 write_noted(variables, &slot.global, &value, changed.as_deref_mut())?;
                 slot.baseline = Some(value);

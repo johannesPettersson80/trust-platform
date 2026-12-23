@@ -3,6 +3,7 @@ use crate::scheduler::{ReloadClaim, ResourceCommand};
 use std::sync::mpsc::{Receiver, RecvTimeoutError};
 use std::time::Duration;
 use trust_runtime_services::loading::deployment_hold;
+use trust_runtime_services::loading::refused::Refused;
 use trust_runtime_services::loading::reload as reload_rules;
 use trust_runtime_services::ports::BrokenBinding;
 
@@ -149,7 +150,7 @@ fn reload_reply(
     let outcome = match outcome {
         ReloadOutcome::Applied(result) => match result {
             Ok(()) => reload_rules::ReloadOutcome::Applied(()),
-            Err(err) => reload_rules::ReloadOutcome::Failed(err.to_string()),
+            Err(err) => reload_rules::ReloadOutcome::Failed(Refused::from(&err)),
         },
         ReloadOutcome::Withdrawn => reload_rules::ReloadOutcome::Withdrawn,
         ReloadOutcome::Stopped => reload_rules::ReloadOutcome::Stopped,

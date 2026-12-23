@@ -15,7 +15,7 @@ use crate::error::RuntimeError;
 
 use super::bound_global::NotingPort;
 use super::socket_subsystem::Written;
-use super::ProgramNames;
+use super::{ProgramNames, UnfitVariable};
 
 pub(super) struct AdsSubsystem {
     connections: Vec<AdsRuntimeConnection>,
@@ -135,6 +135,20 @@ impl AdsSubsystem {
                     .bridge
                     .bindings_in(changed)
                     .map_err(|err| format!("ADS connection '{}': {err}", connection.name))
+            })
+            .collect()
+    }
+
+    /// The points that [`Self::bindings_in`] refuses, each bound alone.
+    pub(super) fn unfit_in(&self, changed: &ProgramNames<'_>) -> Vec<UnfitVariable> {
+        self.connections
+            .iter()
+            .flat_map(|connection| {
+                let unfit = connection.bridge.unfit_in(changed);
+                unfit.into_iter().map(|variable| UnfitVariable {
+                    connection: connection.name.clone(),
+                    variable,
+                })
             })
             .collect()
     }

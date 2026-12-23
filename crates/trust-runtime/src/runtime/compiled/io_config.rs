@@ -29,6 +29,8 @@ struct PlannedDriver {
 
 /// An MQTT driver's configuration (specification 32 §5).
 struct PlannedMqtt {
+    /// Its place among the drivers of `io.toml`.
+    place: usize,
     /// Its parameters of `io.toml`, with its tag mappings, which an online change resolves again.
     configured: toml::Value,
     /// Its typed points, with the values that the variables of its tags can hold (§6).
@@ -74,6 +76,7 @@ impl CompiledRuntime {
         let driver = MqttIoDriver::from_typed(mqtt.typed)?;
         if maps {
             self.mqtt.push(MqttTagDriver {
+                place: mqtt.place,
                 params: mqtt.configured,
                 points: driver.points(),
             });
@@ -153,6 +156,7 @@ impl CompiledRuntime {
                 )?;
                 self.link_mqtt_tags(&tags.links)?;
                 let mqtt = PlannedMqtt {
+                    place: position,
                     configured: driver.params.clone(),
                     typed: tags.typed,
                 };

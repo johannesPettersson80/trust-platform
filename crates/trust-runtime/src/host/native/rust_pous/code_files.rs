@@ -127,8 +127,8 @@ fn collect(folder: &Path, below: Below, files: &mut BTreeSet<PathBuf>) -> Result
         // A link to a folder is not followed: it may lead back to this one.
         let is_folder = entry.file_type().map_err(failed)?.is_dir();
         if is_folder {
-            let other = OTHERS.contains(&&*name)
-                || below == Below::Crate && PROGRAMS.contains(&&*name);
+            let other =
+                OTHERS.contains(&&*name) || below == Below::Crate && PROGRAMS.contains(&&*name);
             match below {
                 Below::Sources => collect(&path, Below::Sources, files)?,
                 Below::Crate if name == "src" => collect(&path, Below::Sources, files)?,

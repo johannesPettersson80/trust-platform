@@ -165,7 +165,7 @@ fn each_reload_outcome_gives_its_reply() {
     let failed_published = Cell::new(false);
     let failed = reply(
         3,
-        ReloadOutcome::<u32>::Failed(String::from("program is not valid")),
+        ReloadOutcome::<u32>::Failed(String::from("program is not valid").into()),
         &[],
         |_| {
             failed_published.set(true);
@@ -394,7 +394,7 @@ fn an_online_change_that_accepts_broken_bindings_is_queued_and_its_reply_lists_t
     );
     let failed = reply(
         6,
-        ReloadOutcome::<()>::Failed(String::from("program is not valid")),
+        ReloadOutcome::<()>::Failed(String::from("program is not valid").into()),
         &change.broken,
         |()| Ok(Kept::InMemory),
     );

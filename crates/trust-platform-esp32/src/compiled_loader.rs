@@ -52,6 +52,7 @@ use trust_runtime_services::chip::platform::ProgramValues;
 use trust_runtime_services::chip::process_io::{record_entry_bytes, record_lines};
 use trust_runtime_services::chip::watchdog::{cycle_timeout_ms, CycleWatchdog};
 use trust_runtime_services::installation::{Admitted, ProgramFormat};
+use trust_runtime_services::loading::refused::Refused;
 use trust_runtime_services::loading::reload::ReloadImage;
 use trust_runtime_services::loading::select::Booted;
 use trust_runtime_services::ports::StatusPort;
@@ -334,7 +335,7 @@ where
         platform: &mut Platform<W>,
         running: &mut CompiledProgramCycle<C, H::Io, M::Code>,
         program: ReloadImage,
-    ) -> Result<Candidate<CompiledProgramCycle<C, H::Io, M::Code>>, String> {
+    ) -> Result<Candidate<CompiledProgramCycle<C, H::Io, M::Code>>, Refused> {
         let ReloadImage {
             bytes: program,
             prehash,
@@ -362,7 +363,9 @@ where
             Some(prehash) => native::admit_prehashed(bytes, &device, prehash),
             None => native::admit(bytes, &device),
         }
-        .map_err(|refusal| format!("the change cannot be loaded: {refusal}"))?;
+        .map_err(|refusal| {
+            Refused::of_image(format!("the change cannot be loaded: {refusal}"), &refusal)
+        })?;
         platform.feed();
         let figure = admitted.memory_figure();
         // The admission has computed the library area, so its size is known here.
@@ -371,7 +374,7 @@ where
         if let Some(refusal) =
             budget.held_figure_refusal(usize::try_from(held).unwrap_or(usize::MAX))
         {
-            return Err(refusal);
+            return Err(refusal.into());
         }
         let (bindings, names) = io_bindings(&admitted)
             .map_err(|error| format!("the change's Live Values cannot be bound: {error}"))?;
@@ -381,7 +384,8 @@ where
             return Err(format!(
                 "the candidate binds {address}, which the running program's record gives no line \
                  or driver entry"
-            ));
+            )
+            .into());
         }
         let live = DeviceLiveValues::for_compiled(bindings, names)
             .map_err(|error| format!("the change's Live Values cannot be bound: {error}"))?;
