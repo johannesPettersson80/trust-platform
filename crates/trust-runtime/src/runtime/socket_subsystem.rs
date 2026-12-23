@@ -505,6 +505,7 @@ impl Block {
     fn link(&self, clock: &Clock, now: u64) -> SocketLink {
         let connection = self.connection.as_ref();
         let carried = connection.map_or_else(Carried::default, Connection::carried);
+        let left = connection.map_or(0, Connection::left);
         let next = connection
             .and_then(Connection::next_attempt)
             .map(|at| clock.at(at));
@@ -513,7 +514,7 @@ impl Block {
             name: SmolStr::new(self.history.link()),
             state,
             last_error: self.client.last_error().to_string(),
-            detail: self.history.detail(state, now, carried, next),
+            detail: self.history.detail(state, now, carried, next, left),
         }
     }
 

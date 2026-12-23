@@ -65,6 +65,11 @@ not implement Symbol Upload or when symbol generation is disabled.
 
 Use nested `[[connections.points]]` entries under the owning connection.
 
+Each global can have only one point in the file, even across connections.
+The runtime ignores case and a leading `global.` when it compares `var` names.
+If two points name the same global, such as `Speed` and `global.speed`, remove
+one of the two. Use the bare name `Speed` for the generated ST variable.
+
 | Key | Type | Required | Default | Notes |
 | --- | --- | --- | --- | --- |
 | `var` | string | yes | none | Generated ST global name. Each `var` may appear once. |
@@ -140,9 +145,22 @@ worker_tick_interval_ms = 20
 At startup, the runtime resolves each ADS point to the declared generated
 global, starts one background ADS worker per connection, and applies read
 values plus `_quality` values at the scan input phase. Write/read-write points
-are captured at the output phase and drained by the worker. Every released
-`trust-runtime` has the ADS client (feature `ads-wire`, on by default); one built
-from source without it fails startup explicitly when ADS is enabled.
+are captured at the output phase and drained by the worker.
+
+A `write` point gives the device its variable's value from the program's start
+on, and again after each new connection, so that a device that was started again
+has the program's value. A `read_write` point shares its value with the device:
+
+- The device's value fills the variable when the program starts. The value that
+  the variable is declared with, or has kept, is never written to the device.
+- When the program, a tool or the HMI changes the variable, the new value is
+  written once. Until the device has it, no older value of the device replaces
+  it in the variable.
+- A restart of the program drops a change that still waits.
+
+Every released `trust-runtime` has the ADS client (feature `ads-wire`, on by
+default); one built from source without it fails startup explicitly when ADS is
+enabled.
 
 ## Commands
 

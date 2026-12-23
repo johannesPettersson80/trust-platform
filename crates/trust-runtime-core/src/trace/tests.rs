@@ -26,7 +26,7 @@ fn meta() -> Meta {
     }
 }
 
-fn empty_trace() -> Trace {
+pub(super) fn empty_trace() -> Trace {
     Trace {
         meta: meta(),
         located: Vec::new(),
@@ -39,21 +39,21 @@ fn empty_trace() -> Trace {
     }
 }
 
-fn u32_at(bytes: &[u8], at: usize) -> u32 {
+pub(super) fn u32_at(bytes: &[u8], at: usize) -> u32 {
     u32::from_le_bytes(bytes[at..at + 4].try_into().unwrap())
 }
 
-fn u64_at(bytes: &[u8], at: usize) -> u64 {
+pub(super) fn u64_at(bytes: &[u8], at: usize) -> u64 {
     u64::from_le_bytes(bytes[at..at + 8].try_into().unwrap())
 }
 
-fn text(s: &str) -> String {
+pub(super) fn text(s: &str) -> String {
     String::from(s)
 }
 
 /// A trace with every kind of record: two located variables, a start state with an area and two
 /// forces, the image's tables, and two cycles, the second faulted.
-fn full_trace() -> Trace {
+pub(super) fn full_trace() -> Trace {
     let mut trace = empty_trace();
     trace.meta.end = TraceEnd::Faulted;
     trace.meta.origin = TraceOrigin::FlightRecorder;
@@ -92,6 +92,7 @@ fn full_trace() -> Trace {
                     area: IoArea::Output,
                     bit: Some(0),
                     offset: 4,
+                    further: vec![],
                     bytes: vec![1],
                 },
             },
@@ -104,6 +105,7 @@ fn full_trace() -> Trace {
         symbols: vec![6; 24],
         types: vec![7],
         strings: vec![0, b'M', 0],
+        library: None,
     };
     let changes = vec![
         Change {
@@ -126,6 +128,7 @@ fn full_trace() -> Trace {
                 area: IoArea::Memory,
                 bit: None,
                 offset: 12,
+                further: vec![],
                 bytes: vec![9, 8, 7],
             },
         },
@@ -135,6 +138,7 @@ fn full_trace() -> Trace {
                 area: IoArea::Output,
                 bit: Some(0),
                 offset: 4,
+                further: vec![],
                 size: 1,
             },
         },
@@ -194,8 +198,10 @@ fn full_trace() -> Trace {
             outputs: vec![0, 0, 0, 0],
             fault: Some(CycleFault {
                 code: 3,
-                pou: 12,
-                statement: 345,
+                site: CycleFaultSite::Scan {
+                    pou: 12,
+                    statement: 345,
+                },
             }),
         },
     ];
@@ -379,6 +385,55 @@ fn a_part_write_lies_as_its_kind_gives_it() {
 }
 
 #[test]
+fn an_address_change_keeps_every_component_of_a_hierarchical_address() {
+    // Catches a change of `%QX1.2.4` that reads as one of `%QX1.4`, which has the same first component and
+    // the same bit. Worked by hand: the write is kind 4, source 1 (the control link); its data is the area 2
+    // (`%Q`), the bit 4, one further component, the first component 1, the length 1 and the byte 1 of TRUE,
+    // then the further component 2: 17 bytes. The release of `%QB3.7.5` is kind 6, whole bytes (255), two further
+    // components, the first component 3, the size 1, then 7 and 5: 20 bytes.
+    let write = ChangeKind::AddressWrite {
+        area: IoArea::Output,
+        bit: Some(4),
+        offset: 1,
+        further: vec![2],
+        bytes: vec![1],
+    };
+    let release = ChangeKind::AddressRelease {
+        area: IoArea::Output,
+        bit: None,
+        offset: 3,
+        further: vec![7, 5],
+        size: 1,
+    };
+    let mut bytes = Vec::new();
+    for kind in [&write, &release] {
+        let mut pairs = Vec::new();
+        let borrowed = kind.borrowed(&mut pairs);
+        encode_change(ChangeSource::ControlLink, &borrowed, &mut bytes);
+        assert_eq!(bytes.len() % 8, 0);
+    }
+    let expected: Vec<u8> = [
+        &[4, 1, 0, 0, 17, 0, 0, 0][..],
+        &[2, 4, 1, 0, 1, 0, 0, 0, 1, 0, 0, 0, 1, 2, 0, 0, 0],
+        &[0; 7],
+        &[6, 1, 0, 0, 20, 0, 0, 0],
+        &[2, 255, 2, 0, 3, 0, 0, 0, 1, 0, 0, 0, 7, 0, 0, 0, 5, 0, 0, 0],
+        &[0; 4],
+    ]
+    .concat();
+    assert_eq!(bytes, expected);
+
+    let mut trace = full_trace();
+    for kind in [write, release] {
+        trace.cycles[0].changes.push(Change {
+            source: ChangeSource::ControlLink,
+            kind,
+        });
+    }
+    assert_eq!(decode(&encode(&trace)).expect("a trace").trace, trace);
+}
+
+#[test]
 fn a_trace_reads_back_as_it_was_written() {
     // Catches a field the reader takes from another place than the writer puts it, for every
     // record: located variables, the start state's areas and forces, the image's tables, every kind
@@ -435,8 +490,8 @@ fn a_damaged_header_or_required_section_refuses_the_trace() {
     damaged[0] = b'X';
     assert_eq!(decode(&damaged), Err(TraceError::NotATrace));
     let mut damaged = bytes.clone();
-    damaged[12] = 2;
-    assert_eq!(decode(&damaged), Err(TraceError::UnsupportedVersion(2)));
+    damaged[12] = 3;
+    assert_eq!(decode(&damaged), Err(TraceError::UnsupportedVersion(3)));
     assert_eq!(
         decode(&bytes[..bytes.len() - 8]),
         Err(TraceError::Truncated("the file"))
@@ -623,6 +678,20 @@ fn a_cycles_outputs_differ_by_the_located_output_variables() {
 }
 
 #[test]
+fn equal_offsets_into_different_string_pools_do_not_allow_a_byte_copy() {
+    // RU-60. The same offset names Green in one image and Amber in the other.
+    use super::replay::{recorded_image, same_layout};
+    use crate::native::image::Image;
+
+    let mut trace = full_trace();
+    trace.image.strings = b"\0Amber\0Green\0".to_vec();
+    let bytes = recorded_image(&trace).unwrap();
+    let image = Image::parse(&bytes).unwrap();
+    trace.image.strings = b"\0Green\0Amber\0".to_vec();
+    assert!(!same_layout(&trace.image, &image));
+}
+
+#[test]
 fn a_recorded_image_holds_the_traces_tables_and_its_memory_reads_the_start() {
     // Specification 48 RU-60, "The start": a build laid out otherwise carries the recorded memory as
     // an online change carries a running program's, from the recorded program's image and memory.
@@ -671,22 +740,23 @@ fn a_recorded_image_holds_the_traces_tables_and_its_memory_reads_the_start() {
 }
 
 #[test]
-fn a_recorded_number_is_replayed_as_the_literal_a_request_gave() {
-    // Specification 48 RU-60, "Each cycle": a change is applied as the runtime applied it, and the
-    // runtime typed a request's integer literal for its variable, so an integer or a bit string is
-    // given back as that literal. Worked by hand: INT -5 is the literal -5, WORD 65 535 the literal
-    // 65 535, LWORD 5 the literal 5; ULINT 2^64 - 1 is past the literal's range and stays, and so do
-    // a REAL and a BOOL. Catches a sign lost, a bit string left typed, which a build that changed
-    // the variable's type refuses, and a number cut to the literal's range.
-    use super::replay::as_requested;
+fn a_replayed_integer_must_fit_the_real_exactly() {
+    // RU-60. Adjacent integers above 2^24 share a REAL. A rounded endpoint must not appear exact.
+    use super::replay::integer_in_real;
+    use crate::native::image::type_kind::{LREAL, REAL};
     use crate::value::Value;
 
-    assert_eq!(as_requested(Value::Int(-5)), Value::LInt(-5));
-    assert_eq!(as_requested(Value::Word(65_535)), Value::LInt(65_535));
-    assert_eq!(as_requested(Value::LWord(5)), Value::LInt(5));
-    assert_eq!(as_requested(Value::ULInt(u64::MAX)), Value::ULInt(u64::MAX));
-    assert_eq!(as_requested(Value::Real(1.5)), Value::Real(1.5));
-    assert_eq!(as_requested(Value::Bool(true)), Value::Bool(true));
+    assert_eq!(
+        integer_in_real(&Value::Int(-5), REAL),
+        Some(Value::Real(-5.0))
+    );
+    assert_eq!(integer_in_real(&Value::DInt(16_777_217), REAL), None);
+    assert_eq!(integer_in_real(&Value::LInt(i64::MAX), LREAL), None);
+    assert_eq!(integer_in_real(&Value::ULInt(u64::MAX), LREAL), None);
+    assert_eq!(
+        integer_in_real(&Value::ULInt(1 << 63), LREAL),
+        Some(Value::LReal(9_223_372_036_854_775_808.0))
+    );
 }
 
 #[test]

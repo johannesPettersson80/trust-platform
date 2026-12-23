@@ -14,6 +14,9 @@ use trust_runtime::error::RuntimeError;
 use trust_runtime::harness::{SourceFile, TestHarness};
 use trust_runtime::io::IoDriver;
 use trust_runtime::value::{Duration, Value};
+use trust_runtime_core::fault::LibraryPart;
+use trust_runtime_core::native::fault_place::FaultPlace;
+use trust_runtime_services::events::NamedPlace;
 
 #[path = "tests/console_stop.rs"]
 mod console_stop;
@@ -185,6 +188,10 @@ impl IoDriver for ImageProbe {
         *self.outputs.lock().unwrap() = outputs.to_vec();
         Ok(())
     }
+
+    fn exchanges_mappings(&self) -> bool {
+        true
+    }
 }
 
 /// The enumeration value of `value`: its type, member and numeric value.
@@ -205,9 +212,22 @@ fn install_tag_mappings(
     program: &mut trust_runtime::CompiledRuntime,
     params: &toml::Value,
 ) -> Result<toml::Value, RuntimeError> {
-    let (lowered, links) = trust_runtime::io::resolve_compiled_mqtt_tag_mappings(program, params)?;
-    program.link_mqtt_tags(&links)?;
-    Ok(lowered)
+    let tags = resolve_tag_mappings(program, params)?;
+    program.link_mqtt_tags(0, &tags.links)?;
+    Ok(tags.params)
+}
+
+/// The MQTT tag mappings of `params` resolved against `program`, whose only `mqtt` driver has them.
+fn resolve_tag_mappings(
+    program: &trust_runtime::CompiledRuntime,
+    params: &toml::Value,
+) -> Result<trust_runtime::io::MqttTags, RuntimeError> {
+    let names = program.names();
+    let mut storage = trust_runtime::io::TagStorage::past(
+        names.process_image_bytes(trust_runtime::memory::IoArea::Input),
+        names.process_image_bytes(trust_runtime::memory::IoArea::Output),
+    );
+    trust_runtime::io::resolve_compiled_mqtt_tag_mappings(&names, params, &mut storage)
 }
 
 #[test]
@@ -819,9 +839,10 @@ impl trust_runtime::opcua::OpcUaClientTransport for NoopOpcUaTransport {
 
     fn write_values(
         &mut self,
-        _values: &[(trust_runtime::opcua::OpcUaClientPointConfig, Value)],
-    ) -> Result<(), trust_runtime::opcua::OpcUaClientBridgeError> {
-        Ok(())
+        values: &[(trust_runtime::opcua::OpcUaClientPointConfig, Value)],
+    ) -> Result<trust_runtime::opcua::OpcUaWriteAnswers, trust_runtime::opcua::OpcUaClientBridgeError>
+    {
+        Ok(vec![Ok(()); values.len()])
     }
 
     fn disconnect(&mut self) -> Result<(), trust_runtime::opcua::OpcUaClientBridgeError> {
@@ -1384,6 +1405,35 @@ fn project_loader_refuses_a_bytecode_program_and_loads_a_project_without_sources
 }
 
 #[test]
+fn a_projects_board_io_is_checked_before_its_program_is_loaded_but_not_for_a_simulator() {
+    // Specification 34 §5.1.1, admission step 5 and section 11: a project whose configuration
+    // enables `pwm` is refused by the runtimes of macOS and Windows, which lack it, as its program is
+    // loaded, before any of it is made; Linux's loads it; and a simulator, which starts no driver,
+    // loads it on every computer. Catches a restart that lets the program that stopped go before it
+    // finds that the project cannot run here, and a Linux board's project that no longer simulates
+    // on a Mac or a Windows computer.
+    let root = unique_temp_dir("board-io");
+    write_project(&root, "PROGRAM Main END_PROGRAM");
+    std::fs::write(
+        root.join(trust_runtime::native::PROGRAM_IMAGE_FILE),
+        program_image("PROGRAM Main END_PROGRAM"),
+    )
+    .unwrap();
+    let io = "[io]\ndriver = \"pwm\"\nparams = {}\n";
+    std::fs::write(root.join("io.toml"), io).unwrap();
+
+    let error = super::load_runtime(Some(root.clone()), None, None).err();
+    let named = error.map(|error| error.to_string());
+    let expected = "deployment refused: the program needs pwm, which the device does not implement";
+    let expected = (!cfg!(target_os = "linux")).then(|| expected.to_owned());
+    assert_eq!(named, expected);
+
+    let bundle = trust_runtime::config::RuntimeBundle::load(&root).unwrap();
+    assert!(super::load_project_program(bundle).is_ok());
+    std::fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
 fn a_runtime_fault_line_names_where_the_program_faulted() {
     // Specification 11, the fault entry: a fault that the program raised names its POU, file and
     // line, and the run log's `runtime_fault` line names them as the entries do. Worked by hand
@@ -1394,11 +1444,11 @@ fn a_runtime_fault_line_names_where_the_program_faulted() {
     let placed = runtime_fault_fields(
         String::from("division by zero"),
         5_000,
-        Some(trust_runtime_services::events::NamedPlace {
-            pou: String::from("Main"),
-            file: String::from("src/Main.st"),
+        Some(NamedPlace::from(FaultPlace::Statement {
+            pou: "Main",
+            file: "src/Main.st",
             line: 17,
-        }),
+        })),
     );
     assert_eq!(
         placed,
@@ -1409,6 +1459,27 @@ fn a_runtime_fault_line_names_where_the_program_faulted() {
             "pou": "Main",
             "file": "src/Main.st",
             "line": 17,
+        })
+    );
+    // A fault of library code, here of the exchange of Comm's family sockets at the TcpClient
+    // Main.Client, is named by its library, family, part, block and instance.
+    let library = FaultPlace::Library {
+        library: "Comm",
+        family: "sockets",
+        part: LibraryPart::Exchange,
+        instance: Some(("TcpClient", "Main.Client")),
+    };
+    assert_eq!(
+        runtime_fault_fields(String::from("division by zero"), 7, Some(library.into())),
+        serde_json::json!({
+            "event_id": "TRUST-RT-FAULT-001",
+            "error": "division by zero",
+            "time_ms": 7,
+            "library": "Comm",
+            "family": "sockets",
+            "part": "exchange",
+            "block": "TcpClient",
+            "instance": "Main.Client",
         })
     );
     let unplaced = runtime_fault_fields(String::from("watchdog timeout"), 3, None);
@@ -1426,30 +1497,29 @@ fn a_runtime_fault_line_names_where_the_program_faulted() {
 fn the_run_log_asks_the_control_state_for_a_faults_place_once_it_exists() {
     // Specification 11, the fault entry: the place comes from the program that runs, which the
     // control state holds once it exists. Before that, and for a fault from outside the program
-    // (`FaultSite::NONE`), the logger names none; after it, the logger names what the lookup
+    // (`FaultSite::None`), the logger names none; after it, the logger names what the lookup
     // names, for every clone. Catches a logger that never asks, one that asks for a fault from
     // outside the program, and a clone that does not share the lookup.
     use trust_runtime_core::fault::FaultSite;
     use trust_runtime_core::memory::Generation;
     let logger = RuntimeLogger::new(trust_runtime_core::deployment::LogLevel::Info);
     let clone = logger.clone();
-    let site = FaultSite {
+    let site = FaultSite::Statement {
         pou: 0,
         statement: 3,
         generation: Generation(2),
     };
-    assert_eq!(clone.fault_place(site), None);
-    logger.locate(FaultPlaces(Arc::new(|site: FaultSite| {
-        (site.statement == 3).then(|| trust_runtime_services::events::NamedPlace {
-            pou: String::from("Main"),
-            file: String::from("src/Main.st"),
+    let place = || {
+        NamedPlace::from(FaultPlace::Statement {
+            pou: "Main",
+            file: "src/Main.st",
             line: 17,
         })
+    };
+    assert_eq!(clone.fault_place(site), None);
+    logger.locate(FaultPlaces(Arc::new(move |asked: FaultSite| {
+        (asked == site).then(place)
     })));
-    let named = clone.fault_place(site).expect("the place of statement 3");
-    assert_eq!(
-        (named.pou.as_str(), named.file.as_str(), named.line),
-        ("Main", "src/Main.st", 17)
-    );
-    assert_eq!(clone.fault_place(FaultSite::NONE), None);
+    assert_eq!(clone.fault_place(site), Some(place()));
+    assert_eq!(clone.fault_place(FaultSite::None), None);
 }

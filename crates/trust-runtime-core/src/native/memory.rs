@@ -5,11 +5,11 @@
 
 use alloc::boxed::Box;
 use alloc::format;
-use alloc::string::String;
 use alloc::vec;
 use alloc::vec::Vec;
+use core::fmt;
 
-use smol_str::SmolStr;
+use smol_str::{SmolStr, SmolStrBuilder};
 
 use super::image::{
     Image, RetainRecord, SymbolRecord, TypeRecord, MEMBER_HIDDEN, NONE, SYMBOL_INSTANCE,
@@ -88,6 +88,10 @@ pub trait ProgramMemory {
         &[]
     }
 
+    /// Samples the hierarchical inputs into a recording's copy of area `id`. Memory without
+    /// hierarchical inputs leaves the copy as it is.
+    fn sample_inputs_into(&self, _id: u8, _area: &mut [u8]) {}
+
     /// The frames of the held scan's call stack, innermost first; none between scans.
     fn frames(&self) -> Vec<StopFrame> {
         Vec::new()
@@ -105,7 +109,9 @@ pub trait ProgramMemory {
         false
     }
 
-    /// Writes `value` at the process-image `address`.
+    /// Writes `value` at the process-image `address`, which gives it to the variables bound there: a
+    /// marker's or an output's at once, an input's at the next sample, and in a held scan every one at
+    /// once, an input's address also where the next scan samples it (specification 44 §13.2, §13.3).
     ///
     /// # Errors
     ///
@@ -116,9 +122,8 @@ pub trait ProgramMemory {
     /// Writes the variable of type `type_index` at `place` out to each input or marker image that
     /// binds it, where the next sample reads it, so that a write or a force of the variable
     /// reaches the program, and to its outputs while they are held ([`Self::hold_outputs`];
-    /// specification 44 §5.6, §13.3; [`NativeProgram::hold_bound`]). The default holds nothing: a
-    /// memory whose images no sample reads, such as a held scan's, which sampled its inputs before
-    /// it stopped.
+    /// specification 44 §5.6, §13.3; [`NativeProgram::hold_bound`]). The default holds nothing
+    /// for a memory without a process image.
     ///
     /// # Errors
     ///
@@ -573,33 +578,47 @@ pub fn layout(image: &Image<'_>, type_index: u32) -> Result<Layout, RuntimeError
 /// type.
 #[must_use]
 pub fn type_name(image: &Image<'_>, type_index: u32) -> SmolStr {
-    Types::of(image)
-        .map(|types| named(&types, type_index, 0))
-        .unwrap_or_default()
+    let mut name = SmolStrBuilder::new();
+    // A text in memory takes every write.
+    let _ = write_type_name(image, type_index, &mut name);
+    name.finish()
 }
 
-/// The name of type `type_index` at the array nesting `depth`, which a damaged table cannot make
-/// endless.
-fn named(types: &Types<'_>, type_index: u32, depth: u8) -> SmolStr {
+/// Writes the name that [`type_name`] gives type `type_index`.
+pub(crate) fn write_type_name(
+    image: &Image<'_>,
+    type_index: u32,
+    to: &mut dyn fmt::Write,
+) -> fmt::Result {
+    Types::of(image).map_or(Ok(()), |types| write_named(&types, type_index, 0, to))
+}
+
+/// Writes the name of type `type_index` at the array nesting `depth`, which a damaged table cannot
+/// make endless.
+fn write_named(
+    types: &Types<'_>,
+    type_index: u32,
+    depth: u8,
+    to: &mut dyn fmt::Write,
+) -> fmt::Result {
     use super::image::type_kind as kind;
-    let Ok(ty) = types.get(type_index) else {
-        return SmolStr::default();
+    let Some(ty) = types.find(type_index) else {
+        return Ok(());
     };
-    let name = types.string(ty.name).unwrap_or("");
+    let name = types.find_string(ty.name).unwrap_or("");
     if !name.is_empty() || ty.kind != kind::ARRAY || depth >= 8 {
-        return SmolStr::new(name);
+        return to.write_str(name);
     }
-    let Ok((element, dimensions)) = types.array(&ty) else {
-        return SmolStr::default();
+    let Some((element, dimensions)) = types.find_array(&ty) else {
+        return Ok(());
     };
-    let bounds = dimensions
-        .map(|(lower, upper)| format!("{lower}..{upper}"))
-        .collect::<Vec<String>>()
-        .join(", ");
-    SmolStr::new(format!(
-        "ARRAY[{bounds}] OF {}",
-        named(types, element, depth + 1)
-    ))
+    to.write_str("ARRAY[")?;
+    for (number, (lower, upper)) in dimensions.enumerate() {
+        let comma = if number == 0 { "" } else { ", " };
+        write!(to, "{comma}{lower}..{upper}")?;
+    }
+    to.write_str("] OF ")?;
+    write_named(types, element, depth + 1, to)
 }
 
 /// What a type of the type table is, as a tool compares it with its own description of a variable,
@@ -644,6 +663,26 @@ pub enum TypeShape {
 /// read.
 pub fn type_shape(image: &Image<'_>, type_index: u32) -> Result<TypeShape, RuntimeError> {
     shape_of(&Types::of(image)?, type_index, 0)
+}
+
+/// The declared bounds of type `type_index`, a subrange or an alias of one, lower first; none for any
+/// other type.
+///
+/// # Errors
+///
+/// [`RuntimeError::InvalidBundle`] as [`type_shape`].
+pub fn subrange_bounds(
+    image: &Image<'_>,
+    type_index: u32,
+) -> Result<Option<(i64, i64)>, RuntimeError> {
+    let types = Types::of(image)?;
+    let (_, ty) = unaliased(&types, type_index)?;
+    if ty.kind != super::image::type_kind::SUBRANGE {
+        return Ok(None);
+    }
+    types
+        .subrange(&ty)
+        .map(|(_, lower, upper)| Some((lower, upper)))
 }
 
 /// The type that type `type_index` is through its aliases (specification 44 §5.8): an alias's

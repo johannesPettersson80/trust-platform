@@ -124,6 +124,11 @@ for triple in "${triples[@]}"; do
   # kernel of the same release admits (specification 44 §5.2, §10.2).
   version=$(cargo pkgid -p trust-plc-lib | sed 's/.*[#@]//')
   echo "trust-plc-lib $version" > "$libraries/LIBRARY"
+  # What the release's WebAssembly runtime implements, against which the build checks a project for it
+  # (specification 34 §5.1.1); the runtime's own test proves the list.
+  if [ "$triple" = wasm32v1-none ]; then
+    cp crates/trust-platform-wasm/COMPONENTS "$libraries/COMPONENTS"
+  fi
   echo "$triple: $(ls "$libraries" | tr '\n' ' ')"
 done
 # The crates.io crates the SDK's crates are built from, the attributes' own among them, for the

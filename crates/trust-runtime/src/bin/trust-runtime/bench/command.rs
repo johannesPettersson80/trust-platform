@@ -15,7 +15,8 @@ fn execute_bench(action: BenchAction) -> anyhow::Result<(BenchReport, BenchOutpu
             output,
         } => {
             let workload = ProjectBenchWorkload::normalize(project, samples, warmup_cycles, watch)?;
-            Ok((run_project_bench(workload)?, output))
+            let bench = || run_project_bench(workload);
+            Ok((trust_runtime::native::on_program_stack(bench)??, output))
         }
         BenchAction::Init {
             project,
@@ -24,7 +25,8 @@ fn execute_bench(action: BenchAction) -> anyhow::Result<(BenchReport, BenchOutpu
             output,
         } => {
             let workload = InitBenchWorkload::normalize(project, samples, warmup_cycles)?;
-            Ok((run_init_bench(workload)?, output))
+            let bench = || run_init_bench(workload);
+            Ok((trust_runtime::native::on_program_stack(bench)??, output))
         }
         BenchAction::T0Shm {
             samples,

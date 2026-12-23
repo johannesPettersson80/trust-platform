@@ -32,7 +32,7 @@ pub use backend_ads_rs::{AdsRsTimeouts, AdsRsTransport};
 pub use backend_host::{HostAdsBackendKind, HostAdsClient};
 pub use client::{
     resolve_compiled_bindings, AdsBinding, AdsBridgeError, AdsConnectionBridge, AdsConnectionState,
-    AdsConnectionWorker, AdsLiveValue, AdsWorkerThread,
+    AdsConnectionWorker, AdsWorkerThread,
 };
 pub(crate) use contracts::read_ads_toml;
 pub use contracts::{

@@ -1,24 +1,27 @@
 //! What a replay of a cycle trace needs from the trace and from the build that replays it
 //! (specification 48 RU-60): the recorded tasks' names, whether the build lays its memory out as
 //! the recorded program did, the recorded program's image and memory that another build carries
-//! its values from, and the located outputs whose bytes differ after a cycle.
+//! its values from, a recorded fault of library code as the build raises it again, and the located
+//! outputs whose bytes differ after a cycle.
 
 use alloc::format;
 use alloc::string::{String, ToString};
 use alloc::vec::Vec;
 use smol_str::SmolStr;
 
-use super::{section, ImageTables, IoArea, Located, Trace, TraceError};
+use super::{section, CycleFault, CycleFaultSite, ImageTables, IoArea, Located, Trace, TraceError};
 use crate::error::RuntimeError;
 use crate::io_address::IoAddress;
+use crate::native::change::{kept_value, same_shape};
+use crate::native::fault_place::{recorded_library_fault, RaisedFault};
 use crate::native::image::{
-    EntryRecord, FileRecord, Image, ImageWriter, MemoryFigure, Record, RetainRecord, SectionId,
-    StmtRecord, Target, TaskRecord, TABLE_PREFIX_BYTES,
+    type_kind as kind, EntryRecord, FileRecord, Image, ImageWriter, MemoryFigure, Record,
+    RetainRecord, SectionId, StmtRecord, Target, TaskRecord, TABLE_PREFIX_BYTES,
 };
 use crate::native::memory::{type_name, unaliased_type, Place, ProgramMemory};
 use crate::native::reflect::resolve_path;
 use crate::native::{read_value, Types};
-use crate::value::Value;
+use crate::value::{StructValue, Value};
 
 /// The names of the recorded image's tasks, in the order of its task table, which a cycle's
 /// activations index (Appendix C, C.6): the build's tasks of the same names run them.
@@ -51,18 +54,70 @@ pub fn task_names(tables: &ImageTables) -> Result<Vec<String>, TraceError> {
         .collect()
 }
 
-/// Whether `image` lays its memory out as the recorded program did: its area, symbol and type
-/// tables equal the trace's, byte for byte, so that it takes the recorded memory as it is (RU-60,
-/// "The start").
+/// The tables name variables and enumeration values by offsets, so the string pool must agree too
+/// before a replay takes the recorded memory byte for byte (RU-60, "The start").
 #[must_use]
 pub fn same_layout(tables: &ImageTables, image: &Image<'_>) -> bool {
     tables.areas == image.section_bytes(SectionId::Areas)
         && tables.symbols == image.section_bytes(SectionId::Symbols)
         && tables.types == image.section_bytes(SectionId::Types)
+        && tables.strings == image.section_bytes(SectionId::Strings)
+}
+
+/// A fault of library code that ended a recorded cycle, as the build that replays the cycle raises it
+/// again (RU-60, "A cycle that a library fault ended").
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ReplayedFault {
+    /// The error that ends the cycle.
+    pub error: RuntimeError,
+    /// The fault in the build's own records: its code and its place by the build's tables, or none when
+    /// they number the library code otherwise.
+    pub raised: RaisedFault,
+}
+
+/// The fault `fault` of a recorded cycle, when library code raised it, for the build of `image`: it has
+/// a place there when the build's tables of library code, with the types and the names that they refer
+/// to, equal the trace's, `tables`, byte for byte.
+#[must_use]
+pub fn replayed_fault(
+    fault: &CycleFault,
+    tables: &ImageTables,
+    image: &Image<'_>,
+) -> Option<ReplayedFault> {
+    let CycleFaultSite::Library {
+        part,
+        family,
+        instance,
+    } = fault.site
+    else {
+        return None;
+    };
+    let same = |recorded: &[u8], id| recorded == image.section_bytes(id);
+    let same_library = tables.library.as_ref().is_some_and(|library| {
+        same(&library.families, SectionId::Families)
+            && same(&library.kinds, SectionId::Kinds)
+            && same(&library.instances, SectionId::Instances)
+            && same(&tables.types, SectionId::Types)
+            && same(&tables.strings, SectionId::Strings)
+    });
+    Some(ReplayedFault {
+        error: recorded_library_fault(fault.code),
+        raised: if same_library {
+            RaisedFault::Library {
+                code: fault.code,
+                part,
+                family,
+                instance: (instance != u32::MAX).then_some(instance),
+            }
+        } else {
+            RaisedFault::None
+        },
+    })
 }
 
 /// The recorded program's image, put together from the trace's tables (Appendix C, C.2): its area,
-/// task, I/O binding, symbol and type tables and its string pool, with no module, and empty entry,
+/// task, I/O binding, symbol and type tables, its string pool and, in a trace of version 2, the tables
+/// of its library code, by which a library fault is named, with no module, and empty entry,
 /// statement, retain and file tables, no starting memory and an empty memory figure, which an image
 /// must hold (specification 44 §5.3) and which reading the memory does not use. A replay reads the
 /// recorded memory by it, and a build whose memory is laid out otherwise carries its values from
@@ -87,6 +142,11 @@ pub fn recorded_image(trace: &Trace) -> Result<Vec<u8>, TraceError> {
         (SectionId::Strings, &tables.strings),
     ] {
         writer.section(id, bytes.clone());
+    }
+    if let Some(library) = &tables.library {
+        writer.section(SectionId::Families, library.families.clone());
+        writer.section(SectionId::Kinds, library.kinds.clone());
+        writer.section(SectionId::Instances, library.instances.clone());
     }
     writer.table::<EntryRecord>(&[], &[]);
     writer.section(SectionId::Init, Vec::new());
@@ -208,25 +268,109 @@ pub fn part_place(
     }
 }
 
-/// A recorded value as a request gave it to the runtime: an integer or a bit string as the integer
-/// literal that the checked write types for the variable, as `set` types a literal, so that a
-/// build which changed the variable's type takes it when the new type holds it (RU-60, "Each
-/// cycle": the changes are applied "as the runtime applied them"); every other value as it is,
-/// and a number past the literal's range too.
+/// Where the build whose image is `image` takes the `len` bytes that a link or library code wrote to
+/// the whole variable `path` of the recorded program, whose image is `traced`, as they are (RU-60, "Each
+/// cycle"), so that a `NaN` and a text of any bytes come back: the area and the offset in it. `None` when
+/// the checked write converts the value instead: for a variable that the build lacks, and for one whose
+/// type has another shape there, as when an enumeration's values got other numbers.
 #[must_use]
-pub fn as_requested(value: Value) -> Value {
-    let literal = match value {
-        Value::SInt(number) => Some(i64::from(number)),
-        Value::Int(number) => Some(i64::from(number)),
-        Value::DInt(number) => Some(i64::from(number)),
-        Value::LInt(number) => Some(number),
-        Value::USInt(number) | Value::Byte(number) => Some(i64::from(number)),
-        Value::UInt(number) | Value::Word(number) => Some(i64::from(number)),
-        Value::UDInt(number) | Value::DWord(number) => Some(i64::from(number)),
-        Value::ULInt(number) | Value::LWord(number) => i64::try_from(number).ok(),
-        _ => None,
+pub fn whole_place(
+    image: &Image<'_>,
+    traced: &Image<'_>,
+    path: &str,
+    len: usize,
+) -> Option<(u8, usize)> {
+    let recorded = resolve_path(traced, path).ok()?.type_index;
+    let declared = resolve_path(image, path).ok()?.type_index;
+    let types = Types::of(image).ok()?;
+    let same = same_shape(&Types::of(traced).ok()?, recorded, &types, declared).ok()?;
+    let size = types.resolved(declared)?.1.size;
+    (same && usize::try_from(size) == Ok(len))
+        .then(|| part_place(image, path, &type_name(image, declared), 0, len).ok())
+        .flatten()
+}
+
+/// The recorded write or force of `path` as the build takes it (RU-60). Convert the whole value
+/// before the checked write so that one member that does not fit leaves the variable unchanged.
+#[must_use]
+pub fn replay_value(
+    traced: &Image<'_>,
+    image: &Image<'_>,
+    path: &str,
+    value: Value,
+) -> Option<Value> {
+    let old = resolve_path(traced, path).ok()?.type_index;
+    let new = resolve_path(image, path).ok()?.type_index;
+    converted(traced, old, image, new, value)
+}
+
+fn converted(
+    traced: &Image<'_>,
+    old: u32,
+    image: &Image<'_>,
+    new: u32,
+    value: Value,
+) -> Option<Value> {
+    let from = Types::of(traced).ok()?;
+    let to = Types::of(image).ok()?;
+    let (_, source) = from.resolved(old)?;
+    let (_, target) = to.resolved(new)?;
+    match value {
+        Value::Array(mut array) if target.kind == kind::ARRAY => {
+            let (old_element, _) = from.find_array(&source)?;
+            let (new_element, bounds) = to.find_array(&target)?;
+            if !array.dimensions().iter().copied().eq(bounds) {
+                return None;
+            }
+            for element in array.elements_mut() {
+                let held = core::mem::replace(element, Value::Null);
+                *element = converted(traced, old_element, image, new_element, held)?;
+            }
+            Some(Value::Array(array))
+        }
+        Value::Struct(structure) if target.kind == kind::STRUCT => {
+            let mut fields = crate::collections::OrderedMap::default();
+            for member in to.members(&target).ok()? {
+                let name = to.find_string(member.name)?;
+                let Some(previous) = from.members(&source).ok()?.find(|field| {
+                    from.find_string(field.name)
+                        .is_some_and(|old| old.eq_ignore_ascii_case(name))
+                }) else {
+                    continue;
+                };
+                let field = structure.field(from.find_string(previous.name)?)?;
+                let value = converted(
+                    traced,
+                    previous.type_index,
+                    image,
+                    member.type_index,
+                    field.clone(),
+                )?;
+                fields.insert(SmolStr::new(name), value);
+            }
+            Some(Value::Struct(
+                StructValue::from_canonical_parts(type_name(image, new), fields).into(),
+            ))
+        }
+        Value::Bool(_) if target.kind == kind::BOOL => Some(value),
+        _ => kept_value(traced, old, image, new, &value)
+            .ok()?
+            .or_else(|| integer_in_real(&value, target.kind)),
+    }
+}
+
+/// An integer literal can also name an exact real (RU-60). Compare in a wider integer so the
+/// rounded values just past LINT and ULINT cannot saturate back to their maxima.
+pub(super) fn integer_in_real(value: &Value, target: u32) -> Option<Value> {
+    let number = match value {
+        Value::ULInt(value) => i128::from(*value),
+        _ => i128::from(crate::numeric::to_i64(value).ok()?),
     };
-    literal.map_or(value, Value::LInt)
+    match target {
+        kind::REAL if number as f32 as i128 == number => Some(Value::Real(number as f32)),
+        kind::LREAL if number as f64 as i128 == number => Some(Value::LReal(number as f64)),
+        _ => None,
+    }
 }
 
 /// The located output variables whose bytes differ between the trace's output image of a cycle

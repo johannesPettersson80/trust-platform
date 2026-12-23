@@ -290,7 +290,9 @@ fn status_reports_the_platforms_signature_check() {
     let trusting = TestPlatform {
         device_descriptor: trust_runtime_core::deployment::DeviceDescriptor {
             trusted_keys: &KEYS,
-            ..trust_runtime_core::deployment::DeviceDescriptor::hosted()
+            ..trust_runtime_core::deployment::DeviceDescriptor::hosted(
+                &trust_runtime_core::components::Component::ALL,
+            )
         },
         ..rig.platform(true)
     };

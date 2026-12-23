@@ -6,6 +6,8 @@ use super::{
     faulted, recover_mutex_lock, set_last_error, set_resource_state, stop_outcome, stopped,
     AutomaticRestartLimiter, Clock, LoopShared, Next, ResourceRunner, ResourceState,
 };
+use crate::error::RuntimeError;
+use crate::watchdog::{FaultAction, FaultDecision};
 
 /// What the scan loop does when the faulted wait ends: it goes on after a recovery, stops the
 /// resource and waits in the state the stop leaves after a `shutdown`, and stops it and ends after
@@ -29,20 +31,42 @@ pub(super) fn follow_faulted_wait<C: Clock + Clone>(
     }
 }
 
+/// Drives the safe outputs and then ends the program's run: its library code (specification 44 NX-29)
+/// and the connections of its blocks (specification 49, §4 item 7). A fault that its library code held
+/// until now is the program's, which `last_error` then keeps (NX-32).
+///
+/// # Errors
+///
+/// The first failure: the safe outputs' or a library family's.
+fn end_run<C: Clock + Clone>(
+    runner: &mut ResourceRunner<C>,
+    shared: &LoopShared<'_>,
+) -> Result<(), RuntimeError> {
+    let safe_state = runner.runtime.apply_io_safe_state();
+    let held = runner.runtime.settle_library(Some(FaultDecision {
+        action: FaultAction::Halt,
+        apply_safe_state: false,
+    }));
+    let calls = runner.library_calls();
+    let ended = runner.runtime.end_run(&calls);
+    if let Some(fault) = held {
+        set_last_error(shared.last_error, fault);
+    }
+    safe_state.and(ended)
+}
+
 /// Applies the safe state and saves the retain store for a stop request. A stop request ends the
 /// thread at once, so a stop-time failure is recorded without entering the faulted wait.
 pub(super) fn stop_resource<C: Clock + Clone>(
     runner: &mut ResourceRunner<C>,
     shared: &LoopShared<'_>,
 ) {
-    let safe_state = runner.runtime.apply_io_safe_state();
-    // Stopping the resource closes the socket blocks' connections (specification 49, §4 item 7).
-    runner.runtime.close_sockets();
+    let run_end = end_run(runner, shared);
     // The thread ends with the process, so identify ends and drives its output off
     // (specification 11, "Identify").
     runner.runtime.end_identify();
     let retain_save = runner.runtime.save_retain_store();
-    let (next, stop_error) = stop_outcome(safe_state, retain_save);
+    let (next, stop_error) = stop_outcome(run_end, retain_save);
     if let Some(err) = stop_error {
         set_last_error(shared.last_error, err);
     }
@@ -86,11 +110,9 @@ pub(super) fn wait_without_program<C: Clock + Clone>(
 /// succeeds keeps the root fault of a faulted program in `last_error` until the next start
 /// (specification 34 STATE-08).
 fn stop_started_program<C: Clock + Clone>(runner: &mut ResourceRunner<C>, shared: &LoopShared<'_>) {
-    let safe_state = runner.runtime.apply_io_safe_state();
-    // Stopping the resource closes the socket blocks' connections (specification 49, §4 item 7).
-    runner.runtime.close_sockets();
+    let run_end = end_run(runner, shared);
     let retain_save = runner.runtime.save_retain_store();
-    let (next, stop_error) = stop_outcome(safe_state, retain_save);
+    let (next, stop_error) = stop_outcome(run_end, retain_save);
     let _ = faulted::take_pending_restart(runner);
     if let Some(err) = stop_error {
         set_last_error(shared.last_error, err);

@@ -62,7 +62,9 @@ fn booted(fixture: &Fixture, platform: TestPlatform) -> (TestRunner<'_>, Vec<Cyc
 /// The hardware watchdog's reset, which follows a pass that did not return, with the default
 /// `hang_action` `fault` and the default watchdog action `safe_halt`: the cycle latches `watchdog
 /// timeout`, the safe outputs follow, the fault is logged at time zero, no scan runs, and a warm
-/// `restart` at 11 ms is taken at the faulted wait's poll at 20 ms, which scans at once. Catches a
+/// `restart` at 11 ms is taken at the faulted wait's poll at 20 ms, which scans at once: the program's
+/// first scan since the boot, with which its time begins at zero, where the restart began the tasks'
+/// timing too (specification 10 §4.3). Catches a
 /// chip that runs its program again after a hang, as it did, one that faults without the safe
 /// outputs or the fault log, and one that a `restart` cannot recover.
 #[test]
@@ -105,9 +107,8 @@ fn a_boot_after_a_watchdog_reset_stays_faulted_until_a_restart() {
                 mode: RestartMode::Warm,
                 source: RetainSource::Memory,
             },
-            CycleCall::TaskTiming(ms(20)),
             CycleCall::Scan {
-                now: ms(20),
+                now: ms(0),
                 deadline: None,
             },
         ]
@@ -116,25 +117,17 @@ fn a_boot_after_a_watchdog_reset_stays_faulted_until_a_restart() {
     assert_eq!(runner.last_error(), None);
 }
 
-/// The safe outputs after a hang follow the watchdog's action, as for an overrun: `halt` drives
-/// them, `restart` does not; and the watchdog's `restart` does not restart a program after a hang,
-/// which only the hang action decides, as trust-runtime's supervisor faults the resource whatever
-/// the watchdog's action. Catches a hang treated as an overrun that restarts.
+/// The outputs are safe after a hang, whatever the watchdog's action: `restart` does not restart a
+/// program after a hang, which only the hang action decides, as trust-runtime's supervisor faults the
+/// resource whatever the watchdog's action, and no restart follows (specification 11 §6.6). Catches a
+/// hang treated as an overrun that restarts, and a device that leaves its outputs on.
 #[test]
-fn after_a_watchdog_reset_the_safe_outputs_follow_the_watchdog_action() {
-    for (action, expected) in [
-        (
-            WatchdogAction::Halt,
-            vec![
-                latch(&RuntimeError::WatchdogTimeout),
-                CycleCall::SafeOutputs,
-            ],
-        ),
-        (
-            WatchdogAction::Restart,
-            vec![latch(&RuntimeError::WatchdogTimeout)],
-        ),
-    ] {
+fn after_a_watchdog_reset_the_outputs_are_safe_whatever_the_watchdog_action() {
+    let expected = [
+        latch(&RuntimeError::WatchdogTimeout),
+        CycleCall::SafeOutputs,
+    ];
+    for action in [WatchdogAction::Halt, WatchdogAction::Restart] {
         let fixture = Fixture::board_probe();
         fixture.script.borrow_mut().watchdog = WatchdogPolicy {
             enabled: true,
@@ -172,9 +165,10 @@ fn with_hang_action_abort_a_watchdog_reset_runs_the_program() {
 
 /// A panic ends the boot with its location in the reset record: the program stays faulted with
 /// `resource panic 'src/main.rs:42'`, and the safe outputs follow the fault policy as for a scan's
-/// panic on trust-runtime: `safe_halt` drives them, `halt` and `restart` do not. A panic is never
-/// restarted automatically, so `restart` too stays faulted. Catches a chip that runs again after a
-/// panic, one that drops the location, and a panic restarted by the fault policy.
+/// panic on trust-runtime: `safe_halt` and `restart` drive them, `halt` does not. A panic is never
+/// restarted automatically, so `restart` too stays faulted, with its outputs safe. Catches a chip that
+/// runs again after a panic, one that drops the location, a panic restarted by the fault policy, and
+/// outputs that stay on under it.
 #[test]
 fn a_boot_after_a_panic_stays_faulted_with_the_panic_location() {
     for (policy, expected) in [
@@ -183,7 +177,10 @@ fn a_boot_after_a_panic_stays_faulted_with_the_panic_location() {
             FaultPolicy::SafeHalt,
             vec![latch(&panic_error()), CycleCall::SafeOutputs],
         ),
-        (FaultPolicy::Restart, vec![latch(&panic_error())]),
+        (
+            FaultPolicy::Restart,
+            vec![latch(&panic_error()), CycleCall::SafeOutputs],
+        ),
     ] {
         let fixture = Fixture::board_probe();
         fixture.script.borrow_mut().fault_policy = policy;
@@ -229,15 +226,18 @@ fn a_boot_after_a_power_on_or_a_requested_reset_runs_the_program() {
     }
 }
 
-/// Specification 11 §6.8: a device whose record sets `runtime.control.start_paused` starts its
-/// program paused at its boot: no scan runs at the boundary at 0 ms, and a `resume` at 5 ms is
-/// taken at the next boundary, 10 ms on the 10 ms grid, which scans. Without the setting the
-/// program runs at 0 ms. Catches the setting ignored on a device, and a pause that `resume` cannot
-/// end.
+/// Specification 11 §6.8 and §6.9: a device whose record sets `runtime.control.start_paused` starts
+/// its program paused at its boot, in either control mode: no scan runs at the boundary at 0 ms, and a
+/// `resume` at 5 ms is taken at the next boundary, 10 ms on the 10 ms grid, which scans. The program's
+/// time begins with that scan (specification 10 §4.3): the scans at 10 and 20 ms are at its 0 and 10
+/// ms, and its task has missed no activation. Without the setting the program runs at 0 ms. Catches the
+/// setting ignored on a device, a pause that `resume` cannot end, as in debug mode, where it asked only
+/// the debugger (checklist G943), and the time of the pause counted as missed activations.
 #[test]
 fn a_boot_whose_record_sets_start_paused_holds_before_the_first_scan() {
-    let fixture = Fixture::board_probe();
-    let settings = |start_paused: bool| {
+    use trust_runtime_core::deployment::ControlMode;
+
+    let settings = |start_paused: bool, control_mode: ControlMode| {
         let record = Configuration {
             control_debug_enabled: true,
             control_start_paused: start_paused,
@@ -248,22 +248,33 @@ fn a_boot_whose_record_sets_start_paused_holds_before_the_first_scan() {
         TestPlatform {
             runtime: Some(RuntimeSettings::from_record(&record)),
             debug_enabled: true,
+            control_mode,
             ..after(ResetCauseName::PowerOn, "")
         }
     };
-    let (mut runner, _) = booted(&fixture, settings(true));
-    runner.pause_at_boot();
-    assert_eq!(runner.resource_state(), ResourceState::Paused);
-    fixture.pass_at(&mut runner, 0);
-    assert_eq!(fixture.take_scan_times(), [] as [u128; 0]);
-    let resumed = fixture.call_at(&mut runner, 5, &request(1, "resume"));
-    assert_eq!(resumed["ok"], json!(true), "{resumed}");
-    fixture.pass_at(&mut runner, 10);
-    assert_eq!(runner.resource_state(), ResourceState::Running);
-    assert_eq!(fixture.take_scan_times(), [10]);
+    for mode in [ControlMode::Production, ControlMode::Debug] {
+        let fixture = Fixture::board_probe();
+        let (mut runner, _) = booted(&fixture, settings(true, mode));
+        runner.pause_at_boot();
+        assert_eq!(runner.resource_state(), ResourceState::Paused, "{mode:?}");
+        fixture.pass_at(&mut runner, 0);
+        assert_eq!(fixture.take_scan_times(), [] as [u128; 0], "{mode:?}");
+        let resumed = fixture.call_at(&mut runner, 5, &request(1, "resume"));
+        assert_eq!(resumed["ok"], json!(true), "{mode:?}: {resumed}");
+        fixture.pass_at(&mut runner, 10);
+        assert_eq!(runner.resource_state(), ResourceState::Running, "{mode:?}");
+        fixture.pass_at(&mut runner, 20);
+        assert_eq!(fixture.take_scan_times(), [0, 10], "{mode:?}");
+        let status = fixture.call(&mut runner, &request(2, "status"));
+        assert_eq!(
+            status["result"]["metrics"]["overruns"],
+            json!(0),
+            "{mode:?}"
+        );
+    }
 
     let fixture = Fixture::board_probe();
-    let (mut runner, _) = booted(&fixture, settings(false));
+    let (mut runner, _) = booted(&fixture, settings(false, ControlMode::Production));
     runner.pause_at_boot();
     assert_eq!(runner.resource_state(), ResourceState::Running);
     fixture.pass_at(&mut runner, 0);

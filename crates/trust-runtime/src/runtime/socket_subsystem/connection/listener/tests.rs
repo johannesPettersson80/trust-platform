@@ -18,6 +18,8 @@ use trust_runtime_core::sockets::{ListenEntry, SocketAllowList};
 use super::super::{AllowList, Connection, Happened, Network, Timing};
 use super::Listeners;
 
+mod hand_over;
+
 const RETRY: Duration = Duration::from_millis(200);
 /// A `RetryTime` longer than a test, so that a port that cannot listen does not try again in it.
 const NO_RETRY: Duration = Duration::from_secs(60);
@@ -755,6 +757,111 @@ fn a_port_whose_block_holds_what_its_traffic_keeps_takes_no_client_until_the_sca
     });
 }
 
+/// Specification 49 §4 item 3 and §5 item 1 (checklist G878), worked by hand: the first of two blocks serves
+/// a client that sends `one` and leaves. The next client goes to the second block, which is free. The one after
+/// it, which sends `three`, finds no free block: it waits, connected, as the first block has yet to take `one`,
+/// and is the first block's once that took it. Catches a client given to a block that still holds the bytes of
+/// the one before, which are then lost, one turned away or closed while it could wait, and one that waits
+/// although another block is free.
+#[test]
+fn a_client_waits_until_a_block_has_the_last_bytes_of_the_client_before() {
+    on_free_ports(|| {
+        let port = free_port();
+        let allow = shared(allowing(&[port]));
+        let mut network = Network::default();
+        let mut listeners = Listeners::default();
+        let first = Connection::serving(&network, timing());
+        let second = Connection::serving(&network, timing());
+        listeners.set([
+            ("127.0.0.1", port, &first, RETRY, false),
+            ("127.0.0.1", port, &second, RETRY, false),
+        ]);
+        listeners.start(&mut network, &allow);
+        listening(&first, port)?;
+        events_until(&second, |event| *event == Event::Listening);
+        let received = |block: &Connection| {
+            let mut received = Vec::new();
+            block.receive(16, |bytes| {
+                received.extend_from_slice(bytes);
+                true
+            });
+            received
+        };
+        let mut one = Client::connect(("127.0.0.1", port)).expect("the first client connects");
+        one.write_all(b"one").expect("`one` goes");
+        drop(one);
+        events_until(&first, |event| matches!(event, Event::Ended(..)));
+
+        let _two = Client::connect(("127.0.0.1", port)).expect("the second client connects");
+        events_until(&second, |event| matches!(event, Event::Connected(_)));
+        let mut three = Client::connect(("127.0.0.1", port)).expect("the third client connects");
+        three.write_all(b"three").expect("`three` goes");
+        three
+            .set_read_timeout(Some(Duration::from_millis(300)))
+            .expect("a read timeout");
+        let read = three.read(&mut [0u8; 1]);
+        assert!(
+            matches!(
+                &read,
+                Err(error) if matches!(error.kind(), ErrorKind::WouldBlock | ErrorKind::TimedOut)
+            ),
+            "the third client stays connected: {read:?}"
+        );
+        assert_eq!(
+            (first.waiting(), first.left()),
+            (0, 3),
+            "it is neither served nor turned away"
+        );
+
+        assert_eq!(received(&first), b"one");
+        assert_eq!(first.left(), 0);
+        let events = events_until(&first, |event| matches!(event, Event::Connected(_)));
+        assert!(
+            matches!(&events[..], [Event::Connected(ends)] if ends.peer == address_of(&three)),
+            "the first block serves the third client: {events:?}"
+        );
+        let deadline = Instant::now() + Duration::from_secs(5);
+        let mut last = received(&first);
+        while last.is_empty() {
+            assert!(Instant::now() < deadline, "the third client's bytes");
+            thread::sleep(Duration::from_millis(5));
+            last = received(&first);
+        }
+        assert_eq!(last, b"three");
+        Ok(())
+    });
+}
+
+/// Specification 49 §5 item 1 (checklist G878): a device that closes its connection and is back at once, 200
+/// times in a row, finds the port's one block free each time. Catches a port that turns the next client away
+/// because its network thread has yet to notice that the one before has left.
+#[test]
+fn a_device_that_is_back_at_once_is_never_turned_away() {
+    const TIMES: usize = 200;
+    on_free_ports(|| {
+        let port = free_port();
+        let allow = shared(allowing(&[port]));
+        let mut network = Network::default();
+        let mut listeners = Listeners::default();
+        let first = Connection::serving(&network, timing());
+        listeners.set([("127.0.0.1", port, &first, RETRY, false)]);
+        listeners.start(&mut network, &allow);
+        listening(&first, port)?;
+        for _ in 0..TIMES {
+            drop(Client::connect(("127.0.0.1", port)).expect("the device connects"));
+        }
+        // Each connection opens and ends: two pieces.
+        waiting(&first, 2 * TIMES);
+        let happened = first.take_happened(u64::MAX);
+        let opened = happened
+            .iter()
+            .filter(|item| matches!(item, Happened::Event(Event::Connected(_), _)))
+            .count();
+        assert_eq!((happened.len(), opened), (2 * TIMES, TIMES));
+        Ok(())
+    });
+}
+
 /// Specification 49 §5 item 1 and §8 item 3: a port that waits for the scan to take what a block
 /// did goes on once the scan closes that block, as when it switches the block off. Worked by hand:
 /// the first of two blocks serves a client that sends 64 KiB, so what waits for it holds what its
@@ -802,60 +909,5 @@ fn a_port_that_waits_for_a_block_goes_on_once_the_scan_closes_it() {
             "the second block serves the client: {events:?}"
         );
         Ok(())
-    });
-}
-
-/// Specification 49 §5 item 1: a port's clients go to its blocks in the order they came, the first
-/// client to the first block, and each block has its client as the port hands it over, before the
-/// next one takes its number. Catches a block that has its client only once the client's
-/// connection task first runs: a scan then shows the second of two clients that come together
-/// without the first.
-#[test]
-fn each_block_shows_its_client_as_the_port_hands_it_over_in_the_order_the_clients_came() {
-    // One thread, so that no connection task runs before the test looks.
-    let runtime = tokio::runtime::Builder::new_current_thread()
-        .enable_all()
-        .build()
-        .expect("a runtime");
-    let network = Network::default();
-    let first = Connection::serving(&network, timing());
-    let second = Connection::serving(&network, timing());
-    let listener = super::Listener::new();
-    listener.group.set(vec![
-        (super::Served(Arc::clone(&first.shared)), RETRY, false),
-        (super::Served(Arc::clone(&second.shared)), RETRY, false),
-    ]);
-    runtime.block_on(async {
-        let port = tokio::net::TcpListener::bind("127.0.0.1:0")
-            .await
-            .expect("a port of this computer");
-        let SocketAddr::V4(at) = port.local_addr().expect("the port's address") else {
-            panic!("an IPv4 port");
-        };
-        let one = Client::connect(at).expect("the first client connects");
-        let two = Client::connect(at).expect("the second client connects");
-        let mut accepted = Vec::new();
-        for _ in 0..2 {
-            let (stream, client) = port.accept().await.expect("a client");
-            let SocketAddr::V4(client) = client else {
-                panic!("an IPv6 client {client}");
-            };
-            accepted.push((stream, client));
-        }
-        // No await from here on: neither connection's task runs before the blocks are read.
-        for (stream, client) in accepted {
-            listener.group.hand_over(stream, client);
-        }
-        let shows = |client: &Client| {
-            vec![Event::Connected(Ends {
-                local: Some(at),
-                peer: address_of(client),
-            })]
-        };
-        assert_eq!(
-            (first.take_events(), second.take_events()),
-            (shows(&one), shows(&two)),
-            "each block shows its client at once, the first client the first block's"
-        );
     });
 }

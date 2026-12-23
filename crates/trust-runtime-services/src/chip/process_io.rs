@@ -19,7 +19,7 @@ use trust_runtime_core::io_address::IoAddress;
 use trust_runtime_core::value::Value;
 
 use crate::io_drivers::{entry_bytes, EntryBytes, OnError};
-use crate::runner::ProcessIo;
+use crate::runner::{InTime, ProcessIo};
 use crate::status::{IoDriverHealth, IoDriverStatus};
 
 /// One line's place in the flat process image and its `io.toml` inversion.
@@ -178,12 +178,13 @@ impl<P: GpioPins> ProcessIo for ProcessImage<P> {
         Ok(())
     }
 
-    fn write_outputs(&mut self, image: &[u8]) -> Result<(), RuntimeError> {
+    fn write_outputs(&mut self, image: &[u8], in_time: &InTime<'_>) -> Result<(), RuntimeError> {
         for (pin, bit) in &mut self.outputs {
             let value = read_bit(image, *bit)?;
             self.pins.drive(pin, bit.level(value));
         }
         for driver in &mut self.drivers {
+            in_time()?;
             let result = driver.write_outputs(image);
             driver_result(driver.as_ref(), result)?;
         }
@@ -482,7 +483,7 @@ mod tests {
         let mut inputs = [0u8; 3];
         assert_eq!(image.read_inputs(&mut inputs), Ok(()));
         assert_eq!(inputs, [7, 0, 9], "the drivers after the warned one ran");
-        assert_eq!(image.write_outputs(&[4, 5, 6]), Ok(()));
+        assert_eq!(image.write_outputs(&[4, 5, 6], &|| Ok(())), Ok(()));
         assert_eq!(*written.borrow(), vec![4, 6]);
         let names: Vec<_> = image
             .driver_health()
@@ -525,6 +526,36 @@ mod tests {
         );
     }
 
+    /// Specification 11 §6.6: once the scan's time has elapsed, no further driver takes its outputs. Here the
+    /// first driver holds the scan past its time. Catches outputs of a scan that is about to fault which the
+    /// later drivers still give their devices.
+    #[test]
+    fn no_further_driver_takes_the_outputs_once_the_scans_time_has_elapsed() {
+        let (gpio, _) = pins(Vec::new(), 0);
+        let written = Rc::new(RefCell::new(Vec::new()));
+        let driver = |name, byte| -> alloc::boxed::Box<dyn ChipDriver> {
+            alloc::boxed::Box::new(FakeDriver {
+                name,
+                byte,
+                value: 0,
+                written: Rc::clone(&written),
+                failure: None,
+                on_error: OnError::Fault,
+            })
+        };
+        let mut image = ProcessImage::new(gpio, Vec::new(), Vec::new())
+            .with_drivers(vec![driver("slow", 0), driver("pwm", 1)]);
+        let in_time = || match *written.borrow().as_slice() {
+            [] => Ok(()),
+            _ => Err(RuntimeError::ExecutionTimeout),
+        };
+        assert_eq!(
+            image.write_outputs(&[4, 5], &in_time),
+            Err(RuntimeError::ExecutionTimeout)
+        );
+        assert_eq!(*written.borrow(), vec![4]);
+    }
+
     /// A driver whose write succeeds while its output path is not ok: a handoff still pending.
     struct PendingDriver;
 
@@ -558,7 +589,7 @@ mod tests {
         let (gpio, _) = pins(Vec::new(), 0);
         let mut image = ProcessImage::new(gpio, Vec::new(), Vec::new())
             .with_drivers(vec![alloc::boxed::Box::new(PendingDriver)]);
-        assert_eq!(image.write_outputs(&[0]), Ok(()));
+        assert_eq!(image.write_outputs(&[0], &|| Ok(())), Ok(()));
         assert_eq!(
             image.write_safe_outputs(&[0]),
             Err(RuntimeError::IoDriver(
@@ -676,12 +707,15 @@ mod tests {
         };
         let (set_pins, set_driven) = pins(Vec::new(), 1);
         let mut set = ProcessImage::new(set_pins, Vec::new(), vec![(0, line)]);
-        set.write_outputs(&[0x04]).expect("the image holds bit 2");
+        set.write_outputs(&[0x04], &|| Ok(()))
+            .expect("the image holds bit 2");
         assert_eq!(*set_driven.borrow(), vec![Some(true)]);
 
         let (clear_pins, clear_driven) = pins(Vec::new(), 1);
         let mut clear = ProcessImage::new(clear_pins, Vec::new(), vec![(0, line)]);
-        clear.write_outputs(&[0xFB]).expect("the image holds bit 2");
+        clear
+            .write_outputs(&[0xFB], &|| Ok(()))
+            .expect("the image holds bit 2");
         assert_eq!(*clear_driven.borrow(), vec![Some(false)]);
     }
 
@@ -697,7 +731,7 @@ mod tests {
         let (pins, driven) = pins(Vec::new(), 1);
         let mut image_of = ProcessImage::new(pins, Vec::new(), vec![(0, line)]);
         image_of
-            .write_outputs(&[0x01])
+            .write_outputs(&[0x01], &|| Ok(()))
             .expect("the image holds bit 0");
         assert_eq!(*driven.borrow(), vec![Some(false)]);
     }
@@ -769,7 +803,7 @@ mod tests {
                 },
             )],
         );
-        let result = image_of.write_outputs(&[0xFF]);
+        let result = image_of.write_outputs(&[0xFF], &|| Ok(()));
         assert_eq!(
             *driven.borrow(),
             vec![None],

@@ -777,6 +777,11 @@ export those records into the live workflow environment. Runner registration is 
 explicit operational prerequisite and MUST be verified before a release tag is
 pushed; a release MUST NOT be left waiting for an unregistered label.
 
+The wait for an endpoint MUST end as soon as the endpoint's container has ended,
+and after two minutes at the latest. A failed wait MUST report the container's
+state, its exit code and its last log lines before the teardown removes the
+container, and the report MUST NOT show a generated credential.
+
 TLS bind-mount directories MUST permit traversal by the database service UID,
 independently of the provisioning process's umask. Server private keys MUST
 remain readable only by that service UID; the runner state and CA private-key

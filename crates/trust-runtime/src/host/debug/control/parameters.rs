@@ -844,6 +844,10 @@ impl DebugControl {
         physical_target: bool,
     ) {
         let mut state = self.lock();
+        // A force that was released in this cycle still holds to its end, over what is written now.
+        if state.live_values.last_force_ends_with_the_cycle() {
+            return;
+        }
         let Some(mut pending) = state.parameters.pending.take() else {
             return;
         };

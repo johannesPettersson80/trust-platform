@@ -2,31 +2,27 @@
 //! that the part may call it, then its arguments in their order, and does what it says. The first
 //! wrong call ends the part's call with a fault, and no later one does anything.
 
-use alloc::format;
-use alloc::vec;
-
-use smol_str::SmolStr;
 use trust_plc_abi::kernel::LibrarySink;
 use trust_plc_abi::library::{exchange, form, lifecycle, part, result, Buffer, NO_INSTANCE};
+use trust_plc_abi::FaultCode;
 
 use super::area::Queue;
-use super::{Change, Invocation, LibraryFault, Program};
+use super::{Invocation, LibraryFault, Program};
 use crate::error::RuntimeError;
 use crate::fault::Misuse;
 use crate::native::image::{
     type_kind, FamilyRecord, Image, InstanceRecord, MemberDetail, TypeRecord, SYMBOL_CONSTANT,
     SYMBOL_INPUT, SYMBOL_IN_OUT,
 };
-use crate::native::memory::type_name;
-use crate::native::reflect::byte_array_at;
-use crate::native::values::{u32_at, Types};
+use crate::native::memory::ProgramMemory;
+use crate::native::values::{u32_at, undeclared_number, Types};
 use crate::sockets::buffer::{self, OutOfReach, IN_OUT_SIZE};
+use crate::trace::ChangeRef;
 
 /// The functions of [`LibApi`](trust_plc_abi::library::LibApi), each by its place there, from 1.
 #[derive(Clone, Copy)]
 enum Function {
-    Member = 1,
-    Read,
+    Read = 1,
     Write,
     Buffer,
     BufferRead,
@@ -143,6 +139,7 @@ impl<'a, 'p> Calls<'a, 'p> {
         answer.unwrap_or_else(|wrong| {
             self.misuse = Some(LibraryFault {
                 instance: instance.filter(|&number| number < self.family.instances),
+                code: FaultCode::ModuleInternal as u32,
                 error: RuntimeError::LibraryMisuse(Misuse {
                     function: function as u32,
                     argument: wrong.argument,
@@ -160,7 +157,7 @@ impl<'a, 'p> Calls<'a, 'p> {
     }
 
     /// The member `number`, argument 2, of the instance `instance`, argument 1. One of the compiler's
-    /// own, which `member` does not find, is none.
+    /// own is none, so that library code cannot make an object one of another class.
     fn found(&mut self, instance: u32, number: u32) -> Result<Member, Wrong> {
         let family = self.family;
         let image = self.program()?.memory.image();
@@ -182,6 +179,16 @@ impl<'a, 'p> Calls<'a, 'p> {
             })
         };
         member().ok_or(wrong(2, number))
+    }
+
+    /// Checks that the type of `member` takes each number in `bytes`, argument 3, as every write of a
+    /// subrange or an enumeration is checked before it changes anything (specification 10 §2.4).
+    fn takes(&mut self, member: &Member, bytes: &[u8]) -> Result<(), Wrong> {
+        let image = self.program()?.memory.image();
+        let refused = Types::of(&image)
+            .ok()
+            .and_then(|types| undeclared_number(&types, member.detail.type_index, bytes));
+        refused.map_or(Ok(()), |value| Err(Wrong { argument: 3, value }))
     }
 
     /// The variable that the in-out member `member` names, when its reference passes the checks of a
@@ -221,27 +228,6 @@ impl<'a, 'p> Calls<'a, 'p> {
 }
 
 impl LibrarySink for Calls<'_, '_> {
-    fn member(&mut self, instance: u32, name: Option<&[u8]>, out: Option<&mut u32>) -> u32 {
-        self.answer_with(Function::Member, Some(instance), |calls| {
-            let family = calls.family;
-            let image = calls.program()?.memory.image();
-            let (_, types, own) = instance_of(&family, &image, instance)?;
-            let name = name.ok_or(null(2))?;
-            let out = out.ok_or(null(4))?;
-            let members = types.members(&own).map_err(|_| wrong(1, instance))?;
-            let is_named = |member: &MemberDetail| {
-                let known = types.find_string(member.name);
-                known.is_some_and(|known| known.as_bytes().eq_ignore_ascii_case(name))
-                    && !types.is_compilers(member)
-            };
-            let Some((number, _)) = (0..).zip(members).find(|(_, member)| is_named(member)) else {
-                return Ok(result::NONE);
-            };
-            *out = number;
-            Ok(result::DONE)
-        })
-    }
-
     fn read(&mut self, instance: u32, member: u32, out: Option<&mut [u8]>) -> u32 {
         self.answer_with(Function::Read, Some(instance), |calls| {
             let found = calls.found(instance, member)?;
@@ -268,30 +254,29 @@ impl LibrarySink for Calls<'_, '_> {
             if bytes.len() != found.size as usize {
                 return Err(wrong_length(4, bytes));
             }
-            let Program { memory, changes } = calls.program()?;
+            calls.takes(&found, bytes)?;
+            let Program {
+                memory,
+                names,
+                hooks,
+            } = calls.program()?;
             let offset = found.offset as usize;
-            let before = changes.as_ref().map(|_| {
-                let mut before = vec![0; bytes.len()];
-                memory.read_area(found.area, offset, &mut before);
-                before
-            });
+            let changes = hooks.records_changes() && !holds(*memory, found.area, offset, bytes);
             if !memory.write_area(found.area, offset, bytes) {
                 return Err(wrong(2, member));
             }
             // A `TIME` that the member's address cannot hold (§5.6): the memory has given the member
             // the address's own value again.
             let held = memory.hold_bound_bytes(found.area, found.offset, found.size);
-            if let (Ok(()), Some(changes), Some(before)) = (held, changes, before)
-                && before != bytes
-            {
-                let image = memory.image();
-                let path = image.string(found.path).unwrap_or_default();
-                let name = image.string(found.detail.name).unwrap_or_default();
-                changes.push(Change {
-                    path: SmolStr::new(format!("{path}.{name}")),
-                    type_name: type_name(&image, found.detail.type_index),
-                    offset: None,
-                    bytes: bytes.to_vec(),
+            if changes && held.is_ok() {
+                let MemberDetail {
+                    name, type_index, ..
+                } = found.detail;
+                names.member(&memory.image(), found.path, name, type_index);
+                hooks.on_library_change(&ChangeRef::VariableWrite {
+                    path: &names.path,
+                    type_name: &names.type_name,
+                    value: bytes,
                 });
             }
             Ok(result::DONE)
@@ -349,7 +334,11 @@ impl LibrarySink for Calls<'_, '_> {
             |calls| {
                 let to = calls.checked(buffer, offset)?;
                 let bytes = bytes.ok_or(null(3))?;
-                let Program { memory, changes } = calls.program()?;
+                let Program {
+                    memory,
+                    names,
+                    hooks,
+                } = calls.program()?;
                 let start = to.offset + offset as usize;
                 if bytes.len() > to.len - offset as usize
                     || !memory.write_area(to.area, start, bytes)
@@ -359,19 +348,14 @@ impl LibrarySink for Calls<'_, '_> {
                 {
                     return Err(wrong_length(4, bytes));
                 }
-                if let Some(changes) = changes
-                    && !bytes.is_empty()
+                if hooks.records_changes() && !bytes.is_empty() && names.array(&memory.image(), &to)
                 {
-                    let image = memory.image();
-                    let variable = byte_array_at(&image, to.area, to.offset as u32, to.len as u32);
-                    if let Ok(Some((path, at))) = variable {
-                        changes.push(Change {
-                            path: SmolStr::new(path),
-                            type_name: type_name(&image, at.type_index),
-                            offset: Some(offset),
-                            bytes: bytes.to_vec(),
-                        });
-                    }
+                    hooks.on_library_change(&ChangeRef::PartWrite {
+                        path: &names.path,
+                        type_name: &names.type_name,
+                        offset,
+                        bytes,
+                    });
                 }
                 Ok(result::DONE)
             },
@@ -417,6 +401,16 @@ impl LibrarySink for Calls<'_, '_> {
     fn answer(&mut self, _answer: Option<&[u8]>) -> u32 {
         self.answer_with(Function::Answer, None, |_| Err(wrong(0, 0)))
     }
+}
+
+/// Whether `bytes` already stand at `offset` of the area `area`.
+fn holds(memory: &dyn ProgramMemory, area: u8, offset: usize, bytes: &[u8]) -> bool {
+    let mut held = [0; 64];
+    let places = (offset..).step_by(held.len());
+    places.zip(bytes.chunks(held.len())).all(|(place, part)| {
+        let held = &mut held[..part.len()];
+        memory.read_area(area, place, held) && held == part
+    })
 }
 
 /// The instance `number` of `family`, argument 1, with its own type.

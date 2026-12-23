@@ -321,9 +321,11 @@ fn marker_variable_is_reinitialized_by_a_cold_restart_and_a_warm_restart_without
     }
 }
 
-/// Spec 11 6.7: a warm restart gives a `RETAIN` variable its retained value. For a variable located at
-/// `%M` the marker image holds that value, not the image that was carried over, so the first scan starts
-/// with it and the retained value is not lost.
+/// Spec 11 6.7 and spec 44 §13.3: a warm restart gives a `RETAIN` variable the value it had when the
+/// restart stopped the program, and the marker image holds that value, so the first scan starts with it.
+/// The program gave `m` 100, and a tool then wrote 7 at its address, which is the variable's value at
+/// once: 7 is the retained value, also when no scan ran in between. Wrong behaviour caught: the written
+/// value lost with the restart (100), and an image that keeps the initial value 5.
 #[test]
 fn marker_variable_keeps_its_retained_value_in_the_image_through_a_warm_restart() {
     let mut harness =
@@ -334,19 +336,19 @@ fn marker_variable_keeps_its_retained_value_in_the_image_through_a_warm_restart(
     harness.restart(RestartMode::Warm).expect("restart");
     assert_eq!(
         global(&harness, "m"),
-        Value::Int(100),
+        Value::Int(7),
         "a retained variable keeps its value in a warm restart"
     );
     assert_eq!(
         image(&harness, "%MW0"),
-        Value::Word(100),
-        "the image holds the retained value, not the carried one"
+        Value::Word(7),
+        "the image holds the retained value, not the initial one"
     );
 
     scan(&mut harness);
     assert_eq!(
         global(&harness, "seen"),
-        Value::Int(100),
+        Value::Int(7),
         "the first scan starts with the retained value"
     );
 }
@@ -395,7 +397,8 @@ fn marker_variable_restarted_from_the_store_has_the_checkpoint_value_in_the_imag
 
 /// Spec 11 6.7: a retained variable that belongs to the program is restored after the restart has built
 /// the new program instance. The marker image holds the restored value, not the initial value that
-/// construction published first.
+/// construction published first. The value is the one that a tool wrote at the variable's address last
+/// (spec 44 §13.3).
 #[test]
 fn retained_program_marker_variable_has_its_retained_value_in_the_image_after_a_warm_restart() {
     let mut harness = TestHarness::from_source(PROGRAM_MARKER).expect("fixture compiles");
@@ -412,13 +415,13 @@ fn retained_program_marker_variable_has_its_retained_value_in_the_image_after_a_
     harness.restart(RestartMode::Warm).expect("restart");
     assert_eq!(
         image(&harness, "%MW4"),
-        Value::Word(100),
-        "the image holds the retained value, not the initial or the carried one"
+        Value::Word(7),
+        "the image holds the retained value, not the initial one or the one before the write"
     );
     scan(&mut harness);
     assert_eq!(
         global(&harness, "seen"),
-        Value::Int(100),
+        Value::Int(7),
         "the first scan starts with the retained value"
     );
 
@@ -432,13 +435,14 @@ fn retained_program_marker_variable_has_its_retained_value_in_the_image_after_a_
 
 /// Spec 11 6.7 and 6.7.1: an online change keeps the running value of every variable at the same
 /// place, whatever its qualifier (decision OC-1), and publishes it into the marker image before the
-/// first scan. The running program's `m` is 100 and the image was overwritten with 7; the new module
-/// declares `m` with the initial value 8. For an unqualified, a `NON_RETAIN` and a `RETAIN` `m` alike,
-/// the new module holds 100 and so does its image. Wrong behaviour caught: a variable that is not
-/// retained reset to the new initial value 8, and an image that keeps the overwritten 7.
+/// first scan. The running program gave `m` 100, and a tool wrote 7 at its address, which is the
+/// variable's value at once (spec 44 §13.3); the new module declares `m` with the initial value 8. For an
+/// unqualified, a `NON_RETAIN` and a `RETAIN` `m` alike, the new module holds 7 and so does its image.
+/// Wrong behaviour caught: a variable that is not retained reset to the new initial value 8, and the
+/// tool's value lost, as no scan ran between the write and the change.
 #[test]
 fn online_change_publishes_the_carried_value_of_a_marker_variable() {
-    for (qualifier, expected) in [("", 100), ("NON_RETAIN", 100), ("RETAIN", 100)] {
+    for (qualifier, expected) in [("", 7), ("NON_RETAIN", 7), ("RETAIN", 7)] {
         let case = format!("online change, '{qualifier}'");
         let mut harness =
             TestHarness::from_source(&marker_source(qualifier, 5)).expect("fixture compiles");
@@ -451,7 +455,7 @@ fn online_change_publishes_the_carried_value_of_a_marker_variable() {
         assert_eq!(
             image(&harness, "%MW0"),
             Value::Word(u16::try_from(expected).expect("a small positive value")),
-            "{case}: the image holds the variable's carried value, not the overwritten image"
+            "{case}: the image holds the variable's carried value"
         );
 
         scan(&mut harness);

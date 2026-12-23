@@ -8,8 +8,14 @@ use crate::ads::diagnostics::{
     ADS_DIAGNOSTICS_SCHEMA_VERSION,
 };
 use crate::ads::onboarding::ActiveAdsDeviceSnapshot;
-use crate::ads::{AdsBridgeError, AdsConnectionBridge, AdsConnectionState, AdsWorkerThread};
+use crate::ads::{
+    AdsBinding, AdsBridgeError, AdsConnectionBridge, AdsConnectionState, AdsWorkerThread,
+};
 use crate::error::RuntimeError;
+
+use super::bound_global::NotingPort;
+use super::socket_subsystem::Written;
+use super::{ProgramNames, UnfitVariable};
 
 pub(super) struct AdsSubsystem {
     connections: Vec<AdsRuntimeConnection>,
@@ -46,6 +52,7 @@ impl AdsSubsystem {
         route: AdsRoute,
         bridge: AdsConnectionBridge,
         worker: AdsWorkerThread,
+        port: &mut (impl super::GlobalPort + ?Sized),
     ) {
         let name = route.name.clone();
         self.connections.push(AdsRuntimeConnection {
@@ -54,6 +61,7 @@ impl AdsSubsystem {
             bridge,
             worker: Some(worker),
         });
+        self.note_starting_values(port);
     }
 
     pub(super) fn status_report(&self) -> AdsStatusReport {
@@ -89,23 +97,93 @@ impl AdsSubsystem {
             })
     }
 
-    /// [`Self::apply_inputs_with_cycle`] for a compiled program, after its drivers read the
-    /// inputs (specification 44 §13.3).
+    /// Gives the program each point's quality and the values of the points that it reads, after its
+    /// drivers read the inputs (specification 44 §13.3). With `record`, the globals whose value it
+    /// changed, for a cycle trace (specification 48 RU-59).
     pub(super) fn apply_inputs_compiled(
         &mut self,
         variables: &mut dyn trust_runtime_core::native::variables::CompiledVariables,
         now_ms: u64,
-    ) -> Result<(), RuntimeError> {
+        record: bool,
+    ) -> Result<Vec<Written>, RuntimeError> {
+        let mut changed = Vec::new();
+        let mut port = NotingPort {
+            variables,
+            changed: record.then_some(&mut changed),
+        };
         for connection in &mut self.connections {
             connection
                 .bridge
-                .apply_inputs_compiled(variables, now_ms)
+                .apply_inputs_compiled(&mut port, now_ms)
                 .map_err(|err| ads_runtime_error(&connection.name, err))?;
         }
-        Ok(())
+        Ok(changed.into_iter().map(Written::Output).collect())
     }
 
-    /// [`Self::capture_outputs_with_cycle`] for a compiled program, after its scan.
+    /// Each connection's bindings to `changed`, the program of an online change (specification 11
+    /// §6.7.1).
+    ///
+    /// # Errors
+    ///
+    /// The refusal of the first connection whose points do not fit, as the start words it.
+    pub(super) fn bindings_in(
+        &self,
+        changed: &ProgramNames<'_>,
+    ) -> Result<Vec<Vec<AdsBinding>>, String> {
+        self.connections
+            .iter()
+            .map(|connection| {
+                connection
+                    .bridge
+                    .bindings_in(changed)
+                    .map_err(|err| format!("ADS connection '{}': {err}", connection.name))
+            })
+            .collect()
+    }
+
+    /// The points that [`Self::bindings_in`] refuses, each bound alone.
+    pub(super) fn unfit_in(&self, changed: &ProgramNames<'_>) -> Vec<UnfitVariable> {
+        self.connections
+            .iter()
+            .flat_map(|connection| {
+                let unfit = connection.bridge.unfit_in(changed);
+                unfit.into_iter().map(|variable| UnfitVariable {
+                    connection: connection.name.clone(),
+                    variable,
+                })
+            })
+            .collect()
+    }
+
+    /// Goes on with `bindings`, each connection's to the changed program.
+    pub(super) fn rebind(&mut self, bindings: Vec<Vec<AdsBinding>>) {
+        for (connection, bindings) in self.connections.iter_mut().zip(bindings) {
+            connection.bridge.rebind(bindings);
+        }
+    }
+
+    /// The program has started, including any restore of retained values.
+    pub(super) fn program_started(&mut self, port: &mut (impl super::GlobalPort + ?Sized)) {
+        for connection in &mut self.connections {
+            connection.bridge.program_started(port);
+        }
+    }
+
+    /// The program stopped or faulted.
+    pub(super) fn program_stopped(&self) {
+        for connection in &self.connections {
+            connection.bridge.program_stopped();
+        }
+    }
+
+    /// Only newly bound globals start here. Other points keep their commands.
+    pub(super) fn note_starting_values(&mut self, port: &mut (impl super::GlobalPort + ?Sized)) {
+        for connection in &mut self.connections {
+            connection.bridge.note_starting_values(port);
+        }
+    }
+
+    /// Takes what the program wrote into the globals of the writing points, after its scan.
     pub(super) fn capture_outputs_compiled(
         &mut self,
         variables: &mut dyn trust_runtime_core::native::variables::CompiledVariables,

@@ -126,6 +126,39 @@ END_PROGRAM
 const SAME_INSTANCES: &str =
     "    a : FB_Leaf(nId := 1);\n    b : FB_Leaf(nId := 2);\n    gone : FB_Leaf(nId := 7);";
 
+/// Specification 11 §6.7 and specification 44 §12.3. The changed program drops the instances
+/// and carries a negative millisecond to an unsigned marker. A refusal must leave no exit digits
+/// in trace and the running program must still count its scans.
+#[test]
+fn an_unrepresentable_marker_refuses_the_change_and_undoes_the_exits() {
+    use trust_runtime::value::Duration;
+
+    let running = RUNNING
+        .replace(
+            "    a : FB_Leaf",
+            "    Delay : TIME;\n    Scans : INT;\n    a : FB_Leaf",
+        )
+        .replace(
+            "END_PROGRAM",
+            "Delay := T#-1ms;\nScans := Scans + 1;\nEND_PROGRAM",
+        );
+    let session =
+        CompileSession::from_source(running).with_conversion_profile(ConversionProfile::Codesys);
+    let mut harness = TestHarness::from_session(session).expect("the running program");
+    assert!(harness.cycle().errors.is_empty());
+    let changed = "PROGRAM Main
+VAR
+    Delay AT %MD1.2.3 : TIME;
+END_VAR
+END_PROGRAM";
+    let error = harness.reload_source(changed).expect_err("negative TIME");
+    assert_eq!(error.to_string(), "arithmetic overflow");
+    harness.assert_eq("trace", Value::LInt(0));
+    harness.assert_eq("Delay", Value::Time(Duration::from_millis(-1)));
+    assert!(harness.cycle().errors.is_empty());
+    harness.assert_eq("Scans", Value::Int(2));
+}
+
 /// What the changed program saw of the calls in its first cycle after the change from `RUNNING`
 /// to `source`: the exit trace and its copies, the init trace, its copies and its retains, and
 /// the reinit trace.

@@ -148,6 +148,29 @@ fn rejects_insecure_ack_without_plain_transport() {
         .contains("insecure_transport=true without transport='plain'"));
 }
 
+/// `speed` and `SPEED` name one variable, so a file binds it once. Catches two points that each write
+/// the other's value back to its own symbol.
+#[test]
+fn a_variable_has_one_point_whatever_the_case_of_its_name() {
+    let config = |second: &str| {
+        let points = [("speed", "MAIN.a"), (second, "MAIN.b")].map(|(var, symbol)| {
+            format!(
+                "[[connections.points]]\nsymbol = \"{symbol}\"\nvar = \"{var}\"\ntype = \"INT\"\n"
+            )
+        });
+        format!(
+            "[[connections]]\nname = \"line1\"\ntarget_net_id = \"5.23.91.12.1.1\"\n\
+             host = \"192.168.10.5\"\nams_port = 851\ntransport = \"plain\"\n\
+             insecure_transport = true\n{}",
+            points.concat()
+        )
+    };
+    parse_ads_toml(&config("other")).expect("two variables");
+    let refused = parse_ads_toml(&config("SPEED")).expect_err("one variable twice");
+    let why = "ADS point 'SPEED' is bound more than once";
+    assert!(refused.to_string().contains(why), "{refused}");
+}
+
 #[test]
 fn rejects_duplicate_declared_variable_binding() {
     let text = VALID_ADS_TOML.replace("var = \"line1_setpoint\"", "var = \"line1_temp\"");
@@ -629,8 +652,8 @@ fn declared_binding_resolution_rejects_missing_global() {
         false,
     )]);
 
-    let error =
-        resolve_compiled_bindings(&runtime, &connection).expect_err("missing global must fail");
+    let error = resolve_compiled_bindings(&runtime.names(), &connection.points)
+        .expect_err("missing global must fail");
 
     assert!(error
         .to_string()
@@ -653,8 +676,8 @@ fn declared_binding_resolution_rejects_type_mismatch() {
         false,
     )]);
 
-    let error =
-        resolve_compiled_bindings(&runtime, &connection).expect_err("type mismatch must fail");
+    let error = resolve_compiled_bindings(&runtime.names(), &connection.points)
+        .expect_err("type mismatch must fail");
 
     assert!(error.to_string().contains("type mismatch"));
 }
@@ -675,7 +698,7 @@ fn retain_read_requires_opt_in_and_allowed_binding_starts_stale() {
         false,
     )]);
 
-    let error = resolve_compiled_bindings(&runtime, &blocked)
+    let error = resolve_compiled_bindings(&runtime.names(), &blocked.points)
         .expect_err("retained read target must require opt-in");
 
     assert!(error.to_string().contains("allow_retain_read=true"));
@@ -687,7 +710,8 @@ fn retain_read_requires_opt_in_and_allowed_binding_starts_stale() {
         PointAccess::Read,
         true,
     )]);
-    let bindings = resolve_compiled_bindings(&runtime, &allowed).expect("opt-in binding");
+    let bindings =
+        resolve_compiled_bindings(&runtime.names(), &allowed.points).expect("opt-in binding");
     let bridge = AdsConnectionBridge::new(bindings).expect("bridge");
 
     let status = bridge.status("line1_temp").expect("status");
@@ -733,7 +757,8 @@ fn bridge_applies_reads_at_input_phase_and_publishes_writes_at_output_phase() {
             false,
         ),
     ]);
-    let bindings = resolve_compiled_bindings(&runtime, &connection).expect("bindings");
+    let bindings =
+        resolve_compiled_bindings(&runtime.names(), &connection.points).expect("bindings");
     let mut transport = MockAdsTransport::new(vec![
         real_symbol("MAIN.Temperature"),
         real_symbol("GVL.Setpoint"),
@@ -766,53 +791,6 @@ fn bridge_applies_reads_at_input_phase_and_publishes_writes_at_output_phase() {
         Some(&Value::Real(31.0))
     );
     assert_eq!(bridge.pending_write("line1_setpoint"), None);
-}
-
-#[test]
-fn bridge_reports_writable_points_and_queues_live_writes_for_them_only() {
-    let runtime = program_with_globals(vec![
-        (
-            "line1_temp",
-            TypeId::REAL,
-            Value::Real(20.5),
-            RetainPolicy::NonRetain,
-        ),
-        (
-            "line1_setpoint",
-            TypeId::REAL,
-            Value::Real(31.0),
-            RetainPolicy::NonRetain,
-        ),
-    ]);
-    let connection = connection_with_points(vec![
-        point_config(
-            "line1_temp",
-            "MAIN.Temperature",
-            real_type(),
-            PointAccess::Read,
-            false,
-        ),
-        point_config(
-            "line1_setpoint",
-            "GVL.Setpoint",
-            real_type(),
-            PointAccess::ReadWrite,
-            false,
-        ),
-    ]);
-    let bindings = resolve_compiled_bindings(&runtime, &connection).expect("bindings");
-    let mut bridge = AdsConnectionBridge::new(bindings).expect("bridge");
-
-    assert_eq!(bridge.live_value_writable("line1_temp"), Some(false));
-    assert_eq!(bridge.live_value_writable("line1_setpoint"), Some(true));
-    assert_eq!(bridge.live_value_writable("missing"), None);
-
-    assert!(bridge.queue_live_write("line1_setpoint", Value::Real(42.0)));
-    assert_eq!(
-        bridge.pending_write("line1_setpoint"),
-        Some(Value::Real(42.0)),
-    );
-    assert!(!bridge.queue_live_write("line1_temp", Value::Real(42.0)));
 }
 
 #[test]
@@ -887,7 +865,8 @@ fn client_rejects_non_finite_real_and_lreal_before_storage_apply() {
             );
             point.mode = mode;
             let connection = connection_with_points(vec![point]);
-            let bindings = resolve_compiled_bindings(&runtime, &connection).expect("bindings");
+            let bindings =
+                resolve_compiled_bindings(&runtime.names(), &connection.points).expect("bindings");
             let symbol =
                 SymbolDescriptor::new("MAIN.Temperature", data_type.clone(), 0x4020, 0, *size)
                     .with_flag(SymbolFlag::Read)
@@ -956,7 +935,8 @@ fn read_write_binding_seeds_write_baseline_from_first_good_read() {
         PointAccess::ReadWrite,
         false,
     )]);
-    let bindings = resolve_compiled_bindings(&runtime, &connection).expect("bindings");
+    let bindings =
+        resolve_compiled_bindings(&runtime.names(), &connection.points).expect("bindings");
     let mut transport = MockAdsTransport::new(vec![real_symbol("GVL.Setpoint")]);
     transport.set_value("line1_setpoint", Value::Real(10.0), PointQuality::good(10));
     let (mut bridge, mut worker) =
@@ -1007,7 +987,8 @@ fn spawned_worker_updates_cache_and_scan_applies_snapshot_only() {
         PointAccess::Read,
         false,
     )]);
-    let bindings = resolve_compiled_bindings(&runtime, &connection).expect("bindings");
+    let bindings =
+        resolve_compiled_bindings(&runtime.names(), &connection.points).expect("bindings");
     let mut transport = MockAdsTransport::new(vec![real_symbol("MAIN.Temperature")]);
     transport.set_value("line1_temp", Value::Real(42.25), PointQuality::good(10));
     let (mut bridge, worker) =
@@ -1054,7 +1035,8 @@ fn notify_binding_subscribes_skips_poll_and_applies_at_scan_boundary() {
     );
     point.mode = UpdateMode::Notify;
     let connection = connection_with_points(vec![point]);
-    let bindings = resolve_compiled_bindings(&runtime, &connection).expect("bindings");
+    let bindings =
+        resolve_compiled_bindings(&runtime.names(), &connection.points).expect("bindings");
     let (mut bridge, mut worker) = AdsConnectionBridge::with_transport(
         MockAdsTransport::new(vec![real_symbol("MAIN.Temperature")]),
         bindings,
@@ -1115,7 +1097,8 @@ fn spawned_worker_drains_output_queue_off_scan_thread() {
         PointAccess::Write,
         false,
     )]);
-    let bindings = resolve_compiled_bindings(&runtime, &connection).expect("bindings");
+    let bindings =
+        resolve_compiled_bindings(&runtime.names(), &connection.points).expect("bindings");
     let (mut bridge, worker) = AdsConnectionBridge::with_transport(
         MockAdsTransport::new(vec![real_symbol("GVL.Setpoint")]),
         bindings,
@@ -1161,7 +1144,8 @@ fn notify_binding_resubscribes_after_symbol_version_change() {
     );
     point.mode = UpdateMode::Notify;
     let connection = connection_with_points(vec![point]);
-    let bindings = resolve_compiled_bindings(&runtime, &connection).expect("bindings");
+    let bindings =
+        resolve_compiled_bindings(&runtime.names(), &connection.points).expect("bindings");
     let (_bridge, mut worker) = AdsConnectionBridge::with_transport(
         MockAdsTransport::new(vec![real_symbol("MAIN.Temperature")]),
         bindings,
@@ -1210,7 +1194,8 @@ fn notify_binding_refresh_disconnects_before_resubscribe() {
     );
     point.mode = UpdateMode::Notify;
     let connection = connection_with_points(vec![point]);
-    let bindings = resolve_compiled_bindings(&runtime, &connection).expect("bindings");
+    let bindings =
+        resolve_compiled_bindings(&runtime.names(), &connection.points).expect("bindings");
     let (_bridge, mut worker) = AdsConnectionBridge::with_transport(
         MockAdsTransport::new(vec![real_symbol("MAIN.Temperature")]),
         bindings,
@@ -1249,7 +1234,8 @@ fn read_bindings_do_not_publish_outputs() {
         PointAccess::Read,
         false,
     )]);
-    let bindings = resolve_compiled_bindings(&runtime, &connection).expect("bindings");
+    let bindings =
+        resolve_compiled_bindings(&runtime.names(), &connection.points).expect("bindings");
     let (mut bridge, mut worker) = AdsConnectionBridge::with_transport(
         MockAdsTransport::new(vec![real_symbol("MAIN.Temperature")]),
         bindings,
@@ -1281,7 +1267,8 @@ fn symbol_version_change_revalidates_and_resolves_new_handles() {
         PointAccess::Read,
         false,
     )]);
-    let bindings = resolve_compiled_bindings(&runtime, &connection).expect("bindings");
+    let bindings =
+        resolve_compiled_bindings(&runtime.names(), &connection.points).expect("bindings");
     let (_bridge, mut worker) = AdsConnectionBridge::with_transport(
         MockAdsTransport::new(vec![real_symbol("MAIN.Temperature")]),
         bindings,
@@ -1319,7 +1306,8 @@ fn symbol_version_type_mismatch_faults_bridge() {
         PointAccess::Read,
         false,
     )]);
-    let bindings = resolve_compiled_bindings(&runtime, &connection).expect("bindings");
+    let bindings =
+        resolve_compiled_bindings(&runtime.names(), &connection.points).expect("bindings");
     let (bridge, mut worker) = AdsConnectionBridge::with_transport(
         MockAdsTransport::new(vec![real_symbol("MAIN.Temperature")]),
         bindings,
@@ -1364,7 +1352,8 @@ fn reconnect_marks_points_stale_until_backoff_allows_connect() {
         PointAccess::Read,
         false,
     )]);
-    let bindings = resolve_compiled_bindings(&runtime, &connection).expect("bindings");
+    let bindings =
+        resolve_compiled_bindings(&runtime.names(), &connection.points).expect("bindings");
     let (bridge, mut worker) = AdsConnectionBridge::with_transport(
         MockAdsTransport::new(vec![real_symbol("MAIN.Temperature")]),
         bindings,

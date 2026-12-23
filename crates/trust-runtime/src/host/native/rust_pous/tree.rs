@@ -1,7 +1,10 @@
 //! The module tree of the project's crate (specification 48 RU-22, RU-24): the files the crate is
 //! built from, from its root file through its `mod` declarations as the Rust compiler finds them,
-//! and the Rust POUs they declare, each with the path the program's generated code names it by.
-//! A module behind `#[cfg(test)]` is the crate's tests and declares no POU.
+//! and what they declare, each with the path the program's generated code names it by: the Rust POUs
+//! of a project's crate, or the block families of a library's ([`families`]). A module behind
+//! `#[cfg(test)]` is the crate's tests and declares nothing.
+
+mod families;
 
 use std::path::{Path, PathBuf};
 
@@ -10,17 +13,21 @@ use syn::ext::IdentExt as _;
 use syn::{Attribute, Ident, ImplItem, Item, ItemImpl, Type, UseTree, Visibility};
 use trust_plc_decl::{Kind, Method, Pou};
 
+use self::families::Families;
 use super::structured_text::{self, Uses};
 use super::types::{RustEnumeration, RustStructure};
 use super::{ItemSpan, RustPou, RustPouError};
+pub(in crate::native) use families::LibraryFamily;
 
-/// What the walk found: the POUs, or the errors that keep their declarations from being written.
+/// What the walk found: what the crate declares, or the errors that keep the build from using it.
 pub(super) struct Found {
     pub(super) pous: Vec<RustPou>,
     pub(super) enumerations: Vec<RustEnumeration>,
     pub(super) structures: Vec<RustStructure>,
     /// What the crate writes under `st::` (RU-38).
     pub(super) structured_text: Uses,
+    /// The block families of a library's crate, in the order of its list (RU-93).
+    pub(super) families: Vec<LibraryFamily>,
     pub(super) errors: Vec<RustPouError>,
 }
 
@@ -76,6 +83,7 @@ struct Walk<'a> {
     sequences: Vec<SequenceFound>,
     /// What the crate writes under `st::` (RU-38).
     structured_text: Uses,
+    families: Families,
     errors: Vec<RustPouError>,
 }
 
@@ -100,6 +108,7 @@ pub(super) fn walk(project: &Path, root: &Path) -> Found {
         methods: Vec::new(),
         sequences: Vec::new(),
         structured_text: Uses::default(),
+        families: Families::default(),
         errors: Vec::new(),
     };
     let children = root.parent().map(Path::to_path_buf).unwrap_or_default();
@@ -112,14 +121,8 @@ pub(super) fn walk(project: &Path, root: &Path) -> Found {
 }
 
 impl Walk<'_> {
-    /// The label of `file`: its path relative to the project, with `/`.
     fn label(&self, file: &Path) -> String {
-        let relative = file.strip_prefix(self.project).unwrap_or(file);
-        relative
-            .components()
-            .map(|part| part.as_os_str().to_string_lossy())
-            .collect::<Vec<_>>()
-            .join("/")
+        super::label(self.project, file)
     }
 
     fn error(&mut self, label: &str, span: Span, message: String) {
@@ -191,6 +194,12 @@ impl Walk<'_> {
                 {
                     self.structure(place.label, module, item);
                 }
+                Item::Struct(item)
+                    if !is_test_only(&item.attrs)
+                        && item.attrs.iter().any(trust_plc_decl::family::is_family) =>
+                {
+                    self.family(place.label, module, item);
+                }
                 Item::Struct(item) if !is_test_only(&item.attrs) => {
                     self.pou(
                         place.label,
@@ -222,6 +231,7 @@ impl Walk<'_> {
                 }
                 Item::Impl(item) if !is_test_only(&item.attrs) => {
                     self.methods(place.label, item);
+                    self.family_members(place.label, item);
                     if item.attrs.iter().any(trust_plc_decl::is_sequence) {
                         self.sequence(place.label, module, item);
                     }
@@ -230,6 +240,9 @@ impl Walk<'_> {
                     if module.path.is_empty() && matches!(used.vis, Visibility::Public(_)) =>
                 {
                     exports(&used.tree, &mut Vec::new(), &mut self.exports);
+                }
+                Item::Macro(item) if module.path.is_empty() => {
+                    self.listed_families(place.label, item);
                 }
                 _ => {}
             }
@@ -302,11 +315,7 @@ impl Walk<'_> {
             );
             return;
         }
-        let args = attribute
-            .meta
-            .require_list()
-            .map(|list| list.tokens.clone())
-            .unwrap_or_default();
+        let args = arguments(attribute);
         match read(kind, args) {
             Ok(pou) => {
                 let item = ident.unraw().to_string();
@@ -446,11 +455,7 @@ impl Walk<'_> {
         else {
             return;
         };
-        let args = attribute
-            .meta
-            .require_list()
-            .map(|list| list.tokens.clone())
-            .unwrap_or_default();
+        let args = arguments(attribute);
         match trust_plc_decl::enumeration(args, item) {
             Ok(enumeration) => self.enumerations.push(RustEnumeration {
                 enumeration,
@@ -474,11 +479,7 @@ impl Walk<'_> {
         else {
             return;
         };
-        let args = attribute
-            .meta
-            .require_list()
-            .map(|list| list.tokens.clone())
-            .unwrap_or_default();
+        let args = arguments(attribute);
         match trust_plc_decl::structure(args, item) {
             Ok(structure) => {
                 let mut path = module.path.clone();
@@ -600,11 +601,13 @@ impl Walk<'_> {
             }
         }
         self.attach_methods(&mut pous);
+        let families = self.joined_families();
         Found {
             pous: pous.into_iter().map(|(pou, _)| pou).collect(),
             enumerations,
             structures,
             structured_text: self.structured_text,
+            families,
             errors: self.errors,
         }
     }
@@ -795,6 +798,12 @@ fn exports(tree: &UseTree, prefix: &mut Vec<String>, found: &mut Vec<(Vec<String
             }
         }
     }
+}
+
+/// The arguments of `attribute`, `name = "MAX", ...`; none for one without them.
+fn arguments(attribute: &Attribute) -> TokenStream {
+    let list = attribute.meta.require_list();
+    list.map(|list| list.tokens.clone()).unwrap_or_default()
 }
 
 /// Whether the attributes hold `#[cfg(test)]`: the crate's tests, compiled only by `cargo test`.

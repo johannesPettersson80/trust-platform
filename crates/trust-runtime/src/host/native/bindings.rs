@@ -6,8 +6,9 @@ use std::path::Path;
 
 use crate::harness::SourceFile;
 
+use super::assembly::{front_of, generated_as};
 use super::emit::layer_one_library;
-use super::{cargo_build, front_of, generated_as, rust_pous, NativeError, Target};
+use super::{cargo_build, rust_pous, NativeError, ProjectBuild, Target};
 
 /// Writes the bindings of the project in `project` from its Structured Text `sources`, with the
 /// language rules `language`, into its `build/trust_st`, the text every build writes; a project
@@ -22,23 +23,39 @@ pub fn write_bindings_with_language(
     sources: &[SourceFile],
     language: trust_hir::Dialect,
 ) -> Result<(), NativeError> {
-    let krate = rust_pous::read(project).map_err(|errors| {
-        let lines: Vec<String> = errors.iter().map(ToString::to_string).collect();
-        NativeError::Compile(lines.join("\n"))
-    })?;
-    let Some(krate) = krate.filter(|krate| !krate.structured_text.is_empty()) else {
-        return Ok(());
-    };
-    let front = front_of(sources, &[], language, Some(&krate))?;
-    let target = Target::this_cpu().ok_or_else(|| {
-        NativeError::Toolchain("this computer is no target of specification 44".into())
-    })?;
-    // One text for every target and image, as the build writes it (RU-39).
-    let release = generated_as(&front, &[], target, false)?;
-    let debug = generated_as(&front, &[], target, true)?;
-    if let (Some(release), Some(debug)) = (release.layer_one, debug.layer_one) {
-        let library = layer_one_library(&release.module, &debug.module, &release.bindings);
-        cargo_build::write_layer_one(&project.join(rust_pous::BINDINGS_FOLDER), &library)?;
+    ProjectBuild::lock(project)?.write_bindings(sources, language)
+}
+
+impl ProjectBuild<'_> {
+    /// Writes the bindings under the same lock as the declarations (RU-39).
+    ///
+    /// # Errors
+    ///
+    /// As for [`write_bindings_with_language`].
+    pub fn write_bindings(
+        &self,
+        sources: &[SourceFile],
+        language: trust_hir::Dialect,
+    ) -> Result<(), NativeError> {
+        let project = self.project;
+        let krate = rust_pous::read(project).map_err(|errors| {
+            let lines: Vec<String> = errors.iter().map(ToString::to_string).collect();
+            NativeError::Compile(lines.join("\n"))
+        })?;
+        let Some(krate) = krate.filter(|krate| !krate.structured_text.is_empty()) else {
+            return Ok(());
+        };
+        let front = front_of(sources, &[], language, Some(&krate))?;
+        let target = Target::this_cpu().ok_or_else(|| {
+            NativeError::Toolchain("this computer is no target of specification 44".into())
+        })?;
+        // One text for every target and image, as the build writes it (RU-39).
+        let release = generated_as(&front, &[], target, false)?;
+        let debug = generated_as(&front, &[], target, true)?;
+        if let (Some(release), Some(debug)) = (release.layer_one, debug.layer_one) {
+            let library = layer_one_library(&release.module, &debug.module, &release.bindings);
+            cargo_build::write_layer_one(&project.join(rust_pous::BINDINGS_FOLDER), &library)?;
+        }
+        Ok(())
     }
-    Ok(())
 }

@@ -2,6 +2,7 @@
 #![allow(missing_docs)]
 mod contracts;
 mod crate_files;
+mod crates_in_place;
 mod execution_plan;
 mod execution_settings;
 mod feedback_relay;

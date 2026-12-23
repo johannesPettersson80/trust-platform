@@ -366,6 +366,10 @@ impl<P: RunnerPlatform, C> ResourcePort for RunnerHost<'_, P, C> {
         self.resource.command(CommandClass::Pause)
     }
 
+    fn pause_waits(&self) -> bool {
+        self.resource.pause_waits()
+    }
+
     fn resume_resource(&self) -> Result<(), CommandSendError> {
         self.resource.command(CommandClass::Resume)
     }
@@ -628,16 +632,12 @@ impl<P: RunnerPlatform, C: MonotonicClock> RecordsPort for RunnerHost<'_, P, C> 
     /// it (specification 11, the fault entry); a fault of a program that a restart or an online
     /// change replaced names none.
     fn fault_place(&self, site: FaultSite) -> Option<NamedPlace> {
-        if site.generation != self.platform.generation() {
+        if site.generation() != Some(self.platform.generation()) {
             return None;
         }
         let mut found = None;
         self.program.with_trace_program(&mut |image, _| {
-            found = fault_place(image, site).map(|place| NamedPlace {
-                pou: place.pou.into(),
-                file: place.file.into(),
-                line: place.line,
-            });
+            found = fault_place(image, site).map(NamedPlace::from);
         });
         found
     }

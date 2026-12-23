@@ -30,6 +30,15 @@ pub(super) enum Span {
     Ltime,
 }
 
+impl Span {
+    fn elem(self) -> Elem {
+        match self {
+            Self::Time => Elem::Time,
+            Self::Ltime => Elem::LTime,
+        }
+    }
+}
+
 /// The direction of a counter.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub(super) enum Counting {
@@ -265,30 +274,30 @@ impl StdFb {
         let input = SYMBOL_INPUT;
         let output = SYMBOL_OUTPUT;
         match self {
-            Self::Ton(_) => vec![
+            Self::Ton(span) => vec![
                 ("IN", Elem::Bool, offset_of!(Ton, IN), input),
-                ("PT", Elem::Time, offset_of!(Ton, PT), input),
+                ("PT", span.elem(), offset_of!(Ton, PT), input),
                 ("Q", Elem::Bool, offset_of!(Ton, Q), output),
-                ("ET", Elem::Time, offset_of!(Ton, ET), output),
+                ("ET", span.elem(), offset_of!(Ton, ET), output),
                 ("__LAST", Elem::LTime, offset_of!(Ton, LAST), 0),
                 ("__CALLED", Elem::Bool, offset_of!(Ton, CALLED), 0),
                 ("__PREV_IN", Elem::Bool, offset_of!(Ton, PREV_IN), 0),
             ],
-            Self::Tof(_) => vec![
+            Self::Tof(span) => vec![
                 ("IN", Elem::Bool, offset_of!(Tof, IN), input),
-                ("PT", Elem::Time, offset_of!(Tof, PT), input),
+                ("PT", span.elem(), offset_of!(Tof, PT), input),
                 ("Q", Elem::Bool, offset_of!(Tof, Q), output),
-                ("ET", Elem::Time, offset_of!(Tof, ET), output),
+                ("ET", span.elem(), offset_of!(Tof, ET), output),
                 ("__LAST", Elem::LTime, offset_of!(Tof, LAST), 0),
                 ("__CALLED", Elem::Bool, offset_of!(Tof, CALLED), 0),
                 ("__PREV_IN", Elem::Bool, offset_of!(Tof, PREV_IN), 0),
                 ("__TIMING", Elem::Bool, offset_of!(Tof, TIMING), 0),
             ],
-            Self::Tp(_) => vec![
+            Self::Tp(span) => vec![
                 ("IN", Elem::Bool, offset_of!(Tp, IN), input),
-                ("PT", Elem::Time, offset_of!(Tp, PT), input),
+                ("PT", span.elem(), offset_of!(Tp, PT), input),
                 ("Q", Elem::Bool, offset_of!(Tp, Q), output),
-                ("ET", Elem::Time, offset_of!(Tp, ET), output),
+                ("ET", span.elem(), offset_of!(Tp, ET), output),
                 ("__LAST", Elem::LTime, offset_of!(Tp, LAST), 0),
                 ("__CALLED", Elem::Bool, offset_of!(Tp, CALLED), 0),
                 ("__PREV_IN", Elem::Bool, offset_of!(Tp, PREV_IN), 0),

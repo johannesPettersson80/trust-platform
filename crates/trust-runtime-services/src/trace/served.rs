@@ -27,8 +27,23 @@ use trust_runtime_core::trace::{
 use super::requests::TraceState;
 use super::{Identity, Recorder, Tally};
 
-/// The sections ahead of the cycles: `META`, `STRS`, `SYMS`, `STAT` and the image's six tables.
-const FIXED_SECTIONS: usize = 10;
+/// The sections ahead of the cycles: `META`, `STRS`, `SYMS`, `STAT` and the image's six tables, and
+/// after them the three of its library code in a trace of version 2.
+const FIXED_SECTIONS: [u32; 13] = [
+    section::META,
+    section::STRS,
+    section::SYMS,
+    section::STAT,
+    section::IMAGE_AREAS,
+    section::IMAGE_TASKS,
+    section::IMAGE_IOBIND,
+    section::IMAGE_SYMBOLS,
+    section::IMAGE_TYPES,
+    section::IMAGE_STRINGS,
+    section::IMAGE_FAMILIES,
+    section::IMAGE_KINDS,
+    section::IMAGE_INSTANCES,
+];
 
 /// An ended recording's trace, served part by part (module docs).
 #[derive(Debug)]
@@ -43,7 +58,7 @@ pub struct ServedTrace {
     /// Each cycle's record, renamed: its length and its CRC-32.
     cycles: Vec<(usize, u32)>,
     /// The CRC-32 of each section ahead of the cycles.
-    fixed_crcs: [u32; FIXED_SECTIONS],
+    fixed_crcs: [u32; FIXED_SECTIONS.len()],
     len: usize,
     header_crc: u32,
     sha256: [u8; 32],
@@ -158,7 +173,7 @@ impl ServedTrace {
             records,
             renames,
             cycles,
-            fixed_crcs: [0; FIXED_SECTIONS],
+            fixed_crcs: [0; FIXED_SECTIONS.len()],
             len: 0,
             header_crc: 0,
             sha256: [0; 32],
@@ -206,17 +221,26 @@ impl ServedTrace {
         wanted
     }
 
+    /// How many sections come ahead of the cycles.
+    const fn fixed_sections(&self) -> usize {
+        if self.tables.library.is_some() {
+            FIXED_SECTIONS.len()
+        } else {
+            FIXED_SECTIONS.len() - 3
+        }
+    }
+
     /// The length, CRC-32, header CRC and SHA-256 of the file, once its sections are known.
     fn close(&mut self) {
         self.fixed_crcs = core::array::from_fn(|index| crc32::checksum(self.fixed(index)));
-        let count = FIXED_SECTIONS + self.cycles.len();
+        let count = self.fixed_sections() + self.cycles.len();
         let mut end = HEADER_BYTES + SECTION_ENTRY_BYTES * count;
         for index in 0..count {
             end = padded(end + self.section_len(index));
         }
         self.len = end;
         let mut crc = Crc32Stream::new();
-        crc.update(&header(self.len, count, 0)[12..]);
+        crc.update(&header(self.tables.format_version(), self.len, count, 0)[12..]);
         self.each_entry(&mut |entry| crc.update(entry));
         self.header_crc = crc.finish();
         let mut sha256 = Sha256Stream::new();
@@ -227,8 +251,9 @@ impl ServedTrace {
 
     /// Hands the file's bytes, in order, to `sink`, which takes the ones it wants.
     fn encode(&self, sink: &mut dyn Sink) {
-        let count = FIXED_SECTIONS + self.cycles.len();
-        sink.put(0, &header(self.len, count, self.header_crc));
+        let count = self.fixed_sections() + self.cycles.len();
+        let version = self.tables.format_version();
+        sink.put(0, &header(version, self.len, count, self.header_crc));
         let mut at = HEADER_BYTES;
         if sink.wants(at, SECTION_ENTRY_BYTES * count) {
             self.each_entry(&mut |entry| {
@@ -250,12 +275,12 @@ impl ServedTrace {
 
     /// Each section's entry of the section table, in order.
     fn each_entry(&self, each: &mut dyn FnMut(&[u8])) {
-        let count = FIXED_SECTIONS + self.cycles.len();
+        let count = self.fixed_sections() + self.cycles.len();
         let mut offset = HEADER_BYTES + SECTION_ENTRY_BYTES * count;
         for index in 0..count {
             let len = self.section_len(index);
             each(&section_entry(
-                Self::section_id(index),
+                self.section_id(index),
                 offset,
                 len,
                 self.section_crc(index),
@@ -264,47 +289,42 @@ impl ServedTrace {
         }
     }
 
-    const fn section_id(index: usize) -> u32 {
-        match index {
-            0 => section::META,
-            1 => section::STRS,
-            2 => section::SYMS,
-            3 => section::STAT,
-            4 => section::IMAGE_AREAS,
-            5 => section::IMAGE_TASKS,
-            6 => section::IMAGE_IOBIND,
-            7 => section::IMAGE_SYMBOLS,
-            8 => section::IMAGE_TYPES,
-            9 => section::IMAGE_STRINGS,
-            _ => section::CYCL,
-        }
+    fn section_id(&self, index: usize) -> u32 {
+        FIXED_SECTIONS[..self.fixed_sections()]
+            .get(index)
+            .copied()
+            .unwrap_or(section::CYCL)
     }
 
-    /// The bytes of a section ahead of the cycles.
+    /// The bytes of a section ahead of the cycles; none for one that the trace does not have.
     fn fixed(&self, index: usize) -> &[u8] {
-        match index {
-            0 => &self.front.meta,
-            1 => &self.front.strs,
-            2 => &self.front.syms,
-            3 => &self.front.stat,
-            4 => &self.tables.areas,
-            5 => &self.tables.tasks,
-            6 => &self.tables.iobind,
-            7 => &self.tables.symbols,
-            8 => &self.tables.types,
-            _ => &self.tables.strings,
+        let library = self.tables.library.as_ref();
+        match FIXED_SECTIONS[index] {
+            section::META => &self.front.meta,
+            section::STRS => &self.front.strs,
+            section::SYMS => &self.front.syms,
+            section::STAT => &self.front.stat,
+            section::IMAGE_AREAS => &self.tables.areas,
+            section::IMAGE_TASKS => &self.tables.tasks,
+            section::IMAGE_IOBIND => &self.tables.iobind,
+            section::IMAGE_SYMBOLS => &self.tables.symbols,
+            section::IMAGE_TYPES => &self.tables.types,
+            section::IMAGE_STRINGS => &self.tables.strings,
+            section::IMAGE_FAMILIES => library.map_or(&[], |tables| &tables.families),
+            section::IMAGE_KINDS => library.map_or(&[], |tables| &tables.kinds),
+            _ => library.map_or(&[], |tables| &tables.instances),
         }
     }
 
     fn section_len(&self, index: usize) -> usize {
-        match index.checked_sub(FIXED_SECTIONS) {
+        match index.checked_sub(self.fixed_sections()) {
             None => self.fixed(index).len(),
             Some(cycle) => self.cycles[cycle].0,
         }
     }
 
     fn section_crc(&self, index: usize) -> u32 {
-        match index.checked_sub(FIXED_SECTIONS) {
+        match index.checked_sub(self.fixed_sections()) {
             None => self.fixed_crcs[index],
             Some(cycle) => self.cycles[cycle].1,
         }
@@ -313,7 +333,7 @@ impl ServedTrace {
     /// Hands the bytes of the section `index` to `with`: a cycle's record renamed through the
     /// trace's table of names.
     fn with_section(&self, index: usize, with: &mut dyn FnMut(&[u8])) {
-        let Some(cycle) = index.checked_sub(FIXED_SECTIONS) else {
+        let Some(cycle) = index.checked_sub(self.fixed_sections()) else {
             with(self.fixed(index));
             return;
         };

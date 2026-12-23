@@ -106,6 +106,18 @@ fn the_device_descriptor_matches_the_chip_file() {
     assert_eq!(DEVICE_DESCRIPTOR.event_store_max, file.events.max_capacity);
 }
 
+/// The components that the C6 reports and admits programs by are those that its chip file lists
+/// (specification 34 Appendix H.3; specification 52 RC-41): the tools read the file, so a project is
+/// refused on the desk exactly when the chip would refuse it. Catches a component added to the
+/// firmware alone, or to the file alone.
+#[test]
+fn the_firmwares_components_are_those_of_the_chip_file() {
+    assert_eq!(
+        DEVICE_DESCRIPTOR.components,
+        chip_file().firmware.components
+    );
+}
+
 /// The device offers one program slot, not the whole application region (specification 34 §5.1 and
 /// §5.1.1 step 8; Appendix H.2): an install writes one of the two slots `application_a` and
 /// `application_b` of the chip file, each `kib = 2060`, 2,060 x 1,024 = 2,109,440 bytes, and the two

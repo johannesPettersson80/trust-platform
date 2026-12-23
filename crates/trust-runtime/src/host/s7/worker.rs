@@ -173,6 +173,7 @@ fn serve(connection: &S7Connection, shared: &Shared, mut session: Session) -> In
         if shared.stopping() {
             return Interrupt::Closing;
         }
+        session.exchanged = false;
         if let Err(interrupt) = blocks::serve(shared, &mut session) {
             return interrupt;
         }
@@ -186,6 +187,9 @@ fn serve(connection: &S7Connection, shared: &Shared, mut session: Session) -> In
             }
             due = started + connection.cycle();
         }
+        if let Err(interrupt) = session.check_idle() {
+            return interrupt;
+        }
         if reads.is_empty() && asked.elapsed() >= QUIET {
             if let Err(interrupt) = ask(shared, &mut session) {
                 return interrupt;
@@ -193,7 +197,7 @@ fn serve(connection: &S7Connection, shared: &Shared, mut session: Session) -> In
             asked = Instant::now();
         }
         let state = shared.lock();
-        let work = state.points.iter().any(|point| point.dirty) || state.blocks.has_waiting();
+        let work = state.has_writes() || state.blocks.has_waiting();
         if !work && !shared.stopping() {
             let wait = due.saturating_duration_since(Instant::now());
             if !wait.is_zero() {
@@ -257,6 +261,9 @@ fn write_handed_over(
     // What is to be written, as the program last handed it over: each point's bytes and version.
     let handed: BTreeMap<usize, (u64, Vec<u8>)> = {
         let state = shared.lock();
+        if !state.has_writes() {
+            return Ok(());
+        }
         state
             .points
             .iter()
@@ -265,9 +272,6 @@ fn write_handed_over(
             .filter_map(|(index, point)| Some((index, (point.version, point.latest.clone()?))))
             .collect()
     };
-    if handed.is_empty() {
-        return Ok(());
-    }
     let parts: Vec<_> = plan
         .writes
         .iter()

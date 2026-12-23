@@ -14,7 +14,7 @@ use trust_s7::point::PointType;
 use super::config::{Access, S7Connection};
 use super::shared::{Quality, Shared};
 use super::values;
-use crate::runtime::BoundGlobal;
+use crate::runtime::{write_noted, BoundGlobal};
 use crate::value::{EnumValue, Value};
 
 /// One point bound to the program's global.
@@ -59,6 +59,12 @@ impl Bridge {
         }
     }
 
+    /// Goes on with `bindings`, those of the connection's points to the program of an online change
+    /// (specification 11 §6.7.1).
+    pub(crate) fn rebind(&mut self, bindings: Vec<Binding>) {
+        self.bindings = bindings;
+    }
+
     /// The shared state the bridge reaches.
     pub(crate) const fn shared(&self) -> &Arc<Shared> {
         &self.shared
@@ -90,7 +96,7 @@ impl Bridge {
                     SmolStr::new(name),
                     value,
                 )));
-                put(variables, target.name(), &quality, changed.as_deref_mut());
+                give(variables, target, &quality, changed.as_deref_mut());
             }
             if binding.access == Access::Read
                 && reading.quality == Quality::Good
@@ -98,12 +104,7 @@ impl Bridge {
                     .bytes
                     .and_then(|bytes| values::decode(binding.ty, &bytes))
             {
-                put(
-                    variables,
-                    binding.target.name(),
-                    &value,
-                    changed.as_deref_mut(),
-                );
+                give(variables, &binding.target, &value, changed.as_deref_mut());
             }
         }
     }
@@ -131,44 +132,23 @@ impl Bridge {
                 changed = true;
             }
         }
-        if changed {
+        let kept_back = self.shared.lock().standstill.ends();
+        if changed || kept_back {
             self.shared.notify();
         }
     }
 }
 
-/// Writes `value` into the global `name`. A global that the program no longer declares, after an
-/// online change, is left as it is: the binding was checked when the program started. `changed`,
-/// when given, takes `name` when the write changed what the global holds (§12 item 3).
-fn put(
+/// Writes `value` into the global `target`, whose binding was checked when the program started or
+/// changed; a value that it does not take leaves it as it is. `changed`, when given, takes the
+/// global's name when the write changed what it holds (§12 item 3).
+fn give(
     variables: &mut dyn CompiledVariables,
-    name: &str,
+    target: &BoundGlobal,
     value: &Value,
     changed: Option<&mut Vec<SmolStr>>,
 ) {
-    let held = changed
-        .is_some()
-        .then(|| variables.read_named(name).ok())
-        .flatten();
-    if variables.write_named(name, value).is_err() {
-        return;
-    }
-    if let (Some(changed), Some(held)) = (changed, held)
-        && !same(&held, value)
-    {
-        changed.push(SmolStr::new(name));
-    }
-}
-
-/// Whether `held` and `written` are the same value of the global: for a quality, the same member
-/// of its enumeration, whatever name the type is given.
-fn same(held: &Value, written: &Value) -> bool {
-    match (held, written) {
-        (Value::Enum(held), Value::Enum(written)) => {
-            held.numeric_value() == written.numeric_value()
-        }
-        _ => held == written,
-    }
+    let _ = write_noted(variables, target, value, changed);
 }
 
 #[cfg(test)]

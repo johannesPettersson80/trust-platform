@@ -56,6 +56,7 @@ pub enum StableErrorCode {
     RuntimeDeploymentRefused,
     RuntimeRustFault,
     RuntimeLibraryMisuse,
+    RuntimeStackOverflow,
 }
 
 impl StableErrorCode {
@@ -112,6 +113,7 @@ impl StableErrorCode {
             Self::RuntimeDeploymentRefused => "runtime_deployment_refused",
             Self::RuntimeRustFault => "runtime_rust_fault",
             Self::RuntimeLibraryMisuse => "runtime_library_misuse",
+            Self::RuntimeStackOverflow => "runtime_stack_overflow",
         }
     }
 }
@@ -204,9 +206,10 @@ mod tests {
             RuntimeDeploymentRefused,
             RuntimeRustFault,
             RuntimeLibraryMisuse,
+            RuntimeStackOverflow,
         ];
 
-        assert_eq!(codes.len(), 49);
+        assert_eq!(codes.len(), 50);
         for (index, code) in codes.iter().copied().enumerate() {
             assert!(
                 !codes[..index].contains(&code),
@@ -271,7 +274,8 @@ mod tests {
             | RuntimeDeploymentRecordInvalid
             | RuntimeDeploymentRefused
             | RuntimeRustFault
-            | RuntimeLibraryMisuse => {}
+            | RuntimeLibraryMisuse
+            | RuntimeStackOverflow => {}
         }
     }
 

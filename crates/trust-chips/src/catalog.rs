@@ -2,7 +2,9 @@
 //! built into this crate (specification 34, TARGET-03 and Appendix H.6). A chip file without its
 //! crate is read by its adapter's tests only, until the chip joins the catalog.
 
-use crate::model::{ChipFile, Component};
+use trust_runtime_core::components::Component;
+
+use crate::model::ChipFile;
 use crate::{ChipFileError, Problem};
 
 /// The chip files of the chips whose firmware crate is in the repository, each with its name, in the

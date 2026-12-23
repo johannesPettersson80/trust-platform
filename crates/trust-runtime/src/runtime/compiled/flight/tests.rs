@@ -8,13 +8,16 @@ use smol_str::SmolStr;
 use trust_runtime_core::native::memory::Place;
 use trust_runtime_core::native::reflect::resolve_path;
 use trust_runtime_core::trace::{
-    decode, Change, ChangeKind, ChangeSource, Trace, TraceEnd, TraceOrigin,
+    decode, encode, Change, ChangeKind, ChangeSource, Trace, TraceEnd, TraceOrigin,
 };
 use trust_runtime_services::trace::requests::{TraceName, TraceState};
 
-use super::super::trace::{lock, new_traces, SharedTraces};
+use super::super::trace::{ended_trace, lock, new_traces, record_cycles, SharedTraces};
 use super::FlightSettings;
+use crate::debug::DebugControl;
 use crate::harness::TestHarness;
+use crate::io::IoAddress;
+use crate::value::Value;
 
 /// A program that counts its cycles into `count`, writes ten times the count to `level` at
 /// `%QW0`, and divides by zero in its fifth cycle; `extra` is a global that only the tests write.
@@ -43,7 +46,16 @@ fn flown(cycles: u64) -> (TestHarness, SharedTraces) {
 
 /// [`flown`], the fault's trace written into the folder `files` too.
 fn flown_into(cycles: u64, files: Option<std::path::PathBuf>) -> (TestHarness, SharedTraces) {
-    let mut harness = TestHarness::from_source(SOURCE).expect("the program builds");
+    flown_of(SOURCE, cycles, files)
+}
+
+/// [`flown_into`] of the program `source`.
+fn flown_of(
+    source: &str,
+    cycles: u64,
+    files: Option<std::path::PathBuf>,
+) -> (TestHarness, SharedTraces) {
+    let mut harness = TestHarness::from_source(source).expect("the program builds");
     let traces = new_traces();
     harness
         .runtime_mut()
@@ -74,6 +86,103 @@ fn levels(trace: &Trace) -> Vec<i16> {
         .filter(|cycle| cycle.fault.is_none())
         .map(|cycle| i16::from_le_bytes([cycle.outputs[0], cycle.outputs[1]]))
         .collect()
+}
+
+#[test]
+fn a_hold_before_a_host_fault_ends_the_trace_paused_and_rearms_flight() {
+    // RU-59. The fifth scan divides by zero after the hold. Neither the scan nor the
+    // supervisor's handling of its fault may publish a fault trace.
+    let (mut harness, flight) = flown(2);
+    let debug = DebugControl::new();
+    harness.runtime_mut().set_debug_control(debug.clone());
+    let debugger = debug.compiled().unwrap();
+    let demand = record_cycles(harness.runtime_mut(), 6);
+    for _ in 0..4 {
+        harness.cycle();
+    }
+    debugger.pause();
+    let release = std::thread::spawn(move || {
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+        while !debugger.hold_view().0 {
+            if std::time::Instant::now() >= deadline {
+                debugger.release_for_stop();
+                return false;
+            }
+            std::thread::yield_now();
+        }
+        debugger.resume();
+        true
+    });
+    let result = harness.cycle();
+    assert!(release.join().unwrap(), "the fifth scan was held");
+    assert_eq!(result.errors, [crate::error::RuntimeError::DivisionByZero]);
+    harness.runtime_mut().fault_flight();
+    let trace = ended_trace(&demand);
+    assert_eq!(trace.meta.end, TraceEnd::Paused);
+    assert_eq!(trace.cycles.len(), 4);
+    assert_eq!(levels(&trace), [10, 20, 30, 40]);
+    assert_eq!(lock(&flight).state(TraceName::Fault), TraceState::None);
+    assert!(harness.runtime().flight.is_some());
+}
+
+#[test]
+fn a_flight_recording_keeps_the_value_under_an_address_force() {
+    // RU-59. Cycle 2 leaves zero in level, but the variable force underneath is still 7.
+    // The address is released before cycle 3, the first cycle left in the fault's trace.
+    let (mut harness, traces) = flown(2);
+    let debug = DebugControl::new();
+    harness.runtime_mut().set_debug_control(debug.clone());
+    let address = IoAddress::parse("%QW0").unwrap();
+    debug.try_force_global("level", Value::LInt(7)).unwrap();
+    debug.try_force_io(address.clone(), Value::Word(0)).unwrap();
+    harness.cycle();
+    harness.cycle();
+    assert_eq!(harness.get_output("level"), Some(Value::Int(0)));
+    debug.release_io(&address);
+    for _ in 0..3 {
+        harness.cycle();
+    }
+    let trace = fault_trace(&traces);
+    assert_eq!(levels(&trace), [7, 7]);
+    assert!(matches!(
+        &trace.start.forces[0].kind,
+        ChangeKind::VariableForce { value, .. } if value == &[7, 0]
+    ));
+    let mut replay = TestHarness::from_source(SOURCE).unwrap();
+    replay.runtime_mut().set_debug_control(DebugControl::new());
+    let report = replay.runtime_mut().replay_trace(&encode(&trace)).unwrap();
+    assert!(report.matched(), "{report:?}");
+}
+
+#[test]
+fn the_kept_cycles_start_with_the_hierarchical_input_that_they_sample() {
+    // RU-59, "The flight recorder", with Appendix C, C.5. `%IX1.2.3` stays TRUE while the program clears `guard`
+    // after each read, so that `seen` is TRUE in every cycle. The fault's trace starts after the second cycle, and
+    // a replay takes the address's value from the start state. Catches one that holds the FALSE which the program
+    // left in `guard`: `seen` is then FALSE in the replay.
+    let source = SOURCE
+        .replace(
+            "extra : INT;",
+            "extra : INT;\n    guard AT %IX1.2.3 : BOOL;\n    seen AT %QX2.0 : BOOL;",
+        )
+        .replace(
+            "count := count + 1;",
+            "seen := guard;\nguard := FALSE;\ncount := count + 1;",
+        );
+    let (mut harness, traces) = flown_of(&source, 2, None);
+    harness
+        .set_direct_input("%IX1.2.3", Value::Bool(true))
+        .unwrap();
+    for _ in 0..5 {
+        harness.cycle();
+    }
+    let trace = fault_trace(&traces);
+    assert_eq!(levels(&trace), [30, 40]);
+    assert_eq!(trace.cycles[1].outputs, [40, 0, 1]);
+    let mut replay = TestHarness::from_source(&source).unwrap();
+    replay.runtime_mut().set_debug_control(DebugControl::new());
+    let report = replay.runtime_mut().replay_trace(&encode(&trace)).unwrap();
+    assert!(report.matched(), "{report:?}");
 }
 
 #[test]

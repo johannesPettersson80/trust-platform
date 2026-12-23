@@ -181,12 +181,12 @@ fn a_servers_detail_says_where_it_listens_or_gives_its_client() {
     let quiet = Carried::default();
     let history = switched_on("", 0);
     assert_eq!(
-        history.detail(LinkState::Connecting, 0, quiet, None),
+        history.detail(LinkState::Connecting, 0, quiet, None, 0),
         "listening on every interface, port 2000"
     );
     let mut history = switched_on("192.168.10.5", 0);
     assert_eq!(
-        history.detail(LinkState::Connecting, 0, quiet, None),
+        history.detail(LinkState::Connecting, 0, quiet, None, 0),
         "listening on 192.168.10.5, port 2000"
     );
     history.note(&Event::Connected(ENDS), 1_000, utc(1_000));
@@ -195,7 +195,7 @@ fn a_servers_detail_says_where_it_listens_or_gives_its_client() {
         bytes_out: 380,
     };
     assert_eq!(
-        history.detail(LinkState::Connected, 66_000, carried, None),
+        history.detail(LinkState::Connected, 66_000, carried, None, 0),
         "10.0.0.9:51000, open 1 min 5 s, 1.5 kB in, 380 B out"
     );
 
@@ -204,8 +204,26 @@ fn a_servers_detail_says_where_it_listens_or_gives_its_client() {
         history.note(&in_use(), at, utc(at));
     }
     assert_eq!(
-        history.detail(LinkState::Failed, 11_000, quiet, Some(15_000)),
+        history.detail(LinkState::Failed, 11_000, quiet, Some(15_000), 0),
         "every interface, port 2000, attempt 3, next in 4 s"
+    );
+}
+
+/// §4 item 3 and §9 (checklist G878): a server's next client waits for the program to take the 120 bytes that
+/// the last one left. Catches a server that only says that it listens while it serves nobody, and one that
+/// says it of a port that cannot listen, whose next attempt waits for no bytes.
+#[test]
+fn a_server_whose_next_client_waits_for_the_program_says_what_waits() {
+    let quiet = Carried::default();
+    let mut history = switched_on("", 0);
+    assert_eq!(
+        history.detail(LinkState::Connecting, 0, quiet, None, 120),
+        "listening on every interface, port 2000, 120 B of the last connection wait for the program"
+    );
+    history.note(&in_use(), 0, utc(0));
+    assert_eq!(
+        history.detail(LinkState::Failed, 5_000, quiet, Some(5_000), 120),
+        "every interface, port 2000, attempt 1, trying again"
     );
 }
 

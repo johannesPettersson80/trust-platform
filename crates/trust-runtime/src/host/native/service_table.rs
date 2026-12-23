@@ -55,6 +55,23 @@ pub(super) fn check_against_program(
     if services.is_empty() {
         return Ok(());
     }
+    let image = program_tables(front, model, generated, target)?;
+    let parsed = Image::parse(&image).map_err(|error| NativeError::Image(error.to_string()))?;
+    check(&parsed, services)
+}
+
+/// An image without a module that holds the areas, the variables and the types of the program of
+/// `front`, `model` and `generated` as the build writes them.
+///
+/// # Errors
+///
+/// What the tables or the image refuse as the build does.
+pub(super) fn program_tables(
+    front: &Front,
+    model: &mut Model<'_>,
+    generated: &Generated,
+    target: Target,
+) -> Result<Vec<u8>, NativeError> {
     let memory = init::starting_memory(&front.lowered, model)?;
     let mut writer = ImageWriter::new(
         target,
@@ -77,11 +94,9 @@ pub(super) fn check_against_program(
     )?;
     tables::types(&mut writer, &mut pool, model);
     writer.section(SectionId::Strings, pool.into_bytes());
-    let image = writer
+    writer
         .finish()
-        .map_err(|error| NativeError::Image(format!("{error:?}")))?;
-    let parsed = Image::parse(&image).map_err(|error| NativeError::Image(error.to_string()))?;
-    check(&parsed, services)
+        .map_err(|error| NativeError::Image(format!("{error:?}")))
 }
 
 /// Every path of every service names one elementary value of the program that is no constant, as

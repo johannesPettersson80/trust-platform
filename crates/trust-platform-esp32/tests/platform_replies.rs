@@ -48,7 +48,8 @@ fn platform() -> Platform<()> {
 
 /// The `capabilities` reply of the C6 is its descriptor and its reset, with the program format 44.1, the
 /// compiled program image (specification 44 §10.1), the cooperative resource profile, numeric contract 1, unqualified
-/// timing and the wall clock (specification 34 TARGET-06, D.2). Its maxima are the 64 MiB artifact
+/// timing and the wall clock (specification 34 TARGET-06, D.2). Its components are those of the released
+/// firmware in the order of their names, each of version 1 (Appendix H.3). Its maxima are the 64 MiB artifact
 /// and 1,024 call levels, and every other limit is `null`. Its event store holds 200 events by default and
 /// at most 200, and its application slot is one program slot, 2,060 KiB = 2,109,440 bytes
 /// (`chips/esp32c6.toml`, `[events]` and `[layout] application_a`; specification 34 §5.1.1: an install
@@ -56,7 +57,8 @@ fn platform() -> Platform<()> {
 /// (specification 34 MEM-12). A platform that the boot gave no firmware facts and no network reports
 /// both as null (TARGET-04, ARCH-12). Catches a field renamed, a maximum written as a number instead of
 /// `null`, a slot or event store of another chip, a slot that is the whole 4,120 KiB region, the wall clock left
-/// out, so that a program that calls `CURRENT_DT` is refused at install, a program memory
+/// out, so that a program that calls `CURRENT_DT` is refused at install, a component left out, so that a
+/// tool refuses a program that the chip runs, a program memory
 /// that the reply leaves out or does not take from the platform, and a reset that is not the power-on
 /// one.
 #[test]
@@ -77,6 +79,18 @@ fn the_c6_capabilities_reply_is_the_bytes_the_chip_gives_today() {
                 "numeric_contracts": ["1"],
                 "timing_evidence": "unqualified",
                 "capabilities": ["wall_clock"],
+                "components": [
+                    { "name": "analog", "version": 1 },
+                    { "name": "control", "version": 1 },
+                    { "name": "counter", "version": 1 },
+                    { "name": "debug", "version": 1 },
+                    { "name": "deploy", "version": 1 },
+                    { "name": "engine", "version": 1 },
+                    { "name": "gpio", "version": 1 },
+                    { "name": "live-values", "version": 1 },
+                    { "name": "pwm", "version": 1 },
+                    { "name": "traces", "version": 1 },
+                ],
                 "maxima": {
                     "max_artifact_bytes": 67_108_864,
                     "max_preparation_bytes": null,

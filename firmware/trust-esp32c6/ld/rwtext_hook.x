@@ -25,10 +25,16 @@
 /* The compiled cycle, the loop's scan step and observer, and the snapshot a scan publishes. */
 *(.text.*22trust_runtime_services6runner8compiled*)
 *(.text.*22trust_runtime_services6runner8observer*)
-*(.text.*22trust_runtime_services6runner11supervision*)
 *(.text.*17on_compiled_phase*)
 *(.text.*14publish_images*)
 *(.text.*13record_images*)
+
+/* The loop's supervision by function, its impl's `E` before the name: a boundary and its scan. A
+ * stop, a start, a restart and a fault's report, about 6 KB in the same module, run between scans
+ * and stay in flash. */
+*(.text.*22trust_runtime_services6runner11supervision*E9supervise*)
+*(.text.*22trust_runtime_services6runner11supervision*E13take_boundary*)
+*(.text.*22trust_runtime_services6runner11supervision*E4scan*)
 
 /* The clock a scan reads, with the base a reading extends and the allocation count, each read
  * without a critical section (as in the interpreter's list). */

@@ -1,8 +1,8 @@
 //! The language server's log (specification 14 §7.10): its own events at INFO, Salsa's query
-//! events only when `RUST_LOG` names `salsa`.
+//! events only when `RUST_LOG` names `salsa`, and nothing lost but the log when nobody reads it.
 
 use std::io::{BufRead, BufReader, Read, Write};
-use std::process::{Command, Stdio};
+use std::process::{Child, Command, Stdio};
 
 use serde_json::{json, Value};
 
@@ -32,9 +32,23 @@ fn read_message(reader: &mut impl BufRead) -> Option<Value> {
     serde_json::from_slice(&body).ok()
 }
 
-/// The log of a session with `RUST_LOG` set to `rust_log`, or unset: the server initializes,
-/// lists the symbols of an open document, which runs its analysis, and is shut down.
+/// The log of a session with `RUST_LOG` set to `rust_log`, or unset.
 fn log_of_a_session(rust_log: Option<&str>) -> String {
+    let mut child = session(rust_log, Stdio::piped());
+    let mut log = String::new();
+    child
+        .stderr
+        .take()
+        .expect("its stderr")
+        .read_to_string(&mut log)
+        .expect("the log");
+    let _ = child.wait();
+    log
+}
+
+/// A server that logs to `log` and has had a session: it initialized, listed the symbols of an open
+/// document, which runs its analysis, and was told to end.
+fn session(rust_log: Option<&str>, log: impl Into<Stdio>) -> Child {
     let mut command = Command::new(
         std::env::var_os("CARGO_BIN_EXE_trust-lsp")
             .expect("Cargo must provide trust-lsp binary while executing integration tests"),
@@ -46,7 +60,7 @@ fn log_of_a_session(rust_log: Option<&str>) -> String {
     let mut child = command
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
+        .stderr(log)
         .spawn()
         .expect("the trust-lsp binary");
     let mut stdin = child.stdin.take().expect("its stdin");
@@ -99,15 +113,18 @@ fn log_of_a_session(rust_log: Option<&str>) -> String {
         }
     }
     send(&mut stdin, &json!({ "jsonrpc": "2.0", "method": "exit" }));
-    let mut log = String::new();
     child
-        .stderr
-        .take()
-        .expect("its stderr")
-        .read_to_string(&mut log)
-        .expect("the log");
-    let _ = child.wait();
-    log
+}
+
+#[test]
+fn a_server_whose_log_nobody_reads_serves_its_session() {
+    // Specification 14 §7.10: a line that cannot be written is dropped. The log's pipe is closed before the
+    // server starts, so its first line already finds it closed. Catches the panic 'failed printing to
+    // stderr: Broken pipe', which ended the thread that logged.
+    let (reader, log) = std::io::pipe().expect("a pipe");
+    drop(reader);
+    let status = session(None, log).wait().expect("the server ends");
+    assert!(status.success(), "{status:?}");
 }
 
 #[test]

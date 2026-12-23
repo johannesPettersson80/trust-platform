@@ -2,6 +2,7 @@
 
 pub mod doc_commands;
 pub mod fake_chip;
+pub mod stack;
 pub mod tls_control;
 
 use std::path::PathBuf;

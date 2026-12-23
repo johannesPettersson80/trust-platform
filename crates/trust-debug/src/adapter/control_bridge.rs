@@ -4,7 +4,7 @@
 
 use std::collections::VecDeque;
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64};
 use std::sync::{Arc, Mutex};
 use std::thread;
 
@@ -119,26 +119,8 @@ impl DebugControlServer {
         // When the last snapshot arrived, as the runtime binary keeps it: `fleet.topology` shows the
         // simulator's I/O live from it (Devices & Connections, specification 47).
         let io_snapshot_seen_ms = Arc::new(AtomicU64::new(0));
-        let (io_tx, io_rx) = std::sync::mpsc::channel();
-        program.debug.set_io_sender(io_tx);
-        {
-            let io_snapshot = io_snapshot.clone();
-            let io_snapshot_seen_ms = io_snapshot_seen_ms.clone();
-            thread::spawn(move || {
-                for snapshot in io_rx {
-                    if let Ok(mut guard) = io_snapshot.lock() {
-                        *guard = Some(snapshot);
-                        io_snapshot_seen_ms.store(
-                            std::time::SystemTime::now()
-                                .duration_since(std::time::UNIX_EPOCH)
-                                .map(|duration| duration.as_millis() as u64)
-                                .unwrap_or(0),
-                            Ordering::Relaxed,
-                        );
-                    }
-                }
-            });
-        }
+        let slot = (Arc::clone(&io_snapshot), Arc::clone(&io_snapshot_seen_ms));
+        program.debug.set_local_io_slot(slot.0, slot.1);
         let events = Arc::new(Mutex::new(VecDeque::new()));
         let (event_tx, event_rx) = std::sync::mpsc::channel();
         program.debug.set_runtime_sender(event_tx);

@@ -70,6 +70,32 @@ To change the program anyway, send the reload again with `accept_broken_bindings
 `/reload --accept-broken-bindings`). The result then lists the broken bindings, and the HMI
 shows them as "not in running program" until you deploy the HMI updated for the new program.
 
+## When the change breaks a link
+
+The runtime's links name variables of the program: the MQTT mappings of `io.toml`
+and the points of `s7.toml`, `enip.toml`, `ads.toml` and `opcua_client.toml`. A
+runtime refuses an online change whose program no longer has such a variable, or
+gives it a type that the link does not take, and the running program goes on with
+its links. The refusal says which one:
+
+```text
+the changed program does not fit the runtime's links: s7.toml: connection 'press1':
+point 'speed': the program declares no global 'speed'
+```
+
+Keep the variable, or change the link's file first and restart the runtime with
+both. A change that fits needs nothing: every link goes on with the changed
+program's variables, without a new connection. A `DINT` in place of the `INT` that
+an MQTT mapping names takes the larger values from the change on. An EtherNet/IP
+point is the exception: its type is the tag's, so another type needs a restart.
+
+## When the change removes an input or an output
+
+The devices of `io.toml` and a board's lines go on. An output whose variable the changed
+program no longer has keeps its level, on or off, until a stop or a fault gives it its value of
+`[[io.safe_state]]`, or the runtime starts the program anew. Switch an output off in the
+running program before you remove it.
+
 ## Editor Path
 
 Humans usually take the same loop through:

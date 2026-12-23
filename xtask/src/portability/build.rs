@@ -1,5 +1,5 @@
 //! The reference firmware's single build configuration, with local paths normalized.
-use super::firmware::Firmware;
+use super::{firmware::Firmware, sizes::Sizes};
 use anyhow::{ensure, Context, Result};
 use std::{env, fs, path::Path, process::Command};
 use trust_chips::{Catalog, Family};
@@ -110,6 +110,10 @@ pub(super) fn firmware(root: &Path, firmware: &Firmware, report: &str) -> Result
     let parent = artifacts.report.parent().context("report has no folder")?;
     configuration["firmware_folder"] =
         super::firmware_folder::write(&crate_dir, chip, &elf, &parent.join("firmware"))?.into();
+    let map = fs::read(&artifacts.map).context("read the linker's map")?;
+    let sizes = Sizes::read(&String::from_utf8_lossy(&map), &elf, &firmware.ram)?;
+    configuration["sizes"] = sizes.json(&firmware.sizes);
+    eprintln!("{}", sizes.table());
     // The C6's boot-time stack paint reaches static data above the stack window, so the same rule
     // the linker guard asserts is checked here from the linked sections (specification 34, D.2).
     if firmware.family == Family::Esp32 {
@@ -117,7 +121,12 @@ pub(super) fn firmware(root: &Path, firmware: &Firmware, report: &str) -> Result
         configuration["stack"] = super::elf::c6_stack_region(&sections)?;
     }
     configuration["status"] = "linked".into();
-    super::write_report(report, configuration)
+    super::write_report(report, configuration)?;
+    // The limits are the released firmware's: a bench build holds its bench features too.
+    if features.is_none() {
+        sizes.check(&firmware.name, &firmware.sizes)?;
+    }
+    Ok(())
 }
 
 fn flags(

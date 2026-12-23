@@ -60,6 +60,10 @@ pub mod control;
 pub(crate) mod datetime {
     pub(crate) use trust_runtime_core::datetime::*;
 }
+/// The components of this computer's runtime, and what a project's configuration may need of them.
+#[cfg(feature = "full")]
+#[path = "host/components.rs"]
+pub mod components;
 /// Debugging and tracing support.
 #[cfg(feature = "full")]
 #[path = "host/debug/mod.rs"]
@@ -251,8 +255,8 @@ mod runtime;
 #[cfg(feature = "full")]
 pub use runtime::{
     Access, BoundGlobal, CompiledDebugger, CompiledRuntime, CompiledState, CompiledVariable,
-    Located, NamedVariable, PathError, ProgramRead, ProgramWrite, RestartMode, RetainPolicy,
-    RetainSnapshot, RuntimeBuilder, RuntimeMetadata, View, Walk,
+    Located, NamedVariable, PathError, ProgramNames, ProgramRead, ProgramWrite, RestartMode,
+    RetainPolicy, RetainSnapshot, RuntimeBuilder, RuntimeMetadata, View, Walk,
 };
 
 #[cfg(not(feature = "full"))]

@@ -2,6 +2,7 @@
 //! refusals of trust-runtime's driver. A refusal names the key and the reason; no reason holds a
 //! password, a user name or a broker's user information (specification 32 §3).
 
+use alloc::collections::BTreeSet;
 use alloc::format;
 use alloc::vec;
 use alloc::vec::Vec;
@@ -171,7 +172,7 @@ pub struct Mapping {
 }
 
 /// A mapping's direction, as the PLC sees it.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub enum MappingDirection {
     /// `read`: the broker's value to the PLC.
     Read,
@@ -201,7 +202,20 @@ impl MqttParams {
     ///
     /// The first key that breaks a rule, with the reason: the first of [`MqttParams::refusals`].
     pub fn from_json(text: &str) -> Result<Self, ParamsError> {
-        let (params, mut refusals) = check(text);
+        Self::from_json_with_overlaps(text, &mut BTreeSet::new())
+    }
+
+    /// Reads the parameters as [`Self::from_json`] does. An online change needs the position
+    /// of every overlapping point in its list to name the mappings that do not fit.
+    ///
+    /// # Errors
+    ///
+    /// The first refusal, as for [`Self::from_json`].
+    pub fn from_json_with_overlaps(
+        text: &str,
+        overlaps: &mut BTreeSet<(MappingDirection, usize)>,
+    ) -> Result<Self, ParamsError> {
+        let (params, mut refusals) = check(text, overlaps);
         match params {
             Some(params) => Ok(params),
             None => Err(refusals.remove(0)),
@@ -216,7 +230,7 @@ impl MqttParams {
     /// taken.
     #[must_use]
     pub fn refusals(text: &str) -> Vec<ParamsError> {
-        check(text).1
+        check(text, &mut BTreeSet::new()).1
     }
 
     /// Whether the driver reads inputs: always without `mappings`, and with them only when it has
@@ -231,6 +245,15 @@ impl MqttParams {
     #[must_use]
     pub fn output_enabled(&self) -> bool {
         self.mappings.is_none() || !self.output_points.is_empty()
+    }
+
+    /// Whether the driver exchanges variables by `mappings`, whose storage may lie past the
+    /// program's own process image (specification 32 §5).
+    #[must_use]
+    pub fn maps_variables(&self) -> bool {
+        self.mappings
+            .as_ref()
+            .is_some_and(|mappings| !mappings.is_empty())
     }
 
     /// The topics the driver subscribes to: none without inputs, `topic_in` in raw mode, and each
@@ -271,7 +294,10 @@ impl MqttParams {
 
 /// The parameters of `text` when no rule refuses them, and every refusal, in the order of the
 /// rules ([`MqttParams::refusals`]).
-fn check(text: &str) -> (Option<MqttParams>, Vec<ParamsError>) {
+fn check(
+    text: &str,
+    overlaps: &mut BTreeSet<(MappingDirection, usize)>,
+) -> (Option<MqttParams>, Vec<ParamsError>) {
     let map = match parse_root(text) {
         Ok(map) => map,
         Err(error) => return (None, vec![error]),
@@ -324,8 +350,8 @@ fn check(text: &str) -> (Option<MqttParams>, Vec<ParamsError>) {
     let stale_after_ms = kept(root.integer("stale_after_ms", fewest, most), refused)
         .map(|value| value.filter(|&limit| limit > 0));
     let mappings = kept(mappings(&root), refused);
-    let input_points = kept(points::input_points(&root), refused);
-    let output_points = kept(points::output_points(&root), refused);
+    let input_points = kept(points::input_points(&root, overlaps), refused);
+    let output_points = kept(points::output_points(&root, overlaps), refused);
     let sparkplug = kept(sparkplug::params(&root), refused);
     if let (Some(Some(_)), Some(inputs), Some(outputs)) =
         (&sparkplug, &input_points, &output_points)

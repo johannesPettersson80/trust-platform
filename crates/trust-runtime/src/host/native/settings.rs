@@ -1,9 +1,9 @@
 //! The project's build settings in its settings file, `trust-lsp.toml` (specification 14): `[build]
 //! debug`, which chooses the image it compiles into (specification 44 §13.2), `[build]
 //! embed_source`, whether the image holds the sources' text (§5.3), `[signing] key`, the
-//! key a deployed image is signed with (§5.11), and `[project] vendor_profile`, which chooses the
+//! key a deployed image is signed with (§5.11), `[project] vendor_profile`, which chooses the
 //! language rules the program is compiled under and so its conversion rules (specification 07
-//! §2.10).
+//! §2.10), and a library's `[native] crate`, the folder of its Rust code (specification 48 RU-90).
 
 use std::path::{Path, PathBuf};
 
@@ -30,6 +30,18 @@ struct SettingsFile {
     /// The PLC whose rules `trust-runtime build` compiles the program with.
     #[serde(default)]
     project: ProjectSection,
+    /// The Rust code of a library, which `trust-runtime build` compiles into the program of each
+    /// project that selects the library.
+    #[serde(default)]
+    native: NativeSection,
+}
+
+#[derive(Default, Deserialize, JsonSchema)]
+struct NativeSection {
+    /// The folder of the library's Cargo crate, relative to the library's folder and inside it.
+    /// Absent: the library has no Rust code.
+    #[serde(rename = "crate")]
+    folder: Option<String>,
 }
 
 #[derive(Default, Deserialize, JsonSchema)]
@@ -100,6 +112,18 @@ fn settings_file(root: &Path) -> Result<SettingsFile, NativeError> {
 /// that is not a Boolean.
 pub fn debug_hooks(root: &Path) -> Result<bool, NativeError> {
     Ok(settings_file(root)?.build.debug.unwrap_or(true))
+}
+
+/// The settings file of the library in folder `root` and the folder that its `[native] crate` names
+/// (specification 48 RU-90); none for a library without Rust code.
+///
+/// # Errors
+///
+/// [`NativeError::Settings`] when the settings file cannot be read, is not TOML, or has a `crate` that
+/// is no text.
+pub(super) fn library_crate(root: &Path) -> Result<Option<(PathBuf, String)>, NativeError> {
+    let folder = settings_file(root)?.native.folder;
+    Ok(settings_path(root).zip(folder))
 }
 
 /// The language rules the project in folder `root` is analyzed and compiled under (specification
@@ -229,6 +253,8 @@ mod tests {
                 "build",
                 "build.debug",
                 "build.embed_source",
+                "native",
+                "native.crate",
                 "project",
                 "project.vendor_profile",
                 "signing",

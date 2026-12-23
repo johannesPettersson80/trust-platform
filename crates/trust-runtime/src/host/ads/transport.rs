@@ -155,5 +155,16 @@ pub trait AdsTransport {
         request: AdsSubscribeRequest,
     ) -> Result<AdsSubscription, AdsTransportError>;
     fn drain_notifications(&mut self) -> Result<Vec<AdsNotificationSample>, AdsTransportError>;
+
+    /// Queued notifications must be drained even while a point settles. A transport that polls
+    /// for changes instead skips those points and takes their settling reads as its baseline.
+    fn drain_while_settling(
+        &mut self,
+        _settling: &std::collections::BTreeMap<String, u64>,
+        _reads: &[AdsReadResult],
+    ) -> Result<Vec<AdsNotificationSample>, AdsTransportError> {
+        self.drain_notifications()
+    }
+
     fn symbol_version(&mut self) -> Result<u32, AdsTransportError>;
 }

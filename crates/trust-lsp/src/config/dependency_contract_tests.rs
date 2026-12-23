@@ -474,6 +474,32 @@ fn dependency_resolver_reports_case_insensitive_source_conflict() {
 }
 
 #[test]
+fn a_second_folder_of_a_visiting_dependency_is_a_conflict_before_a_cycle() {
+    let project = DependencyProject::new("nested-conflict");
+    let first = project.mkdir("first");
+    let second = project.mkdir("second");
+    project.mkdir("independent");
+    project.write(
+        "first/trust-lsp.toml",
+        "[dependencies]\n' driver ' = '../second'\n",
+    );
+
+    let config = project.config("[dependencies]\nDriver = 'first'\nOther = 'independent'\n");
+    let issue = dependency_issue(&config, "L003", "driver").expect("two sources");
+    assert_eq!(
+        issue.message,
+        format!(
+            "Dependency 'driver' resolves to conflicting sources: {} and {}",
+            first.display(),
+            second.display()
+        )
+    );
+    assert_eq!(config.dependency_resolution_issues.len(), 1);
+    assert_eq!(config.libraries.len(), 1);
+    assert_eq!(config.libraries[0].name, "Other");
+}
+
+#[test]
 fn dependency_resolver_reports_diamond_version_conflict() {
     let project = DependencyProject::new("diamond-version");
     for path in ["deps/a", "deps/b", "deps/core"] {

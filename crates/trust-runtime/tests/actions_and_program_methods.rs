@@ -185,7 +185,7 @@ VAR_INPUT
 END_VAR
     IsOne := text = '1';
 END_METHOD
-METHOD Tally : INT
+METHOD PRIVATE Tally : INT
 VAR_STAT
     calls : INT := 100;
 END_VAR

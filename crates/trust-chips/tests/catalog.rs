@@ -113,15 +113,20 @@ fn the_esp32c6_file_describes_the_chip_of_appendix_d2() {
     assert_eq!(usb_pins, ["GPIO12", "GPIO13"]);
     assert_eq!(chip.firmware.crate_dir, "firmware/trust-esp32c6");
     assert_eq!(chip.firmware.bin, "trust-esp32c6");
-    // Appendix H.3: the components the C6 bench measured; the U5A9 holds the engine alone.
+    // Appendix H.3: the components compiled into the C6's firmware.
     assert_eq!(
         chip.firmware.components,
         [
             Component::Engine,
+            Component::Gpio,
+            Component::Analog,
+            Component::Counter,
+            Component::Pwm,
             Component::Control,
             Component::LiveValues,
             Component::Debug,
-            Component::Deploy
+            Component::Deploy,
+            Component::Traces,
         ]
     );
 }
@@ -176,7 +181,18 @@ fn the_stm32u5a9_file_describes_the_chip_of_appendix_d5() {
     assert_eq!(chip.gpio.reserved.len(), 5);
     assert_eq!(chip.firmware.crate_dir, "firmware/trust-stm32u5a9");
     assert_eq!(chip.firmware.bin, "trust-stm32u5a9");
-    assert_eq!(chip.firmware.components, [Component::Engine]);
+    // Appendix H.3: the U5A9's firmware keeps no program store, so no `deploy`.
+    assert_eq!(
+        chip.firmware.components,
+        [
+            Component::Engine,
+            Component::Gpio,
+            Component::Control,
+            Component::LiveValues,
+            Component::Debug,
+            Component::Traces,
+        ]
+    );
 }
 
 #[test]
@@ -210,21 +226,35 @@ fn the_files_record_what_was_measured_on_the_owners_chips() {
 #[test]
 fn a_component_names_the_chips_whose_firmware_holds_it() {
     let catalog = catalog();
-    // Appendix H.3: every chip in the catalog holds the engine; the C6's bench measured the control
-    // requests and Live Values (18 October 2026), and debugging and program loading with online
-    // change (24 October 2026), which the U5 firmware does not serve yet. Catches a chip offered for
-    // a component its firmware lacks, or one left out for a component it holds.
-    assert_eq!(
-        catalog.chips_with(Component::Engine),
-        ["esp32c6", "stm32u5a9"]
-    );
-    assert_eq!(catalog.chips_with(Component::Control), ["esp32c6"]);
-    assert_eq!(catalog.chips_with(Component::LiveValues), ["esp32c6"]);
-    assert_eq!(catalog.chips_with(Component::Debug), ["esp32c6"]);
-    assert_eq!(catalog.chips_with(Component::Deploy), ["esp32c6"]);
-    for component in Component::ALL.into_iter().skip(5) {
-        assert!(
-            catalog.chips_with(component).is_empty(),
+    // Appendix H.3: both firmwares hold the engine, the digital lines, the control requests, Live
+    // Values, debugging and the traces; the C6's alone the analog, counter and PWM lines and program
+    // loading. No chip holds one of the others. Catches a chip offered for a component its firmware
+    // lacks, or one left out for a component it holds.
+    let both = [
+        Component::Engine,
+        Component::Gpio,
+        Component::Control,
+        Component::LiveValues,
+        Component::Debug,
+        Component::Traces,
+    ];
+    let c6 = [
+        Component::Analog,
+        Component::Counter,
+        Component::Pwm,
+        Component::Deploy,
+    ];
+    for component in Component::ALL {
+        let expected: &[&str] = if both.contains(&component) {
+            &["esp32c6", "stm32u5a9"]
+        } else if c6.contains(&component) {
+            &["esp32c6"]
+        } else {
+            &[]
+        };
+        assert_eq!(
+            catalog.chips_with(component),
+            expected,
             "{}",
             component.name()
         );
@@ -238,18 +268,27 @@ fn the_component_words_are_the_closed_list_of_appendix_h3() {
         words,
         [
             "engine",
+            "net",
+            "serial",
+            "can",
+            "ethernet-frames",
+            "opcua-stack",
+            "gpio",
+            "analog",
+            "counter",
+            "pwm",
             "control",
             "live-values",
             "debug",
             "deploy",
             "access",
+            "traces",
+            "identify",
             "discovery",
-            "communication",
             "web-hmi",
-            "modbus-rtu",
-            "ethercat",
-            "opcua",
-            "ads",
+            "opcua-server",
+            "ads-server",
+            "mesh",
             "cloud",
             "observability",
             "openot",
@@ -257,10 +296,17 @@ fn the_component_words_are_the_closed_list_of_appendix_h3() {
         ]
     );
     // Each word reads back as its component in a chip file.
+    let (before, _) = U5A9.split_once("[firmware.sizes]").expect("the sizes");
+    let (_, after) = U5A9.split_once("[sources]").expect("the sources");
     for component in Component::ALL.into_iter().skip(1) {
-        let text = U5A9.replace(
-            "components = [\"engine\"]",
-            &format!("components = [\"engine\", \"{}\"]", component.name()),
+        let name = component.name();
+        let listed = before.replace(
+            "components = [\"engine\", \"gpio\", \"control\", \"live-values\", \"debug\", \"traces\"]",
+            &format!("components = [\"engine\", \"{name}\"]"),
+        );
+        let limits = "{ flash_kib = 1, ram_kib = 1 }";
+        let text = format!(
+            "{listed}[firmware.sizes]\nengine = {limits}\n{name} = {limits}\n\n[sources]{after}"
         );
         let chip = ChipFile::parse("stm32u5a9", &text).expect("a valid file");
         assert_eq!(chip.firmware.components, [Component::Engine, component]);

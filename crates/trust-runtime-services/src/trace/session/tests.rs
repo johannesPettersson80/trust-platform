@@ -4,7 +4,7 @@
 use alloc::vec::Vec;
 
 use trust_runtime_core::deployment::sha256;
-use trust_runtime_core::trace::{CycleFault, TraceEnd};
+use trust_runtime_core::trace::{CycleFault, CycleFaultSite, TraceEnd};
 
 use super::super::tests::{identity, image, ms, read_in_parts, sizes};
 use super::super::{Budget, FlightRecorder, ServedTrace};
@@ -23,8 +23,10 @@ fn faults_trace(cycles: u64) -> (ServedTrace, Vec<u8>) {
         recorder.outputs(&[0, 0, 0, 0]);
         let fault = (cycle + 1 == cycles).then_some(CycleFault {
             code: 4,
-            pou: 1,
-            statement: 7,
+            site: CycleFaultSite::Scan {
+                pou: 1,
+                statement: 7,
+            },
         });
         flight.end_cycle(fault);
     }

@@ -67,7 +67,7 @@ package "ESP32-C6 firmware (the STM32U5A9 runs CODE in place from flash)" as chi
     admission --> loader : boot / restart (Booted, format Image)
     loader --> codeRegion
     loader --> cycle : CompiledCycle::start (cold),\nwith_retain, warm restart\nfrom the checkpoint
-    runner --> cycle : run_scan(now, deadline, observer)
+    runner --> cycle : run_scan(now, deadline, observer);\nbetween scans one operation of each\nfamily of library code (NX-27)
     cycle --> kernel : scan(now, task hooks)
     kernel --> module : Entry::call(Cx)
     module ..> kernelFunctions : Cx::api (interface version 5)
@@ -90,10 +90,13 @@ package "Computer: trust-runtime run (specification 44 §8.8)" as hostPkg #Laven
     component "Flight recorder (runtime/compiled/flight.rs, RU-59)\nFlightSession: two recordings of n cycles, armed at\nstart, restart and online change, fed beside the\nrecording on demand; a hand-over's start state is\ntaken after the scan; the fault's trace goes to TraceSlot" as hostFlight
     component "Replay (runtime/compiled/replay.rs, spec 48 RU-60)\nsimulator.replay before the first cycle: the recorded\nmemory, then each recorded cycle's tasks on its input\nimage (ResourceCycle::replay_scan); outputs compared" as hostReplay
     component "Retain writer thread (retain/writer.rs, spec 11 §6.7)\nwrites a due image: temporary file, fsync,\nrename, folder fsync; one write at a time" as hostRetainWriter
+    component "CommunicationWorker (runtime/communication_worker.rs,\nNX-27 and NX-33): one thread per resource runs the\noperations of the program's library code between its\nexchange points, each within the watchdog's timeout" as hostWorker
     hostImage --> hostRuntime
     hostTrust ..> hostRuntime : admits at load and\nat each online change
     hostRunner --> hostRuntime
     hostRuntime --> cycle : the same CompiledCycle,\nhost ports
+    hostRuntime --> hostWorker : lends the library code,\nquiesces it at an exchange point
+    hostRunner --> hostWorker : its hang supervisor declares an\noperation that does not return
     hostRuntime --> hostDebugger : hold port, published state
     hostControl --> hostDebugger : debug operations
     hostRuntime --> hostServices : DebugSnapshot.compiled

@@ -15,6 +15,7 @@ const CLIENT: u32 = 3;
 const CLIENTS: u32 = 7;
 const LINE: u32 = 9;
 const BACKUP: u32 = 10;
+const CELL: u32 = 11;
 
 /// A global of type `type_index` at 100 of its area.
 fn global(type_index: u32) -> SymbolRecord {
@@ -40,7 +41,8 @@ fn global(type_index: u32) -> SymbolRecord {
 /// - 9, `Line`, a function block: `__BASE`, a `TcpClient`, at 0, a `Station`, `First`, at 8, and an
 ///   alias of a property, `Shown`, of its first client, at 16, 64 bytes;
 /// - 10, `Backup`, a function block that extends one with a private `Client`: that one, at 0, and its
-///   own `Client`, at 8, 16 bytes.
+///   own `Client`, at 8, 16 bytes;
+/// - 11, `Plant.Cell`, a function block with the client that its method `Run` keeps in `VAR_STAT`, 8 bytes.
 fn image() -> Vec<u8> {
     sample_with_library(
         |library| {
@@ -77,6 +79,14 @@ fn image() -> Vec<u8> {
                     base: NONE,
                     size: 16,
                     members: vec![("Client", CLIENT, 0, 0), ("Client", CLIENT, 8, 0)],
+                    ..LibraryType::default()
+                },
+                LibraryType {
+                    name: "Plant.Cell",
+                    kind: type_kind::FUNCTION_BLOCK,
+                    base: NONE,
+                    size: 8,
+                    members: vec![("__STAT::Plant.Cell::Run::Client", CLIENT, 0, 0)],
                     ..LibraryType::default()
                 },
             ]);
@@ -130,6 +140,26 @@ fn a_path_leads_to_a_part_of_its_variable() {
     ] {
         let found = (100..164).find_map(|target| at(steps, target));
         assert_eq!(found, None, "{steps}");
+    }
+}
+
+/// Specification 44 §5.7: a method's `VAR_STAT` is a step under its name in the image, whose owner may lie
+/// in a namespace. Catches a program that is refused because its path is cut at the namespace's `.`.
+#[test]
+fn a_path_leads_into_a_methods_static_variables() {
+    let bytes = image();
+    let image = Image::parse(&bytes).unwrap();
+    let types = Types::of(&image).unwrap();
+    let at = |steps| {
+        part_at(&types, &global(CELL), steps, 100).map(|part| (part.type_index, part.offset))
+    };
+    assert_eq!(at(".__STAT::Plant.Cell::Run::Client"), Some((CLIENT, 100)));
+    for steps in [
+        ".__STAT::Plant.Cell::Run",
+        ".__STAT::Cell::Run::Client",
+        ".Client",
+    ] {
+        assert_eq!(at(steps), None, "{steps}");
     }
 }
 

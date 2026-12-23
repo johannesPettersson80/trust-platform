@@ -6,16 +6,21 @@
 //! The tests need the toolchain of specification 44 §4.6 at `TRUST_TOOLCHAIN`.
 
 use trust_runtime::harness::SourceFile;
+use trust_runtime::io::IoAddress;
 use trust_runtime::native::{
     build, load, Device, HostCode, NativeProgram, Options, ScanHooks, Target, Toolchain,
 };
 use trust_runtime::value::{Duration, Value};
 use trust_runtime_core::error::RuntimeError;
+use trust_runtime_core::memory::Generation;
 use trust_runtime_core::native::image::{Image, StmtRecord, SymbolRecord, NONE};
 use trust_runtime_core::native::memory::{
     pou_symbol, read_place, symbol_place, write_place, Place, ProgramMemory, StopFrame,
 };
 use trust_runtime_core::native::stop::Stop;
+use trust_runtime_services::live_values::{
+    apply::compiled_hold_end, ForcedVarTarget, LiveValueQueues, PendingVarTarget, WriteSink,
+};
 
 /// `Main` calls the instance `c` of `Counter`, whose body calls the function `Twice`. In the first
 /// scan `count` is 0, so `Twice(1)` doubles 1 into 2, `count` is 2 and `total` 2.
@@ -48,13 +53,13 @@ total := c.count;
 END_PROGRAM
 ";
 
-fn program(hooks: bool, name: &str) -> NativeProgram<'static, HostCode> {
+fn program(source: &str, hooks: bool, name: &str) -> NativeProgram<'static, HostCode> {
     let toolchain =
         Toolchain::find().expect("TRUST_TOOLCHAIN names the toolchain of specification 44 §4.6");
     let host = Target::this_cpu().expect("a computer target");
     let work = trust_test_support::unique_temp_path(&format!("trust-native-{name}"));
     let built = build(
-        &[SourceFile::new(SOURCE)],
+        &[SourceFile::new(source)],
         &Options {
             target: host,
             hooks,
@@ -70,6 +75,8 @@ fn program(hooks: bool, name: &str) -> NativeProgram<'static, HostCode> {
         task_stack: 1 << 20,
         max_statements: 1_000,
         trusted_keys: &[],
+        components: &trust_runtime_core::components::Component::ALL,
+        wall_clock: true,
     };
     let image: &'static [u8] = Box::leak(built.image.into_boxed_slice());
     let mut program = load(image, &device).expect("the image loads");
@@ -155,7 +162,7 @@ impl ScanHooks for Recorder {
 /// without them, a frame variable outside its frame, and a POU symbol a variable's lookup finds.
 #[test]
 fn a_debug_image_names_its_pous_and_their_frame_variables() {
-    let program = program(true, "debugger-symbols");
+    let program = program(SOURCE, true, "debugger-symbols");
     let image = program.image();
     let (twice_index, twice) = symbol(&image, "@TWICE");
     assert_eq!(twice.area, 0);
@@ -185,7 +192,7 @@ fn a_debug_image_names_its_pous_and_their_frame_variables() {
 /// a stop that the program does not see.
 #[test]
 fn a_breakpoint_holds_the_scan_with_its_call_stack_and_frame_variables() {
-    let mut program = program(true, "debugger-stop");
+    let mut program = program(SOURCE, true, "debugger-stop");
     let image = program.image();
     let target = statement(&image, "doubled := n * 2;");
     let call = statement(&image, "count := Twice(count + 1);");
@@ -232,7 +239,7 @@ fn a_breakpoint_holds_the_scan_with_its_call_stack_and_frame_variables() {
 /// that stops or names its frames.
 #[test]
 fn a_release_image_never_stops_and_names_no_frames() {
-    let mut program = program(false, "debugger-release");
+    let mut program = program(SOURCE, false, "debugger-release");
     let image = program.image();
     assert!(image.header().is_release());
     assert!(image.find_symbol("@TWICE").is_none());
@@ -244,4 +251,163 @@ fn a_release_image_never_stops_and_names_no_frames() {
         .expect("the scan runs");
     assert!(recorder.seen.is_empty());
     assert_eq!(program.value("MAIN.TOTAL"), Some(Value::Int(2)));
+}
+
+/// Apply the requests at the first statement, as the runner does when the debugger resumes.
+#[derive(Default)]
+struct Hold {
+    requests: LiveValueQueues,
+    refused: Vec<RuntimeError>,
+}
+
+impl WriteSink for Hold {
+    fn refused(&mut self, _: &str, error: &RuntimeError, _: Duration) {
+        self.refused.push(error.clone());
+    }
+}
+
+impl ScanHooks for Hold {
+    fn on_stop(&mut self, stop: &mut Stop<'_>) -> Result<(), RuntimeError> {
+        stop.arm(false, &|_| false);
+        let mut requests = std::mem::take(&mut self.requests);
+        compiled_hold_end(&mut requests, Generation::FIRST, stop, Duration::ZERO, self)
+    }
+}
+
+fn address(text: &str) -> IoAddress {
+    IoAddress::parse(text).expect("an address")
+}
+
+/// Specification 44 §5.6 and §13.2. The integer spells a NaN, changing just the top byte of
+/// 1.0 makes infinity, and 2 names neither mode. Each refusal must leave the entire binding
+/// unchanged and let the next request and the held statement run.
+#[test]
+fn a_hold_refuses_invalid_address_writes_without_faulting_the_scan() {
+    let source = "
+TYPE MODE : (Idle, Run); END_TYPE
+PROGRAM Main
+VAR
+    Temp AT %ID1.2.3 : REAL;
+    Flow AT %ID0 : REAL;
+    State AT %MW4 : MODE;
+    Ready AT %IX6.0 : BOOL;
+    Good : BOOL;
+END_VAR
+Good := Temp = REAL#2.0 AND Flow = REAL#1.0 AND State = MODE#Idle AND Ready;
+END_PROGRAM";
+    let mut program = program(source, true, "held-address-checks");
+    for (at, bits) in [("%ID1.2.3", 0x4000_0000), ("%ID0", 0x3f80_0000)] {
+        program
+            .write_address(&address(at), Value::DWord(bits))
+            .unwrap();
+    }
+    let mut hold = Hold::default();
+    for (at, value) in [
+        ("%ID1.2.3", Value::LInt(2_143_289_345)),
+        ("%IB3", Value::Byte(0x7f)),
+        ("%MB4", Value::Byte(2)),
+        ("%IX6.0", Value::Bool(true)),
+    ] {
+        hold.requests
+            .try_enqueue_io_write(address(at), value)
+            .unwrap();
+    }
+    program.arm(true, &|_| true);
+    program.scan(Duration::ZERO, &mut hold).expect("resume");
+    let finite = RuntimeError::IoDriver("typed REAL process-image value must be finite".into());
+    assert_eq!(
+        hold.refused,
+        [
+            finite.clone(),
+            finite,
+            RuntimeError::IoDriver("process-image value 2 is not declared by enum MODE".into()),
+        ]
+    );
+    assert_eq!(program.value("MAIN.GOOD"), Some(Value::Bool(true)));
+    assert_eq!(
+        program.read_address(&address("%ID1.2.3")),
+        Ok(Value::DWord(0x4000_0000))
+    );
+    assert_eq!(
+        program.read_address(&address("%ID0")),
+        Ok(Value::DWord(0x3f80_0000))
+    );
+    assert_eq!(program.read_address(&address("%MW4")), Ok(Value::Word(0)));
+    program
+        .scan(Duration::from_millis(10), &mut hold)
+        .expect("next sample");
+    assert_eq!(program.value("MAIN.GOOD"), Some(Value::Bool(true)));
+}
+
+/// Specification 44 §13.2 and §13.3. A named force beats a write of 3 to its address. Both
+/// bytes of 16#1234 reach the input before forcing bit 0 of the high byte gives 16#1334. The next
+/// sample must see the same inputs even with no forces applied again.
+#[test]
+fn a_held_write_or_force_reaches_the_input_area_and_the_next_sample() {
+    let source = "
+TYPE Halves : STRUCT OVERLAP
+    whole AT %B0 : WORD;
+    bytes AT %B0 : ARRAY[0..1] OF BYTE;
+END_STRUCT
+END_TYPE
+PROGRAM Main
+VAR
+    Level AT %IB1 : USINT;
+    Fed AT %IB4 : Halves;
+    Delay AT %ID1.2.3 : TIME;
+    Mark AT %MW0 : INT;
+    Saw : USINT;
+    WordSeen : WORD;
+    Waited : TIME;
+END_VAR
+Saw := Level;
+WordSeen := Fed.whole;
+Waited := Delay;
+END_PROGRAM";
+    let mut program = program(source, true, "held-bound-inputs");
+    let mut hold = Hold::default();
+    let queues = &mut hold.requests;
+    queues
+        .try_enqueue_io_write(address("%IB1"), Value::Byte(3))
+        .unwrap();
+    let delay = Value::Time(Duration::from_millis(1_500));
+    for (name, value) in [("Main.Delay", delay.clone()), ("Main.Mark", Value::Int(9))] {
+        queues
+            .try_upsert_var_write(PendingVarTarget::Global(name.into()), value)
+            .unwrap();
+    }
+    for (name, value) in [
+        ("Main.Level", Value::USInt(7)),
+        ("Main.Fed.whole", Value::Word(0x1234)),
+    ] {
+        queues
+            .try_upsert_forced_var(ForcedVarTarget::Global(name.into()), value)
+            .unwrap();
+    }
+    queues
+        .try_upsert_forced_io(address("%IX5.0"), Value::Bool(true))
+        .unwrap();
+    program.arm(true, &|_| true);
+    for at in [0, 10] {
+        program
+            .scan(Duration::from_millis(at), &mut hold)
+            .expect("the scan");
+        assert!(hold.refused.is_empty(), "{:?}", hold.refused);
+        assert_eq!(program.value("MAIN.SAW"), Some(Value::USInt(7)));
+        assert_eq!(program.value("MAIN.WORDSEEN"), Some(Value::Word(0x1334)));
+        assert_eq!(program.value("MAIN.WAITED"), Some(delay.clone()));
+        assert_eq!(program.read_address(&address("%IB1")), Ok(Value::Byte(7)));
+        assert_eq!(
+            program.read_address(&address("%IW4")),
+            Ok(Value::Word(0x1334))
+        );
+        assert_eq!(
+            program.read_address(&address("%ID1.2.3")),
+            Ok(Value::DWord(1_500))
+        );
+        assert_eq!(program.read_address(&address("%MW0")), Ok(Value::Word(9)));
+        let mut inputs = [0; 6];
+        assert!(program.read(trust_plc_abi::AREA_INPUTS, 0, &mut inputs));
+        assert_eq!(inputs, [0, 7, 0, 0, 0x34, 0x13]);
+    }
 }

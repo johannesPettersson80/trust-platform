@@ -592,11 +592,8 @@ pub fn write_opcua_client_point_values(
     session.read().disconnect();
     validate_opcua_result_cardinality("write", values.len(), statuses.len())?;
     for (point, status) in values.iter().map(|(point, _)| point).zip(statuses) {
-        if !status.is_good() {
-            return Err(RuntimeError::ControlError(
-                format!("OPC UA node '{}' write returned {status}", point.node_id).into(),
-            ));
-        }
+        opcua_write_answer(point, status)
+            .map_err(|why| RuntimeError::ControlError(why.message.into()))?;
     }
     Ok(())
 }
@@ -640,8 +637,8 @@ fn parse_node_id(text: &str) -> Result<::opcua::types::NodeId, RuntimeError> {
         .map_err(|_| RuntimeError::ControlError(format!("invalid OPC UA node id '{text}'").into()))
 }
 
-#[cfg(feature = "opcua-wire")]
-fn value_from_opcua_variant(
+/// The value of a node, `variant`, as a point of `data_type` takes it.
+pub(crate) fn value_from_opcua_variant(
     data_type: OpcUaDataType,
     variant: OpcUaVariant,
 ) -> Result<Value, RuntimeError> {

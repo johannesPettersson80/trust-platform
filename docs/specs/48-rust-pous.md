@@ -44,7 +44,31 @@
   sources and their lock (RU-06, RU-20, RU-41 to RU-44, RU-79, RU-90 to RU-92), as specification 52
   RC-20 asks, decided under the owner's delegation of that day. 0.21, 18 December 2026: library code
   in Rust, a block family's declaration, records, calls, budgets and staging bounds, and its tests
-  (RU-93 to RU-97), under the same delegation.
+  (RU-93 to RU-97), under the same delegation. 0.22, 23 December 2026: calls through function
+  pointers count for the rule on recursion (RU-18), no crate's library takes a name by which the
+  checks know another crate, and these checks hold for a library of any crate type (RU-20), and
+  in-outs and references stand in structures and lists of the crate (RU-29), under the same
+  delegation. 0.23, 23 December 2026: what counts as `unsafe` code and in which files the build
+  looks for it (RU-20, RU-43), which cargo configuration a build takes (RU-10, RU-75), and no copy
+  in the place of a crate that the SDK is built from (RU-12), under the same delegation. 0.24, 22
+  December 2026: the build finds the members that library code names, and the kernel alone finds a
+  misuse (RU-93, RU-95, RU-97); a member's type names its family and whether it is optional, and a
+  method receives its records and its context apart (RU-93 to RU-95), under the same delegation.
+  0.25, 22 December 2026: what the attributes of a block family take and refuse, exactly (RU-93 to
+  RU-95), under the same delegation. 0.26, 22 December 2026: a changing `static` of a WebAssembly
+  module is read from the linker's map, so that a project with several constant tables in Rust
+  builds for that target too (RU-45). 0.27, 22 December 2026: what the build refuses in a library's
+  crate and in how its families belong together (RU-90, RU-93), that no crate uses what the SDK
+  keeps for generated code (RU-20), that a refusal of library code names the library (RU-45), and
+  where the build lists the budgets of library code (RU-96), under the same delegation. 0.28, 23
+  December 2026: cargo gets the crates that the joined lock pins and no others, from the folders of
+  whoever pins them (RU-10, RU-75, RU-91), and a crate of the project without a Rust POU settles what
+  two libraries lock otherwise (RU-92), under the same delegation. 0.29, 23 December 2026: a module
+  has no constant that holds addresses, on any target (RU-13), and the build names who uses one
+  (RU-45); a measured time counts every file that the program's Rust code comes from (RU-48); a
+  replay gives back whole what a link wrote (RU-60); what two locks select for one crate (RU-92); and
+  the SDK's staging and its test kernel come with step 3 of specification 52 (RU-95, RU-97), under
+  the same delegation.
 - **Owns:** Rust as a language of truST projects: Rust functions, function blocks and programs that
   run in the scan; projects written in Rust whose Structured Text configuration is generated
   (Rust-first projects); Rust services that run beside a runtime; the SDK crates; how the build
@@ -215,9 +239,10 @@ project it is required and holds the configuration too (§14.2). Its schema is A
 **RU-08.** The crate is a library (`[lib]`, crate type `rlib`), edition 2024, without a
 `[[bin]]`. It depends on `trust-plc` at exactly the version of the truST release that builds it
 (`trust-plc = "=0.42.0"` for truST 0.42.0); `trust-runtime new` and Create Project write that line,
-and the build refuses another version with the version it needs. The crate's root carries
-`#![cfg_attr(not(test), no_std)]` and `#![forbid(unsafe_code)]`; the build refuses a crate without
-them, naming the line to add.
+and the build refuses another version with the version it needs. For `trust-plc.workspace = true`
+the build checks the requirement in `[workspace.dependencies]`, also for a library's crate (RU-90).
+The crate's root carries `#![cfg_attr(not(test), no_std)]` and `#![forbid(unsafe_code)]`.
+The build refuses a crate without them, naming the line to add.
 
 **RU-09. Dependencies.** The crate may depend on other crates, from crates.io or vendored into the
 project (`cargo vendor`), with `Cargo.lock` committed. Every crate of the scan crate graph keeps
@@ -230,11 +255,16 @@ the toolchain bundle carries their sources, reviewed with each release (§16), a
 `unsafe` is the interface crate's (specification 44 §6.9). A crate that does not build for one of
 the project's targets fails the build for that target (§18).
 
-**RU-10. The lock.** The build uses `Cargo.lock` as it lies: it never changes the lock and never
-resolves a version on its own. It pins the graph to the project's lock and the libraries' locks and
-then compiles with `--frozen` (RU-92). A build without network uses the vendored sources or the
-cargo cache; a build that would need to download and cannot fails, naming the crate and
-`cargo vendor`.
+**RU-10. The lock.** The build uses `Cargo.lock` as it lies, beside the project's crate or, for a
+crate of a cargo workspace, beside the workspace's manifest, where cargo writes it: it never changes
+the lock and never resolves a version on its own. It pins the graph to the project's lock and the
+libraries' locks and then compiles with `--frozen` (RU-92). It downloads nothing: it takes a crate from the folders of
+downloaded crates that the project's cargo configuration names, as `cargo vendor` prints it (RU-75), and
+fails when none of them holds the crate, naming the crate and `cargo vendor`.
+A crate below a workspace is a member when the workspace's `members` name it or when the root package
+or a member takes it by its path, directly or through other such crates, as cargo has it.
+For a member the build ignores a lock beside it. Any other crate keeps its own lock, also when it
+lies below the workspace's folder.
 
 ### 4.3 The SDK
 
@@ -260,7 +290,9 @@ verified (specification 24, "Publishing the SDK's crates"; `trust-sim` joins whe
 toolchain bundle (§16) carries the sources of the SDK a program is built with: `trust-plc` and
 `trust-plc-macros` with the crates they are built from. The build always compiles the bundle's copy:
 the project's `Cargo.toml` names the version, the build patches those crates to the bundle's sources,
-and a project builds without crates.io when its other dependencies are vendored. `trust-service`,
+and a project builds without crates.io when its other dependencies are vendored. A copy of one of
+them that the project's cargo configuration puts in its place, as the list `paths` does, is refused,
+naming the crate and where the copy lies. `trust-service`,
 `trust-runtime-client` and `trust-sim` are not in the bundle: a service and a machine test are built
 with the user's own Rust (RU-61, RU-58), which takes them from crates.io. A user's own `cargo` resolves the same version
 from crates.io for rust-analyzer and `cargo test` (§16.3). The SDK's crates name each other at the
@@ -281,7 +313,8 @@ example that needs a running runtime or service is compiled and not run (`no_run
 **RU-90. A library's crate.** A library carries its code as a Cargo crate in its own folder, which
 its `trust-lsp.toml` names, relative to the library's root, as `[native] crate = "<folder>"`
 (specification 52 RC-20). The crate is part of the library: it is versioned, copied and pinned with
-the library's Structured Text (specification 14, "Dependency graph, trust, and lock integrity").
+the library's Structured Text (specification 14, "Dependency graph, trust, and lock integrity"). So
+the build follows links and refuses a folder outside the library's, and one without a `Cargo.toml`.
 - **Which crates the build compiles:** the crate of every library the project selects, the libraries
   its `[dependencies]` name and the libraries they depend on, whether or not the project has a crate
   of its own. A library without `[native]` has no Rust.
@@ -292,27 +325,35 @@ the library's Structured Text (specification 14, "Dependency graph, trust, and l
   The build refuses a crate that breaks one of these, naming the library, the crate and the rule,
   and for `trust-plc` the version it has.
 - **What it holds:** the block families of the library (specification 44 §8.11), declared as §4.5
-  says, which generated layer 3 calls (RU-42). It calls no Structured Text, and it is no Rust POU. RU-09 holds for its
-  dependencies.
+  says, which generated layer 3 calls (RU-42). It calls no Structured Text, and it is no Rust POU:
+  the build refuses a Rust POU, or a type declared for Structured Text, in a library's crate, and a
+  block family in a project's. RU-09 holds for its dependencies.
 - **The order:** the project's dependencies list the libraries (specification 44 NX-23) in the order
   of their names in lower case, compared byte by byte, each library once, whether the project names
-  it or another library depends on it.
+  it or another library depends on it. Two libraries whose names differ in case alone would have no
+  order: they are two sources of one dependency, which the build refuses (specification 14).
 
-**RU-91. Sources.** A build needs no network for a library's crate (RU-75). Its folder holds,
-beside the crate's `Cargo.toml`, the crate's `Cargo.lock` and, in `vendor/`, the sources of every
+**RU-91. Sources.** A build needs no network for a library's crate (RU-75). The crate takes its
+`Cargo.lock` from the folder RU-10 names. Its own folder holds, in `vendor/`, the sources of every
 crate that lock pins from a registry or a git repository, as `cargo vendor` writes them, with their
 checksum files.
 - **One replacement for each source:** the build assembles in its own folder one directory of
-  sources for crates.io and one for each git repository and reference, from the project's vendored
-  sources (RU-10) and the libraries', holding each version of each crate once, and one replacement
-  configuration that every cargo command of the build uses. A crate that the project's lock pins
-  and no vendored folder holds is taken from the cache of the build's own cargo home (RU-75) when it
-  is there: a registry crate's archive checked against the pinned checksum, a git crate's sources
-  taken at the pinned full commit. Else the build fails as RU-10 says. A library's
-  crates always come from its own folder.
-- **One content for each version:** two copies of one version of one crate from one source whose
-  checksum files differ fail the build, naming the crate, the version and both folders, whichever
-  lock settles that crate (RU-92).
+  sources for each registry and one for each git repository and reference, from the project's
+  vendored sources (RU-10) and the libraries', and one replacement configuration that every cargo
+  command of the build uses. They hold each crate that the joined lock pins (RU-92) once, and no
+  other, so that cargo can choose no other. A crate comes from a folder of whoever's lock pins it, the
+  project or a library; when none of these holds it, the build fails as RU-10 says, and for a library
+  it names the library, whose author can add the crate.
+- **The files that were vendored:** the build takes the files that a crate's checksum file lists, and
+  compares each with its checksum. A file that differs, or a list without the crate's files, fails the
+  build, naming the file: a changed crate belongs into a folder of its own, which `[patch]` names.
+- **One content for each version:** two copies of one version of one crate from one source fail the
+  build when their checksum files give one file two checksums, naming the crate, the version and both
+  folders. A file that only one of them lists is no difference: another version of `cargo vendor`
+  leaves other files out.
+- **A git repository's crate:** `cargo vendor` writes no commit beside its copy of one, and the lock
+  has no checksum of it. So the build takes the copy of the crate's name and version, and cannot see
+  that a lock was updated without a new `cargo vendor`.
 - **The bundle's crates:** the SDK's crates and the crates.io crates the bundle carries for it
   (RU-74) are always the bundle's: the build never takes them from a vendored folder.
 
@@ -320,7 +361,9 @@ checksum files.
 (RU-10). It makes the lock of the scan crate graph in its own folder (RU-43) in two stages.
 1. **The pins.** It reads the project's `Cargo.lock`, when the project has a crate, and each
    library crate's `Cargo.lock`, leaving out development dependencies and the crates that are always
-   the bundle's (RU-91). A pin is a crate's name, source and version, with its checksum from a
+   the bundle's (RU-91). The build matches each dependency by package name, source and version
+   requirement, taking these from the workspace when the crate inherits the dependency.
+   A pin is a crate's name, source and version, with its checksum from a
    registry or its full commit from a git repository, whose source is its address and the reference
    the manifest asks for.
     - Two pins of one crate from a registry whose versions cargo treats as one (they agree up to
@@ -333,19 +376,29 @@ checksum files.
       with the requirements that already select it, and for a git source supplies every crate the
       graph needs from it. Otherwise the build refuses, naming the
       crate or the source, both pins and the libraries whose locks name them, and says that a crate
-      of the project that depends on the crate at the version it chooses settles it (RU-06).
+      of the project that depends on the crate at the version it chooses settles it (RU-06). That
+      crate needs no Rust POU: beside the crate of a library, the build takes the project's either way.
+    - Two pins of one version with two checksums are refused whatever the project pins: one of them is
+      not the registry's crate.
     - Each lock's selections are kept: the crate that each non-development dependency of a locked
       crate resolves to, replaced only by the project's pin that settles a disagreement.
+    - Two locks can select different versions of one dependency for the same crate, where its
+      requirement takes several of them. Then the project's selection counts for the whole graph. Two
+      libraries' that differ are refused, naming the crate, the dependency, the versions and the
+      libraries, and saying that a dependency of the project's crate on that crate settles it.
+    - A dependency that a manifest, a `[patch]` or `paths` gives a folder is taken from that folder,
+      whatever a lock says of it.
 2. **The graph.** It writes a lock of the chosen pins and lets the bundle's cargo complete it,
    offline, in its own folder for the generated package, which adds the generated and path packages
-   and the dependencies between them. It then compares the completed lock with the chosen pins:
-    - a crate from a registry or a git repository that no pin names, or with another version,
-      checksum or commit than its pin, fails the build, naming the crate and the crate of the graph
-      that needs it, and so does a crate of the bundle resolved to another copy than the bundle's;
-    - a dependency of a locked crate that resolves to another crate than its lock's selection (kept
-      or replaced as stage 1 says) fails the build the same way, before anything compiles;
-    - the accepted lock is then fixed: every later cargo command of the build, the compilation and
-      the audit's reading included, runs with `--frozen`, so none can change it.
+   and the dependencies between them. A pin that does not meet what a crate asks for fails the build
+   here, with cargo's report and the libraries' pins that the project's replace. The build then
+   compares the completed lock with the one that it wrote, before anything compiles:
+    - a crate that gets another crate of a registry or a git repository than its lock's selection
+      (kept or replaced as stage 1 says), with another version, checksum or commit, fails the build,
+      naming both: a lock beside a manifest is out of date. So does a crate of the bundle resolved to
+      another copy than the bundle's (RU-12);
+    - the accepted lock is then fixed: every later cargo command of the build runs with `--frozen`,
+      so none can change it.
 
 The image's crate table holds each crate once, by its name, version and kind of source
 (specification 44 §5.12). The build refuses a graph with two crates that the table cannot tell
@@ -378,30 +431,34 @@ pub struct Client;
 
 #[members(kind = Client)]
 impl Client {
-    pub const ENABLE: In<bool> = In::new("Enable");
-    pub const PORT: In<u16> = In::new("Port");
-    pub const CONNECTED: Out<bool> = Out::new("Connected");
-    pub const TX: Buf = Buf::new("TxBuffer");
+    pub const ENABLE: In<Sockets, bool> = In::new("Enable");
+    pub const PORT: In<Sockets, u16> = In::new("Port");
+    pub const CONNECTED: Out<Sockets, bool> = Out::new("Connected");
+    pub const TX: Buf<Sockets> = Buf::new("TxBuffer");
+    pub const RESULT: Optional<Out<Sockets, u32>> = Optional::new("SockResult");
 }
 
 impl Family for Sockets {
     type Shared = Listeners;
     type Instance = Socket;
 
-    fn exchange<const KINDS: u64>(cx: &mut Exchange<'_, Self, KINDS>) -> Result<(), Fault> {
+    fn exchange<const KINDS: u64>(
+        records: &mut RecordsMut<'_, Self>,
+        cx: &mut Exchange<'_, Self>,
+    ) -> Result<(), Fault> {
         for id in cx.instances() {
             if KINDS & Self::CLIENT != 0 && cx.kind(id) == Self::CLIENT {
-                let enabled = cx.read(id, Client::ENABLE)?;
-                cx.record_mut(id).wanted = u8::from(enabled);
+                records.record_mut(id).wanted = u8::from(cx.read(id, Client::ENABLE)?);
             }
         }
         Ok(())
     }
-    // operation, renumber, stop and retire likewise; convert only with `converts_from`.
+    // operation, renumber, stop and retire likewise.
 }
 ```
 
-- **What it declares:**
+- **What it declares**, with the attributes that stand below `#[trust_family]` on a `pub` type
+  without generic parameters:
   - `name`: the family's name, not empty and unique in its library, the second field of
     `FAMILIES`; the first is the library's name in its `trust-lsp.toml`;
   - `version`: the version of its records (specification 52 RC-24), from 1, and with
@@ -409,84 +466,124 @@ impl Family for Sockets {
   - `max_instances`: the most instances it serves, when it has a limit, such as Comm's 1,000; the
     build refuses a program with more, naming the family, the count and the limit (NX-24);
   - `#[kinds]`: 1 to 64 distinct kinds, each the qualified name of a function block type that the
-    library's Structured Text declares. A kind's number is its place in this list (NX-24), whether
+    library's own Structured Text declares; the build refuses one that the project or another library
+    declares, and names its file. A kind's number is its place in this list (NX-24), whether
     the program has an instance of it or not. No kind derives from another kind of any family, and
     no two families claim one kind (NX-34);
   - `#[needs]`: each system family its code calls and the oldest version of it that the code
-    needs, for the whole family or for one kind (`#[needs(Server: net = 2)]`). The build gathers
-    them from the families and kinds the program instantiates, the highest version of each, as the
-    image's needs, which the next part of step 2 of specification 52 records and checks (§7);
+    needs, for the whole family or for one kind (`#[needs(Server: net = 2)]`), by the name of its
+    component (specification 34 Appendix H.3) with `_` for each `-`, such as `ethernet_frames`; the
+    build refuses a name that is no system family's. The build gathers them from the families and
+    kinds the program instantiates, the highest version of each, as the image's needs (specification
+    44 §5.15), and refuses a target that does not implement them (specification 52 RC-43);
   - `#[budget]` and `#[stages]` (RU-96).
-- **Its members:** an `impl` with `#[members(kind = ...)]` names the members of one kind that the
-  exchange uses, each as a constant: `In<T>` for a member it reads, `Out<T>` for an output or an
-  internal variable it also writes (NX-26), with `T` the Rust type of the member's IEC type (§6.2),
-  and `Buf` for an in-out member `ARRAY[*] OF BYTE`, such as Comm's buffers (specification 49 §2
-  item 5). `optional` in place of `new` names a member that only a type derived from the kind has,
-  as SysSocket's blocks have `SockResult` beside Comm's members (specification 52 RC-23). The build
+- **Its members:** an `impl` with `#[members(kind = ...)]`, one for each kind, names the members of
+  the kind that the exchange uses, each once and as a constant, and holds nothing else: `In<F, T>`
+  for a member it reads, `Out<F, T>`
+  for an output or an internal variable it also writes (NX-26), with `F` the family and `T` the Rust
+  type of the member's IEC type (§6.2), and `Buf<F>` for an in-out member `ARRAY[*] OF BYTE`, such as
+  Comm's buffers (specification 49 §2 item 5). For a member of an enumeration or a subrange, `T` is
+  the Rust type of its base type, and for an array of several dimensions an array of arrays, the
+  first dimension outermost. A number that the exchange writes to such a member is checked first: one
+  that the enumeration does not declare or that lies outside the subrange ends the call as a mistake
+  of the library, and nothing is written (specification 44 NX-26). `Optional<...>` around one of them
+  names a member that
+  only a type derived from the kind has, as SysSocket's blocks have `SockResult` beside Comm's
+  members (specification 52 RC-23): the compiler refuses its use before the code has asked whether
+  the instance has it (RU-95). The build
   reads these declarations from the crate's sources, as it reads a Rust POU's (RU-24), and checks
   them against the library's Structured Text and the program's types. It refuses, naming the
   family, the kind and the member:
   - a member that the kind does not have, unless it is optional;
-  - an optional member that the kind or a type of the program derived from it has with another
-    type or section;
   - a `T` that is not the member's type;
   - an `Out` that names an input, an in-out member or a constant, or a `Buf` that names anything
     but an in-out `ARRAY[*] OF BYTE`.
 
-  So a library whose code and declarations disagree fails its build, not its run. These constants
-  are the only way library code names a member.
-- **Its methods:** `exchange`, `renumber`, `operation`, `stop` and `retire`, and `convert` exactly
-  when the family declares `converts_from`. The build refuses a family without one of them, and a
-  type with `#[trust_family]` that `families!` does not list.
+  It checks every kind that a family declares, also one that the program has no instance of. So a
+  library whose code and declarations disagree fails its build, not its run. An optional
+  member that a block has with another type or section is not the library's but the program's own,
+  such as a variable `SockResult : BOOL` in a block that a program derives from Comm's
+  (specification 49 §14 item 2): library code meets that block as one without the member, and the
+  build warns, naming the block and the member. These constants
+  are the only way library code names a member. The build finds the number of each of them in every
+  type that the program's instances have (specification 44 NX-25) and writes these numbers into
+  generated layer 3, so that no scan searches for a name. A constant that the build has not read
+  would take another member's number, so the compiler proves that there is none: `#[members]` leaves
+  the text of its declaration in the compiled crate, and generated layer 3 compares it with the text
+  of what the build has read. An attribute that is imported under another name, or an `impl` that a
+  macro writes, therefore fails the build.
+- **Its methods:** `exchange`, `renumber`, `operation`, `stop` and `retire`, which the compiler asks
+  of every family. `convert` is the one method of a trait of its own, `Converts`, which a family
+  implements exactly when it declares `converts_from`: the compiler refuses the one without the
+  other.
+- **How they belong together:** the generated code names a family's type by its path from the crate's
+  root, which is `pub` as a Rust POU's is (RU-22), and a crate gives a type's name to one family. The
+  build refuses a type with `#[trust_family]` that `families!` does not list or that this path does
+  not reach; a name in the list that no such type has, or that stands there twice; two families of
+  one type name or one `name`; an `impl` with `#[members]` of a family or a kind that the crate
+  does not have, or of a kind whose members another `impl` names; and a kind without such an `impl`.
+  The list is the macro by its path `trust_plc::families!`: a crate, also a project's, may have a
+  macro `families!` of its own.
 
 **RU-94. Its records.** `Family::Shared` and `Family::Instance` derive `State` of `trust-plc`, a
-sealed trait that only its derive implements. A `State` type is a `#[repr(C)]` structure whose
-fields are integers, `f32`, `f64`, the SDK's `Handle` (a `#[repr(transparent)]` `u32`), fixed
-arrays of these and other `State` types, with no padding anywhere, which the derive checks field by
-field. So any bytes are a value of the type, and bytes that are all zero are the starting state
+trait that library code implements only through its derive; `()` is the shared record of a family
+that has none. A `State` type is a structure with `#[repr(C)]` alone, without generic parameters,
+whose fields are integers, `f32`, `f64`, the SDK's `Handle` (a `#[repr(transparent)]` `u32`), fixed
+arrays of these and other `State` types, with no padding between or behind them: its compile fails
+for another field and for a gap, which the author fills with a field of its own. So any bytes are a
+value of the type, and bytes that are all zero are the starting state
 (NX-23). The build takes each record's size as the target compiles it and one alignment for both,
 the larger of theirs, 1, 2, 4 or 8, for `FAMILIES`; the SDK finds each record at NX-23's offsets.
 Only the interface crate (specification 44 §6.9) turns the kernel's bytes into records, and it lends
 at most one mutable borrow of a record at a time, so library code holds no `unsafe` (RU-20).
 
 **RU-95. The calls.** Generated layer 3 turns each call of the kernel into a call of one method,
-with a context that lends what that call may use, for the call only (NX-25). Every context gives the
-number of instances, their identifiers in the order of NX-24, each instance's kind as its bit, and
-the runtime's monotonic time when the call began; `instances()` walks them all in that order,
-whatever their kinds.
+with the family's records and a context that lends what that call may use, for the call only (NX-25).
+Every context gives `instances()`, the family's instances in the order of NX-24, whatever their
+kinds; `kind(id)`, an instance's kind as its bit; `now_ns()`, the runtime's monotonic time when the
+call began; and `fault` (below). A record can keep an instance's number, and `instance(number)`
+gives the instance back, or none for a number that no instance has.
 
-| Method | The kernel's call | Its context also gives |
-|---|---|---|
-| `exchange` | the exchange (NX-26), `call` bits 0 and 1 | the records to read and write; `read` of a member and `write` of an `Out`; `buffer`, which binds an instance's `Buf` for the call to a token with its length, read and written by byte ranges; `stage`; `wake`; `continues`, the instance of the running program that an online change continued in an instance, or none; whether this is the first exchange since a start or since an online change; the cycle's logical time |
-| `renumber` | the exchange with `call` bit 2 (NX-26, NX-29) | the new program's records to read and write; `continues`; `close`, which stages a handle of the family's own in form 4 |
-| `operation` | the operation (NX-27) | the records to read and write; the reasons for the call; `deadline` and `more`; the system families |
-| `stop` | the lifecycle's Stop (NX-29) | the records to read; `stage`; at a stop, a restart or a removal, the system families |
-| `retire` | the lifecycle's Retire (NX-29) | the records to read; the instance it retires; `stage` |
-| `convert` | the lifecycle's Convert (NX-29) | the new program's records to read and write; the running program's records as bytes, with their version; `continues` |
+| Method | The kernel's call | Its records | Its context also gives |
+|---|---|---|---|
+| `exchange` | the exchange (NX-26), `call` bits 0 and 1 | to read and write | `read` of a member and `write` of an `Out`; `member` (below); `buffer`, which binds an instance's `Buf` for the call to a token with its length, and `buffer_read` and `buffer_write` of its bytes from an offset; `stage` (below); `wake`; `continues`, the number of the running program's instance that an online change continued in an instance, or none; `first_since_start` and `first_since_change`; `logical_ns`, the cycle's logical time |
+| `renumber` | the exchange with `call` bit 2 (NX-26, NX-29) | the new program's, to read and write | `continues`; `close`, which stages a handle of the family's own in form 4 |
+| `operation` | the operation (NX-27) | to read and write | `called_for`, whether a reason holds for the call; `run_at`, when it must run next: of the times that one call names, for several instances, the earliest; `more`; the system families |
+| `stop` | the lifecycle's Stop (NX-29) | to read | `stage` (below); at a stop, a restart or a removal, the system families |
+| `retire` | the lifecycle's Retire (NX-29) | to read | `retired`, the instance it retires; `stage` (below) |
+| `convert`, of `Converts` | the lifecycle's Convert (NX-29) | the new program's, to read and write | `previous`, the running program's records as the types that they had in its version, found by an instance's number; `previous_version`; `continues` |
 
 - **The order across kinds:** the exchange serves its instances in their order, whatever their kinds
   (NX-26), so that two blocks whose buffers overlap see each other's effects as today. A kind's own
   path sits under a test of its bit of `KINDS` (below).
-- **Optional members:** the exchange resolves an optional member through `member` against the
-  instance's own type (NX-25). Result 2 gives `None`, neither a fault nor a misuse, and only a
-  member that is present gives a token with which `read` or `write` reaches it.
+- **Optional members:** `member` gives an optional member as an instance has it, for `read` or
+  `write`, or `None` when the instance's own type does not have it, which is neither a fault nor a
+  misuse.
+- **Staging:** `stage` puts a link's state, an event or a link's removal into the family's queue
+  (NX-28), for an instance or for the family. Step 3 of specification 52 adds it, with a type for the
+  record of each form: until then a runtime has nowhere to show one, and code that stages does not
+  compile.
+- **Records beside calls:** a method receives its records and its context apart, so that a call of the
+  kernel passes the bytes of a record on without a copy. The records lend one record at a time to
+  write, and none beside it.
 - **Buffers:** `buffer` gives the kernel's results 8 to 12 (`NULL`, no variable, another generation,
   an area that keeps nothing, outside its area) as a `BufferError`, which the family reports as its
   block's result, as Comm's `NoBuffer` (specification 49 §7), never as a fault. A token is valid
-  during its call only.
-- **Results and faults:** each method returns `Result<(), Fault>`. `cx.fault(code)` makes a fault,
-  which may name an instance and up to three numbers of detail; the generated glue writes it into
-  the call's fault record (specification 44 §8.2), with the instance's number in `stmt`, or
-  `0xFFFF_FFFF` for none (NX-32). A misuse (NX-25) that the SDK sees, such as a member of another
-  kind or a record that does not fit the queue, is latched by the context at its first occurrence,
-  with the function and its argument, and the generated glue then returns `ModuleInternal` whatever
-  the method returns, as the kernel does for a misuse it sees. The kernel's own checks stay the
-  kernel's.
+  during its call only, and no record can keep one.
+- **Results and faults:** each method returns `Result<(), Fault>`. `cx.fault(code, instance, detail)`
+  makes a fault with the instance that it concerns, or none, and three numbers of detail, which the
+  generated glue leaves in the call's fault record (specification 44 §8.2), the instance's number in
+  `stmt`, or `0xFFFF_FFFF` for none (NX-32). A call has one such record, so a method returns the
+  fault that it made last. The SDK hands every call on to the kernel, whose checks
+  find a misuse (NX-25), such as a member of another kind or a record that does not fit the queue.
+  Such a call does nothing and returns an error, and the kernel ends the entry's call with the
+  misuse's fault whatever the method returns.
 - **The kinds as constants:** every method is generic over `const KINDS: u64`, whose bit `k` is set
   when the program has an instance of kind `k`. Generated layer 3 instantiates it with the
   program's set, so code under a test of a kind's bit is linked only when the program has that kind
-  (RU-42). The family's type has one constant for each kind that `#[kinds]` names, `Sockets::CLIENT`
-  and the like, which holds that kind's bit.
+  (RU-42). The family's type has one constant for each kind that `#[kinds]` names, which holds that
+  kind's bit: `Sockets::CLIENT`, the kind's name in capitals, with `_` before each capital that
+  follows a small letter or a digit (`TCP_CLIENT` for a kind `TcpClient`).
 - **Handles across an online change:** `convert` keeps in the new shared record every handle of the
   family's own and what `renumber` needs to decide whether a continued instance still uses it, also
   the handles that kinds absent from the new program left, since `convert` cannot stage. `renumber`
@@ -504,7 +601,8 @@ whatever their kinds.
   call may take on the slowest of the project's targets, as RU-46 asks of a Rust POU; a family
   without them is refused. The build adds the exchange's budget of each family that the program
   instantiates to the Rust work of every task (RU-47), since the exchange point runs in every cycle
-  before the tasks; it reports the others, whose calls run outside the tasks.
+  before the tasks; `build.json` lists them all, also those of the operation and the lifecycle,
+  whose calls run outside the tasks (specification 11 §6.8.1d).
 - **Staging bounds:** `#[stages]` names `largest`, the most bytes of one record the family stages,
   before any rounding (the field of `FAMILIES`), at least 1, and at least 4 when the renumbering
   call stages. The other bounds are in bytes of the queue, each record's length rounded up to 8 and
@@ -529,9 +627,11 @@ whatever their kinds.
 **RU-97. Tests of library code.** A library's author tests a family with their own `cargo`
 (RU-56): `trust_plc::family::test`, with `std`, holds a kernel of its own that runs the family's
 methods on instances that the test declares, with their kinds, members and buffers, and keeps what
-they stage, under specification 44 §8.11's rules. It refuses what the build refuses and latches a
-misuse as RU-95 says, so that a test catches a misuse as the kernel would. Step 3 of specification
-52 adds a `net` of its own for the operation.
+they stage, under specification 44 §8.11's rules. It refuses what the build refuses and ends a call
+with a misuse as the kernel does, naming the function, the argument and the member. Step 3 of
+specification 52 provides it, with a `net` of its own for the operation. Until then the SDK has no such
+module: the author tests a family's own functions with `cargo test`, and the family as a whole in a
+program that instantiates its blocks.
 
 ## 5. The rules of Rust in the scan
 
@@ -546,7 +646,17 @@ program's variables in its instance (`P`, and `R` for its retained ones), a func
 task's stack, exactly as for Structured Text (specification 44 §7.1). A Rust POU keeps no `static`
 that changes (a `static` with interior mutability, a `static mut`), allocates nothing and keeps no
 reference beyond its call. The build refuses a changing `static` in the scan crate graph, naming it
-(§9.4); the heap does not exist (§5.7).
+(§9.4); the heap does not exist (§5.7). The code of a library's block families keeps this rule too:
+its state lies in its records alone (RU-94), in the library area (specification 44 NX-23).
+
+The constants of a module hold no address either. A device places the module where it has room, and an
+address in a constant would have to be set there, in memory that a chip runs from its flash; a host that
+runs the WebAssembly target's module sets none (specification 44 §9.3). A table of texts
+(`const NAMES: [&str; 4]`), a table of functions, a `dyn` value and what `write!` and `format_args!` make
+are such constants. The build refuses them for every target and names the Rust POUs and functions that use
+one (§9.4). The forms without an address are a `match` that gives the text or calls the function, and the
+type itself in place of `dyn`; the build keeps the compiler from making a table of such a `match`
+(specification 44 §4.5).
 
 ### 5.2 Faults, never panics
 
@@ -561,7 +671,8 @@ specification 44 §8.6 refuses a module whose code references the panic machiner
 names the Rust function that does (§9.4). Indexing, `unwrap`, `expect`, `/` and `%` on integers,
 `<<` past the width and slicing out of range can panic in Rust; the SDK gives each a form that
 returns the fault instead (`get`, `ok_or(Fault::...)`, §5.3), and the build's message names the
-form to use.
+form to use. Nor does the code of a library, whose faults RU-95 describes: the build refuses its
+panics as a POU's, naming the function and the library.
 
 ### 5.3 Arithmetic
 
@@ -610,6 +721,11 @@ aligned word (AArch64, ARM) or halfword (Thumb) is read as a possible `bl`, whic
 its offset leads exactly to the function's start; a function of an ARMv7 module is read as Thumb
 code when its symbol's lowest bit is set, as for the builtins that `compiler_builtins` takes from
 LLVM's compiler-rt (specification 44 §4.4), and as ARM code otherwise.
+A call through a function pointer counts as a call of every function that it can reach by its result
+and parameter types (specification 44 §8.5). So a recursion through one is refused as well, and so is
+one that the types do not exclude although the program would never run it, since the build could not
+give it a bound. The refusal names the functions that make such a call; a `match`, a generic parameter
+or a direct call says which function is meant.
 Structured Text's bounded recursion (specification 44 §6.4) stays Structured Text's.
 
 ### 5.7 No standard library, no heap
@@ -621,16 +737,28 @@ module, naming the crate. A crate's own tests may use `std` (`#![cfg_attr(not(te
 
 ### 5.8 No `unsafe`
 
-**RU-20.** No crate of the scan crate graph holds `unsafe` code, except the SDK's
-interface crate (specification 44 §6.9). The project's crate and each library's crate forbid it at
-their root (RU-08, RU-90), and the build refuses every other crate of the graph whose sources hold
-it (§9.3). A Rust POU reaches the
-program's memory, its references and the kernel only through the SDK's safe types. A crate of the
-graph outside the SDK depends on the SDK through the crates RU-12 publishes for projects
-(`trust-plc`, `trust-plc-macros`, `trust-service`, `trust-sim`), never on the crates they are built
-from (`trust-plc-abi`, `trust-plc-lib`, `trust-plc-mem`, `trust-plc-decl`): their functions serve the
-generated code and trust what it gives them, as the interface crate's `run` trusts the kernel's
-context it is handed. The build refuses such a dependency, naming both crates (§9.3).
+**RU-20.** No crate of the scan crate graph holds `unsafe` code, except the SDK's interface crate
+(specification 44 §6.9). `unsafe` code is what the compiler's lint `unsafe_code` names: the keyword,
+and what can stand without it, the attributes `no_mangle`, `export_name` and `link_section`, which
+give an item a name or a place of its own in the module, and the macro `global_asm!`, which writes
+machine code into it. The project's crate and each library's crate forbid it at their root (RU-08,
+RU-90), and the build refuses every other crate of the graph whose sources hold it (§9.3). A Rust
+POU reaches the program's memory, its references and the kernel only through the SDK's safe types. A
+crate of the graph outside the SDK depends on the SDK through the crates RU-12 publishes for
+projects (`trust-plc`, `trust-plc-macros`, `trust-service`, `trust-sim`), never on the crates they
+are built from (`trust-plc-abi`, `trust-plc-lib`, `trust-plc-mem`, `trust-plc-decl`): their
+functions serve the generated code and trust what it gives them, as the interface crate's `run`
+trusts the kernel's context it is handed. The build refuses such a dependency, naming both crates
+(§9.3). For the same reason no crate outside the SDK names what `trust-plc` keeps for the code that
+its macros and the build write, whose names begin with two underscores, such as `__private`: the
+build refuses a crate that is built with the SDK and whose sources hold one of these names, naming
+the place.
+
+A function's name in the linked module begins with the name of its crate's library, by which the
+checks on the module know whose it is (§9.4, specification 44 §8.5). So no crate of the graph outside
+the SDK is a library with the name of a crate of the SDK, of the generated code (`trust_module`,
+`trust_st`) or of `core`, `alloc` or `compiler_builtins`. The build refuses one, naming the crate and
+the library (§9.3). Both rules hold for a library of any crate type, such as `rlib` and `cdylib`.
 
 ### 5.9 Work per activation
 
@@ -895,7 +1023,8 @@ in-out of a string is the caller's string, which the CODESYS profile lets be of 
 family, as it lets a Structured Text function's (`docs/IEC_DEVIATIONS.md` DEV-035): `get()` reads its
 text as an assignment to the in-out's own type does and `set(value)` writes as an assignment to the
 caller's string does, each cut to the longest prefix of whole characters the target holds
-(specification 10 §2.3.1). A Rust POU takes no
+(specification 10 §2.3.1). An in-out and a reference are values like any other: the crate's own
+structures, arrays and lists hold them. A Rust POU takes no
 reference of its own variables, which lie in its struct while it runs, not where a reference names
 them.
 
@@ -1019,7 +1148,8 @@ project's `build/trust_st/`, outside version control (the folder's own `.gitigno
 rust-analyzer and `cargo test` find it (§16.3); its code is the same for every target and image: the
 debugger's statement hooks (specification 44 §13) are its cargo feature `hooks`, which the build turns
 on for a debug image, and a `SIZEOF` of an address follows the pointer width of the target it is
-compiled for. A crate that
+compiled for. Every writer takes the project's build lock once and holds it until the build
+or the writing of the declarations ends (specification 11 §6.8.1d). A crate that
 calls Structured Text names it in `[dependencies]`, `trust_st = { path = "../build/trust_st" }`
 (`build/trust_st` in a Rust-first project), and the build refuses a crate that writes `st::` without
 it, naming the line, as it names RU-08's. The crate names each Structured Text POU it calls,
@@ -1168,16 +1298,30 @@ Before it compiles, the build checks the project's crate when there is one (RU-0
 crate (RU-90) and
 the graph as cargo resolves it for the module's target: a crate outside the SDK and the crates the
 SDK is built from that has a build script or is a procedural macro (RU-09), or whose sources hold
-the token `unsafe` (RU-20), is refused, naming the crate, and for `unsafe` the file and the line.
-The check reads the sources as the compiler reads them, so a comment or a string that says "unsafe"
-is none; since no procedural macro of the graph writes code, a crate's code is its source text, so
-the check sees every `unsafe` a crate could compile. (A compiler flag cannot do this: cargo caps the
-lint levels of every crate from a registry.) The user's own `cargo` and toolchain are never used
-(§16). The generated crate of layer 3 is a cargo package that depends on the project's crate when
-there is one and on the libraries' crates, with the SDK's crates patched to the toolchain's sources whatever version a
-manifest names (RU-12), and the build compiles from the lock of RU-92. The package and cargo's
-target folder lie in the build's folder of the target, `build/native/<target>/` in the project,
-which `.gitignore` lists, so a second build compiles only what changed.
+`unsafe` code (RU-20), or whose library has a name that RU-20 keeps for others, is refused,
+naming the crate, and for `unsafe` code the file and the line.
+
+The build looks for `unsafe` code in the text of a crate's files, as the compiler reads it, so a
+comment or a string that says "unsafe" is none; no procedural macro of the graph writes code, so a
+crate has no other. (The compiler's lint alone cannot do this: it passes over the code that a macro
+of one crate writes into another.) Before the compile it looks for the keyword in every Rust file in
+the folder of the crate's library. After the compile, before the image, it looks for all that RU-20
+names in every file that the compiler read for the crate, as the compiler lists them in its
+dependency file: also one outside that folder, which a `path` attribute or `include!` takes in. A
+Rust file among these that the build cannot read is refused, naming it. The list does not say how
+the crate takes a file, so one whose name does not end in `.rs` counts as code when all of it reads
+as what `include!` takes, items or an expression: a README that is the crate's documentation is
+none. The name of one of RU-20's attributes counts in an attribute and among the arguments of a
+macro, which can make an attribute of it, and `global_asm` counts everywhere, so a crate that has
+another use for these names is refused too. The check is for code written in good faith; it does not
+find what a crate hides from it on purpose, and which crates a project takes stays the user's
+decision. The user's own `cargo` and toolchain are never used (§16).
+
+The generated crate of layer 3 is a cargo package that depends on the project's crate when there is
+one and on the libraries' crates, with the SDK's crates patched to the toolchain's sources whatever
+version a manifest names (RU-12), and the build compiles from the lock of RU-92. The package and
+cargo's target folder lie in the build's folder of the target, `build/native/<target>/` in the
+project, which `.gitignore` lists, so a second build compiles only what changed.
 
 **RU-44. Diagnostics.** A Rust compiler error or warning of the project's crate is reported by the
 build with its `.rs` file, line, column and message (`rustc`'s JSON diagnostics), and the VS Code
@@ -1190,15 +1334,17 @@ are, naming the library too; its warnings are not reported, as a dependency's ar
 ### 9.4 Checks on the linked module
 
 **RU-45.** After the link and before the image, the build checks the module and fails with a message
-that names the Rust function or item when one breaks a rule:
+that names the Rust function or item when one breaks a rule, and the library when it is one of a
+library's crate:
 
 | Check | How | Message names |
 |---|---|---|
 | No panic (RU-14) | specification 44 §8.6's check of the panic machinery, then the call graph back from it, through the functions of `core` and `alloc` that call it, to the first function outside them; the generated function of a Rust POU is never inlined, so code of the POU inlined into it is named by the POU | each Rust POU (its file and line) or other function that can panic, what panics, and the form that returns a fault instead (`trust_plc::checked::div`, `get`, `ok_or(...)?`) |
-| No changing `static` (RU-13) | the module's writable data sections outside the areas, by symbol; in a WebAssembly module (specification 44 §4.4) its writable data segments, each named after its section and its `static` (`.data.`, `.bss.`, `.tdata.`, `.tbss.` and `.data.rel.ro.` names) | the `static` |
-| No recursion through Rust (RU-18) | the call graph's cycles (specification 44 §8.5), with each function's direct call of itself read from its call instruction | the cycle's functions |
+| No changing `static` (RU-13) | the module's writable data sections outside the areas, by symbol; in a WebAssembly module (specification 44 §4.4) every piece of its data outside `.rodata`, by the section and the symbol that the linker's map names | the `static` |
+| No constant with addresses (RU-13) | what else lies in those sections and pieces; the constants of the module's LLVM code whose value names a function or another constant | each Rust POU (its file and line) or other function that uses one, and the forms without addresses |
+| No recursion through Rust (RU-18) | the call graph's cycles (specification 44 §8.5), with each function's direct call of itself read from its call instruction, and with the calls through function pointers | the cycle's functions, and those that call through a pointer in it |
 | No target library math (RU-17) | calls of the target library's inexact functions (`sin`, `exp`, …) outside `trust-plc-lib` | the function and `trust_plc::math` |
-| The stack bound (specification 44 §8.5) | the frames of the Rust functions count as the generated ones do | as today |
+| The stack bound (specification 44 §8.5) | the frames of the Rust functions count as the generated ones do, also of those called through a pointer | as today |
 
 ## 10. Time
 
@@ -1247,9 +1393,11 @@ In detail:
   in which each Rust POU's longest call is recorded (RU-49), and runs it in the simulator, on the
   computer, or with `--device <endpoint> --target <target>` on a device by stepped scans, whose
   replies give the records (specification 11 §6.8.1), as `trust-dev test` runs the project's tests
-  (specification 22). On a device, a program's case gives values of the kinds a step's inputs
-  carry (a `BOOL`, an integer, a bit string, a real, a `TIME`, an `LTIME` or a `STRING`); a value of
-  another kind ends the case as a fault does. Each case calls its POU once a scan for 1,000 scans, or `--scans <n>`, on one
+  (specification 22). The bench takes `--sources` as the build does (specification 11 §6.8.1d),
+  once for each source folder in place of `src/`. On a device, a program's case gives values of the
+  kinds a step's inputs carry (a `BOOL`, an integer, a bit string, a real, a `TIME`, an `LTIME` or a
+  `STRING`). A value of another kind ends the case as a fault does. Each case calls its POU once a
+  scan for 1,000 scans, or `--scans <n>`, on one
   instance, so that a function block keeps its state from one call to the next as on the PLC: a
   function's or a function block's case from a test program the bench generates, a method's on an
   instance of its block at its declared initial values, and a program's on each of its instances,
@@ -1267,11 +1415,25 @@ In detail:
   name, `"AXIS.JOG"`): `longest`, the measured time in nanoseconds; `code`, the hash of the code it
   measured (below), which identifies the image; and `device`, where it ran: `computer` in the
   simulator, and on a device the runtime ID that its `status` reports. The command keeps every other
-  entry and every comment of the file.
+  entry and every comment of the file. It compares `code` before building the image and before
+  writing the record, holding the project's build lock from the second reading until it has written
+  `trust.toml`. If they differ, it writes nothing and says that the project's code changed
+  while it was measured and to measure again.
 - **A current measurement.** `code` is the SHA-256 of what the image is built from: the project's
-  Structured Text sources, the files of its crate that cargo reads (its `Cargo.toml`, its
-  `Cargo.lock` and the files below `src/`), the version of the bundle, which fixes the SDK, the
-  vendored crates and the pinned `rustc` (§16), and the target. The bench's generated test programs
+  Structured Text sources selected for this build (including any chosen with `--sources`),
+  the files that its Rust code comes from, the version of the bundle, which
+  fixes the SDK, the vendored crates and the pinned `rustc` (§16), and the target. The Rust code is
+  that of the project's crate, of its libraries' crates (RU-90) and of each crate in a folder that
+  one of these or a cargo configuration of the project names (RU-75), without the toolchain's own:
+  of each crate its `Cargo.toml` and the lock of RU-10, every Rust file but those of its `tests`,
+  `benches` and `examples`, every file below `src/`, and each other file that a string of these Rust
+  files names, as `include_str!("../table.csv")` and `#[path = "../shared/gain.rs"]` do; and with
+  them the cargo configurations, and the lock and the manifest of a cargo workspace that the crate
+  belongs to. The build follows folder links and counts files named by `include!`, `include_str!`,
+  `include_bytes!` and `#[path]` even when their names have no extension. In an include macro,
+  `concat!` gives the name by joining its own string literals in order.
+  `trust.toml`, which holds the measurements, and where the project lies are no part of
+  it. The bench's generated test programs
   and the choice of a debug or a release image are no part of it, so that the image the bench
   measures and the image a deployment builds have the same `code`; a change to any of these files
   makes the measurement older than the image. A build computes it from the same files. The
@@ -1279,10 +1441,13 @@ In detail:
 - **Production.** In a `production` profile (RU-47) the build refuses the image when a Rust POU or
   method that the tasks' scans can call, one whose budget RU-47's sum counts, has no current
   measurement for the build's target, and names each such POU and the command that measures it,
-  `trust-dev rust bench`, with `--device` and `--target` for a device's target. RU-47's sum then
-  takes for each of them the larger of its budget for the target (RU-46) and its measured time.
-  The images that `trust-dev test` and `trust-dev rust bench` build hold test programs and are
-  never deployed, so they need no measurement; their sum takes the budgets. A `development`
+  `trust-dev rust bench`, with the build's `--sources` when given and with `--device` and `--target`
+  for a device's target. RU-47's sum then takes for each of them the larger of its budget for the
+  target (RU-46) and its measured time.
+  After compiling and linking, the build computes `code` again and refuses the image if the crate's
+  code changed, asking for another build.
+  The images that `trust-dev test` and `trust-dev rust bench` build are never deployed, so they need
+  no measurement even when they hold no test programs. Their sum takes the budgets. A `development`
   profile neither requires measurements nor uses them.
 
 **RU-49. On the device.** The kernel measures each Rust POU's call time in a debug image and reports a call that exceeds its declared budget as the event
@@ -1441,14 +1606,17 @@ resource faults. A trace is a `.trusttrace` file (Appendix C); specification 11 
 traces", gives the requests.
 
 - **Its start.** The program's memory at the start of the trace's first cycle, before that cycle's
-    writes: the areas of specification 44 §7.1, `%I` to `P`, without the stack. It also holds the
-    forces then in effect, and the recorded image's tables that name that memory: its area, task, I/O
+    writes: the areas of specification 44 §7.1, `%I` to `P`, without the stack. It holds each force
+    then in effect with the value the program took for it, also when another force holds over it.
+    It also holds the recorded image's tables that name that memory: its area, task, I/O
     binding, symbol and type tables and its string pool (specification 44 §5.5 to §5.8), with which a
     replay carries the state into another build (RU-60).
 - **Each cycle.** A trace holds, for each cycle:
     - the cycle's logical time;
     - each task activation in it, in the order the tasks ran, with the task's logical time
-        (`TIME()`, the kernel's `now_ns`, specification 44 §8.2);
+        (`TIME()`, the kernel's `now_ns`, specification 44 §8.2). The programs without a task are one
+        activation after them (specification 10 §4), of the image's task record for them
+        (specification 44 §5.6);
     - every change made to the program from outside before the cycle, in the order the runtime
         applied it, with its source. A change made between two cycles, such as a method call or a
         screen's write (specification 39 §18), is the next cycle's; one made before the trace's
@@ -1458,7 +1626,9 @@ traces", gives the requests.
             such as OPC UA's, or a plant's, the measurement it gives a `Control.PID` instance
             included (specification 46 §13.2);
         - a force set or released, on a variable or on an address, in the cycle it is set or
-            released before, not in each cycle it holds;
+            released before, not in each cycle it holds. The releases come first, once for each
+            target released, then the forces set, in the order they hold. A replacement keeps its
+            place. A target released and forced again comes last when it is forced again;
         - an address's write: a one-shot write, the control link's `io.write` or Control
             Studio's, or a plant's feedback at an address;
         - a method call, a tool's (`method.call`) or a screen command's (specification 39 §21.2),
@@ -1468,7 +1638,8 @@ traces", gives the requests.
             clock (`CURRENT_DT`) that the call made, in order, since a call between two cycles
             reads the clock between them;
     - the input image as the cycle's scan sampled it, and the output image the cycle wrote, `%I`
-        and `%Q` whole;
+        and `%Q` whole: the bytes that the program has. Those that the drivers exchange after them
+        for the program before an online change (specification 44 §12.2) are no part of a trace;
     - each reading of the wall clock (`CURRENT_DT`) in the cycle, in order. The wall clock is the
         one input from the platform that is not memory (specification 44 §8.2), so a replay gives a
         program what it read;
@@ -1485,8 +1656,9 @@ traces", gives the requests.
     size; Ctrl+C ends the recording and keeps what it holds.
 - **When a recording ends early.** A recording ends early when the resource stops, restarts or
     faults (the faulted cycle is the last), when the program changes online, and when the program
-    pauses at a breakpoint, a pause or a step. The trace holds the cycles until then and says why it
-    ended.
+    pauses at a breakpoint, a pause or a step. A scan that a breakpoint or a step held ends a
+    recording on demand `paused` with the cycles before it, even when that scan faults. The flight
+    recorder starts again after the held scan and keeps no trace of a fault in it.
 - **The flight recorder.** With `[runtime.trace] flight_recorder = <n>`, the runtime always keeps
     the last `n` to `2n` cycles. It keeps their records, and the program's state at the first of
     them, which it takes every `n` cycles: the memory and the forces as the cycle before that one
@@ -1533,7 +1705,7 @@ The replay starts from the trace's state. It runs cycle by cycle with the trace'
 task activations, changes from outside, input images and wall-clock readings, and compares each
 cycle's output image with the trace's (specification 11 §6.8.1, `simulator.replay`).
 
-- **The start.** A build whose area, symbol and type tables equal the trace's lays its memory out
+- **The start.** A build whose area, symbol and type tables and string pool equal the trace's lays its memory out
     as the recorded program did, and takes the recorded memory byte for byte. Another build takes it
     as an online change carries a running program's state into a new one
     (specification 44 §12.2, the copy plan, worked out between the trace's tables and the build's
@@ -1552,7 +1724,15 @@ cycle's output image with the trace's (specification 11 §6.8.1, `simulator.repl
         bytes at their offset and leaves the rest of the variable as it is, when the build declares
         the variable with the type the trace names, compared without case. A build that declares
         another type, or bytes that reach past the variable's end, is reported once and the write
-        skipped: bytes laid out for one type would mean something else in another.
+        skipped: bytes laid out for one type would mean something else in another. A whole value that
+        a link or library code wrote (C.6, kind 1 from source 8) comes back as its bytes too when the
+        variable's type has the same shape in the build (specification 44 §12.2), so that a `NaN` and a
+        text of any bytes are what they were. A build that declares another type, or an enumeration's
+        values with other numbers, takes it as it takes a tool's write or force, by the rules of an
+        online change (specification 44 §12.2). Each enumeration takes the value of the same name in
+        the destination type, also in an array or a structure. A text must fit whole and a number
+        exactly, also an integer in a `REAL` or `LREAL`. Otherwise the replay skips the write or
+        force, leaves the variable as it was and reports the refusal once.
     - It gives the scan the trace's input image, the bytes both images have at the same offsets,
         and the trace's wall-clock readings in order, the last one again when the build reads the
         clock more often.
@@ -1578,7 +1758,15 @@ cycle's output image with the trace's (specification 11 §6.8.1, `simulator.repl
         raised it, at the cycle's exchange point, so that the cycle runs no task, and compares no image,
         since the cycle reached neither the input sample nor the output sample (C.6). The report
         names the fault from the trace's own tables, whatever the build: its library, its family, its
-        part and, for an instance, its block's type and its path (specification 44 NX-32).
+        part and, for an instance, its kind's type and its path (specification 44 NX-32). Since the
+        replay raised it as recorded, that cycle is no difference, and the report has a note of it:
+        `cycle <n> ended with a fault of library code, raised as recorded: <text> in the <part> of
+        <library>/<family>`, then for an instance `, <block> <path>`. The text of a misuse is
+        `library code misused a function of the kernel`, since the numbers that name the function
+        are not in the trace. The simulator is then faulted as the device was, with the error of the
+        recorded code. Its own fault entry, and a recording that runs meanwhile, give the recorded place
+        when the build's tables of library code, types and names equal the trace's, and else none, since
+        the recorded numbers name something else there.
     - **What was replayed.** The report names it, from the sources' hash and target of the trace and
         of the build (an image's build time makes every build's SHA-256 its own):
         - the same program: the same sources, built for the same target;
@@ -2060,10 +2248,24 @@ truST's data folder, the folder `cargo-home` of the installed bundle (of the fol
 `TRUST_TOOLCHAIN` names, for a development toolchain), and an environment without the user's
 cargo settings: without `CARGO` and the `CARGO_` variables, which cargo reads as configuration,
 and without `RUSTFLAGS`, `RUSTDOCFLAGS`, `RUSTC_WRAPPER`, `RUSTC_WORKSPACE_WRAPPER` and
-`RUSTC_BOOTSTRAP`. The bundle's copies of the SDK and of the
-crates.io crates it is built from are all such a build takes from outside the project and its
-libraries, but for the crates of the project's lock that the cache of its own cargo home holds
-(RU-91), so its `cargo` needs no registry.
+`RUSTC_BOOTSTRAP`. Cargo also reads the configuration (`.cargo/config.toml`) of the folder it runs in
+and of every folder above it, the user's home folder among them. So the build runs it in the
+computer's root folder; a configuration there or in that home, which would count for every project,
+fails the build, naming the file.
+
+The project's cargo configuration counts even when only a library has Rust code.
+Of the project's own cargo configuration, in the project's folder and in the crate's (`rust/`),
+whose settings win over the project's, the build takes what says where crates come from: each folder
+of downloaded crates that a `[source]` names as its `directory` (RU-91), the table `[patch]`, the
+list `paths` and the `index` of each registry in `[registries]`, as they stand in the file itself,
+not in one that it includes. It leaves out a patch of a crates.io crate that it takes from the
+bundle (RU-12), which counts for the user's own `cargo`. Its other settings, such as a profile,
+compiler flags or a wrapper, are for the user's own `cargo` (§16.3): what a program is compiled with
+is specification 44 §4.5's.
+
+The bundle's copies of the SDK and of the crates.io crates it is built from, and the folders that
+the project's own files name, are all such a build takes from outside the project and its libraries,
+so its `cargo` needs no registry.
 
 ### 16.2 Without the user's own Rust
 
@@ -2384,7 +2586,9 @@ a trace whose header, section table or required section is damaged, and names wh
 ### C.4 `SYMS`
 
 A record count (4) and a reserved word (4) come first. Then follow 24-byte records, one for each
-located variable of the recorded image, in the order of its I/O binding table:
+located variable of the recorded image, in the order of its I/O binding table. A variable at a
+hierarchical address, such as `%QX1.2.4`, lies in no process image (specification 44 §5.6) and has no
+record:
 
 | Offset | Bytes | Field |
 |---|---|---|
@@ -2401,6 +2605,8 @@ located variable of the recorded image, in the order of its I/O binding table:
 
 An area count (4) and a reserved word (4) come first. Then follows each area of specification 44
 §7.1 but the stack, by id: its id (4), its length (4), and its bytes, padded to a multiple of 8.
+A variable at a hierarchical input address holds the value sampled at that address when the
+recording starts, before the first cycle's writes (specification 44 §5.6).
 Last come the forces in effect: a count (4), a reserved word (4), and each force as a change of
 kind 2 or 5 (C.6).
 
@@ -2435,11 +2641,15 @@ A change's kind and data:
 | 1 | a variable's write | its path (text), its type's name (text), its value's bytes at the declared size (a length of 4, then the bytes) |
 | 2 | a force set on a variable | as 1 |
 | 3 | a force released on a variable | its path (text) |
-| 4 | an address's one-shot write | the area (1: 1 `%I`, 2 `%Q`, 3 `%M`), the bit (1, 255 for whole bytes), reserved (2), the byte offset (4), the bytes (a length of 4, then the bytes): the address's bytes as the write left them, or for a bit one byte, 0 or 1 |
+| 4 | an address's one-shot write | the area (1: 1 `%I`, 2 `%Q`, 3 `%M`), the bit (1, 255 for whole bytes), the number of a hierarchical address's components after its first (2, 0 for a flat address), the byte offset or that first component (4), the bytes (a length of 4, then the bytes): the address's bytes as the write left them, or for a bit one byte, 0 or 1; then each further component (4) |
 | 5 | a force set on an address | as 4 |
-| 6 | a force released on an address | the area (1), the bit (1), reserved (2), the byte offset (4), the size (4) |
+| 6 | a force released on an address | the area (1), the bit (1), the number of further components (2), the byte offset or the first component (4), the size (4), then each further component (4) |
 | 7 | a method call | the instance's path, the interface's qualified name and the method's name (texts), the number of inputs (2), each input's name and Structured Text literal (texts), the number of the wall clock's readings the call made (2), and each reading: the UTC time in milliseconds, as `CURRENT_DT` encodes it (8) |
 | 8 | a write of part of a variable (specifications 49 §11 and 50 §10) | its path (text), its type's name (text), the offset within the variable of the first byte written (4), and the bytes written (a length of 4, then the bytes); a replay writes those bytes there and leaves the rest of the variable as it is |
+
+Until 23 December 2026 a trace kept the first component of a hierarchical address and its bit alone, so
+that a replay changed the flat address of that byte. A reader from before then refuses a change of a
+hierarchical address, whose data is longer than it expects, and reads every other trace.
 
 A change's source: 1 the control link (the debugger, Live Values and `ctl` among its clients), 2 a
 screen, 3 Control Studio, 4 a service, 5 the mesh, 6 a protocol server, 7 a plant, 8 a link (the

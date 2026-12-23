@@ -14,9 +14,9 @@ use alloc::string::ToString;
 use serde_json::Value;
 use trust_runtime_core::scheduler::ResourceState;
 
-use super::deployment_hold::{self, named_hold};
+use super::installed_reply;
 use crate::dispatch::transfers::{take_upload, transfer_member};
-use crate::firmware::installed_reply;
+use crate::loading::deployment_hold::{self, named_hold};
 use crate::ports::ControlHost;
 use crate::protocol::ControlResponse;
 use crate::resource::replies::{hung_refusal, resource_not_running};
@@ -58,7 +58,7 @@ pub fn request<H: ControlHost>(id: u64, params: Option<&Value>, host: &H) -> Con
         Err(refusal) => return refusal,
     };
     if host.is_hung() {
-        return hung_refusal(id);
+        return hung_refusal(id, host);
     }
     let resource = host.resource_state();
     if !matches!(resource, ResourceState::Stopped) {

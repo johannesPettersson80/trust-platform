@@ -544,7 +544,9 @@ channel fills its own bytes, a Modbus/TCP block or a raw MQTT input topic fills
 the image from its start, and the `loopback` driver, which copies the output
 image over the input image, fills it from its start as far as both configured
 sides reach. Counter and random fill the configured input range. Count a
-partly used byte as touched, and preserve its other bits.
+partly used byte as touched, and preserve its other bits. The image is the
+program's own: the storage of MQTT mappings past it belongs to the drivers
+with mappings alone ([32-mqtt-io.md](32-mqtt-io.md) §5).
 Where the bytes of two enabled drivers overlap, both read into them in their
 order, so the later driver overwrites what the earlier one read there. A
 composition may mean this, so it is not refused. At each program start, the
@@ -923,11 +925,12 @@ runtime still performs no physical output write as specified in section 6.6.
 When no I/O driver is configured, applying values changes only the in-memory
 process image and makes no physical-delivery claim.
 
-The OPC UA client transport-to-worker event handoff is bounded. When its
-fixed-capacity queue is full, publishing an additional sample, connection, or
-session event returns failure immediately rather than blocking or allocating
-an unbounded queue. After the worker drains pending events, the same sink can
-accept a later event. A rejected event is not claimed delivered.
+The OPC UA client keeps the newest report of each monitored point until the
+worker takes it, with the time it arrived. The worker takes them in order of
+arrival. A burst of changes of one point cannot crowd out another point's
+report. Connection and session events have their own bounded queue. When it
+is full, publishing another such event fails immediately. After the worker
+drains it, the same sink can accept a later event.
 
 ###### OPC UA server surface, security, and cold start
 
@@ -968,8 +971,9 @@ The server value projection takes `BOOL` as an OPC UA Boolean; `SINT` and `INT`
 as Int16, `DINT` as Int32 and `LINT` as Int64; `USINT`, `UINT`, `BYTE` and
 `WORD` as UInt16, `UDINT` and `DWORD` as UInt32, and `ULINT` and `LWORD` as
 UInt64; `REAL` as Float and `LREAL` as Double; and `STRING`, `WSTRING`, `CHAR`
-and `WCHAR` as String. A declared enum, also a type of named values (IEC
-61131-3 §6.4.4.3), exports its selected variant name as an OPC UA String.
+and `WCHAR` as String. An enumeration exports its selected value's name as an
+OPC UA String; a type of named values (IEC 61131-3 §6.4.4.3), whose variable may
+hold a number without a name, is its base type (specification 02 §3.2).
 Null, references, time and date values, arrays,
 structures, and other unsupported runtime values are omitted rather than
 invented as another scalar type. (Until 12 December 2026, checklist G657, this
@@ -1016,7 +1020,7 @@ following fail-closed product contract:
 |----------|------------------------|---------------------------|
 | Typed `%I` snapshot | `REAL`/`LREAL` IEEE bits decode to NaN or either infinity | Return an I/O error before exposing a typed snapshot value; do not normalize or substitute a value. |
 | Modbus `input_points` | An `f32` register value, or its scaled engineering value, is non-finite | Reject the complete mapped read before changing any byte of the caller's input image. Previously accepted process-image bytes remain unchanged. |
-| MQTT `input_points` | An `f32` text, JSON, or binary payload, or its scaled engineering value, is non-finite | Reject the complete received payload batch before changing the caller's input image or the driver's last accepted mapped snapshot. A later valid payload must not expose values from the rejected batch. |
+| MQTT `input_points` | An `f32` text, JSON, or binary payload, or its scaled engineering value, is non-finite | Reject the message before changing its point's last accepted value. The other messages of the same read are accepted (specification 32 §7). Under `on_error = "fault"` the read changes nothing of the caller's input image. |
 | OPC UA client points | A configured `Float`/`REAL` or `Double`/`LREAL` sample is non-finite | Mark the point faulted and retain the previous PLC value, as specified below. |
 | ADS client/server points | A scalar or array `REAL`/`LREAL` value is non-finite | Reject before cache acceptance, write queuing, or PLC storage mutation, as specified below. |
 | Runtime mesh subscription | Numeric conversion to the configured `REAL`/`LREAL` target is non-finite | Reject before queuing or applying the local update; retain the previous PLC value. |
@@ -1153,7 +1157,7 @@ deviation.
 
 Typed point maps bind one protocol scalar to one bounded process-image scalar.
 They do not reinterpret arbitrary trailing bytes, merge overlapping
-definitions, or use a partially converted batch as PLC input.
+definitions, or use a partially converted value or block of registers as PLC input.
 
 The common scalar set is `bool`, `u16`, `i16`, `u32`, `i32`, and `f32`.
 Documented IEC-style aliases (`boolean`, `word`, `int`, `dword`, `dint`, and
@@ -1286,11 +1290,26 @@ product contracts into IEC language decisions or deviations.
   exchange on the bus, as a Modbus handoff within its deadline does, so the
   warning never leaves a safe-state handoff unconfirmed (safe-state handoff
   confirmation). A read or write past `timeout_ms` is a failure.
+- An exchange with a hardware bus succeeds only when the whole chain takes
+  part in it: every SubDevice answers in OP, and the working counter of the
+  process data is at least the chain's, 1 for each SubDevice with inputs and 2
+  for each with outputs. A terminal without power, one that was taken out and
+  one in another state fail the read and the write, whose error names the first
+  of them and its position (`ethercat read: EL1008@1 does not answer`), and the
+  inputs of that scan keep their last values. The driver leaves a terminal's
+  state as it is. The bus is brought to OP when the driver is built: as the
+  runtime starts, and as a `restart` of the Stopped resource loads the program
+  again (specification 34, STATE-08). A restart in place keeps the driver, whose
+  exchanges go on failing while a terminal is not in OP. (Until 23 December
+  2026, checklist G938, neither was looked at: a terminal that had left the bus
+  gave its last inputs, and its outputs were reported as written.)
 - A read or write failure follows the configured fault/warn/ignore policy,
   except that a discovered process-image size mismatch is always faulted
-  because continuing would reinterpret channel layout. The driver discovers
-  the chain at its first read or write. After a mismatch it refuses every read
-  and write with that fault, a safe state's write among them, without
+  because continuing would reinterpret channel layout. Before the first read
+  or write, the driver checks the mapped layout without exchanging process
+  data. `on_error` applies from the first exchange, even if a terminal has
+  already left OP. After a mismatch the driver refuses every read and write
+  with that fault, a safe state's write among them, without
   exchanging with the bus or discovering it again, until the runtime builds
   the driver again when it next starts the program, a restart's reload among
   them. Warn and ignore may keep the resource running only when the image
@@ -1342,6 +1361,9 @@ or mismatched identity is a visible validation fault and must not create a
 dynamic point status, replace a configured point's value, or write PLC
 storage.
 
+Two points of one connection can read the same node. Each gets the reports
+of its own monitored item, even when the server refused the other item.
+
 Every connection or recovery candidate has a monotonically increasing local
 session generation, and every callback sink created for that candidate carries
 that generation. Only events from the active generation may change connection,
@@ -1349,7 +1371,9 @@ point, value, or freshness authority. A delayed sample, disconnect, or
 session-closed callback from an older generation is ignored and cannot regress
 a newer connected session. Within the active generation, accepted event time
 and point freshness never move backward; an older event cannot replace a newer
-value or connection/point state.
+value or connection/point state. The client orders every report by the time
+it arrived. A bad report has an arrival time too, but it does not make the
+last good value any fresher.
 
 Each locally captured output intent carries a monotonically increasing write
 generation. Capturing a changed finite value atomically replaces the queued
@@ -1359,7 +1383,9 @@ generation that was transmitted. Completion of an older value cannot remove a
 newer queued value or overwrite its pending or error quality. A correctly
 correlated validation rejection terminally removes that exact generation,
 faults the affected point visibly, and does not reconnect the otherwise
-healthy session.
+healthy session. The server judges each value of a batch on its own: the
+points whose values it took are written, and only those that it refused are
+faulted, each with the server's status.
 
 The worker sends the captured outputs while its session is up, whether the
 connection is connected or stale. Staleness describes the read values, not the
@@ -1391,12 +1417,23 @@ transport. The queued-value baseline is cleared so a later finite value can be
 queued normally. The runtime does not clamp, normalize, or substitute a
 default.
 
-At the OPC UA wire adapter boundary, a write response is successful only when
-it contains exactly one status for every request, in request order, and every
-status is `Good`. A missing, extra, or non-good result cannot be
-reported to the worker as a successful batch. This is a fail-closed truST
-adapter rule; it does not claim that IEC 61131-3 defines OPC UA service-result
-semantics.
+At the OPC UA wire adapter boundary, a write response counts only when it
+contains exactly one status for every request, in request order: a missing or
+an extra status fails the whole batch. Only plain `Good` confirms the written
+value. For any other good status, such as `GoodClamped`, the point says that
+the server took another value and uses the last value the server reported,
+or its next report if none has come yet, without waiting for heartbeats.
+This clears a fault of an earlier write. A failure to monitor or read the
+point still counts.
+
+A server can also refuse to monitor a point's node, for one that it does not
+know, for example. The point is then faulted with the server's status, and the
+connection goes on with its other points. The client shows every refusal
+until the server agrees to monitor that node, even if it accepts a write.
+
+(Until 23 December 2026, checklist G935, one value that the server refused
+faulted every point that was written with it, and a node that the server refused
+to monitor left its point at "connecting" without a reason.)
 
 Worker shutdown or drop must wake an idle interval wait promptly rather than
 sleeping for the configured tick interval, attempt transport disconnect, make
@@ -1404,6 +1441,15 @@ the shared connection and readable-point authority non-good, and join the
 worker thread. Raw values may remain available for diagnostics. This local
 wakeup guarantee does not claim cancellation of a transport call already in
 flight.
+
+The OPC UA and the ADS client judge silence, the order of events and the wait
+before the next attempt to connect by a clock that never goes back. It is the
+computer's clock, in milliseconds since 1970; where that clock is set back, the
+clients' clock goes on from the time that it had, until the computer's has
+caught up. (Until 23 December 2026, checklist G934, an OPC UA client dropped
+every report of its server for as long as the computer's clock had been set
+back, while the point showed its old value as live, and a lost connection of
+either client was not opened again before that time.)
 
 The wire transport's disconnect, at shutdown and before a reconnect, first
 stops the session's run loop and waits for it, because the loop reconnects a
@@ -1415,9 +1461,81 @@ After a loss, the worker closes the lost session and connects a new one, with
 its own run loop and subscription, whose initial values and heartbeat make the
 connection live again. It never reopens the lost session in place.
 
-Whether pending outputs replay after reconnect and how server source
-timestamps are ordered remain unresolved product decisions. This contract does
-not provide authority for tests that select those behaviors.
+An output that waits when the connection is lost goes out once it is open again,
+as "Points that are read and written" says. How server source timestamps are
+ordered remains an unresolved product decision, and this contract does not
+provide authority for tests that select that behavior.
+
+###### Points that are read and written
+
+These rules hold for every `read_write` point of the OPC UA and the ADS client,
+and of EtherNet/IP (specification 50 §5 item 4). The device and the program
+share the value of such a point, so the runtime writes only what was changed on
+its own side, and what the device held before that write does not come back to
+the program.
+
+1. **What goes out.** The client notes the global's starting value as soon as
+   the program has started and any retained values have been restored, before
+   a tool or the HMI can write at the first scan. That value is no change and
+   the device's value replaces it. From then on the client notes what it puts
+   in the global before a scan and what it finds there after one. A change by
+   the program, a tool or the HMI can go out even before the device has given
+   a value. The runtime sends the newest value once and skips any value
+   replaced before it could be sent, so hold a command that must reach the
+   device until the device answers it.
+2. **What comes in.** Before each scan the global takes the device's value, but
+   never in place of a change of the runtime's side: not while one waits to be
+   written or its answer is outstanding, and not when a tool or the HMI changed
+   the global since the scan before. The program then runs with the changed
+   value, which is written after the scan.
+3. **After the answer.** Once the device took a written value, the point holds
+   that value until the device gives one of a later time. What the device gives
+   of the time before the answer counts no more:
+    - EtherNet/IP and an ADS point in poll mode read the point again after each
+      write, and that reading counts.
+    - An ADS point in notify mode is read once, two of its notification cycles
+      (200 ms) after the answer. Until that read returns, the client discards
+      the point's notifications, then shows the result and takes notifications
+      again even if the read failed. Where the client polls for changes, it
+      compares the next poll with the reading that ended the wait.
+    - After plain `Good`, an OPC UA point takes reports again once a report
+      that arrived after the answer gives the written value. An earlier report
+      still counts as what the server last reported. A server that keeps its
+      own value, or that changes the written one back before it samples the
+      node, reports nothing. So after three heartbeats that came later than
+      the answer by the longest sampling interval of the connection's points,
+      as the server revised it, the last value that the server reported counts
+      again.
+4. **A restart** of the program, including one made by `cycle.step`, drops
+   any waiting change and takes what the global then holds as its starting
+   value. An online change does the same only for globals whose type changes,
+   including a change to the bounds of a subrange or the members of an
+   enumeration. The other points keep their waiting changes and the values
+   the client last saw.
+
+A point that the runtime only writes, which ADS and EtherNet/IP have, gives the
+device its global's value from the program's start on, and once more after each
+new connection, so that a device that was started again has the program's value.
+The newest value counts, and one that waited for the connection is not written
+twice.
+
+**A stopped or faulted program commands no device that connects.** A device that
+connects while the program is stopped or faulted, for example because it was
+started again, gets nothing that the program wrote before: no change that waits
+and no value of a point that is only written. The device gets the program's
+values with the next scan, after a start, a restart or an online change with
+which a faulted program goes on. A device that was connected all the time still
+takes what the last scan gave. A pause is no stop. This holds for every point
+that ADS, OPC UA, EtherNet/IP or S7 writes. (Until 23 December 2026, checklist
+G948, such a device got the old values at once.)
+
+(Until 23 December 2026, checklist G926, G917 and G929, an OPC UA or an ADS point
+that is read and written put the device's old value back into its global in every
+scan between the program's change and the device's next report, so that a command
+that the program took back in that time was never sent, and one that it gave in
+every scan was sent again and again. Its global's starting value overwrote the
+device's at every start, and a restart sent it again. A value that a tool or the
+HMI wrote into such a global, of EtherNet/IP too, was lost in the same scan.)
 
 ###### OPC UA client configuration, trust, and one-shot operation integrity
 
@@ -1428,11 +1546,13 @@ belong in `IEC_DECISIONS.md` or `IEC_DEVIATIONS.md`.
 
 An OPC UA client configuration contains at least one connection. Connection
 names are trimmed, non-empty, and unique across the complete configuration.
-Every connection has a trimmed non-empty `opc.tcp://` endpoint with a
-non-empty authority and at least one point. Point variable names are unique
-across all connections; variable and node identifiers are trimmed and
-non-empty. Node-ID grammar remains a wire-boundary validation because the
-parser must remain available when OPC UA wire support is not compiled.
+Every connection has a trimmed non-empty `opc.tcp://` endpoint with a non-empty
+authority and at least one point. Point variable names are unique across all
+connections, compared as the names of Structured Text are, without regard to
+case and without a leading `global.`, so that one variable never has two points;
+variable and node identifiers are trimmed and non-empty. Node-ID grammar remains
+a wire-boundary validation because the parser must remain available when OPC UA
+wire support is not compiled.
 
 The parser defaults omitted client security policy and mode to `none`/`none`.
 Policy and mode spelling is trimmed and case-insensitive, with `-` and `_`
@@ -1457,7 +1577,35 @@ means read access. Access accepts `read`, `write`, and
 `read_write`/`readwrite`/`read-write`, with the same trimming and case-folding
 rule. Read and read/write points are supported, while write-only points are
 rejected because the runtime requires read evidence before reporting green
-status.
+status. A point whose variable is a constant refuses the start.
+
+A point takes a global of every type that the server value projection above
+gives the point's type, and a `sint` or `usint` point one of 8 bits; any other
+global refuses the start: a `sint` point fills a `SINT`; an `int` point a `SINT`
+or an `INT`; a `usint` point a `USINT` or a `BYTE`; a `uint` point a `USINT`, a
+`UINT`, a `BYTE` or a `WORD`; a `udint` point a `UDINT` or a `DWORD`; a `ulint`
+point a `ULINT` or an `LWORD`; a `string` point a `STRING`, a `WSTRING`, a
+`CHAR`, a `WCHAR` or an enumeration; and each other point the type of its name.
+A subrange and a type of named values count as their base type. The global takes
+the sample as a value of its own type: a number as the same number, a bit string
+its bits, a `CHAR` or a `WCHAR` the text's one character, and an enumeration the
+value of the name that the text gives, compared without regard to case. A sample
+that the type has no value for, such as 300 for a `BYTE`, a text of two
+characters for a `CHAR` or a name that the enumeration does not declare, faults
+the point with the reason and leaves the global, until a later sample fits. A
+text longer than its `STRING` or `WSTRING` is cut to the declared length, and a
+null text is an empty one. What a global took from a sample, a cut text among
+them, is no change that a `read_write` point writes ("Points that are read and
+written"). An enumeration goes to the node as its value's name. If an online
+change renames a member, the new name alone does not cause a write.
+
+(Until 23 December 2026, checklist G909, a point on a global of the types `SINT`,
+`USINT`, `BYTE`, `WORD`, `DWORD`, `LWORD`, `WSTRING`, `CHAR`, `WCHAR` or of an
+enumeration started and wrote the global's value to the node, but never gave the
+program a sample, a `read_write` point on a `STRING` sent a cut text back to the
+node, a null text gave the program the six characters `[null]`, no point read or
+wrote a node of OPC UA's types SByte and Byte, and browsing offered such a node as
+`int16` or `uint16`.)
 
 The OPC UA client is one OPC UA application with one identity. Each session
 that it opens, for a connection of `opcua_client.toml`, for `comm.test`, for
@@ -1803,7 +1951,9 @@ OPC UA browsing target, security, authentication, and credential rules are the
 same as OPC UA client Test. The derived security profile's anonymous flag must
 agree with the normalized auth mode. Each projected node preserves child
 order, raw NodeId, browse path, OPC UA type NodeId label, apply-facing scalar
-data type, and writable flag recursively; only its UI ID is sanitized.
+data type, and writable flag recursively; only its UI ID is sanitized. That data
+type is the point's `type` with which the client also writes the node: `sbyte`
+or `byte` for a node of one byte.
 
 **The login and the certificate of a Test and a browse.** No answer gives a
 stored login, so a tool that tests or browses a connection of the project
@@ -2423,6 +2573,9 @@ is exactly when someone needs to find it.
     of the runner's loop does it, whether or not a scan is due (specification 34,
     SERVICE-07).
 
+  A device whose link the program switched off gets no outputs (specification 42
+  §4 item 6) and so no blink.
+
   The first of those points after the request turns the output on and starts the
   count of 250 ms; each later point changes the output when a 250 ms edge has
   passed, and at most once. With a cycle interval of 250 ms or less every edge
@@ -2627,13 +2780,29 @@ Overrun policy (default): if a periodic task misses its deadline, the missed act
 
 **Watchdog policy (production):**
 - A watchdog monitors cycle/task execution time.
-- If the watchdog timeout elapses, the runtime raises a **FAULT** and halts the resource.
-- The output-commit deadline is checked before any physical driver write. If it
-  has elapsed, the pending process-image output is not sent to a driver.
+- If the watchdog timeout elapses, the runtime raises a **FAULT**, and the configured watchdog
+  action follows.
+- The output-commit deadline is checked after the scan's tasks, again after the retained values were
+  captured, before each protocol client (`s7.toml`, `enip.toml`, `ads.toml`, `opcua_client.toml`)
+  takes a value of the scan, and before each driver takes the scan's outputs. Once it has elapsed, as
+  when a slow driver took the rest of the time, no further client or driver takes them. What a driver
+  took before stays until the fault's action decides about the outputs.
 - Timeout thresholds, fault actions, debugger interaction, automatic recovery,
   and the physical driver commit boundary are configured by the truST host
   runtime (see §6.9). IEC 61131-3 does not define these host mechanisms, so
   they are product contracts here rather than IEC deviations.
+- A fault is judged once, before an output is made safe. While the watchdog is enabled, its action
+  alone decides about an expired deadline and an exceeded execution limit; `[runtime.fault] policy`
+  decides about every other fault, and about these two while the watchdog is off. The fault is
+  latched, logged and counted once, whatever raised it: a scan, also one that returned after its
+  time, a method that a screen called, a restart, or a simulated plant or joint that cannot go on
+  after the scan. What follows it is decided with its outputs, when it is latched; a policy or an
+  action that is set after it is for later faults. (Until 23 December 2026
+  the outputs followed the fault policy first, so that the watchdog's `restart` with the policy
+  `safe_halt` made them safe before the restart; a fault of a screen's method, and that of a restart
+  that took too long, were logged twice; a scan that returned after its time, and that the action
+  `restart` answered, was not logged; and a fault of a simulated plant or joint stopped the
+  program without making an output safe or reaching the log.)
 - Default action is **safe_halt**: outputs are set to configured safe values (if provided),
   then the resource halts. For **halt** and **safe_halt**, safe-state outputs are applied
   before halting. If no safe-state output values are configured, fault handling performs
@@ -2643,7 +2812,9 @@ Overrun policy (default): if a periodic task misses its deadline, the missed act
   runtime restores the last physically committed output image before applying
   configured safe values. A partial safe-state map overrides only its named
   addresses; every unconfigured output therefore retains its last committed
-  value and cannot leak the failed scan's pending value.
+  value and cannot leak the failed scan's pending value. A device whose link the
+  program switched off keeps the values that its driver took last
+  (specification 42 §4 item 6).
 - Each `[[io.safe_state]]` entry names one output: its `address` is in the
   output area, `%Q`, and is no wildcard (IEC 61131-3 Ed.3 §6.5.5.1, Table 16,
   location prefix `Q`). Loading `io.toml` refuses any other entry, naming its
@@ -2686,10 +2857,21 @@ execution model, not an IEC deviation.
   transition defined in section 6.7: `RETAIN` values are preserved while
   `NON_RETAIN` and ordinary initialized storage are reinitialized.
 - A contained `ResourcePanic` is never automatically restarted. It remains a
-  visible fault so an unexpected unwind cannot be hidden by retry.
+  visible fault so an unexpected unwind cannot be hidden by retry. The fault
+  policy decides about its outputs, as about those of every other fault: `halt`
+  keeps them, and `safe_halt` and `restart` drive the safe outputs. (Until 23
+  December 2026 a computer drove the safe outputs with `halt` too.)
 - Automatic restart attempts are bounded to three consecutive attempts for the
   same unresolved fault. Exhaustion leaves the resource faulted with a
   diagnosable restart-limit error.
+- **The outputs are safe once no restart follows.** Between the attempts the
+  outputs keep the values of the last scan that drove them, since the program is
+  about to drive them again. When nothing starts the program again by itself, the
+  configured safe outputs are driven as with `safe_halt`: after the last attempt,
+  after an automatic restart that fails, and after a restart that a hung
+  operation holds up (specification 44 NX-33). The same holds for the watchdog's
+  action `restart`. (23 December 2026, checklist G893: the outputs kept their
+  last values for good, although `io.toml` gave them safe values.)
 - Consecutive automatic retries use a nonzero monotonic backoff derived from
   the configured cycle interval. The base is clamped to the inclusive range
   from one millisecond through one second, later attempts increase
@@ -2718,6 +2900,18 @@ execution model, not an IEC deviation.
   explicit exit (section 6.9) stops it in the same way and ends the process. A
   failed recovery leaves the resource in FAULT with the new error. `pause` and
   `resume` are rejected while faulted.
+- A restart that fails, as when its initialization faults, leaves the variables,
+  the process images and the logical time as they were before it (specification
+  34, section 10), so a stop after it saves the retained values that the program
+  had. On a device whose memory has no room for a copy of all that and 8 KiB
+  beside it, at least the retained values stay as they were. A `restart` on
+  request that fails faults a running, paused or faulted program: its fault is
+  recorded, and it is judged as every fault is (above). Under the fault policy
+  `halt` keeps the outputs, `safe_halt` drives the safe outputs, and so does
+  `restart`, since nothing tries the restart again; an initialization that
+  exceeds its execution limit follows the watchdog's action while the watchdog
+  is enabled. A program that a stop ended and that does not start again has no
+  such fault: the resource is Faulted with the reason.
 - The root fault stays in `last_error`, and `status` reports it, until the next
   start: a stop of the faulted resource keeps it, and a `restart` that starts the
   program clears it.
@@ -2767,7 +2961,9 @@ execution model, not an IEC deviation.
   `clamp(timeout / 4, 1 ms, 100 ms)`. A cycle still running one check interval
   after its deadline is hung. The supervisor then sets the resource to Faulted,
   records `WatchdogTimeout` as `last_error` with the detail that the scan did not
-  return, and applies `runtime.watchdog.hang_action`:
+  return, and applies `runtime.watchdog.hang_action`. A resource that was faulted
+  already, whose library code a stop or a restart ends, keeps its root fault
+  (specification 34 STATE-08):
   - `fault` (default): nothing more. The process keeps serving the control
     plane, `status` reports the fault, and requests that need the scan thread
     (`pause`, `resume`, `restart`, online change) are rejected with the stable
@@ -2775,6 +2971,9 @@ execution model, not an IEC deviation.
     recover a thread that does not return.
   - `abort`: after recording the fault, the process exits at once with status
     70, so an external service manager can restart it.
+- The supervisor also writes on standard error what did not return. A line that
+  cannot be written, as when the program that started the runtime has ended, is
+  dropped: the supervision goes on, and `abort` ends the process.
 - truST cannot drive outputs while the scan thread is blocked, because that
   thread owns the drivers and the process image. A hang therefore relies on the
   I/O devices' own communication-loss behaviour, which installations must
@@ -3141,6 +3340,10 @@ and stages all compatible migrations:
 
 - a safe declared numeric widening such as `INT` to `DINT` preserves the
   mathematical value;
+- a `TIME` restores into an `LTIME`, which counts in the same nanoseconds (the
+  standard's implicit conversion, IEC 61131-3 Figure 12). The releases to
+  0.48.0 saved the `PT` and `ET` of a retained `TON_LTIME`, `TOF_LTIME` or
+  `TP_LTIME` as `TIME`s; they are `LTIME`s, as specification 08 declares them;
 - a retained `STRING` or `WSTRING` longer than its current declared capacity is
   cut to that capacity by the ordinary store rule of specification 10 §2.3.1
   (UTF-8 bytes or UTF-16 code units, never splitting a character; 80 without a
@@ -3264,7 +3467,9 @@ at a completed scan boundary. The runtime must prepare every fallible input
 needed by the change before replacing live execution state:
 
 - admit the new program image (specification 44 §10.2) and load its module;
-- validate the selected resource, tasks, and process-image sizes; and
+- validate the selected resource, tasks, and process-image sizes;
+- find in the candidate every variable that the runtime's links bind by name
+  (below); and
 - construct the candidate's variables and instances in staged storage, with all
   fallible function-block, class, and program instance initialization, and
   carry the running program's values into them (below).
@@ -3300,6 +3505,40 @@ A byte sequence that is no program image, such as `[00, 01, 02, 03]`, fails
 preparation as `RuntimeError::InvalidBundle` with the admission's reason
 (specification 44 §10.2); no stable message text is implied.
 
+The links whose configuration names variables of the program go on through the
+change: the MQTT tag mappings (specification 32 §5) and the points of the S7,
+EtherNet/IP, ADS and OPC UA client connections (specification 51 §4, specification
+50 §5, and "ADS client configuration and activation" and "OPC UA client
+configuration, trust, and one-shot operation integrity" of this specification).
+Preparation resolves each of them for the candidate as a start does. A variable
+that the candidate does not declare, declares with a type that the link's
+configuration does not fit, or declares as a constant although the link fills it,
+refuses the change, and the refusal carries the
+start's words: `the changed program does not fit the runtime's links: <the start's
+words>`. Such a change would otherwise fault the resource at the next exchange or
+end that point's exchange without a word, and the runtime would not start again
+with the changed program. With the commit each link takes the candidate's
+variables, also a point's `<var>_quality` that the change declares or removes. An
+EtherNet/IP point learns the layout of its tag from its variable's type when its
+connection starts, so a change of that layout is refused too, and the refusal says
+that a restart with the changed program takes it.
+
+**Refusals that a tool acts on.** The refusal of a program is a sentence for the
+person who changes it. Two of them also carry a stable `error_code`, and a
+`result` that names what the program or the project lacks, so that a tool can show
+the place without reading the sentence. Both hold on every runtime:
+
+| `error_code` | Refused | `result` |
+| --- | --- | --- |
+| `component_missing` | `program.install`, `bytecode.reload`: the program needs a component that the runtime does not implement, or implements only in an earlier version (specification 44 §10.2, step 5; specification 34 §5.1.1) | `component`, its name in the catalogue (specification 34 Appendix H.3); `version`, the version that the program needs; `implemented`, the runtime's version, or null when it lacks the component |
+| `links_unfit` | `bytecode.reload`: the changed program does not fit the runtime's links (above) | `links`, every point that does not fit, each with its `protocol` (below), its `variable` as the link's configuration writes it, and the link: the connection's `name`, or for a driver of `io.toml` its place among the drivers, `driver`, counted from 0 |
+
+The `protocol` of a point is `s7`, `enip`, `ads`, `opcua_client` or `mqtt`. The sentence names the first
+point that does not fit. An example of the second:
+`{"links":[{"protocol":"s7","name":"Press","variable":"speed"},{"protocol":"mqtt","driver":1,"variable":"P1.Level"}]}`.
+A tool that checks a program against the runtime's components before it uploads it
+refuses it in the words of the runtime's own refusal.
+
 After successful preparation, the commit replaces the program as one
 cycle-boundary operation, restarts at the program entry point, and rebinds I/O.
 The candidate's variables keep the values the running program holds (below).
@@ -3321,7 +3560,8 @@ complete commit succeeds.
 The replacement installs the next generation of the running program's lineage, so
 a reference or an instance identity taken before it is refused as stale after it
 (specification 34 §11.3, UPDATE-04), and it carries the process images and the
-logical time.
+logical time. The drivers' images get no shorter, and an output that the candidate
+no longer has keeps its level (specification 44 §12.2).
 
 The candidate's variables take the values that the running program holds in
 memory at the boundary, on every runtime, retained or not, as CODESYS and
@@ -4724,7 +4964,7 @@ from outside the program, such as a watchdog's, a fault of an image without a st
 change has replaced name no place. A fault of library code (specification 44 §8.11, NX-32)
 names its place, in a release image too, by `"library"`, the library's name, `"family"`, the
 block family's name, and `"part"`, `exchange`, `operation` or `lifecycle`, and for a
-fault that concerns an instance by `"block"`, its type, and `"instance"`, its path, in place of
+fault that concerns an instance by `"block"`, its kind's type, and `"instance"`, its path, in place of
 `pou`, `file` and `line`. The `runtime_fault` line of `trust-runtime run`'s log names
 the same place with the same members, `pou`, `file` and `line`, or a library fault's `library`,
 `family`, `part`, `block` and `instance`, beside its `error` and `time_ms`.
@@ -5388,11 +5628,22 @@ one coherent cached scan, including only the force marks captured with that
 scan.
 
 **Safe state in the reads** (checklist G228). When the safe state of a stop or of a fault whose
-policy applies it (`safe_halt`, a watchdog's `halt` or `safe_halt`) drives the outputs of
+policy applies it (`safe_halt`, a watchdog's `halt` or `safe_halt`, `restart` once no restart
+follows: section 6.6) drives the outputs of
 `[[io.safe_state]]`, the reads between scans answer with the outputs as it drove them: the
 snapshot of `io.list` and `io.read` keeps the number of the last scan that completed and that
 scan's inputs and memory, holds the safe values in its outputs, and is marked `"safe_state": true`,
-a member present only then; Live Values show the same outputs. The event `safe_state_applied`
+a member present only then; no address in it is marked as forced, since the safe state ended every
+force. A cycle that a fault ended after it had read its inputs did not complete, so none of its values
+show; before a scan has completed there is no snapshot, and the safe state makes none. A program that
+starts, also one that is loaded in place of another, has none until its own first scan completed. A
+scan has completed for the reads once its outputs went out: an export of telemetry that fails after
+that faults the program and does not undo the scan. The outputs shown are those of the process image
+with the safe values over them. An output at a hierarchical address, which no driver takes, keeps the
+value of the last completed scan; and a device whose link the program switched off keeps what its
+driver took last (specification 42 §4 item 6), which the image does not show. After a stop the reads
+show the safe state before the resource answers `stopped`. Live Values
+show the same outputs. The event `safe_state_applied`
 records each output the safe state drove with its value as `io.read` shows a value:
 `{"type": "safe_state_applied", "outputs": [{"address": "%QX0.0", "value": "Bool(false)"}],
 "time_ns": <logical time>}`. A safe state without `[[io.safe_state]]` drives nothing and changes
@@ -5482,7 +5733,10 @@ expression writes (`setExpression`), active I/O forces and active variable force
 are each bounded at 1,024 entries per runtime (specification 34 §4.3.1). A request that would add an entry beyond its bound is
 refused with the stable error `request queue full` and changes nothing.
 Re-forcing an already forced target replaces its value in place and is never
-refused by the bound.
+refused by the bound. When the program refuses the new value at the next cycle
+start, the earlier force holds on, in that cycle and in the following ones: the
+refusal is reported, the lists of forces show the earlier value again, and a
+trace records no change of the force.
 
 The bounded `eval` operation trims `expr`, rejects an empty name, and performs
 an exact snapshot lookup: global storage first, then retained storage. It is a
@@ -7107,9 +7361,9 @@ descriptors are:
   dimension's declared bounds, `ARRAY [0..1,1..2] OF DINT` for two
   dimensions, and the bytes of all its elements.
 
-A `WSTRING`, `CHAR`, `WCHAR`, enum (also a type of named values, IEC 61131-3
-§6.4.4.3), time or date value, array of arrays, structure, reference or
-instance has none. A symbol is always readable and becomes writable only when
+A type of named values (IEC 61131-3 §6.4.4.3) is described as its base type, as
+a subrange is. A `WSTRING`, `CHAR`, `WCHAR`, enumeration, time or date value,
+array of arrays, structure, reference or instance has none. A symbol is always readable and becomes writable only when
 both the global write gate and a writable glob authorize it. A global whose
 type has no supported descriptor is omitted without suppressing supported
 sibling symbols.
@@ -7332,7 +7586,8 @@ requires explicit insecure-transport acknowledgement, and that acknowledgement
 is invalid for any non-plain transport.
 
 Across the complete configuration, every declared global variable binding is
-unique. Each point supplies exactly one complete address form: either one
+unique. The comparison ignores case and a leading `global.`. Each point
+supplies exactly one complete address form: either one
 nonblank symbol or the complete index-group, index-offset, and non-zero size
 tuple. Notification options are valid only for notify-mode points, and every
 point's IEC type, STRING capacity, array dimensions, address size, access, and
@@ -7340,6 +7595,31 @@ update-mode metadata must be internally valid. Production-readiness activation
 additionally requires every configured local AMS Net ID to equal the selected
 runtime-host identity; a missing or mismatched local identity is not
 production-ready.
+
+The points cross at the boundaries of the scan (specification 44 §8.8). After
+the drivers read the inputs, before the program runs, the runtime writes the
+value of each good sample into its global and the quality of every point, also
+of one that is only written, into the point's `<name>_quality` when the program
+declares it; after the scan it takes the globals of the writing points. A point
+that is both read and written follows "Points that are read and written" above.
+So a program sees each value with its quality, and a cycle trace holds both
+(specification 48 RU-59). For ADS and OPC UA the trace records a change in the
+bits of a `REAL` or `LREAL`, including a change from positive to negative zero
+in a single value or an array. A constant takes neither: one that a reading
+point or a quality would fill refuses the start, naming it.
+
+A global of an enumeration takes a point of an integer type of its size, and an
+array of an enumeration a point of such an array: the device exchanges the number
+of the enumeration's value. A number that the device gives becomes the value that
+the enumeration declares for it, and the program's value goes out as its number,
+in both directions with the same bits, whether the point's type is signed or not.
+A number that the enumeration does not declare, also in one element of an array,
+gives the point the quality error with the reason and leaves the global, until a
+later sample fits. The program sees that error in `<name>_quality` in the same
+scan, as for every value that the global does not take, such as one outside a
+subrange. (Until 23 December 2026, checklist G908, a point on an enumeration
+started and exchanged no value, and a value that a subrange does not have showed
+the program the quality good in the scan that refused it.)
 
 Secure transport remains an unresolved product decision: the configuration
 schema currently recognizes a reserved `secure` value while the implemented
@@ -7507,29 +7787,34 @@ disconnect, clears local
 handles, subscriptions, symbol token, and symbol-check scheduling, and marks
 affected input authority stale for transport recovery or error for validation
 failure. Replacement state becomes visible atomically only after the complete
-candidate passes correlation and token-stability validation. This contract does
-not select whether pending outputs are replayed, preserved, or dropped across
-reconnect.
+candidate passes correlation and token-stability validation. A write that waits
+goes out over the new connection, and so does the newest value of a point that
+is only written ("Points that are read and written").
 
 Local output intents are generation-tagged. Capturing a finite changed output
 atomically replaces the point's queued value with the latest value and reports
 `ADS write pending`. A write completion may acknowledge or update quality only
-when it still names the generation that was transmitted; completion for an
-older value cannot remove a newer queued value or overwrite its pending/error
-quality. The worker validates write-response cardinality before any per-result
-acknowledgement or quality commit. A malformed response therefore performs no
-partial per-result commit and leaves every transmitted generation pending. A
-correlated success atomically acknowledges that generation and reports good
-quality; a correlated failure terminally removes that exact generation and
-reports explicit `ADS write failed: ...` quality without falsely acknowledging
-success. A later changed finite output creates a new generation normally.
-Transport-error and malformed-cardinality connection
-projections compare the current complete write-generation state with the
-complete snapshot captured atomically with the pending-write batch before
-request construction. They must not overwrite a finite pending quality or
-non-finite rejection created while the transport call is in flight, including a
-change to an output point that was not in the transmitted request; other
-input/read authority still becomes stale or error with the connection.
+when it still names the generation that was transmitted; completion for an older
+value cannot remove a newer queued value or overwrite its pending/error quality.
+A good reading or notification that comes while a write waits leaves the quality
+`ADS write pending`. If the write is replaced and then dropped, the point
+keeps the quality of its latest reading, including a failure to take the value
+into the global. The worker validates write-response cardinality before any
+per-result acknowledgement or quality commit. A malformed response therefore
+performs no partial per-result commit and leaves every transmitted generation
+pending. A correlated success atomically acknowledges that generation and
+reports good quality; a correlated failure terminally removes that exact
+generation and reports explicit `ADS write failed: ...` quality without falsely
+acknowledging success. A later changed finite output creates a new generation
+normally. Transport-error and malformed-cardinality connection projections
+compare the current complete write-generation state with the complete snapshot
+captured atomically with the pending-write batch before request construction.
+They must not overwrite a finite pending quality or non-finite rejection created
+while the transport call is in flight, including a change to an output point
+that was not in the transmitted request; other input/read authority still
+becomes stale or error with the connection. No point stays `Good` after a
+connection failure, even if a restart dropped a write while the client was
+waiting for its answer.
 
 Worker shutdown and drop must wake an idle interval wait promptly, request
 best-effort disconnect, publish `Disconnected`, revoke any remaining `Good`
@@ -7842,13 +8127,14 @@ The command validates required `runtime.toml` and `io.toml` files plus optional
 `simulation.toml`, `ads.toml` and `opcua_client.toml` files, inspects the complete source and local
 dependency layout, and checks valid layouts with the build's front end and its
 generator for this computer's CPU (specification 44 §4.1), without the toolchain
-for a project without a Rust crate. A project whose Rust crate declares Rust
-POUs (specification 48 §9.1) is checked as the build checks it: the crate's own
-rules, its committed declarations (RU-24) and its scan crate graph; its
-Structured Text generated with the crate; and the crate with the generated
+for a project without Rust code. A project whose Rust crate declares Rust
+POUs (specification 48 §9.1), or that selects a library with a crate (specification 48
+RU-90), is checked as the build checks it: the crates' own
+rules, the project's committed declarations (RU-24) and the scan crate graph; the
+Structured Text generated with the crates; and the crates with the generated
 module by the toolchain's `cargo check`, offline, in the build's work folder
 (`build/native/<triple>/`), where cargo keeps what it checked as the build keeps
-what it compiled. The crate's errors and warnings are issues as the build
+what it compiled. The errors of the crates and the warnings of the project's own are issues as the build
 reports them (section 6.8.1d; specification 48 RU-44), and a warning leaves the
 check passed. A `simulation.toml` is read as the bundle's load reads it when the runtime starts, in
 any mode and whatever its `enabled` says (specification 46): a plant whose command source or
@@ -7860,7 +8146,7 @@ each path checked as the build checks it: the check writes the program's areas, 
 as the image's tables, without a module and without the toolchain, and resolves each path against
 them, so that a path no write may reach fails the check with the build's words (specification 44
 §5.14) instead of the project's start. Without the toolchain, or with one that has no cargo and SDK
-sources, a project with a crate fails the check with one issue that says so,
+sources, a project with a crate of its own or of a library fails the check with one issue that says so,
 with the code `toolchain`, as it fails the build (checklist G208, 18 November
 2026: before, the check generated the program without the crate and refused
 every Rust POU). Independent configuration and compile findings are accumulated
@@ -7910,7 +8196,10 @@ project's build folder as `build/program.<triple>.tpi`, with
 client (VS Code, the command line, a machine test's `trust-sim`), run one after
 the other: a build holds the project's build lock, `build/.lock`, from its start
 to its end, and `trust-runtime check` holds it while it checks in the build's
-work folder (section 6.8.1c). A build writes the image, the record and the
+work folder (section 6.8.1c). When the project or its build folder is read-only or
+denies write access, checks and tests can run without the lock. A build that
+needs to write there fails at the write. Any other lock error stops the command.
+A build writes the image, the record and the
 install container each to a temporary file beside it, which then replaces the
 old file, so that a program started meanwhile reads the old image or the new
 one, never a part of one. An explicit `--project` selects the
@@ -7920,8 +8209,10 @@ directory is the final fallback. The default source root is `<project>/src`;
 as for `trust-runtime check` (section 6.8.1c). A relative `--sources` folder is
 resolved from the project root, including when the command is launched from
 another working directory. Local package
-dependencies are resolved and compiled with the selected project sources. The
-build installs the toolchain on the first build that needs it once the person agrees, never
+dependencies are resolved and compiled with the selected project sources; one
+name with two sources, as when two libraries each bring their own `Driver`, is
+refused with both folders, as the editor reports it (specification 14, `L003`).
+The build installs the toolchain on the first build that needs it once the person agrees, never
 silently: it asks in a terminal and otherwise fails with the advice to run `trust-runtime
 toolchain install`, unless `--install-toolchain` gives the consent (specification 44 §4.6,
 NX-08). The project's `[build] debug` chooses a debug or a release image
@@ -7937,15 +8228,29 @@ bytes from an earlier successful build.
 Every build writes `build/build.json`: version 1, command `build`, status `ok`,
 the selected `project`, `source_count`, the complete `sources` list with the
 dependency sources, the `dependency_roots` and the `resolved_dependencies`
-names, the `target` triple, `debug`, the `image` path and `image_bytes`, the
-`signer` key, the `record` path, the `memory_figure` (`areas`, `stack`,
+names, the `target` triple, `debug`, the `image` path, `image_sha256` and
+`image_bytes`, the `signer` key, the `record` path, the install container's
+`install` path and `install_sha256`, the `memory_figure` (`areas`, `stack`,
 `bookkeeping`, `retain_capture`, `total`, `call_level`) and the `flash` parts
 (`code`, `rodata`, `init`) of specification 44 §10.4, and the `crates` of the
 image's crate table (specification 44 §5.12; specification 48 RU-79) in its
 order, each with its `name`, `version`, `source` (`registry`, `path` or `git`)
 and `checksum` (the registry archive's SHA-256 or the git commit in lowercase
-hexadecimal, null for a path crate), an empty list for a project without a
-Rust crate; `source_count` equals the number of reported source paths. `--ci` and `--json` print the same object with
+hexadecimal, null for a path crate), an empty list for a program without Rust
+code; then `library_area`, the bytes of the library area (specification 44
+§10.4), 0 without library code; and `block_families`, the block families that
+the image holds in the order in which the kernel runs them (specification 44
+§8.11), each with its `library`, its `name`, its number of `instances` and its
+budgets in nanoseconds, `budget_ns` with `exchange`, `operation` and `lifecycle`
+(specification 48 RU-96), an empty list without library code; and `sizes`, which
+divides the image's bytes among their owners (specification 52 RC-61): a list of
+`part` (`project`, `library`, `trust`, `crates`, `constants`, `starting_values`,
+`tables`) and `bytes`, a library with its name as `library`, the largest first;
+`source_count` equals the number of reported source paths. Each SHA-256 names
+the complete file that this build wrote, in lowercase hexadecimal. Download
+and Online Change compare the file they read with the SHA-256 their build
+printed and send nothing if another build replaced it.
+`--ci` and `--json` print the same object with
 the `warnings` count and the `issues`: first one per call of a socket block whose literal address
 the project's `runtime.toml` does not allow (specification 49 §8 item 5), with the code `sockets`,
 the `severity` `warning`, the cause as its `message`, the source's `file`, and the call's `line`,
@@ -9154,20 +9459,24 @@ when enabled:
   workflows; `runtime.control.debug_enabled` overrides the mode when explicitly set.
 - `runtime.control.start_paused = true`, or `--paused` on `play` and `run`, starts the program
   paused: the resource pauses before its first scan, as a production `pause` pauses it, so that
-  no scan runs until `resume` and a simulation's time stays at 0 until then. `resume` is a debug
+  no scan runs until `resume`, in either control mode, and the program's time, a simulation's
+  too, stays at 0 until then. `resume` is a debug
   operation, as `pause` is, so the setting needs the debug surface: a project that sets it
   without `debug_enabled` (or `mode = "debug"`) is refused, and so is `--paused`. A device takes the
   setting from its deployment record (specification 34 §5.1.1) and holds before the first scan
   of its boot the same way. Only the start of the runtime or of the device pauses: a `restart`
   after a stop starts the program running.
-- `step_in`, `step_over` and `step_out` act only while the debugger holds the scan:
-  at a breakpoint, after a debug-mode `pause`, or after a completed step. Otherwise
-  they are rejected with a stable error and arm nothing. In production mode `pause`
-  and `resume` act on the resource scheduler, so a step after a production `pause`
-  is rejected; an attached debug adapter can still step from a breakpoint. In
-  either mode, `resume` also releases any debugger hold, so the scan returns to
-  cyclic execution. While a debugger holds the scan, `status` reports the hold
-  rather than `running`.
+- `step_in`, `step_over` and `step_out` act only while the debugger holds the
+  scan: at a breakpoint, after a debug-mode `pause`, or after a completed step.
+  Otherwise they are rejected with a stable error and arm nothing. In production
+  mode `pause` and `resume` act on the resource scheduler, so a step after a
+  production `pause` is rejected; an attached debug adapter can still step from a
+  breakpoint. In either mode, `resume` ends both, the resource scheduler's pause
+  and any debugger hold, so the scan returns to cyclic execution: in debug mode
+  too the scheduler can be paused, by a program's paused start or by a `pause`
+  that came before the mode changed, also by one that the scan has not taken yet.
+  While a debugger holds the scan, `status` reports the hold rather than
+  `running`.
 - A `paused` or `running` reply means the resource accepted the request; the
   scheduler acts on it at its next command boundary, and `status` reports the
   state actually reached. On a resource that is faulted or stopped, or whose

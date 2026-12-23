@@ -30,12 +30,14 @@ use trust_runtime_core::error::RuntimeError;
 use trust_runtime_core::ports::{ControlLink, MonotonicClock, RunnerWait};
 use trust_runtime_core::retain::RestartMode;
 use trust_runtime_core::retain::RetainApplyEvent;
+use trust_runtime_core::value::Duration;
 
 use super::online_change::Candidate;
 use super::program::{no_program, Program};
 use super::{DeviceLiveValues, ResourceCycle, RetainSource, Runner, RunnerPlatform};
 use crate::loading::reload::ReloadImage;
 use crate::loading::select::{Booted, ScanError};
+use crate::protocol::refused::Refused;
 
 /// What the loop shows of a program that is being loaded: it is not a reason a restart would be
 /// refused with, because the program is replaced or the load fails with its own reason.
@@ -112,7 +114,7 @@ pub trait ProgramLoader<P, Y> {
     ///
     /// # Errors
     ///
-    /// The reply to the request: the refusal of the image, the `insufficient memory` refusal with its
+    /// The refusal that the reply gives: that of the image, the `insufficient memory` refusal with its
     /// numbers, a binding that has no line, or the error of the copy plan or the values, as a
     /// computer replies with the error of its transaction. Whatever the call built is dropped.
     fn prepare_change(
@@ -120,7 +122,7 @@ pub trait ProgramLoader<P, Y> {
         platform: &mut P,
         running: &mut Y,
         program: ReloadImage,
-    ) -> Result<Candidate<Y>, String>;
+    ) -> Result<Candidate<Y>, Refused>;
 
     /// The commit of an online change, in the one step that cannot fail: hands the lines and the
     /// checkpoint store of `running` to the candidate without releasing or claiming a line, and gives
@@ -165,7 +167,12 @@ where
         if self.loader.is_some() && self.shell.install.newer_container().map_err(scan_failure)? {
             return self.reload(mode);
         }
-        self.cycle.restart(mode, RetainSource::Checkpoint)
+        // The program starts as in a new process, at the logical time zero (`begin_program`).
+        let start = Duration::ZERO;
+        let events = self.cycle.restart(mode, RetainSource::Checkpoint, start)?;
+        self.restart_library();
+        self.arm_flight();
+        Ok(events)
     }
 
     /// Starts the installed program at the device's boot (specification 34 STATE-08): the loop, built

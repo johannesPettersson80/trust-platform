@@ -129,11 +129,44 @@ reserved = [
 [firmware]
 crate = "firmware/trust-esp32c6"
 bin = "trust-esp32c6"
-# Measured on the C6 bench: the control requests (status, start and stop, states, faults and
-# events) and Live Values at the pins (read, write, force and release), 18 October 2026; debugging
-# compiled programs from VS Code and installs with online change, 24 October 2026 (the native
-# list's N3 and N4).
-components = ["engine", "control", "live-values", "debug", "deploy"]
+# The components compiled into the firmware (specification 34, Appendix H.3), which a host test of its
+# adapter compares with this list. It holds neither `access`, since it has no TLS, nor `discovery`, since
+# it finds no Bluetooth devices. Measured on the C6 bench: the control requests (status, start and stop,
+# states, faults and events) and Live Values at the pins (read, write, force and release), 18 October
+# 2026; debugging compiled programs from VS Code and installs with online change, 24 October 2026 (the
+# native list's N3 and N4).
+components = [
+    "engine",
+    "gpio",
+    "analog",
+    "counter",
+    "pwm",
+    "control",
+    "live-values",
+    "debug",
+    "deploy",
+    "traces",
+]
+
+# The most that each part of the firmware may take, in KiB (specification 52 RC-60): `build-firmware`
+# reports what they take and refuses more. A limit changes only in a reviewed pull request that says why.
+[firmware.sizes]
+engine = { flash_kib = 370, ram_kib = 32 }
+gpio = { flash_kib = 4, ram_kib = 1 }
+analog = { flash_kib = 5, ram_kib = 1 }
+counter = { flash_kib = 6, ram_kib = 1 }
+pwm = { flash_kib = 5, ram_kib = 1 }
+control = { flash_kib = 162, ram_kib = 1 }
+live-values = { flash_kib = 45, ram_kib = 3 }
+debug = { flash_kib = 88, ram_kib = 1 }
+deploy = { flash_kib = 85, ram_kib = 1 }
+access = { flash_kib = 5, ram_kib = 1 }
+traces = { flash_kib = 34, ram_kib = 3 }
+platform = { flash_kib = 98, ram_kib = 26 }
+network = { flash_kib = 514, ram_kib = 80 }
+drivers = { flash_kib = 101, ram_kib = 1 }
+shared = { flash_kib = 335, ram_kib = 2 }
+unnamed = { flash_kib = 203, ram_kib = 9 }
 
 [sources]
 documents = [

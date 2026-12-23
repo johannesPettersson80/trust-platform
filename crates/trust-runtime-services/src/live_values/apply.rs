@@ -5,7 +5,8 @@
 //! which a scan applies them and how a refusal is handled, so a chip and trust-runtime run the
 //! same code. Applying admits every request without allocating: the write queues are drained in
 //! place (their buffers keep their capacity) and a force is applied from the queue it lives in,
-//! with no snapshot copy. A target's text is built only when a request is refused, and the
+//! with no snapshot copy. The forces of a cycle are those that it started with
+//! ([`LiveValueQueues::cycle_forces`]). A target's text is built only when a request is refused, and the
 //! composing platform turns that refusal into its own report; a refused force is withdrawn so its
 //! value is not applied again.
 
@@ -79,7 +80,7 @@ pub trait WriteSink {
 #[derive(Debug, Clone, Copy)]
 pub enum ForceEffect<'a> {
     /// A variable force in effect.
-    VariableSet(&'a ForcedVarTarget),
+    VariableSet(&'a ForcedVarTarget, &'a Value),
     /// A variable force released.
     VariableReleased(&'a ForcedVarTarget),
     /// An address force in effect, with its value.
@@ -165,15 +166,23 @@ where
         }
     }
     compiled_forces(queues, generation, variables, time, sink)?;
+    // The forces of addresses are applied later in the cycle. A value that replaces one which holds is
+    // judged here, before a trace takes the forces of this cycle.
+    for index in 0..queues.forced_io.len() {
+        queues.put_back_io(index, |address, value| {
+            let judged = address.check_force_value(&*variables, value);
+            if let Err(error) = &judged {
+                sink.refused(&format!("{address:?}"), error, time);
+            }
+            judged.is_err()
+        });
+    }
     report_force_changes(queues, &*variables, sink);
     Ok(())
 }
 
-/// Reports the forces set or released since the last cycle start once each, as the cycle start
-/// leaves them (specification 48 RU-59): for each variable and address its last change, a set when
-/// its force is in effect and a release when it is not, so that a force the program refused, or one
-/// set and released between two cycles, is not reported as set. The changes are emptied whether or
-/// not the sink records them.
+/// Releases come first so a target released and forced again takes its new place. Replacing
+/// a force keeps its place, even when another changed target overlaps it (RU-59).
 fn report_force_changes<S>(
     queues: &mut LiveValueQueues,
     variables: &dyn CompiledVariables,
@@ -186,36 +195,31 @@ fn report_force_changes<S>(
     }
     let changes = &queues.force_changes;
     for (index, change) in changes.iter().enumerate() {
-        if changes[index + 1..]
-            .iter()
-            .any(|later| later.same_target(change))
-        {
-            continue;
+        let released = match change {
+            ForceChange::VariableReleased(target) => ForceEffect::VariableReleased(target),
+            ForceChange::AddressReleased(address) => ForceEffect::AddressReleased(address),
+            _ => continue,
+        };
+        if !changes[..index].contains(change) {
+            sink.forced(released, variables);
         }
-        let variable_forced =
-            |target: &ForcedVarTarget| queues.forced_vars.iter().any(|f| f.target == *target);
-        let address_force = |address: &IoAddress| {
-            queues
-                .forced_io
-                .iter()
-                .find(|(forced, _)| forced == address)
-        };
-        let effect = match change {
-            ForceChange::VariableSet(target) => {
-                variable_forced(target).then_some(ForceEffect::VariableSet(target))
-            }
-            ForceChange::VariableReleased(target) => {
-                (!variable_forced(target)).then_some(ForceEffect::VariableReleased(target))
-            }
-            ForceChange::AddressSet(address) => {
-                address_force(address).map(|(forced, value)| ForceEffect::AddressSet(forced, value))
-            }
-            ForceChange::AddressReleased(address) => address_force(address)
-                .is_none()
-                .then_some(ForceEffect::AddressReleased(address)),
-        };
-        if let Some(effect) = effect {
-            sink.forced(effect, variables);
+    }
+    for force in &queues.forced_vars {
+        if changes.iter().any(
+            |change| matches!(change, ForceChange::VariableSet(target) if *target == force.target),
+        ) {
+            sink.forced(
+                ForceEffect::VariableSet(&force.target, &force.value),
+                variables,
+            );
+        }
+    }
+    for (address, value) in &queues.forced_io {
+        if changes
+            .iter()
+            .any(|change| matches!(change, ForceChange::AddressSet(at) if at == address))
+        {
+            sink.forced(ForceEffect::AddressSet(address, value), variables);
         }
     }
     queues.retire_force_changes();
@@ -243,8 +247,7 @@ where
 {
     // Each queue holds at most one entry per target, so the refused entry is the one at `index`.
     let mut index = 0;
-    while index < queues.forced_vars.len() {
-        let force = &queues.forced_vars[index];
+    while let Some(force) = queues.cycle_forces().0.get(index) {
         let result = match &force.target {
             ForcedVarTarget::Global(name) => variables.write_named(name, &force.value),
             ForcedVarTarget::Retain(label) => compiled_retained(variables, label, &force.value),
@@ -255,10 +258,11 @@ where
         match result {
             Ok(()) => index += 1,
             Err(error) => {
-                let label = forced_var_label(&queues.forced_vars[index].target);
+                let label = forced_var_label(&force.target);
                 let operational = is_cycle_operational_error(&error);
-                if !operational {
-                    queues.forced_vars.remove(index);
+                // The force that this one replaced is applied next, in its place.
+                if !operational && !queues.put_back_var(index) {
+                    queues.withdraw_forced_var(index);
                 }
                 sink.refused(&label, &error, time);
                 if operational {
@@ -386,6 +390,30 @@ where
     image_forces(queues, &areas, variables, time, sink)
 }
 
+/// The queued writes and the active forces of a compiled program when a debugger's hold of its scan
+/// ends, before the held statement runs (specification 44 §13.2): what a scan's start and its
+/// inputs' sample apply ([`compiled_cycle_start`], [`compiled_images`]), and the forces of the
+/// output image, so that the statements after the hold read every value that was asked for in it.
+///
+/// # Errors
+///
+/// The deadline or resource error of a request that must fault the enclosing cycle.
+pub fn compiled_hold_end<S>(
+    queues: &mut LiveValueQueues,
+    generation: Generation,
+    variables: &mut dyn CompiledVariables,
+    time: Duration,
+    sink: &mut S,
+) -> Result<(), RuntimeError>
+where
+    S: WriteSink,
+{
+    compiled_cycle_start(queues, generation, variables, time, sink)?;
+    let sampled = [IoArea::Input, IoArea::Memory];
+    compiled_images(queues, generation, &sampled, variables, time, sink)?;
+    image_forces(queues, &[IoArea::Output], variables, time, sink)
+}
+
 /// The active forces of the images `areas`, in the order the addresses were first forced. A refused
 /// force is withdrawn.
 fn image_forces<S>(
@@ -399,22 +427,18 @@ where
     S: WriteSink,
 {
     let mut index = 0;
-    while index < queues.forced_io.len() {
-        if !areas.contains(&queues.forced_io[index].0.area) {
+    while let Some((address, value)) = queues.cycle_forces().1.get(index) {
+        if !areas.contains(&address.area) {
             index += 1;
             continue;
         }
-        let result = variables.write_image(
-            &queues.forced_io[index].0,
-            queues.forced_io[index].1.clone(),
-        );
-        match result {
+        match variables.write_image(address, value.clone()) {
             Ok(()) => index += 1,
             Err(error) => {
-                let label = format!("{:?}", queues.forced_io[index].0);
+                let label = format!("{address:?}");
                 let operational = is_cycle_operational_error(&error);
                 if !operational {
-                    queues.forced_io.remove(index);
+                    queues.withdraw_forced_io(index);
                 }
                 sink.refused(&label, &error, time);
                 if operational {

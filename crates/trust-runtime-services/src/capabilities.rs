@@ -13,6 +13,7 @@ use alloc::vec::Vec;
 
 use serde_json::{json, Map, Value};
 use smol_str::SmolStr;
+use trust_runtime_core::components::Component;
 use trust_runtime_core::deployment::{Capabilities, DeviceDescriptor, RequestedLimits};
 
 use crate::ports::StatusPort;
@@ -89,6 +90,7 @@ pub fn descriptor_json(descriptor: &DeviceDescriptor, last_reset: Option<&LastRe
             .collect::<Vec<_>>(),
         "timing_evidence": descriptor.timing_evidence.to_string(),
         "capabilities": capabilities_json(descriptor.capabilities),
+        "components": components_json(descriptor.components),
         "maxima": maxima_json(&descriptor.maxima),
         "event_store_default": descriptor.event_store_default,
         "event_store_max": descriptor.event_store_max,
@@ -127,6 +129,30 @@ fn capability_name(bit: u16) -> String {
         0 => String::from("wall_clock"),
         other => format!("capability_bit_{other}"),
     }
+}
+
+/// The capabilities that a device's `capabilities` reply lists in `names`; a name that no bit has gives
+/// none.
+#[must_use]
+pub fn reported_capabilities(names: &Value) -> Capabilities {
+    let names = names.as_array().map_or(&[][..], Vec::as_slice);
+    let listed = |bit: &u16| names.iter().any(|name| *name == capability_name(*bit));
+    let bits = (0..16).filter(listed);
+    Capabilities(bits.fold(0, |mask, bit| mask | 1 << bit))
+}
+
+/// The components of the device's runtime, each with its version, ordered by their names
+/// (specification 52 RC-41).
+fn components_json(components: &[Component]) -> Value {
+    let mut components: Vec<_> = components
+        .iter()
+        .map(|component| (component.name(), component.version()))
+        .collect();
+    components.sort_unstable();
+    components
+        .into_iter()
+        .map(|(name, version)| json!({ "name": name, "version": version }))
+        .collect()
 }
 
 /// The device's maximum for each preparation limit under its `PreparationLimits` field name: a

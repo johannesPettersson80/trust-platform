@@ -1,5 +1,64 @@
 use super::*;
 
+/// Each refused subscription stays faulted until the node is monitored. Sending refusals through
+/// the 256 slots for callbacks loses the last one, and a successful write must not hide it either.
+#[test]
+fn all_refused_nodes_stay_faulted_even_after_a_write() {
+    let points: Vec<_> = (1..=257)
+        .map(|index| {
+            opcua_point(
+                &format!("point{index}"),
+                &format!("ns=2;i={index}"),
+                OpcUaDataType::Int16,
+                OpcUaClientPointAccess::ReadWrite,
+            )
+        })
+        .collect();
+    let shared = OpcUaSharedClientCache::new(&points);
+    let mut server = MockOpcUaClientTransport::default();
+    for point in &points {
+        server
+            .unmonitored
+            .insert(point.var.clone(), "BadNodeIdUnknown".into());
+    }
+    let last = &points[256];
+    let mut worker =
+        OpcUaClientWorker::new(opcua_connection(points.clone()), server, shared.clone());
+    worker.tick(0).expect("connect");
+    let refused = || {
+        shared
+            .snapshot()
+            .point_statuses
+            .iter()
+            .filter(|status| {
+                status.state == OpcUaClientConnectionState::Faulted
+                    && status.detail == "BadNodeIdUnknown"
+            })
+            .count()
+    };
+    assert_eq!(refused(), 257);
+    shared
+        .queue_write(last, Value::Int(7))
+        .expect("the command");
+    worker.tick(1).expect("the server takes the write");
+    assert_eq!(worker.transport().write_batches.len(), 1);
+    assert!(shared.snapshot().pending_writes.is_empty());
+    assert_eq!(refused(), 257);
+    assert!(!shared.snapshot().values.contains_key("point257"));
+
+    worker.mark_reconnecting(2, "connection lost");
+    assert_eq!(refused(), 257);
+    worker
+        .tick(2_002)
+        .expect("the server now monitors the nodes");
+    worker
+        .transport_mut()
+        .emit_sample(last, Value::Int(8), 2_003);
+    worker.tick(2_003).expect("the first report");
+    assert_eq!(refused(), 0);
+    assert_eq!(shared.snapshot().values["point257"], Value::Int(8));
+}
+
 #[test]
 fn current_session_samples_require_exact_configured_identity() {
     let configured = opcua_point(
@@ -187,7 +246,11 @@ fn write_completion_preserves_newer_pending_generation() {
             ..RequeueingTransport::default()
         };
         let mut worker = OpcUaClientWorker::new(connection, transport, bridge.shared.clone());
+        bridge.program_started(&mut storage);
         worker.tick(0).expect("connect");
+        bridge
+            .apply_inputs_compiled(&mut storage, 9)
+            .expect("the scan begins");
 
         write_global(&mut storage, "line1_setpoint", Value::Real(31.0));
         bridge
@@ -232,7 +295,11 @@ fn non_finite_outputs_cancel_pending_and_allow_later_finite_value() {
     ];
 
     for (case_name, data_type, first, invalid, recovery) in cases {
-        let mut storage = storage_with_opcua_globals(vec![("line1_setpoint", first.clone())]);
+        let start = match &first {
+            Value::Real(_) => Value::Real(0.0),
+            _ => Value::LReal(0.0),
+        };
+        let mut storage = storage_with_opcua_globals(vec![("line1_setpoint", start)]);
         let point = opcua_point(
             "line1_setpoint",
             "ns=2;i=3",
@@ -241,7 +308,12 @@ fn non_finite_outputs_cancel_pending_and_allow_later_finite_value() {
         );
         let bindings = opcua_bindings(&storage, std::slice::from_ref(&point));
         let mut bridge = OpcUaClientBridge::new(bindings).expect("bridge");
+        bridge.program_started(&mut storage);
+        bridge
+            .apply_inputs_compiled(&mut storage, 1)
+            .expect("the scan begins");
 
+        write_global(&mut storage, "line1_setpoint", first.clone());
         bridge
             .capture_outputs_compiled(&mut storage, 1)
             .expect("queue finite baseline");
@@ -362,8 +434,8 @@ fn wire_write_status_cardinality_must_match_request() {
         ("missing result", vec![good]),
         ("extra result", vec![good, good, good]),
     ] {
-        let error = validate_opcua_write_statuses(values.as_slice(), statuses.as_slice())
-            .expect_err(case_name);
+        let error =
+            opcua_write_answers(values.as_slice(), statuses.as_slice()).expect_err(case_name);
         assert!(
             error.message().contains("returned")
                 && error.message().contains("status")
@@ -371,6 +443,16 @@ fn wire_write_status_cardinality_must_match_request() {
             "{case_name}: unexpected error: {error}"
         );
     }
+
+    // The server refuses the second value alone. Catches checklist G935: one refused value that
+    // faults the points whose values the server took.
+    let refused = ::opcua::client::prelude::StatusCode::BadUserAccessDenied;
+    let answers = opcua_write_answers(&values, &[good, refused]).expect("a status for each value");
+    assert_eq!(answers[0], Ok(()));
+    assert_eq!(
+        answers[1].as_ref().map_err(OpcUaClientBridgeError::message),
+        Err("OPC UA node 'ns=2;i=4' write returned BadUserAccessDenied")
+    );
 }
 
 #[derive(Clone)]
@@ -423,7 +505,7 @@ impl OpcUaClientTransport for RequeueingTransport {
     fn write_values(
         &mut self,
         values: &[(OpcUaClientPointConfig, Value)],
-    ) -> Result<(), OpcUaClientBridgeError> {
+    ) -> Result<OpcUaWriteAnswers, OpcUaClientBridgeError> {
         let (point, _) = values.first().expect("transmitted write");
         let _ = self.shared.queue_write(point, self.replacement.clone());
         if self.reject_transmitted {
@@ -431,7 +513,7 @@ impl OpcUaClientTransport for RequeueingTransport {
                 "OPC UA transmitted generation rejected",
             ))
         } else {
-            Ok(())
+            Ok(vec![Ok(()); values.len()])
         }
     }
 

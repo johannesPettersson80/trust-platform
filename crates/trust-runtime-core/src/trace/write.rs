@@ -5,8 +5,8 @@ use alloc::vec;
 use alloc::vec::Vec;
 
 use super::{
-    section, Activation, ChangeKind, ChangeSource, Cycle, CycleFault, ImageTables, IoArea, Located,
-    Meta, Trace, FORMAT_VERSION, HEADER_BYTES, MAGIC, SECTION_ENTRY_BYTES,
+    section, Activation, ChangeKind, ChangeSource, Cycle, CycleFault, CycleFaultSite, ImageTables,
+    IoArea, Located, Meta, Trace, HEADER_BYTES, MAGIC, SECTION_ENTRY_BYTES,
 };
 use crate::crc32;
 
@@ -69,8 +69,15 @@ pub fn encode_records(
         (section::IMAGE_TYPES, &image.types),
         (section::IMAGE_STRINGS, &image.strings),
     ];
+    if let Some(library) = &image.library {
+        sections.extend([
+            (section::IMAGE_FAMILIES, library.families.as_slice()),
+            (section::IMAGE_KINDS, &library.kinds),
+            (section::IMAGE_INSTANCES, &library.instances),
+        ]);
+    }
     sections.extend(records.iter().map(|record| (section::CYCL, *record)));
-    assemble(&sections)
+    assemble(image.format_version(), &sections)
 }
 
 /// The start state from its parts (C.5): each area's id and bytes, and the forces in effect as
@@ -154,10 +161,17 @@ pub fn encode_cycle_parts(parts: &CycleParts<'_>, out: &mut Vec<u8>) {
     put_block(out, parts.inputs);
     put_block(out, parts.outputs);
     if let Some(fault) = parts.fault {
-        put_u32(out, fault.code);
-        put_u32(out, fault.pou);
-        put_u32(out, fault.statement);
-        put_u32(out, 0);
+        let (first, second, site) = match fault.site {
+            CycleFaultSite::Scan { pou, statement } => (pou, statement, 0),
+            CycleFaultSite::Library {
+                part,
+                family,
+                instance,
+            } => (family, instance, part as u32),
+        };
+        for word in [fault.code, first, second, site] {
+            put_u32(out, word);
+        }
     }
 }
 
@@ -196,18 +210,24 @@ pub enum ChangeRef<'a> {
         area: IoArea,
         bit: Option<u8>,
         offset: u32,
+        /// The components of a hierarchical address after its first; none for a flat one.
+        further: &'a [u32],
         bytes: &'a [u8],
     },
     AddressForce {
         area: IoArea,
         bit: Option<u8>,
         offset: u32,
+        /// The components of a hierarchical address after its first; none for a flat one.
+        further: &'a [u32],
         bytes: &'a [u8],
     },
     AddressRelease {
         area: IoArea,
         bit: Option<u8>,
         offset: u32,
+        /// The components of a hierarchical address after its first; none for a flat one.
+        further: &'a [u32],
         size: u32,
     },
     MethodCall {
@@ -255,33 +275,39 @@ impl ChangeKind {
                 area,
                 bit,
                 offset,
+                further,
                 bytes,
             } => ChangeRef::AddressWrite {
                 area: *area,
                 bit: *bit,
                 offset: *offset,
+                further,
                 bytes,
             },
             Self::AddressForce {
                 area,
                 bit,
                 offset,
+                further,
                 bytes,
             } => ChangeRef::AddressForce {
                 area: *area,
                 bit: *bit,
                 offset: *offset,
+                further,
                 bytes,
             },
             Self::AddressRelease {
                 area,
                 bit,
                 offset,
+                further,
                 size,
             } => ChangeRef::AddressRelease {
                 area: *area,
                 bit: *bit,
                 offset: *offset,
+                further,
                 size: *size,
             },
             Self::MethodCall {
@@ -348,32 +374,31 @@ pub fn encode_change(source: ChangeSource, change: &ChangeRef<'_>, out: &mut Vec
             area,
             bit,
             offset,
+            further,
             bytes,
         }
         | ChangeRef::AddressForce {
             area,
             bit,
             offset,
+            further,
             bytes,
         } => {
-            out.push(*area as u8);
-            out.push(bit.unwrap_or(u8::MAX));
-            out.extend_from_slice(&[0; 2]);
-            put_u32(out, *offset);
+            put_address(out, *area, *bit, *offset, further);
             put_u32(out, count(bytes.len()));
             out.extend_from_slice(bytes);
+            put_components(out, further);
         }
         ChangeRef::AddressRelease {
             area,
             bit,
             offset,
+            further,
             size,
         } => {
-            out.push(*area as u8);
-            out.push(bit.unwrap_or(u8::MAX));
-            out.extend_from_slice(&[0; 2]);
-            put_u32(out, *offset);
+            put_address(out, *area, *bit, *offset, further);
             put_u32(out, *size);
+            put_components(out, further);
         }
         ChangeRef::MethodCall {
             instance,
@@ -421,6 +446,28 @@ pub fn encode_change(source: ChangeSource, change: &ChangeRef<'_>, out: &mut Vec
     pad(out);
 }
 
+/// The start of an address change's data (C.6, kinds 4 to 6): the area, the bit, the number of a
+/// hierarchical address's components after its first, which [`put_components`] puts at the data's end,
+/// and that first component, or a flat address's byte offset.
+fn put_address(out: &mut Vec<u8>, area: IoArea, bit: Option<u8>, offset: u32, further: &[u32]) {
+    out.push(area as u8);
+    out.push(bit.unwrap_or(u8::MAX));
+    let count = u16::try_from(components(further).len()).unwrap_or(u16::MAX);
+    out.extend_from_slice(&count.to_le_bytes());
+    put_u32(out, offset);
+}
+
+fn put_components(out: &mut Vec<u8>, further: &[u32]) {
+    for component in components(further) {
+        put_u32(out, *component);
+    }
+}
+
+/// The components that a change keeps: as many as their count of two bytes names.
+fn components(further: &[u32]) -> &[u32] {
+    &further[..further.len().min(usize::from(u16::MAX))]
+}
+
 /// The bytes [`encode_change`] appends for `change`.
 #[must_use]
 pub fn change_len(change: &ChangeRef<'_>) -> usize {
@@ -441,10 +488,11 @@ fn data_len(change: &ChangeRef<'_>) -> usize {
             value,
         } => text_len(path) + text_len(type_name) + 4 + value.len(),
         ChangeRef::VariableRelease { path } => text_len(path),
-        ChangeRef::AddressWrite { bytes, .. } | ChangeRef::AddressForce { bytes, .. } => {
-            12 + bytes.len()
+        ChangeRef::AddressWrite { further, bytes, .. }
+        | ChangeRef::AddressForce { further, bytes, .. } => {
+            12 + bytes.len() + 4 * components(further).len()
         }
-        ChangeRef::AddressRelease { .. } => 12,
+        ChangeRef::AddressRelease { further, .. } => 12 + 4 * components(further).len(),
         ChangeRef::MethodCall {
             instance,
             interface,
@@ -486,8 +534,9 @@ const fn kind_code(change: &ChangeRef<'_>) -> u8 {
     }
 }
 
-/// The header, the section table and the sections, each at a multiple of 8 bytes (C.1, C.2).
-fn assemble(sections: &[(u32, &[u8])]) -> Vec<u8> {
+/// The header, for a file of the format version `version`, the section table and the sections, each
+/// at a multiple of 8 bytes (C.1, C.2).
+fn assemble(version: u16, sections: &[(u32, &[u8])]) -> Vec<u8> {
     let table_end = HEADER_BYTES + SECTION_ENTRY_BYTES * sections.len();
     let mut offsets = Vec::with_capacity(sections.len());
     let mut end = table_end;
@@ -497,7 +546,7 @@ fn assemble(sections: &[(u32, &[u8])]) -> Vec<u8> {
     }
     let mut out = Vec::with_capacity(end);
     // The header's CRC-32 is filled in below, once the table is written.
-    out.extend_from_slice(&header(end, sections.len(), 0));
+    out.extend_from_slice(&header(version, end, sections.len(), 0));
     for ((id, bytes), offset) in sections.iter().zip(&offsets) {
         out.extend_from_slice(&section_entry(
             *id,
@@ -515,14 +564,20 @@ fn assemble(sections: &[(u32, &[u8])]) -> Vec<u8> {
     out
 }
 
-/// The file's header (C.1) for a file of `total_len` bytes with `section_count` sections, its
-/// section table right after it, and the CRC-32 `header_crc` of bytes 12 to the table's end.
+/// The file's header (C.1) for a file of the format version `version` and `total_len` bytes with
+/// `section_count` sections, its section table right after it, and the CRC-32 `header_crc` of bytes
+/// 12 to the table's end.
 #[must_use]
-pub fn header(total_len: usize, section_count: usize, header_crc: u32) -> [u8; HEADER_BYTES] {
+pub fn header(
+    version: u16,
+    total_len: usize,
+    section_count: usize,
+    header_crc: u32,
+) -> [u8; HEADER_BYTES] {
     let mut out = [0; HEADER_BYTES];
     out[..8].copy_from_slice(&MAGIC);
     out[8..12].copy_from_slice(&header_crc.to_le_bytes());
-    out[12..14].copy_from_slice(&FORMAT_VERSION.to_le_bytes());
+    out[12..14].copy_from_slice(&version.to_le_bytes());
     out[16..24].copy_from_slice(&(total_len as u64).to_le_bytes());
     out[24..28].copy_from_slice(&count(section_count).to_le_bytes());
     out[32..40].copy_from_slice(&(HEADER_BYTES as u64).to_le_bytes());

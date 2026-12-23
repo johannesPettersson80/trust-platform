@@ -18,6 +18,7 @@ use super::config::{S7Connection, S7Point};
 use super::failure::Failure;
 use super::history::{Counts, Event, History};
 use super::session::Piece;
+use crate::runtime::Standstill;
 
 /// The most pieces of traffic kept until the scan takes them.
 const MOST_PIECES: usize = 4_096;
@@ -130,6 +131,8 @@ pub(crate) struct State {
     pub opened: Option<Opened>,
     /// The points, in the connection's order.
     pub points: Vec<PointState>,
+    /// Whether the values that wait are kept back until the program runs a scan (§5 item 4).
+    pub standstill: Standstill,
     /// The latest failure of the connection or of a point (§7 item 5), kept after it recovers.
     pub last_error: Option<Failure>,
     /// What the open connection carried each way.
@@ -166,6 +169,7 @@ impl Shared {
                 phase: Phase::Connecting,
                 opened: None,
                 points: vec![PointState::new(); connection.points.len()],
+                standstill: Standstill::default(),
                 last_error: None,
                 carried: Carried::default(),
                 next_attempt_ms: None,
@@ -244,12 +248,13 @@ impl Shared {
 impl State {
     /// The connection opened with `ends` and the PDU size `pdu`, at `now`: every write point is
     /// written once with the latest value, so that the CPU holds what the program holds (§5
-    /// item 4).
+    /// item 4), with the next scan while the program is faulted.
     pub(crate) fn opened(&mut self, now: u64, ends: Ends, pdu: u16) {
         self.phase = Phase::Open;
         self.opened = Some(Opened { ends, pdu });
         self.carried = Carried::default();
         self.next_attempt_ms = None;
+        self.standstill.connected();
         for point in &mut self.points {
             point.quality = Quality::Stale;
             point.failure = None;
@@ -439,6 +444,11 @@ impl State {
                 bytes: None,
             },
         }
+    }
+
+    /// Whether a value that the program handed over is to be written now.
+    pub(crate) fn has_writes(&self) -> bool {
+        !self.standstill.keeps_back() && self.points.iter().any(|point| point.dirty)
     }
 
     /// The program handed over `bytes` for write point `index`: the latest value wins, and the

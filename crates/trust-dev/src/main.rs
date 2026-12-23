@@ -225,6 +225,9 @@ enum RustAction {
         /// Project folder directory (defaults to auto-detect or current directory).
         #[arg(long = "project", alias = "bundle")]
         project: Option<PathBuf>,
+        /// A source folder in place of the project's `src`. Give it again for several folders.
+        #[arg(long)]
+        sources: Vec<PathBuf>,
         /// The scans each case runs, one call of its POU a scan.
         #[arg(long = "scans", default_value_t = rust_bench::DEFAULT_SCANS)]
         scans: u32,
@@ -318,12 +321,14 @@ fn run() -> anyhow::Result<()> {
             RustAction::Audit { project, db } => rust_audit::run_audit(project, db),
             RustAction::Bench {
                 project,
+                sources,
                 scans,
                 device,
                 target,
                 token,
             } => rust_bench::run_bench(
                 project,
+                &sources,
                 scans,
                 device
                     .zip(target)

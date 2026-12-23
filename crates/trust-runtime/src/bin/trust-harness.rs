@@ -48,6 +48,12 @@ impl ProtocolVersion {
 }
 
 fn main() -> anyhow::Result<()> {
+    // Its programs run on a stack whose end the kernel checks (specification 44 §8.5).
+    trust_runtime::native::on_program_stack(serve)?
+}
+
+/// Answers the requests of the standard input, line by line.
+fn serve() -> anyhow::Result<()> {
     let options = parse_command_line()?;
     let protocol = options.protocol;
     // `--project DIR`: the language rules of that project's vendor_profile, for every

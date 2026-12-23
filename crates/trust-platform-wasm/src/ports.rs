@@ -16,7 +16,7 @@ use trust_runtime_core::ports::{
 };
 use trust_runtime_services::chip::watchdog::CycleWatchdog;
 use trust_runtime_services::link::DEVICE_FRAME_LEN;
-use trust_runtime_services::runner::ProcessIo;
+use trust_runtime_services::runner::{InTime, ProcessIo};
 use trust_runtime_services::status::IoDriverStatus;
 
 use crate::abi;
@@ -173,7 +173,7 @@ impl ProcessIo for HostIo {
         }
     }
 
-    fn write_outputs(&mut self, image: &[u8]) -> Result<(), RuntimeError> {
+    fn write_outputs(&mut self, image: &[u8], _in_time: &InTime<'_>) -> Result<(), RuntimeError> {
         publish(image, false)
     }
 

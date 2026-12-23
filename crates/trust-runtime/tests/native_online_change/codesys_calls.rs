@@ -33,6 +33,8 @@ fn codesys_program(source: &str, name: &str) -> NativeProgram<'static, HostCode>
         task_stack: 1 << 20,
         max_statements: 10_000,
         trusted_keys: &[],
+        components: &trust_runtime_core::components::Component::ALL,
+        wall_clock: true,
     };
     let image: &'static [u8] = Box::leak(built.image.into_boxed_slice());
     load(image, &device).expect("the image loads")

@@ -1,6 +1,7 @@
 //! The fixed STM32U5A9 profile: the installed application's region, the device descriptor that
 //! admission reads and the transfer session of a boot (specification 34, §5.1.1, COMPAT-02, TARGET-03
 //! and PORT-05; specification 44 §10.2; design §4.4).
+use trust_platform_stm32u5::components::COMPONENTS;
 use trust_platform_stm32u5::memory::{HEAP_A, MAIN_STACK as MAIN_STACK_REGION};
 use trust_runtime_core::deployment::{
     Capabilities, DeviceDescriptor, NativeTarget, NumericContract, ProgramVersion, RequestedLimits,
@@ -70,7 +71,8 @@ pub fn transfer_session(boot: u32) -> TransferSession {
 /// The device descriptor admission reads for the STM32U5A9 (specification 34 §5.1.1, COMPAT-02 and
 /// TARGET-03; specification 44 §10.2): the compiled program image as the only program format, its
 /// scheduling profile and numeric contract, its timing evidence (none qualified yet), no platform
-/// capability, the maxima of the chip file, its event store, its application slot and what it offers
+/// capability, the firmware's components, the configuration it takes from the record, the maxima of
+/// the chip file, its event store, its application slot and what it offers
 /// compiled programs ([`NATIVE_TARGET`]). The chip has no wall clock until slice T6, so it supplies no
 /// capability and admission refuses a program that calls `CURRENT_DT`.
 pub const DEVICE_DESCRIPTOR: DeviceDescriptor = DeviceDescriptor {
@@ -79,6 +81,8 @@ pub const DEVICE_DESCRIPTOR: DeviceDescriptor = DeviceDescriptor {
     numeric_contracts: &[NumericContract::V1],
     timing_evidence: TimingEvidence::UNQUALIFIED,
     capabilities: Capabilities::NONE,
+    components: COMPONENTS,
+    configured_by_record: true,
     // The maxima of the chip file. An image requests the bytes of its process images and 0 for every
     // other limit (specification 44 §10.1), and its own checks bound it (§10.2).
     maxima: RequestedLimits {

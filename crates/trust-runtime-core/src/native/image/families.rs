@@ -8,7 +8,8 @@ use core::ops::Range;
 use super::places::Place;
 use super::records::u32_at;
 use super::{
-    record, type_kind, EntryKind, EntryRecord, Image, ImageError, Record, SectionId, Table, NONE,
+    record, type_kind, EntryKind, EntryRecord, Image, ImageError, Record, SectionId, Table, Target,
+    NONE,
 };
 use crate::native::values::Types;
 
@@ -70,6 +71,11 @@ pub const LARGEST_RECORD: u32 = 0x0FFF_FFFF;
 pub const FAMILY_RECORD_BYTES: u32 = 64;
 
 impl FamilyRecord {
+    /// The number in this family of its instance `index` in `INSTANCES`.
+    pub(crate) const fn number_of(&self, index: u32) -> u32 {
+        index.wrapping_sub(self.first_instance)
+    }
+
     /// The parts of this family when the family before it ends at `end`; `None` when they pass
     /// `0xFFFF_FFFF` bytes. In the state block, the shared record and the record of each instance are
     /// each rounded up to the family's alignment.
@@ -242,6 +248,14 @@ const LIBRARY_ENTRIES: [EntryKind; 3] = [
     EntryKind::LibraryLifecycle,
 ];
 
+impl EntryRecord {
+    /// Whether the entry is one of library code, which is called with a context of its own.
+    #[must_use]
+    pub fn is_library_code(&self) -> bool {
+        LIBRARY_ENTRIES.iter().any(|&kind| kind as u32 == self.kind)
+    }
+}
+
 impl<'a> Image<'a> {
     /// Whether the image holds library code: its family table (specification 44 NX-22).
     #[must_use]
@@ -344,6 +358,43 @@ impl<'a> Image<'a> {
         Ok(end)
     }
 
+    /// The largest stack bound of the parts of the library code, in bytes (NX-33). Zero without library
+    /// code.
+    ///
+    /// # Errors
+    ///
+    /// The table's.
+    pub fn library_stack(&self) -> Result<u32, ImageError> {
+        if !self.has_library_code() {
+            return Ok(0);
+        }
+        let families = self.table::<FamilyRecord>()?;
+        let bounds = families
+            .iter()
+            .map(|family| family.exchange_stack.max(family.operation_stack));
+        Ok(bounds.max().unwrap_or(0))
+    }
+
+    /// The bytes that a debugger's hold takes on the program's stack beyond the stack bound (NX-27,
+    /// NX-33): a chip and a WebAssembly host run the operations of the library code in their loop,
+    /// which waits on the held program's stack, so the largest operation bound. Zero on a computer,
+    /// whose communication worker has a stack of its own, for a release image, which no debugger
+    /// holds, and without library code.
+    ///
+    /// # Errors
+    ///
+    /// The table's.
+    pub fn held_stack(&self) -> Result<u32, ImageError> {
+        let header = self.header();
+        let own_stack = Target::from_raw(header.target).is_some_and(Target::is_computer);
+        if own_stack || header.is_release() || !self.has_library_code() {
+            return Ok(0);
+        }
+        let families = self.table::<FamilyRecord>()?;
+        let bounds = families.iter().map(|family| family.operation_stack);
+        Ok(bounds.max().unwrap_or(0))
+    }
+
     /// The record of the family `index` and where its parts lie in the library area (NX-23).
     ///
     /// # Errors
@@ -402,20 +453,29 @@ impl<'a> Image<'a> {
         Ok(())
     }
 
+    /// The offset in `CODE` of the entry of the kind `kind`, one of library code, of the family with
+    /// the index `family`.
+    ///
+    /// # Errors
+    ///
+    /// [`ImageError::Record`] for a family without it, which an admitted image does not have.
+    pub fn library_entry(&self, family: u32, kind: EntryKind) -> Result<u32, ImageError> {
+        self.table::<EntryRecord>()?
+            .iter()
+            .find(|entry| entry.kind == kind as u32 && entry.index == family)
+            .map(|entry| entry.code_offset)
+            .ok_or_else(|| record(SectionId::Families, family, "family without its entry"))
+    }
+
     /// Each family has exactly one entry of each of the kinds 10, 11 and 12 with its index, and no
     /// other entry has one of these kinds; without the tables none has one (NX-34). No task names
     /// one, as a task's programs are program bodies (step 5's check of the tasks). Kind 13 is not a
     /// kind of the entry table's, which step 5 refuses as an unknown kind.
     fn check_library_entries(&self, families: u32) -> Result<(), ImageError> {
         let entries = self.table::<EntryRecord>()?;
-        let is_library = |entry: &EntryRecord| {
-            LIBRARY_ENTRIES
-                .iter()
-                .any(|&kind| kind as u32 == entry.kind)
-        };
         if let Some((index, _)) = (0u32..)
             .zip(entries.iter())
-            .find(|(_, entry)| is_library(entry) && entry.index >= families)
+            .find(|(_, entry)| entry.is_library_code() && entry.index >= families)
         {
             return Err(record(
                 SectionId::Entry,

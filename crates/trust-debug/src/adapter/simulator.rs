@@ -82,7 +82,8 @@ pub(super) struct BuildFailure {
 /// `language` of the project's `vendor_profile`, which the session resolved with the sources
 /// (docs/specs/07-standard-functions.md 2.10), in the project's build folder, with the toolchain
 /// of §4.6, and with the project's Rust crate when it has one (specification 48 RU-76, §9.1);
-/// with the crate's warnings, which the build's event reports (specification 25 §6.10).
+/// with the crate's warnings, which the build's event reports (specification 25 §6.10). It waits
+/// for another build of the project to end (specification 11 §6.8.1d).
 ///
 /// # Errors
 ///

@@ -115,6 +115,20 @@ impl<'i> Types<'i> {
         None
     }
 
+    /// The type of the single values that a value of type `index` holds: its own, seen through its
+    /// aliases, and through any arrays that of the elements. `None` as [`Self::resolved`] gives it.
+    pub(crate) fn innermost(&self, index: u32) -> Option<TypeRecord> {
+        let mut index = index;
+        for _ in 0..=MAX_TYPE_NESTING {
+            let (_, ty) = self.resolved(index)?;
+            if ty.kind != kind::ARRAY {
+                return Some(ty);
+            }
+            index = self.find_array(&ty)?.0;
+        }
+        None
+    }
+
     /// The type that the function block or class `ty` extends, which may be an alias of one; `None`
     /// without one and for any other type.
     pub(crate) fn find_base(&self, ty: &TypeRecord) -> Option<u32> {
@@ -381,6 +395,42 @@ pub(crate) fn variant_of(
     Ok(types
         .variants(ty)?
         .find(|(_, number)| *number == signed || *number == zero_extended))
+}
+
+/// The first number in `bytes`, a value of the type `index`, that the type does not take: one outside
+/// a subrange, or one that an enumeration does not declare, read as a signed number (specification 10
+/// §2.4); in an array, that of any element. `None` when the type takes them all, as every other type
+/// does. It allocates nothing.
+pub(crate) fn undeclared_number(types: &Types<'_>, index: u32, bytes: &[u8]) -> Option<i64> {
+    let ty = types.innermost(index)?;
+    let width = usize::try_from(ty.size).ok().filter(|width| *width > 0)?;
+    let mut numbers = bytes.chunks_exact(width).map(|value| {
+        let mut unsigned = [0; 8];
+        let kept = value.len().min(8);
+        unsigned[..kept].copy_from_slice(&value[..kept]);
+        u64::from_le_bytes(unsigned)
+    });
+    match ty.kind {
+        kind::SUBRANGE => {
+            let (base, lower, upper) = types.subrange(&ty).ok()?;
+            let signed = matches!(integer_kind(base), Some((Family::Signed, _)));
+            let number = |unsigned| {
+                if signed {
+                    i128::from(sign_extend(unsigned, width))
+                } else {
+                    i128::from(unsigned)
+                }
+            };
+            numbers
+                .map(number)
+                .find(|number| !(i128::from(lower)..=i128::from(upper)).contains(number))
+                .map(|number| i64::try_from(number).unwrap_or(i64::MAX))
+        }
+        kind::ENUM => numbers
+            .find(|unsigned| !matches!(variant_of(types, &ty, *unsigned, width), Ok(Some(_))))
+            .map(|unsigned| sign_extend(unsigned, width)),
+        _ => None,
+    }
 }
 
 /// The length of the text at `offset`, at most `capacity`.
@@ -683,7 +733,8 @@ impl Writer<'_, '_> {
     }
 
     /// Writes the elementary `value` as kind `kind` at `offset`: a number widened within its family,
-    /// a `REAL` as an `LREAL`, every other value only as its own kind (specification 11 §6.7).
+    /// a `REAL` as an `LREAL`, a `TIME` as an `LTIME`, every other value only as its own kind
+    /// (specification 11 §6.7).
     fn write_scalar(
         &mut self,
         kind: u32,
@@ -712,7 +763,8 @@ impl Writer<'_, '_> {
             (kind::REAL, Value::Real(number)) => (widen(&number.to_le_bytes()), 4),
             (kind::LREAL, Value::Real(number)) => (f64::from(*number).to_le_bytes(), 8),
             (kind::LREAL, Value::LReal(number)) => (number.to_le_bytes(), 8),
-            (kind::TIME, Value::Time(span)) | (kind::LTIME, Value::LTime(span)) => {
+            (kind::TIME, Value::Time(span))
+            | (kind::LTIME, Value::Time(span) | Value::LTime(span)) => {
                 (span.as_nanos().to_le_bytes(), 8)
             }
             (kind::DATE, Value::Date(date)) => (date.ticks().to_le_bytes(), 8),

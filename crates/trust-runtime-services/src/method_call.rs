@@ -78,7 +78,7 @@ pub fn request<H: ResourcePort + VariableQueuePort>(
         Err(reason) => return invalid_params(id, &reason),
     };
     if host.is_hung() {
-        return hung_refusal(id);
+        return hung_refusal(id, host);
     }
     let resource = host.resource_state();
     if !takes_calls(resource) {

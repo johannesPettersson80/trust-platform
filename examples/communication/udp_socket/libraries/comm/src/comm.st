@@ -80,9 +80,10 @@ END_TYPE
 (* A TCP connection to Host and Port, which the runtime runs between the scans (specification 49,
    §4). While Enable is TRUE it connects, and connects again RetryTime after a failure. Before each
    scan the program called the block in, the runtime puts the bytes that arrived into RxBuffer and
-   writes the outputs. A rising edge of Send sends the first TxLength bytes of TxBuffer, which must
-   keep them while Busy. A connection idle for KeepAlive is probed, and one whose peer answers
-   nothing for KeepAlive plus 15 s is lost with PeerSilent (§8 item 6). *)
+   writes the outputs; the next connection waits until the program has the last bytes of the one
+   before. A rising edge of Send sends the first TxLength bytes of TxBuffer, which must keep them
+   while Busy. A connection idle for KeepAlive is probed, and one whose peer answers nothing for
+   KeepAlive plus 15 s is lost with PeerSilent (§8 item 6). *)
 FUNCTION_BLOCK TcpClient
 VAR_INPUT
     Enable : BOOL;
@@ -142,9 +143,10 @@ END_FUNCTION_BLOCK
    §5). While Enable is TRUE the runtime listens on LocalHost, empty for every interface, and Port,
    as [runtime.sockets] listen allows, and tries again RetryTime after it could not listen. Several
    blocks may give one address and port: a new client goes to the first of them, in the program's
-   order, that has none, and a client that finds none is closed at once. A client's connection
-   gives ClientHost and ClientPort; its end frees the block for the next client. Receiving,
-   sending, KeepAlive and the outputs work as for TcpClient. *)
+   order, that is free, and is closed at once when the clients of all are connected. A client's
+   connection gives ClientHost and ClientPort; its end frees the block for the next client, which
+   waits until the program has the last bytes of the one before. Receiving, sending, KeepAlive and
+   the outputs work as for TcpClient. *)
 FUNCTION_BLOCK TcpServer
 VAR_INPUT
     Enable : BOOL;

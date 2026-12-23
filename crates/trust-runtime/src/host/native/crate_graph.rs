@@ -1,15 +1,18 @@
 //! The rules of the scan crate graph (specification 48 RU-09, RU-20): no crate of it but the SDK's
 //! and those the SDK is built from has a build script or is a procedural macro, none of them holds
-//! `unsafe` code, and none depends on a crate of the SDK that RU-12 does not publish for projects.
-//! Since no procedural macro of the graph writes code, every crate's code comes from its source
-//! text, so the build finds `unsafe` in the sources: a crate whose sources name it is refused,
-//! naming the place. The graph is cargo's own, from its metadata of the build's package for the
-//! module's target. The crates of the graph are also listed, with their sources and the checksums
-//! `Cargo.lock` pins, in the program image's crate table (specification 44 §5.12, RU-79).
+//! `unsafe` code or names what the SDK keeps for generated code, none depends on a crate of the SDK
+//! that RU-12 does not publish for projects, and none has the library name of a crate that the checks
+//! on the linked module know by its name. Since no procedural macro of the graph writes code, every
+//! crate's code comes from its source text: the build looks there (`unsafe_code`) and names each place.
+//! The graph is cargo's own, from its metadata of the build's package for the module's target. The
+//! crates of the graph are also listed, with their sources and the checksums `Cargo.lock` pins, in the
+//! program image's crate table (specification 44 §5.12, RU-79).
 
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::path::{Path, PathBuf};
 
+use super::rust_messages::CompiledCrate;
+use super::unsafe_code::{self, Place};
 use serde_json::Value;
 use smol_str::SmolStr;
 use trust_runtime_core::deployment::{CrateSource, RustCrate};
@@ -23,9 +26,32 @@ const PUBLISHED: [&str; 4] = [
     "trust-sim",
 ];
 
+/// The kinds of a library among a package's targets: its crate types.
+const LIBRARY_KINDS: [&str; 5] = ["lib", "rlib", "dylib", "cdylib", "staticlib"];
+
+/// The libraries that the checks on the linked module know by their names (§9.4): the SDK's, whether
+/// this module is built with them or not, the generated code's and the standard library's.
+const KNOWN_LIBRARIES: [&str; 13] = [
+    "trust_plc",
+    "trust_plc_macros",
+    "trust_service",
+    "trust_sim",
+    "trust_plc_abi",
+    "trust_plc_lib",
+    "trust_plc_mem",
+    "trust_plc_decl",
+    "trust_module",
+    "trust_st",
+    "core",
+    "alloc",
+    "compiler_builtins",
+];
+
 /// A package of the graph, as cargo's metadata describes it.
 struct Package {
     name: String,
+    /// The name of its library, which its functions' names in the module begin with.
+    library: Option<String>,
     version: String,
     /// Where the package comes from as cargo names it: `registry+<index>` or `sparse+<index>`, a
     /// git repository's `git+<url>#<commit>`, and none for a folder.
@@ -38,62 +64,34 @@ struct Package {
 }
 
 /// The rules the graph of the build's `metadata` breaks, each as a message: `sdk` is the folder of
-/// the SDK's crates, `project` the folder of the project's crate, `bindings` the folder of layer 1
-/// when the project's crate calls Structured Text, a package the build generates as it generates
-/// its own (specification 48 RU-39).
+/// the SDK's crates, `vendor` that of the toolchain's copies of the crates that they are built from,
+/// `crates` those of the project's crate and of its libraries' (RU-90), `bindings` the folder of layer 1
+/// when the project's crate calls Structured Text, a package the build generates as it generates its own
+/// (specification 48 RU-39).
 pub(super) fn check(
     metadata: &Value,
     sdk: &Path,
-    project: &Path,
+    vendor: Option<&Path>,
+    crates: &[&Path],
     bindings: Option<&Path>,
 ) -> Vec<String> {
     let (packages, dependencies) = graph(metadata);
-    // Cargo names each package by its canonical path; the folders may be named through a link
-    // (macOS's temporary folder `/var` is `/private/var`), so both sides are compared canonical.
-    let canonical =
-        |path: &Path| std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
-    let (sdk, project) = (canonical(sdk), canonical(project));
-    let bindings = bindings.map(canonical);
-    let under = |package: &Package, folder: &Path| {
-        package
-            .manifest
-            .parent()
-            .is_some_and(|parent| canonical(parent).starts_with(folder))
-    };
-    // The SDK's crates and every crate they are built from (RU-09's exception).
-    let sdk_crates: Vec<&str> = packages
-        .iter()
-        .filter(|(_, package)| under(package, &sdk))
-        .map(|(id, _)| *id)
-        .collect();
-    let mut exempt = closure(&sdk_crates, &dependencies);
-    // Layer 1 is the generated code's, which the SDK's crates serve, as the build's own package
-    // is; it holds no code of the project's but the Structured Text it generates.
-    let layer_one: Vec<&str> = packages
-        .iter()
-        .filter(|(_, package)| {
-            bindings
-                .as_deref()
-                .is_some_and(|folder| under(package, folder))
-        })
-        .map(|(id, _)| *id)
-        .collect();
-    exempt.extend(layer_one.iter().copied());
-    // The project's crate and every crate it is built with. The build's own package, the generated
-    // code that `cargo metadata` runs in, lies inside a Rust-first project's crate folder, the
-    // project's own (RU-65), and is none of the project's crates.
-    let generated = metadata["resolve"]["root"].as_str();
+    let crates: Vec<PathBuf> = crates.iter().map(|folder| canonical(folder)).collect();
+    let spared = Spared::of(metadata, &packages, &dependencies, sdk, bindings);
+    // The project's crate and its libraries' with every crate they are built with. The build's own
+    // package lies inside a Rust-first project's crate folder, the project's own (RU-65), and is none of
+    // these crates.
     let roots: Vec<&str> = packages
         .iter()
         .filter(|(id, package)| {
-            Some(**id) != generated && !layer_one.contains(id) && under(package, &project)
+            !spared.generated.contains(*id) && crates.iter().any(|krate| package.lies_below(krate))
         })
         .map(|(id, _)| *id)
         .collect();
-    let mut errors = Vec::new();
+    let mut errors = spared.replaced(&packages, vendor);
     let mut ids: Vec<&str> = closure(&roots, &dependencies)
         .into_iter()
-        .filter(|id| !exempt.contains(id))
+        .filter(|id| !spared.has(id))
         .collect();
     ids.sort_unstable();
     for id in ids {
@@ -115,10 +113,18 @@ pub(super) fn check(
                  (specification 48 RU-09)"
             ));
         }
+        if let Some(library) = &package.library
+            && KNOWN_LIBRARIES.contains(&library.as_str())
+        {
+            errors.push(format!(
+                "{named} is a library named `{library}`, as a crate that the build knows in the \
+                 module by this name: give its `[lib]` another name (specification 48 RU-20)"
+            ));
+        }
         for (dependency, built) in dependencies.get(id).into_iter().flatten() {
             let Some(internal) = packages
                 .get(dependency)
-                .filter(|_| *built && sdk_crates.contains(dependency))
+                .filter(|_| *built && spared.sdk.contains(dependency))
             else {
                 continue;
             };
@@ -131,16 +137,175 @@ pub(super) fn check(
             }
         }
         if let Some(sources) = &package.sources {
-            for (file, line) in unsafe_places(sources) {
-                errors.push(format!(
-                    "{named} holds `unsafe` code at {}:{line}: no crate of the scan crate graph \
-                     but the SDK's interface crate does (specification 48 RU-20)",
-                    file.display()
-                ));
+            let places = unsafe_code::words_below(sources);
+            errors.extend(refusals(
+                &named,
+                &places,
+                spared.sdk_serves(id, &dependencies),
+            ));
+        }
+    }
+    errors
+}
+
+/// What the compiler read for the crates `compiled` of the graph of the build's `metadata` and a crate
+/// may not hold (RU-20, RU-43), each place as a message: `sdk` and `bindings` as [`check`] takes them. A
+/// crate of which the build cannot tell what it holds is refused too.
+pub(super) fn check_compiled(
+    metadata: &Value,
+    sdk: &Path,
+    bindings: Option<&Path>,
+    compiled: &[CompiledCrate],
+) -> Vec<String> {
+    let (packages, dependencies) = graph(metadata);
+    let spared = Spared::of(metadata, &packages, &dependencies, sdk, bindings);
+    let mut errors = Vec::new();
+    for krate in compiled {
+        if spared.has(&krate.package) {
+            continue;
+        }
+        let served = spared.sdk_serves(&krate.package, &dependencies);
+        let package = packages.get(krate.package.as_str());
+        let named = package.map_or_else(
+            || krate.package.clone(),
+            |package| format!("{} {}", package.name, package.version),
+        );
+        let folder = package.and_then(|package| package.manifest.parent());
+        let unknown = |error: String| {
+            format!(
+                "the build cannot tell whether {named} holds `unsafe` code, which no crate of the scan \
+                 crate graph but the SDK's interface crate does (specification 48 RU-20): {error}"
+            )
+        };
+        let library = krate.library.as_deref();
+        let library = library.ok_or_else(|| "the compiler wrote no library for it".to_owned());
+        let files = match library.and_then(unsafe_code::files_read) {
+            Ok(files) => files,
+            Err(error) => {
+                errors.push(unknown(error));
+                continue;
+            }
+        };
+        for file in files {
+            // The compiler names a crate's files by their whole paths, or from the crate's folder.
+            let file = match folder {
+                Some(folder) => folder.join(file),
+                None => file,
+            };
+            match unsafe_code::in_compiled(&file) {
+                Ok(places) => errors.extend(refusals(&named, &places, served)),
+                Err(error) => errors.push(unknown(format!("{}: {error}", file.display()))),
             }
         }
     }
     errors
+}
+
+/// The messages that refuse the crate `named` for what stands at `places`. A crate that the SDK does not
+/// serve, `served`, can have a name of its own that the SDK keeps.
+fn refusals(named: &str, places: &[Place], served: bool) -> Vec<String> {
+    let places = places
+        .iter()
+        .filter(|place| served || !place.is_a_kept_name());
+    places
+        .map(|place| {
+            if place.is_a_kept_name() {
+                format!(
+                    "{named} names at {}:{} what the SDK keeps for the code that its macros and the \
+                     build write: no other crate of the scan crate graph uses it (specification 48 RU-20)",
+                    place.file.display(),
+                    place.line
+                )
+            } else {
+                format!(
+                    "{named} holds {place}: no crate of the scan crate graph but the SDK's interface \
+                     crate does (specification 48 RU-20)"
+                )
+            }
+        })
+        .collect()
+}
+
+/// The packages of a graph that its rules spare, by their ids.
+struct Spared<'a> {
+    /// The SDK's crates.
+    sdk: Vec<&'a str>,
+    /// The SDK's crates and every crate that they are built from (RU-09's exception).
+    built_from: HashSet<&'a str>,
+    /// The packages that the build generates: its own, for which cargo gives the metadata, and layer 1,
+    /// which holds no code of the project's but the Structured Text it generates and which the SDK's
+    /// crates serve as they serve the build's own.
+    generated: Vec<&'a str>,
+}
+
+impl<'a> Spared<'a> {
+    /// The spared packages of the graph `packages` with its `dependencies`, from cargo's `metadata`: `sdk`
+    /// is the folder of the SDK's crates, `bindings` that of layer 1.
+    fn of(
+        metadata: &'a Value,
+        packages: &HashMap<&'a str, Package>,
+        dependencies: &Dependencies<'a>,
+        sdk: &Path,
+        bindings: Option<&Path>,
+    ) -> Self {
+        let (sdk, bindings) = (canonical(sdk), bindings.map(canonical));
+        let of = |wanted: &dyn Fn(&Package) -> bool| -> Vec<&'a str> {
+            let packages = packages.iter().filter(|(_, package)| wanted(package));
+            packages.map(|(id, _)| *id).collect()
+        };
+        let sdk = of(&|package| package.lies_below(&sdk));
+        // Another package below layer 1's folder is none of the build's.
+        let mut generated = of(&|package| bindings.is_some() && package.folder() == bindings);
+        generated.extend(metadata["resolve"]["root"].as_str());
+        Self {
+            built_from: closure(&sdk, dependencies),
+            sdk,
+            generated,
+        }
+    }
+
+    fn has(&self, id: &str) -> bool {
+        self.built_from.contains(id) || self.generated.contains(&id)
+    }
+
+    /// The crates that the SDK is built from and for which a cargo configuration puts a copy of its own in
+    /// place, each as a message (RU-12): its list `paths` wins over the build's patches, which name the
+    /// toolchain's copies, in `vendor`. A crate of a registry is no such copy: cargo checks what it holds.
+    fn replaced(&self, packages: &HashMap<&str, Package>, vendor: Option<&Path>) -> Vec<String> {
+        let vendor = vendor.map(canonical);
+        let bundled = |package: &Package| {
+            let vendor = vendor.as_deref();
+            vendor.is_some_and(|vendor| package.lies_below(vendor))
+        };
+        let others = self.built_from.iter().filter(|id| !self.sdk.contains(id));
+        let mut errors: Vec<String> = others
+            .filter_map(|id| packages.get(id))
+            .filter(|package| package.source.is_none() && !bundled(package))
+            .map(|package| {
+                format!(
+                    "{} {}, which the SDK is built from, comes from {} and not from the toolchain: the \
+                     project's cargo configuration names this copy (specification 48 RU-12)",
+                    package.name,
+                    package.version,
+                    package.manifest.display()
+                )
+            })
+            .collect();
+        errors.sort_unstable();
+        errors
+    }
+
+    /// Whether a crate of the SDK is among those that the package `id` is built with.
+    fn sdk_serves(&self, id: &str, dependencies: &Dependencies<'_>) -> bool {
+        let built_with = closure(&[id], dependencies);
+        self.sdk.iter().any(|krate| built_with.contains(krate))
+    }
+}
+
+/// `path` as the file system names it. Cargo names each package so, while a folder may be named through a
+/// link (macOS's temporary folder `/var` is `/private/var`), so both sides are compared so.
+fn canonical(path: &Path) -> PathBuf {
+    std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf())
 }
 
 /// The dependencies of each package by id, every one with whether it is built into the module.
@@ -190,11 +355,13 @@ pub(super) struct Listed {
 /// name and that the program image lists (specification 48 RU-79), each with its name, version and
 /// source, once, in order: every package the build's package is built with but itself, layer 1
 /// (the packages in `bindings`) and the project's crate, the package in the folder `project`.
-pub(super) fn audited(metadata: &Value, project: &Path, bindings: Option<&Path>) -> Vec<Listed> {
+pub(super) fn audited(
+    metadata: &Value,
+    project: Option<&Path>,
+    bindings: Option<&Path>,
+) -> Vec<Listed> {
     let (packages, dependencies) = graph(metadata);
-    let canonical =
-        |path: &Path| std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
-    let project = canonical(project);
+    let project = project.map(canonical);
     let bindings = bindings.map(canonical);
     let Some(generated) = metadata["resolve"]["root"].as_str() else {
         return Vec::new();
@@ -204,12 +371,12 @@ pub(super) fn audited(metadata: &Value, project: &Path, bindings: Option<&Path>)
         .filter(|id| *id != generated)
         .filter_map(|id| packages.get(id))
         .filter(|package| {
-            let folder = package.manifest.parent().map(canonical);
+            let folder = package.folder();
             let in_layer_one = match (&bindings, &folder) {
                 (Some(bindings), Some(folder)) => folder.starts_with(bindings),
                 _ => false,
             };
-            folder.as_deref() != Some(project.as_path()) && !in_layer_one
+            (project.is_none() || folder != project) && !in_layer_one
         })
         .map(|package| Listed {
             name: package.name.clone(),
@@ -299,8 +466,19 @@ pub(super) fn image_crates(listed: &[Listed], lock: &str) -> Result<Vec<RustCrat
             b.source,
         ))
     });
-    crates.dedup();
     Ok(crates)
+}
+
+impl Package {
+    /// Its folder, as the file system names it.
+    fn folder(&self) -> Option<PathBuf> {
+        self.manifest.parent().map(canonical)
+    }
+
+    /// Whether it lies in or below `folder`, which the file system names so.
+    fn lies_below(&self, folder: &Path) -> bool {
+        self.folder().is_some_and(|own| own.starts_with(folder))
+    }
 }
 
 fn read_package(package: &Value) -> Option<Package> {
@@ -310,17 +488,21 @@ fn read_package(package: &Value) -> Option<Package> {
         .flat_map(|target| target["kind"].as_array().into_iter().flatten())
         .filter_map(|kind| kind.as_str().map(str::to_string))
         .collect();
-    let sources = targets
-        .iter()
-        .find(|target| {
-            target["kind"]
-                .as_array()
-                .is_some_and(|kinds| kinds.iter().any(|kind| kind.as_str() == Some("lib")))
+    let library = targets.iter().find(|target| {
+        let mut kinds = target["kind"].as_array().into_iter().flatten();
+        kinds.any(|kind| {
+            kind.as_str()
+                .is_some_and(|kind| LIBRARY_KINDS.contains(&kind))
         })
+    });
+    let sources = library
         .and_then(|target| target["src_path"].as_str())
         .and_then(|path| Path::new(path).parent().map(Path::to_path_buf));
     Some(Package {
         name: package["name"].as_str()?.to_string(),
+        library: library
+            .and_then(|target| target["name"].as_str())
+            .map(|name| name.replace('-', "_")),
         version: package["version"].as_str()?.to_string(),
         source: package["source"].as_str().map(str::to_string),
         manifest: PathBuf::from(package["manifest_path"].as_str()?),
@@ -341,53 +523,6 @@ fn closure<'a>(roots: &[&'a str], dependencies: &Dependencies<'a>) -> HashSet<&'
         }
     }
     reached
-}
-
-/// Where the Rust sources below `folder` name `unsafe`: each file and line, in the order of the
-/// files' paths. A token is read as the compiler reads it, so a comment or a string that says
-/// "unsafe" is none.
-fn unsafe_places(folder: &Path) -> Vec<(PathBuf, usize)> {
-    let mut files = Vec::new();
-    let mut folders = vec![folder.to_path_buf()];
-    while let Some(current) = folders.pop() {
-        let Ok(entries) = std::fs::read_dir(&current) else {
-            continue;
-        };
-        for entry in entries.filter_map(Result::ok) {
-            let path = entry.path();
-            if path.is_dir() {
-                folders.push(path);
-            } else if path.extension().is_some_and(|extension| extension == "rs") {
-                files.push(path);
-            }
-        }
-    }
-    files.sort();
-    let mut places = Vec::new();
-    for file in files {
-        let Some(tokens) = std::fs::read_to_string(&file)
-            .ok()
-            .and_then(|text| text.parse::<proc_macro2::TokenStream>().ok())
-        else {
-            continue;
-        };
-        let mut lines = Vec::new();
-        unsafe_lines(tokens, &mut lines);
-        places.extend(lines.into_iter().map(|line| (file.clone(), line)));
-    }
-    places
-}
-
-fn unsafe_lines(tokens: proc_macro2::TokenStream, lines: &mut Vec<usize>) {
-    for token in tokens {
-        match token {
-            proc_macro2::TokenTree::Ident(ident) if ident == "unsafe" => {
-                lines.push(ident.span().start().line);
-            }
-            proc_macro2::TokenTree::Group(group) => unsafe_lines(group.stream(), lines),
-            _ => {}
-        }
-    }
 }
 
 #[cfg(test)]

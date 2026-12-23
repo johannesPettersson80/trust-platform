@@ -6,8 +6,7 @@
 use std::fmt::Write as _;
 
 use super::fb_init::VariableCalls;
-use super::front::Front;
-use super::model::Model;
+use super::model::{program_variables, Model};
 use super::prepare::Generation;
 use super::types::{rust_field, Kind, Ty};
 use super::NativeError;
@@ -38,26 +37,9 @@ pub(super) struct Lifecycle<'c> {
 /// The `REF(variable)` initializers of the globals and of the program instances' variables
 /// (specification 44 §6.7) as Rust statements: a reference names where its variable lies, which the
 /// starting memory cannot hold, so the cold-start and the warm-start initialization set it.
-pub(super) fn reference_initializers(
-    front: &Front,
-    model: &Model<'_>,
-) -> Result<Vec<String>, NativeError> {
+pub(super) fn reference_initializers(model: &Model<'_>) -> Result<Vec<String>, NativeError> {
     let mut lines = Vec::new();
-    let configured = front
-        .lowered
-        .configuration
-        .iter()
-        .flat_map(|configuration| configuration.globals.iter());
     for global in &model.globals {
-        let Some(init) = front
-            .lowered
-            .globals
-            .iter()
-            .chain(configured.clone())
-            .find(|init| init.name.eq_ignore_ascii_case(&global.name))
-        else {
-            continue;
-        };
         let area = if global.retained { "r" } else { "g" };
         let place = format!("w.{area}.{}", rust_field(&global.name));
         reference_line(
@@ -65,14 +47,14 @@ pub(super) fn reference_initializers(
             None,
             &place,
             global.ty,
-            init.initializer.as_ref(),
+            global.initializer,
             &mut lines,
         )?;
     }
     for instance in &model.instances {
         let program = &model.program_types[instance.program];
-        for var in program.def.vars.iter().filter(|var| !var.external) {
-            let Some((member, retained)) = program.member(&var.name) else {
+        for (name, var) in program_variables(program.def) {
+            let Some((member, retained)) = program.member(&name) else {
                 continue;
             };
             let area = if retained { "r" } else { "p" };

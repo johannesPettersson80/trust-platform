@@ -30,6 +30,13 @@ pub(super) struct Snapshot {
     /// E8.2); none for a project without a crate.
     #[serde(default)]
     pub crate_files: Vec<super::crate_files::CrateFile>,
+    /// The project's relative path when its Cargo workspace lies above it.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub project_in_workspace: String,
+    /// The project's libraries with Rust code, whose crates the worker reads where they lie (protocol
+    /// annex E8.2); none for a project without such a library.
+    #[serde(default)]
+    pub crates_in_place: Vec<super::crates_in_place::CrateInPlace>,
 }
 impl Snapshot {
     // The existing wire field stores the canonical profile name. Resolve it
@@ -65,19 +72,31 @@ pub(super) fn digest(value: impl std::fmt::Debug) -> String {
     )
 }
 /// The project's revision (protocol annex E8.2): a hash of the canonical project path, the sources, the
-/// crate's files and the simulation configuration, which the worker computes again from the snapshot.
-/// A project without a crate hashes the others alone, the revision it had before crates were part of
-/// the snapshot, so that a snapshot taken before then still matches.
+/// crate's files, the libraries' crates and the simulation configuration, which the worker computes
+/// again from the snapshot. A project without a crate, or without a library that has one, leaves that
+/// part out, so that its revision is the one it had before the part existed.
 pub(super) fn project_revision(
     identity: &str,
+    member: &str,
     sources: &[Source],
     crate_files: &[super::crate_files::CrateFile],
+    crates_in_place: &[super::crates_in_place::CrateInPlace],
     simulation: &str,
 ) -> String {
-    if crate_files.is_empty() {
-        digest((identity, sources, simulation))
-    } else {
-        digest((identity, sources, crate_files, simulation))
+    if !member.is_empty() {
+        return digest((
+            identity,
+            member,
+            sources,
+            crate_files,
+            crates_in_place,
+            simulation,
+        ));
+    }
+    match (crate_files, crates_in_place) {
+        ([], []) => digest((identity, sources, simulation)),
+        (_, []) => digest((identity, sources, crate_files, simulation)),
+        _ => digest((identity, sources, crate_files, crates_in_place, simulation)),
     }
 }
 
@@ -129,8 +148,19 @@ pub(super) fn load(state: &ControlState) -> Result<Snapshot, String> {
         .map_err(|e| e.to_string())?
         .to_string_lossy()
         .into_owned();
-    let crate_files = super::crate_files::read(root)?;
-    let project_revision = project_revision(&project_identity, &sources, &crate_files, &simulation);
+    let (project_in_workspace, crate_files) = super::crate_files::read(root)?;
+    let crates_in_place = super::crates_in_place::read(root)?;
+    if let Some(running) = state.program_image() {
+        super::crates_in_place::check_complete(&running.image(), &crates_in_place)?;
+    }
+    let project_revision = project_revision(
+        &project_identity,
+        &project_in_workspace,
+        &sources,
+        &crate_files,
+        &crates_in_place,
+        &simulation,
+    );
     // A project whose `vendor_profile` names no conversion rules is not run under other rules.
     let conversion_profile = crate::native::language_profile(root)
         .map_err(|error| error.to_string())?
@@ -153,5 +183,7 @@ pub(super) fn load(state: &ControlState) -> Result<Snapshot, String> {
         process_inputs_revision,
         conversion_profile,
         crate_files,
+        project_in_workspace,
+        crates_in_place,
     })
 }

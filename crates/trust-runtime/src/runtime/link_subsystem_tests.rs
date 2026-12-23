@@ -9,7 +9,7 @@ use rustc_hash::FxHashSet;
 use smol_str::SmolStr;
 
 use super::super::ads_subsystem::AdsSubsystem;
-use super::super::io_subsystem::IoDriverEntry;
+use super::super::io_subsystem::{ImageLen, IoDriverEntry};
 use super::super::opcua_client_subsystem::OpcUaClientSubsystem;
 use super::{ads_reading, opcua_reading, LinkReading, LinkSources, LinkState, LinkSubsystem};
 use crate::ads::diagnostics::{AdsConnectionStatus, AdsConnectionStatusState};
@@ -156,6 +156,7 @@ fn apply(
     let ads = AdsSubsystem::new();
     let opcua = OpcUaClientSubsystem::new();
     harness.runtime_mut().with_program(|program| {
+        links.switch_links(&*program, drivers, now_ms);
         links.apply_link_states(
             program,
             LinkSources {
@@ -166,7 +167,7 @@ fn apply(
                 s7: None,
                 enip: None,
                 enip_messages: None,
-                input_len: 0,
+                input_len: ImageLen { own: 0, whole: 0 },
             },
             now_ms,
             false,

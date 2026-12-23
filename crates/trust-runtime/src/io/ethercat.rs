@@ -10,7 +10,8 @@ use ethercrab::std::{ethercat_now, tx_rx_task};
 #[cfg(all(feature = "ethercat-wire", unix))]
 use ethercrab::{
     subdevice_group::{HasPdi, Op},
-    DefaultLock, MainDevice, MainDeviceConfig, PduStorage, SubDeviceGroup, Timeouts,
+    DefaultLock, MainDevice, MainDeviceConfig, PduStorage, SubDeviceGroup, SubDeviceState,
+    Timeouts,
 };
 use serde::Deserialize;
 use smol_str::SmolStr;
@@ -31,6 +32,9 @@ include!("ethercat/ethercrab_bus.rs");
 include!("ethercat/driver.rs");
 include!("ethercat/config.rs");
 include!("ethercat/tests.rs");
+#[cfg(all(test, feature = "ethercat-wire", unix))]
+#[path = "ethercat/exchange_tests.rs"]
+mod exchange_tests;
 #[cfg(all(test, feature = "ethercat-wire", unix))]
 #[path = "ethercat/identity_tests.rs"]
 mod identity_tests;

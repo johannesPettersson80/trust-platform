@@ -33,6 +33,7 @@ include!("client_bridge.rs");
 mod client_cycle_port;
 mod client_declarations;
 mod client_endpoints;
+mod client_samples;
 #[cfg(feature = "opcua-wire")]
 mod client_session;
 mod client_values;

@@ -12,6 +12,7 @@ use std::io;
 use std::path::Path;
 
 use trust_runtime_core::deployment::{configuration_identity, DeploymentRecord};
+use trust_runtime_core::native::program::{admit_recorded, Refusal};
 
 use crate::error::RuntimeError;
 
@@ -47,14 +48,16 @@ pub fn project_configuration_identity(project: &Path) -> io::Result<[u8; 32]> {
 }
 
 /// Admits the program image `image` of `project` by the deployment record beside it, when the build
-/// wrote one: the record must read, name this image and ask for nothing this computer does not run
-/// (specification 44 §10.2, step 1; specification 34 HOST-02). A project without a record is
-/// admitted by the image's own checks.
+/// wrote one: the record must read, name this image, ask for nothing this computer does not run
+/// (specification 44 §10.2, step 1; specification 34 HOST-02) and list what the image needs (step
+/// 5). Every other refusal of an image is that of its own checks as it is loaded, with their own words,
+/// also for a project without a record.
 ///
 /// # Errors
 ///
 /// [`RuntimeError::DeploymentRecordInvalid`] for a record that does not read,
-/// [`RuntimeError::DeploymentRefused`] for one that names another program or asks for more, and
+/// [`RuntimeError::DeploymentRefused`] for one that names another program, asks for more or lists
+/// other needs than the image, and
 /// [`RuntimeError::InvalidBundle`] for one that cannot be read.
 pub fn admit_project_image(project: &Path, image: &[u8]) -> Result<(), RuntimeError> {
     let bytes = match std::fs::read(project.join(DEPLOYMENT_RECORD_FILE)) {
@@ -70,8 +73,15 @@ pub fn admit_project_image(project: &Path, image: &[u8]) -> Result<(), RuntimeEr
     trust_runtime_core::deployment::admit(
         &record,
         image,
-        &trust_runtime_core::deployment::DeviceDescriptor::hosted(),
-    )
+        &trust_runtime_core::deployment::DeviceDescriptor::hosted(crate::components::COMPONENTS),
+    )?;
+    let Ok(Some(device)) = crate::native::runtime_device() else {
+        return Ok(());
+    };
+    match admit_recorded(image, &device, &record) {
+        Err(Refusal::Record(refusal)) => Err(RuntimeError::DeploymentRefused(refusal)),
+        _ => Ok(()),
+    }
 }
 
 /// The identity of the program files of the project folder `project`: the SHA-256 of the length
@@ -120,7 +130,40 @@ fn read_optional(path: &Path) -> io::Result<Option<Vec<u8>>> {
 
 #[cfg(test)]
 mod tests {
+    use trust_plc_abi::INTERFACE_VERSION;
+    use trust_runtime_core::deployment::{AdmissionRefusal, Capabilities};
+    use trust_runtime_core::native::image::Target;
+
     use super::*;
+
+    /// Specification 44 §10.2: a project's record that requires the wall clock, which its image does not
+    /// read, refuses the project at step 5, and an image built for another kernel interface is left to its
+    /// own check of step 2, which tells the user to rebuild. Catches the comparison made before the
+    /// image's header is checked, which names the record as the reason, and one that is not made.
+    #[test]
+    fn a_projects_record_is_compared_with_its_image_after_the_images_own_checks() {
+        let Some(target) = Target::this_cpu() else {
+            return;
+        };
+        let folder = trust_test_support::unique_temp_path("trust-record-comparison");
+        std::fs::create_dir_all(&folder).expect("create the test folder");
+        let admitted = |interface| {
+            let image = install::small_image(target, interface, false, &[]);
+            let mut record = DeploymentRecord::for_image(&image, [0; 32]).expect("a record");
+            record.contracts.capabilities = Capabilities::WALL_CLOCK;
+            let record = record.encode().expect("its bytes");
+            std::fs::write(folder.join(DEPLOYMENT_RECORD_FILE), record).expect("the record");
+            admit_project_image(&folder, &image)
+        };
+        assert_eq!(
+            admitted(INTERFACE_VERSION),
+            Err(RuntimeError::DeploymentRefused(
+                AdmissionRefusal::OtherClock
+            ))
+        );
+        assert_eq!(admitted(INTERFACE_VERSION + 1), Ok(()));
+        std::fs::remove_dir_all(&folder).expect("remove the test folder");
+    }
 
     #[test]
     fn the_program_files_identity_changes_with_the_image_and_with_its_record() {

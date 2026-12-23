@@ -1,21 +1,21 @@
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeSet;
 use std::fmt;
 
 use smol_str::SmolStr;
 use trust_ads_core::{
     AdsDataTypeDescriptor, IecDataType, PointQuality, PointStatus, QualityState, SymbolDescriptor,
 };
+use trust_runtime_core::io_image::IoEnumBinding;
 use trust_runtime_core::native::image::type_kind;
 use trust_runtime_core::native::memory::TypeShape;
 
 use crate::connectors::report::{reported_points, PointReport};
 use crate::error::RuntimeError;
 use crate::harness::CompileError;
-use crate::runtime::{BoundGlobal, GlobalPort};
+use crate::runtime::{BoundGlobal, GlobalPort, LastSeen, ProgramNames};
 use crate::value::{EnumValue, Value};
-use crate::CompiledRuntime;
 
-use super::contracts::{AdsConnectionConfig, AdsPointConfig};
+use super::contracts::AdsPointConfig;
 use super::descriptors::{point_reads, point_writes, validate_point_against_symbols};
 use super::transport::{AdsTransport, AdsTransportError};
 
@@ -23,8 +23,7 @@ mod cache;
 #[cfg(test)]
 mod compiled_tests;
 mod cycle_port;
-#[cfg(test)]
-mod management_tests;
+mod enumerations;
 mod worker;
 
 use cache::AdsSharedCache;
@@ -117,38 +116,68 @@ pub struct AdsBinding {
     pub point: AdsPointConfig,
     /// The global the point reads into or writes from.
     pub target: BoundGlobal,
+    /// The shape of the global's declared type.
+    pub shape: TypeShape,
+    /// The names and numbers of the enumeration that the global, or its elements, are of.
+    pub enumeration: Option<IoEnumBinding>,
     /// The global `<point>_quality` that takes the point's quality, when the program declares one.
     pub quality_target: Option<BoundGlobal>,
     pub retain: bool,
 }
 
-#[derive(Debug, Clone, PartialEq)]
-pub struct AdsLiveValue {
-    pub connection_name: String,
-    pub ams_port: u16,
-    pub point_name: String,
-    pub input: bool,
-    pub writable: bool,
-    pub value: Value,
-    pub forced: bool,
+impl AdsBinding {
+    /// What the global takes of `sample`, the last value that the device gave.
+    ///
+    /// # Errors
+    ///
+    /// The reason, for a value that the global's type does not have, and for none.
+    fn program_value(&self, sample: Option<&Value>) -> Result<Value, String> {
+        let name = &self.point.point_name;
+        let value = sample
+            .ok_or_else(|| format!("ADS cache has good quality without value for '{name}'"))?;
+        match &self.enumeration {
+            Some(enumeration) => {
+                enumerations::program_value(&self.point.data_type, enumeration, value)
+                    .map_err(|why| format!("ADS input '{name}': {why}"))
+            }
+            None => Ok(value.clone()),
+        }
+    }
+
+    /// What the device gets of `value`, which the global holds; none of one that is not finite.
+    fn device_value(&self, value: Value) -> Option<Value> {
+        if contains_non_finite_float(&value) {
+            return None;
+        }
+        Some(match &self.enumeration {
+            Some(_) => enumerations::device_value(&self.point.data_type, &value),
+            None => value,
+        })
+    }
+
+    /// Whether the device and the program share the point's value.
+    fn is_shared(&self) -> bool {
+        point_reads(self.point.access) && point_writes(self.point.access)
+    }
 }
 
-/// The bindings of a connection's points (specification 11's ADS client, specification 44 §13.3):
+/// The bindings of a connection's `points` (specification 11's ADS client, specification 44 §13.3):
 /// each point binds the global of its name, found through the program's symbol table; the program
 /// resolves the name again at each access.
 ///
 /// # Errors
 ///
 /// A point bound twice, a global the program does not declare, a `<point>_quality` global of
-/// another type than `ADS_QUALITY`, a configured type that does not match the declared one, and a
-/// read of a retained global without `allow_retain_read`.
+/// another type than `ADS_QUALITY`, a configured type that does not match the declared one, a
+/// constant that the point or its quality would fill, and a read of a retained global without
+/// `allow_retain_read`.
 pub fn resolve_compiled_bindings(
-    program: &CompiledRuntime,
-    connection: &AdsConnectionConfig,
+    program: &ProgramNames<'_>,
+    points: &[AdsPointConfig],
 ) -> Result<Vec<AdsBinding>, CompileError> {
     let mut seen = BTreeSet::new();
-    let mut bindings = Vec::with_capacity(connection.points.len());
-    for point in &connection.points {
+    let mut bindings = Vec::with_capacity(points.len());
+    for point in points {
         if !seen.insert(point.point_name.clone()) {
             return Err(CompileError::new(format!(
                 "ADS point '{}' is bound more than once",
@@ -174,6 +203,9 @@ pub fn resolve_compiled_bindings(
                         quality.type_name
                     )));
                 }
+                quality
+                    .check_filled()
+                    .map_err(|why| CompileError::new(format!("ADS quality binding {why}")))?;
                 Some(BoundGlobal(quality.name))
             }
             None => None,
@@ -184,6 +216,11 @@ pub fn resolve_compiled_bindings(
                 point.point_name, point.data_type, global.type_name
             )));
         }
+        if point_reads(point.access) {
+            global
+                .check_filled()
+                .map_err(|why| CompileError::new(format!("ADS read binding {why}")))?;
+        }
         if point_reads(point.access) && global.retained && !point.allow_retain_read {
             return Err(CompileError::new(format!(
                 "ADS read binding '{}' targets a RETAIN/PERSISTENT global; set allow_retain_read=true to acknowledge cold-start stale quality",
@@ -192,6 +229,8 @@ pub fn resolve_compiled_bindings(
         }
         bindings.push(AdsBinding {
             point: point.clone(),
+            enumeration: program.enumeration(global.symbol),
+            shape: global.shape,
             target: BoundGlobal(global.name),
             quality_target,
             retain: global.retained,
@@ -204,7 +243,7 @@ pub fn resolve_compiled_bindings(
 pub struct AdsConnectionBridge {
     bindings: Vec<AdsBinding>,
     shared: AdsSharedCache,
-    last_queued_values: BTreeMap<String, Value>,
+    seen: LastSeen<Value>,
 }
 
 impl AdsConnectionBridge {
@@ -213,7 +252,7 @@ impl AdsConnectionBridge {
         Ok(Self {
             shared: AdsSharedCache::new(&bindings),
             bindings,
-            last_queued_values: BTreeMap::new(),
+            seen: LastSeen::new(),
         })
     }
 
@@ -232,18 +271,97 @@ impl AdsConnectionBridge {
         Ok((bridge, worker))
     }
 
+    /// The bindings of the connection's points to `changed`, the program of an online change
+    /// (specification 11 §6.7.1).
+    ///
+    /// # Errors
+    ///
+    /// As [`resolve_compiled_bindings`].
+    pub(crate) fn bindings_in(
+        &self,
+        changed: &ProgramNames<'_>,
+    ) -> Result<Vec<AdsBinding>, CompileError> {
+        let points: Vec<_> = self
+            .bindings
+            .iter()
+            .map(|binding| binding.point.clone())
+            .collect();
+        resolve_compiled_bindings(changed, &points)
+    }
+
+    /// The variables of the points that [`Self::bindings_in`] refuses, each point bound alone.
+    pub(crate) fn unfit_in(&self, changed: &ProgramNames<'_>) -> Vec<SmolStr> {
+        let points = self.bindings.iter().map(|binding| &binding.point);
+        points
+            .filter(|point| {
+                resolve_compiled_bindings(changed, std::slice::from_ref(point)).is_err()
+            })
+            .map(|point| SmolStr::new(&point.point_name))
+            .collect()
+    }
+
+    /// Goes on with `bindings`, those of the connection's points to the changed program. A global
+    /// whose type the change replaced begins anew.
+    pub(crate) fn rebind(&mut self, bindings: Vec<AdsBinding>) {
+        for (before, after) in self.bindings.iter().zip(&bindings) {
+            if before.shape != after.shape || before.enumeration != after.enumeration {
+                self.shared.drop_write(&after.point.point_name);
+                self.seen.forget(&after.point.point_name);
+            }
+        }
+        self.bindings = bindings;
+    }
+
+    /// Drop waiting commands and note the starting values before the first scan's tool writes.
+    pub(crate) fn program_started(&mut self, port: &mut (impl GlobalPort + ?Sized)) {
+        self.seen.forget_all();
+        self.note_starting_values(port);
+    }
+
+    /// The program stopped or faulted: a device that connects from now on gets nothing before the next scan.
+    pub(crate) fn program_stopped(&self) {
+        self.shared.program_stopped();
+    }
+
+    /// An online change starts only the globals whose types it replaced.
+    pub(crate) fn note_starting_values(&mut self, port: &mut (impl GlobalPort + ?Sized)) {
+        for binding in &self.bindings {
+            let name = &binding.point.point_name;
+            if !point_writes(binding.point.access)
+                || !self
+                    .seen
+                    .begins(name, &binding.target, &binding.shape, port)
+            {
+                continue;
+            }
+            self.shared.drop_write(name);
+            if binding.is_shared() {
+                let held = port.read(&binding.target).ok();
+                self.seen
+                    .note(name, held.and_then(|held| binding.device_value(held)));
+            }
+        }
+    }
+
+    /// Gives the program the value of each point that it reads, and with it each point's quality: an
+    /// error for a value that the global did not take.
     fn apply_inputs_with(
         &mut self,
         now_ms: u64,
         port: &mut (impl GlobalPort + ?Sized),
     ) -> Result<(), AdsBridgeError> {
         let snapshot = self.shared.snapshot();
-        for binding in self
-            .bindings
-            .iter()
-            .filter(|binding| point_reads(binding.point.access))
-        {
+        for binding in &self.bindings {
+            let reads = point_reads(binding.point.access);
+            let changed = binding.is_shared()
+                && port.read(&binding.target).is_ok_and(|held| {
+                    let held = binding.device_value(held);
+                    self.seen.changed(&binding.point.point_name, &held)
+                });
             let Some(quality) = snapshot.qualities.get(binding.point.point_name.as_str()) else {
+                if !reads {
+                    continue;
+                }
                 self.shared.set_quality(
                     binding.point.point_name.as_str(),
                     PointQuality::error(
@@ -256,52 +374,38 @@ impl AdsConnectionBridge {
                 );
                 continue;
             };
+            let name = binding.point.point_name.as_str();
+            let waits = snapshot.pending_writes.contains_key(name);
+            if !reads || quality.state != QualityState::Good || changed || waits {
+                self.write_quality_with(binding, quality, now_ms, port)?;
+                continue;
+            }
+            let sample = snapshot.values.get(name);
+            let mut failure = None;
+            let taken = binding.program_value(sample).and_then(|value| {
+                port.write(&binding.target, value).map_err(|error| {
+                    let code = error.stable_code();
+                    let why = format!("failed to write ADS input '{name}': {error} ({code})");
+                    failure = Some(error);
+                    why
+                })
+            });
+            let refused;
+            let quality = match taken {
+                Ok(()) => {
+                    if binding.is_shared() {
+                        self.seen.note(name, sample.cloned());
+                    }
+                    quality
+                }
+                Err(why) => {
+                    refused = PointQuality::error(now_ms, why);
+                    self.shared.refuse_sample(name, sample, &refused);
+                    failure.map_or(Ok(()), cycle_port::propagate_execution_error)?;
+                    &refused
+                }
+            };
             self.write_quality_with(binding, quality, now_ms, port)?;
-            if quality.state != QualityState::Good {
-                continue;
-            }
-            let Some(value) = snapshot
-                .values
-                .get(binding.point.point_name.as_str())
-                .cloned()
-            else {
-                self.shared.set_quality(
-                    binding.point.point_name.as_str(),
-                    PointQuality::error(
-                        now_ms,
-                        format!(
-                            "ADS cache has good quality without value for '{}'",
-                            binding.point.point_name
-                        ),
-                    ),
-                );
-                continue;
-            };
-            let baseline = if point_writes(binding.point.access) {
-                Some(value.clone())
-            } else {
-                None
-            };
-            if let Err(error) = port.write(&binding.target, value) {
-                self.shared.set_quality(
-                    binding.point.point_name.as_str(),
-                    PointQuality::error(
-                        now_ms,
-                        format!(
-                            "failed to write ADS input '{}': {} ({})",
-                            binding.point.point_name,
-                            error,
-                            error.stable_code()
-                        ),
-                    ),
-                );
-                cycle_port::propagate_execution_error(error)?;
-                continue;
-            }
-            if let Some(value) = baseline {
-                self.last_queued_values
-                    .insert(binding.point.point_name.clone(), value);
-            }
         }
         Ok(())
     }
@@ -368,32 +472,6 @@ impl AdsConnectionBridge {
             .pending_writes
             .get(point_name)
             .cloned()
-    }
-
-    pub fn live_value_writable(&self, point_name: &str) -> Option<bool> {
-        self.bindings
-            .iter()
-            .find(|binding| binding.point.point_name == point_name)
-            .map(|binding| point_writes(binding.point.access))
-    }
-
-    pub fn queue_live_write(&mut self, point_name: &str, value: Value) -> bool {
-        if !self.bindings.iter().any(|binding| {
-            binding.point.point_name == point_name && point_writes(binding.point.access)
-        }) {
-            return false;
-        }
-        self.commit_qualified_live_write(point_name, value);
-        true
-    }
-
-    /// Owner-only commit after selecting this bridge's writable binding. The
-    /// exclusive bridge borrow keeps that qualification valid across PLC writes.
-    pub(crate) fn commit_qualified_live_write(&mut self, point_name: &str, value: Value) {
-        self.shared
-            .queue_write(point_name.to_string(), value.clone());
-        self.last_queued_values
-            .insert(point_name.to_string(), value);
     }
 }
 

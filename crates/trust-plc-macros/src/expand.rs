@@ -454,7 +454,7 @@ fn check_in_body(block: &mut syn::Block, sig: &Signature) {
 }
 
 /// The error `message` at the attribute, with the item unchanged.
-fn refused(message: &str, item: TokenStream) -> TokenStream {
+pub(crate) fn refused(message: &str, item: TokenStream) -> TokenStream {
     let mut expansion = syn::Error::new(Span::call_site(), message).to_compile_error();
     expansion.extend(item);
     expansion

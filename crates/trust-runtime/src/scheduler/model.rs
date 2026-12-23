@@ -23,7 +23,6 @@ pub enum ResourceCommand {
         allow: trust_runtime_core::sockets::SocketAllowList,
         policies: Option<SchedulerPolicies>,
     },
-    UpdateIoSafeState(crate::io::IoSafeState),
     ReloadBytecode {
         bytes: Vec<u8>,
         /// Shared with the waiting request, which withdraws the reload if it times out first.
@@ -156,7 +155,6 @@ fn command_class(command: &ResourceCommand) -> CommandClass {
         ResourceCommand::MeshApply { .. } => CommandClass::VariableWrite,
         ResourceCommand::UpdateSchedulerPolicies(_)
         | ResourceCommand::UpdateSocketAllowList { .. }
-        | ResourceCommand::UpdateIoSafeState(_)
         | ResourceCommand::MeshSnapshot { .. }
         | ResourceCommand::Snapshot { .. }
         | ResourceCommand::ReadVariables { .. }

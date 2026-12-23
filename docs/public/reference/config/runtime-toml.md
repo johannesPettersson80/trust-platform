@@ -328,7 +328,7 @@ retained image larger than 16,300 bytes cannot be saved on the C6.
 
 | Setting | Kind | Default | Description |
 | --- | --- | --- | --- |
-| `action` | text | required | What the runtime does when the watchdog trips. Values: **`"halt"`**: Drives the outputs to the safe values of `[[io.safe_state]]`, if any, and halts the resource. **`"safe_halt"`**: The same as `halt`: drives the outputs to the safe values of `[[io.safe_state]]`, if any, and halts the resource. **`"restart"`**: Restarts the resource. |
+| `action` | text | required | What the runtime does when the watchdog trips. Values: **`"halt"`**: Drives the outputs to the safe values of `[[io.safe_state]]`, if any, and halts the resource. **`"safe_halt"`**: The same as `halt`: drives the outputs to the safe values of `[[io.safe_state]]`, if any, and halts the resource. **`"restart"`**: Restarts the program, at most three times in a row. When no restart follows, drives the outputs to the safe values of `[[io.safe_state]]`, if any, and halts the resource. |
 | `enabled` | `true` or `false` | required | Whether the watchdog supervises the scan time. With `false`, a scan that takes too long or hangs is not detected. |
 | `hang_action` | text | `"fault"` | What the runtime does when a scan never returns. Ignored unless `enabled = true`. Values: **`"fault"`**: Records a watchdog fault and keeps serving the control plane, which then refuses `pause`, `resume` and `restart` until the process restarts. **`"abort"`**: Ends the process with status 70, so that a service manager can restart it. |
 | `timeout_ms` | whole number | required | The longest a scan may run before the watchdog trips, in milliseconds. At least 1. |
@@ -349,7 +349,7 @@ effect at the next start.
 
 | Setting | Kind | Default | Description |
 | --- | --- | --- | --- |
-| `policy` | text | required | What the runtime does when the program faults. A halted resource stays faulted until a `restart` command. Values: **`"halt"`**: Halts the resource. **`"safe_halt"`**: Drives the outputs to the safe values of `[[io.safe_state]]`, then halts the resource. **`"restart"`**: Restarts the program. |
+| `policy` | text | required | What the runtime does when the program faults. A halted resource stays faulted until a `restart` command. Values: **`"halt"`**: Halts the resource. **`"safe_halt"`**: Drives the outputs to the safe values of `[[io.safe_state]]`, then halts the resource. **`"restart"`**: Restarts the program, at most three times in a row. When no restart follows, drives the outputs to the safe values of `[[io.safe_state]]`, if any, and halts the resource. |
 
 <!-- /settings -->
 

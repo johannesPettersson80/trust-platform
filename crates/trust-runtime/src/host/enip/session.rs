@@ -67,6 +67,8 @@ pub struct Session {
     target: Target,
     timeout: Duration,
     context: u64,
+    /// Whether a point sent a request in this turn of the worker.
+    pub(super) exchanged: bool,
     buffer: Vec<u8>,
     opened: Instant,
     /// When it last sent a request.
@@ -127,6 +129,7 @@ impl Session {
         stream
             .set_read_timeout(Some(timeout))
             .and_then(|()| stream.set_write_timeout(Some(timeout)))
+            .and_then(|()| crate::s7::keep_alive(&stream))
             .map_err(|error| Failure::lost(&error, &target.host, target.port, timeout))?;
         // A request is a few bytes that must not wait to be gathered with the next (no Nagle).
         let _ = stream.set_nodelay(true);
@@ -136,6 +139,7 @@ impl Session {
             target: target.clone(),
             timeout,
             context: 0,
+            exchanged: false,
             buffer: vec![0; REQUEST_BUFFER],
             opened: Instant::now(),
             asked: Instant::now(),
@@ -163,6 +167,15 @@ impl Session {
     /// How long ago the session last sent something.
     pub(super) fn quiet_for(&self) -> Duration {
         self.asked.elapsed()
+    }
+
+    /// A turn without a request still notices a controller that closed the connection (§5 item 6).
+    pub(super) fn check_idle(&self) -> Result<(), Failure> {
+        if !self.exchanged {
+            crate::s7::peek_idle(&self.stream, &self.target.host, self.target.port)
+                .map_err(|error| Failure::from_network(&error))?;
+        }
+        Ok(())
     }
 
     fn register(&mut self, deadline: Instant) -> Result<(), Failure> {
@@ -202,6 +215,7 @@ impl Session {
         })
         .map_err(|error| Failure::bad_input(&format!("the request does not fit: {error}")))?;
         self.send(length, deadline)?;
+        self.exchanged = true;
         let frame = self.read_frame(deadline)?;
         if frame.get(12..20) != Some(&context[..]) {
             return Err(Failure::bad_reply(

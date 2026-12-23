@@ -43,6 +43,8 @@ pub struct Settings {
     pub max_data: usize,
     /// Ends the connection, without a reply, at this many `SendRRData` requests; none never.
     pub hang_up_at: Option<u32>,
+    /// Simulates a controller restart after this reply so a reconnect must restore the outputs.
+    pub close_after: Option<u32>,
     /// How long each `SendRRData` waits for its answer, as a busy controller's does.
     pub delay: Duration,
 }
@@ -87,6 +89,7 @@ impl Controller {
                 silent: false,
                 max_data: 400,
                 hang_up_at: None,
+                close_after: None,
                 delay: Duration::ZERO,
             },
             log: Vec::new(),
@@ -232,6 +235,7 @@ fn serve(mut stream: TcpStream, inner: &Mutex<Inner>, stop: &AtomicBool) {
             return;
         };
         let mut buf = [0u8; 8192];
+        let mut close_after = false;
         let reply = match header.command {
             command::REGISTER_SESSION => {
                 lock(inner).log.push(String::from("register"));
@@ -260,6 +264,7 @@ fn serve(mut stream: TcpStream, inner: &Mutex<Inner>, stop: &AtomicBool) {
                 let (silent, hang_up, delay) = {
                     let mut inner = lock(inner);
                     inner.requests += 1;
+                    close_after = inner.settings.close_after == Some(inner.requests);
                     (
                         inner.settings.silent,
                         inner.settings.hang_up_at == Some(inner.requests),
@@ -296,6 +301,12 @@ fn serve(mut stream: TcpStream, inner: &Mutex<Inner>, stop: &AtomicBool) {
             return;
         };
         if stream.write_all(&buf[..length]).is_err() {
+            return;
+        }
+        if close_after {
+            for tag in lock(inner).tags.values_mut() {
+                tag.data.fill(0);
+            }
             return;
         }
     }

@@ -414,6 +414,37 @@ fn a_plain_project_whose_program_does_not_admit_keeps_its_files() {
     let _ = fs::remove_dir_all(project);
 }
 
+/// Specification 34 §11.2 and §5.1.1, admission step 5: a computer takes the configuration that comes with
+/// a program, so a deployment whose `io.toml` enables PWM outputs is refused on macOS and Windows, whose
+/// runtimes lack them, before a file of the project changes, and Linux's takes it. Catches a computer
+/// that replaces the project it runs by one that its next start refuses.
+#[test]
+fn a_deployment_whose_configuration_the_computer_lacks_changes_nothing() {
+    let project = scratch("plain-board-io");
+    let first = compile(EMPTY_PROGRAM);
+    fs::write(project.join("runtime.toml"), RUNTIME_TOML).expect("a plain runtime.toml");
+    fs::write(project.join(IMAGE_FILE), &first).expect("a plain program.tpi");
+    let next = compile(COUNTING_PROGRAM);
+    let mut payload = payload_of(&next);
+    payload.files.push(PayloadFile {
+        path: "io.toml".to_string(),
+        bytes: b"[io]\ndriver = \"pwm\"\nparams = {}\n".to_vec(),
+    });
+    let refused = deploy(&project, &payload, None).err();
+    let expected = if cfg!(target_os = "linux") {
+        (None, next)
+    } else {
+        let lacks = "the program needs pwm, which the device does not implement";
+        (Some(format!("deployment refused: {lacks}")), first)
+    };
+    let installed = fs::read(project.join(IMAGE_FILE)).expect("the program");
+    assert_eq!(
+        (refused.map(|error| error.to_string()), installed),
+        expected
+    );
+    let _ = fs::remove_dir_all(project);
+}
+
 /// The retained program of the retained-value tests: `r` is retained, and the file saves it.
 const RETAINED_INT: &str = "PROGRAM Main\nVAR RETAIN\n    r : INT := 1;\nEND_VAR\nEND_PROGRAM\n";
 /// The spec 11 §6.7.1 subrange: a retained `INT(0..10)` cannot restore the value 100.

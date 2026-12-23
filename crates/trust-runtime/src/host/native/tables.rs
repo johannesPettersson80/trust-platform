@@ -8,11 +8,15 @@ use smol_str::SmolStr;
 use super::emit::{Generated, PouFrame, PouInstance};
 use super::front::{Front, StatementIds};
 use super::init::StartingMemory;
-use super::model::Model;
+use super::library_families::ProgramFamily;
+use super::library_layer::FamilyFigures;
+use super::model::{program_variables, Model};
 use super::module::Module;
 use super::stack::StackFigure;
 use super::tools::Tool;
-use super::types::{nearest_member_seen_from, Kind, Member, Ty, TypeInfo};
+use super::types::{
+    elements, indices, nearest_member_seen_from, Kind, Member, Ty, TypeInfo, Types,
+};
 use super::NativeError;
 use trust_plc_abi as abi;
 use trust_runtime_core::native::image::{
@@ -23,8 +27,10 @@ use trust_runtime_core::native::image::{
     SYMBOL_RETAINED, TABLE_PREFIX_BYTES,
 };
 use trust_runtime_core::native::retain::payload_bound;
+use trust_runtime_core::native::steps::is_step;
 use trust_runtime_core::native::tool::TOOL_SYMBOL_PREFIX;
 
+mod library_tables;
 mod run_tables;
 
 use run_tables::{bindings, entries, statements, tasks};
@@ -76,6 +82,35 @@ struct Variable {
     pou: u32,
 }
 
+/// Find the marked members of one element before expanding an array. Most arrays need no
+/// indexed symbols at all, and a marked member already keeps everything it holds.
+fn noinit_members<'t>(types: &'t Types<'_>, ty: Ty) -> Vec<(String, u32, &'t Member)> {
+    let mut marked = Vec::new();
+    let info = types.info(ty);
+    if let Kind::Array { elem, dims } = &info.kind {
+        let stride = types.info(*elem).size;
+        for (suffix, offset, member) in noinit_members(types, *elem) {
+            for position in 0..elements(dims) {
+                let path = format!("[{}]{suffix}", indices(dims, position));
+                marked.push((path, position * stride + offset, member));
+            }
+        }
+    } else {
+        let owner = types.owner_of(ty);
+        for member in info.members().iter().filter(|member| is_step(&member.name)) {
+            if owner.is_some_and(|owner| owner.declares_noinit(types, &member.name)) {
+                marked.push((format!(".{}", member.name), member.offset, member));
+            } else {
+                for (suffix, offset, nested) in noinit_members(types, member.ty) {
+                    let path = format!(".{}{suffix}", member.name);
+                    marked.push((path, member.offset + offset, nested));
+                }
+            }
+        }
+    }
+    marked
+}
+
 impl Symbols<'_, '_> {
     fn add(&mut self, variable: Variable) {
         let info = self.model.types.info(variable.ty).clone();
@@ -85,21 +120,34 @@ impl Symbols<'_, '_> {
             Kind::StdFb(fb) => self.model.types.std_fb_members(*fb),
             _ => Vec::new(),
         };
-        let instance = if matches!(info.kind, Kind::Fb { .. } | Kind::StdFb(_)) {
-            SYMBOL_INSTANCE
-        } else {
-            0
-        };
-        // A function block's or class's own variables carry their declarations' marks; a member of
-        // a variable marked `noinit` needs none, as the variable's bytes hold it, and a member of a
-        // hidden variable is reached through no list, as the variable is listed nowhere.
+        // Tools browse array elements through the type table. Only restart needs their symbols.
+        if matches!(info.kind, Kind::Array { .. })
+            && !variable.noinit
+            && variable.area != abi::AREA_STACK
+        {
+            let types = &self.model.types;
+            for (suffix, offset, member) in noinit_members(types, variable.ty) {
+                let display = format!("{}{suffix}", variable.display);
+                self.pending.push(Pending {
+                    canonical: display.to_ascii_uppercase(),
+                    display,
+                    type_index: member.ty.0,
+                    area: variable.area,
+                    flags: (variable.flags & SYMBOL_RETAINED) | member.flags,
+                    noinit: true,
+                    hidden: true,
+                    owner: variable.owner,
+                    offset: variable.offset + offset,
+                    size: types.info(member.ty).size,
+                    parent: Some(variable.canonical.clone()),
+                    pou: variable.pou,
+                });
+            }
+        }
         let owner = self.model.types.owner_of(variable.ty);
         // A library block's own state (`__LAST` of a timer) is no variable the program declares:
         // the type table keeps it for its layout, the symbol table names none of it (§5.7).
-        for member in members
-            .into_iter()
-            .filter(|member| !member.name.starts_with("__"))
-        {
+        for member in members.into_iter().filter(|member| is_step(&member.name)) {
             self.add(Variable {
                 canonical: format!(
                     "{}.{}",
@@ -113,13 +161,21 @@ impl Symbols<'_, '_> {
                 flags: (variable.flags & SYMBOL_RETAINED) | member.flags,
                 noinit: owner
                     .is_some_and(|owner| owner.declares_noinit(&self.model.types, &member.name)),
-                hidden: owner
-                    .is_some_and(|owner| owner.declares_hidden(&self.model.types, &member.name)),
+                hidden: variable.hidden
+                    || member.name.starts_with("__")
+                    || owner.is_some_and(|owner| {
+                        owner.declares_hidden(&self.model.types, &member.name)
+                    }),
                 owner: variable.owner,
                 parent: Some(variable.canonical.clone()),
                 pou: variable.pou,
             });
         }
+        let instance = if info.kind.is_instance() {
+            SYMBOL_INSTANCE
+        } else {
+            0
+        };
         self.pending.push(Pending {
             canonical: variable.canonical,
             display: variable.display,
@@ -138,48 +194,36 @@ impl Symbols<'_, '_> {
 
     /// The globals, then each program instance with its variables and its retained variables.
     fn collect(&mut self) {
-        let globals: Vec<(SmolStr, Ty, bool, bool, bool, bool)> = self
-            .model
-            .globals
-            .iter()
-            .map(|global| {
-                (
-                    global.name.clone(),
-                    global.ty,
-                    global.retained,
-                    global.constant,
-                    global.noinit,
-                    global.hidden,
-                )
-            })
-            .collect();
-        for (name, ty, retained, constant, noinit, hidden) in globals {
-            let (area, layout) = if retained {
+        for index in 0..self.model.globals.len() {
+            let global = &self.model.globals[index];
+            let (area, layout) = if global.retained {
                 (abi::AREA_RETAIN, &self.model.area_r)
             } else {
                 (abi::AREA_GLOBALS, &self.model.area_g)
             };
-            let Some(offset) = layout.field(&name).map(|field| field.offset) else {
+            let Some(offset) = layout.field(&global.name).map(|field| field.offset) else {
                 continue;
             };
-            let mut flags = if constant { SYMBOL_CONSTANT } else { 0 };
-            if retained {
+            let mut flags = if global.constant { SYMBOL_CONSTANT } else { 0 };
+            if global.retained {
                 flags |= SYMBOL_RETAINED;
             }
+            let canonical = global.name.to_ascii_uppercase();
+            let owner = self
+                .owners
+                .get(&canonical)
+                .copied()
+                .unwrap_or(OWNER_UNKNOWN);
             self.add(Variable {
-                canonical: name.to_ascii_uppercase(),
-                display: name.to_string(),
-                ty,
+                canonical,
+                display: global.name.to_string(),
+                ty: global.ty,
                 area,
                 offset,
                 flags,
-                noinit,
-                hidden,
-                owner: self
-                    .owners
-                    .get(&name.to_ascii_uppercase())
-                    .copied()
-                    .unwrap_or(OWNER_UNKNOWN),
+                noinit: global.noinit,
+                hidden: global.hidden,
+                owner,
                 parent: None,
                 pou: NONE,
             });
@@ -211,37 +255,10 @@ impl Symbols<'_, '_> {
             .area_r
             .field(name)
             .map_or(0, |field| field.offset);
-        let (members, retained, size, noinit, hidden) = {
-            let program = &self.model.program_types[program];
-            let names = |mark: fn(&crate::program_model::VarDef) -> bool| -> Vec<SmolStr> {
-                program
-                    .def
-                    .vars
-                    .iter()
-                    .filter(|var| mark(var))
-                    .map(|var| var.name.clone())
-                    .collect()
-            };
-            (
-                program.members.clone(),
-                program.retained.clone(),
-                program.size,
-                names(|var| var.noinit),
-                names(|var| var.hidden),
-            )
-        };
-        let named = |names: &[SmolStr], member: &Member| {
-            names
-                .iter()
-                .any(|name| name.eq_ignore_ascii_case(&member.name))
-        };
-        let marked = |member: &Member| named(&noinit, member);
-        // A member that truST adds to the instance, a method's `VAR_STAT` (`__STAT::…`) or an
-        // edge-qualified input's trigger (`__TRIG_…`), is no variable the program declares, and no
-        // declared name begins with `__` (IEC 61131-3 §6.1.2): it keeps its symbol, through which
-        // an online change carries its value by name, and is hidden as a variable marked `hide` is
-        // (specification 44 §5.7; specification 10 §4.8).
-        let concealed = |member: &Member| named(&hidden, member) || member.name.starts_with("__");
+        let layout = &self.model.program_types[program];
+        let declared: Vec<_> = program_variables(layout.def)
+            .filter(|(_, var)| var.noinit || var.hidden)
+            .collect();
         self.pending.push(Pending {
             canonical: canonical.clone(),
             display: name.to_string(),
@@ -252,39 +269,33 @@ impl Symbols<'_, '_> {
             hidden: false,
             owner: OWNER_UNKNOWN,
             offset: p_offset,
-            size,
+            size: layout.size,
             parent: None,
             pou: number,
         });
-        for member in members {
-            self.add(Variable {
-                canonical: format!("{canonical}.{}", member.name.to_ascii_uppercase()),
-                display: format!("{name}.{}", member.name),
-                ty: member.ty,
-                area: abi::AREA_INSTANCES,
-                offset: p_offset + member.offset,
-                flags: member.flags,
-                noinit: marked(&member),
-                hidden: concealed(&member),
-                owner: OWNER_UNKNOWN,
-                parent: Some(canonical.clone()),
-                pou: NONE,
-            });
-        }
-        for member in retained {
-            self.add(Variable {
-                canonical: format!("{canonical}.{}", member.name.to_ascii_uppercase()),
-                display: format!("{name}.{}", member.name),
-                ty: member.ty,
-                area: abi::AREA_RETAIN,
-                offset: r_offset + member.offset,
-                flags: member.flags | SYMBOL_RETAINED,
-                noinit: marked(&member),
-                hidden: concealed(&member),
-                owner: OWNER_UNKNOWN,
-                parent: Some(canonical.clone()),
-                pou: NONE,
-            });
+        for (members, area, base) in [
+            (layout.members.clone(), abi::AREA_INSTANCES, p_offset),
+            (layout.retained.clone(), abi::AREA_RETAIN, r_offset),
+        ] {
+            for member in members {
+                let declaration = declared
+                    .iter()
+                    .find(|(stored, _)| stored.eq_ignore_ascii_case(&member.name));
+                self.add(Variable {
+                    canonical: format!("{canonical}.{}", member.name.to_ascii_uppercase()),
+                    display: format!("{name}.{}", member.name),
+                    ty: member.ty,
+                    area,
+                    offset: base + member.offset,
+                    flags: member.flags,
+                    noinit: declaration.is_some_and(|(_, var)| var.noinit),
+                    hidden: member.name.starts_with("__")
+                        || declaration.is_some_and(|(_, var)| var.hidden),
+                    owner: OWNER_UNKNOWN,
+                    parent: Some(canonical.clone()),
+                    pou: NONE,
+                });
+            }
         }
     }
 }
@@ -406,6 +417,8 @@ pub(super) struct Inputs<'g> {
     pub(super) rust_pous: &'g [(String, u64)],
     /// The services that may write variables, with their paths (specification 44 §5.14).
     pub(super) services: &'g [super::rust_pous::ServiceWrites],
+    /// The block families of the libraries' code that the program has instances of (§8.11).
+    pub(super) families: &'g [(ProgramFamily<'g>, FamilyFigures)],
     /// The sources' texts as written, in the front's order, which `SOURCE` holds (§5.3).
     pub(super) embedded: Option<&'g [crate::harness::SourceFile]>,
 }
@@ -870,6 +883,7 @@ pub(super) fn write(
     crate_table(writer, &mut pool, inputs.crates);
     rust_pou_table(writer, &mut pool, inputs.rust_pous);
     super::service_table::write(writer, &mut pool, inputs.services);
+    library_tables::write(writer, &mut pool, &sorted, inputs.families)?;
     // The `RESOURCE` the program's `CONFIGURATION` declares, which a computer compares with the
     // name its `runtime.toml` gives (§5.2, specification 10 §4.7).
     if let Some(resource) = inputs
@@ -928,7 +942,8 @@ pub(super) fn write(
 /// (specification 44 §10.4), in bytes: 64 per task, a breakpoint bit per statement, an 8-byte slot of
 /// the hierarchical image per binding at a hierarchical address (§5.6) and 256 for the program's
 /// own record; the cycle's copies of the process images, the last scan's inputs, outputs and markers
-/// (`images`, in that order) and the outputs the drivers last took; and, for a debug image, whose
+/// (`images`, in that order) with the hierarchical image, and the outputs the drivers last took; and,
+/// for a debug image, whose
 /// file `labels` are given, the debugger's line table: 28 bytes per statement and, per file, its
 /// label of 24 bytes and the label's text with 16 bytes beside it.
 fn bookkeeping(
@@ -948,7 +963,7 @@ fn bookkeeping(
     });
     64 * tasks
         + statements.div_ceil(8)
-        + 8 * hierarchical
+        + 2 * 8 * hierarchical
         + 256
         + inputs
         + 2 * outputs
@@ -969,25 +984,5 @@ fn retain_capture(writer: &ImageWriter) -> Result<u64, NativeError> {
 }
 
 #[cfg(test)]
-mod bookkeeping_tests {
-    use super::bookkeeping;
-
-    /// The kernel's per-program memory of specification 44 §10.4, worked out by hand for 2 tasks, 168
-    /// statements, 10 bindings at hierarchical addresses and process images of 16 input, 8 output and
-    /// 32 marker bytes: 128 + 21 + 80 + 256 = 485 for the record, the tasks and the breakpoint bits
-    /// (the reference workload's figure), 16 + 2 * 8 + 32 = 64 for the cycle's copies of the images,
-    /// and for a debug image with the files `src/main.st` (11 bytes) and
-    /// `src/vat/pasteurizer_control.st` (30 bytes) the line table: 28 * 168 = 4,704 and
-    /// (24 + 32) + (24 + 48) = 128 for the labels. Catches a figure that leaves out the copies a
-    /// cycle keeps or a debug image's line table, which a chip then lacks the memory for at the load.
-    #[test]
-    fn the_bookkeeping_counts_the_image_copies_and_a_debug_images_line_table() {
-        let images = [16, 8, 32];
-        assert_eq!(bookkeeping(2, 168, 10, images, None), 485 + 64);
-        let labels = ["src/main.st", "src/vat/pasteurizer_control.st"];
-        assert_eq!(
-            bookkeeping(2, 168, 10, images, Some(&labels)),
-            485 + 64 + 4_704 + 128
-        );
-    }
-}
+#[path = "bookkeeping_tests.rs"]
+mod bookkeeping_tests;

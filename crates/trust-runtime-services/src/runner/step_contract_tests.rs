@@ -194,3 +194,26 @@ fn a_step_runs_a_program_instance_outside_the_schedule() {
     let refused = fixture.call(&mut runner, &step(3, &json!({"time_ns": 0, "run": "Nope"})));
     assert_eq!(refused["error"], json!("'Nope' names no program instance"));
 }
+
+/// Specification 11 §6.8.1, "Stepped scans": the program's time never runs backwards. The second step's restart
+/// ran before its `INT` was refused at the `BOOL` address `%IX0.0`, so the program goes on from the first step's
+/// 10 ms and a step at 5 ms is refused. Catches a refused step after which a restart takes the time of a program
+/// that has not been stepped.
+#[test]
+fn a_step_that_is_refused_after_its_restart_keeps_the_time_of_the_step_before() {
+    let fixture = Fixture::board_probe();
+    let mut runner = fixture.runner();
+    stop(&fixture, &mut runner);
+    let first = step(2, &json!({"time_ns": 10_000_000, "restart": "cold"}));
+    assert_eq!(fixture.call(&mut runner, &first)["ok"], json!(true));
+
+    let wrong = json!({"%IX0.0": "INT:1"});
+    let second = json!({"time_ns": 20_000_000, "restart": "warm", "direct_inputs": wrong});
+    let refused = fixture.call(&mut runner, &step(3, &second));
+    assert_eq!(refused["ok"], json!(false), "{refused}");
+    assert_ne!(refused["error"], json!("time before the last step"));
+
+    let earlier = step(4, &json!({"time_ns": 5_000_000, "restart": "warm"}));
+    let back = fixture.call(&mut runner, &earlier);
+    assert_eq!(back["error"], json!("time before the last step"), "{back}");
+}

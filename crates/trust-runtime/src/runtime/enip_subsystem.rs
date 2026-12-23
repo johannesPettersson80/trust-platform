@@ -10,7 +10,8 @@ use trust_runtime_services::events::EnipRecord;
 use super::client_link::{self, ClientLink};
 use super::link_subsystem::{LinkReading, LinkState};
 use super::socket_subsystem::Written;
-use crate::enip::{Bridge, Link, Quality, Standing, Worker};
+use super::{GlobalPort, ProgramNames, UnfitVariable};
+use crate::enip::{Binding, Bridge, Link, Quality, Standing, Worker};
 use crate::error::RuntimeError;
 
 /// A configured connection: the scan's side and the worker.
@@ -34,6 +35,70 @@ impl EnipSubsystem {
     /// Takes a connection whose worker runs.
     pub(super) fn add_connection(&mut self, bridge: Bridge, worker: Worker) {
         self.connections.push(Connection { bridge, worker });
+    }
+
+    /// Each connection's bindings to `changed`, the program of an online change (specification 11
+    /// §6.7.1).
+    ///
+    /// # Errors
+    ///
+    /// The refusal of the first connection whose points do not fit, as the start words it, or
+    /// whose worker exchanges a tag as another type lays it out.
+    pub(super) fn bindings_in(
+        &self,
+        changed: &ProgramNames<'_>,
+    ) -> Result<Vec<Vec<Binding>>, String> {
+        self.connections
+            .iter()
+            .map(|connection| {
+                let bridge = &connection.bridge;
+                bridge
+                    .bindings_in(changed)
+                    .map_err(|why| format!("EtherNet/IP connection '{}': {why}", bridge.name()))
+            })
+            .collect()
+    }
+
+    /// The points that [`Self::bindings_in`] refuses, each bound alone.
+    pub(super) fn unfit_in(&self, changed: &ProgramNames<'_>) -> Vec<UnfitVariable> {
+        let bridges = self.connections.iter().map(|connection| &connection.bridge);
+        bridges
+            .flat_map(|bridge| {
+                let unfit = bridge.unfit_in(changed);
+                unfit.into_iter().map(|variable| UnfitVariable {
+                    connection: bridge.name().into(),
+                    variable,
+                })
+            })
+            .collect()
+    }
+
+    /// Goes on with `bindings`, each connection's to the changed program.
+    pub(super) fn rebind(&mut self, bindings: Vec<Vec<Binding>>) {
+        for (connection, bindings) in self.connections.iter_mut().zip(bindings) {
+            connection.bridge.rebind(bindings);
+        }
+    }
+
+    /// The program has started, before the first scan takes any writes from a tool.
+    pub(super) fn program_started(&mut self, port: &mut (impl GlobalPort + ?Sized)) {
+        for connection in &mut self.connections {
+            connection.bridge.program_started(port);
+        }
+    }
+
+    /// The program stopped or faulted.
+    pub(super) fn program_stopped(&self) {
+        for connection in &self.connections {
+            connection.bridge.program_stopped();
+        }
+    }
+
+    /// The changed program's starting values for the shared globals that begin anew.
+    pub(super) fn program_changed(&mut self, port: &mut (impl GlobalPort + ?Sized)) {
+        for connection in &mut self.connections {
+            connection.bridge.program_changed(port);
+        }
     }
 
     /// Puts what each connection's worker holds into the program's globals, after the scan's

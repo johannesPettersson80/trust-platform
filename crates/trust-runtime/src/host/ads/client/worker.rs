@@ -1,21 +1,26 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::{Arc, Condvar, Mutex};
 use std::thread;
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::time::{Duration, Instant};
 
 use trust_ads_core::{PointQuality, QualityState, UpdateMode};
 
+use crate::host_clock::steady_epoch_ms;
 use crate::value::Value;
 
 use super::super::descriptors::{point_reads, point_writes};
 use super::super::transport::{
-    AdsHandleRequest, AdsResolvedHandle, AdsSubscribeRequest, AdsSubscription, AdsTransport,
-    AdsWriteRequest,
+    AdsHandleRequest, AdsReadResult, AdsResolvedHandle, AdsSubscribeRequest, AdsSubscription,
+    AdsTransport, AdsWriteRequest,
 };
 use super::cache::AdsSharedCache;
 use super::{validate_remote_symbols, AdsBinding, AdsBridgeError, AdsConnectionState};
 
 const DEFAULT_WORKER_TICK_INTERVAL: Duration = Duration::from_millis(20);
+
+/// How long after the answer to a write a notification of the point can still tell of the time before
+/// it: two of the notification cycles in which the device looks at the value.
+const NOTIFICATIONS_SETTLE_MS: u64 = 200;
 
 #[cfg(test)]
 mod tests;
@@ -26,6 +31,8 @@ pub struct AdsConnectionWorker<T> {
     shared: AdsSharedCache,
     handles: BTreeMap<String, AdsResolvedHandle>,
     subscriptions: BTreeMap<String, AdsSubscription>,
+    /// Written points in notify mode and when their one read is due. Notifications wait for its answer.
+    settling: BTreeMap<String, u64>,
     symbol_version: Option<u32>,
     reconnect_backoff_ms: u64,
     next_reconnect_after_ms: Option<u64>,
@@ -79,6 +86,7 @@ impl<T: AdsTransport> AdsConnectionWorker<T> {
             shared,
             handles: BTreeMap::new(),
             subscriptions: BTreeMap::new(),
+            settling: BTreeMap::new(),
             symbol_version: None,
             reconnect_backoff_ms,
             next_reconnect_after_ms: None,
@@ -88,6 +96,17 @@ impl<T: AdsTransport> AdsConnectionWorker<T> {
     }
 
     pub fn tick(&mut self, now_ms: u64) -> Result<(), AdsBridgeError> {
+        let start = Instant::now();
+        self.tick_with_clock(now_ms, || {
+            now_ms.saturating_add(u64::try_from(start.elapsed().as_millis()).unwrap_or(u64::MAX))
+        })
+    }
+
+    fn tick_with_clock(
+        &mut self,
+        now_ms: u64,
+        clock: impl FnOnce() -> u64,
+    ) -> Result<(), AdsBridgeError> {
         match self.shared.state() {
             AdsConnectionState::Disconnected | AdsConnectionState::Connecting => {
                 self.connect(now_ms)?;
@@ -106,7 +125,7 @@ impl<T: AdsTransport> AdsConnectionWorker<T> {
             AdsConnectionState::Connected => {}
         }
 
-        if let Err(failure) = self.poll_connected(now_ms) {
+        if let Err(failure) = self.poll_connected(now_ms, clock) {
             self.handle_runtime_error_preserving(
                 now_ms,
                 &failure.error,
@@ -182,7 +201,7 @@ impl<T: AdsTransport> AdsConnectionWorker<T> {
                     if stop_requested(stop_ref.as_ref()) {
                         break;
                     }
-                    let _ = worker.tick(now_ms());
+                    let _ = worker.tick_with_clock(steady_epoch_ms(), steady_epoch_ms);
                     if wait_for_stop(stop_ref.as_ref(), interval) {
                         break;
                     }
@@ -216,14 +235,15 @@ impl<T: AdsTransport> AdsConnectionWorker<T> {
             .map(|subscription| subscription.subscription_id)
     }
 
-    fn poll_connected(&mut self, now_ms: u64) -> Result<(), Box<WorkerPollError>> {
+    fn poll_connected(
+        &mut self,
+        now_ms: u64,
+        clock: impl FnOnce() -> u64,
+    ) -> Result<(), Box<WorkerPollError>> {
         self.refresh_handles_if_symbol_version_due(now_ms)
             .map_err(WorkerPollError::plain)?;
-        self.drain_notifications(now_ms)
-            .map_err(WorkerPollError::plain)?;
         self.poll_reads(now_ms).map_err(WorkerPollError::plain)?;
-        self.publish_pending_writes(now_ms)?;
-        Ok(())
+        self.publish_pending_writes(now_ms, clock)
     }
 
     fn refresh_handles_if_symbol_version_due(
@@ -256,14 +276,19 @@ impl<T: AdsTransport> AdsConnectionWorker<T> {
             .bindings
             .iter()
             .filter(|binding| {
-                point_reads(binding.point.access) && binding.point.mode != UpdateMode::Notify
+                let settled = self.settling.get(binding.point.point_name.as_str());
+                point_reads(binding.point.access)
+                    && (binding.point.mode != UpdateMode::Notify
+                        || settled.is_some_and(|settled| *settled <= now_ms))
             })
             .map(|binding| self.handle_for_binding(binding))
             .collect::<Result<Vec<_>, _>>()?;
         if handles.is_empty() {
-            return Ok(());
+            return self.drain_notifications(now_ms, &[]);
         }
         let reads = self.transport.sumup_read(&handles)?;
+        // Discard notifications queued up to the answer before letting a settling point report again.
+        self.drain_notifications(now_ms, &reads)?;
         if reads.len() != handles.len() {
             return Err(AdsBridgeError::validation(format!(
                 "ADS read returned {} results for {} handles",
@@ -287,18 +312,24 @@ impl<T: AdsTransport> AdsConnectionWorker<T> {
                 now_ms,
                 "read",
             );
-            if quality.state == QualityState::Good
-                && let Some(value) = value
-            {
-                self.shared.set_value(read.point_name.as_str(), value);
-            }
-            self.shared.set_quality(read.point_name.as_str(), quality);
+            self.settling.remove(read.point_name.as_str());
+            self.shared
+                .take_reading(read.point_name.as_str(), value, quality);
         }
         Ok(())
     }
 
-    fn drain_notifications(&mut self, now_ms: u64) -> Result<(), AdsBridgeError> {
-        for sample in self.transport.drain_notifications()? {
+    fn drain_notifications(
+        &mut self,
+        now_ms: u64,
+        reads: &[AdsReadResult],
+    ) -> Result<(), AdsBridgeError> {
+        let samples = if self.settling.is_empty() {
+            self.transport.drain_notifications()?
+        } else {
+            self.transport.drain_while_settling(&self.settling, reads)?
+        };
+        for sample in samples {
             let Some(subscription) = self.subscriptions.get(sample.point_name.as_str()) else {
                 return Err(AdsBridgeError::validation(format!(
                     "ADS notification point '{}' has no active subscription",
@@ -311,6 +342,9 @@ impl<T: AdsTransport> AdsConnectionWorker<T> {
                     sample.point_name, sample.subscription_id, subscription.subscription_id
                 )));
             }
+            if self.settling.contains_key(sample.point_name.as_str()) {
+                continue;
+            }
             let (value, quality) = validate_ingress_sample(
                 sample.point_name.as_str(),
                 sample.value,
@@ -318,17 +352,17 @@ impl<T: AdsTransport> AdsConnectionWorker<T> {
                 now_ms,
                 "notification",
             );
-            if quality.state == QualityState::Good
-                && let Some(value) = value
-            {
-                self.shared.set_value(sample.point_name.as_str(), value);
-            }
-            self.shared.set_quality(sample.point_name.as_str(), quality);
+            self.shared
+                .take_reading(sample.point_name.as_str(), value, quality);
         }
         Ok(())
     }
 
-    fn publish_pending_writes(&mut self, now_ms: u64) -> Result<(), Box<WorkerPollError>> {
+    fn publish_pending_writes(
+        &mut self,
+        now_ms: u64,
+        clock: impl FnOnce() -> u64,
+    ) -> Result<(), Box<WorkerPollError>> {
         let (pending, write_generation_baseline) = self.shared.pending_write_batch();
         if pending.is_empty() {
             return Ok(());
@@ -373,6 +407,7 @@ impl<T: AdsTransport> AdsConnectionWorker<T> {
                 write_generation_baseline.clone(),
             )
         })?;
+        let answered_ms = clock();
         if qualities.len() != point_names.len() {
             return Err(WorkerPollError::after_write(
                 AdsBridgeError::validation(format!(
@@ -383,12 +418,19 @@ impl<T: AdsTransport> AdsConnectionWorker<T> {
                 write_generation_baseline,
             ));
         }
+        let settled_ms = answered_ms.saturating_add(NOTIFICATIONS_SETTLE_MS);
         for ((point_name, generation), quality) in point_names.into_iter().zip(qualities) {
-            let quality = normalize_write_quality(quality, now_ms);
+            let quality = normalize_write_quality(quality, answered_ms);
             if quality.state == QualityState::Good {
-                let acknowledged_at = quality.last_update_ms.unwrap_or(now_ms);
-                self.shared
-                    .ack_write_if_current(point_name.as_str(), generation, acknowledged_at);
+                let acknowledged_at = quality.last_update_ms.unwrap_or(answered_ms);
+                let current = self.shared.ack_write_if_current(
+                    point_name.as_str(),
+                    generation,
+                    acknowledged_at,
+                );
+                if current && self.subscriptions.contains_key(point_name.as_str()) {
+                    self.settling.insert(point_name, settled_ms);
+                }
             } else {
                 self.shared
                     .fail_write_if_current(point_name.as_str(), generation, quality);
@@ -470,17 +512,24 @@ impl<T: AdsTransport> AdsConnectionWorker<T> {
         Ok(subscriptions)
     }
 
+    /// Takes the handles and subscriptions of a new connection, whose device gets the value of every
+    /// point that is only written.
     fn publish_candidate(&mut self, candidate: ConnectionCandidate, now_ms: u64) {
         self.handles = candidate.handles;
         self.subscriptions = candidate.subscriptions;
         self.symbol_version = Some(candidate.symbol_version);
         self.next_symbol_version_check_ms =
             Some(now_ms.saturating_add(self.symbol_version_check_interval_ms));
+        let points = self.bindings.iter().map(|binding| &binding.point);
+        let only_written = points.filter(|point| !point_reads(point.access));
+        self.shared
+            .connected(only_written.map(|point| point.point_name.as_str()));
     }
 
     fn invalidate_local_correlation(&mut self) {
         self.handles.clear();
         self.subscriptions.clear();
+        self.settling.clear();
         self.symbol_version = None;
         self.next_symbol_version_check_ms = None;
     }
@@ -707,13 +756,4 @@ fn wait_for_stop(stop: &(Mutex<bool>, Condvar), interval: Duration) -> bool {
         .wait_timeout_while(stopped, interval, |stopped| !*stopped)
         .unwrap_or_else(|err| err.into_inner());
     *stopped
-}
-
-fn now_ms() -> u64 {
-    SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .unwrap_or_default()
-        .as_millis()
-        .try_into()
-        .unwrap_or(u64::MAX)
 }

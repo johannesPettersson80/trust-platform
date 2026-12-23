@@ -3,7 +3,8 @@
 //! name is refused with its chip's.
 use super::board::Board;
 use anyhow::{bail, Result};
-use trust_chips::{Catalog, ChipFile, Family};
+use std::collections::BTreeMap;
+use trust_chips::{Catalog, ChipFile, Family, Part, RamRegion, Size};
 
 /// What one `build-firmware` run builds.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -18,6 +19,10 @@ pub(super) struct Firmware {
     pub bin: String,
     /// Flag pairs, such as `["-C", "link-arg=-Tlinkall.x"]`, that the target rustflags must contain.
     pub required_rustflags: &'static [[&'static str; 2]],
+    /// The chip's RAM.
+    pub ram: Vec<RamRegion>,
+    /// The most that each part of the firmware may take (specification 52 RC-60).
+    pub sizes: BTreeMap<Part, Size>,
 }
 
 impl Firmware {
@@ -49,6 +54,8 @@ impl Firmware {
             target: chip.processor.rust_target.clone(),
             bin: chip.firmware.bin.clone(),
             required_rustflags: required_rustflags(chip.identity.family),
+            ram: chip.memory.ram.clone(),
+            sizes: chip.firmware.sizes.clone(),
         }
     }
 }

@@ -4,8 +4,8 @@
 //! the watchdog ([`watchdog`]), the GPIO ([`gpio`]) and the memory map ([`memory`]). The firmware and
 //! the bench follow in S1b-9u.
 //!
-//! The chip's values are data ([`chip`]) and must equal `chips/stm32u5a9.toml`; a host test compares
-//! them. The clock arithmetic is host-tested ([`clock`]); its register setup is compiled for the chip
+//! The chip's values are data ([`chip`], [`components`]) and must equal `chips/stm32u5a9.toml`; a host
+//! test compares them. The clock arithmetic is host-tested ([`clock`]); its register setup is compiled for the chip
 //! only. The USB identity and class are host-tested ([`usb`], [`usb_service`]); the interrupt and the
 //! static link are compiled for the chip only (`usb_link`). No HAL crate is used: the adapter is
 //! register-level against the `stm32u5` PAC.
@@ -18,6 +18,7 @@ extern crate std;
 
 pub mod chip;
 pub mod clock;
+pub mod components;
 pub mod flash;
 pub mod gpio;
 pub mod memory;

@@ -110,8 +110,8 @@ pub fn layout_from_settings(table: &toml::Table) -> Result<Layout, String> {
     })
 }
 
-/// Whether `folder` is a relative folder inside the project, `.` among them.
-fn inside(folder: &str) -> bool {
+/// Whether `folder` is a relative folder inside the one that it is relative to, `.` among them.
+pub(in crate::native) fn inside(folder: &str) -> bool {
     let path = Path::new(folder);
     !folder.is_empty()
         && path

@@ -25,7 +25,7 @@ use trust_runtime_core::memory::Generation;
 use trust_runtime_core::native::image::{
     type_kind, AreaRecord, CodeImage, EntryKind, EntryRecord, FileRecord, ImageWriter,
     IoBindRecord, MemoryFigure, RetainRecord, SectionId, StmtRecord, StringPool, SymbolRecord,
-    Target, TaskRecord, TypeRecord, AREA_HAS_INIT, NONE, SYMBOL_PROGRAM,
+    Target, TaskRecord, TypeRecord, AREA_HAS_INIT, BACKGROUND_PRIORITY, NONE, SYMBOL_PROGRAM,
 };
 use trust_runtime_core::native::memory::{read_place, symbol_place};
 use trust_runtime_core::native::program::{
@@ -45,7 +45,7 @@ use crate::debug::sources::StatementAt;
 use crate::runner::cycle::{CycleSettings, ResourceCycle, RetainSource, TaskDescriptor};
 use crate::runner::debugger::{Boundary, StatementStart, StopPoints};
 use crate::runner::hold::{CompiledHeld, HoldHandle, HoldPass};
-use crate::runner::process_io::ProcessIo;
+use crate::runner::process_io::{InTime, ProcessIo};
 use crate::status::IoDriverStatus;
 
 const MS: i64 = 1_000_000;
@@ -175,8 +175,20 @@ pub(super) fn image_of(body: u32, debug: bool) -> Vec<u8> {
 /// The image of [`image_of`], as a release image when `release` is set: one built without statement
 /// hooks (specification 44 §13.2).
 pub(super) fn image_with(body: u32, debug: bool, release: bool) -> Vec<u8> {
+    image_in_task(("Fast", 10 * MS as u64, 1), body, debug, release)
+}
+
+/// The image of [`image_of`] whose program runs without a task: its only task record is that of the programs
+/// outside every task (specification 44 §5.6).
+pub(super) fn image_without_a_task(body: u32) -> Vec<u8> {
+    image_in_task(("", 0, BACKGROUND_PRIORITY), body, false, false)
+}
+
+/// The image of [`image_with`], its task given as its name, its interval in nanoseconds and its priority.
+fn image_in_task(task: (&str, u64, u32), body: u32, debug: bool, release: bool) -> Vec<u8> {
+    let (name, interval_ns, priority) = task;
     let mut strings = StringPool::new();
-    let fast = strings.add("Fast");
+    let name = strings.add(name);
     let mut writer = ImageWriter::new(
         Target::this_cpu().unwrap_or(Target::X86_64),
         u16::try_from(trust_plc_abi::INTERFACE_VERSION).unwrap(),
@@ -223,9 +235,9 @@ pub(super) fn image_with(body: u32, debug: bool, release: bool) -> Vec<u8> {
     writer.section(SectionId::Init, vec![5, 0, 0, 0, 0, 0, 0, 0]);
     writer.table(
         &[TaskRecord {
-            name: fast,
-            interval_ns: 10 * MS as u64,
-            priority: 1,
+            name,
+            interval_ns,
+            priority,
             single: NONE,
             program_count: 1,
             program_first: 0,
@@ -343,11 +355,12 @@ fn name_tables(writer: &mut ImageWriter, strings: &mut StringPool, debug: bool) 
 /// What the stand-in drivers saw: each output image they drove and each safe output image.
 #[derive(Default)]
 pub(super) struct Driven {
-    outputs: Vec<Vec<u8>>,
-    safe: Vec<Vec<u8>>,
+    pub(super) outputs: Vec<Vec<u8>>,
+    pub(super) safe: Vec<Vec<u8>>,
 }
 
 /// Drivers with no input, which record what they drive.
+#[derive(Default)]
 pub(super) struct Drivers(Rc<RefCell<Driven>>);
 
 impl ProcessIo for Drivers {
@@ -355,7 +368,7 @@ impl ProcessIo for Drivers {
         Ok(())
     }
 
-    fn write_outputs(&mut self, image: &[u8]) -> Result<(), RuntimeError> {
+    fn write_outputs(&mut self, image: &[u8], _: &InTime<'_>) -> Result<(), RuntimeError> {
         self.0.borrow_mut().outputs.push(image.to_vec());
         Ok(())
     }
@@ -422,16 +435,36 @@ pub(super) fn cycle_with<'b>(
     safe_outputs: Vec<(IoAddress, Value)>,
     api: &'static KernelApi,
 ) -> (Cycle<'b>, Rc<RefCell<Driven>>, Rc<Cell<u64>>) {
+    started(program(bytes, api), safe_outputs)
+}
+
+/// The program of the image `bytes`, which calls the kernel functions `api`.
+fn program<'b>(bytes: &'b [u8], api: &'static KernelApi) -> NativeProgram<'b, StandIn> {
     let device = Device {
         target: Target::this_cpu().unwrap_or(Target::X86_64),
         program_memory: 1_000,
         task_stack: 4_096,
         max_statements: 1_000,
         trusted_keys: &[],
+        components: &trust_runtime_core::components::Component::ALL,
+        wall_clock: true,
     };
     let admitted = admit(bytes, &device).expect("the image is admitted");
-    let program =
-        NativeProgram::new(admitted, StandIn, &device, api).expect("the program is built");
+    NativeProgram::new(admitted, StandIn, &device, api).expect("the program is built")
+}
+
+/// A started cycle with its drivers' record and its clock.
+type Started<'i, K> = (
+    CompiledCycle<'i, Clock, Drivers, K>,
+    Rc<RefCell<Driven>>,
+    Rc<Cell<u64>>,
+);
+
+/// The cycle of `program`, started, with its drivers' record and its clock.
+pub(super) fn started<K: ModuleCode>(
+    program: NativeProgram<'_, K>,
+    safe_outputs: Vec<(IoAddress, Value)>,
+) -> Started<'_, K> {
     let driven = Rc::new(RefCell::new(Driven::default()));
     let time = Rc::new(Cell::new(0));
     let cycle = CompiledCycle::start(
@@ -569,7 +602,7 @@ fn live_values_reach_a_compiled_scan_at_the_cycle_start_after_the_inputs_and_bef
     assert_eq!(driven.borrow().outputs, [vec![0], vec![0b10], vec![0b10]]);
     assert_eq!(live.1, [vec![0], vec![0b10], vec![0b10]]);
     assert_eq!(cycle.program().value("MAIN.COUNT"), Some(Value::USInt(42)));
-    let last = &live.0[live.0.len() - 14..];
+    let last = &live.0[live.0.len() - 16..];
     assert_eq!(
         last,
         [
@@ -577,6 +610,7 @@ fn live_values_reach_a_compiled_scan_at_the_cycle_start_after_the_inputs_and_bef
             "access CycleStart",
             "BeforeInputSample",
             "access AfterInputs",
+            "access AfterExchange",
             "TaskStart(0)",
             "access TaskStart(Some(0))",
             "ProgramStart(0)",
@@ -585,6 +619,7 @@ fn live_values_reach_a_compiled_scan_at_the_cycle_start_after_the_inputs_and_bef
             "TaskEnd(0)",
             "access BeforeOutputs",
             "BeforeOutputSample",
+            "access LinkOutputs",
             "AfterOutputSample",
             "CycleEnd",
         ]
@@ -639,18 +674,22 @@ fn a_task_boundary_writes_what_the_task_reads_and_what_its_outputs_publish() {
     assert_eq!(driven.borrow().outputs, [vec![0], vec![0], vec![0]]);
     assert_eq!(cycle.program().value("MAIN.COUNT"), Some(Value::USInt(43)));
     assert_eq!(
-        &boundaries.0[..10],
+        &boundaries.0[..14],
         [
             "CycleStart",
             "AfterInputs",
+            "AfterExchange",
             "TaskStart(Some(0))",
             "TaskEnd(Some(0))",
             "BeforeOutputs",
+            "LinkOutputs",
             "CycleStart",
             "AfterInputs",
+            "AfterExchange",
             "TaskStart(Some(0))",
             "TaskEnd(Some(0))",
             "BeforeOutputs",
+            "LinkOutputs",
         ]
     );
 }
@@ -696,7 +735,7 @@ fn a_fault_ends_the_scan_before_any_output_and_stays_latched_until_a_restart() {
         Err(error)
     );
     cycle
-        .restart(RestartMode::Warm, RetainSource::Memory)
+        .restart(RestartMode::Warm, RetainSource::Memory, Duration::ZERO)
         .expect("the restart completes");
     assert_eq!(cycle.generation(), Generation(1));
     // After the restart the scan runs again, and faults again.
@@ -751,6 +790,55 @@ fn the_safe_outputs_are_driven_from_the_output_image() {
         )]
     );
     assert_eq!(cycle.images().outputs, vec![0]);
+}
+
+#[test]
+fn a_safe_state_has_its_memory_since_the_program_started() {
+    // Specification 34 STATE-02 and MEM-09 (checklist G897): the program has one output byte and the
+    // safe state names `%QB40`, so a stop or a fault drives an image of 41 bytes, for which the started
+    // program holds the memory in each of its images. Until then the drivers get the program's one byte,
+    // as a driver that sends the whole image expects. Catches an image that grows at the moment of the
+    // fault, where a chip's heap may be full, and one that the reservation makes longer.
+    let bytes = image(0);
+    let address = IoAddress::parse("%QB40").expect("the address parses");
+    let (mut cycle, driven, _) = cycle(&bytes, vec![(address, Value::Byte(0x5A))]);
+    let room = |cycle: &Cycle<'_>| {
+        [
+            cycle.program.outputs.capacity(),
+            cycle.committed.capacity(),
+            cycle.images.outputs.capacity(),
+        ]
+    };
+    let started = room(&cycle);
+    assert!(started.iter().all(|&bytes| bytes >= 41), "{started:?}");
+    run_two_scans(&mut cycle);
+    assert_eq!(driven.borrow().outputs, [vec![0], vec![0b10]]);
+
+    cycle.apply_safe_outputs().expect("the safe outputs drive");
+
+    let mut safe = vec![0; 41];
+    (safe[0], safe[40]) = (0b10, 0x5A);
+    assert_eq!(driven.borrow().safe, [safe]);
+    assert_eq!(room(&cycle), started);
+}
+
+#[test]
+fn a_program_whose_outputs_cannot_take_a_safe_value_does_not_start() {
+    // Specification 34 STATE-02 (checklist G897): a safe value that is no value of its address, and an
+    // address beyond every process image, would leave a stop or a fault without its safe state, so the
+    // program does not start. Catches a chip that finds this out at the fault.
+    let bytes = image(0);
+    let refused = |address: &str| {
+        let address = IoAddress::parse(address).expect("the address parses");
+        let safe = settings(vec![(address, Value::Bool(true))]);
+        let program = program(&bytes, &WITHOUT_DEBUGGER);
+        let clock = Clock(Rc::default());
+        let started = CompiledCycle::start(program, Drivers::default(), safe, clock);
+        started.err().expect("the program does not start")
+    };
+    assert_eq!(refused("%QB0"), RuntimeError::TypeMismatch);
+    let far = format!("{}", refused("%QX4000000000.0"));
+    assert!(far.contains("process image area limit"), "{far}");
 }
 
 /// An observer that writes `%QX0.2` after the inputs, as a queued write is applied, and what its links
@@ -837,7 +925,7 @@ fn a_restart_does_not_drive_the_write_of_a_cycle_that_failed() {
         fail_before_the_tasks(&mut cycle, links);
         assert_eq!(cycle.program().outputs, [0b10], "{links:?}");
         cycle
-            .restart(RestartMode::Warm, RetainSource::Memory)
+            .restart(RestartMode::Warm, RetainSource::Memory, Duration::ZERO)
             .expect("the restart completes");
         run_two_scans(&mut cycle);
         let driven = driven.borrow();
@@ -864,7 +952,7 @@ fn an_output_that_the_safe_state_switched_off_stays_off_after_a_restart() {
     assert_eq!(driven.borrow().safe, [vec![0b10]]);
     assert_eq!(cycle.program().outputs, [0b10]);
     cycle
-        .restart(RestartMode::Cold, RetainSource::Memory)
+        .restart(RestartMode::Cold, RetainSource::Memory, Duration::ZERO)
         .expect("the restart completes");
     run_two_scans(&mut cycle);
     assert_eq!(driven.borrow().outputs.last(), Some(&vec![0b10]));
@@ -887,7 +975,7 @@ fn a_restart_does_not_drive_the_write_of_a_stepped_scan() {
     let stepped = stepped.expect("the step runs");
     assert_eq!(stepped.direct, [("%QX0.2".into(), Value::Bool(true))]);
     cycle
-        .restart(RestartMode::Cold, RetainSource::Memory)
+        .restart(RestartMode::Cold, RetainSource::Memory, Duration::ZERO)
         .expect("the restart completes");
     run_two_scans(&mut cycle);
     assert_eq!(driven.borrow().outputs.last(), Some(&vec![0b10]));
@@ -905,7 +993,7 @@ fn a_stop_before_a_restarted_programs_first_scan_drives_what_the_drivers_last_to
     let (mut cycle, driven, _) = cycle(&bytes, vec![(address, Value::Bool(false))]);
     run_two_scans(&mut cycle);
     cycle
-        .restart(RestartMode::Cold, RetainSource::Memory)
+        .restart(RestartMode::Cold, RetainSource::Memory, Duration::ZERO)
         .expect("the restart completes");
     cycle.program.outputs[0] |= 0b1000;
     cycle.apply_safe_outputs().expect("the safe outputs drive");
@@ -927,7 +1015,7 @@ fn a_cold_restart_starts_from_the_starting_memory() {
     }
     assert_eq!(cycle.program().value("MAIN.COUNT"), Some(Value::USInt(7)));
     cycle
-        .restart(RestartMode::Cold, RetainSource::Checkpoint)
+        .restart(RestartMode::Cold, RetainSource::Checkpoint, Duration::ZERO)
         .expect("the restart completes");
     assert_eq!(cycle.program().value("MAIN.COUNT"), Some(Value::USInt(5)));
     assert_eq!(cycle.generation(), Generation(1));
@@ -1092,6 +1180,30 @@ fn a_step_restarts_writes_scans_and_reads_without_the_drivers() {
         )
         .expect("the step runs");
     assert_eq!(later.values, vec![("MAIN.COUNT".into(), Value::USInt(21))]);
+}
+
+#[test]
+fn a_stepped_restart_is_told_before_its_scan_runs() {
+    // Specification 11 §6.8.1 and "Points that are read and written" item 4: what goes on beside the
+    // program, as the connections of a computer's clients, begins anew at the restart. It sees the
+    // count's starting 5, before the input writes 20 and the scan counts 21; a step without a
+    // restart, and one refused before its restart, tell nothing. Catches a command of the run before
+    // that a device which connects during the step still takes.
+    let bytes = image(0);
+    let (mut cycle, _, _) = cycle(&bytes, Vec::new());
+    let mut told = Vec::new();
+    let mut run = |restart, watch| {
+        let input = vec![("MAIN.COUNT", Value::USInt(20))];
+        let request = step(10, restart, input, &[watch]);
+        let outcome = cycle.step_from(&request, Duration::ZERO, None, &mut |program| {
+            told.push(program.read_named("MAIN.COUNT"));
+        });
+        outcome.is_ok()
+    };
+    assert!(run(Some(RestartMode::Cold), "MAIN.COUNT"));
+    assert!(run(None, "MAIN.COUNT"));
+    assert!(!run(Some(RestartMode::Cold), "MAIN.ABSENT"));
+    assert_eq!(told, [Ok(Value::USInt(5))]);
 }
 
 #[test]

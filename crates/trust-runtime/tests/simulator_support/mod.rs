@@ -65,13 +65,20 @@ pub fn project_with(main_st: &str) -> PathBuf {
 pub fn project_with_io(main_st: &str, io_toml: &str) -> PathBuf {
     let project = trust_test_support::unique_temp_path("simulate-command");
     std::fs::create_dir_all(project.join("src")).expect("create the project");
-    std::fs::write(project.join("runtime.toml"), RUNTIME_TOML).expect("write runtime.toml");
     std::fs::write(project.join("io.toml"), io_toml).expect("write io.toml");
     std::fs::write(project.join("src/main.st"), main_st).expect("write main.st");
+    build(&project);
+    project
+}
+
+/// Gives the project in the folder `project`, which has its sources and its I/O, the resource above, and
+/// builds it.
+pub fn build(project: &Path) {
+    std::fs::write(project.join("runtime.toml"), RUNTIME_TOML).expect("write runtime.toml");
     let built = trust_runtime()
         .arg("build")
         .arg("--project")
-        .arg(&project)
+        .arg(project)
         .output()
         .expect("run trust-runtime build");
     assert!(
@@ -79,7 +86,6 @@ pub fn project_with_io(main_st: &str, io_toml: &str) -> PathBuf {
         "trust-runtime build failed:\n{}",
         String::from_utf8_lossy(&built.stderr)
     );
-    project
 }
 
 /// A running `trust-runtime simulate`, its standard input and output the control link.
@@ -199,6 +205,31 @@ impl Simulator {
         }
         assert_eq!(state["sha256"], json!(hex(&Sha256::digest(&file))));
         (state, file)
+    }
+
+    /// Uploads `trace` for a replay (`transfer.begin {"for": "trace"}` and its parts, specification 11
+    /// §6.8.1, "Replaying a trace") from request `id` on, and gives the transfer's id.
+    pub fn upload_trace(&mut self, id: u64, trace: &[u8]) -> Value {
+        let digest = hex(&Sha256::digest(trace));
+        let begun = self.request(
+            id,
+            "transfer.begin",
+            json!({"bytes": trace.len(), "sha256": digest, "for": "trace"}),
+        );
+        let transfer = begun["transfer"].clone();
+        for (index, part) in trace.chunks(4_096).enumerate() {
+            self.request(
+                id + 1 + u64::try_from(index).unwrap(),
+                "transfer.part",
+                json!({
+                    "transfer": transfer,
+                    "offset": index * 4_096,
+                    "data": base64::engine::general_purpose::STANDARD.encode(part),
+                    "crc32": format!("{:08x}", trust_runtime_core::crc32::checksum(part)),
+                }),
+            );
+        }
+        transfer
     }
 
     /// Calls `method` of interface `interface` of `Main.Heating` with `inputs`.

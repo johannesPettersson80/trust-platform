@@ -6,6 +6,7 @@
 
 use std::sync::{Arc, Mutex};
 
+use trust_runtime_services::cycle_step::StepRequest;
 use trust_runtime_services::identify::IdentifyDuration;
 
 use super::CompiledRuntime;
@@ -211,6 +212,46 @@ fn an_idle_pass_hands_the_committed_image_with_the_bit_once_and_the_end_takes_it
 }
 
 #[test]
+fn an_idle_pass_never_hands_the_drivers_what_a_stepped_scan_set() {
+    // Specification 11, "Identify", the blink, with §6.8.1: in a pass in which no scan runs the
+    // drivers get the image they got last, and a stepped scan of the stopped program drives none
+    // of them. The cycle hands `0x01` and the stop's safe value FALSE for `%QX0.0` `0x00`; the step,
+    // with the input on, sets `%QX0.0` in the program's own image. The idle pass then hands `0x80`,
+    // the safe image with the identify bit, and the end of the process `0x00`. Catches an identify
+    // that switches on at a stopped machine what a test's step set.
+    let (mut runtime, handle, recorded) = board_probe(Some("%QX0.7"));
+    runtime.set_io_safe_state(safe_value("%QX0.0", false));
+    runtime.execute_cycle().expect("the cycle runs");
+    runtime
+        .apply_io_safe_state()
+        .expect("the safe state is applied");
+    let address = |text| (text, IoAddress::parse(text).expect("an address"));
+    let ((input, probe), (output, lamp)) = (address("%IX0.0"), address("%QX0.0"));
+    let step = StepRequest {
+        time: Duration::from_millis(40),
+        restart: None,
+        inputs: Vec::new(),
+        direct_inputs: vec![(input.into(), probe, Value::Bool(true))],
+        watch: Vec::new(),
+        watch_direct: vec![(output.into(), lamp)],
+        run: None,
+        io: false,
+    };
+    let outcome = runtime.step(&step, Duration::ZERO).expect("the step runs");
+    assert_eq!(outcome.error, None);
+    assert_eq!(outcome.direct, [(output.into(), Value::Bool(true))]);
+
+    start_identify(&handle);
+    runtime.drive_identify_while_idle();
+    runtime.end_identify();
+
+    assert_eq!(
+        writes(&recorded),
+        vec![vec![0x01], vec![0x00], vec![0x80], vec![0x00]]
+    );
+}
+
+#[test]
 fn a_safe_state_output_is_not_blinked_while_faulted() {
     // Specification 11, "Identify", ending: an output that `[[io.safe_state]]` names keeps its
     // safe value while the safe state of a fault is in force, and identify does not blink it then;
@@ -221,6 +262,7 @@ fn a_safe_state_output_is_not_blinked_while_faulted() {
     // overrides a safe value, and one that ends or forgets the run at the fault.
     let (mut runtime, handle, recorded) = board_probe(Some("%QX0.7"));
     runtime.set_io_safe_state(safe_value("%QX0.7", false));
+    runtime.set_fault_policy(crate::watchdog::FaultPolicy::SafeHalt);
     start_identify(&handle);
     runtime.execute_cycle().expect("the cycle runs");
 
@@ -247,6 +289,7 @@ fn identify_goes_on_through_a_fault_when_the_safe_state_does_not_name_its_output
     // state that is read as holding every output.
     let (mut runtime, handle, recorded) = board_probe(Some("%QX0.7"));
     runtime.set_io_safe_state(safe_value("%QX0.0", false));
+    runtime.set_fault_policy(crate::watchdog::FaultPolicy::SafeHalt);
     start_identify(&handle);
     runtime.execute_cycle().expect("the cycle runs");
 

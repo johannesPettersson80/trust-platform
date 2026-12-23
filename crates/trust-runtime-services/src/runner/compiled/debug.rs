@@ -22,6 +22,7 @@ use trust_runtime_core::ports::MonotonicClock;
 use super::super::debugger::{Boundary, StatementStart, StopPoints};
 use super::super::held_time::HeldTime;
 use super::super::hold::{CompiledHeld, CompiledHold};
+use super::super::operations::Operations;
 use crate::debug::{FrameNames, LineSources};
 use crate::status::IoDriverStatus;
 
@@ -96,7 +97,8 @@ impl<H: CompiledHold> CompiledDebug<H> {
 
     /// The stop at the held statement of `stop`: the debugger decides, and while it holds the scan
     /// the loop serves the link with the held scan's memory, which a debugger's write changes at
-    /// once through the same stop. Returns whether the scan was held.
+    /// once through the same stop, and runs the operations of the program's `library` code (NX-27).
+    /// Returns whether the scan was held.
     ///
     /// # Errors
     ///
@@ -104,6 +106,7 @@ impl<H: CompiledHold> CompiledDebug<H> {
     pub(super) fn at_stop(
         &self,
         stop: &mut Stop<'_>,
+        library: &Operations,
         clock: &dyn MonotonicClock,
     ) -> Result<bool, RuntimeError> {
         let Some(hold) = self.hold.as_ref() else {
@@ -131,6 +134,7 @@ impl<H: CompiledHold> CompiledDebug<H> {
             writes: &*stop,
             sources: self.sources.as_ref(),
             drivers: &self.drivers,
+            operations: library,
         };
         if hold.at_statement(&at, Some(&names), &view)? == Boundary::Run {
             return Ok(false);

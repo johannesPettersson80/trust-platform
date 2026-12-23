@@ -13,6 +13,8 @@
 //! The chip supplies its slots' flash and the chip-specific parts ([`FirmwareDevice`]); the rules
 //! here run on every chip alike. Nothing here reads a link or a clock.
 
+pub mod install;
+
 use alloc::boxed::Box;
 use alloc::string::{String, ToString};
 use alloc::vec::Vec;

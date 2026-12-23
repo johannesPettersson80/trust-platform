@@ -8,7 +8,8 @@
  * chips/stm32u5a9.toml `[layout] firmware`.
  *
  * RAM, by region (every address is reachable by the CPU):
- *   HEAP_A   0x2000_0000  1 MiB     heap region A: no section, the allocator's (memory::initialize)
+ *   HEAP_A   0x2000_0000  1 MiB     heap region A: no section, the allocator's (memory::initialize); the
+ *                                   size report counts it by its symbols (specification 52 RC-60)
  *   RAM      0x2010_0000  640 KiB   statics: .data, .bss, .uninit, the link buffers and the runner
  *   HEAP_B   0x201A_0000  754 KiB   heap region B, SRAM5 below the stack: no section in S1
  *   STACK    0x2025_C800  78 KiB    main stack at the top of SRAM5; the initial SP is 0x2027_0000
@@ -25,3 +26,5 @@ MEMORY
 _stext = 0x08002000;
 _stack_start = 0x20270000;
 _stack_end = 0x2025C800;
+_heap_start = 0x20000000;
+_heap_end = 0x20100000;

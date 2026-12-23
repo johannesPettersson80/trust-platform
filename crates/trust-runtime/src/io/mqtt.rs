@@ -11,7 +11,8 @@
 //! identifier `trust-runtime-<process id>` when the parameters give none, the wall clock that the
 //! Sparkplug B timestamps count from, the TLS files and the TLS connection, and the transport.
 //! Symbolic `mappings` reach the driver lowered to typed points by `super::mqtt_tag_mapping`, which
-//! holds the program's symbols (specification 32 §5).
+//! holds the program's symbols, and an online change gives the running driver the points that they
+//! have in the changed program through [`MqttPoints`] (specification 32 §5).
 //!
 //! The scan never waits on the network, only on the exchange, which the worker changes under the
 //! shared lock and never holds while it waits for the network. A read takes the messages that the
@@ -26,13 +27,13 @@ mod worker;
 #[cfg(test)]
 mod tests;
 
-use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
+use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError, Weak};
 use std::thread;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use smol_str::SmolStr;
 use trust_runtime_services::io_drivers::mqtt::{
-    MqttExchange, MqttParams, MqttSession, SCAN_WAIT_MS,
+    InputPoint, MqttExchange, MqttParams, MqttSession, OutputPoint, SCAN_WAIT_MS,
 };
 
 use super::registry::shared_params;
@@ -54,6 +55,24 @@ const NAME: &str = "mqtt";
 pub struct MqttIoDriver {
     /// The exchange and the signals between the scan and the worker.
     shared: Arc<Shared>,
+    /// Whether its parameters have mappings (specification 32 §5).
+    maps: bool,
+}
+
+/// The typed points of a running `mqtt` driver, which the program of an online change gives new
+/// places, types and accepted values (specification 32 §5). It does not keep the driver running.
+#[derive(Debug, Clone)]
+pub(crate) struct MqttPoints(Weak<Shared>);
+
+impl MqttPoints {
+    /// Takes `inputs` and `outputs` in place of the driver's points, whose topics they have in the
+    /// same order; the session goes on. It gives the inputs, by their numbers, whose last accepted
+    /// value counts no more. Nothing for a driver that is no more.
+    pub(crate) fn change(&self, inputs: Vec<InputPoint>, outputs: Vec<OutputPoint>) -> Vec<usize> {
+        self.0.upgrade().map_or_else(Vec::new, |shared| {
+            shared.lock().exchange.change_points(inputs, outputs)
+        })
+    }
 }
 
 /// What the scan side and the worker share.
@@ -160,9 +179,23 @@ impl MqttIoDriver {
     ///
     /// The refusal of [`MqttIoDriver::validate_params`], and the failure to start the worker.
     pub fn from_params(value: &toml::Value) -> Result<Self, RuntimeError> {
-        let params = Self::read_params(value)?;
+        Self::from_typed(Self::read_params(value)?)
+    }
+
+    /// The driver of `params`, its worker started.
+    ///
+    /// # Errors
+    ///
+    /// The refusal of a TLS file that cannot be read or does not hold what its key names, and the
+    /// failure to start the worker.
+    pub(crate) fn from_typed(params: MqttParams) -> Result<Self, RuntimeError> {
         let tls = tls::client(&params)?;
         Self::start(params, tls)
+    }
+
+    /// The driver's typed points, for the program of an online change.
+    pub(crate) fn points(&self) -> MqttPoints {
+        MqttPoints(Arc::downgrade(&self.shared))
     }
 
     /// Whether `requested` keeps the authentication context of `stored`, under which a redacted
@@ -182,13 +215,6 @@ impl MqttIoDriver {
         Ok(requested.same_credential_context(&stored))
     }
 
-    /// The parameters of `value` by the shared rules, read from the JSON text of the table as a
-    /// chip reads them (specification 11 §6.5). The paths of the TLS files are checked as text;
-    /// [`MqttIoDriver::validate_params`] reads the files.
-    ///
-    /// # Errors
-    ///
-    /// `mqtt: <key>: <reason>` for the first key that the rules refuse.
     /// The bytes of the input image that the driver of `value` fills, from its parameters alone
     /// (specification 42, §5 item 4), as its `input_bytes` gives them once it runs.
     ///
@@ -201,6 +227,13 @@ impl MqttIoDriver {
         Ok(crate::io::declared_inputs::mqtt(&Self::read_params(value)?))
     }
 
+    /// The parameters of `value` by the shared rules, read from the JSON text of the table as a
+    /// chip reads them (specification 11 §6.5). The paths of the TLS files are checked as text;
+    /// [`MqttIoDriver::validate_params`] reads the files.
+    ///
+    /// # Errors
+    ///
+    /// `mqtt: <key>: <reason>` for the first key that the rules refuse.
     pub(super) fn read_params(value: &toml::Value) -> Result<MqttParams, RuntimeError> {
         shared_params(NAME, value, MqttParams::from_json)
     }
@@ -215,6 +248,7 @@ impl MqttIoDriver {
     /// `mqtt: start the worker: <reason>` when the operating system starts no thread.
     fn start(params: MqttParams, tls: Option<tls::TlsClient>) -> Result<Self, RuntimeError> {
         let carries = params.input_enabled() || params.output_enabled();
+        let maps = params.maps_variables();
         let client_id = format!("trust-runtime-{}", std::process::id());
         let shared = Arc::new(Shared {
             state: Mutex::new(State {
@@ -235,7 +269,7 @@ impl MqttIoDriver {
                     RuntimeError::IoDriver(format!("{NAME}: start the worker: {error}").into())
                 })?;
         }
-        Ok(Self { shared })
+        Ok(Self { shared, maps })
     }
 }
 
@@ -285,6 +319,10 @@ impl IoDriver for MqttIoDriver {
     /// (specification 32 §4, §9), declares none.
     fn input_bytes(&self) -> Vec<std::ops::Range<usize>> {
         crate::io::declared_inputs::mqtt(self.shared.lock().exchange.params())
+    }
+
+    fn exchanges_mappings(&self) -> bool {
+        self.maps
     }
 
     /// The broker, and whether the session is connected or why it is not (specification 42, §4

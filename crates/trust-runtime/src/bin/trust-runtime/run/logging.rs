@@ -66,7 +66,7 @@ impl RuntimeLogger {
     /// The place of the fault at `site`, none before the control state exists, for a fault from
     /// outside the program, or for one the lookup does not name.
     fn fault_place(&self, site: FaultSite) -> Option<NamedPlace> {
-        if site == FaultSite::NONE {
+        if site == FaultSite::None {
             return None;
         }
         self.places.get().and_then(|places| (places.0)(site))
@@ -317,7 +317,7 @@ fn log_runtime_event(logger: &RuntimeLogger, event: &trust_runtime::debug::Runti
 }
 
 /// The fields of the run log's `runtime_fault` line: the fault's text and logical time, and the
-/// place of a fault the program raised, `pou`, `file` and `line`, as a fault entry names it
+/// place of a fault the program raised, by the members with which a fault entry names it
 /// (specification 11, the fault entry).
 fn runtime_fault_fields(error: String, time_ms: i64, place: Option<NamedPlace>) -> serde_json::Value {
     let mut fields = json!({
@@ -326,9 +326,7 @@ fn runtime_fault_fields(error: String, time_ms: i64, place: Option<NamedPlace>) 
         "time_ms": time_ms,
     });
     if let Some(place) = place {
-        fields["pou"] = json!(place.pou);
-        fields["file"] = json!(place.file);
-        fields["line"] = json!(place.line);
+        place.name(&mut fields);
     }
     fields
 }

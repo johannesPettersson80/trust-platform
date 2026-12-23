@@ -121,7 +121,9 @@ The project's Rust POUs (specification 48):
   and programs with their `#[bench_case]` cases, `--scans` calls each (1000 by
   default), on this computer or on a device (`--device` and `--target`, with
   `--token`), and writes each one's longest call into `[timing.measured]` of
-  `trust.toml`.
+  `trust.toml`. When you build with `--sources`, give the bench the same
+  `--sources` arguments, one per folder in place of `src/`. A relative path
+  starts at the project folder.
 
 [Rust POUs](../../develop/rust-pous.md) explains each of them in a project.
 

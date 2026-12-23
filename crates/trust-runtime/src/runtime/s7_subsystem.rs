@@ -15,6 +15,7 @@ use super::link_subsystem::{s7_state, LinkReading, LinkState};
 use super::program_access::ProgramWrite;
 use super::s7_blocks::S7Blocks;
 use super::socket_subsystem::Written;
+use super::{ProgramNames, UnfitVariable};
 use crate::error::RuntimeError;
 use crate::s7::{self, AllowList, Binding, Bridge, S7Connection, S7LinkStatus, Shared};
 
@@ -60,6 +61,53 @@ impl S7Subsystem {
             bindings,
             running: None,
         });
+    }
+
+    /// Each connection's bindings to `changed`, the program of an online change (specification 11
+    /// §6.7.1).
+    ///
+    /// # Errors
+    ///
+    /// The refusal of the first connection whose points do not fit, as the start words it (§4 item
+    /// 6).
+    pub(super) fn bindings_in(
+        &self,
+        changed: &ProgramNames<'_>,
+    ) -> Result<Vec<Vec<Binding>>, RuntimeError> {
+        self.connections
+            .iter()
+            .map(|connection| s7::resolve_bindings(changed, &connection.config))
+            .collect()
+    }
+
+    /// The points that [`Self::bindings_in`] refuses, each bound alone.
+    pub(super) fn unfit_in(&self, changed: &ProgramNames<'_>) -> Vec<UnfitVariable> {
+        let mut unfit = Vec::new();
+        for connection in self.connections.iter().map(|connection| &connection.config) {
+            for point in &connection.points {
+                let alone = S7Connection {
+                    points: vec![point.clone()],
+                    ..S7Connection::clone(connection)
+                };
+                if s7::resolve_bindings(changed, &alone).is_err() {
+                    unfit.push(UnfitVariable {
+                        connection: connection.name.clone(),
+                        variable: point.var.clone(),
+                    });
+                }
+            }
+        }
+        unfit
+    }
+
+    /// Goes on with `bindings`, each connection's to the changed program; the connections stay.
+    pub(super) fn rebind(&mut self, bindings: Vec<Vec<Binding>>) {
+        for (connection, bindings) in self.connections.iter_mut().zip(bindings) {
+            if let Some(running) = &mut connection.running {
+                running.bridge.rebind(bindings.clone());
+            }
+            connection.bindings = bindings;
+        }
     }
 
     /// Takes `allow`, `[runtime.sockets]`, as what the connections may reach from their next
@@ -222,6 +270,17 @@ impl S7Subsystem {
                 points: client_link::points(points, value),
             }
         })
+    }
+
+    /// The program faulted: a CPU that connects from now on gets nothing before the next scan (§5 item 4).
+    pub(super) fn program_stopped(&self) {
+        let running = self
+            .connections
+            .iter()
+            .filter_map(|connection| connection.running.as_ref());
+        for running in running {
+            running.bridge.shared().lock().standstill.begins();
+        }
     }
 
     /// Tells each worker that the program stops, before the rest of the stop closes anything: an end

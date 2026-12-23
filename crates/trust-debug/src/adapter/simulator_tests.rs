@@ -273,6 +273,25 @@ fn a_launch_on_tcp_without_a_token_holds_at_its_breakpoint() {
     succeeded(&adapter.dispatch_request(request(6, "disconnect", json!({}))));
 }
 
+/// Specification 11 §6.8.1d: a build of the project waits for the one of any other client. The source does not
+/// compile, so a build that does not wait ends at once. Catches a simulator that builds in the work folder of the
+/// project's crates while the command line builds there.
+#[test]
+fn the_simulators_build_waits_for_another_build_of_the_project() {
+    let project = Project::new();
+    let other = trust_runtime::native::lock_project_build(&project.root).expect("another build");
+    let root = project.root.clone();
+    let build = std::thread::spawn(move || {
+        let sources = [("src/main.st".to_owned(), "PROGRAM Main".to_owned())];
+        super::simulator::build_image(&root, &sources, trust_hir::Dialect::Iec)
+    });
+    std::thread::sleep(WallDuration::from_millis(500));
+    assert!(!build.is_finished(), "the build did not wait");
+    drop(other);
+    let built = build.join().expect("the build ends");
+    assert!(built.is_err(), "the source does not compile");
+}
+
 /// The adapter after the launch of `project` with its control server at `endpoint`, authenticated
 /// with `auth`, and `configurationDone`.
 fn launched(project: &Project, endpoint: &str, auth: &str) -> DebugAdapter {

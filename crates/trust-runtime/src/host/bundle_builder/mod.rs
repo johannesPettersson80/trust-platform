@@ -10,6 +10,10 @@ use crate::harness::SourceFile;
 
 pub mod device_variables;
 pub mod io_variables;
+mod needs;
+mod sizes;
+
+pub use sizes::ImageSizes;
 
 include!("contracts.rs");
 include!("build.rs");

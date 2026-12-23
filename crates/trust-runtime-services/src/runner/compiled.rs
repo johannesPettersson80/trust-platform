@@ -22,6 +22,7 @@
 //! by name. Without one, a stop saves nothing and a warm restart keeps the retained values the
 //! program holds in its memory.
 
+use alloc::boxed::Box;
 use alloc::string::ToString;
 use alloc::vec::Vec;
 
@@ -31,19 +32,22 @@ use trust_runtime_core::error::RuntimeError;
 use trust_runtime_core::io_address::IoAddress;
 use trust_runtime_core::io_image::{write_flat_image, FlatImages};
 use trust_runtime_core::memory::Generation;
+use trust_runtime_core::native::fault_place::RaisedFault;
 use trust_runtime_core::native::image::BACKGROUND_PRIORITY;
-use trust_runtime_core::native::program::{ModuleCode, NativeProgram, NoHooks, ScanHooks};
-use trust_runtime_core::native::stop::Stop;
+use trust_runtime_core::native::library_code::FamilyFault;
+use trust_runtime_core::native::program::{ModuleCode, NativeProgram, NoHooks};
 use trust_runtime_core::native::tool::MethodCallError;
 use trust_runtime_core::native::variables::{CompiledAccessPoint, CompiledVariables};
 use trust_runtime_core::ports::{MonotonicClock, MonotonicInstant, TimeSpan};
 use trust_runtime_core::retain::RetainApplyEvent;
 use trust_runtime_core::retain::{RestartMode, RetainSnapshot};
+use trust_runtime_core::trace::replay::ReplayedFault;
 use trust_runtime_core::value::{Duration, Value};
 use trust_runtime_core::watchdog::{FaultPolicy, WatchdogPolicy};
 
 use super::cycle::{CompiledView, CycleSettings, ResourceCycle, RetainSource, TaskDescriptor};
 use super::hold::{CompiledHold, HoldHandle};
+use super::operations::{nanos, OperationWorker, Operations};
 use super::process_io::ProcessIo;
 use super::retain::{CycleRetain, RetainConfig, RetainStore};
 use crate::cycle_step::{StepOutcome, StepRefusal, StepRequest};
@@ -61,6 +65,8 @@ use crate::status::IoDriverStatus;
 /// the checkpoint log [`RetainStore`]; a computer gives its own (specification 44 §8.8).
 pub struct CompiledCycle<'i, C, I, K, H = HoldHandle, R = RetainStore> {
     program: NativeProgram<'i, K>,
+    /// The program's library code, and who runs its operations (specification 44 §8.11).
+    library: Operations,
     io: I,
     settings: CycleSettings,
     clock: C,
@@ -71,6 +77,8 @@ pub struct CompiledCycle<'i, C, I, K, H = HoldHandle, R = RetainStore> {
     /// The process images as the last completed scan left them.
     images: FlatImages,
     generation: Generation,
+    /// The fault of library code that ended the last cycle (specification 44 NX-32).
+    library_fault: Option<RaisedFault>,
     /// The fault latched since the last restart.
     fault: Option<RuntimeError>,
     /// The platform's count of its allocator operations, when it counts them.
@@ -95,7 +103,8 @@ impl<'i, C: MonotonicClock, I: ProcessIo, K: ModuleCode> CompiledCycle<'i, C, I,
     ///
     /// # Errors
     ///
-    /// The fault of the program's cold-start initialization.
+    /// The fault of the program's cold-start initialization, and that of a safe state which the
+    /// program's outputs cannot take ([`Self::reserve_safe_outputs`]).
     pub fn start(
         mut program: NativeProgram<'i, K>,
         io: I,
@@ -103,7 +112,9 @@ impl<'i, C: MonotonicClock, I: ProcessIo, K: ModuleCode> CompiledCycle<'i, C, I,
         clock: C,
     ) -> Result<Self, RuntimeError> {
         program.cold_start(Duration::ZERO)?;
-        Ok(Self::built(program, io, settings, clock))
+        let mut cycle = Self::built(program, io, settings, clock);
+        cycle.reserve_safe_outputs()?;
+        Ok(cycle)
     }
 
     /// This cycle with the checkpoint store of `retain` (specification 34 §10; specification 44
@@ -120,11 +131,12 @@ impl<'i, C: MonotonicClock, I: ProcessIo, K: ModuleCode> CompiledCycle<'i, C, I,
 }
 
 /// The recorded cycle that a replay's scan runs (specification 48 RU-60): its task activations,
-/// each a task's index and logical time, and its input image.
+/// each a task's index and logical time, its input image, and the fault of library code that ended it.
 #[derive(Clone, Copy)]
 struct Replayed<'r> {
     activations: &'r [(usize, Duration)],
     inputs: &'r [u8],
+    fault: Option<&'r ReplayedFault>,
 }
 
 impl<'i, C: MonotonicClock, I: ProcessIo, K: ModuleCode, H: CompiledHold, R: CycleRetain>
@@ -167,6 +179,7 @@ impl<'i, C: MonotonicClock, I: ProcessIo, K: ModuleCode, H: CompiledHold, R: Cyc
         program.copy_images(&mut images);
         let committed = program.outputs.clone();
         Self {
+            library: Operations::new(program.take_library()),
             program,
             io,
             settings,
@@ -175,6 +188,7 @@ impl<'i, C: MonotonicClock, I: ProcessIo, K: ModuleCode, H: CompiledHold, R: Cyc
             task_index,
             images,
             generation: Generation::FIRST,
+            library_fault: None,
             fault: None,
             operations: None,
             last_allocations: None,
@@ -232,6 +246,23 @@ impl<'i, C: MonotonicClock, I: ProcessIo, K: ModuleCode, H: CompiledHold, R: Cyc
         self.debug.hold = Some(hold);
     }
 
+    /// Has `worker` run the operations of the program's library code from its next exchange point on
+    /// (specification 44 NX-27): a computer's communication worker. Without one the resource loop
+    /// runs them ([`ResourceCycle::operations`]).
+    pub fn set_operation_worker(&mut self, worker: Box<dyn OperationWorker>) {
+        self.library.set_worker(worker);
+    }
+
+    /// Test support only: gives the program `library`, which stands in for its library code, as a
+    /// program loaded with it has it before its first cycle.
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn set_library_for_test(
+        &mut self,
+        library: trust_runtime_core::native::library_code::LibraryCode,
+    ) {
+        self.library = Operations::new(library);
+    }
+
     /// This cycle, which counts the allocator operations of each scan's program with
     /// `operations`, the platform's count in 32 bits that wrap, which must allocate nothing
     /// (specification 34, "The allocation count").
@@ -250,6 +281,11 @@ impl<'i, C: MonotonicClock, I: ProcessIo, K: ModuleCode, H: CompiledHold, R: Cyc
     /// they write an interpreted program's (specification 44 §8.8).
     pub fn program_mut(&mut self) -> &mut NativeProgram<'i, K> {
         &mut self.program
+    }
+
+    /// The output image that the drivers last took.
+    pub fn committed_outputs(&self) -> &[u8] {
+        &self.committed
     }
 
     /// The settings the cycle runs with: the safe outputs a stop and a fault drive.
@@ -300,7 +336,9 @@ impl<'i, C: MonotonicClock, I: ProcessIo, K: ModuleCode, H: CompiledHold, R: Cyc
     }
 
     /// The commit of a scan's outputs: the deadline, the output Live Values, the retained values'
-    /// capture and the drivers, in that order (specification 10 §4.7, steps 5 and 6).
+    /// capture and the drivers, in that order (specification 10 §4.7, steps 5 and 6). The scan ends
+    /// before the next device takes its outputs once its `deadline` has passed (specification 34
+    /// TIME-04) or a call of an operation is hung (specification 44 NX-33).
     fn commit(
         &mut self,
         now: Duration,
@@ -308,17 +346,20 @@ impl<'i, C: MonotonicClock, I: ProcessIo, K: ModuleCode, H: CompiledHold, R: Cyc
         held_before: TimeSpan,
         observer: &mut dyn CycleHooks,
     ) -> Result<(), RuntimeError> {
-        // The scan's deadline is checked before anything is published, as the engine checks it
-        // before it publishes its outputs (specification 34 TIME-04); the debugger's holds in the
-        // scan are no active time and move it (specification 11 §6.6).
-        let held = self
-            .debug
-            .holds
-            .held_at(|| self.clock.now())
-            .saturating_sub(held_before);
-        if deadline.is_some_and(|deadline| self.clock.now() > deadline.saturating_add(held)) {
-            return Err(RuntimeError::ExecutionTimeout);
-        }
+        // The debugger's holds since `held_before` are no active time and move the deadline
+        // (specification 11 §6.6).
+        let (clock, holds, library) = (&self.clock, &self.debug.holds, &self.library);
+        let in_time = || {
+            let held = holds.held_at(|| clock.now()).saturating_sub(held_before);
+            if deadline.is_some_and(|deadline| clock.now() > deadline.saturating_add(held)) {
+                return Err(RuntimeError::ExecutionTimeout);
+            }
+            if library.is_hung() {
+                return Err(RuntimeError::WatchdogTimeout);
+            }
+            Ok(())
+        };
+        in_time()?;
         observer.on_compiled_access(CompiledAccessPoint::BeforeOutputs, now, &mut self.program)?;
         self.program.copy_images(&mut self.images);
         observer.on_compiled_phase(CyclePhase::BeforeOutputSample, now, &self.images)?;
@@ -328,8 +369,183 @@ impl<'i, C: MonotonicClock, I: ProcessIo, K: ModuleCode, H: CompiledHold, R: Cyc
             let program = &self.program;
             retain.capture_with(now, &mut |capture| program.capture_retain(capture))?;
         }
+        // The deadline can pass and the supervisor can declare a hang at any moment, so nothing comes
+        // between this and the links, or between the next one and the drivers.
+        in_time()?;
+        observer.on_compiled_access(CompiledAccessPoint::LinkOutputs, now, &mut self.program)?;
         observer.on_compiled_phase(CyclePhase::AfterOutputSample, now, &self.images)?;
-        self.io.write_outputs(&self.program.outputs)
+        let observer = &*observer;
+        let in_time = || in_time().and_then(|()| observer.outputs_in_time());
+        in_time()?;
+        self.io.write_outputs(&self.program.outputs, &in_time)
+    }
+
+    /// The exchange point of the program's library code in the cycle at `now` (specification 44
+    /// NX-26). A fault ends the cycle before its tasks run (NX-32); the operations run on through it
+    /// (NX-27).
+    fn exchange(
+        &mut self,
+        now: Duration,
+        observer: &mut dyn CycleHooks,
+    ) -> Result<(), RuntimeError> {
+        let library = self.library.quiesced();
+        let clock = nanos(self.clock.now());
+        let result = library.exchange_point(&mut self.program, clock, now, observer);
+        self.library.go_on();
+        self.library_fault = result.as_ref().err().map(FamilyFault::raised);
+        result.map_err(|fault| fault.fault.error)
+    }
+
+    /// One stepped scan ([`ResourceCycle::step`]). The names are found in the image's symbol table before
+    /// anything changes. A restart restarts the program at `restart_at`, as the conformance runner's
+    /// kernel restarts it, installs the next generation and calls `restarted` before the scan runs. The
+    /// scan runs without hooks, so no driver, observer or capture of the retained values takes part, and
+    /// the outputs it publishes stay in the output image; a step that runs a program instance runs its
+    /// body by the number its root symbol carries.
+    ///
+    /// # Errors
+    ///
+    /// The [`StepRefusal`] of a request the program does not take.
+    pub fn step_from(
+        &mut self,
+        request: &StepRequest,
+        restart_at: Duration,
+        deadline: Option<MonotonicInstant>,
+        restarted: &mut dyn FnMut(&mut NativeProgram<'i, K>),
+    ) -> Result<StepOutcome, StepRefusal> {
+        let image = self.program.image();
+        let find = |name: &SmolStr| {
+            image
+                .find_variable(name)
+                .map_err(|error| StepRefusal::name(name, error.to_string()))
+        };
+        let inputs = request
+            .inputs
+            .iter()
+            .map(|(name, value)| Ok((name, find(name)?, value)))
+            .collect::<Result<Vec<_>, StepRefusal>>()?;
+        let watch = request
+            .watch
+            .iter()
+            .map(|name| Ok((name, find(name)?)))
+            .collect::<Result<Vec<_>, StepRefusal>>()?;
+        let run = request
+            .run
+            .as_ref()
+            .map(|name| {
+                image
+                    .find_program_instance(name)
+                    .ok_or_else(|| StepRefusal::name(name, "names no program instance"))
+            })
+            .transpose()?;
+        if let Some(mode) = request.restart {
+            let generation = self
+                .generation
+                .next()
+                .ok_or(StepRefusal::Restart(RuntimeError::Overflow))?;
+            match mode {
+                RestartMode::Cold => self.program.cold_start(restart_at),
+                RestartMode::Warm => self.program.warm_start(restart_at),
+            }
+            .map_err(StepRefusal::Restart)?;
+            self.generation = generation;
+            self.fault = None;
+            restarted(&mut self.program);
+        }
+        for (name, symbol, value) in inputs {
+            self.program
+                .write_symbol(symbol, value)
+                .map_err(|error| StepRefusal::write(name, &error))?;
+        }
+        for (text, address, value) in &request.direct_inputs {
+            self.program
+                .write_address(address, value.clone())
+                .map_err(|error| StepRefusal::write(text, &error))?;
+        }
+        self.now = request.time;
+        let mut error = match run {
+            Some(instance) if request.io => {
+                self.program.run_instance_with_io(instance, request.time)
+            }
+            Some(instance) => self.program.run_instance(instance, request.time),
+            None => self.program.scan(request.time, &mut NoHooks),
+        }
+        .err();
+        if error.is_none() && deadline.is_some_and(|deadline| self.clock.now() > deadline) {
+            error = Some(RuntimeError::ExecutionTimeout);
+        }
+        self.program.copy_images(&mut self.images);
+        let program = &self.program;
+        let values = watch
+            .into_iter()
+            .map(|(name, symbol)| {
+                program
+                    .read_symbol(symbol)
+                    .map(|value| (name.clone(), value))
+                    .map_err(|error| StepRefusal::read(name, &error))
+            })
+            .collect::<Result<Vec<_>, _>>()?;
+        let direct = request
+            .watch_direct
+            .iter()
+            .map(|(text, address)| {
+                program
+                    .read_address(address)
+                    .map(|value| (text.clone(), value))
+                    .map_err(|error| StepRefusal::read(text, &error))
+            })
+            .collect::<Result<Vec<_>, _>>()?;
+        let error_at = error.as_ref().and_then(|_| fault_at(&self.program));
+        let assertion = error.as_ref().and_then(|_| self.program.failed_assertion());
+        Ok(StepOutcome {
+            values,
+            direct,
+            error,
+            error_at,
+            assertion,
+            rust_pous: self.rust_pou_stats(),
+        })
+    }
+
+    /// The Rust POU records the step's calls left, which a bench on a device reads from the reply
+    /// (specification 48 RU-48).
+    fn rust_pou_stats(&self) -> Vec<RustPouStats> {
+        (0u32..)
+            .zip(self.program.rust_times())
+            .map(|(pou, time)| RustPouStats {
+                name: SmolStr::new(self.program.rust_pou_name(pou).unwrap_or_default()),
+                budget_ns: time.budget_ns,
+                longest_ns: time.longest_ns,
+                over_budget: time.over,
+            })
+            .collect()
+    }
+
+    /// Restarts the program for [`ResourceCycle::restart`], and gives the retained values that it
+    /// dropped or migrated.
+    fn restart_program(
+        &mut self,
+        mode: RestartMode,
+        source: RetainSource,
+        at: Duration,
+    ) -> Result<Vec<RetainApplyEvent>, RuntimeError> {
+        match (mode, source) {
+            (RestartMode::Cold, _) => {
+                self.program.cold_start(at)?;
+                Ok(Vec::new())
+            }
+            (RestartMode::Warm, RetainSource::Checkpoint) => {
+                let snapshot = match self.retain.as_mut() {
+                    Some(retain) => retain.recover()?,
+                    None => RetainSnapshot::default(),
+                };
+                self.program.warm_start_from(at, &snapshot)
+            }
+            (RestartMode::Warm, RetainSource::Memory) => {
+                self.program.warm_start(at)?;
+                Ok(Vec::new())
+            }
+        }
     }
 
     /// The scan of [`ResourceCycle::run_scan`] and, with `replay`, of [`ResourceCycle::replay_scan`]:
@@ -346,6 +562,7 @@ impl<'i, C: MonotonicClock, I: ProcessIo, K: ModuleCode, H: CompiledHold, R: Cyc
             return Err(fault.clone());
         }
         self.now = now;
+        self.library_fault = None;
         self.arm();
         let held_before = self.debug.holds.held_at(|| self.clock.now());
         observer.on_compiled_phase(CyclePhase::CycleStart, now, &self.images)?;
@@ -361,7 +578,21 @@ impl<'i, C: MonotonicClock, I: ProcessIo, K: ModuleCode, H: CompiledHold, R: Cyc
             None => self.io.read_inputs_at(&mut self.program.inputs, now)?,
         }
         observer.on_compiled_access(CompiledAccessPoint::AfterInputs, now, &mut self.program)?;
-        let mut phases = TaskPhases {
+        match replay {
+            // A replay runs no library code: what the exchanges wrote is among its trace's changes,
+            // and the fault that one of them raised ends the scan here again (specification 48
+            // RU-60).
+            Some(replayed) => {
+                if let Some(fault) = replayed.fault {
+                    self.library_fault = Some(fault.raised);
+                    return Err(fault.error.clone());
+                }
+            }
+            None if self.library.exchanges() => self.exchange(now, observer)?,
+            None => {}
+        }
+        observer.on_compiled_access(CompiledAccessPoint::AfterExchange, now, &mut self.program)?;
+        let mut phases = phases::TaskPhases {
             observer: &mut *observer,
             now,
             images: &self.images,
@@ -370,6 +601,7 @@ impl<'i, C: MonotonicClock, I: ProcessIo, K: ModuleCode, H: CompiledHold, R: Cyc
             operations: self.operations,
             observer_operations: 0,
             debug: &self.debug,
+            library: &self.library,
             clock: &self.clock,
         };
         let before = self.operations.map(|operations| operations());
@@ -459,17 +691,20 @@ impl<C: MonotonicClock, I: ProcessIo, K: ModuleCode, H: CompiledHold, R: CycleRe
         self.last_allocations
     }
 
-    /// The image's memory figure (specification 44 §10.4) in the parts `status` reports: the areas
-    /// as the persistent block, the stack bound as the activation stack and the kernel's bookkeeping
-    /// as the engine; the module's code is not part of the figure (specification 44 §10.3). The
+    /// The image's memory figure (specification 44 §10.4) in the parts `status` reports: the areas,
+    /// that of the library code among them, as the persistent block, the stack bound as the activation
+    /// stack and the kernel's bookkeeping as the engine; the module's code is not part of the figure (specification 44 §10.3). The
     /// capture of the retained values counts when the cycle has a store that persists them.
     fn program_memory(&self) -> Option<ProgramMemory> {
-        let figure = self.program.image().memory_figure();
+        let image = self.program.image();
+        let figure = image.memory_figure();
+        // The admission has computed the library area, so it is known here.
+        let library = image.library_area().map_or(0, u64::from);
         let bytes = |value: u64| usize::try_from(value).unwrap_or(usize::MAX);
         Some(ProgramMemory {
             figure: MemoryFigure {
                 program: 0,
-                persistent_block: bytes(figure.areas),
+                persistent_block: bytes(figure.areas.saturating_add(library)),
                 activation_stack: bytes(figure.stack),
                 operand_stack: 0,
                 engine: bytes(figure.bookkeeping),
@@ -493,6 +728,7 @@ impl<C: MonotonicClock, I: ProcessIo, K: ModuleCode, H: CompiledHold, R: CycleRe
         now: Duration,
         activations: &[(usize, Duration)],
         inputs: &[u8],
+        fault: Option<&ReplayedFault>,
         observer: &mut dyn CycleHooks,
     ) -> Result<(), RuntimeError> {
         self.scan_with(
@@ -502,6 +738,7 @@ impl<C: MonotonicClock, I: ProcessIo, K: ModuleCode, H: CompiledHold, R: CycleRe
             Some(Replayed {
                 activations,
                 inputs,
+                fault,
             }),
         )
     }
@@ -589,24 +826,17 @@ impl<C: MonotonicClock, I: ProcessIo, K: ModuleCode, H: CompiledHold, R: CycleRe
         &mut self,
         mode: RestartMode,
         source: RetainSource,
+        at: Duration,
     ) -> Result<Vec<RetainApplyEvent>, RuntimeError> {
         let generation = self.generation.next().ok_or(RuntimeError::Overflow)?;
         self.restore_outputs();
-        let events = match (mode, source) {
-            (RestartMode::Cold, _) => {
-                self.program.cold_start(Duration::ZERO)?;
-                Vec::new()
-            }
-            (RestartMode::Warm, RetainSource::Checkpoint) => {
-                let snapshot = match self.retain.as_mut() {
-                    Some(retain) => retain.recover()?,
-                    None => RetainSnapshot::default(),
-                };
-                self.program.warm_start_from(Duration::ZERO, &snapshot)?
-            }
-            (RestartMode::Warm, RetainSource::Memory) => {
-                self.program.warm_start(Duration::ZERO)?;
-                Vec::new()
+        self.library_fault = None;
+        let events = match self.restart_program(mode, source, at) {
+            Ok(events) => events,
+            Err(error) => {
+                // The program is as it was, and its operations run on (specification 44 NX-29).
+                self.library.go_on();
+                return Err(error);
             }
         };
         self.program.copy_images(&mut self.images);
@@ -619,119 +849,13 @@ impl<C: MonotonicClock, I: ProcessIo, K: ModuleCode, H: CompiledHold, R: CycleRe
         self.program.reset_task_timing(now);
     }
 
-    /// The names are found in the image's symbol table before anything changes. A restart restarts
-    /// the program at `restart_at`, as the conformance runner's kernel restarts it, and installs the
-    /// next generation. The scan runs without hooks, so no driver, observer or capture of the
-    /// retained values takes part, and the outputs it publishes stay in the output image; a step
-    /// that runs a program instance runs its body by the number its root symbol carries.
     fn step(
         &mut self,
         request: &StepRequest,
         restart_at: Duration,
         deadline: Option<MonotonicInstant>,
     ) -> Result<StepOutcome, StepRefusal> {
-        let image = self.program.image();
-        let find = |name: &SmolStr| {
-            image
-                .find_variable(name)
-                .map_err(|error| StepRefusal::name(name, error.to_string()))
-        };
-        let inputs = request
-            .inputs
-            .iter()
-            .map(|(name, value)| Ok((name, find(name)?, value)))
-            .collect::<Result<Vec<_>, StepRefusal>>()?;
-        let watch = request
-            .watch
-            .iter()
-            .map(|name| Ok((name, find(name)?)))
-            .collect::<Result<Vec<_>, StepRefusal>>()?;
-        let run = request
-            .run
-            .as_ref()
-            .map(|name| {
-                image
-                    .find_program_instance(name)
-                    .ok_or_else(|| StepRefusal::name(name, "names no program instance"))
-            })
-            .transpose()?;
-        if let Some(mode) = request.restart {
-            let generation = self
-                .generation
-                .next()
-                .ok_or(StepRefusal::Restart(RuntimeError::Overflow))?;
-            match mode {
-                RestartMode::Cold => self.program.cold_start(restart_at),
-                RestartMode::Warm => self.program.warm_start(restart_at),
-            }
-            .map_err(StepRefusal::Restart)?;
-            self.generation = generation;
-            self.fault = None;
-        }
-        for (name, symbol, value) in inputs {
-            self.program
-                .write_symbol(symbol, value)
-                .map_err(|error| StepRefusal::write(name, &error))?;
-        }
-        for (text, address, value) in &request.direct_inputs {
-            self.program
-                .write_address(address, value.clone())
-                .map_err(|error| StepRefusal::write(text, &error))?;
-        }
-        self.now = request.time;
-        let mut error = match run {
-            Some(instance) if request.io => {
-                self.program.run_instance_with_io(instance, request.time)
-            }
-            Some(instance) => self.program.run_instance(instance, request.time),
-            None => self.program.scan(request.time, &mut NoHooks),
-        }
-        .err();
-        if error.is_none() && deadline.is_some_and(|deadline| self.clock.now() > deadline) {
-            error = Some(RuntimeError::ExecutionTimeout);
-        }
-        self.program.copy_images(&mut self.images);
-        let program = &self.program;
-        let values = watch
-            .into_iter()
-            .map(|(name, symbol)| {
-                program
-                    .read_symbol(symbol)
-                    .map(|value| (name.clone(), value))
-                    .map_err(|error| StepRefusal::read(name, &error))
-            })
-            .collect::<Result<Vec<_>, _>>()?;
-        let direct = request
-            .watch_direct
-            .iter()
-            .map(|(text, address)| {
-                program
-                    .read_address(address)
-                    .map(|value| (text.clone(), value))
-                    .map_err(|error| StepRefusal::read(text, &error))
-            })
-            .collect::<Result<Vec<_>, _>>()?;
-        let error_at = error.as_ref().and_then(|_| fault_at(&self.program));
-        let assertion = error.as_ref().and_then(|_| self.program.failed_assertion());
-        // The Rust POU records the step's calls left, which a bench on a device reads from the
-        // reply (specification 48 RU-48).
-        let rust_pous = (0u32..)
-            .zip(self.program.rust_times())
-            .map(|(pou, time)| RustPouStats {
-                name: SmolStr::new(self.program.rust_pou_name(pou).unwrap_or_default()),
-                budget_ns: time.budget_ns,
-                longest_ns: time.longest_ns,
-                over_budget: time.over,
-            })
-            .collect();
-        Ok(StepOutcome {
-            values,
-            direct,
-            error,
-            error_at,
-            assertion,
-            rust_pous,
-        })
+        self.step_from(request, restart_at, deadline, &mut |_| {})
     }
 
     fn generation(&self) -> Generation {
@@ -758,9 +882,21 @@ impl<C: MonotonicClock, I: ProcessIo, K: ModuleCode, H: CompiledHold, R: CycleRe
         self.program.display_path(path)
     }
 
-    fn last_fault_site(&self) -> Option<(u32, u32)> {
-        let fault = self.program.last_fault();
-        Some((fault.code, fault.stmt))
+    fn raised_fault(&self) -> RaisedFault {
+        self.library_fault
+            .unwrap_or_else(|| self.program.raised_fault())
+    }
+
+    fn faulted(&self) -> bool {
+        self.fault.is_some()
+    }
+
+    fn operations(&self) -> Option<&Operations> {
+        Some(&self.library)
+    }
+
+    fn operations_mut(&mut self) -> Option<&mut Operations> {
+        Some(&mut self.library)
     }
 
     /// The program's memory between scans, with the sources of its statement table, once the loop
@@ -775,141 +911,19 @@ impl<C: MonotonicClock, I: ProcessIo, K: ModuleCode, H: CompiledHold, R: CycleRe
     }
 }
 
-/// The task phases of one scan, forwarded to the loop's observer with the image's task numbered as
-/// the cycle's [`ResourceCycle::tasks`] number it. The first error the observer returns ends the
-/// forwarding and fails the scan once the program returns. With the platform's allocator count,
-/// it counts the observer's own operations, which are not the program's.
-struct TaskPhases<'h, 'o, H> {
-    observer: &'h mut (dyn CycleHooks + 'o),
-    now: Duration,
-    images: &'h FlatImages,
-    task_index: &'h [Option<usize>],
-    error: Option<RuntimeError>,
-    operations: Option<fn() -> u32>,
-    observer_operations: u32,
-    debug: &'h debug::CompiledDebug<H>,
-    clock: &'h dyn MonotonicClock,
-}
-
-impl<H> TaskPhases<'_, '_, H> {
-    /// Forwards the phase of image task `task`: `phase` of its index among the cycle's tasks, or
-    /// `background` for the image's background task, which runs the programs outside every task.
-    fn forward(
-        &mut self,
-        task: usize,
-        phase: impl FnOnce(usize) -> CyclePhase,
-        background: Option<CyclePhase>,
-    ) {
-        let phase = match self.task_index.get(task) {
-            Some(Some(index)) => phase(*index),
-            Some(None) => match background {
-                Some(phase) => phase,
-                None => return,
-            },
-            None => return,
-        };
-        self.report(phase);
-    }
-
-    /// Reports `phase` to the observer, unless an earlier phase failed the scan; the observer's
-    /// allocations are counted apart from the program's.
-    fn report(&mut self, phase: CyclePhase) {
-        if self.error.is_some() {
-            return;
-        }
-        let before = self.operations.map(|operations| operations());
-        let result = self
-            .observer
-            .on_compiled_phase(phase, self.now, self.images);
-        if let Some((before, after)) = before.zip(self.operations.map(|operations| operations())) {
-            self.observer_operations = self
-                .observer_operations
-                .wrapping_add(after.wrapping_sub(before));
-        }
-        if let Err(error) = result {
-            self.error = Some(error);
-        }
-    }
-}
-
-impl<H: CompiledHold> ScanHooks for TaskPhases<'_, '_, H> {
-    fn task_overrun(&mut self, task: usize, missed: u64) {
-        self.forward(
-            task,
-            |index| CyclePhase::TaskOverrun { index, missed },
-            None,
-        );
-    }
-
-    fn task_started(&mut self, task: usize) {
-        self.forward(
-            task,
-            CyclePhase::TaskStart,
-            Some(CyclePhase::BackgroundStart),
-        );
-    }
-
-    fn task_finished(&mut self, task: usize) {
-        self.forward(task, CyclePhase::TaskEnd, Some(CyclePhase::BackgroundEnd));
-    }
-
-    fn program_started(&mut self, entry: usize) {
-        self.report(CyclePhase::ProgramStart(entry));
-    }
-
-    fn program_finished(&mut self, entry: usize) {
-        self.report(CyclePhase::ProgramEnd(entry));
-    }
-
-    /// A task's boundary reaches the observer as the access point `TaskStart` or `TaskEnd` of the
-    /// task's number among the cycle's tasks, `None` for the image's background task (specification
-    /// 44 §13.3), unless an earlier phase failed the scan; the observer's allocations are counted
-    /// apart from the program's.
-    fn task_boundary(
-        &mut self,
-        task: usize,
-        start: bool,
-        variables: &mut dyn CompiledVariables,
-    ) -> Result<(), RuntimeError> {
-        if self.error.is_some() {
-            return Ok(());
-        }
-        let Some(index) = self.task_index.get(task).copied() else {
-            return Ok(());
-        };
-        let point = if start {
-            CompiledAccessPoint::TaskStart(index)
-        } else {
-            CompiledAccessPoint::TaskEnd(index)
-        };
-        let before = self.operations.map(|operations| operations());
-        let result = self.observer.on_compiled_access(point, self.now, variables);
-        if let Some((before, after)) = before.zip(self.operations.map(|operations| operations())) {
-            self.observer_operations = self
-                .observer_operations
-                .wrapping_add(after.wrapping_sub(before));
-        }
-        result
-    }
-
-    /// A statement whose bit is set stops (specification 44 §13.2): the debugger decides there,
-    /// and holds the scan while the loop serves the link. The Live Values queued during a hold
-    /// reach the program when it ends, before the statement runs, as at a cycle start; the
-    /// statements are then armed as the debugger gives them for the rest of the scan.
-    fn on_stop(&mut self, stop: &mut Stop<'_>) -> Result<(), RuntimeError> {
-        if self.debug.at_stop(stop, self.clock)? {
-            self.observer
-                .on_compiled_access(CompiledAccessPoint::HoldEnd, self.now, stop)?;
-        }
-        self.debug.arm_stop(stop);
-        Ok(())
-    }
-}
-
 mod change;
 mod debug;
 #[cfg(test)]
+mod library_change_tests;
+#[cfg(test)]
+mod library_tests;
+#[cfg(test)]
+mod lifecycle_tests;
+#[cfg(test)]
 mod loop_tests;
+#[cfg(test)]
+mod operation_tests;
+mod phases;
 #[cfg(test)]
 mod retain_tests;
 #[cfg(test)]

@@ -862,6 +862,13 @@ These rules describe the DAP/session product boundary. Internal helper success,
 source-text inspection, or a fabricated fallback for an unknown thread does
 not establish this contract.
 
+#### The adapter's log
+
+The adapter logs to standard error, its own events at `INFO`; `RUST_LOG` adds directives as
+tracing's `EnvFilter` reads them. A line that cannot be written is dropped, and the thread that wrote
+it goes on: an editor closes the pipe when a session ends, while the adapter still ends the simulator
+and its links.
+
 ### Managed Runtime Debug Mutation and Active Reload
 
 Managed-local and attached debugging SHALL preserve these mutation and reload

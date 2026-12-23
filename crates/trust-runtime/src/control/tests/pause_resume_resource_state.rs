@@ -188,6 +188,33 @@ fn healthy_resource_keeps_today_replies_and_scheduler_commands_in_both_modes() {
 }
 
 #[test]
+fn a_resume_ends_the_schedulers_pause_in_both_modes() {
+    // Specification 11 §6.9: `resume` ends the resource scheduler's pause and a debugger hold in either
+    // control mode. A program started paused (§6.8) is paused by the scheduler in debug mode too, and its
+    // pause waits in the scheduler's queue while the resource is still Ready. Catches a debug-mode `resume`
+    // that asks only the debugger: it answered `running`, and no scan ever ran (0.48.0, checklist G943).
+    use crate::config::ControlMode;
+    use crate::scheduler::{ResourceCommand, ResourceState};
+    for mode in [ControlMode::Production, ControlMode::Debug] {
+        for scheduler in [ResourceState::Ready, ResourceState::Paused] {
+            let label = format!("{mode:?}, {scheduler:?}");
+            let (state, cmd_rx) = resource_state_fixture(mode, scheduler);
+            let resumed = handle_request_value(json!({"id": 1, "type": "resume"}), &state, None);
+            assert_eq!(
+                resumed.result,
+                Some(json!({"status": "running"})),
+                "{label}: {:?}",
+                resumed.error
+            );
+            assert!(
+                matches!(cmd_rx.try_recv(), Ok(ResourceCommand::Resume)),
+                "{label}: the scheduler is asked to resume"
+            );
+        }
+    }
+}
+
+#[test]
 fn restart_and_reload_follow_the_scan_thread_state() {
     // Spec 11 section 6.6: a faulted resource takes a restart request, because its scan thread is
     // alive in the faulted wait. Decision Q11 on computers (18 October 2026), specification 34
@@ -267,6 +294,13 @@ fn restart_and_reload_follow_the_scan_thread_state() {
             response.error
         );
     }
+    // The scan thread's call can return after a request found the resource hung. Its refusal still
+    // names what did not return.
+    let returned = trust_runtime_services::resource::replies::hung_refusal(1, &stopped);
+    assert_eq!(
+        returned.error.as_deref(),
+        Some("resource scan thread did not return; the runtime process must be restarted")
+    );
     assert!(
         hung_rx.try_recv().is_err(),
         "a hung reload sends no scheduler command"
@@ -275,5 +309,30 @@ fn restart_and_reload_follow_the_scan_thread_state() {
         hung.pending_restart.lock().ok().and_then(|guard| *guard),
         None,
         "a refused restart leaves no pending request"
+    );
+}
+
+#[test]
+fn a_resume_after_the_mode_changed_ends_a_pause_that_still_waits() {
+    // Specification 11 §6.9: a production `pause` waits in the scheduler's queue, `config.set` changes the
+    // control mode to debug, and `resume` comes before the scan has taken the pause. Catches a resume that
+    // reads the resource's state alone, `running`: it would release the debugger only, and the program
+    // would stop when the scan takes the pause.
+    use crate::config::ControlMode;
+    use crate::scheduler::{ResourceCommand, ResourceState};
+    let (state, cmd_rx) = resource_state_fixture(ControlMode::Production, ResourceState::Running);
+    let paused = handle_request_value(json!({"id": 1, "type": "pause"}), &state, None);
+    assert_eq!(paused.result, Some(json!({"status": "paused"})));
+
+    *state.control_mode.lock().expect("control mode lock") = ControlMode::Debug;
+    debugger_pause(&state.debug);
+    let resumed = handle_request_value(json!({"id": 2, "type": "resume"}), &state, None);
+    assert_eq!(resumed.result, Some(json!({"status": "running"})));
+    assert!(!debugger_holds(&state.debug));
+    let sent: Vec<ResourceCommand> = cmd_rx.try_iter().collect();
+    assert!(
+        matches!(sent[..], [ResourceCommand::Pause, ResourceCommand::Resume]),
+        "{} commands",
+        sent.len()
     );
 }

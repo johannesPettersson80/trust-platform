@@ -138,6 +138,41 @@ fn refusals(root: &std::path::Path) -> Vec<String> {
 }
 
 #[test]
+fn both_writers_of_the_bindings_require_the_project_lock() {
+    // RU-39 requires the same build lock for an image and for declarations. An unusable lock
+    // must stop each before generation, even when the image has its own temporary work folder.
+    use crate::native::{
+        build_project_with_language, write_bindings_with_language, Options, Target, Toolchain,
+        BUILD_LOCK_FILE,
+    };
+    let root = project(&format!("{MANIFEST}{BINDINGS}"), &lib(""));
+    std::fs::create_dir_all(root.join(BUILD_LOCK_FILE)).expect("a directory in place of the lock");
+    let language = trust_hir::Dialect::Iec;
+    let toolchain = Toolchain {
+        rustc: root.join("unused"),
+        linker: root.join("unused"),
+        libraries: root.clone(),
+        version: String::new(),
+        cargo: None,
+        sdk: None,
+        macros: None,
+        vendor: None,
+        cargo_home: root.clone(),
+    };
+    let options = Options {
+        target: Target::Rv32imac,
+        hooks: true,
+    };
+    let work = root.join("temp");
+    let image = build_project_with_language(&root, &[], &[], &options, language, &toolchain, &work);
+    let declarations = write_bindings_with_language(&root, &[], language);
+    for result in [image.map(|_| ()), declarations] {
+        let error = result.expect_err("the lock cannot be taken").to_string();
+        assert!(error.starts_with("lock the build of "), "{error}");
+    }
+}
+
+#[test]
 fn a_crate_that_calls_structured_text_names_its_bindings() {
     // RU-39: the reader gives the Structured Text the crate calls, and refuses a crate that writes
     // `st::` without the bindings in [dependencies], naming the line to add, as RU-08's refusals

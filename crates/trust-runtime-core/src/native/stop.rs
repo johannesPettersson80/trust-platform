@@ -10,12 +10,14 @@ use core::cell::Cell;
 use trust_plc_abi::kernel::{self as abi_kernel, StopSink};
 use trust_plc_abi::{Cx, FaultCode};
 
-use super::image::{Image, StmtRecord};
+use super::image::{Image, StmtRecord, BIND_TIME_MILLIS};
 use super::memory::{pou_symbol, Place, ProgramMemory, StopFrame};
-use super::program::ScanHooks;
+use super::program::bound::{written_slot, FlatWrite, HeldImages};
+use super::program::{Binding, ScanHooks};
+use super::variables::bound_size;
 use crate::error::RuntimeError;
 use crate::io_address::IoAddress;
-use crate::io_image::write_flat_image;
+use crate::io_image::{hierarchical_slot, write_flat_image};
 use crate::memory::IoArea;
 use crate::value::Value;
 
@@ -25,11 +27,22 @@ pub struct Stop<'s> {
     cx: &'s mut Cx,
     image: Image<'s>,
     bits: &'s [Cell<u8>],
+    images: HeldImages<'s>,
 }
 
 impl<'s> Stop<'s> {
-    pub(super) fn new(cx: &'s mut Cx, image: Image<'s>, bits: &'s [Cell<u8>]) -> Self {
-        Self { cx, image, bits }
+    pub(super) fn new(
+        cx: &'s mut Cx,
+        image: Image<'s>,
+        bits: &'s [Cell<u8>],
+        images: HeldImages<'s>,
+    ) -> Self {
+        Self {
+            cx,
+            image,
+            bits,
+            images,
+        }
     }
 
     /// The id of the held statement (specification 44 §5.9).
@@ -124,29 +137,158 @@ impl Stop<'_> {
         })
     }
 
-    /// The process images of a held scan are the areas the module reads (`%I`, sampled before the
-    /// scan), writes (`%Q`, published after it) and shares (`%M`).
+    /// Writes `value` at the process-image `address` of the held scan, whose images are the areas
+    /// that it sampled its inputs into (`%I`), publishes its outputs from (`%Q`) and shares (`%M`):
+    /// into its area, an input also where the next scan samples it, and into every variable bound
+    /// to what it wrote, so that the statements after the hold read it (specification 44 §13.2).
     fn write_held_image(&self, address: &IoAddress, value: Value) -> Result<(), RuntimeError> {
+        let Some(write) = FlatWrite::at(address)? else {
+            return self.write_held_slot(address, value);
+        };
         let area = match address.area {
             IoArea::Input => trust_plc_abi::AREA_INPUTS,
             IoArea::Output => trust_plc_abi::AREA_OUTPUTS,
             IoArea::Memory => trust_plc_abi::AREA_MARKERS,
         };
+        let outside =
+            || RuntimeError::IoAddress("the address lies outside the program's image".into());
         let len = abi_kernel::area_address(self.cx, area).map_or(0, |(_, len)| len);
         let mut bytes = alloc::vec![0u8; len];
         if !abi_kernel::read_area(self.cx, area, 0, &mut bytes) {
-            return Err(RuntimeError::IoAddress(
-                "the address lies outside the program's image".into(),
-            ));
+            return Err(outside());
         }
         write_flat_image(&mut bytes, address, value)?;
-        if abi_kernel::write_area(self.cx, area, 0, &bytes) {
-            Ok(())
-        } else {
-            Err(RuntimeError::IoAddress(
-                "the address lies outside the program's image".into(),
-            ))
+        for binding in self.images.bindings {
+            if write.reaches(binding) {
+                self.check_held(binding, bytes.get(binding.byte as usize..).unwrap_or(&[]))?;
+            }
         }
+        if !abi_kernel::write_area(self.cx, area, 0, &bytes) {
+            return Err(outside());
+        }
+        if address.area == IoArea::Input {
+            for index in write.bytes.clone() {
+                if let Some((sampled, byte)) = self.images.inputs.get(index).zip(bytes.get(index)) {
+                    sampled.set(*byte);
+                }
+            }
+        }
+        for binding in self.images.bindings {
+            if write.reaches(binding) {
+                self.sample_held(binding, bytes.get(binding.byte as usize..).unwrap_or(&[]));
+            }
+        }
+        Ok(())
+    }
+
+    /// Writes `value` at the hierarchical `address`: into its slot, which the next scan samples an
+    /// input from, and into the variables bound there.
+    fn write_held_slot(&self, address: &IoAddress, value: Value) -> Result<(), RuntimeError> {
+        let slot = hierarchical_slot(self.images.hierarchical_keys, address)?;
+        let start = slot.start;
+        let cells = self.images.hierarchical.get(slot).unwrap_or(&[]);
+        let held: Vec<u8> = cells.iter().map(Cell::get).collect();
+        let written = written_slot(&held, address, value)?;
+        for binding in self.images.bindings {
+            if binding.hierarchical && binding.byte as usize == start {
+                self.check_held(binding, &written)?;
+            }
+        }
+        for (cell, byte) in cells.iter().zip(written) {
+            cell.set(byte);
+        }
+        for binding in self.images.bindings {
+            if binding.hierarchical && binding.byte as usize == start {
+                self.sample_held(binding, &written);
+            }
+        }
+        Ok(())
+    }
+
+    /// A refusal must leave the image and every variable as the held statement found them.
+    fn check_held(&self, binding: &Binding, bytes: &[u8]) -> Result<(), RuntimeError> {
+        if binding.image != 2 {
+            binding.check_declared(self, self.images.enum_values, bytes)?;
+        }
+        if binding.image == 1 {
+            binding.check_finite(bytes)?;
+        }
+        Ok(())
+    }
+
+    /// Gives the variable of `binding` the value that the first bytes of `image` hold, as a scan's
+    /// sample does.
+    fn sample_held(&self, binding: &Binding, image: &[u8]) {
+        let mut bytes = [0u8; 8];
+        let count = binding.image_bytes().min(image.len());
+        bytes[..count].copy_from_slice(&image[..count]);
+        let (value, length) = binding.taken(bytes);
+        self.write_held_area(binding.area, binding.offset as usize, &value[..length]);
+    }
+
+    /// What the next scan samples, including the bits beside a written bit of an overlay.
+    fn held_bytes(&self, binding: &Binding) -> [u8; 8] {
+        let start = binding.byte as usize;
+        let mut bytes = [0; 8];
+        let out = &mut bytes[..binding.image_bytes()];
+        let cells = if binding.hierarchical {
+            self.images.hierarchical
+        } else if binding.image == 1 {
+            self.images.inputs
+        } else {
+            self.read_area(binding.image, start, out);
+            return bytes;
+        };
+        if let Some(held) = cells.get(start..start + out.len()) {
+            for (byte, cell) in out.iter_mut().zip(held) {
+                *byte = cell.get();
+            }
+        }
+        bytes
+    }
+
+    /// A named write at a stop must reach both the held statement and the next input sample.
+    fn publish_held(&self, place: Place, type_index: u32) -> Result<(), RuntimeError> {
+        let Place::Area { area, offset } = place else {
+            return Ok(());
+        };
+        let (size, bit) = bound_size(&self.image, type_index)?;
+        let bytes = offset..offset.saturating_add(size);
+        let bound = self
+            .images
+            .bindings
+            .iter()
+            .filter(|binding| binding.image != 2 && binding.covered_by(area, &bytes));
+        if bound.clone().any(|binding| binding.exceeds_millis(self)) {
+            for binding in bound.filter(|binding| binding.codec == BIND_TIME_MILLIS) {
+                self.sample_held(binding, &self.held_bytes(binding));
+            }
+            return Err(RuntimeError::Overflow);
+        }
+        for binding in bound {
+            let previous = if binding.width == 0 || bit.is_some() {
+                self.held_bytes(binding)[0]
+            } else {
+                0
+            };
+            let (value, length) = binding.encoded(self, previous, bit)?;
+            let start = binding.byte as usize;
+            let cells = if binding.hierarchical {
+                self.images.hierarchical
+            } else {
+                self.write_held_area(binding.image, start, &value[..length]);
+                if binding.image != 1 {
+                    continue;
+                }
+                self.images.inputs
+            };
+            if let Some(held) = cells.get(start..start + length) {
+                for (cell, byte) in held.iter().zip(value) {
+                    cell.set(byte);
+                }
+            }
+        }
+        Ok(())
     }
 }
 
@@ -177,6 +319,10 @@ impl ProgramMemory for Stop<'_> {
 
     fn write_image(&mut self, address: &IoAddress, value: Value) -> Result<(), RuntimeError> {
         self.write_held_image(address, value)
+    }
+
+    fn hold_bound(&mut self, place: Place, type_index: u32) -> Result<(), RuntimeError> {
+        self.publish_held(place, type_index)
     }
 }
 
@@ -213,6 +359,10 @@ impl ProgramMemory for &Stop<'_> {
     fn write_image(&mut self, address: &IoAddress, value: Value) -> Result<(), RuntimeError> {
         self.write_held_image(address, value)
     }
+
+    fn hold_bound(&mut self, place: Place, type_index: u32) -> Result<(), RuntimeError> {
+        self.publish_held(place, type_index)
+    }
 }
 
 /// Sets the bit of every statement `wanted` takes, every bit when `every` is set, and clears the
@@ -242,12 +392,13 @@ pub(super) struct HeldScan<'h, 'i> {
     pub(super) hooks: &'h mut dyn ScanHooks,
     pub(super) image: Image<'i>,
     pub(super) bits: &'h [Cell<u8>],
+    pub(super) images: HeldImages<'h>,
     pub(super) error: Option<RuntimeError>,
 }
 
 impl StopSink for HeldScan<'_, '_> {
     fn stop(&mut self, cx: &mut Cx, _stmt: u32) -> u32 {
-        let mut stop = Stop::new(cx, self.image, self.bits);
+        let mut stop = Stop::new(cx, self.image, self.bits, self.images);
         match self.hooks.on_stop(&mut stop) {
             Ok(()) => 0,
             Err(error) => {

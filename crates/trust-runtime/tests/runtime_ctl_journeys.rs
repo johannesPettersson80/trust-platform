@@ -586,12 +586,21 @@ fn stopped_faulted_runtime_exits_with_status_one() {
 /// start_paused = true`, start the program paused: `status` reports paused and no scan runs, so
 /// `io-read` has no snapshot, for longer than six of the counter's 50 ms periods; `resume` then
 /// starts the scans and the counter counts. Catches the flag or the setting ignored (a snapshot
-/// at once) and a pause that `resume` cannot end.
+/// at once) and a pause that `resume` cannot end, as in the control mode `debug`, where `resume` asked
+/// only the debugger (checklist G943).
 #[test]
 fn play_paused_and_start_paused_hold_before_the_first_scan() {
-    for (flag, setting) in [(true, false), (false, true)] {
+    for (flag, setting, mode) in [
+        (true, false, "production"),
+        (false, true, "production"),
+        (true, false, "debug"),
+        (false, true, "debug"),
+    ] {
+        let case = format!("flag {flag}, setting {setting}, mode {mode}");
         // `resume`, which ends the pause, is a debug operation (specification 11 §6.8).
-        let mut example = ExampleRuntime::new("memory_marker_counter").debug_enabled(true);
+        let mut example = ExampleRuntime::new("memory_marker_counter")
+            .mode(mode)
+            .debug_enabled(true);
         if flag {
             example = example.play_arg("--paused");
         }
@@ -603,14 +612,10 @@ fn play_paused_and_start_paused_hold_before_the_first_scan() {
             runtime.status().state == "paused"
         });
         hold_for(Duration::from_millis(300));
-        assert_eq!(
-            runtime.status().state,
-            "paused",
-            "flag {flag}, setting {setting}"
-        );
+        assert_eq!(runtime.status().state, "paused", "{case}");
         assert!(
             runtime.snapshot().is_none(),
-            "no scan ran before resume (flag {flag}, setting {setting})"
+            "no scan ran before resume ({case})"
         );
 
         runtime.ctl_ok(&["resume"]);

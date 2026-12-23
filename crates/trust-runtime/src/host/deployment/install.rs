@@ -2,7 +2,9 @@
 //! running one and changing its program to it, over any control endpoint (specification 11, 6.8.1;
 //! specification 34, sections 11.2, 11.3 and PORT-05).
 //!
-//! The upload is `transfer.begin` and one `transfer.part` for each part of the program; then
+//! Before the upload, what the program needs is checked against what the runtime implements, so that
+//! a program which the runtime would refuse for it is not sent (`needs`). The upload is
+//! `transfer.begin` and one `transfer.part` for each part of the program; then
 //! `program.install` installs a container, or `bytecode.reload` changes the running program to an
 //! image. Every request goes through the shared control client, so the same code installs through
 //! a chip's serial port, a Unix socket and loopback TCP, for `trust-runtime ctl install` and for
@@ -18,6 +20,11 @@ use sha2::{Digest, Sha256};
 use trust_runtime_client::{ControlClient, ControlError};
 
 use super::clients::ProjectClients;
+
+#[path = "needs.rs"]
+mod needs;
+#[cfg(test)]
+pub(crate) use needs::tests::small_image;
 
 /// The longest part of an upload (specification 34, PORT-05): every part but the last has the
 /// size that `transfer.begin` names, and a full part's base64 fits a chip's frame.
@@ -77,12 +84,14 @@ pub struct Upload {
 /// Uploads the program container `container` and installs it (`program.install`) with `project`, the
 /// clients and the allowed addresses of its project, waiting `install_wait` for the install's reply
 /// and `reply_wait` for every other reply. With `accept_broken_bindings` it installs a program that
-/// breaks bindings of the runtime's HMI. When a step after `transfer.begin` fails, the upload is
-/// freed on the runtime and the first failure is the result.
+/// breaks bindings of the runtime's HMI. A program that needs what the runtime does not implement is
+/// refused before the upload (specification 34 §5.1.1). When a step after `transfer.begin` fails, the
+/// upload is freed on the runtime and the first failure is the result.
 ///
 /// # Errors
 ///
-/// The link fails, the runtime refuses a step, or a reply does not say what the step needs.
+/// The program needs what the runtime lacks, the link fails, the runtime refuses a step, or a reply
+/// does not say what the step needs.
 pub fn program(
     client: &mut ControlClient,
     container: &[u8],
@@ -91,6 +100,7 @@ pub fn program(
     reply_wait: Duration,
     install_wait: Duration,
 ) -> anyhow::Result<Installed> {
+    needs::check_container(client, container)?;
     uploaded(client, container, reply_wait, |client, transfer| {
         commit(
             client,
@@ -107,18 +117,21 @@ pub fn program(
 /// (`bytecode.reload`, specification 34 §11.3), waiting `change_wait` for the change's reply and
 /// `reply_wait` for every other reply. A runtime with a program store installs the changed
 /// program, which a start after a stop then runs; the result says what became of it. A program
-/// that breaks bindings of the runtime's HMI is refused. When a step after `transfer.begin`
+/// that breaks bindings of the runtime's HMI is refused, and one that needs what the runtime does not
+/// implement before the upload (specification 34 §5.1.1). When a step after `transfer.begin`
 /// fails, the upload is freed on the runtime and the first failure is the result.
 ///
 /// # Errors
 ///
-/// The link fails, the runtime refuses a step, or its reply does not say that the program changed.
+/// The program needs what the runtime lacks, the link fails, the runtime refuses a step, or its reply
+/// does not say that the program changed.
 pub fn online_change(
     client: &mut ControlClient,
     image: &[u8],
     reply_wait: Duration,
     change_wait: Duration,
 ) -> anyhow::Result<ChangeKept> {
+    needs::check_image(client, image)?;
     uploaded(client, image, reply_wait, |client, transfer| {
         client.set_timeout(change_wait)?;
         let reply = client

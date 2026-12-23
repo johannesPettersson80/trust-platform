@@ -1,3 +1,52 @@
+/// The OPC UA type of the values that a compiled program's variable of `shape` holds, as
+/// [`map_iec_value`] gives it for a value; none for a type whose values no OPC UA point takes.
+#[must_use]
+pub fn map_iec_shape(
+    shape: &trust_runtime_core::native::memory::TypeShape,
+) -> Option<OpcUaDataType> {
+    use trust_runtime_core::native::image::type_kind as kind;
+    use trust_runtime_core::native::memory::TypeShape;
+    let kind = match shape {
+        TypeShape::Elementary(kind) | TypeShape::Subrange(kind) => *kind,
+        TypeShape::Text { .. } | TypeShape::Enumeration { .. } => {
+            return Some(OpcUaDataType::String)
+        }
+        _ => return None,
+    };
+    match kind {
+        kind::BOOL => Some(OpcUaDataType::Boolean),
+        kind::SINT | kind::INT => Some(OpcUaDataType::Int16),
+        kind::USINT | kind::BYTE | kind::UINT | kind::WORD => Some(OpcUaDataType::UInt16),
+        kind::DINT => Some(OpcUaDataType::Int32),
+        kind::UDINT | kind::DWORD => Some(OpcUaDataType::UInt32),
+        kind::LINT => Some(OpcUaDataType::Int64),
+        kind::ULINT | kind::LWORD => Some(OpcUaDataType::UInt64),
+        kind::REAL => Some(OpcUaDataType::Float),
+        kind::LREAL => Some(OpcUaDataType::Double),
+        kind::CHAR | kind::WCHAR => Some(OpcUaDataType::String),
+        _ => None,
+    }
+}
+
+/// Whether a client's point of the type `data_type` binds a variable of `shape`: the type is the one
+/// that [`map_iec_shape`] gives, or the 8-bit one of an 8-bit variable.
+fn point_fits_shape(
+    data_type: OpcUaDataType,
+    shape: &trust_runtime_core::native::memory::TypeShape,
+) -> bool {
+    use trust_runtime_core::native::image::type_kind as kind;
+    use trust_runtime_core::native::memory::TypeShape;
+    let own = match shape {
+        TypeShape::Elementary(kind) | TypeShape::Subrange(kind) => Some(*kind),
+        _ => None,
+    };
+    match data_type {
+        OpcUaDataType::SByte => own == Some(kind::SINT),
+        OpcUaDataType::Byte => own == Some(kind::USINT) || own == Some(kind::BYTE),
+        _ => map_iec_shape(shape) == Some(data_type),
+    }
+}
+
 #[must_use]
 pub fn map_iec_value(value: &Value) -> Option<OpcUaValue> {
     match value {

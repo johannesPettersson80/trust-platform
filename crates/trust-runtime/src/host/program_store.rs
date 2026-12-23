@@ -529,6 +529,8 @@ fn admit(dir: &Path, program: &[u8]) -> Result<(), StoreError> {
         ));
     }
     write_program_record(dir, program)?;
+    // Its next start runs with this configuration, whose needs that start checks too.
+    crate::components::admit(super::project_configuration(dir)?.needs())?;
     crate::native::admit_on_this_computer(program).map_err(|error| refused(error.to_string()))
 }
 

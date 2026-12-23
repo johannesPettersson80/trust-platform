@@ -22,8 +22,8 @@
 use smol_str::SmolStr;
 use trust_plc_abi as abi;
 
-use super::model::{retained, Model};
-use super::types::{Kind, Ty};
+use super::model::{program_variables, retained, Model};
+use super::types::{elements, indices, Kind, Ty};
 use crate::RetainPolicy;
 
 /// A retained variable: its checkpoint key, its area, its offset in the area and its type.
@@ -106,14 +106,7 @@ pub(super) fn retain_map(model: &mut Model<'_>) -> Vec<Retained> {
     for (name, program) in &instances {
         let p_offset = model.area_p.field(name).map_or(0, |field| field.offset);
         let r_offset = model.area_r.field(name).map_or(0, |field| field.offset);
-        let variables: Vec<(SmolStr, RetainPolicy)> = model.program_types[*program]
-            .def
-            .vars
-            .iter()
-            .filter(|var| !var.external)
-            .map(|var| (var.name.clone(), var.retain))
-            .collect();
-        for (variable, policy) in variables {
+        for (variable, var) in program_variables(model.program_types[*program].def) {
             // An edge-qualified input's hidden trigger follows it, retained as it is.
             let trigger = super::types::edge_trigger_name(&variable);
             for name_in_program in [variable, trigger] {
@@ -133,7 +126,7 @@ pub(super) fn retain_map(model: &mut Model<'_>) -> Vec<Retained> {
                 let place = Place {
                     area,
                     offset: base + offset,
-                    holder: retained(policy) || in_retain,
+                    holder: retained(var.retain) || in_retain,
                 };
                 let path = Path::holder(format!("{PROGRAM_INSTANCE}{name}/{member_name}"));
                 value(model, &mut map, &path, place, ty);
@@ -202,32 +195,10 @@ fn value(model: &mut Model<'_>, map: &mut Vec<Retained>, path: &Path, place: Pla
         Kind::Fb { .. } | Kind::StdFb(_) => instance(model, map, &path.members(), place, ty),
         Kind::Array { elem, dims } => {
             let stride = model.types.info(elem).size;
-            let mut indexes: Vec<i64> = dims.iter().map(|(lower, _)| *lower).collect();
-            let mut offset = place.offset;
-            loop {
-                let element = path.then(&format!(
-                    "[{}]",
-                    indexes
-                        .iter()
-                        .map(i64::to_string)
-                        .collect::<Vec<_>>()
-                        .join(",")
-                ));
+            for position in 0..elements(&dims) {
+                let element = path.then(&format!("[{}]", indices(&dims, position)));
+                let offset = place.offset + position * stride;
                 value(model, map, &element, Place { offset, ..place }, elem);
-                offset += stride;
-                // The next index, the last dimension fastest.
-                let mut dimension = dims.len();
-                loop {
-                    if dimension == 0 {
-                        return;
-                    }
-                    dimension -= 1;
-                    if indexes[dimension] < dims[dimension].1 {
-                        indexes[dimension] += 1;
-                        break;
-                    }
-                    indexes[dimension] = dims[dimension].0;
-                }
             }
         }
         Kind::Struct { members } => {
@@ -281,18 +252,11 @@ fn instance(model: &mut Model<'_>, map: &mut Vec<Retained>, members: &str, place
             let Some(owner) = model.types.owner(&def) else {
                 return;
             };
-            let declared: Vec<(SmolStr, RetainPolicy)> = owner
+            let declared = owner
                 .params()
                 .iter()
                 .map(|param| (param.name.clone(), param.retain))
-                .chain(
-                    owner
-                        .vars()
-                        .iter()
-                        .filter(|var| !var.external)
-                        .map(|var| (var.name.clone(), var.retain)),
-                )
-                .collect();
+                .chain(owner.variables().map(|(name, var)| (name, var.retain)));
             for (name, policy) in declared {
                 let Some(member) = fields.iter().find(|member| {
                     member.via.is_empty() && member.name.eq_ignore_ascii_case(&name)
@@ -348,7 +312,7 @@ fn instance(model: &mut Model<'_>, map: &mut Vec<Retained>, members: &str, place
 
 /// Whether a variable declared with `policy` is retained in an instance whose holder is retained or
 /// not: its own qualifier decides, and without one the holder's does (IEC 61131-3 §6.5.6.2).
-fn kept(policy: RetainPolicy, holder: bool) -> bool {
+pub(super) fn kept(policy: RetainPolicy, holder: bool) -> bool {
     match policy {
         RetainPolicy::Retain | RetainPolicy::Persistent => true,
         RetainPolicy::NonRetain => false,

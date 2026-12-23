@@ -17,7 +17,7 @@ use trust_plc_abi::{RefValue, AREA_STACK};
 
 use super::image::{EntryKind, EntryRecord, Image, SymbolRecord, SYMBOL_INPUT};
 use super::memory::Place;
-use super::program::{Memory, ModuleCode, NativeProgram};
+use super::program::{ModuleCode, NativeProgram};
 use super::reflect::{resolve_path, type_implements, Located, PathError};
 use super::values::{damaged, holds_non_finite, Types};
 use super::variables::CompiledVariables;
@@ -34,6 +34,10 @@ pub const THIS_PART: &str = "THIS";
 /// the n-th input in the order of the inputs' offsets, their declaration order. Its name begins
 /// with `__`, as no identifier does, so that it is no input's name.
 pub const GIVEN_PART: &str = "__GIVEN";
+
+/// The refusal of a call on a device whose heap has no room for the copy that undoes it.
+const NO_ROOM_TO_UNDO: &str =
+    "the device has no memory left to keep the program's variables while the method runs";
 
 /// The refusal of a method that takes another parameter than an input whose value its call block
 /// holds.
@@ -311,8 +315,9 @@ impl<C: ModuleCode> NativeProgram<'_, C> {
     /// # Errors
     ///
     /// [`MethodCallError::Refused`], the program unchanged, while a scan runs, for an allowance of
-    /// 0, for an entry that is no tool entry, and for a call that used its allowance up;
-    /// [`MethodCallError::Fault`] for the fault the call ended with.
+    /// 0, for an entry that is no tool entry, on a device without memory for the copy that undoes the
+    /// call, and for a call that used its allowance up; [`MethodCallError::Fault`] for the fault the
+    /// call ended with.
     pub fn call_tool_entry(
         &mut self,
         entry: usize,
@@ -331,8 +336,11 @@ impl<C: ModuleCode> NativeProgram<'_, C> {
         }
         // What a call that uses its allowance up is undone to: every area but the stack, whose
         // block is the call's own.
-        let stack = usize::from(AREA_STACK) - 1;
-        let kept: Vec<Vec<u8>> = self.areas[..stack].iter().map(Memory::bytes).collect();
+        let kept = self.copied_areas().ok_or_else(|| {
+            MethodCallError::Refused(RuntimeError::InvalidConfig(SmolStr::new_static(
+                NO_ROOM_TO_UNDO,
+            )))
+        })?;
         match self.call_within(entry, u32::MAX, Duration::ZERO, now, allowance, None) {
             Ok(()) => Ok(allowance.saturating_sub(self.cx.budget)),
             Err(
@@ -341,8 +349,8 @@ impl<C: ModuleCode> NativeProgram<'_, C> {
                     ..
                 },
             ) => {
-                for (memory, bytes) in self.areas.iter_mut().zip(&kept) {
-                    memory.write(0, bytes);
+                for (memory, before) in self.areas.iter_mut().zip(kept) {
+                    *memory = before;
                 }
                 Err(MethodCallError::Refused(error))
             }

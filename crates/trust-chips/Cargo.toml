@@ -11,6 +11,8 @@ rust-version.workspace = true
 # dev-dependency only, so no firmware build ever resolves it.
 [dependencies]
 serde.workspace = true
+# The names of the runtime's components (specification 34 Appendix H.3).
+trust-runtime-core.workspace = true
 thiserror = { workspace = true, features = ["std"] }
 toml.workspace = true
 

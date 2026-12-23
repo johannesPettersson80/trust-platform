@@ -7,6 +7,8 @@ use alloc::vec::Vec;
 use smol_str::SmolStr;
 
 use super::image::{type_kind as kind, Image, ImageError, IoBindRecord, SymbolRecord, TypeRecord};
+use super::memory::unaliased_type;
+use super::values::{Types, MAX_TYPE_NESTING};
 use crate::io_image::{IoEnumBinding, IoValueCodec, PreparedIoBinding};
 use crate::stdlib::conversions::ConversionType;
 
@@ -63,6 +65,31 @@ pub fn symbol_codec(image: &Image<'_>, symbol: u32) -> IoValueCodec {
         })
 }
 
+/// The declared name and values of the enumeration that the variable whose symbol is `symbol` has as
+/// its type, or as its elements' type for an array, through aliases; none for any other variable. A
+/// protocol client's point gives and takes such a value by its number or its name (specification
+/// 11, the ADS and OPC UA clients).
+#[must_use]
+pub fn symbol_enumeration(image: &Image<'_>, symbol: u32) -> Option<IoEnumBinding> {
+    let symbol = image.table::<SymbolRecord>().ok()?.get(symbol)?;
+    type_enumeration(image, symbol.type_index)
+}
+
+/// The declared name and values of the enumeration that type `type_index` is, or its elements are for
+/// an array, through aliases.
+fn type_enumeration(image: &Image<'_>, mut type_index: u32) -> Option<IoEnumBinding> {
+    let types = Types::of(image).ok()?;
+    for _ in 0..MAX_TYPE_NESTING {
+        let ty = types.get(unaliased_type(image, type_index).ok()?).ok()?;
+        match ty.kind {
+            kind::ENUM => return enum_binding(image, &ty),
+            kind::ARRAY => (type_index, _) = types.array(&ty).ok()?,
+            _ => return None,
+        }
+    }
+    None
+}
+
 /// The codec of a value of type `type_index`, through its aliases and subranges: its wire type,
 /// and for an enumeration its declared name and values, so that a value read from an image is the
 /// enumeration's and an undeclared number is refused (specification 32 §6).
@@ -83,7 +110,7 @@ fn type_codec(image: &Image<'_>, type_index: u32) -> IoValueCodec {
 
 /// The declared name and values of the enumeration `ty`.
 fn enum_binding(image: &Image<'_>, ty: &TypeRecord) -> Option<IoEnumBinding> {
-    let types = super::values::Types::of(image).ok()?;
+    let types = Types::of(image).ok()?;
     let mut variants = Vec::new();
     for (name, number) in types.variants(ty).ok()? {
         variants.push((SmolStr::new(types.string(name).ok()?), number));
@@ -94,24 +121,18 @@ fn enum_binding(image: &Image<'_>, ty: &TypeRecord) -> Option<IoEnumBinding> {
     })
 }
 
-/// The type a value of type `type_index` is stored as, through its aliases and subranges.
+/// The type a value of type `type_index` is stored as: through its aliases, and for a subrange its
+/// base type, whose kind the subrange's detail holds (specification 44 §5.8) and whose size the
+/// subrange has.
 fn base_type(image: &Image<'_>, type_index: u32) -> Option<TypeRecord> {
-    let types = image.table::<TypeRecord>().ok()?;
-    let mut ty = types.get(type_index)?;
-    // An alias or a subrange names its base type in its detail; the chain ends at an elementary
-    // type within as many steps as the table has types.
-    for _ in 0..types.len() {
-        match ty.kind {
-            kind::ALIAS | kind::SUBRANGE => {
-                let detail = image.section_bytes(super::image::SectionId::Types);
-                let at = usize::try_from(ty.detail).ok()?;
-                let base = u32::from_le_bytes(detail.get(at..at + 4)?.try_into().ok()?);
-                ty = types.get(base)?;
-            }
-            _ => break,
-        }
+    let types = Types::of(image).ok()?;
+    let own = unaliased_type(image, type_index).ok()?;
+    let ty = types.get(own).ok()?;
+    if ty.kind != kind::SUBRANGE {
+        return Some(ty);
     }
-    Some(ty)
+    let (base, _, _) = types.subrange(&ty).ok()?;
+    Some(TypeRecord { kind: base, ..ty })
 }
 
 /// The wire type of a value of `ty`: its elementary type, or the integer of an enumeration's size.

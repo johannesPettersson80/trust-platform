@@ -35,7 +35,7 @@ use trust_runtime_core::native::memory::ProgramMemory;
 use trust_runtime_core::native::variables::CompiledVariables;
 use trust_runtime_core::ports::{ControlLink, MonotonicClock, RunnerWait};
 use trust_runtime_core::trace::{
-    readings, ChangeSource, CycleFault, ImageTables, Located, TraceEnd,
+    readings, ChangeRef, ChangeSource, CycleFault, ImageTables, Located, TraceEnd,
 };
 use trust_runtime_core::value::{Duration, Value};
 
@@ -137,6 +137,12 @@ impl SharedTraces<'_> {
         variables: &dyn CompiledVariables,
     ) {
         self.with(|traces| traces.written(source, target, variables));
+    }
+
+    /// What the program's library code wrote ([`ChipTraces::linked`]).
+    #[inline(never)]
+    pub(super) fn linked(&self, change: &ChangeRef<'_>) {
+        self.with(|traces| traces.linked(change));
     }
 
     /// A one-shot write at an address ([`ChipTraces::address_written`]).
@@ -415,11 +421,7 @@ impl ChipTraces {
         if flight.handover_pending {
             flight.handover_pending = false;
             let recorder = flight.recorder.recorder();
-            for id in 1..=6 {
-                if let Some(area) = recorder.start_area(id) {
-                    variables.read_area_bytes(id, 0, area);
-                }
-            }
+            recorder.start_memory(variables);
             recorder.start_forces(ChangeSource::ControlLink, vars, io, variables);
         }
         false
@@ -472,6 +474,13 @@ impl ChipTraces {
     ) {
         self.recordings()
             .each(|recorder| recorder.written_target(source, target, variables));
+    }
+
+    /// What the program's library code wrote at the cycle's exchange point, a change from a link
+    /// (specification 44 NX-26).
+    pub(super) fn linked(&mut self, change: &ChangeRef<'_>) {
+        self.recordings()
+            .each(|recorder| recorder.change(ChangeSource::Link, change));
     }
 
     /// A one-shot write of `value` at `address`, recorded as the bytes it gives the process image.
@@ -527,7 +536,7 @@ impl ChipTraces {
                 }
                 readings::arm();
             }
-            CyclePhase::TaskStart(index) => {
+            CyclePhase::TaskStart(index) | CyclePhase::BackgroundStart(index) => {
                 let task = u32::try_from(index).unwrap_or(u32::MAX);
                 self.recordings()
                     .each(|recorder| recorder.activation(task, now.as_nanos()));
@@ -535,26 +544,7 @@ impl ChipTraces {
             CyclePhase::AfterOutputSample => {
                 self.recordings().each(|recorder| recorder.outputs(outputs));
             }
-            CyclePhase::CycleEnd => {
-                take_readings(self.recordings());
-                if holds > self.holds_at_start {
-                    if let Some(session) = &mut self.session {
-                        session.recorder().finish(TraceEnd::Paused);
-                    }
-                    if let Some(flight) = &mut self.flight {
-                        flight.rearm_pending = true;
-                    }
-                } else {
-                    if let Some(session) = &mut self.session {
-                        session.recorder().end_cycle(None);
-                    }
-                    if let Some(flight) = &mut self.flight
-                        && flight.recorder.end_cycle(None) == FlightCycle::StartDue
-                    {
-                        flight.handover_pending = true;
-                    }
-                }
-            }
+            CyclePhase::CycleEnd => self.end_recorded_cycle(holds, None),
             _ => {}
         }
     }
@@ -562,22 +552,15 @@ impl ChipTraces {
     /// The recordings' start state, on their first cycle, before the boundary's writes: each area
     /// as the program holds it.
     pub(super) fn start_memory(&mut self, variables: &dyn CompiledVariables) {
-        let take = |recorder: &mut Recorder| {
-            for id in 1..=6 {
-                if let Some(area) = recorder.start_area(id) {
-                    variables.read_area_bytes(id, 0, area);
-                }
-            }
-        };
         if let Some(session) = &mut self.session
             && session.start_pending
         {
-            take(session.recorder());
+            session.recorder().start_memory(variables);
         }
         if let Some(flight) = &mut self.flight
             && flight.start_pending
         {
-            take(flight.recorder.recorder());
+            flight.recorder.recorder().start_memory(variables);
         }
     }
 
@@ -614,15 +597,24 @@ impl ChipTraces {
         self.recordings().each(|recorder| recorder.inputs(image));
     }
 
-    /// A scan that failed: the recordings' last cycle, with `fault`; the flight recorder's ends
-    /// as the fault's trace.
-    pub(super) fn faulted(&mut self, fault: CycleFault) {
+    /// A scan that faulted skips `CycleEnd`, but a debugger hold still takes precedence (RU-59).
+    fn end_recorded_cycle(&mut self, holds: u64, fault: Option<CycleFault>) {
         take_readings(self.recordings());
+        let held = holds > self.holds_at_start;
+        self.holds_at_start = holds;
         if let Some(session) = &mut self.session {
-            session.recorder().end_cycle(Some(fault));
+            if held {
+                session.recorder().finish(TraceEnd::Paused);
+            } else {
+                session.recorder().end_cycle(fault);
+            }
         }
         if let Some(flight) = &mut self.flight {
-            flight.recorder.end_cycle(Some(fault));
+            if held {
+                flight.rearm_pending = true;
+            } else if flight.recorder.end_cycle(fault) == FlightCycle::StartDue {
+                flight.handover_pending = true;
+            }
         }
     }
 }
@@ -660,6 +652,10 @@ impl ProgramMemory for ReadMemory<'_> {
 
     fn input_image(&self) -> &[u8] {
         self.0.input_image()
+    }
+
+    fn sample_inputs_into(&self, id: u8, area: &mut [u8]) {
+        self.0.sample_inputs_into(id, area);
     }
 
     fn write_image(&mut self, _address: &IoAddress, _value: Value) -> Result<(), RuntimeError> {
@@ -765,12 +761,10 @@ where
     /// it (specification 48 RU-59).
     #[inline(never)]
     pub(super) fn trace_scan_end(&self, failed: bool) {
-        if failed
-            && let (Some((code, statement)), Some(memory)) =
-                (self.cycle.last_fault_site(), self.cycle.variables_memory())
-        {
-            let fault = cycle_fault(&memory.image(), code, statement);
-            self.shell.traces().with(|traces| traces.faulted(fault));
+        if failed && let Some(memory) = self.cycle.variables_memory() {
+            let fault = cycle_fault(&memory.image(), self.cycle.raised_fault());
+            let shared = self.shell.traces();
+            shared.with(|traces| traces.end_recorded_cycle(shared.holds(), Some(fault)));
         }
         let mut rearm = false;
         if let Some(memory) = self.cycle.variables_memory() {
@@ -788,7 +782,21 @@ where
             .traces()
             .with(|traces| traces.publish(&mut |path| cycle.display_path(path)));
         if rearm {
-            self.arm_flight();
+            let now = self
+                .shell
+                .with_platform(|platform| platform.utc_ms())
+                .flatten()
+                .and_then(|ms| i64::try_from(ms).ok())
+                .unwrap_or(0);
+            self.shell.traces().with(|traces| {
+                if let Some(flight) = &mut traces.flight {
+                    flight.rearm_pending = false;
+                    flight.recorder.restart_after_hold(failed, now);
+                }
+                if failed {
+                    traces.slot.clear_fault();
+                }
+            });
         }
     }
 }

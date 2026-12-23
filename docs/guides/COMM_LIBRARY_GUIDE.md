@@ -217,6 +217,10 @@ How the block works:
   because it tries again itself, so on Windows a `Timeout` shorter than that gives `NoAnswer`.
 - `Received` counts the bytes of the latest write only, so a program that keeps them copies them
   before the next scan. A message longer than `RxBuffer` arrives over several scans.
+- When the peer closes the connection or the connection is lost, the block waits for the program
+  to take the last bytes before it reconnects. Switching `Enable` off or changing `Host` or `Port`
+  drops the unread bytes. When the wait exceeds `RetryTime`, the link's `Detail` shows how many
+  bytes remain, for example `10.0.1.7:4001, 120 B of the last connection wait for the program`.
 - One send at a time: a rising edge of `Send` while `Busy` fails with `SendBusy`.
 - The end of a connection shows before the next one, even when the block has connected again by the
   next scan: `Connected` is FALSE for at least one scan, with the cause in `ErrorID`. So a program
@@ -230,7 +234,8 @@ How the block works:
 - `RxBuffer` and `TxBuffer` are variables that keep their values between the scans: variables of
   a program, of a function block instance or of a global list. A block given a `VAR_TEMP` or a
   method's variable as a buffer reports `NoBuffer`, because the variable no longer exists when the
-  bytes arrive.
+  bytes arrive. With no reachable `RxBuffer`, the runtime drops unread bytes when the queue
+  fills or the connection ends.
 
 `SocketError`, the causes in `ErrorID`:
 
@@ -475,15 +480,21 @@ How the block works:
 
 - A block serves one client at a time. Several blocks may give the same `LocalHost` and `Port`:
   the runtime listens once and gives each new client to the first block, in the program's order,
-  that has none, so three blocks serve three clients at once. A client that finds every block
-  busy is closed at once, and the first block's link records it as `turned_away`.
+  that has none, so three blocks serve three clients at once. If all their clients are still
+  connected, the port closes the new client and the first block's link records it as `turned_away`.
+- A device may open a connection for each telegram, send it and close, as many scanners and scales
+  do. Once the runtime sees the end of one connection, the next client waits, connected, until
+  the block takes the last bytes. The runtime keeps up to 64 KiB of unread data, so if more
+  bytes are waiting it cannot see the end yet and may turn the next client away. If the program
+  stops calling its server or takes few bytes per scan, the link's `Detail` shows how many bytes
+  still wait for the program.
 - A client that closes its connection, or whose connection is lost, frees the block for the
   next. `Error` then says how the connection ended, `ClosedByPeer`, `ConnectionLost` or
   `PeerSilent`, with the client's address and port, until the next client connects or a send is
   done. `Connected` is FALSE for at least one scan between two clients, also when the next one
   connects at once, and a send that the program meant for one client never goes to the next.
   `Enable` FALSE closes the client's connection without an error, and a changed
-  `LocalHost` or `Port` closes it and listens on the new address.
+  `LocalHost` or `Port` closes it and listens on the new address. Both drop unread bytes.
 - A port listens while an enabled block gives it. It stops listening when the last such block is
   switched off or moves to another address, and when the program stops or restarts.
 - A port the runtime cannot listen on fails every block on it that has no client: `PortInUse`
@@ -494,7 +505,7 @@ How the block works:
   as after its address changed. The runtime tries again after the shortest `RetryTime` of the
   blocks on the port.
 - A `listen` changed over the control protocol applies at once: a port it no longer allows stops
-  listening, and the clients already connected stay connected.
+  listening, and the clients already connected stay connected, including one waiting for a block.
 - Receiving, sending, `KeepAlive` and the buffers work as for `TcpClient`.
 
 The causes a server gives besides a client's:

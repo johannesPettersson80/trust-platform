@@ -88,7 +88,7 @@ impl<'a, C: MonotonicClock> ScanObserver<'a, C> {
                         .record(|metrics| metrics.record_task(&task.name, duration));
                 }
             }
-            CyclePhase::BackgroundStart => {
+            CyclePhase::BackgroundStart(_) => {
                 self.debug.set_thread(background_thread(self.tasks));
             }
             CyclePhase::ProgramStart(_) => self.program_started = Some(self.clock.now()),

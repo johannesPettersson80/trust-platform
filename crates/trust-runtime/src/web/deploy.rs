@@ -127,7 +127,7 @@ pub fn validate_deploy_keys(text: &str) -> Result<(), String> {
 /// its stable `error_code` (`resource_not_running`) as the members of the web reply.
 pub fn refusal_unless_stopped<H: ResourcePort>(host: &H) -> Option<serde_json::Value> {
     let refusal = if host.is_hung() {
-        hung_refusal(0)
+        hung_refusal(0, host)
     } else {
         let resource = host.resource_state();
         if matches!(resource, ResourceState::Stopped) {

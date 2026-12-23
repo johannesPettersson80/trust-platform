@@ -2,6 +2,7 @@
 //! specification 32, specification 11, specification 34 §11.1, the OASIS MQTT 3.1.1 standard and
 //! Sparkplug B, and each test says which wrong behaviour it catches.
 
+mod change;
 mod codec;
 mod exchange;
 mod health;

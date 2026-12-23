@@ -7,11 +7,13 @@
 //!
 //! The crate's sources are read, not compiled: each attributed item is read with `trust-plc-decl`,
 //! the reader the attributes check items with, so the declarations and the compiled code agree by
-//! construction (RU-24).
+//! construction (RU-24). A library's crate is read the same way for its block families (RU-93).
 
 pub mod bench;
+mod code_files;
 mod configuration;
 mod layout;
+mod manifest;
 pub mod measured;
 mod rules;
 mod schema;
@@ -29,7 +31,10 @@ pub use services::{declared_services, service_writes, ServiceWrites};
 pub use structured_text::StructuredTextUse;
 pub use types::{RustEnumeration, RustStructure};
 
-pub(super) use rules::check_crate;
+pub(super) use layout::inside;
+pub(super) use manifest::Manifest;
+pub(super) use rules::{check_crate, check_library_crate};
+pub(super) use tree::LibraryFamily;
 
 use std::fmt;
 use std::path::Path;
@@ -99,6 +104,18 @@ pub struct RustPouError {
     pub message: String,
 }
 
+impl RustPouError {
+    /// The error `message` of the file `file` as a whole.
+    pub(super) fn of_file(file: &str, message: String) -> Self {
+        Self {
+            file: file.to_string(),
+            line: 0,
+            column: 0,
+            message,
+        }
+    }
+}
+
 impl fmt::Display for RustPouError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         if self.line == 0 {
@@ -123,39 +140,32 @@ impl fmt::Display for RustPouError {
 pub fn read(project: &Path) -> Result<Option<RustCrate>, Vec<RustPouError>> {
     let layout = layout(project).map_err(at_trust_toml)?;
     let folder = project.join(&layout.crate_folder);
-    let manifest = folder.join("Cargo.toml");
-    if !manifest.is_file() {
+    if !folder.join("Cargo.toml").is_file() {
         return Ok(None);
     }
-    let manifest_name = layout.crate_file("Cargo.toml");
-    let whole = |message: String| {
-        vec![RustPouError {
-            file: manifest_name.clone(),
-            line: 0,
-            column: 0,
-            message,
-        }]
-    };
-    let text = std::fs::read_to_string(&manifest).map_err(|error| whole(error.to_string()))?;
-    let table: toml::Table = toml::from_str(&text).map_err(|error| whole(error.to_string()))?;
-    let lib = table.get("lib").and_then(toml::Value::as_table);
-    let package = table
-        .get("package")
-        .and_then(|package| package.get("name"))
-        .and_then(toml::Value::as_str)
-        .ok_or_else(|| whole("the crate's manifest names no package".into()))?
-        .to_string();
-    let name = lib
-        .and_then(|lib| lib.get("name"))
-        .and_then(toml::Value::as_str)
-        .unwrap_or(&package)
-        .replace('-', "_");
-    let root = lib
-        .and_then(|lib| lib.get("path"))
-        .and_then(toml::Value::as_str)
-        .unwrap_or("src/lib.rs");
-    let root = folder.join(root);
+    let manifest = Manifest::read(&folder, layout.crate_file("Cargo.toml"));
+    let Manifest {
+        label,
+        package,
+        name,
+        root,
+        table,
+    } = manifest.map_err(|error| vec![error])?;
     let mut found = tree::walk(project, &root);
+    for family in &found.families {
+        found.errors.push(RustPouError {
+            line: family.line,
+            column: 1,
+            ..RustPouError::of_file(
+                &family.file,
+                format!(
+                    "`{}` is a block family, which only a library's crate declares (specification 48 \
+                     RU-90)",
+                    family.family.item
+                ),
+            )
+        });
+    }
     // A POU's variable of one of the crate's types bears the type's Structured Text name (RU-25).
     let unresolved = types::resolve(&mut found.pous, &found.enumerations, &mut found.structures);
     found.errors.extend(unresolved);
@@ -168,7 +178,7 @@ pub fn read(project: &Path) -> Result<Option<RustCrate>, Vec<RustPouError>> {
         std::mem::take(&mut found.structured_text),
         named,
         &layout.crate_folder,
-        &manifest_name,
+        &label,
         &mut found.errors,
     );
     if found.errors.is_empty() {
@@ -185,6 +195,72 @@ pub fn read(project: &Path) -> Result<Option<RustCrate>, Vec<RustPouError>> {
     } else {
         Err(found.errors)
     }
+}
+
+/// The block families of a library's crate whose root file is `root`, in the order in which the kernel
+/// runs them (RU-93); messages name a file inside `project` by its path there.
+///
+/// # Errors
+///
+/// Every [`RustPouError`] of the crate's sources: a file that does not read or parse, a declaration
+/// that breaks a rule of RU-93, and an item that a project's crate declares (RU-90).
+pub(super) fn families(
+    project: &Path,
+    root: &Path,
+) -> Result<Vec<LibraryFamily>, Vec<RustPouError>> {
+    let found = tree::walk(project, root);
+    let pous = found
+        .pous
+        .iter()
+        .map(|found| (&found.file, found.line, &found.pou.name));
+    let enumerations = found
+        .enumerations
+        .iter()
+        .map(|found| (&found.file, found.line, &found.enumeration.name));
+    let structures = found
+        .structures
+        .iter()
+        .map(|found| (&found.file, found.line, &found.structure.name));
+    let mut errors = found.errors;
+    for (file, line, name) in pous.chain(enumerations).chain(structures) {
+        errors.push(RustPouError {
+            line,
+            column: 1,
+            ..RustPouError::of_file(
+                file,
+                format!(
+                    "{name} is declared for Structured Text, as a project's crate does: a library's \
+                     crate holds the code of block families alone, and the library declares its blocks \
+                     and types in Structured Text (specification 48 RU-90)"
+                ),
+            )
+        });
+    }
+    // Another refusal may be of the very `impl` that a kind lacks.
+    if errors.is_empty() {
+        errors.extend(
+            found
+                .families
+                .iter()
+                .filter_map(LibraryFamily::without_members),
+        );
+    }
+    if errors.is_empty() {
+        Ok(found.families)
+    } else {
+        Err(errors)
+    }
+}
+
+/// How messages name `file`: by its path in the folder `base`, or by its whole path outside it, as a
+/// library's is; with `/`, and without the verbatim prefix that a canonical path has on Windows.
+pub(crate) fn label(base: &Path, file: &Path) -> String {
+    let Ok(relative) = file.strip_prefix(base) else {
+        return super::cargo_build::cargo_path(file);
+    };
+    let parts = relative.components();
+    let parts = parts.map(|part| part.as_os_str().to_string_lossy());
+    parts.collect::<Vec<_>>().join("/")
 }
 
 /// The generated declarations of `krate` (RU-23, RU-25): each enumeration's declaration, then each
@@ -331,15 +407,10 @@ fn write_file(
 
 /// `message`, an error of `trust.toml`, as the one error of the project's file.
 fn at_trust_toml(message: String) -> Vec<RustPouError> {
-    vec![RustPouError {
-        file: "trust.toml".into(),
-        line: 0,
-        column: 0,
-        message,
-    }]
+    vec![RustPouError::of_file("trust.toml", message)]
 }
 
-/// The timing of a project's Rust POUs (specification 48 RU-46, RU-47, Appendix B): each POU's
+/// The timing of a project's Rust code (specification 48 RU-46, RU-47, Appendix B): each Rust POU's
 /// budget for the build's target, and whether the deployment's profile is `production`.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub(super) struct Timing {
@@ -367,34 +438,29 @@ fn production_profile(profile: &str) -> Result<bool, String> {
     }
 }
 
-/// The timing of `krate`'s POUs for the target `triple`, from their budgets and `trust.toml`'s
-/// `[timing]` in the project in `project`: its `profile`, and `[timing.budgets]`, which may lower a
-/// POU's budget for a target and never raise it (RU-46).
+/// The timing of the POUs of `krate`, the project's crate when it declares Rust POUs, for the target
+/// `triple`, from their budgets and `trust.toml`'s `[timing]` in the project in `project`: its `profile`,
+/// and `[timing.budgets]`, which may lower a POU's budget for a target and never raise it (RU-46).
 ///
 /// # Errors
 ///
 /// A `trust.toml` that does not read, a profile other than `development` and `production`, a budget
 /// of a POU the crate has not, one that does not read, and one above the POU's own.
-pub(super) fn timing(project: &Path, triple: &str, krate: &RustCrate) -> Result<Timing, String> {
-    let mut timing = Timing {
-        // A method's budget by its block's and its own name, as a call of it names it (RU-32).
-        budgets: krate
-            .pous
-            .iter()
-            .flat_map(|pou| {
-                let block = pou.pou.name.to_ascii_uppercase();
-                let methods = pou.pou.methods.iter().map(move |method| {
-                    (
-                        format!("{block}.{}", method.name.to_ascii_uppercase()),
-                        method.budget_ns,
-                    )
-                });
-                core::iter::once((pou.pou.name.to_ascii_uppercase(), pou.pou.budget_ns))
-                    .chain(methods)
-            })
-            .collect(),
-        production: false,
-    };
+pub(super) fn timing(
+    project: &Path,
+    triple: &str,
+    krate: Option<&RustCrate>,
+) -> Result<Timing, String> {
+    let mut timing = Timing::default();
+    // A method's budget by its block's and its own name, as a call of it names it (RU-32).
+    for pou in krate.iter().flat_map(|krate| &krate.pous) {
+        let block = pou.pou.name.to_ascii_uppercase();
+        for method in &pou.pou.methods {
+            let name = format!("{block}.{}", method.name.to_ascii_uppercase());
+            timing.budgets.insert(name, method.budget_ns);
+        }
+        timing.budgets.insert(block, pou.pou.budget_ns);
+    }
     let file = project.join("trust.toml");
     let Ok(text) = std::fs::read_to_string(&file) else {
         return Ok(timing);
@@ -563,42 +629,43 @@ pub(super) fn links(krate: &RustCrate) -> std::collections::HashMap<String, Rust
         .collect()
 }
 
-/// The refusal of a module whose Rust code can panic (specification 44 §8.6; specification 48 RU-14,
-/// RU-45): each Rust POU that calls the panic machinery, with its file and line, or else the
-/// function that does, with what the call does and the form that returns a fault instead. The code
-/// of a Rust POU lies in the generated function that calls it, which the build never inlines, or in
-/// a function of the crate that names the POU's item.
-pub(super) fn panic_refusal(krate: &RustCrate, calls: &[super::panics::PanicCall]) -> String {
-    let mut lines: Vec<String> = Vec::new();
-    for call in calls {
-        let last = call.caller.rsplit("::").next().unwrap_or(&call.caller);
-        let pou = krate.pous.iter().find(|pou| {
-            let prefix = match pou.pou.kind {
-                trust_plc_decl::Kind::FunctionBlock => "fb_",
-                trust_plc_decl::Kind::Function => "f_",
-                trust_plc_decl::Kind::Program => "prog_",
-            };
-            let glue = format!("{prefix}{}", super::types::mangle(&pou.pou.name));
-            let item = format!("{}::{}", krate.name, pou.path.join("::"));
-            // A program's instances declared `RETAIN` have a body of their own (specification 11
-            // §6.7).
-            last == glue || last == format!("{glue}_RETAIN") || call.caller.contains(&item)
-        });
-        let who = match pou {
-            Some(pou) => format!("the Rust POU {} ({}:{})", pou.pou.name, pou.file, pou.line),
-            None => format!("the function {}", call.caller),
+/// The Rust POU of `krate` whose code the module's function `function` holds, as a message names it, with
+/// its file and line; none for another function. The code of a Rust POU lies in the generated function
+/// that calls it, which the build never inlines, or in a function of the crate that names the POU's item.
+pub(super) fn pou_named(krate: &RustCrate, function: &str) -> Option<String> {
+    let last = function.rsplit("::").next().unwrap_or(function);
+    let mut found = None;
+    for pou in &krate.pous {
+        let prefix = match pou.pou.kind {
+            trust_plc_decl::Kind::FunctionBlock => "fb_",
+            trust_plc_decl::Kind::Function => "f_",
+            trust_plc_decl::Kind::Program => "prog_",
         };
-        let (operation, advice) = super::panics::advice(&call.panic);
-        let line = format!("{who} can panic: {operation} ({}); {advice}", call.panic);
-        if !lines.contains(&line) {
-            lines.push(line);
+        let glue = format!("{prefix}{}", super::types::mangle(&pou.pou.name));
+        if last == glue {
+            found = Some(pou);
+            break;
+        }
+        // Only a program has a second body for retained instances. Keep looking for an exact name.
+        if pou.pou.kind == trust_plc_decl::Kind::Program && last == format!("{glue}_RETAIN") {
+            found = Some(pou);
+        }
+        let item = format!("{}::{}", krate.name, pou.path.join("::"));
+        let names_item = function.match_indices(&item).any(|(start, _)| {
+            let identifier = |c: char| c.is_alphanumeric() || c == '_';
+            !function[..start].ends_with("::")
+                && !function[..start].ends_with(identifier)
+                && !function[start + item.len()..].starts_with(identifier)
+        });
+        if names_item {
+            found.get_or_insert(pou);
         }
     }
-    format!(
-        "the module can panic (specification 44 §8.6), which a Rust POU never does (specification \
-         48 RU-14):\n  - {}",
-        lines.join("\n  - ")
-    )
+    let pou = found?;
+    Some(format!(
+        "the Rust POU {} ({}:{})",
+        pou.pou.name, pou.file, pou.line
+    ))
 }
 
 /// Whether the project in `project` holds the declarations of `krate` (RU-24): the build refuses

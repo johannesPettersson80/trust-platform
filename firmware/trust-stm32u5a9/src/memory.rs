@@ -27,4 +27,7 @@ pub fn initialize() {
         HEAP.init(region, None, None);
     }
     TargetMemory::new(&HEAP, CHIP_STACK_WINDOW).paint_inactive_stack();
+    // SAFETY: the window's lowest bytes lie in the main stack, whose deepest path keeps 2 KiB of the
+    // window free (specification 34 MEM-03), and nothing but the stack uses them.
+    unsafe { trust_plc_abi::kernel::mark_end(CHIP_STACK_WINDOW.bottom()) };
 }

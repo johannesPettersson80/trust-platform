@@ -1,6 +1,7 @@
 //! Fixed ESP32-C6-DevKitC-1 profile: the D.2 constants and the pure decisions built on them.
 use crate::cookie::{ResetCookie, WATCHDOG_PHASE};
 use crate::program_flash::SLOT_BYTES;
+use trust_runtime_core::components::Component;
 use trust_runtime_core::deployment::{
     Capabilities, DeviceDescriptor, NativeTarget, NumericContract, ProgramVersion, RequestedLimits,
     SchedulingProfile, TimingEvidence,
@@ -61,9 +62,26 @@ pub const CHECKPOINT_STEP_BYTES: usize = 256;
 /// longest step (specification 34 §11.2 and D.2).
 pub const PROGRAM_STEP_BYTES: usize = 256;
 
+/// The components of the C6's firmware (specification 34 Appendix H.3; specification 52 RC-41), which
+/// `[firmware] components` of `chips/esp32c6.toml` lists, as a host test checks. It claims neither
+/// `access` nor `discovery`: it has no TLS and finds no Bluetooth devices.
+pub const COMPONENTS: &[Component] = &[
+    Component::Engine,
+    Component::Gpio,
+    Component::Analog,
+    Component::Counter,
+    Component::Pwm,
+    Component::Control,
+    Component::LiveValues,
+    Component::Debug,
+    Component::Deploy,
+    Component::Traces,
+];
+
 /// The device descriptor admission reads for the C6 (specification 34 §5.1.1, COMPAT-02 and
 /// TARGET-03; specification 44 §10.2): the compiled program image as the only program format, its
-/// scheduling profile and numeric contract, its timing evidence, the wall clock, no maximum
+/// scheduling profile and numeric contract, its timing evidence, the wall clock, the firmware's
+/// components, the configuration it takes from a program's record, no maximum
 /// for the record's limits but the process image, which the image's checks bound, its event store's
 /// default and maximum, its application slot, and what it offers compiled programs
 /// ([`NATIVE_TARGET`]).
@@ -79,6 +97,8 @@ pub const DEVICE_DESCRIPTOR: DeviceDescriptor = DeviceDescriptor {
     numeric_contracts: &[NumericContract::V1],
     timing_evidence: TimingEvidence::UNQUALIFIED,
     capabilities: Capabilities::WALL_CLOCK,
+    components: COMPONENTS,
+    configured_by_record: true,
     // The maxima of the chip file (`chips/esp32c6.toml`). An image requests the bytes of its process
     // images and 0 for every other limit (specification 44 §10.1), and its own checks bound it
     // (§10.2).

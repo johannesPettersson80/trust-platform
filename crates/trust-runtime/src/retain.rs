@@ -20,4 +20,6 @@ include!("retain/place_tests.rs");
 include!("retain/codec.rs");
 include!("retain/reader.rs");
 
+#[cfg(test)]
+pub(crate) mod full_disk;
 mod writer;

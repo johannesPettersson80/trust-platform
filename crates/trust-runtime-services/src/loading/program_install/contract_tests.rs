@@ -11,7 +11,7 @@ use base64::engine::general_purpose::STANDARD;
 use base64::Engine as _;
 use serde_json::json;
 use trust_runtime_core::crc32;
-use trust_runtime_core::deployment::sha256;
+use trust_runtime_core::deployment::{sha256, DeploymentRecord, IoDriver};
 use trust_runtime_core::scheduler::ResourceState;
 
 use super::*;
@@ -19,7 +19,7 @@ use crate::access::AccessRole;
 use crate::dispatch::dispatch_value;
 use crate::loading::project_clients::SocketLists;
 use crate::loading::reload;
-use crate::loading::tests::{program, transfer_of};
+use crate::loading::tests::{program, record_of, transfer_of};
 use crate::ports::{BrokenBinding, RecordsPort};
 use crate::tests::fake_host::FakeHost;
 use crate::transfer::{TransferSession, PART_BYTES};
@@ -192,6 +192,45 @@ fn an_install_that_cannot_restore_its_retained_values_is_refused_before_any_writ
         host.commits.borrow().is_empty(),
         "a refused check writes nothing"
     );
+}
+
+#[test]
+fn a_hosted_install_names_the_missing_component_of_the_configuration_it_takes() {
+    // Specification 11 §6.7.1 requires the component data before a store can turn the error into text.
+    let mut host = store_host();
+    host.device_descriptor.components = &[trust_runtime_core::components::Component::Engine];
+    let image = program();
+    let mut record = record_of(image);
+    record.configuration.resource_name = "Line".into();
+    record.configuration.cycle_interval_nanos = 10_000_000;
+    record.configuration.io_drivers.push(IoDriver {
+        name: "pwm".into(),
+        enabled: true,
+        inputs: Vec::new(),
+        outputs: Vec::new(),
+        params: Some("{}".into()),
+    });
+    let upload_record = |record: &DeploymentRecord| {
+        let bytes = record.encode().expect("the record");
+        let container = crate::installation::encode_image(0, image, &bytes).expect("the container");
+        upload(&host, &container)
+    };
+    let refused = install_of(&host, 1, &upload_record(&record));
+    assert_refusal(
+        &refused,
+        "deployment refused: the program needs pwm, which the device does not implement",
+        Some("component_missing"),
+    );
+    assert_eq!(
+        refused.result,
+        Some(json!({"component": "pwm", "version": 1, "implemented": null}))
+    );
+    assert!(host.commits.borrow().is_empty());
+
+    // A record without a resource leaves the computer's own configuration in place.
+    record.configuration.resource_name = "".into();
+    let installed = install_of(&host, 2, &upload_record(&record));
+    assert!(installed.ok, "{installed:?}");
 }
 
 #[test]

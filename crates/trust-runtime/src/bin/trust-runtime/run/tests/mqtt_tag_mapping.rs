@@ -90,8 +90,11 @@ mappings = [
 "#,
     )
     .expect("parse mappings");
-    let (lowered, links) = trust_runtime::io::resolve_compiled_mqtt_tag_mappings(&runtime, &params)
-        .expect("lower valid tag mappings");
+    let trust_runtime::io::MqttTags {
+        params: lowered,
+        links,
+        ..
+    } = resolve_tag_mappings(&runtime, &params).expect("lower valid tag mappings");
     let points = lowered["output_points"]
         .as_array()
         .expect("generated output points");
@@ -341,11 +344,12 @@ END_RESOURCE
 END_CONFIGURATION
 "#,
     );
-    let (lowered, links) = trust_runtime::io::resolve_compiled_mqtt_tag_mappings(
-        &runtime,
-        &enum_mapping_params("write"),
-    )
-    .expect("resolve mapping for direct enum binding");
+    let trust_runtime::io::MqttTags {
+        params: lowered,
+        links,
+        ..
+    } = resolve_tag_mappings(&runtime, &enum_mapping_params("write"))
+        .expect("resolve mapping for direct enum binding");
     assert!(links.is_empty(), "the direct binding is reused");
     assert_eq!(
         lowered["output_points"][0]["image_offset"].as_integer(),

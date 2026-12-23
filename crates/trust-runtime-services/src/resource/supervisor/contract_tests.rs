@@ -6,6 +6,7 @@ use alloc::vec;
 use alloc::vec::Vec;
 
 use trust_runtime_core::error::ExecutionLimitKind;
+use trust_runtime_core::watchdog::WatchdogAction;
 
 use super::*;
 
@@ -135,85 +136,105 @@ fn automatic_restart_backoff_is_nonzero_monotonic_and_bounded_for_every_attempt(
     }
 }
 
+/// The judgement of `error` with the outputs' part `apply_safe_state` of its `action`.
+fn judged(error: RuntimeError, action: FaultAction, apply_safe_state: bool) -> JudgedFault {
+    JudgedFault {
+        error,
+        decision: FaultDecision {
+            action,
+            apply_safe_state,
+        },
+    }
+}
+
+/// Specification 11 §6.6: an expired deadline and an execution limit follow the watchdog's action alone:
+/// `halt` and `safe_halt` make the outputs safe, `restart` leaves them as they are. A timeout is reported
+/// as the watchdog's, a limit as itself. Each case names a fault policy that asks for something else.
 #[test]
 fn watchdog_errors_follow_the_watchdog_action() {
     for error in [
         RuntimeError::WatchdogTimeout,
         RuntimeError::ExecutionTimeout,
     ] {
-        assert_eq!(
-            cycle_error_action(
-                watchdog(true, WatchdogAction::Restart),
-                FaultPolicy::Halt,
-                error.clone()
+        for (action, policy, expected) in [
+            (
+                WatchdogAction::Restart,
+                FaultPolicy::SafeHalt,
+                judged(RuntimeError::WatchdogTimeout, FaultAction::Restart, false),
             ),
-            CycleErrorAction::Restart(RuntimeError::WatchdogTimeout),
-            "{error:?} becomes a watchdog timeout"
-        );
-        for action in [WatchdogAction::Halt, WatchdogAction::SafeHalt] {
+            (
+                WatchdogAction::Halt,
+                FaultPolicy::Restart,
+                judged(RuntimeError::WatchdogTimeout, FaultAction::Halt, true),
+            ),
+            (
+                WatchdogAction::SafeHalt,
+                FaultPolicy::Halt,
+                judged(RuntimeError::WatchdogTimeout, FaultAction::SafeHalt, true),
+            ),
+        ] {
             assert_eq!(
-                cycle_error_action(watchdog(true, action), FaultPolicy::Restart, error.clone()),
-                CycleErrorAction::WatchdogHalt(RuntimeError::WatchdogTimeout)
+                judge_fault(watchdog(true, action), policy, error.clone()),
+                expected,
+                "{error:?} under {action:?} and {policy:?}"
             );
         }
     }
-    assert_eq!(
-        cycle_error_action(
-            watchdog(true, WatchdogAction::Restart),
-            FaultPolicy::Halt,
-            limit()
+    for (action, expected) in [
+        (
+            WatchdogAction::Restart,
+            judged(limit(), FaultAction::Restart, false),
         ),
-        CycleErrorAction::Restart(limit()),
-        "an execution limit keeps its own error"
-    );
-    assert_eq!(
-        cycle_error_action(
-            watchdog(true, WatchdogAction::SafeHalt),
-            FaultPolicy::Halt,
-            limit()
+        (
+            WatchdogAction::SafeHalt,
+            judged(limit(), FaultAction::SafeHalt, true),
         ),
-        CycleErrorAction::WatchdogHalt(limit())
-    );
+    ] {
+        assert_eq!(
+            judge_fault(watchdog(true, action), FaultPolicy::Halt, limit()),
+            expected,
+            "an execution limit keeps its own error"
+        );
+    }
 }
 
+/// Specification 11 §6.6: every other error follows the fault policy: `restart` leaves the outputs as they
+/// are, `safe_halt` makes them safe and `halt` keeps them. A contained panic never restarts, so that the
+/// policy `restart` makes its outputs safe. A disabled watchdog leaves a timeout to the fault policy.
 #[test]
 fn other_errors_follow_the_fault_policy_and_a_panic_never_restarts() {
     let division = RuntimeError::DivisionByZero;
-    assert_eq!(
-        cycle_error_action(
-            watchdog(false, WatchdogAction::Restart),
-            FaultPolicy::Restart,
-            division.clone()
-        ),
-        CycleErrorAction::Restart(division.clone())
-    );
-    for policy in [FaultPolicy::Halt, FaultPolicy::SafeHalt] {
+    for (policy, action, safe) in [
+        (FaultPolicy::Restart, FaultAction::Restart, false),
+        (FaultPolicy::Halt, FaultAction::Halt, false),
+        (FaultPolicy::SafeHalt, FaultAction::SafeHalt, true),
+    ] {
         assert_eq!(
-            cycle_error_action(
+            judge_fault(
                 watchdog(true, WatchdogAction::Restart),
                 policy,
                 division.clone()
             ),
-            CycleErrorAction::Halt(division.clone())
+            judged(division.clone(), action, safe),
+            "{policy:?}"
         );
     }
     let panic = RuntimeError::ResourcePanic("boom".into());
-    assert_eq!(
-        cycle_error_action(
-            watchdog(true, WatchdogAction::Restart),
-            FaultPolicy::Restart,
-            panic.clone()
-        ),
-        CycleErrorAction::Halt(panic)
+    let fault = judge_fault(
+        watchdog(true, WatchdogAction::Restart),
+        FaultPolicy::Restart,
+        panic.clone(),
     );
-    assert_eq!(
-        cycle_error_action(
-            watchdog(false, WatchdogAction::Restart),
-            FaultPolicy::Restart,
-            RuntimeError::WatchdogTimeout
-        ),
-        CycleErrorAction::Restart(RuntimeError::WatchdogTimeout),
-        "a disabled watchdog leaves a timeout to the fault policy"
+    assert_eq!(fault, judged(panic, FaultAction::SafeHalt, true));
+    assert!(!fault.restarts());
+    let timeout = judge_fault(
+        watchdog(false, WatchdogAction::Halt),
+        FaultPolicy::Restart,
+        RuntimeError::WatchdogTimeout,
+    );
+    assert!(
+        timeout.restarts(),
+        "a disabled watchdog leaves it to the policy"
     );
 }
 
@@ -221,40 +242,18 @@ fn other_errors_follow_the_fault_policy_and_a_panic_never_restarts() {
 fn an_overrun_needs_an_enabled_watchdog_and_more_than_its_timeout() {
     let ten_ms = core::time::Duration::from_millis(10);
     let over = core::time::Duration::from_nanos(10_000_001);
-    assert_eq!(
-        watchdog_overrun_action(watchdog(false, WatchdogAction::Halt), over),
-        None
-    );
-    assert_eq!(
-        watchdog_overrun_action(watchdog(true, WatchdogAction::Halt), ten_ms),
-        None,
-        "exactly the timeout is within it"
-    );
-    assert_eq!(
-        watchdog_overrun_action(watchdog(true, WatchdogAction::Restart), over),
-        Some(OverrunAction::Restart)
-    );
-    for action in [WatchdogAction::Halt, WatchdogAction::SafeHalt] {
-        assert_eq!(
-            watchdog_overrun_action(watchdog(true, action), over),
-            Some(OverrunAction::Halt)
-        );
-    }
-    assert_eq!(
-        watchdog_overrun_action(
-            watchdog(true, WatchdogAction::Halt),
-            core::time::Duration::MAX
-        ),
-        Some(OverrunAction::Halt),
+    let overrun =
+        |enabled, elapsed| watchdog_overrun(watchdog(enabled, WatchdogAction::Halt), elapsed);
+    assert!(!overrun(false, over));
+    assert!(!overrun(true, ten_ms), "exactly the timeout is within it");
+    assert!(overrun(true, over));
+    assert!(
+        overrun(true, core::time::Duration::MAX),
         "an elapsed time beyond the nanosecond range saturates"
     );
     // 2^63 ns fits 64 unsigned bits but no `i64`: it saturates too.
-    assert_eq!(
-        watchdog_overrun_action(
-            watchdog(true, WatchdogAction::Halt),
-            core::time::Duration::new(9_223_372_036, 854_775_808)
-        ),
-        Some(OverrunAction::Halt),
+    assert!(
+        overrun(true, core::time::Duration::new(9_223_372_036, 854_775_808)),
         "an elapsed time of 2^63 ns saturates"
     );
 }

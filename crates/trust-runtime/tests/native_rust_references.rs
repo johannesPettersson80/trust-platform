@@ -464,3 +464,136 @@ END_PROGRAM
         Some(Value::String("XY".into()))
     );
 }
+
+/// A structure that keeps two in-outs, a list of in-outs and a list of references.
+const KEPT: &str = "#![cfg_attr(not(test), no_std)]
+#![forbid(unsafe_code)]
+
+use trust_plc::prelude::*;
+
+struct Pair<'a> {
+    first: InOut<'a, i32>,
+    second: InOut<'a, i32>,
+}
+
+impl Pair<'_> {
+    #[inline(never)]
+    fn swap(&self) {
+        let (first, second) = (self.first.get(), self.second.get());
+        self.first.set(second);
+        self.second.set(first);
+    }
+}
+
+/// Swaps its in-outs `times` times and returns the first.
+#[trust_function(name = \"SWAP\")]
+#[budget(\"1us\")]
+pub fn swap(_cx: &mut Cx, first: InOut<'_, i32>, second: InOut<'_, i32>, times: u32) -> Result<i32, Fault> {
+    let pair = Pair { first, second };
+    for _ in 0..times {
+        pair.swap();
+    }
+    Ok(pair.first.get())
+}
+
+/// Adds 10 to the in-out with the number `which` and returns it.
+#[trust_function(name = \"ADD_TO\")]
+#[budget(\"1us\")]
+pub fn add_to(_cx: &mut Cx, which: u32, a: InOut<'_, i32>, b: InOut<'_, i32>, c: InOut<'_, i32>) -> Result<i32, Fault> {
+    let all = [a, b, c];
+    let Some(one) = all.get(which as usize) else {
+        return Ok(0);
+    };
+    one.set(one.get().wrapping_add(10));
+    Ok(one.get())
+}
+
+/// The sum of its two in-outs taken in turns, `count` of them, at most 5.
+#[trust_fb(name = \"SUM_OF\")]
+#[budget(\"1us\")]
+pub struct SumOf {
+    #[in_out]
+    pub a: Ref<i32>,
+    #[in_out]
+    pub b: Ref<i32>,
+    #[input]
+    pub count: u32,
+    #[output]
+    pub sum: i32,
+}
+
+impl Body for SumOf {
+    fn body(&mut self, cx: &mut Cx) -> Result<(), Fault> {
+        let mut list = [Ref::<i32>::NULL; 5];
+        for (at, place) in list.iter_mut().enumerate().take(self.count as usize) {
+            *place = if at % 2 == 0 { self.a } else { self.b };
+        }
+        self.sum = 0;
+        for one in &list {
+            if !one.is_null() {
+                self.sum = self.sum.wrapping_add(one.get(cx)?);
+            }
+        }
+        Ok(())
+    }
+}
+";
+
+#[test]
+fn in_outs_and_references_stand_in_structures_and_lists() {
+    // RU-29 (checklist G918): an in-out and a reference are values of the crate, kept in its
+    // structures and lists. The build refused such a crate, because each kept a table of functions
+    // whose addresses no program image may hold. Three scans, from a = 1, b = 2, c = 3:
+    // SWAP three times gives (2, 1), ADD_TO 0 makes a = 12, SUM_OF is a + b + a = 25;
+    // then (1, 12), ADD_TO 1 makes b = 22, 1 + 22 + 1 = 24;
+    // then (22, 1), ADD_TO 2 makes c = 13, 22 + 1 + 22 = 45.
+    // Catches a crate that does not build, and an in-out or a reference that reaches another
+    // variable of the list than its own.
+    let program = format!(
+        "PROGRAM Line
+VAR
+    a : DINT := 1;
+    b : DINT := 2;
+    c : DINT := 3;
+    which : UDINT;
+    swapped : DINT;
+    added : DINT;
+    summing : SUM_OF;
+    summed : DINT;
+END_VAR
+swapped := SWAP(first := a, second := b, times := 3);
+added := ADD_TO(which := which, a := a, b := b, c := c);
+summing(a := a, b := b, count := 3);
+summed := summing.sum;
+which := which + 1;
+END_PROGRAM
+
+{TASK}"
+    );
+    let root = custom_project(
+        "rust-pous-kept-places",
+        &[("Cargo.toml", &manifest("")), ("src/lib.rs", KEPT)],
+        &program,
+    );
+    let Some((built, device)) = built(&root) else {
+        return;
+    };
+    let mut program = load(&built.image, &device).expect("the image loads");
+    program.cold_start(Duration::ZERO).expect("the cold start");
+    for (time, expected) in [
+        (0, [12, 1, 3, 2, 12, 25]),
+        (10, [1, 22, 3, 1, 22, 24]),
+        (20, [22, 1, 13, 22, 13, 45]),
+    ] {
+        program
+            .scan(Duration::from_millis(time), &mut NoHooks)
+            .expect("the scan runs");
+        let names = ["A", "B", "C", "SWAPPED", "ADDED", "SUMMED"];
+        let held = names.map(|name| program.value(&format!("MAIN.{name}")));
+        assert_eq!(
+            held,
+            expected.map(|value| Some(Value::DInt(value))),
+            "{time} ms"
+        );
+    }
+}

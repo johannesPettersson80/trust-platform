@@ -54,11 +54,19 @@ impl PublishedImages {
     }
 
     /// Record `outputs`, the output image that a safe state drove after the last scan, which keeps
-    /// its number, its inputs and its memory (specification 11, "Safe state in the reads").
+    /// its number, its inputs and its memory; the safe state ended every force (specification 11,
+    /// "Safe state in the reads").
     pub(super) fn record_safe_outputs(&mut self, outputs: &[u8]) {
+        self.forced.clear();
         self.images.outputs.clear();
         self.images.outputs.extend_from_slice(outputs);
         self.safe_state = true;
+    }
+
+    /// No scan has published since the program started.
+    pub(super) fn forget(&mut self) {
+        self.scan = None;
+        self.safe_state = false;
     }
 
     /// Whether a scan has published.
@@ -80,6 +88,22 @@ impl PublishedImages {
     }
 }
 
+/// The value of `binding`, whose raw value `read` gives: the decoded one, or the error of the read or of the
+/// decoding. An error that ends the scan, such as a passed deadline, is returned.
+pub(super) fn value(
+    binding: &PreparedIoBinding,
+    read: impl FnOnce(&IoAddress) -> Result<Value, RuntimeError>,
+) -> Result<IoSnapshotValue, RuntimeError> {
+    match read(&binding.address) {
+        Ok(raw) => Ok(match binding.codec.decode(raw) {
+            Ok(value) => IoSnapshotValue::Value(value),
+            Err(error) => IoSnapshotValue::Error(error.to_string()),
+        }),
+        Err(error) if apply::is_cycle_operational_error(&error) => Err(error),
+        Err(error) => Ok(IoSnapshotValue::Error(error.to_string())),
+    }
+}
+
 /// Write the value of each of `bindings` into its entry of `snapshot`, which was laid out in binding
 /// order, reading each binding's raw value with `read`: the decoded value, or the error that its
 /// read or its decoding gave. An error that ends the scan, such as a passed deadline, is returned.
@@ -94,14 +118,7 @@ pub(super) fn fill(
     let mut outputs = 0;
     let mut memory = 0;
     for binding in bindings {
-        let value = match read(&binding.address) {
-            Ok(raw) => match binding.codec.decode(raw) {
-                Ok(value) => IoSnapshotValue::Value(value),
-                Err(error) => IoSnapshotValue::Error(error.to_string()),
-            },
-            Err(error) if apply::is_cycle_operational_error(&error) => return Err(error),
-            Err(error) => IoSnapshotValue::Error(error.to_string()),
-        };
+        let value = value(binding, &mut read)?;
         let entry = match binding.address.area {
             IoArea::Input => {
                 let entry = snapshot.inputs.get_mut(inputs);

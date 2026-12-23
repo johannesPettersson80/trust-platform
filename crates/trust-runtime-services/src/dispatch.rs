@@ -23,9 +23,10 @@ use crate::clock;
 use crate::cycle_step;
 use crate::debug::{answer as answer_debug, is_debug_operation};
 use crate::events::{wall_time, RuntimeEvent};
+use crate::firmware;
 use crate::identify;
 use crate::live_values::{io_requests, var_requests};
-use crate::loading::{deployment_hold, firmware_install, hmi_bindings, program_install, reload};
+use crate::loading::{deployment_hold, hmi_bindings, program_install, reload};
 use crate::method_call;
 use crate::ports::{AuditRecord, ControlHost};
 use crate::protocol::{
@@ -319,7 +320,7 @@ fn route<H: ControlHost>(request: &ControlRequest, host: &H) -> Option<ControlRe
         "program.install" => program_install::request(id, request.params.as_ref(), host),
         "deployment.hold" => deployment_hold::hold(id, host),
         "deployment.release" => deployment_hold::release(id, request.params.as_ref(), host),
-        "firmware.install" => firmware_install::request(id, request.params.as_ref(), host),
+        "firmware.install" => firmware::install::request(id, request.params.as_ref(), host),
         "device.get" => device::get(id, host),
         "device.set" => device::set(id, request.params.as_ref(), host),
         "device.reset" => device::reset(id, request.params.as_ref(), host),

@@ -176,3 +176,42 @@ fn timer_variants() {
     harness.assert_eq("q_tp_l", Value::Bool(true));
     harness.assert_eq("et_tp_l", Value::LTime(Duration::ZERO));
 }
+
+/// Specification 08, "Timer Variants": each explicit timer declares its `PT` and `ET` in the family that it
+/// names, which the tools read and write (checklist G875). Worked by hand: a preset of 10 ms reads as a `TIME`
+/// in `TON`, `TOF`, `TP` and their `_TIME` names, and as an `LTIME` in the `_LTIME` ones, and so does the
+/// elapsed time, which is 0 while `IN` is FALSE. Catches the long timers' members given as `TIME`s.
+#[test]
+fn a_timers_preset_and_elapsed_time_have_the_type_that_it_names() {
+    let mut harness = TestHarness::from_source(
+        "
+        PROGRAM Test
+        VAR
+            ton : TON; tof : TOF; tp : TP;
+            ton_t : TON_TIME; tof_t : TOF_TIME; tp_t : TP_TIME;
+            ton_l : TON_LTIME; tof_l : TOF_LTIME; tp_l : TP_LTIME;
+        END_VAR
+        ton(IN := FALSE, PT := T#10ms);
+        tof(IN := FALSE, PT := T#10ms);
+        tp(IN := FALSE, PT := T#10ms);
+        ton_t(IN := FALSE, PT := T#10ms);
+        tof_t(IN := FALSE, PT := T#10ms);
+        tp_t(IN := FALSE, PT := T#10ms);
+        ton_l(IN := FALSE, PT := LTIME#10ms);
+        tof_l(IN := FALSE, PT := LTIME#10ms);
+        tp_l(IN := FALSE, PT := LTIME#10ms);
+        END_PROGRAM
+        ",
+    )
+    .expect("the program builds");
+    harness.cycle();
+    let ms = Duration::from_millis;
+    for timer in ["ton", "tof", "tp", "ton_t", "tof_t", "tp_t"] {
+        harness.assert_eq(&format!("{timer}.PT"), Value::Time(ms(10)));
+        harness.assert_eq(&format!("{timer}.ET"), Value::Time(ms(0)));
+    }
+    for timer in ["ton_l", "tof_l", "tp_l"] {
+        harness.assert_eq(&format!("{timer}.PT"), Value::LTime(ms(10)));
+        harness.assert_eq(&format!("{timer}.ET"), Value::LTime(ms(0)));
+    }
+}

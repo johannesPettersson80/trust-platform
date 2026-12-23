@@ -17,20 +17,19 @@ impl<'a, 'b> StandardChecker<'a, 'b> {
         result: TypeId,
     ) -> TypeId {
         let call = self.builtin_call(node, Vec::new());
-        let has_arg_text = node
+        // What the parser could not read as an argument counts as one. The list also holds the spaces and
+        // the comments behind its closing parenthesis, which give nothing.
+        let gives_something = node
             .children()
-            .find(|child| child.kind() == SyntaxKind::ArgList)
-            .map(|arg_list| {
-                let text = arg_list.text().to_string();
-                let inner = text
-                    .strip_prefix('(')
-                    .and_then(|inner| inner.strip_suffix(')'))
-                    .unwrap_or(text.as_str());
-                !inner.trim().is_empty()
-            })
-            .unwrap_or(false);
-        if call.arg_count() != 0 || has_arg_text {
-            let found = call.arg_count().max(usize::from(has_arg_text));
+            .filter(|child| child.kind() == SyntaxKind::ArgList)
+            .flat_map(|list| list.descendants_with_tokens())
+            .filter_map(|element| element.into_token())
+            .map(|token| token.kind())
+            .any(|kind| {
+                !kind.is_trivia() && !matches!(kind, SyntaxKind::LParen | SyntaxKind::RParen)
+            });
+        if call.arg_count() != 0 || gives_something {
+            let found = call.arg_count().max(usize::from(gives_something));
             return self.checker.legacy_diagnostic_type(
                 DiagnosticCode::WrongArgumentCount,
                 node.text_range(),

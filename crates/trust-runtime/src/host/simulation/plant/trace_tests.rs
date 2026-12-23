@@ -67,6 +67,7 @@ fn a_plants_feedback_is_the_next_cycles_changes_from_a_plant() {
                     area: IoArea::Input,
                     bit: None,
                     offset: 4,
+                    further: vec![],
                     bytes: vec![19, 0],
                 },
             },

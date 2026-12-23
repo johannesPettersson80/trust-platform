@@ -100,6 +100,7 @@ mod runtime_web_origin;
 mod server;
 mod setup_admission;
 mod setup_support;
+mod stored_text;
 mod ui_routes;
 mod web_helpers;
 
@@ -146,44 +147,6 @@ use setup_support::*;
 use ui_routes::{handle_ui_route, UiRouteOutcome};
 use web_helpers::*;
 
-const CYTOSCAPE_JS: &str = include_str!("web/ui/modules/cytoscape.min.js");
-const IDE_HTML: &str = include_str!("web/ui/ide.html");
-const ADS_SETUP_HTML: &str = include_str!("web/ui/ads_setup.html");
-const ADS_SETUP_CSS: &str = include_str!("web/ui/ads_setup.css");
-const ADS_SETUP_JS: &str = include_str!("web/ui/ads_setup.js");
-const BASE_CSS: &str = include_str!("web/ui/chunks/base-css/base-01.css");
-const IDE_TABS_JS: &str = include_str!("web/ui/modules/ide-tabs.js");
-const IDE_CSS: &str = concat!(
-    include_str!("web/ui/chunks/ide-css/ide-01.css"),
-    include_str!("web/ui/chunks/ide-css/ide-02.css"),
-    include_str!("web/ui/chunks/ide-css/ide-03.css"),
-    include_str!("web/ui/chunks/ide-css/ide-04.css"),
-    include_str!("web/ui/chunks/ide-css/ide-05.css"),
-    include_str!("web/ui/chunks/ide-css/ide-06.css"),
-    include_str!("web/ui/chunks/ide-css/ide-07.css"),
-    include_str!("web/ui/chunks/ide-css/ide-08.css"),
-    include_str!("web/ui/chunks/ide-css/ide-09.css"),
-);
-const IDE_JS: &str = include_str!("web/ui/ide.js");
-const IDE_SHELL_JS: &str = include_str!("web/ui/modules/ide-shell.js");
-const IDE_EDITOR_JS: &str = include_str!("web/ui/modules/ide-editor.js");
-const IDE_EDITOR_LANGUAGE_JS: &str = include_str!("web/ui/modules/ide-editor-language.js");
-const IDE_EDITOR_RUNTIME_JS: &str = include_str!("web/ui/modules/ide-editor-runtime.js");
-const IDE_EDITOR_PANE_JS: &str = include_str!("web/ui/modules/ide-editor-pane.js");
-const IDE_WORKSPACE_JS: &str = include_str!("web/ui/modules/ide-workspace.js");
-const IDE_WORKSPACE_TREE_JS: &str = include_str!("web/ui/modules/ide-workspace-tree.js");
-const IDE_WORKSPACE_FILES_JS: &str = include_str!("web/ui/modules/ide-workspace-files.js");
-const IDE_WORKSPACE_BROWSE_JS: &str = include_str!("web/ui/modules/ide-workspace-browse.js");
-const IDE_OBSERVABILITY_JS: &str = include_str!("web/ui/modules/ide-observability.js");
-const IDE_COMMANDS_JS: &str = include_str!("web/ui/modules/ide-commands.js");
-const IDE_HARDWARE_JS: &str = include_str!("web/ui/modules/ide-hardware.js");
-const IDE_ONLINE_JS: &str = include_str!("web/ui/modules/ide-online.js");
-const IDE_DEBUG_JS: &str = include_str!("web/ui/modules/ide-debug.js");
-const IDE_SETTINGS_JS: &str = include_str!("web/ui/modules/ide-settings.js");
-const IDE_LOGS_JS: &str = include_str!("web/ui/modules/ide-logs.js");
-const IDE_MONACO_BUNDLE_JS: &str = include_str!("web/ui/assets/ide-monaco.20260215.js");
-const IDE_MONACO_BUNDLE_CSS: &str = include_str!("web/ui/assets/ide-monaco.20260215.css");
-const IDE_LOGO_SVG: &str = include_str!("web/ui/assets/logo.svg");
 /// The byte limit of a JSON request body (specification 11 §6.9.7).
 const MAX_JSON_REQUEST_BYTES: usize = 1_048_576;
 /// The byte limit of `POST /api/deploy`'s body (specification 11 §6.9.7): a program image of up to

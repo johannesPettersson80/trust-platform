@@ -65,6 +65,26 @@ pub(super) fn panic_calls(graph: &CallGraph) -> Vec<PanicCall> {
     calls.into_iter().map(|(_, call)| call).collect()
 }
 
+/// The refusal of a module whose Rust code can panic (specification 44 §8.6; specification 48 RU-14,
+/// RU-45), with the calls `calls` of the panic machinery: each function that makes one, as `who` names it,
+/// with what the call does and the form that returns a fault instead.
+pub(super) fn refusal(calls: &[PanicCall], who: impl Fn(&str) -> String) -> String {
+    let mut lines: Vec<String> = Vec::new();
+    for call in calls {
+        let (operation, advice) = advice(&call.panic);
+        let who = who(&call.caller);
+        let line = format!("{who} can panic: {operation} ({}); {advice}", call.panic);
+        if !lines.contains(&line) {
+            lines.push(line);
+        }
+    }
+    format!(
+        "the module can panic (specification 44 §8.6), which a program's Rust code never does \
+         (specification 48 RU-14):\n  - {}",
+        lines.join("\n  - ")
+    )
+}
+
 /// What the panic `panic` does and the form of the SDK that returns a fault instead (RU-14).
 pub(super) fn advice(panic: &str) -> (&'static str, &'static str) {
     let last = panic.rsplit("::").next().unwrap_or(panic);

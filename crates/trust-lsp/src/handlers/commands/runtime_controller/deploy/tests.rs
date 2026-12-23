@@ -706,24 +706,60 @@ fn a_control_that_transfers_nothing_is_refused() {
 fn the_transfer_takes_the_file_that_the_build_reports_for_it() {
     // Catches a Download that sends the program image in place of the install container, an
     // Online Change that sends the container, and another target's build taken for this one's.
+    let image = trust_test_support::unique_temp_path("program.tpi");
+    let install = trust_test_support::unique_temp_path("install.bin");
+    std::fs::write(&image, b"abc").expect("the image");
+    std::fs::write(&install, PROGRAM).expect("the container");
     let report = json!({
         "status": "ok",
         "target": "x86_64-unknown-linux-gnu",
-        "image": "/p/build/program.x86_64-unknown-linux-gnu.tpi",
-        "install": "/p/build/install.x86_64-unknown-linux-gnu.bin",
+        "image": image,
+        "image_sha256": "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad",
+        "install": install,
+        "install_sha256": PROGRAM_SHA256,
     });
     assert_eq!(
         built_file(&report, "x86_64-unknown-linux-gnu", false),
-        Ok("/p/build/install.x86_64-unknown-linux-gnu.bin")
+        Ok(PROGRAM.to_vec())
     );
     assert_eq!(
         built_file(&report, "x86_64-unknown-linux-gnu", true),
-        Ok("/p/build/program.x86_64-unknown-linux-gnu.tpi")
+        Ok(b"abc".to_vec())
     );
     assert_eq!(
         built_file(&report, "aarch64-unknown-linux-gnu", false),
-        Err("The build did not report a program for this target.")
+        Err("The build did not report a program for this target.".to_owned())
     );
+    std::fs::remove_file(image).expect("remove the image");
+    std::fs::remove_file(install).expect("remove the container");
+}
+
+#[test]
+fn another_builds_file_never_starts_a_transfer() {
+    // Both builds write the same path for a target, even when they take different sources.
+    for (phase, control) in [("stopped", "download"), ("running", "onlineChange")] {
+        let state = ServerState::new();
+        let runtime = plain(phase);
+        let file = trust_test_support::unique_temp_path("replaced-program");
+        let report = json!({
+            "target": "x86_64-unknown-linux-gnu",
+            "image": file, "image_sha256": PROGRAM_SHA256,
+            "install": file, "install_sha256": PROGRAM_SHA256,
+        });
+        std::fs::write(&file, b"a rival program").expect("the second build");
+        let refused = transfer(
+            &state,
+            &args(&state, &runtime, control, true),
+            |_, target, online| built_file(&report, trust_runtime::native::triple(target), online),
+        )
+        .expect_err("the file has changed");
+        assert_eq!(
+            refused,
+            "Another build replaced the program meanwhile. Please try again."
+        );
+        assert!(sent(&runtime).is_empty());
+        std::fs::remove_file(file).expect("remove the program");
+    }
 }
 
 #[test]

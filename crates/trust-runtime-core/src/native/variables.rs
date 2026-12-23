@@ -110,10 +110,11 @@ impl<C: ModuleCode> NativeProgram<'_, C> {
         }
     }
 
-    /// Writes `value` at process-image `address`: into the input image the next scan samples, the
-    /// output image, or the marker area. A write never grows an image: the scan samples and
-    /// publishes exactly the program's areas, so an address whose bytes lie past its area is
-    /// refused and the image keeps its bytes.
+    /// Writes `value` at process-image `address`: into the input image the next scan samples, or into
+    /// the output image or the marker area and at once into the variables bound there. A write
+    /// reaches the program's areas alone, which the scan samples and publishes: an address whose
+    /// bytes lie past its area is refused and the image keeps its bytes, those past the area
+    /// included that the drivers still exchange after an online change (specification 44 §12.2).
     ///
     /// # Errors
     ///
@@ -126,19 +127,21 @@ impl<C: ModuleCode> NativeProgram<'_, C> {
         }
         match address.area {
             IoArea::Input => {
-                within_area(address, self.inputs.len(), "input")?;
+                let length = self.area_length(trust_plc_abi::AREA_INPUTS);
+                within_area(address, length, "input")?;
                 write_flat_image(&mut self.inputs, address, value)
             }
             IoArea::Output => {
-                within_area(address, self.outputs.len(), "output")?;
+                let length = self.area_length(trust_plc_abi::AREA_OUTPUTS);
+                within_area(address, length, "output")?;
                 write_flat_image(&mut self.outputs, address, value)?;
-                self.take_output_write(address)
+                self.take_write(address)
             }
             IoArea::Memory => {
                 let mut markers = self.markers();
                 write_flat_image(&mut markers, address, value)?;
                 if self.write(trust_plc_abi::AREA_MARKERS, 0, &markers) {
-                    Ok(())
+                    self.take_write(address)
                 } else {
                     Err(RuntimeError::IoAddress(
                         "the address lies outside the program's marker area".into(),
@@ -173,13 +176,8 @@ impl<C: ModuleCode> NativeProgram<'_, C> {
         let Place::Area { area, offset } = place else {
             return Ok(());
         };
-        let (size, bit) = {
-            let image = self.image();
-            let types = Types::of(&image)?;
-            let record = types.get(type_index)?;
-            (record.size, types.bit(&record)?)
-        };
-        self.hold_leaves(area, offset, size.max(1), bit)
+        let (size, bit) = bound_size(&self.image(), type_index)?;
+        self.hold_leaves(area, offset, size, bit)
     }
 
     /// Writes the variables bound among the `length` bytes from `offset` of area `area` out to
@@ -215,16 +213,14 @@ impl<C: ModuleCode> NativeProgram<'_, C> {
         // any binding is written out, whether the outputs are held or not. By index: holding
         // allocates nothing, as the sample does.
         let refused = self.bindings.iter().any(|binding| {
-            binding.image != 2
-                && Self::covers(binding, area, &bytes)
-                && self.exceeds_millis(binding)
+            binding.image != 2 && binding.covered_by(area, &bytes) && binding.exceeds_millis(self)
         });
         if refused {
             for index in 0..self.bindings.len() {
                 let binding = self.bindings[index];
                 if binding.image != 2
                     && binding.codec == BIND_TIME_MILLIS
-                    && Self::covers(&binding, area, &bytes)
+                    && binding.covered_by(area, &bytes)
                 {
                     self.resample_millis(binding);
                 }
@@ -234,13 +230,10 @@ impl<C: ModuleCode> NativeProgram<'_, C> {
         for index in 0..self.bindings.len() {
             let binding = self.bindings[index];
             // An output that cannot hold its `TIME` keeps what the scan published.
-            if !self.holds(&binding, area, &bytes) || self.exceeds_millis(&binding) {
+            if !self.holds(&binding, area, &bytes) || binding.exceeds_millis(self) {
                 continue;
             }
-            match bit {
-                Some(bit) if binding.width > 0 => self.publish_bit(binding, bit),
-                _ => self.publish_binding(binding)?,
-            }
+            self.publish_binding(binding, bit)?;
             // A held output reaches the output image, which the scan has published.
             if binding.image == 2 && !binding.hierarchical {
                 self.output_binding_to_image(&binding);
@@ -258,21 +251,7 @@ impl<C: ModuleCode> NativeProgram<'_, C> {
             2 => self.holds_outputs,
             _ => true,
         };
-        image && Self::covers(binding, area, bytes)
-    }
-
-    /// Whether `binding` binds a leaf that starts among the bytes `bytes` of area `area`.
-    fn covers(binding: &Binding, area: u8, bytes: &core::ops::Range<u32>) -> bool {
-        binding.area == area && bytes.contains(&binding.offset)
-    }
-
-    /// Whether `binding` binds a `TIME` in whole milliseconds that whole unsigned 32-bit
-    /// milliseconds cannot hold, which its publication would refuse.
-    fn exceeds_millis(&self, binding: &Binding) -> bool {
-        let mut nanos = [0u8; 8];
-        binding.codec == BIND_TIME_MILLIS
-            && self.read(binding.area, binding.offset as usize, &mut nanos)
-            && whole_millis(i64::from_le_bytes(nanos)).is_none()
+        image && binding.covered_by(area, bytes)
     }
 
     /// Copies the whole milliseconds of the image of `binding` back into its `TIME` variable, as the
@@ -292,6 +271,30 @@ impl<C: ModuleCode> NativeProgram<'_, C> {
         let mut markers = vec![0u8; self.area_length(trust_plc_abi::AREA_MARKERS)];
         self.read(trust_plc_abi::AREA_MARKERS, 0, &mut markers);
         markers
+    }
+}
+
+/// A bit of an overlay occupies one byte but only its own bit is written out.
+pub(super) fn bound_size(
+    image: &Image<'_>,
+    type_index: u32,
+) -> Result<(u32, Option<u8>), RuntimeError> {
+    let types = Types::of(image)?;
+    let record = types.get(type_index)?;
+    Ok((record.size.max(1), types.bit(&record)?))
+}
+
+impl Binding {
+    pub(super) fn covered_by(&self, area: u8, bytes: &core::ops::Range<u32>) -> bool {
+        self.area == area && bytes.contains(&self.offset)
+    }
+
+    /// A hold must refuse an unrepresentable TIME before writing any of the bound leaves.
+    pub(super) fn exceeds_millis(&self, memory: &impl ProgramMemory) -> bool {
+        let mut nanos = [0u8; 8];
+        self.codec == BIND_TIME_MILLIS
+            && memory.read_area(self.area, self.offset as usize, &mut nanos)
+            && whole_millis(i64::from_le_bytes(nanos)).is_none()
     }
 }
 
@@ -353,6 +356,10 @@ pub trait CompiledVariables {
         let _ = (id, offset, out);
         false
     }
+
+    /// Samples hierarchical inputs into the start state's copy of area `id` before the cycle's
+    /// writes (specification 48 Appendix C). A program without such inputs has nothing to do.
+    fn sample_hierarchical_inputs(&self, _id: u8, _area: &mut [u8]) {}
 
     /// Writes `data` at `offset` of area `id` (specification 44 §7.1), all of it or, outside the
     /// area, none: the bytes a socket block received, into the buffer the block's in-out
@@ -483,6 +490,23 @@ impl<C: ModuleCode> ProgramMemory for NativeProgram<'_, C> {
         &self.inputs
     }
 
+    fn sample_inputs_into(&self, id: u8, area: &mut [u8]) {
+        // A replay rebuilds each slot from its variable. Sample into the copy so that recording
+        // changes nothing the program or its links read before the scan's own sample.
+        for binding in &self.bindings {
+            if !binding.hierarchical || binding.image != 1 || binding.area != id {
+                continue;
+            }
+            let mut bytes = [0; 8];
+            self.sampled_read(binding, &mut bytes[..binding.image_bytes()]);
+            let (value, length) = binding.taken(bytes);
+            let start = binding.offset as usize;
+            if let Some(target) = area.get_mut(start..start + length) {
+                target.copy_from_slice(&value[..length]);
+            }
+        }
+    }
+
     fn write_image(&mut self, address: &IoAddress, value: Value) -> Result<(), RuntimeError> {
         self.write_address(address, value)
     }
@@ -527,6 +551,10 @@ impl<M: ProgramMemory + ?Sized> CompiledVariables for M {
 
     fn read_area_bytes(&self, id: u8, offset: usize, out: &mut [u8]) -> bool {
         self.read_area(id, offset, out)
+    }
+
+    fn sample_hierarchical_inputs(&self, id: u8, area: &mut [u8]) {
+        self.sample_inputs_into(id, area);
     }
 
     fn write_area_bytes(&mut self, id: u8, offset: usize, data: &[u8]) -> bool {
@@ -680,14 +708,21 @@ pub enum CompiledAccessPoint {
     /// input, and a forced variable that the program binds to an input or a marker address, hold
     /// over the physical input.
     AfterInputs,
+    /// After the exchange point of the program's library code (specification 44 NX-26), before the
+    /// tasks: what a computer's services write after the families, and the input image that a cycle
+    /// trace keeps. A replay, which runs no library code, reaches it too.
+    AfterExchange,
     /// After the scan, before the outputs reach the drivers and the snapshot: the variable forces
     /// again, with the outputs held ([`ProgramMemory::hold_outputs`]), so that a forced variable
     /// bound to an output reaches its output whatever the program wrote; then the forces of the
     /// marker and output images (specification 10 §4.7, step 6; specification 11 §6.9.2).
     BeforeOutputs,
-    /// A debugger's hold of the scan ends, before the held statement runs: the variable writes
-    /// queued during the hold and the variable forces, as at a cycle start (specification 44
-    /// §13.2).
+    /// After the retained values of the scan are staged, before its outputs reach the drivers: what a
+    /// computer's links send is read here, so that a scan which an earlier save's failure ends sends
+    /// nothing (specification 10 §4.7, steps 5 and 6).
+    LinkOutputs,
+    /// A debugger's hold of the scan ends, before the held statement runs: the writes and forces of
+    /// variables and of addresses that the hold brought (specification 44 §13.2).
     HoldEnd,
     /// A task starts, before its first program runs: what a computer's services commit at a task's
     /// boundary is written here, through the runtime's checks (specification 44 §13.3). The task's
@@ -699,7 +734,7 @@ pub enum CompiledAccessPoint {
 }
 
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;
 
 /// Where the variable `name` names lies, and its type: a name the symbol table holds, or else a
 /// path ([`resolve_path`]).

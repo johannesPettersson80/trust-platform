@@ -364,7 +364,7 @@ impl OpcUaClientPointSection {
         point_names: &mut std::collections::BTreeSet<String>,
     ) -> Result<OpcUaClientPointConfig, RuntimeError> {
         let var = non_empty_opcua_client("connections.points.var", self.var)?;
-        if !point_names.insert(var.clone()) {
+        if !point_names.insert(opcua_client_global_storage_name(&var).to_ascii_lowercase()) {
             return invalid_opcua_client(format!(
                 "OPC UA point '{var}' is bound more than once; one binding per declared variable is required"
             ));

@@ -8,8 +8,12 @@ mod modbus;
 pub use modbus::ModbusTcpDriver;
 mod mqtt;
 pub use mqtt::{params_in_project, MqttIoDriver};
+pub(crate) use mqtt::MqttPoints;
 mod mqtt_tag_mapping;
-pub use mqtt_tag_mapping::{resolve_compiled_mqtt_tag_mappings, takes_tag_mappings, MqttTagLink};
+pub(crate) use mqtt_tag_mapping::unfit_mqtt_tags;
+pub use mqtt_tag_mapping::{
+    resolve_compiled_mqtt_tag_mappings, takes_tag_mappings, MqttTagLink, MqttTags, TagStorage,
+};
 mod ethercat;
 pub use ethercat::{
     configured_ethercat_modules, discover_ethercat_modules, ethercat_module_kind,
@@ -25,7 +29,7 @@ mod analog;
 mod can;
 #[cfg(target_os = "linux")]
 mod counter;
-mod declared_inputs;
+pub(crate) mod declared_inputs;
 #[cfg(all(test, target_os = "linux"))]
 mod fake_sysfs;
 mod form_values;

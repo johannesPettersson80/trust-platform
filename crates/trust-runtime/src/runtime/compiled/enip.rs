@@ -24,10 +24,11 @@ impl CompiledRuntime {
         let failed = |why: &dyn std::fmt::Display| {
             format!("EtherNet/IP connection '{}': {why}", connection.name)
         };
-        let bindings = crate::enip::resolve(self, &connection.points)
+        let bindings = crate::enip::resolve(&self.names(), &connection.points)
             .map_err(|why| RuntimeError::InvalidConfig(failed(&why).into()))?;
-        let (bridge, worker) = crate::enip::start(connection.clone(), bindings)
+        let (mut bridge, worker) = crate::enip::start(connection.clone(), bindings)
             .map_err(|error| RuntimeError::IoTransport(failed(&error).into()))?;
+        bridge.program_started(self.cycle.program_mut());
         self.enip.add_connection(bridge, worker);
         Ok(())
     }

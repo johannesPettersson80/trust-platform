@@ -37,6 +37,7 @@ impl BodyContext<'_> {
         frame: Frame,
         name: &str,
     ) -> Lowerer<'m, 'a> {
+        model.function_files.insert(name.to_string(), file);
         let mut lowerer = Lowerer::new(
             model,
             &self.front.sources[file],

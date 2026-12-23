@@ -591,14 +591,25 @@ impl<'a, 'b> ResolveCheckerRef<'a, 'b> {
         None
     }
 
+    /// The class, the function block or the program that declares `member_id`.
     pub(in crate::type_check) fn member_owner(&self, member_id: SymbolId) -> Option<SymbolId> {
         let symbol = self.checker.symbols.get(member_id)?;
         let parent_id = symbol.parent?;
         let parent = self.checker.symbols.get(parent_id)?;
         match parent.kind {
-            SymbolKind::Class | SymbolKind::FunctionBlock => Some(parent_id),
+            SymbolKind::Class | SymbolKind::FunctionBlock | SymbolKind::Program => Some(parent_id),
             _ => None,
         }
+    }
+
+    /// The class, the function block or the program whose body, action, method or property is
+    /// checked: that one names its own members whatever their access (specification 04 §4, §7).
+    fn accessing_owner(&self) -> Option<SymbolId> {
+        let program = self.checker.current_pou_symbol.filter(|pou| {
+            let symbol = self.checker.symbols.get(*pou);
+            symbol.is_some_and(|symbol| matches!(symbol.kind, SymbolKind::Program))
+        });
+        self.current_class_owner().or(program)
     }
 
     pub(in crate::type_check) fn current_class_owner(&self) -> Option<SymbolId> {
@@ -623,7 +634,7 @@ impl<'a, 'b> ResolveCheckerRef<'a, 'b> {
         visibility: Visibility,
         owner_id: Option<SymbolId>,
     ) -> MemberAccessStatus {
-        let current_owner = self.current_class_owner();
+        let current_owner = self.accessing_owner();
         match visibility {
             Visibility::Public => MemberAccessStatus::Allowed,
             Visibility::Private => {

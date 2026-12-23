@@ -69,6 +69,7 @@ pub mod arrays;
 pub mod checked;
 mod context;
 pub mod dates;
+pub mod family;
 pub mod math;
 mod places;
 pub mod prelude;
@@ -96,14 +97,24 @@ pub use types::{
     WChar, Word,
 };
 
-/// What the generated code calls around a Rust POU (specification 48 RU-11, RU-29). A Rust POU has
-/// no use for it: it never holds the kernel interface's context or a reference's raw form.
+/// What the generated code calls around a Rust POU (specification 48 RU-11, RU-29) and for library code
+/// (RU-95). A Rust POU has no use for it: it never holds the kernel interface's context or a
+/// reference's raw form.
 #[doc(hidden)]
 pub mod __private {
     pub use crate::context::{enter, leave};
+    pub use crate::family::calls::{entries, ConvertsFrom};
+    pub use crate::family::members::{same, Members, NamedMembers};
     pub use crate::places::{PlaceOf, PlaceVia};
     pub use crate::refs::{reference, reference_to, reference_value, reference_via};
     pub use crate::types::assert_value;
+    pub use trust_plc_abi::__state as state;
+
+    /// Compiles for a type that `families!` lists because it is a block family.
+    pub const fn listed<F: crate::family::Family>() {}
+
+    /// Compiles for a family that declares `converts_from` because it has a `convert`.
+    pub const fn converting<F: crate::family::Converts>() {}
 }
 
 /// A Rust POU's own fault (specification 48 RU-14): the number the POU chooses and two numbers of

@@ -495,8 +495,7 @@ END_PROGRAM
                 | ResourceCommand::Pause
                 | ResourceCommand::Resume
                 | ResourceCommand::UpdateSchedulerPolicies(_)
-                | ResourceCommand::UpdateSocketAllowList { .. }
-                | ResourceCommand::UpdateIoSafeState(_) => {}
+                | ResourceCommand::UpdateSocketAllowList { .. } => {}
             }
         }
     });

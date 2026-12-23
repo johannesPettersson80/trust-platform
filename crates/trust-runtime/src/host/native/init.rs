@@ -22,7 +22,7 @@ use std::rc::Rc;
 use smol_str::SmolStr;
 use trust_hir::TypeId;
 
-use super::model::{AreaLayout, Model};
+use super::model::{program_variables, AreaLayout, Model};
 use super::types::{Kind, Member, Ty};
 use super::NativeError;
 use crate::harness::{AccessPart, AccessPath, LoweredApplication};
@@ -49,16 +49,6 @@ pub(super) fn starting_memory(
     lowered: &LoweredApplication,
     model: &mut Model<'_>,
 ) -> Result<StartingMemory, NativeError> {
-    let declared: Vec<_> = lowered
-        .globals
-        .iter()
-        .chain(
-            lowered
-                .configuration
-                .iter()
-                .flat_map(|configuration| configuration.globals.iter()),
-        )
-        .collect();
     // An `instance-path` variable's path begins with the names of the configuration and of its
     // resource, as CODESYS's begins with the device's and the application's (specification 10
     // §4.8).
@@ -79,53 +69,31 @@ pub(super) fn starting_memory(
         prefix: Some(prefix),
     };
     // The constants first, so that the initial values after them may name them.
-    for global in declared.iter().filter(|global| global.constant) {
-        let value = start.evaluate(
-            model,
-            global.type_id,
-            global.initializer.as_ref(),
-            &global.name,
-        )?;
+    for global in model.globals.iter().filter(|global| global.constant) {
+        let Some(type_id) = global.type_id else {
+            continue;
+        };
+        let value = start.evaluate(model, type_id, global.initializer, &global.name)?;
         Rc::make_mut(&mut start.constants).set_global(global.name.clone(), value);
     }
     start.globals = Rc::clone(&start.constants);
     let mut globals = vec![0u8; model.area_g.size as usize];
     let mut retain = vec![0u8; model.area_r.size as usize];
     let mut instances = vec![0u8; model.area_p.size as usize];
-    let fields: Vec<(SmolStr, Ty, bool)> = model
+    let fields: Vec<_> = model
         .globals
         .iter()
-        .map(|global| (global.name.clone(), global.ty, global.retained))
-        .collect();
-    // A function's `VAR_STAT` variables are globals of hidden names (`model::globals`).
-    let statics: Vec<(SmolStr, TypeId, Option<Expr>)> = lowered
-        .builder
-        .functions()
-        .values()
-        .flat_map(|function| {
-            function.static_locals.iter().map(|local| {
-                (
-                    crate::program_model::static_storage_name(&function.name, &local.name),
-                    local.type_id,
-                    local.initializer.clone(),
-                )
-            })
+        .filter_map(|global| {
+            Some((
+                global.name.clone(),
+                global.ty,
+                global.retained,
+                global.type_id?,
+                global.initializer,
+            ))
         })
         .collect();
-    for (name, ty, retained) in fields {
-        let (type_id, initializer) = if let Some(global) = declared
-            .iter()
-            .find(|global| global.name.eq_ignore_ascii_case(&name))
-        {
-            (global.type_id, global.initializer.clone())
-        } else if let Some((_, type_id, initializer)) = statics
-            .iter()
-            .find(|(local, _, _)| local.eq_ignore_ascii_case(&name))
-        {
-            (*type_id, initializer.clone())
-        } else {
-            continue;
-        };
+    for (name, ty, retained, type_id, initializer) in fields {
         let (offset, bytes) = if retained {
             (field_offset(&model.area_r, &name)?, &mut retain)
         } else {
@@ -137,7 +105,7 @@ pub(super) fn starting_memory(
             offset as usize,
             ty,
             type_id,
-            initializer.as_ref(),
+            initializer,
             &name,
         )?;
     }
@@ -150,33 +118,9 @@ pub(super) fn starting_memory(
         let p_offset = field_offset(&model.area_p, &name)? as usize;
         let r_offset = field_offset(&model.area_r, &name).map_or(0, |offset| offset as usize);
         let def = model.program_types[program].def;
-        let variables: Vec<(SmolStr, TypeId, Option<Expr>, bool)> = def
-            .vars
-            .iter()
-            .filter(|var| !var.external)
-            .map(|var| {
-                (
-                    var.name.clone(),
-                    var.type_id,
-                    var.initializer.clone(),
-                    var.instance_path,
-                )
-            })
-            // Its methods' `VAR_STAT` variables, members of hidden names (`model::program_type`).
-            .chain(def.methods.iter().flat_map(|method| {
-                method.static_locals.iter().map(|local| {
-                    (
-                        super::types::method_static_name(&def.name, &method.name, &local.name),
-                        local.type_id,
-                        local.initializer.clone(),
-                        false,
-                    )
-                })
-            }))
-            .collect();
         // The program's constants first, so that its other initial values may name them.
         let scope = start.scope(model, &def.vars, &name)?;
-        for (variable, type_id, initializer, instance_path) in variables {
+        for (variable, var) in program_variables(def) {
             let Some((member, in_retain)) = model.program_types[program].member(&variable) else {
                 continue;
             };
@@ -186,7 +130,7 @@ pub(super) fn starting_memory(
             } else {
                 (&mut instances, p_offset + place)
             };
-            if instance_path {
+            if var.instance_path {
                 scope.instance_path(model, bytes, offset, ty, &name, &variable)?;
                 continue;
             }
@@ -196,8 +140,8 @@ pub(super) fn starting_memory(
                 bytes,
                 offset,
                 ty,
-                type_id,
-                initializer.as_ref(),
+                var.type_id,
+                var.initializer.as_ref(),
                 &path,
             )?;
         }
@@ -733,37 +677,31 @@ impl Start {
         if class != 0 {
             put(bytes, offset, &class.to_le_bytes())?;
         }
-        let declared: Vec<(SmolStr, TypeId, Option<Expr>, bool)> = owner
+        let declared = owner
             .params()
             .iter()
             .filter(|param| param.direction != ParamDirection::InOut)
-            .map(|param| (param.name.clone(), param.type_id, param.default.clone(), false))
+            .map(|param| {
+                (
+                    param.name.clone(),
+                    param.type_id,
+                    param.default.as_ref(),
+                    false,
+                )
+            })
             .chain(
                 owner
-                    .vars()
-                    .iter()
-                    .filter(|var| !var.external && !var.in_out)
-                    .map(|var| {
+                    .variables()
+                    .filter(|(_, var)| !var.in_out)
+                    .map(|(name, var)| {
                         (
-                            var.name.clone(),
+                            name,
                             var.type_id,
-                            var.initializer.clone(),
+                            var.initializer.as_ref(),
                             var.instance_path,
                         )
                     }),
-            )
-            // Its methods' `VAR_STAT` variables, members of hidden names (`Types::own_members`).
-            .chain(owner.methods().iter().flat_map(|method| {
-                method.static_locals.iter().map(|local| {
-                    (
-                        super::types::method_static_name(owner.name(), &method.name, &local.name),
-                        local.type_id,
-                        local.initializer.clone(),
-                        false,
-                    )
-                })
-            }))
-            .collect();
+            );
         // The block's declarations name its own constants, worked out first, and the global
         // ones; a value given to the instance is its holder's, which names the holder's.
         let scope = self.scope(model, owner.vars(), name)?;
@@ -784,7 +722,7 @@ impl Start {
                 .find(|(given, _)| given.eq_ignore_ascii_case(&variable))
             {
                 Some((_, value)) => (self, Some(value)),
-                None => (&scope, initializer.as_ref()),
+                None => (&scope, initializer),
             };
             let path = format!("{name}.{variable}");
             start.write(

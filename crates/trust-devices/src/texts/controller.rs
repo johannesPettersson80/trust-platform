@@ -322,6 +322,8 @@ pub const NO_RUNTIME: &str = "The trust-runtime executable is unavailable. Set \
      trust.runtime.executablePath, or reinstall the truST extension.";
 /// A build whose report names no program for the target.
 pub const BUILD_UNREPORTED: &str = "The build did not report a program for this target.";
+/// A built program that another build replaced before the transfer read it.
+pub const BUILD_REPLACED: &str = "Another build replaced the program meanwhile. Please try again.";
 /// A Download whose runtime reports another installed program than the one it accepted.
 pub const INSTALLED_ANOTHER: &str =
     "The runtime reports another installed program than the one it \

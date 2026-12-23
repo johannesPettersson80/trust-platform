@@ -2,10 +2,11 @@
 /// 48 RU-58): the project's program and its simulation on a clock that only the test moves, which
 /// answers the control protocol on its standard input and output and ends at the end of its input.
 ///
-/// It loads the project as `run --simulation` does, whatever its `simulation.toml`'s `enabled` says,
-/// and starts nothing that a test does not drive: no web server, discovery, mesh, Runtime Cloud
-/// link, I/O driver, historian or metrics export. The project's watchdog and fault policies and its
-/// safe outputs apply; its retained values stay in memory, and nothing is written into the project.
+/// It loads the project as `run --simulation` does, whatever its `simulation.toml`'s `enabled` says and
+/// whatever board I/O its drivers need (specification 34 §5.1.1, section 11), and starts nothing that a
+/// test does not drive: no web server, discovery, mesh, Runtime Cloud link, I/O driver, historian or
+/// metrics export. The project's watchdog and fault policies and its safe outputs apply; its retained
+/// values stay in memory, and nothing is written into the project.
 /// The debug surface is on, since a test forces and reads as the debugger does, and `CURRENT_DT` is
 /// the logical time from 1 January 1970 UTC. Its log goes to standard error: standard output carries
 /// only the responses.
@@ -18,13 +19,15 @@ pub fn run_simulator(project: PathBuf) -> anyhow::Result<()> {
         mut runtime,
         sources,
         ..
-    } = load_runtime(Some(project), None, None)?;
+    } = load_project_program(RuntimeBundle::load(&project)?)?;
     let bundle = bundle.ok_or_else(|| anyhow::anyhow!("the project has no runtime.toml"))?;
     let backend_source = execution_backend_source(Some(&bundle));
     // The simulator starts no I/O driver (below), so a project whose `io.toml` enables a physical
     // one runs as any other; `run --simulation`, whose drivers run, refuses it.
     let SimulationPlan {
-        warning, controller, ..
+        warning,
+        controller,
+        ..
     } = simulation_plan(Some(&bundle), true, 1)?;
     runtime.set_simulation_enabled(true);
 
@@ -35,7 +38,7 @@ pub fn run_simulator(project: PathBuf) -> anyhow::Result<()> {
     let identify = trust_runtime::io::IdentifyHandle::new();
     let io_snapshot = Arc::new(Mutex::new(None));
     let io_snapshot_seen_ms = Arc::new(std::sync::atomic::AtomicU64::new(0));
-    debug.set_local_io_slot(Arc::clone(&io_snapshot));
+    debug.set_local_io_slot(Arc::clone(&io_snapshot), Arc::clone(&io_snapshot_seen_ms));
     let event_capacity = bundle.runtime.event_store_capacity();
     let events = Arc::new(Mutex::new(VecDeque::with_capacity(event_capacity + 1)));
     {

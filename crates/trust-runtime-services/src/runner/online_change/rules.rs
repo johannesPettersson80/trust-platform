@@ -90,7 +90,8 @@ impl ChangeMemory {
 /// gives neither cannot be wired and is refused. A marker (`%M`) binding needs neither. A line covers
 /// a bit binding when it is that bit, and a binding of a byte or more when the line lies in one of
 /// its bytes; a driver's entry covers a binding that shares one of its bytes (`entries`, from
-/// [`crate::io_drivers::entry_bytes`]). A hierarchical address has neither.
+/// [`crate::io_drivers::entry_bytes`]). A binding at a hierarchical address needs neither: its value lies
+/// in a slot of the kernel, which no driver fills (specification 44 §5.6).
 #[must_use]
 pub fn unwired_binding(
     bindings: &[PreparedIoBinding],
@@ -99,9 +100,6 @@ pub fn unwired_binding(
     entries: &[EntryBytes],
 ) -> Option<IoAddress> {
     let driven = |address: &IoAddress| {
-        if address.path.len() > 1 {
-            return false;
-        }
         let Ok(Some(end)) = address.flat_byte_end() else {
             return false;
         };
@@ -126,7 +124,7 @@ pub fn unwired_binding(
     };
     bindings
         .iter()
-        .find(|binding| !wired(binding))
+        .find(|binding| binding.address.path.len() <= 1 && !wired(binding))
         .map(|binding| binding.address.clone())
 }
 

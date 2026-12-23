@@ -9,7 +9,7 @@ use trust_runtime_core::error::RuntimeError;
 use trust_runtime_core::io_address::IoAddress;
 use trust_runtime_core::native::image::Image;
 use trust_runtime_core::native::reflect::Located as NativeLocated;
-use trust_runtime_core::trace::{decode, Change, ChangeKind, IoArea, Trace};
+use trust_runtime_core::trace::{decode, Change, ChangeKind, CycleFaultSite, IoArea, Trace};
 use trust_runtime_core::value::Value;
 
 use super::*;
@@ -46,6 +46,7 @@ pub(super) fn image() -> ImageTables {
         symbols: vec![4],
         types: vec![5],
         strings: vec![0],
+        library: None,
     }
 }
 
@@ -193,6 +194,21 @@ fn a_recording_holds_its_start_and_every_cycle_as_they_ran() {
 }
 
 #[test]
+fn a_recording_holds_the_programs_own_bytes_of_longer_images() {
+    // Specification 44 §12.2: after an online change that removed the last inputs and outputs the drivers
+    // still exchange the bytes of the program before, here 2 more each way than the 2 and 4 that the
+    // program has. The recording, whose replay runs the program alone, holds the program's. Catches every
+    // recording that ended at once, "memory full", after such a change, a fault's too.
+    let mut recorder = Recorder::arm(Goal::Cycles(1), sizes(), Budget::COMPUTER).unwrap();
+    let ended = cycle(&mut recorder, 0, &[0], &[1, 2, 7, 7], &[3, 4, 5, 6, 8, 8]);
+    assert!(ended);
+    let trace = read(&recorder);
+    assert_eq!(trace.meta.end, TraceEnd::Complete);
+    assert_eq!(trace.cycles[0].inputs, [1, 2]);
+    assert_eq!(trace.cycles[0].outputs, [3, 4, 5, 6]);
+}
+
+#[test]
 fn a_duration_goal_records_the_cycles_within_it() {
     // Catches a duration counted inclusively or from the wrong cycle: of the cycles at 0, 10 and 20
     // ms, those within 20 ms of the first are the first two; the one at 20 ms is past it.
@@ -236,8 +252,10 @@ fn a_faulted_cycle_is_the_last_and_holds_its_fault() {
     recorder.inputs(&[0x05, 0x80]);
     let fault = CycleFault {
         code: 3,
-        pou: 12,
-        statement: 345,
+        site: CycleFaultSite::Scan {
+            pou: 12,
+            statement: 345,
+        },
     };
     assert!(recorder.end_cycle(Some(fault)));
     assert_eq!(recorder.begin_cycle(ms(20), 2), Begin::Ended);
@@ -346,6 +364,7 @@ fn an_address_change_and_a_method_call_read_back_as_recorded() {
             area: IoArea::Memory,
             bit: None,
             offset: 4,
+            further: &[],
             bytes: &[7, 8],
         },
     );
@@ -372,6 +391,7 @@ fn an_address_change_and_a_method_call_read_back_as_recorded() {
                 area: IoArea::Memory,
                 bit: None,
                 offset: 4,
+                further: vec![],
                 bytes: vec![7, 8],
             },
             ChangeKind::MethodCall {
@@ -385,8 +405,8 @@ fn an_address_change_and_a_method_call_read_back_as_recorded() {
     );
 }
 
-/// A program that holds, by name only, the INT `Main.x` at 42 and a text `Main.text` of 300 bytes.
-struct Variables;
+/// The stand-in reads two variables by name. Forces take their types from the fixture's image.
+pub(super) struct Variables;
 
 impl CompiledVariables for Variables {
     fn read_named(&self, name: &str) -> Result<Value, RuntimeError> {
@@ -432,7 +452,8 @@ impl CompiledVariables for Variables {
     }
 
     fn program_image(&self) -> Image<'_> {
-        unreachable!("the stand-in holds its variables by name, without a program image")
+        static IMAGE: std::sync::OnceLock<Vec<u8>> = std::sync::OnceLock::new();
+        Image::parse(IMAGE.get_or_init(crate::live_values::typed_fixture::image)).unwrap()
     }
 
     fn read_located(&self, _at: &NativeLocated) -> Result<Value, RuntimeError> {
@@ -490,8 +511,8 @@ fn a_written_value_longer_than_its_room_ends_the_recording_memory_full() {
 #[test]
 fn a_force_is_recorded_once_where_it_is_set_or_released_and_not_in_the_first_cycle() {
     // Specification 48 RU-59: a force is recorded in the cycle it is set or released before, as the
-    // bytes the forced variable holds or by its path. The trace's first cycle records none: its
-    // start state holds the forces in effect. Here the INT `Main.x` (42) is forced in the first and
+    // bytes of the force or by its path. The trace's first cycle records none: its
+    // start state holds the forces in effect. Here the INT `Level` (42) is forced in the first and
     // second cycles and released in the second; lost force changes then end the recording
     // memory_full with the cycles before. Catches a force recorded twice, once in the start state
     // and once as the first cycle's change, a release recorded without its path, and lost changes
@@ -499,19 +520,19 @@ fn a_force_is_recorded_once_where_it_is_set_or_released_and_not_in_the_first_cyc
     use crate::live_values::apply::ForceEffect;
     use crate::live_values::queues::{ForcedVarTarget, PendingVarTarget};
 
-    let target = ForcedVarTarget::Global("Main.x".into());
+    let target = ForcedVarTarget::Global("Level".into());
     let mut recorder = Recorder::arm(Goal::Cycles(5), sizes(), Budget::COMPUTER).unwrap();
     recorder.begin_cycle(ms(0), 0);
     recorder.forced(
         ChangeSource::ControlLink,
-        ForceEffect::VariableSet(&target),
+        ForceEffect::VariableSet(&target, &Value::LInt(42)),
         &Variables,
     );
     assert!(!recorder.end_cycle(None));
     recorder.begin_cycle(ms(10), 1);
     recorder.forced(
         ChangeSource::ControlLink,
-        ForceEffect::VariableSet(&target),
+        ForceEffect::VariableSet(&target, &Value::LInt(42)),
         &Variables,
     );
     recorder.forced(
@@ -543,12 +564,12 @@ fn a_force_is_recorded_once_where_it_is_set_or_released_and_not_in_the_first_cyc
         trace.cycles[1].changes,
         vec![
             control(ChangeKind::VariableForce {
-                path: "Main.x".into(),
+                path: "Level".into(),
                 type_name: "INT".into(),
                 value: vec![0x2A, 0],
             }),
             control(ChangeKind::VariableRelease {
-                path: "Main.x".into(),
+                path: "Level".into(),
             }),
             control(ChangeKind::VariableWrite {
                 path: "Main.x".into(),

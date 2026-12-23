@@ -9,6 +9,7 @@ mod elf;
 mod firmware;
 mod firmware_folder;
 mod pack;
+mod sizes;
 mod source_identity;
 #[cfg(all(test, unix))]
 mod supply_chain_tests;

@@ -1,24 +1,24 @@
 //! ADS cache application at a compiled program's variables at the boundaries of its scan
 //! (specification 44 §13.3).
 use super::*;
-use trust_runtime_core::native::variables::CompiledVariables;
 
 impl AdsConnectionBridge {
-    /// Applies the cached samples at the protocol-input boundary, after the drivers read the inputs.
-    /// A rejected destination updates the point's quality and leaves the program executable.
-    pub fn apply_inputs_compiled(
+    /// Applies the cached samples and the qualities of all points at the protocol-input boundary,
+    /// after the drivers read the inputs. A rejected destination updates the point's quality and
+    /// leaves the program executable.
+    pub(crate) fn apply_inputs_compiled(
         &mut self,
-        variables: &mut dyn CompiledVariables,
+        variables: &mut (impl GlobalPort + ?Sized),
         now_ms: u64,
     ) -> Result<(), AdsBridgeError> {
         self.apply_inputs_with(now_ms, variables)
     }
 
-    /// Captures the program's values after its scan, keeping the unchanged-value suppression and
-    /// the worker's generation-bound write acknowledgements.
-    pub fn capture_outputs_compiled(
+    /// Captures the program's values after its scan: a value that changed waits for the worker
+    /// (specification 11, "Points that are read and written").
+    pub(crate) fn capture_outputs_compiled(
         &mut self,
-        variables: &mut dyn CompiledVariables,
+        variables: &mut (impl GlobalPort + ?Sized),
         now_ms: u64,
     ) -> Result<(), AdsBridgeError> {
         self.capture_outputs_through(variables, now_ms)
@@ -29,15 +29,11 @@ impl AdsConnectionBridge {
         port: &mut (impl GlobalPort + ?Sized),
         now_ms: u64,
     ) -> Result<(), AdsBridgeError> {
-        let snapshot = self.shared.snapshot();
         for binding in self
             .bindings
             .iter()
             .filter(|binding| point_writes(binding.point.access))
         {
-            if let Some(quality) = snapshot.qualities.get(binding.point.point_name.as_str()) {
-                self.write_quality_with(binding, quality, now_ms, port)?;
-            }
             let value = match port.read(&binding.target) {
                 Ok(value) => value,
                 Err(error) => {
@@ -57,14 +53,9 @@ impl AdsConnectionBridge {
                     continue;
                 }
             };
-            queue_output(
-                &self.shared,
-                &mut self.last_queued_values,
-                binding,
-                value,
-                now_ms,
-            );
+            queue_output(&self.shared, &mut self.seen, binding, value, now_ms);
         }
+        self.shared.program_scanned();
         Ok(())
     }
 }
@@ -80,33 +71,32 @@ pub(super) fn propagate_execution_error(error: RuntimeError) -> Result<(), AdsBr
     }
 }
 
-pub(super) fn queue_output(
+fn queue_output(
     shared: &AdsSharedCache,
-    previous: &mut BTreeMap<String, Value>,
+    seen: &mut LastSeen<Value>,
     binding: &AdsBinding,
     value: Value,
     now_ms: u64,
 ) {
-    if contains_non_finite_float(&value) {
-        shared.reject_write(
-            binding.point.point_name.as_str(),
+    let name = binding.point.point_name.as_str();
+    let output = binding.device_value(value);
+    let unchanged = if binding.is_shared() {
+        !seen.changed(name, &output)
+    } else {
+        seen.holds(name, &output)
+    };
+    match &output {
+        None => shared.reject_write(
+            name,
             now_ms,
-            format!(
-                "ADS output '{}' contains a non-finite REAL/LREAL value",
-                binding.point.point_name,
-            ),
-        );
-        previous.remove(binding.point.point_name.as_str());
-        return;
+            format!("ADS output '{name}' contains a non-finite REAL/LREAL value"),
+        ),
+        Some(_) if unchanged => return,
+        Some(value) => {
+            shared.queue_write(name.to_owned(), value.clone());
+        }
     }
-    if previous
-        .get(binding.point.point_name.as_str())
-        .is_some_and(|last| last == &value)
-    {
-        return;
-    }
-    shared.queue_write(binding.point.point_name.clone(), value.clone());
-    previous.insert(binding.point.point_name.clone(), value);
+    seen.note(name, output);
 }
 
 #[cfg(test)]
@@ -125,7 +115,9 @@ mod tests {
                 notification_mode: crate::ads::AdsNotificationMode::OnChange,
                 allow_retain_read: false,
             },
+            enumeration: None,
             target: BoundGlobal("probe_depth".into()),
+            shape: TypeShape::Elementary(type_kind::INT),
             quality_target: None,
             retain: false,
         }
@@ -145,7 +137,7 @@ mod tests {
     }
 
     /// A boundary over the program's one INT global, `probe_depth`.
-    struct OneGlobal(Value);
+    struct OneGlobal(Value, Option<(i64, i64)>);
 
     impl GlobalPort for OneGlobal {
         fn read(&mut self, _target: &BoundGlobal) -> Result<Value, RuntimeError> {
@@ -156,13 +148,41 @@ mod tests {
             self.0 = value;
             Ok(())
         }
+
+        fn subrange(&self, _: &BoundGlobal) -> Option<(i64, i64)> {
+            self.1
+        }
+    }
+
+    /// A change of subrange bounds starts a shared point afresh even with the same base type.
+    /// Comparing only INT would leave 300 waiting, and noting the first scan would lose the tool's 7.
+    #[test]
+    fn a_narrower_subrange_discards_only_the_old_command() {
+        let mut point = binding(PointAccess::ReadWrite);
+        point.shape = TypeShape::Subrange(type_kind::INT);
+        let mut bridge = AdsConnectionBridge::new(vec![point.clone()]).expect("the point");
+        let mut port = OneGlobal(Value::Int(5), Some((0, 500)));
+        bridge.program_started(&mut port);
+        port.0 = Value::Int(300);
+        bridge.capture_outputs_compiled(&mut port, 1).expect("300");
+        bridge.rebind(vec![point.clone()]);
+        bridge.note_starting_values(&mut port);
+        assert_eq!(bridge.pending_write("point"), Some(Value::Int(300)));
+        let mut changed = OneGlobal(Value::Int(5), Some((0, 100)));
+        bridge.rebind(vec![point]);
+        bridge.note_starting_values(&mut changed);
+        assert_eq!(bridge.pending_write("point"), None);
+        changed.0 = Value::Int(7);
+        bridge.capture_outputs_compiled(&mut changed, 2).expect("7");
+        assert_eq!(bridge.pending_write("point"), Some(Value::Int(7)));
     }
 
     #[test]
     fn input_cycle_limit_keeps_its_structured_cause_and_point_diagnostic() {
         let mut bridge = AdsConnectionBridge::new(vec![binding(PointAccess::Read)]).unwrap();
-        bridge.shared.set_value("point", Value::Int(2));
-        bridge.shared.set_quality("point", PointQuality::good(10));
+        bridge
+            .shared
+            .take_reading("point", Some(Value::Int(2)), PointQuality::good(10));
         let cause = RuntimeError::ExecutionLimit {
             kind: trust_runtime_core::error::ExecutionLimitKind::Work,
             used: 10,
@@ -187,9 +207,10 @@ mod tests {
     #[test]
     fn capture_keeps_the_read_baseline_and_the_write_generation_of_a_duplicate() {
         let mut bridge = AdsConnectionBridge::new(vec![binding(PointAccess::ReadWrite)]).unwrap();
-        bridge.shared.set_value("point", Value::Int(2));
-        bridge.shared.set_quality("point", PointQuality::good(10));
-        let mut port = OneGlobal(Value::Int(1));
+        bridge
+            .shared
+            .take_reading("point", Some(Value::Int(2)), PointQuality::good(10));
+        let mut port = OneGlobal(Value::Int(1), None);
         bridge.apply_inputs_with(10, &mut port).unwrap();
         bridge.capture_outputs_through(&mut port, 10).unwrap();
         assert!(

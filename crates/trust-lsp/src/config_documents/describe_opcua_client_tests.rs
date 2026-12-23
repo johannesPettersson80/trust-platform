@@ -134,22 +134,24 @@ fn a_points_type_and_access_say_what_they_take() {
             "- **`\"bool\"`**: Boolean, for a `BOOL` variable. Also written `boolean`.",
             "- **`\"sint\"`**: 8-bit integer, for a `SINT` variable. Also written `sbyte` or \
              `int8`.",
-            "- **`\"int\"`**: 16-bit integer, for an `INT` variable. Also written `int16`.",
+            "- **`\"int\"`**: 16-bit integer, for an `INT` or a `SINT` variable. Also written \
+             `int16`.",
             "- **`\"dint\"`**: 32-bit integer, for a `DINT` variable. Also written `int32`.",
             "- **`\"lint\"`**: 64-bit integer, for a `LINT` variable. Also written `int64`.",
-            "- **`\"usint\"`**: Unsigned 8-bit integer, for a `USINT` variable. Also written \
-             `byte` or `uint8`.",
-            "- **`\"uint\"`**: Unsigned 16-bit integer, for a `UINT` variable. Also written \
-             `uint16`.",
-            "- **`\"udint\"`**: Unsigned 32-bit integer, for a `UDINT` variable. Also written \
-             `uint32`.",
-            "- **`\"ulint\"`**: Unsigned 64-bit integer, for a `ULINT` variable. Also written \
-             `uint64`.",
+            "- **`\"usint\"`**: Unsigned 8-bit integer, for a `USINT` or a `BYTE` variable. Also \
+             written `byte` or `uint8`.",
+            "- **`\"uint\"`**: Unsigned 16-bit integer, for a `UINT`, `USINT`, `WORD` or `BYTE` \
+             variable. Also written `uint16`.",
+            "- **`\"udint\"`**: Unsigned 32-bit integer, for a `UDINT` or a `DWORD` variable. Also \
+             written `uint32`.",
+            "- **`\"ulint\"`**: Unsigned 64-bit integer, for a `ULINT` or an `LWORD` variable. Also \
+             written `uint64`.",
             "- **`\"real\"`**: 32-bit floating point, for a `REAL` variable. Also written `float` \
              or `float32`.",
             "- **`\"lreal\"`**: 64-bit floating point, for an `LREAL` variable. Also written \
              `double` or `float64`.",
-            "- **`\"string\"`**: Text, for a `STRING` variable.",
+            "- **`\"string\"`**: Text, for a `STRING`, `WSTRING`, `CHAR` or `WCHAR` variable, or the \
+             name of an enumeration's value.",
         ])
     );
     assert_eq!(

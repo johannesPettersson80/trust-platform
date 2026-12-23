@@ -5,6 +5,7 @@
 //! the program access seam (specification 44 §13.3).
 
 use std::collections::BTreeMap;
+use std::path::Path;
 
 use trust_runtime_core::native::image::{SymbolRecord, NONE, SYMBOL_PROGRAM};
 
@@ -13,7 +14,7 @@ use super::worker::BuildSetting;
 
 use crate::harness::SourceFile;
 use crate::io::IoAddress;
-use crate::native::{build_project_with_language, build_with_language, Options, Target, Toolchain};
+use crate::native::{build_isolated_run, IsolatedRun, Options, Target, Toolchain};
 use crate::runtime::program_access::{Located, ProgramRead};
 use crate::value::{Duration, Value};
 use crate::{CompiledRuntime, RestartMode};
@@ -37,14 +38,15 @@ impl IsolatedProgram {
     /// (specification 44 §4.6), in a folder of this process in its temporary folder, or without
     /// one in this process's temporary folder, which the build removes. A project with a Rust crate,
     /// whose files `snapshot` holds, is built as a project of its own in that folder, with the
-    /// sources inside the project written where they lie in it (protocol annex E8.2). The image is
-    /// a debug image like the one a project builds by default (§13.2). It starts as trust-runtime
-    /// starts a program it loads: a cold restart gives every variable its starting value, and its
-    /// tasks count their activations from time zero.
+    /// sources inside the project written where they lie in it; the crates of its libraries are read
+    /// where they lie (protocol annex E8.2). The image is a debug image like the one a project builds
+    /// by default (§13.2). It starts as trust-runtime starts a program it loads: a cold restart gives
+    /// every variable its starting value, and its tasks count their activations from time zero.
     ///
     /// # Errors
     ///
-    /// No toolchain, sources that do not compile, or an image this computer refuses.
+    /// No toolchain, sources that do not compile, a library whose Rust code changed after the
+    /// snapshot, or an image this computer refuses.
     pub(super) fn compile(
         sources: &[SourceFile],
         snapshot: &Snapshot,
@@ -67,24 +69,32 @@ impl IsolatedProgram {
             target,
             hooks: true,
         };
-        let built = if snapshot.crate_files.is_empty() {
-            build_with_language(sources, &[], &options, profile, &toolchain, &work)
+        let project = Path::new(&snapshot.project_identity);
+        let in_place = &snapshot.crates_in_place;
+        let (copy, originals) = if snapshot.crate_files.is_empty() {
+            (None, BTreeMap::new())
         } else {
-            let project = work.join("project");
-            write_project(&project, snapshot)?;
-            build_project_with_language(
-                &project,
-                sources,
-                &[],
-                &options,
-                profile,
-                &toolchain,
-                &project.join("build").join("native"),
-            )
+            let copy = work.join("project");
+            let originals = write_project(&copy, snapshot)?;
+            (Some(copy.join(&snapshot.project_in_workspace)), originals)
         };
+        let output = match &copy {
+            Some(copy) => copy.join("build").join("native"),
+            None => work.clone(),
+        };
+        let run = IsolatedRun {
+            project,
+            copy: copy.as_deref(),
+            originals,
+            libraries: !in_place.is_empty(),
+        };
+        let built = build_isolated_run(run, sources, &options, profile, &toolchain, &output);
         // A folder that cannot be removed stays in the temporary folder.
         let _ = std::fs::remove_dir_all(&work);
         let built = built.map_err(|error| error.to_string())?;
+        if !snapshot.crate_files.is_empty() || !in_place.is_empty() {
+            super::crates_in_place::check_unchanged(project, in_place)?;
+        }
         let resource = built.resource.unwrap_or_else(|| RESOURCE_NAME.into());
         let mut runtime =
             CompiledRuntime::load(built.image, resource).map_err(|error| error.to_string())?;
@@ -309,10 +319,16 @@ fn program_instances(program: &dyn ProgramRead) -> Vec<String> {
 
 /// Writes the project of a run with a Rust crate into `project`: the crate's files (E8.2), and each
 /// source of `snapshot` that lies inside the project where it lies there, which the build reads
-/// (the generated declarations among them, specification 48 RU-24).
-fn write_project(project: &std::path::Path, snapshot: &Snapshot) -> Result<(), String> {
+/// (the generated declarations among them, specification 48 RU-24). Gives the project's own text of each file
+/// whose paths it made absolute.
+fn write_project(
+    project: &Path,
+    snapshot: &Snapshot,
+) -> Result<BTreeMap<std::path::PathBuf, String>, String> {
     let identity = std::path::Path::new(&snapshot.project_identity);
-    super::crate_files::write(&snapshot.crate_files, project, identity)?;
+    let member = &snapshot.project_in_workspace;
+    let originals = super::crate_files::write(&snapshot.crate_files, project, identity, member)?;
+    let project = project.join(member);
     for source in &snapshot.sources {
         let path = std::path::Path::new(&source.path);
         // The project's identity is its canonical folder, and a source may name it through a link.
@@ -343,7 +359,7 @@ fn write_project(project: &std::path::Path, snapshot: &Snapshot) -> Result<(), S
         std::fs::write(&target, &source.text)
             .map_err(|error| format!("{}: {error}", target.display()))?;
     }
-    Ok(())
+    Ok(originals)
 }
 
 #[cfg(test)]

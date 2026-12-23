@@ -50,6 +50,22 @@ fn pause_and_resume_reply_and_act_by_control_mode() {
 }
 
 #[test]
+fn a_debug_mode_resume_ends_a_pause_that_the_scan_has_not_taken() {
+    // Specification 11 §6.9. The resource still reports `running`, as it does until the scan takes the
+    // pause. Catches a resume that asks the debugger alone, which answers `running` before the pause
+    // that waits stops the program.
+    let mut debug = FakeHost::running();
+    debug.debug_mode = true;
+    debug.pause_waits = true;
+    let resumed = resume(1, &debug);
+    assert_eq!(resumed.result, Some(json!({"status": "running"})));
+    assert_eq!(
+        debug.actions(),
+        vec![Action::SchedulerResume, Action::DebuggerContinue]
+    );
+}
+
+#[test]
 fn faulted_or_stopped_resource_refuses_pause_and_resume_and_changes_nothing() {
     for debug_mode in [false, true] {
         for (state, reason) in [
@@ -133,6 +149,23 @@ fn a_hung_scan_refuses_every_resource_request() {
     }
     assert_eq!(host.actions(), [] as [Action; 0]);
     assert_eq!(*host.pending_restart.borrow(), None);
+}
+
+/// Specification 44 NX-33: a refusal says what did not return, here an operation of library code.
+/// Catches one that blames the scan thread, which runs on.
+#[test]
+fn a_refusal_names_the_operation_that_did_not_return() {
+    let mut host = FakeHost::running();
+    host.hung = true;
+    host.hung_call = "operation of the family 'sockets' of the library 'Comm'";
+    let refused = restart(1, Some(json!({"mode": "warm"})), &host);
+    assert_eq!(
+        refusal(&refused).0,
+        Some(
+            "operation of the family 'sockets' of the library 'Comm' did not return; the runtime \
+             process must be restarted"
+        )
+    );
 }
 
 #[test]

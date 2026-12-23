@@ -19,6 +19,10 @@ pub struct BundleBuildReport {
     pub image_bytes: usize,
     /// The memory figure the image carries.
     pub figure: trust_runtime_core::native::image::MemoryFigure,
+    /// The bytes that the libraries' Rust code needs beside it (specification 44 §10.4); 0 without any.
+    pub library_area: u32,
+    /// Whose the image's bytes are (specification 52 RC-61).
+    pub sizes: ImageSizes,
     /// The public key that signed the image as a device's list of trusted keys takes it: 64
     /// hexadecimal digits for an Ed25519 key alone, 128 for a key of both (specification 44 §5.11).
     pub signer: String,
@@ -74,6 +78,16 @@ pub struct ProjectInspectionReport {
     pub dependency_roots: Vec<PathBuf>,
     /// Resolved dependency names in deterministic order.
     pub resolved_dependencies: Vec<String>,
+}
+
+/// A library that a project's program is built with: one that its `[dependencies]` name, or that
+/// another library depends on.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Library {
+    /// Its name, the key in `[dependencies]`.
+    pub name: String,
+    /// Its folder.
+    pub folder: PathBuf,
 }
 
 #[derive(Debug, Clone)]

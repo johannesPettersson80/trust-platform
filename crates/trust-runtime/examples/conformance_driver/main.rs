@@ -40,13 +40,12 @@ fn main() -> ExitCode {
     let result = std::fs::read_to_string(source)
         .map_err(|error| Refusal::Other(format!("{source}: {error}")))
         .and_then(|text| {
-            drive(
-                &text,
-                period,
-                outputs,
-                std::io::stdin().lock(),
-                std::io::stdout().lock(),
-            )
+            // The program runs on a stack whose end the kernel checks (specification 44 §8.5).
+            trust_runtime::native::on_program_stack(|| {
+                let (input, output) = (std::io::stdin().lock(), std::io::stdout().lock());
+                drive(&text, period, outputs, input, output)
+            })
+            .map_err(|error| Refusal::Other(error.to_string()))?
         });
     match result {
         Ok(()) => ExitCode::SUCCESS,

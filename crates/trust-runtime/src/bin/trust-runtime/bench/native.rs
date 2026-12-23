@@ -17,12 +17,14 @@ fn run_project_bench(workload: ProjectBenchWorkload) -> anyhow::Result<BenchRepo
         .ok_or_else(|| anyhow::anyhow!("this computer's CPU has no native target"))?;
     let debug = native::debug_hooks(&workload.project)?;
     let work = std::env::temp_dir().join(format!("trust-bench-native-{}", std::process::id()));
-    let built = native::build(
+    let built = native::build_with_language(
         &sources,
+        &[],
         &native::Options {
             target,
             hooks: debug,
         },
+        native::language_profile(&workload.project)?,
         &toolchain,
         &work,
     );

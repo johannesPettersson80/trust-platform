@@ -3,6 +3,7 @@
 //! `input_points` and `output_points` lists of the `params` table, each point's topic and storage
 //! once in its list.
 
+use alloc::collections::BTreeSet;
 use alloc::format;
 use alloc::string::String;
 use alloc::vec::Vec;
@@ -10,6 +11,7 @@ use core::ops::Range;
 
 use smol_str::SmolStr;
 
+use super::MappingDirection;
 use crate::io_drivers::{quoted, Once, ParamsError, Table};
 
 /// What a topic must be (specification 32 §7), as a refusal states it.
@@ -131,6 +133,29 @@ pub enum PayloadFormat {
     BinaryBe,
 }
 
+/// The numbers that an input point accepts beside its type's bounds (specification 32 §6). The point
+/// of a tag mapping has them from its variable's type; no key of `params` gives them.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub enum AcceptedValues {
+    /// Every value of the point's type.
+    #[default]
+    Every,
+    /// A subrange's numbers.
+    Range {
+        /// The lowest.
+        lower: i64,
+        /// The highest.
+        upper: i64,
+    },
+    /// An enumeration's numbers.
+    Enumeration {
+        /// The name of its type.
+        name: SmolStr,
+        /// The numbers that it declares.
+        numbers: Vec<i64>,
+    },
+}
+
 /// A typed input point: the payloads of `topic` into the input image.
 #[derive(Debug, Clone, PartialEq)]
 pub struct InputPoint {
@@ -142,12 +167,22 @@ pub struct InputPoint {
     pub image_bit: Option<u8>,
     /// `data_type`.
     pub data_type: PointType,
+    /// The numbers that the point accepts; every one unless a tag mapping says otherwise.
+    pub accepted: AcceptedValues,
     /// `payload_format`.
     pub payload_format: PayloadFormat,
     /// `scale`, finite and not 0: `engineering = raw × scale + offset`; 1 when absent.
     pub scale: f64,
     /// `offset`, finite; 0 when absent.
     pub offset: f64,
+}
+
+impl InputPoint {
+    /// Where its value starts in the input image: the byte, and the bit of a bool point. The tag
+    /// mappings of one variable have one place (specification 32 §5).
+    pub(super) fn place(&self) -> (u32, Option<u8>) {
+        (self.image_offset, self.image_bit)
+    }
 }
 
 /// A typed output point: the value of the output image published to `topic`.
@@ -183,35 +218,41 @@ struct Shape {
 }
 
 /// The `input_points` list: each entry's keys checked, its topic and its storage once in the list.
-pub(super) fn input_points(root: &Table<'_>) -> Result<Vec<InputPoint>, ParamsError> {
-    let mut claims = Claims::new('I');
-    let mut points = Vec::new();
-    for entry in root.list("input_points")? {
+pub(super) fn input_points(
+    root: &Table<'_>,
+    overlaps: &mut BTreeSet<(MappingDirection, usize)>,
+) -> Result<Vec<InputPoint>, ParamsError> {
+    let mut claims = Claims::new(MappingDirection::Read);
+    let read = |entry: Table<'_>| {
         entry.only(&INPUT_POINT_KEYS, "an input point")?;
         let shape = shape(&entry)?;
-        claims.claim(&entry, &shape)?;
-        points.push(InputPoint {
+        claims.claim(&entry, &shape, overlaps)?;
+        Ok(InputPoint {
             topic: shape.topic,
             image_offset: shape.image_offset,
             image_bit: shape.image_bit,
             data_type: shape.data_type,
+            accepted: AcceptedValues::Every,
             payload_format: shape.payload_format,
             scale: shape.scale,
             offset: shape.offset,
-        });
-    }
-    Ok(points)
+        })
+    };
+    let points = root.list("input_points")?.into_iter().map(read).collect();
+    claims.first_overlap.map_or(points, Err)
 }
 
 /// The `output_points` list, read as [`input_points`] reads its list, with each point's
 /// `metric_name`.
-pub(super) fn output_points(root: &Table<'_>) -> Result<Vec<OutputPoint>, ParamsError> {
-    let mut claims = Claims::new('Q');
-    let mut points = Vec::new();
-    for entry in root.list("output_points")? {
+pub(super) fn output_points(
+    root: &Table<'_>,
+    overlaps: &mut BTreeSet<(MappingDirection, usize)>,
+) -> Result<Vec<OutputPoint>, ParamsError> {
+    let mut claims = Claims::new(MappingDirection::Write);
+    let read = |entry: Table<'_>| {
         entry.only(&OUTPUT_POINT_KEYS, "an output point")?;
         let shape = shape(&entry)?;
-        claims.claim(&entry, &shape)?;
+        claims.claim(&entry, &shape, overlaps)?;
         let metric_name = match entry.get("metric_name") {
             None => shape.topic.clone(),
             Some(value) => value
@@ -226,7 +267,7 @@ pub(super) fn output_points(root: &Table<'_>) -> Result<Vec<OutputPoint>, Params
                     )
                 })?,
         };
-        points.push(OutputPoint {
+        Ok(OutputPoint {
             topic: shape.topic,
             metric_name,
             image_offset: shape.image_offset,
@@ -235,9 +276,10 @@ pub(super) fn output_points(root: &Table<'_>) -> Result<Vec<OutputPoint>, Params
             payload_format: shape.payload_format,
             scale: shape.scale,
             offset: shape.offset,
-        });
-    }
-    Ok(points)
+        })
+    };
+    let points = root.list("output_points")?.into_iter().map(read).collect();
+    claims.first_overlap.map_or(points, Err)
 }
 
 /// The topic `key` gives, trimmed, when the key is given: an exact topic (specification 32 §7).
@@ -366,26 +408,31 @@ fn scaling(entry: &Table<'_>, data_type: PointType) -> Result<(f64, f64), Params
 
 /// The topics and the storage that the points of one list use, each with the key that uses it.
 struct Claims {
-    /// `I` for input points, `Q` for output points.
-    area: char,
+    direction: MappingDirection,
     topics: Once<SmolStr>,
     /// The bits of the image each point uses, with the point's key and its storage in words.
     storage: Vec<(Range<u64>, String, String)>,
+    /// Keep the first refusal while finding every mapping that shares storage.
+    first_overlap: Option<ParamsError>,
 }
 
 impl Claims {
-    /// Nothing used yet in the image `area`.
-    fn new(area: char) -> Self {
+    fn new(direction: MappingDirection) -> Self {
         Self {
-            area,
+            direction,
             topics: Once::new(TOPIC_ONCE),
             storage: Vec::new(),
+            first_overlap: None,
         }
     }
 
-    /// Records the topic and the storage of the point `entry`; refused when an earlier point of
-    /// the list uses the topic or one of the bits (specification 32 §7).
-    fn claim(&mut self, entry: &Table<'_>, shape: &Shape) -> Result<(), ParamsError> {
+    /// Record both sides of each overlap before refusing the list (specification 32 §7).
+    fn claim(
+        &mut self,
+        entry: &Table<'_>,
+        shape: &Shape,
+        overlaps: &mut BTreeSet<(MappingDirection, usize)>,
+    ) -> Result<(), ParamsError> {
         self.topics.claim(
             shape.topic.clone(),
             entry.key("topic"),
@@ -393,16 +440,18 @@ impl Claims {
         )?;
         let start = u64::from(shape.image_offset) * 8 + u64::from(shape.image_bit.unwrap_or(0));
         let bits = start..start + shape.data_type.bits();
-        let text = storage_text(self.area, shape);
-        if let Some((_, key, earlier)) = self
-            .storage
-            .iter()
-            .find(|(used, _, _)| used.start < bits.end && bits.start < used.end)
-        {
-            return Err(entry.refuse(
-                "image_offset",
-                format!("{text} overlaps {earlier} of {key}; {STORAGE_ONCE}"),
-            ));
+        let text = storage_text(self.direction, shape);
+        for (index, (used, key, earlier)) in self.storage.iter().enumerate() {
+            if used.start < bits.end && bits.start < used.end {
+                overlaps.insert((self.direction, index));
+                overlaps.insert((self.direction, self.storage.len()));
+                self.first_overlap.get_or_insert_with(|| {
+                    entry.refuse(
+                        "image_offset",
+                        format!("{text} overlaps {earlier} of {key}; {STORAGE_ONCE}"),
+                    )
+                });
+            }
         }
         self.storage.push((bits, entry.path.clone(), text));
         Ok(())
@@ -411,7 +460,11 @@ impl Claims {
 
 /// A point's storage as an IEC 61131-3 address of the flat image: `%IX0.3` for a bool, `%IW2` for
 /// a 16-bit value and `%ID4` for a 32-bit one, the number being the byte (specification 11 §6.5).
-fn storage_text(area: char, shape: &Shape) -> String {
+fn storage_text(direction: MappingDirection, shape: &Shape) -> String {
+    let area = match direction {
+        MappingDirection::Read => 'I',
+        MappingDirection::Write => 'Q',
+    };
     let byte = shape.image_offset;
     match shape.data_type {
         PointType::Bool => format!("%{area}X{byte}.{}", shape.image_bit.unwrap_or(0)),

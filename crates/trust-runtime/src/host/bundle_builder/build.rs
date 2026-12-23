@@ -5,8 +5,10 @@
 /// `[build] debug` chooses a debug or a release image (§13.2), its `[project] vendor_profile` the
 /// conversion rules (specification 07 §2.10), the image is signed with the
 /// project's key or the user's own (§5.11) before its record names its bytes (§10.1), and
-/// `build/build.json` gets the report. The generated crate stays in the build folder with
-/// `emit_source`. A source set that declares OpenOT data gets its hash-bound
+/// `build/build.json` gets the report. A project that needs a component that the runtimes of `target`
+/// do not implement is refused, and neither file is written (specification 34 §5.1.1), and so is a
+/// program that is too large for the chips of `target` (specification 52 RC-61). The generated
+/// crate stays in the build folder with `emit_source`. A source set that declares OpenOT data gets its hash-bound
 /// `openot-definition.json` too.
 pub fn build_program_image(
     bundle_root: &Path,
@@ -17,11 +19,11 @@ pub fn build_program_image(
     for_this_computer: bool,
 ) -> anyhow::Result<BundleBuildReport> {
     use crate::native::{
-        build_project_with_language, language_profile, debug_hooks, project_key, sign, triple, Options,
+        debug_hooks, language_profile, project_key, sign, triple, Options, ProjectBuild,
     };
+    use trust_runtime_core::deployment::sha256;
     // Held to the end of the build: another build of the project waits (specification 11 §6.8.1d).
-    let _lock = crate::native::lock_project_build(bundle_root)
-        .with_context(|| format!("lock the build of {}", bundle_root.display()))?;
+    let locked = ProjectBuild::lock(bundle_root)?;
     let layout = inspect_project_layout(bundle_root, sources)?;
     let files = collect_project_sources_labelled(bundle_root, sources)?;
     if files.is_empty() {
@@ -35,10 +37,9 @@ pub fn build_program_image(
     let build_folder = bundle_root.join("build");
     let work = build_folder.join("native").join(triple(target));
     // With the project's Rust crate when it declares Rust POUs (specification 48 §9).
-    let mut built = build_project_with_language(
-        bundle_root,
+    let mut built = locked.build(
         &files,
-        &[],
+        sources,
         &Options {
             target,
             hooks: debug,
@@ -65,10 +66,8 @@ pub fn build_program_image(
             build_folder.join(format!("deployment-record.{}.bin", triple(target))),
         )
     };
-    fs::create_dir_all(&build_folder)?;
-    write_replacing(&image, &built.image)?;
     let record_bytes = crate::deployment::image_record(bundle_root, &built.image)?;
-    write_replacing(&record, &record_bytes)?;
+    needs::check(&record_bytes, target, toolchain)?;
     // The container `trust-runtime ctl install` installs, the image with its record, packed as every
     // image container is (specification 34 §5.1 and §11.2; specification 44 §4.1).
     let install = build_folder.join(format!("install.{}.bin", triple(target)));
@@ -78,6 +77,11 @@ pub fn build_program_image(
         &record_bytes,
     )
     .map_err(|error| anyhow::anyhow!("pack {}: {error}", install.display()))?;
+    let sizes = ImageSizes::of(&built, bundle_root)?;
+    sizes.check_slot(container.len(), target)?;
+    fs::create_dir_all(&build_folder)?;
+    write_replacing(&image, &built.image)?;
+    write_replacing(&record, &record_bytes)?;
     write_replacing(&install, &container)?;
     if !emit_source {
         let _ = fs::remove_file(work.join("module.rs"));
@@ -102,10 +106,12 @@ pub fn build_program_image(
         "target": triple(target),
         "debug": debug,
         "image": image.display().to_string(),
+        "image_sha256": hex::encode(sha256(&built.image)),
         "image_bytes": built.image.len(),
         "signer": signer,
         "record": record.display().to_string(),
         "install": install.display().to_string(),
+        "install_sha256": hex::encode(sha256(&container)),
         "memory_figure": {
             "areas": figure.areas,
             "stack": figure.stack,
@@ -120,6 +126,9 @@ pub fn build_program_image(
             "init": figure.init,
         },
         "crates": crates_json(&built.crates),
+        "library_area": built.library_area,
+        "block_families": families_json(&built.families),
+        "sizes": sizes.json(),
     });
     fs::write(
         build_folder.join("build.json"),
@@ -132,6 +141,8 @@ pub fn build_program_image(
         debug,
         image_bytes: built.image.len(),
         figure,
+        library_area: built.library_area,
+        sizes,
         signer,
         openot_definition_path,
         sources: layout.sources,
@@ -166,6 +177,27 @@ fn crates_json(crates: &[trust_runtime_core::deployment::RustCrate]) -> serde_js
                 "version": entry.version.as_str(),
                 "source": entry.source.name(),
                 "checksum": (!filled.is_empty()).then(|| hex::encode(filled)),
+            })
+        })
+        .collect()
+}
+
+/// The block families of the image as `build.json` lists them (specification 11 §6.8.1d): each with
+/// its library, its name, how many of its blocks the program has, and the longest that one call of each
+/// of its parts may take, in nanoseconds.
+fn families_json(families: &[crate::native::BuiltFamily]) -> serde_json::Value {
+    families
+        .iter()
+        .map(|family| {
+            serde_json::json!({
+                "library": family.library,
+                "name": family.name,
+                "instances": family.instances,
+                "budget_ns": {
+                    "exchange": family.exchange_ns,
+                    "operation": family.operation_ns,
+                    "lifecycle": family.lifecycle_ns,
+                },
             })
         })
         .collect()
@@ -220,10 +252,7 @@ fn write_openot_definition(
 /// build reads it and the toolchain's `cargo check` in the build's work folder, where cargo keeps
 /// what it checked (specification 11 §6.8.1c). The report names the resource the program declares,
 /// which `trust-runtime check` compares with the project's `runtime.toml`, and the crate's warnings.
-pub fn check_program(
-    bundle_root: &Path,
-    sources: &[PathBuf],
-) -> anyhow::Result<BundleCheckReport> {
+pub fn check_program(bundle_root: &Path, sources: &[PathBuf]) -> anyhow::Result<BundleCheckReport> {
     let layout = inspect_project_layout(bundle_root, sources)?;
     let files = collect_project_sources_labelled(bundle_root, sources)?;
     if files.is_empty() {
@@ -306,6 +335,17 @@ pub fn dependency_roots(bundle_root: &Path) -> anyhow::Result<Vec<PathBuf>> {
         .into_iter()
         .map(|dependency| dependency.path)
         .collect())
+}
+
+/// The libraries of the project in `bundle_root`, each once, as a build resolves them; none without a
+/// manifest.
+pub fn libraries(bundle_root: &Path) -> anyhow::Result<Vec<Library>> {
+    let resolved = resolve_local_dependencies(bundle_root)?;
+    let libraries = resolved.into_iter().map(|dependency| Library {
+        name: dependency.name,
+        folder: dependency.path,
+    });
+    Ok(libraries.collect())
 }
 
 /// The project's source files as [`collect_project_source_files`] finds them, each labelled by its

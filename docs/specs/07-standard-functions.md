@@ -868,7 +868,9 @@ product contract:
 logical elapsed duration exactly, or under a CODESYS `vendor_profile` cut to
 whole milliseconds (specification 02 §1). Supplying any actual argument is a
 compile-time wrong-argument-count error and is also rejected at the runtime
-dispatch boundary.
+dispatch boundary. Spaces and comments within or behind the parentheses are no
+arguments, so that the call may stand anywhere in an expression
+(`TIME() > T#5s`), and so may `CURRENT_DT()`.
 
 `CURRENT_DT()` is a zero-argument truST product function. IEC 61131-3 Ed.3
 §6.4.2, Table 10, footnote b permits an implementer-defined `DT` range and

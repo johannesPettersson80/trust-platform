@@ -6,6 +6,7 @@ use std::time::Duration;
 use trust_runtime_services::loading::deployment_hold;
 use trust_runtime_services::loading::reload as reload_rules;
 use trust_runtime_services::ports::BrokenBinding;
+use trust_runtime_services::protocol::refused::Refused;
 
 use super::resource_queue::queue_refusal;
 use super::{ControlResponse, ControlState};
@@ -150,7 +151,7 @@ fn reload_reply(
     let outcome = match outcome {
         ReloadOutcome::Applied(result) => match result {
             Ok(()) => reload_rules::ReloadOutcome::Applied(()),
-            Err(err) => reload_rules::ReloadOutcome::Failed(err.to_string()),
+            Err(err) => reload_rules::ReloadOutcome::Failed(Refused::from(&err)),
         },
         ReloadOutcome::Withdrawn => reload_rules::ReloadOutcome::Withdrawn,
         ReloadOutcome::Stopped => reload_rules::ReloadOutcome::Stopped,
