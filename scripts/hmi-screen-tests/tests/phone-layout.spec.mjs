@@ -16,6 +16,7 @@ import {
   PANEL,
   PHONES,
   TANK,
+  boxOf,
   measureShell,
   pageFacts,
   pagesOf,
@@ -272,13 +273,13 @@ for (const [width, height] of PHONES) {
       const popup = page.locator('[data-part="popup"]');
       await expect(popup).toBeVisible({ timeout: 30_000 });
       await expect(popup.locator('[data-object="start"]')).toBeVisible();
-      const box = await popup.boundingBox();
+      const box = await boxOf(popup);
       expect(box.x).toBeGreaterThanOrEqual(8 - 0.5);
       expect(box.x + box.width).toBeLessThanOrEqual(width - 8 + 0.5);
       expect(box.y).toBeGreaterThanOrEqual(8 - 0.5);
       expect(box.y + box.height).toBeLessThanOrEqual(height - 8 + 0.5);
       for (const button of await popup.locator(".hmi-popup-header button").all()) {
-        const buttonBox = await button.boundingBox();
+        const buttonBox = await boxOf(button);
         expect(buttonBox.width).toBeGreaterThanOrEqual(44);
         expect(buttonBox.height).toBeGreaterThanOrEqual(44);
       }
@@ -286,7 +287,7 @@ for (const [width, height] of PHONES) {
       for (const id of ["start", "stop", "reset"]) {
         const control = popup.locator(`[data-object="${id}"]`);
         if ((await control.count()) === 0) continue;
-        const controlBox = await control.boundingBox();
+        const controlBox = await boxOf(control);
         expect(controlBox.height, `${id} is a touch target`).toBeGreaterThanOrEqual(44);
         expect(controlBox.width).toBeGreaterThanOrEqual(44);
       }
@@ -326,14 +327,14 @@ test.describe("a phone turned sideways, 844 × 390, is a phone display too: a fa
     const popup = page.locator('[data-part="popup"]');
     await expect(popup).toBeVisible({ timeout: 30_000 });
     await expect(popup.locator('[data-object="start"]')).toBeVisible();
-    const box = await popup.boundingBox();
+    const box = await boxOf(popup);
     expect(box.x).toBeGreaterThanOrEqual(0);
     expect(box.x + box.width).toBeLessThanOrEqual(844 + 0.5);
     // Within the screen less 16 px in all: 8 px at the top and at the bottom.
     expect(box.y).toBeGreaterThanOrEqual(8 - 0.5);
     expect(box.y + box.height).toBeLessThanOrEqual(390 - 8 + 0.5);
     const header = popup.locator(".hmi-popup-header");
-    const headerBox = await header.boundingBox();
+    const headerBox = await boxOf(header);
     expect(headerBox.y).toBeGreaterThanOrEqual(8 - 0.5);
     const surface = popup.locator(".hmi-popup-surface");
     await expect(surface).toHaveClass(/hmi-scroll/);
@@ -346,13 +347,13 @@ test.describe("a phone turned sideways, 844 × 390, is a phone display too: a fa
     expect(room.width[0]).toBeLessThanOrEqual(room.width[1] + 1);
     // The controls keep their sizes: the design's 48 px buttons are laid out again, not scaled with the drawing.
     for (const id of ["start", "stop", "reset"]) {
-      const controlBox = await popup.locator(`[data-object="${id}"]`).boundingBox();
+      const controlBox = await boxOf(popup.locator(`[data-object="${id}"]`));
       expect(controlBox.height, `${id} is a touch target`).toBeGreaterThanOrEqual(44);
       expect(controlBox.width).toBeGreaterThanOrEqual(44);
     }
     // The last button of the panel is reached by scrolling, and stands in the screen then.
     await surface.evaluate((element) => element.scrollTo(0, element.scrollHeight));
-    const last = await popup.locator('[data-object="service-done"]').boundingBox();
+    const last = await boxOf(popup.locator('[data-object="service-done"]'));
     expect(last.y + last.height).toBeLessThanOrEqual(390 - 8 + 0.5);
     expect(last.y).toBeGreaterThanOrEqual(headerBox.y + headerBox.height - 0.5);
     await page.screenshot({ path: test.info().outputPath("panel-844x390-scrolled.png") });
