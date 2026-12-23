@@ -229,11 +229,67 @@ fn open_main_device(
     Ok((runtime, maindevice, transport_error))
 }
 
+/// A SubDevice of the chain, and what it adds to the working counter of an exchange.
+#[cfg(all(feature = "ethercat-wire", unix))]
+#[derive(Debug, Clone)]
+struct ChainDevice {
+    name: SmolStr,
+    has_inputs: bool,
+    has_outputs: bool,
+}
+
+/// Whether the whole chain `devices` took part in an exchange that left the SubDevices in `states` and
+/// counted `working_counter` (specification 11, the EtherCAT driver): each in OP, each one with inputs
+/// counted once and each one with outputs twice. One that does not answer has no state, and only its own
+/// tells: the bus library's state of the whole group leaves it out. Process data split over two frames
+/// counts a SubDevice in both, so more than expected is right too.
+///
+/// # Errors
+///
+/// The first SubDevice that is not in OP, or the count that is short.
+#[cfg(all(feature = "ethercat-wire", unix))]
+fn check_exchange(
+    devices: &[ChainDevice],
+    states: &[SubDeviceState],
+    working_counter: u16,
+) -> Result<(), RuntimeError> {
+    let mut expected = 0;
+    for (slot, device) in devices.iter().enumerate() {
+        let name = &device.name;
+        match states.get(slot) {
+            Some(SubDeviceState::Op) => {}
+            None | Some(SubDeviceState::None) => {
+                return Err(RuntimeError::IoDriver(
+                    format!("{name}@{slot} does not answer").into(),
+                ));
+            }
+            Some(state) => {
+                return Err(RuntimeError::IoDriver(
+                    format!("{name}@{slot} is in the state {state}, not Operational").into(),
+                ));
+            }
+        }
+        expected += u16::from(device.has_inputs) + 2 * u16::from(device.has_outputs);
+    }
+    if working_counter < expected {
+        return Err(RuntimeError::IoDriver(
+            format!(
+                "not every terminal exchanged its process data: the working counter is \
+                 {working_counter}, and the chain's is {expected}"
+            )
+            .into(),
+        ));
+    }
+    Ok(())
+}
+
 #[cfg(all(feature = "ethercat-wire", unix))]
 struct EthercrabBus {
     runtime: TokioRuntime,
     maindevice: Arc<MainDevice<'static>>,
     group: EthercrabGroup,
+    /// The group's SubDevices, in its order.
+    devices: Vec<ChainDevice>,
     transport_error: Arc<Mutex<Option<SmolStr>>>,
 }
 
@@ -271,10 +327,22 @@ impl EthercrabBus {
                 )
             })?;
 
+        let devices = group
+            .iter(maindevice.as_ref())
+            .map(|subdevice| {
+                let io = subdevice.io_raw();
+                ChainDevice {
+                    name: SmolStr::new(subdevice.name()),
+                    has_inputs: !io.inputs().is_empty(),
+                    has_outputs: !io.outputs().is_empty(),
+                }
+            })
+            .collect();
         Ok(Self {
             runtime,
             maindevice,
             group,
+            devices,
             transport_error,
         })
     }
@@ -292,13 +360,18 @@ impl EthercrabBus {
 
     fn tx_rx(&self) -> Result<(), RuntimeError> {
         self.check_transport_error()?;
-        self.runtime
+        let exchange = self
+            .runtime
             .block_on(self.group.tx_rx(self.maindevice.as_ref()))
-            .map(|_| ())
             .map_err(|err| {
                 RuntimeError::IoDriver(format!("ethercat tx/rx failed: {err}").into())
             })?;
-        self.check_transport_error()
+        self.check_transport_error()?;
+        check_exchange(
+            &self.devices,
+            &exchange.subdevice_states,
+            exchange.working_counter,
+        )
     }
 
     fn collect_inputs(&self, bytes: usize) -> Vec<u8> {

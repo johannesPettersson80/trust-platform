@@ -1227,6 +1227,17 @@ product contracts into IEC language decisions or deviations.
   exchange on the bus, as a Modbus handoff within its deadline does, so the
   warning never leaves a safe-state handoff unconfirmed (safe-state handoff
   confirmation). A read or write past `timeout_ms` is a failure.
+- An exchange with a hardware bus succeeds only when the whole chain takes
+  part in it: every SubDevice answers in OP, and the working counter of the
+  process data is at least the chain's, 1 for each SubDevice with inputs and 2
+  for each with outputs. A terminal without power, one that was taken out and
+  one in another state fail the read and the write, whose error names the first
+  of them and its position (`ethercat read: EL1008@1 does not answer`), and the
+  inputs of that scan keep their last values. The driver leaves a terminal's
+  state as it is: the bus is brought to OP again when the program is started
+  the next time. (Until 23 December 2026, checklist G938, neither was looked
+  at: a terminal that had left the bus gave its last inputs, and its outputs
+  were reported as written.)
 - A read or write failure follows the configured fault/warn/ignore policy,
   except that a discovered process-image size mismatch is always faulted
   because continuing would reinterpret channel layout. The driver discovers

@@ -12,7 +12,7 @@ use trust_runtime_core::native::reflect::{type_is_a, walk_instances, Walk};
 use super::super::front::Front;
 use super::super::prepare::{generate, Generation, Prepared};
 use super::super::{rust_pous, service_table};
-use super::{of_program, Instance, LibraryCrate, Numbers, SystemNeed};
+use super::{of_program, Instance, LibraryCrate, Numbers, ProgramFamily, SystemNeed};
 use crate::harness::SourceFile;
 
 /// The library: a client, a server, a pipe that another family serves and a class, and a client of
