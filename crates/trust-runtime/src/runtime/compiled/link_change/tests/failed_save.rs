@@ -3,7 +3,8 @@
 
 use super::*;
 use crate::error::RuntimeError;
-use crate::retain::{RetainSnapshot, RetainStore};
+use crate::retain::RetainStore;
+use crate::runtime::RetainSnapshot;
 
 /// A retain store on a full disk.
 #[derive(Debug)]

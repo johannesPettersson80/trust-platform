@@ -5,6 +5,8 @@
 //! (`panics`). A CPU's module is an ELF file, whose symbols name the statics; a WebAssembly
 //! module's are named by the linker's map (`wasm`), and the call graph is read from either.
 
+use std::collections::BTreeSet;
+
 use object::{Object, ObjectSection, ObjectSymbol};
 
 use super::call_graph::{demangled, CallGraph, Function};
@@ -39,6 +41,15 @@ impl RustCode<'_> {
             return name.to_string();
         }
         format!("{name} of the library {}", libraries.join(" or "))
+    }
+
+    /// The part of the program that `function` belongs to: a block family, a Rust POU with its place, or
+    /// else the function itself.
+    fn part(&self, function: &str) -> String {
+        let pou = || rust_pous::pou_named(self.project?, function);
+        library_layer::part_named(function, self.families)
+            .or_else(pou)
+            .unwrap_or_else(|| format!("the function {}", self.named(function)))
     }
 }
 
@@ -78,6 +89,31 @@ pub(super) fn is_inexact_math(raw: &str) -> bool {
 /// no Rust names.
 pub(super) fn is_generated(function: &Function) -> bool {
     function.name.starts_with("trust_module::") || function.raw.starts_with("trust_entry")
+}
+
+/// The writable data of a linked module: the statics that change, each by its name with its section, and
+/// whether it holds constants with addresses, which the compiler puts there because an address has to be
+/// set where the module is loaded.
+#[derive(Default)]
+struct WritableData {
+    statics: Vec<(String, String)>,
+    addresses: bool,
+}
+
+impl WritableData {
+    /// Notes what lies in the writable section `section` under the symbol `raw`. The compiler's own names
+    /// for a constant begin with `.L`.
+    fn note(&mut self, raw: &str, section: &str, calls: Option<&PointerCalls>) {
+        let constants = calls.map(|calls| &calls.address_constants);
+        if raw.starts_with(".L") || constants.is_some_and(|constants| constants.contains(raw)) {
+            self.addresses = true;
+            return;
+        }
+        let entry = (demangled(raw), section.to_string());
+        if !self.statics.contains(&entry) {
+            self.statics.push(entry);
+        }
+    }
 }
 
 /// What a linked module whose changing statics are `statics` (each its name and section) and
@@ -142,7 +178,62 @@ pub(super) fn check_elf(
     rust: RustCode<'_>,
 ) -> Result<(), NativeError> {
     let graph = super::call_graph::read(elf, target, pointer_calls)?;
-    check(changing_statics(elf)?, &graph, rust)
+    check_data(
+        writable_data(elf, pointer_calls)?,
+        &graph,
+        pointer_calls,
+        rust,
+    )
+}
+
+/// As [`check_elf`], for a WebAssembly module whose data has the pieces `pieces` and whose call graph is
+/// `graph`.
+pub(super) fn check_wasm(
+    pieces: &[&str],
+    graph: &CallGraph,
+    pointer_calls: Option<&PointerCalls>,
+    rust: RustCode<'_>,
+) -> Result<(), NativeError> {
+    let mut written = WritableData::default();
+    for (raw, section) in pieces.iter().copied().filter_map(wasm_writable) {
+        written.note(raw, section, pointer_calls);
+    }
+    check_data(written, graph, pointer_calls, rust)
+}
+
+/// Refuses a module as [`check`] does, and one whose constants hold addresses.
+fn check_data(
+    written: WritableData,
+    graph: &CallGraph,
+    pointer_calls: Option<&PointerCalls>,
+    rust: RustCode<'_>,
+) -> Result<(), NativeError> {
+    check(written.statics, graph, rust)?;
+    let users = pointer_calls.map(|calls| &calls.address_users);
+    match users.filter(|users| written.addresses && !users.is_empty()) {
+        Some(users) => Err(NativeError::Module(address_refusal(users, rust))),
+        None => Ok(()),
+    }
+}
+
+/// The refusal of a module whose functions `users` use constants with addresses: those of the project
+/// and of the libraries, or of the standard library when no other is among them.
+fn address_refusal(users: &BTreeSet<String>, rust: RustCode<'_>) -> String {
+    let users: BTreeSet<String> = users.iter().map(|user| demangled(user)).collect();
+    let own = |name: &&String| !name.starts_with("core::") && !name.starts_with("alloc::");
+    let named = |name: &String| rust.part(name);
+    let mut parts: BTreeSet<String> = users.iter().filter(own).map(named).collect();
+    if parts.is_empty() {
+        parts = users.iter().map(named).collect();
+    }
+    let parts: Vec<_> = parts.into_iter().collect();
+    format!(
+        "a constant of the module holds addresses: a table of texts or of functions, a `dyn` value, or \
+         what `write!` and `format_args!` make. The device places a module where it has room, so the \
+         module's constants hold no address. Used by {}: choose the text or the function with a `match`, \
+         and name the type in place of `dyn` (specification 48 RU-13)",
+        parts.join(", ")
+    )
 }
 
 /// Refuses a linked module, with the statics `statics` that change and the call graph `graph`,
@@ -155,13 +246,8 @@ pub(super) fn check(
 ) -> Result<(), NativeError> {
     let calls = super::panics::panic_calls(graph);
     if !calls.is_empty() {
-        let pou = |function: &str| rust_pous::pou_named(rust.project?, function);
-        let who = |function: &str| {
-            library_layer::part_named(function, rust.families)
-                .or_else(|| pou(function))
-                .unwrap_or_else(|| format!("the function {}", rust.named(function)))
-        };
-        return Err(NativeError::Module(super::panics::refusal(&calls, who)));
+        let refusal = super::panics::refusal(&calls, |function| rust.part(function));
+        return Err(NativeError::Module(refusal));
     }
     let broken = refusals(statics, graph, |name| rust.named(name));
     if !broken.is_empty() {
@@ -173,14 +259,14 @@ pub(super) fn check(
     Ok(())
 }
 
-/// The `static` and the section of the piece `piece` of a WebAssembly module's data, named after
-/// its section and its symbol (`.bss._ZN…E`), unless it is read-only. `.data.rel.ro` lies in
-/// `.data`, as in a CPU's module.
-pub(super) fn wasm_changing_static(piece: &str) -> Option<(String, String)> {
+/// The symbol and the section of the piece `piece` of a WebAssembly module's data, named after its
+/// section and its symbol (`.bss._ZN…E`), unless it is read-only. `.data.rel.ro` lies in `.data`, as in
+/// a CPU's module.
+fn wasm_writable(piece: &str) -> Option<(&str, &str)> {
     if piece == ".rodata" || piece.starts_with(".rodata.") {
         return None;
     }
-    let (section, symbol) = [
+    let writable = [
         (".data.rel.ro.", ".data"),
         (".data.", ".data"),
         (".bss.", ".bss"),
@@ -188,15 +274,16 @@ pub(super) fn wasm_changing_static(piece: &str) -> Option<(String, String)> {
         (".tbss.", ".tbss"),
     ]
     .into_iter()
-    .find_map(|(prefix, section)| Some((section, piece.strip_prefix(prefix)?)))
-    .unwrap_or((piece, piece));
-    Some((demangled(symbol), section.to_string()))
+    .find_map(|(prefix, section)| Some((piece.strip_prefix(prefix)?, section)));
+    Some(writable.unwrap_or((piece, piece)))
 }
 
-/// The symbols that lie in a writable data section, each with its section, demangled.
-fn changing_statics(elf: &[u8]) -> Result<Vec<(String, String)>, NativeError> {
+/// The writable data of the module `elf`: what a symbol names, and the constants with addresses that no
+/// symbol names, by the bytes of `.data` beyond the named ones.
+fn writable_data(elf: &[u8], calls: Option<&PointerCalls>) -> Result<WritableData, NativeError> {
     let file = object::File::parse(elf).map_err(|error| NativeError::Module(error.to_string()))?;
-    let mut found: Vec<(String, String)> = Vec::new();
+    let mut found = WritableData::default();
+    let mut named = 0;
     for symbol in file.symbols() {
         // A `static`'s symbol has its size; the linker's own markers (`__bss_start`) have none.
         if !matches!(
@@ -222,11 +309,13 @@ fn changing_statics(elf: &[u8]) -> Result<Vec<(String, String)>, NativeError> {
         if raw.is_empty() {
             continue;
         }
-        let entry = (demangled(raw), section.to_string());
-        if !found.contains(&entry) {
-            found.push(entry);
+        if section == ".data" {
+            named += symbol.size();
         }
+        found.note(raw, section, calls);
     }
+    let data = file.section_by_name(".data");
+    found.addresses |= data.is_some_and(|data| data.size() > named);
     Ok(found)
 }
 

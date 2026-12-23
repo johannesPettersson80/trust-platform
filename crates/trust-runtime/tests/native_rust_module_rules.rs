@@ -279,6 +279,117 @@ fn program_with(name: &str) -> String {
 }
 
 #[test]
+fn a_constant_that_holds_addresses_is_refused_with_the_pous_that_use_it() {
+    // RU-13, RU-45 (checklist G900): `LENGTH` reads a table of texts, `STEPPED` a `static` table of
+    // functions and `WRITTEN` writes through `write!`, whose `dyn` value is a table of functions too;
+    // `NAMED` chooses its text with a `match`. The refusal names the first three with their places and
+    // says what to do, on each target, and never that a `static` changes. Without them the same crate
+    // builds for each target. Catches the refusal of 0.48.0, "the module has writable data in .data" on
+    // two targets and "the `static` .Lanon.… changes" on the others, which named nobody.
+    let named = "#![cfg_attr(not(test), no_std)]
+#![forbid(unsafe_code)]
+
+use trust_plc::prelude::*;
+
+#[trust_function(name = \"NAMED\")]
+#[budget(\"1us\")]
+pub fn named(_cx: &mut Cx, n: u32) -> Result<i32, Fault> {
+    let name = match n % 4 {
+        0 => \"idle\",
+        1 => \"filling\",
+        2 => \"full\",
+        _ => \"failed\",
+    };
+    Ok(name.bytes().fold(0, |sum, byte| sum + i32::from(byte)))
+}
+";
+    let with_addresses = format!(
+        "{named}
+const NAMES: [&str; 4] = [\"idle\", \"filling\", \"full\", \"failed\"];
+
+#[trust_function(name = \"LENGTH\")]
+#[budget(\"1us\")]
+pub fn length(_cx: &mut Cx, n: u32) -> Result<i32, Fault> {{
+    let name = NAMES.get((n % 4) as usize).copied().unwrap_or(\"\");
+    Ok(name.bytes().fold(0, |sum, byte| sum + i32::from(byte)))
+}}
+
+fn up(n: u32) -> u32 {{ n.wrapping_mul(3) }}
+fn down(n: u32) -> u32 {{ n ^ 7 }}
+static STEPS: [fn(u32) -> u32; 2] = [up, down];
+
+#[trust_function(name = \"STEPPED\")]
+#[budget(\"1us\")]
+pub fn stepped(_cx: &mut Cx, n: u32) -> Result<i32, Fault> {{
+    Ok(STEPS.get((n % 2) as usize).map_or(0, |step| step(n)) as i32)
+}}
+
+struct Count(i32);
+
+impl core::fmt::Write for Count {{
+    fn write_str(&mut self, text: &str) -> core::fmt::Result {{
+        self.0 = self.0.wrapping_add(text.len() as i32);
+        Ok(())
+    }}
+}}
+
+#[trust_function(name = \"WRITTEN\")]
+#[budget(\"1us\")]
+pub fn written(_cx: &mut Cx, n: u32) -> Result<i32, Fault> {{
+    use core::fmt::Write;
+    let mut count = Count(0);
+    let _ = write!(count, \"level {{n}}\");
+    Ok(count.0)
+}}
+"
+    );
+    let calls = |names: &[&str]| {
+        let calls = names
+            .iter()
+            .map(|name| format!("got := {name}(n := scans);\n"));
+        format!(
+            "PROGRAM Line\nVAR\n    scans : UDINT;\n    got : DINT;\nEND_VAR\n\
+             scans := scans + 1;\n{}END_PROGRAM\n",
+            calls.collect::<String>()
+        )
+    };
+    let refused = custom_project(
+        "rust-pous-constants-with-addresses",
+        &[
+            ("Cargo.toml", &manifest("")),
+            ("src/lib.rs", &with_addresses),
+        ],
+        &calls(&["NAMED", "LENGTH", "STEPPED", "WRITTEN"]),
+    );
+    let built = custom_project(
+        "rust-pous-constants-without-addresses",
+        &[("Cargo.toml", &manifest("")), ("src/lib.rs", named)],
+        &calls(&["NAMED"]),
+    );
+    for target in TARGETS {
+        let (Some(result), Some(without)) =
+            (build_for(&refused, target), build_for(&built, target))
+        else {
+            return;
+        };
+        without.unwrap_or_else(|error| panic!("{target:?}: {error}"));
+        let error = result.err().expect("the build is refused").to_string();
+        assert!(
+            error.contains("a constant of the module holds addresses"),
+            "{target:?}: {error}"
+        );
+        for name in ["LENGTH", "STEPPED", "WRITTEN"] {
+            let place = format!("the Rust POU {name} (rust/src/lib.rs:");
+            assert!(error.contains(&place), "{target:?}: {place}: {error}");
+        }
+        assert!(
+            !error.contains("NAMED") && !error.contains("changes"),
+            "{target:?}: {error}"
+        );
+    }
+}
+
+#[test]
 fn a_recursion_through_a_function_pointer_is_refused() {
     // RU-18 (checklist G903): `down` and `across` call the step that `next` chooses, which is one
     // of the two, through a pointer. Such a program was built for every target but x86-64, whose

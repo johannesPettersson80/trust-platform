@@ -196,6 +196,19 @@ what breaks it:
   (`fn(i32) -> i32`) too: a call through one counts as a call of every function of its types whose
   address your code takes. When that closes a cycle, the build names the functions that make the call;
   use a `match` or a generic parameter there, which names the function that is meant.
+- **No constant that holds addresses.** A device places a program where it has room, so a table of texts
+  (`const NAMES: [&str; 4]`), a table of functions, a `&dyn` value and the `write!` macro are refused:
+  each of them keeps addresses in the program. The build names the POU that uses one. Choose the text or
+  the function with a `match` instead:
+
+    ```rust
+    let name = match step {
+        0 => "idle",
+        1 => "filling",
+        _ => "failed",
+    };
+    ```
+
 - **No build scripts or procedural macros** in the crate's dependencies; the SDK's own are the
   exception. No library among them, nor your own, has the name of one of the SDK's crates, such as
   `trust_plc`, or of `core`: the checks know the functions in a program by these names. The build uses

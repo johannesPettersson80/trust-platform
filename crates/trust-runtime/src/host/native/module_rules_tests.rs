@@ -4,8 +4,10 @@
 
 use super::super::call_graph::{CallGraph, Function};
 use super::super::library_crates::LibraryCrate;
+use super::super::pointer_calls::PointerCalls;
 use super::{
-    check, is_inexact_math, refusals, rust_cycles, target_math, wasm_changing_static, RustCode,
+    check, is_inexact_math, refusals, rust_cycles, target_math, wasm_writable, RustCode,
+    WritableData,
 };
 
 /// A graph of the functions `names`, at consecutive addresses, with the calls `edges`.
@@ -167,25 +169,43 @@ fn a_webassembly_modules_writable_segments_name_their_statics() {
         (format!(".tdata.{calls}"), ".tdata"),
         (format!(".tbss.{calls}"), ".tbss"),
     ] {
-        assert_eq!(
-            wasm_changing_static(&segment),
-            Some(("rules::CALLS".to_string(), section.to_string())),
-            "{segment}"
-        );
+        assert_eq!(wasm_writable(&segment), Some((calls, section)), "{segment}");
     }
     for whole in [".tdata", ".counters"] {
-        assert_eq!(
-            wasm_changing_static(whole),
-            Some((whole.to_string(), whole.to_string()))
-        );
+        assert_eq!(wasm_writable(whole), Some((whole, whole)));
     }
     for segment in [
         format!(".rodata.{calls}"),
         ".rodata".to_string(),
         ".rodata..Lanon.1".to_string(),
     ] {
-        assert_eq!(wasm_changing_static(&segment), None, "{segment}");
+        assert_eq!(wasm_writable(&segment), None, "{segment}");
     }
+}
+
+#[test]
+fn a_constant_with_addresses_is_no_static_that_changes() {
+    // RU-13: in a writable section lie the statics that change and the constants that hold addresses, a
+    // `static` of texts among them, which changes as little as a `const`: the compiler names it as a
+    // constant, `.L…`, or its LLVM code says that it is one. Catches the words "the `static` … changes"
+    // for a table that nothing changes (checklist G900).
+    let calls = PointerCalls {
+        address_constants: ["_ZN5rules5NAMES17h0123456789abcdefE".to_string()].into(),
+        ..PointerCalls::default()
+    };
+    let mut written = WritableData::default();
+    written.note(".Lanon.5f3a.2", ".data", None);
+    assert!(written.addresses && written.statics.is_empty());
+
+    let mut written = WritableData::default();
+    written.note("_ZN5rules5NAMES17h0123456789abcdefE", ".data", Some(&calls));
+    assert!(written.addresses && written.statics.is_empty());
+
+    let mut written = WritableData::default();
+    written.note("_ZN5rules5CALLS17h0123456789abcdefE", ".data", Some(&calls));
+    assert!(!written.addresses);
+    let changing = ("rules::CALLS".to_string(), ".data".to_string());
+    assert_eq!(written.statics, [changing]);
 }
 
 #[test]

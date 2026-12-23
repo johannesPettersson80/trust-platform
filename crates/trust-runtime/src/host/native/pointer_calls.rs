@@ -9,6 +9,9 @@
 //! compiler lists fewer for some calls (`!callees`), but when it gives two functions with the same
 //! code one body, the body keeps the list of one alone.
 //!
+//! The same code says which functions use a constant that holds addresses, which a CPU's module cannot
+//! have (specification 48 RU-13).
+//!
 //! The reader knows the code that the toolchain's own compiler writes. It refuses a call or a
 //! function that it cannot read, so that a form of a later compiler fails the build and is never a
 //! call left out.
@@ -37,6 +40,10 @@ pub(super) struct PointerCalls {
     /// For each function that calls through a pointer, the functions that these calls can reach,
     /// all by their own names.
     pub(super) reached: BTreeMap<String, BTreeSet<String>>,
+    /// The constants whose value holds an address, such as a table of texts.
+    pub(super) address_constants: BTreeSet<String>,
+    /// The functions that use one of them, all by their own names.
+    pub(super) address_users: BTreeSet<String>,
 }
 
 /// The types of a function's result and parameters, or of a call's callee, each as [`type_text`]
@@ -62,6 +69,10 @@ struct Code<'a> {
     direct: Vec<(&'a str, &'a str)>,
     /// The calls through pointers: the function that makes each and the types of what it calls.
     calls: Vec<(&'a str, Types)>,
+    /// The constants whose value holds an address.
+    addresses: HashSet<&'a str>,
+    /// Each name that a function's instructions give, with the function.
+    uses: Vec<(&'a str, &'a str)>,
 }
 
 /// The calls through pointers of the module for `target` whose LLVM code is `llvm`.
@@ -83,6 +94,8 @@ pub(super) fn read(llvm: &str, target: Target) -> Result<PointerCalls, NativeErr
         taken: HashSet::new(),
         direct: Vec::new(),
         calls: Vec::new(),
+        addresses: HashSet::new(),
+        uses: Vec::new(),
     };
     // The function whose body the lines are in.
     let mut body = None;
@@ -107,6 +120,7 @@ impl<'a> Code<'a> {
         }
         let mut tokens = Tokens(line).peekable();
         if let Some(caller) = body {
+            each_name(Tokens(line), &mut |name| self.uses.push((caller, name)));
             self.instruction(tokens, caller)?;
             return Some(body);
         }
@@ -139,6 +153,10 @@ impl<'a> Code<'a> {
                     });
                     self.aliases.insert(name, named.last()?);
                 } else {
+                    let constant = |token| token == Token::Word("constant");
+                    if tokens.clone().any(constant) && holds_address(tokens.clone()) {
+                        self.addresses.insert(name);
+                    }
                     tokens.for_each(|token| self.take(token));
                 }
             }
@@ -240,6 +258,7 @@ impl<'a> Code<'a> {
         }
         let second_names = self.aliases.keys().copied();
         let names = second_names.chain(self.defined.iter().copied());
+        let uses = self.uses.iter();
         PointerCalls {
             defined: names
                 .map(|name| (name, self.function(name)))
@@ -248,8 +267,46 @@ impl<'a> Code<'a> {
                 .collect(),
             direct,
             reached,
+            address_constants: self
+                .addresses
+                .iter()
+                .map(|name| (*name).to_owned())
+                .collect(),
+            address_users: uses
+                .filter(|(_, name)| self.addresses.contains(name))
+                .map(|(function, _)| (*function).to_owned())
+                .collect(),
         }
     }
+}
+
+/// Gives `with` each name of a function or a constant among `tokens`, those in brackets too.
+fn each_name<'a>(tokens: Tokens<'a>, with: &mut impl FnMut(&'a str)) {
+    for token in tokens {
+        match token {
+            Token::Global(name) => with(name),
+            Token::Group(group) => each_name(inside(group), with),
+            _ => {}
+        }
+    }
+}
+
+/// Whether the value of a constant, `tokens`, holds the address of a function or of another constant. The
+/// distance of two addresses (`sub`), which the compiler writes into a table of its own, is a number.
+fn holds_address<'a>(tokens: impl Iterator<Item = Token<'a>>) -> bool {
+    let mut distance = false;
+    for token in tokens {
+        let holds = match token {
+            Token::Global(_) => true,
+            Token::Group(group) => !distance && holds_address(inside(group)),
+            _ => false,
+        };
+        if holds {
+            return true;
+        }
+        distance = token == Token::Word("sub");
+    }
+    false
 }
 
 /// What a call calls, or a function's first line defines, with its arguments or parameters.

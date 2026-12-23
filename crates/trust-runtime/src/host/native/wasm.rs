@@ -66,11 +66,7 @@ pub(super) fn linked(
     }
     match rust {
         Some((rust, map)) => {
-            let statics = data_pieces(map, data)?
-                .into_iter()
-                .filter_map(module_rules::wasm_changing_static)
-                .collect();
-            module_rules::check(statics, &graph, rust)?;
+            module_rules::check_wasm(&data_pieces(map, data)?, &graph, pointer_calls, rust)?;
         }
         None if !panics::panic_calls(&graph).is_empty() => {
             return Err(NativeError::Module(

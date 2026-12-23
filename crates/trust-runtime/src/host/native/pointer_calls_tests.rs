@@ -300,3 +300,52 @@ fn a_call_or_a_function_in_an_unknown_form_refuses_the_module() {
     // The same function with a call in the known form reads.
     assert!(read(&within("%1 = call i32 %f(i32 1)"), Target::Armv7).is_ok());
 }
+
+/// Specification 48 RU-13: a function uses a constant with addresses when it names a constant whose value
+/// holds the name of another one or of a function, through a calculation too. `texts` names a table of
+/// texts, `through` one that lies behind a second table, and `shifted` a table with an address and an
+/// offset. `near` names a table of distances, which are numbers wherever the module lies, `plain` a text
+/// alone and `changing` a `static` that changes, which is refused as one. Catches a use that the refusal
+/// would not name, and a table that a module may have.
+#[test]
+fn the_users_of_constants_with_addresses_are_found() {
+    let calls = calls(
+        "@text = private unnamed_addr constant [4 x i8] c\"idle\", align 1
+@table = private unnamed_addr constant <{ ptr, [8 x i8] }> <{ ptr @text, [8 x i8] c\"\\04\\00\\00\\00\\00\\00\\00\\00\" }>, align 8
+@outer = internal unnamed_addr constant [1 x ptr] [ptr @table], align 8
+@offset = private constant [1 x ptr] [ptr getelementptr inbounds (i8, ptr @text, i64 2)]
+@distances = private unnamed_addr constant [1 x i32] [i32 trunc (i64 sub (i64 ptrtoint (ptr @text to i64), i64 ptrtoint (ptr @distances to i64)) to i32)]
+@state = internal global ptr @text, align 8
+define i64 @texts(i64 %0) {
+  %1 = getelementptr inbounds { ptr, i64 }, ptr @table, i64 %0
+  ret i64 0
+}
+define ptr @through() {
+  %1 = load ptr, ptr @outer, align 8
+  ret ptr %1
+}
+define ptr @shifted() {
+  %1 = load ptr, ptr getelementptr inbounds (i8, ptr @offset, i64 0), align 8
+  ret ptr %1
+}
+define ptr @near(i64 %0) {
+  %1 = call ptr @llvm.load.relative.i64(ptr @distances, i64 %0)
+  ret ptr %1
+}
+define i32 @plain() {
+  %1 = call i32 @outside(ptr @text)
+  ret i32 %1
+}
+define void @changing() {
+  store ptr null, ptr @state, align 8
+  ret void
+}
+declare ptr @llvm.load.relative.i64(ptr, i64)
+declare i32 @outside(ptr)
+",
+    );
+    let users: Vec<&str> = calls.address_users.iter().map(String::as_str).collect();
+    assert_eq!(users, ["shifted", "texts", "through"]);
+    let constants: Vec<&str> = calls.address_constants.iter().map(String::as_str).collect();
+    assert_eq!(constants, ["offset", "outer", "table"]);
+}

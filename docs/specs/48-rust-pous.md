@@ -627,6 +627,14 @@ reference beyond its call. The build refuses a changing `static` in the scan cra
 (§9.4); the heap does not exist (§5.7). The code of a library's block families keeps this rule too:
 its state lies in its records alone (RU-94), in the library area (specification 44 NX-23).
 
+A module's constants hold no address either. A device places a module where it has room, and an address
+in a constant would have to be set there, in memory that a chip runs from its flash. A table of texts
+(`const NAMES: [&str; 4]`), a table of functions, a `dyn` value and what `write!` and `format_args!`
+make are such constants. The build refuses them on every target, so that a program that runs in the
+browser runs on a chip too, and names the Rust POUs and functions that use one (§9.4). The forms without
+an address are a `match` that gives the text or calls the function, and the type itself in place of
+`dyn`.
+
 ### 5.2 Faults, never panics
 
 **RU-14.** A Rust POU returns `Result<_, Fault>`. `Fault` carries one of
@@ -1309,6 +1317,7 @@ library's crate:
 |---|---|---|
 | No panic (RU-14) | specification 44 §8.6's check of the panic machinery, then the call graph back from it, through the functions of `core` and `alloc` that call it, to the first function outside them; the generated function of a Rust POU is never inlined, so code of the POU inlined into it is named by the POU | each Rust POU (its file and line) or other function that can panic, what panics, and the form that returns a fault instead (`trust_plc::checked::div`, `get`, `ok_or(...)?`) |
 | No changing `static` (RU-13) | the module's writable data sections outside the areas, by symbol; in a WebAssembly module (specification 44 §4.4) every piece of its data outside `.rodata`, by the section and the symbol that the linker's map names | the `static` |
+| No constant with addresses (RU-13) | what else lies in those sections; the constants of the module's LLVM code whose value names a function or another constant | each Rust POU (its file and line) or other function that uses one, and the forms without addresses |
 | No recursion through Rust (RU-18) | the call graph's cycles (specification 44 §8.5), with each function's direct call of itself read from its call instruction, and with the calls through function pointers | the cycle's functions, and those that call through a pointer in it |
 | No target library math (RU-17) | calls of the target library's inexact functions (`sin`, `exp`, …) outside `trust-plc-lib` | the function and `trust_plc::math` |
 | The stack bound (specification 44 §8.5) | the frames of the Rust functions count as the generated ones do, also of those called through a pointer | as today |
