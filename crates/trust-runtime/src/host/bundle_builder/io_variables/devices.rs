@@ -150,9 +150,7 @@ impl IoFile {
                 device(&name.unwrap_or_default(), &entry.params)
             })
             .collect();
-        let safe = tables(io.get("safe_state"))
-            .map(|entry| address_of(entry))
-            .collect();
+        let safe = tables(io.get("safe_state")).map(address_of).collect();
         Some(Self { devices, safe })
     }
 

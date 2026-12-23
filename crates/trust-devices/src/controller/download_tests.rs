@@ -181,7 +181,7 @@ fn a_runtime_of_an_older_trust_is_named_with_what_it_did_not_take() {
     assert_eq!(
         left(&both, ELSEWHERE, COMPUTER, false).as_deref(),
         Some(
-            "Packing runs an older truST, which did not take Oven and Press line. Update truST \
+            "The runtime Packing runs an older truST, which did not take Oven and Press line. Update truST \
              there, then download again."
         )
     );
@@ -191,7 +191,7 @@ fn a_runtime_of_an_older_trust_is_named_with_what_it_did_not_take() {
     assert_eq!(
         left(&addresses, ELSEWHERE, COMPUTER, false).as_deref(),
         Some(
-            "Packing runs an older truST, which did not take the addresses that its program may \
+            "The runtime Packing runs an older truST, which did not take the addresses that its program may \
              reach. Update truST there, then download again."
         )
     );

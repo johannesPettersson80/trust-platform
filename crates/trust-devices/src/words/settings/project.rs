@@ -146,6 +146,15 @@ pub(super) const GROUPS: &[Group] = &[
     ),
     group(
         LSP,
+        "native",
+        &[more(
+            "crate",
+            "Rust code of this library",
+            "The folder of its Cargo project. A program gets the code of the blocks that it uses.",
+        )],
+    ),
+    group(
+        LSP,
         "signing",
         &[more(
             "key",

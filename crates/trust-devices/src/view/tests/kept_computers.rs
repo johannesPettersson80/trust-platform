@@ -331,6 +331,16 @@ fn an_installation_shows_on_its_computer() {
         "the computer stays when the message goes"
     );
     assert!(line.add.enabled && line.add.emphasis == Emphasis::Secondary);
+
+    // Trying again changes nothing on a Mac: its user installs truST on it.
+    let mac = "This is a Mac, and truST can install itself from here only on Linux. Install truST on that \
+               computer itself and start your runtime there. Then add it here by its address.";
+    let view = view_of(computers(), Vec::new(), installing("", Some(mac)));
+    let line = computer_headed(&view, "Filling line");
+    let problem = line.inspector.problem.as_ref().expect("the reason");
+    assert_eq!(labels(&problem.fix), ["Open the guide", "Close"]);
+    let vacancy = line.vacancy.as_ref().expect("the place of the new runtime");
+    assert_eq!(vacancy.next.as_ref(), problem.fix.first());
 }
 
 /// Specification 25 §5.2: a list of computers with a mistake hides nothing else. Catches an empty

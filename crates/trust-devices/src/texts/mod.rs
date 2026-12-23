@@ -32,8 +32,8 @@ pub fn listed(names: &[&str]) -> String {
         [name] => (*name).to_owned(),
         [first @ .., last] if names.len() <= NAMES => format!("{} and {last}", first.join(", ")),
         names => {
-            let (named, left) = names.split_at(NAMES - 1);
-            format!("{} and {} more", named.join(", "), left.len())
+            let (first, left) = names.split_at(NAMES - 1);
+            format!("{} and {} more", first.join(", "), left.len())
         }
     }
 }

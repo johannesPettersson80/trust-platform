@@ -119,7 +119,7 @@ pub const NOT_STARTED_CHECK: &str = "Its log says why.";
 pub const UP_TO_DATE: &str = "Up to date";
 /// A connection that the user turned off.
 pub const TURNED_OFF: &str = "It stays in the project and is not used.";
-/// A socket block whose `Enable` is FALSE.
+/// A device whose `Comm.Link` has `Enable` FALSE, and a socket block that has it.
 pub const SWITCHED_OFF: &str = "The program has switched it off.";
 /// A socket that a CODESYS program closed after it worked.
 pub const CLOSED: &str = "The program has closed it.";
@@ -296,6 +296,16 @@ pub fn need_attention(count: usize) -> String {
     format!("{count} things need attention")
 }
 
+/// On the card of a runtime: the state of its connection `name` to another runtime, and how many `more` of
+/// them need attention.
+#[must_use]
+pub fn partner_lost(name: &str, state: &str, more: usize) -> String {
+    match more {
+        0 => format!("{name}: {state}"),
+        more => format!("{name}: {state}, and {more} more"),
+    }
+}
+
 /// The first ones of several, each on a line with its reason, and how many more.
 #[must_use]
 pub fn each_with_reason(troubled: &[(String, Option<&str>)]) -> String {
@@ -365,6 +375,56 @@ pub fn driver_step(detail: &str) -> Option<&'static str> {
         "ethercat discovery pending" => "Looking for the terminals",
         _ => return None,
     })
+}
+
+/// The terminal that dropped out of an `EtherCAT` bus, as its driver names it in `detail` (`EL1008@1 does not
+/// answer`): what happened, and what to do. A terminal that comes back has to be set up again, which the
+/// next start does.
+#[must_use]
+pub fn terminal_left(detail: &str) -> Option<(String, String)> {
+    let (before, after) = detail.rsplit_once('@')?;
+    let name = before.rsplit(['\'', ':']).next()?.trim();
+    let (place, what) = after.split_once(' ')?;
+    let place: u16 = place.parse().ok()?;
+    let happened = if what.starts_with("does not answer") {
+        "does not answer"
+    } else if what.starts_with("is in the state") {
+        "exchanges no values any more"
+    } else {
+        return None;
+    };
+    let check = format!(
+        "It is at place {place} of the bus. Check that it has power and that it sits firmly beside the \
+         one before it. Then restart the runtime."
+    );
+    (!name.is_empty()).then(|| (format!("{name} {happened}"), check))
+}
+
+/// An `EtherCAT` bus whose driver found other terminals than the ones of the project, which are `expected`
+/// (`ethercat discovered [EK1100@0, EL1008@1] …; config expects …`): what is wrong, and what to do.
+#[must_use]
+pub fn other_terminals(detail: &str, expected: &[&str]) -> Option<(String, String)> {
+    let (found, _) = detail.split_once("; config expects ")?;
+    let (_, listed) = found.split_once("discovered [")?;
+    let (listed, _) = listed.split_once(']')?;
+    let there: Vec<&str> = listed
+        .split(", ")
+        .filter_map(|terminal| Some(terminal.rsplit_once('@')?.0))
+        .collect();
+    let mut told = if there.is_empty() {
+        "The bus has no terminals".to_owned()
+    } else {
+        format!("The bus has {}", super::listed(&there))
+    };
+    if !expected.is_empty() {
+        told.push_str(", and the project expects ");
+        told.push_str(&super::listed(expected));
+    }
+    let title = "The terminals are not the ones of the project".to_owned();
+    let check = format!(
+        "{told}. Correct them in Settings, or connect the ones of the project. Then restart the runtime."
+    );
+    Some((title, check))
 }
 
 /// Where to go on with a problem that a device itself reports.

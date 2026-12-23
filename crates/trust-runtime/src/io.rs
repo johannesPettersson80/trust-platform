@@ -7,8 +7,8 @@ use smol_str::SmolStr;
 mod modbus;
 pub use modbus::ModbusTcpDriver;
 mod mqtt;
-pub use mqtt::{params_in_project, MqttIoDriver};
 pub(crate) use mqtt::MqttPoints;
+pub use mqtt::{params_in_project, MqttIoDriver};
 mod mqtt_tag_mapping;
 pub(crate) use mqtt_tag_mapping::unfit_mqtt_tags;
 pub use mqtt_tag_mapping::{

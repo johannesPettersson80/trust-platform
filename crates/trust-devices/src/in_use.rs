@@ -116,7 +116,7 @@ pub enum InUse {
     /// A runtime.
     By(Box<User>),
     /// What a runtime has no part in: the same sentence, and the same button, for every change.
-    Always(String, Option<Action>),
+    Always(String, Option<Box<Action>>),
 }
 
 /// A runtime that uses a change.
@@ -206,7 +206,7 @@ impl InUse {
     #[must_use]
     pub fn says(&self, change: &Change, stored: bool) -> (String, Option<Action>) {
         match self {
-            Self::Always(text, next) => (text.clone(), next.clone()),
+            Self::Always(text, next) => (text.clone(), next.as_deref().cloned()),
             Self::By(user) => user.says(change, stored),
         }
     }

@@ -663,6 +663,25 @@
               "secure": false,
               "cards": [
                 {
+                  "item": "trust-fleet-v1:WyJlbmRwb2ludCIsInBhbmVsIixudWxsLCJhdDp0bHM6Ly8xOTIuMTY4LjEuMzA6OTkwMSIsImVuZHBvaW50OmF0OnRsczovLzE5Mi4xNjguMS4zMDo5OTAxOm1vZGJ1c190Y3AiXQ",
+                  "connection": "trust-fleet-v1:WyJlbmRwb2ludCIsInBhbmVsIixudWxsLCJhdDp0bHM6Ly8xOTIuMTY4LjEuMzA6OTkwMSIsImVuZHBvaW50OmF0OnRsczovLzE5Mi4xNjguMS4zMDo5OTAxOm1vZGJ1c190Y3AiXQ",
+                  "protocol": "modbus_tcp",
+                  "symbol": {
+                    "kind": "protocol",
+                    "protocol": "modbus_tcp"
+                  },
+                  "name": "Level gateway",
+                  "state": {
+                    "word": "Connected",
+                    "tone": "ok",
+                    "live": true
+                  },
+                  "marks": [],
+                  "secure": false,
+                  "dimmed": false,
+                  "hidden": false
+                },
+                {
                   "item": "trust-fleet-v1:WyJlbmRwb2ludCIsInBhbmVsIixudWxsLCJhdDp0bHM6Ly8xOTIuMTY4LjEuMzA6OTkwMSIsImVuZHBvaW50OmF0OnRsczovLzE5Mi4xNjguMS4zMDo5OTAxOm1vZGJ1c190Y3A6MSJd",
                   "connection": "trust-fleet-v1:WyJlbmRwb2ludCIsInBhbmVsIixudWxsLCJhdDp0bHM6Ly8xOTIuMTY4LjEuMzA6OTkwMSIsImVuZHBvaW50OmF0OnRsczovLzE5Mi4xNjguMS4zMDo5OTAxOm1vZGJ1c190Y3A6MSJd",
                   "protocol": "modbus_tcp",
@@ -677,25 +696,6 @@
                     "live": false
                   },
                   "note": "The device does not answer",
-                  "marks": [],
-                  "secure": false,
-                  "dimmed": false,
-                  "hidden": false
-                },
-                {
-                  "item": "trust-fleet-v1:WyJlbmRwb2ludCIsInBhbmVsIixudWxsLCJhdDp0bHM6Ly8xOTIuMTY4LjEuMzA6OTkwMSIsImVuZHBvaW50OmF0OnRsczovLzE5Mi4xNjguMS4zMDo5OTAxOm1vZGJ1c190Y3AiXQ",
-                  "connection": "trust-fleet-v1:WyJlbmRwb2ludCIsInBhbmVsIixudWxsLCJhdDp0bHM6Ly8xOTIuMTY4LjEuMzA6OTkwMSIsImVuZHBvaW50OmF0OnRsczovLzE5Mi4xNjguMS4zMDo5OTAxOm1vZGJ1c190Y3AiXQ",
-                  "protocol": "modbus_tcp",
-                  "symbol": {
-                    "kind": "protocol",
-                    "protocol": "modbus_tcp"
-                  },
-                  "name": "Level gateway",
-                  "state": {
-                    "word": "Connected",
-                    "tone": "ok",
-                    "live": true
-                  },
                   "marks": [],
                   "secure": false,
                   "dimmed": false,
@@ -1638,6 +1638,26 @@
         "dimmed": false
       },
       {
+        "item": "trust-fleet-v1:WyJlbmRwb2ludCIsInBhbmVsIixudWxsLCJhdDp0bHM6Ly8xOTIuMTY4LjEuMzA6OTkwMSIsImVuZHBvaW50OmF0OnRsczovLzE5Mi4xNjguMS4zMDo5OTAxOm1vZGJ1c190Y3AiXQ",
+        "symbol": {
+          "kind": "protocol",
+          "protocol": "modbus_tcp"
+        },
+        "state": {
+          "word": "Connected",
+          "tone": "ok",
+          "live": true
+        },
+        "cells": {
+          "belongs_to": "Filling",
+          "kind": "Connection",
+          "name": "Level gateway",
+          "state": "Connected",
+          "type": "Modbus TCP"
+        },
+        "dimmed": false
+      },
+      {
         "item": "trust-fleet-v1:WyJlbmRwb2ludCIsInBhbmVsIixudWxsLCJhdDp0bHM6Ly8xOTIuMTY4LjEuMzA6OTkwMSIsImVuZHBvaW50OmF0OnRsczovLzE5Mi4xNjguMS4zMDo5OTAxOm1vZGJ1c190Y3A6MSJd",
         "symbol": {
           "kind": "protocol",
@@ -1654,26 +1674,6 @@
           "kind": "Connection",
           "name": "Dryer",
           "state": "No connection",
-          "type": "Modbus TCP"
-        },
-        "dimmed": false
-      },
-      {
-        "item": "trust-fleet-v1:WyJlbmRwb2ludCIsInBhbmVsIixudWxsLCJhdDp0bHM6Ly8xOTIuMTY4LjEuMzA6OTkwMSIsImVuZHBvaW50OmF0OnRsczovLzE5Mi4xNjguMS4zMDo5OTAxOm1vZGJ1c190Y3AiXQ",
-        "symbol": {
-          "kind": "protocol",
-          "protocol": "modbus_tcp"
-        },
-        "state": {
-          "word": "Connected",
-          "tone": "ok",
-          "live": true
-        },
-        "cells": {
-          "belongs_to": "Filling",
-          "kind": "Connection",
-          "name": "Level gateway",
-          "state": "Connected",
           "type": "Modbus TCP"
         },
         "dimmed": false

@@ -33,10 +33,11 @@ fn on(endpoint: &str, name: &str, facts: Value) -> TargetReport {
         &ips,
         vec![runtime(name, name, "connected", Vec::new())],
     );
-    for (fact, value) in facts.as_object().expect("facts") {
-        if fact != "ip" {
-            told["hosts"][0][fact] = value.clone();
-        }
+    let Value::Object(facts) = facts else {
+        panic!("what the computer reports of itself: {facts}");
+    };
+    for (fact, value) in facts.into_iter().filter(|(fact, _)| fact != "ip") {
+        told["hosts"][0][fact] = value;
     }
     answered(TargetOrigin::Configured, endpoint, None, answers, told)
 }
@@ -213,7 +214,10 @@ fn every_computer_and_chip_has_add_runtime_and_says_when_it_cannot() {
             "{}",
             computer.heading
         );
-        assert_eq!(computer.inspector.primary, [computer.add.clone()]);
+        assert_eq!(
+            computer.inspector.primary,
+            std::slice::from_ref(&computer.add)
+        );
     }
 
     let here = computer_headed(&view, "This computer");
@@ -442,4 +446,37 @@ fn this_computer_says_what_it_is_before_anything_runs() {
         "another computer is not this one: {:?}",
         other.caption
     );
+}
+
+/// Specification 25 §5.2: a runtime that nobody added yet can get no device, and its button says so. Catches a device
+/// for it that goes to the Simulator, because the window that adds one knows nothing of such a runtime.
+#[test]
+fn a_runtime_that_nobody_added_gets_no_device_yet() {
+    let mut filling = on(
+        "tcp://192.168.1.20:9901",
+        "Filling",
+        json!({ "ip": "192.168.1.20" }),
+    );
+    let Some(Ok(told)) = &mut filling.live.topology else {
+        panic!("what the runtime reports");
+    };
+    told["hosts"].as_array_mut().expect("computers").push(json!({
+        "host_id": "host:discovery:labels", "hostname": "Labels", "arch": "unknown", "os": "unknown",
+        "ips": ["192.168.1.20"], "source": "discovery", "containers": [],
+        "runtimes": [{
+            "runtime_id": "runtime:labels", "name": "Labels", "mode": "unknown", "cycle_ms": 0,
+            "health": "connected", "detail": "", "endpoints": [], "source": "discovery",
+            "web_listen": "192.168.1.20:8082",
+        }],
+    }));
+    let view = canvas(vec![filling], Vec::new(), host(RunMode::Online, ""));
+    let offers = |name: &str| {
+        let runtime = runtime_named(&view, name);
+        let on_the_card = &runtime.slot.actions[0];
+        let in_the_menu = &runtime.context_menu[0];
+        [on_the_card, in_the_menu].map(|add| (add.enabled, add.reason.clone()))
+    };
+    assert_eq!(offers("Filling"), [(true, None), (true, None)]);
+    let why = Some("Add this runtime first. Then it can get devices.".to_owned());
+    assert_eq!(offers("Labels"), [(false, why.clone()), (false, why)]);
 }

@@ -13,21 +13,25 @@
 //! - The inspector: what the state means here, what is wrong and what helps (`story`), the actions
 //!   (`lifecycle`), the few facts that matter most, and the rest of the facts.
 
+mod state;
+
 use std::path::PathBuf;
 
 use trust_runtime::config::fleet_manifest::FleetStartFailure;
-use trust_runtime_client::{AuthFailure, TargetProbe, VersionAdvice};
+use trust_runtime_client::{TargetProbe, VersionAdvice};
 
+use self::state::{state, State};
 use super::chips;
 use super::lifecycle::{self, Contact, Owner, Subject};
 use super::list;
 use super::refused;
 use super::slots;
 use super::states;
-use super::status::{ProgramState, RuntimeStatus};
+use super::status::RuntimeStatus;
 use super::story::{self, Trouble};
 use super::types::{
     Action, Emphasis, Inspector, ItemId, Pill, Problem, Row, Runtime, RuntimeIcon, Section, Tone,
+    Wrong,
 };
 use super::updating;
 use crate::address;
@@ -36,10 +40,11 @@ use crate::gather::Reach;
 use crate::inputs::Facts;
 use crate::request::RunMode;
 use crate::texts::cards;
+use crate::texts::computers as computer_texts;
 use crate::texts::graph as texts;
 use crate::texts::states as words;
 use crate::texts::story as sentences;
-use crate::topology::{self, ManagedState, RuntimeOrigin, SimulatorState, Topology};
+use crate::topology::{self, RuntimeOrigin, Topology};
 
 /// Where a runtime is drawn, beside the panel's other runtimes.
 #[derive(Debug, Clone, Copy)]
@@ -170,14 +175,13 @@ pub(crate) fn card_for(
         .then_some(facts.simulator_speed_text.trim())
         .filter(|speed| !speed.is_empty());
     let mut primary = lifecycle::primary_actions(&subject);
-    let mut secondary = lifecycle::secondary_actions(&subject, runtime.run_target);
     // The update the runtime and this tool need when their versions differ (specification 34
     // TARGET-05).
     let advice = status
         .and_then(|status| status.version.as_deref())
         .and_then(|version| VersionAdvice::for_versions(facts.tool_version, version));
     let update = updating::offered(advice.as_ref(), status, place, &name, endpoint.as_deref());
-    secondary.splice(..0, update);
+    let secondary = lifecycle::secondary_actions(&subject, runtime.run_target, update);
     let problem = state.trouble.map(|trouble| {
         let reason = if owner == Owner::Simulator && trouble == Trouble::NotStarted {
             facts.simulator_failure.clone()
@@ -227,7 +231,7 @@ pub(crate) fn card_for(
             action.emphasis = Emphasis::Secondary;
         }
     }
-    let next = next_step(state.trouble, &primary, problem.as_ref());
+    let next = next_step(&state, [&primary, &secondary], problem.as_ref());
     // What the problem offers is not offered a second time below it.
     if let Some(problem) = &problem {
         let offered = |action: &Action| problem.fix.iter().any(|fix| fix.id == action.id);
@@ -280,7 +284,11 @@ pub(crate) fn card_for(
             activity: false,
         },
         context_menu: lifecycle::context_menu(&subject, runtime.run_target),
-        slot: slots::of_runtime(&id, &name),
+        slot: slots::of_runtime(
+            &id,
+            &name,
+            subject.heard.then_some(computer_texts::ADD_THE_RUNTIME_FIRST),
+        ),
         sub: sub(owner, place, subject.reaches_devices),
         cycle: status
             .and_then(|status| status.cycle_last_ms)
@@ -296,8 +304,9 @@ pub(crate) fn card_for(
         control_endpoint: endpoint,
         answers: answered,
         runs_copy: folder.is_some() && owner == Owner::Session,
-        mistake: mistake.map(|mistake| {
-            sentences::mistake_in(&mistake.file, None, refused::is_missing(&mistake.message))
+        wrong: mistake.map(|mistake| Wrong {
+            text: sentences::mistake_in(&mistake.file, None, refused::is_missing(&mistake.message)),
+            tone: Tone::Error,
         }),
         restart_to_apply: runtime.restart_to_apply,
         folder,
@@ -330,10 +339,11 @@ fn sub(owner: Owner<'_>, place: Place<'_>, reaches_devices: bool) -> Option<Stri
 /// The button of the state on the card, out of everything that the panel of a runtime offers: what
 /// helps, the start of its program, or the stop of one that runs (specification 25 §5.5). Where it
 /// cannot be used now it is there too, grey, and says why. A certificate is compared in the panel, and
-/// a runtime that does not answer is asked again by itself.
+/// a runtime that does not answer is asked again by itself. One whose program's state nobody knows has
+/// no button: whether its program starts or stops is not known either.
 fn next_step(
-    trouble: Option<Trouble>,
-    primary: &[Action],
+    state: &State,
+    [primary, secondary]: [&[Action]; 2],
     problem: Option<&Problem>,
 ) -> Option<Action> {
     const FIRST: [&str; 10] = [
@@ -359,20 +369,28 @@ fn next_step(
         "program_resume",
         "transfer",
     ];
+    if state.is_unknown() {
+        return None;
+    }
     let all = || {
         let fixes = problem.into_iter().flat_map(|problem| &problem.fix);
         primary.iter().chain(fixes)
     };
     let offered = |id: &&str| all().find(|action| action.id == **id && action.enabled);
-    let next = if trouble == Some(Trouble::Faulted) {
-        AFTER_A_FAULT.iter().find_map(offered)
-    } else {
-        let mut first = FIRST.iter().filter_map(offered);
-        first
-            .find(|action| action.emphasis == Emphasis::Primary)
-            .or_else(|| WHILE_IT_RUNS.iter().find_map(offered))
-    };
-    let has_button = matches!(trouble, None | Some(Trouble::Faulted | Trouble::NotStarted));
+    if state.trouble == Some(Trouble::Faulted) {
+        // Only what starts the program again helps, so that nothing else takes its place, not even the
+        // `Stop` that a program after a fault still has in the panel.
+        let grey = |id: &&str| all().chain(secondary).find(|action| action.id == **id);
+        let next = AFTER_A_FAULT.iter().find_map(offered);
+        return next
+            .or_else(|| AFTER_A_FAULT.iter().find_map(grey))
+            .cloned();
+    }
+    let mut first = FIRST.iter().filter_map(offered);
+    let next = first
+        .find(|action| action.emphasis == Emphasis::Primary)
+        .or_else(|| WHILE_IT_RUNS.iter().find_map(offered));
+    let has_button = matches!(state.trouble, None | Some(Trouble::NotStarted));
     next.or_else(|| all().find(|action| has_button && GREY.contains(&action.id.as_str())))
         .cloned()
 }
@@ -409,6 +427,7 @@ fn subject_of<'a>(
             Owner::Simulator => facts.failed_starts.get(&None),
             Owner::Session => None,
         },
+        heard: runtime.origin == RuntimeOrigin::Discovered,
         announced: runtime.origin == RuntimeOrigin::Discovered && runtime.announced.is_some(),
         reaches_devices: runtime.endpoints.iter().any(|endpoint| {
             (endpoint.still_runs || !endpoint.is_off())
@@ -698,214 +717,6 @@ fn contact<'f>(
         _ => {}
     }
     (answered(own), own.map(str::to_owned))
-}
-
-/// A runtime's state as its card and inspector show it.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct State {
-    /// The word.
-    pub(crate) word: String,
-    /// Its tone.
-    pub(crate) tone: Tone,
-    /// Whether its dot pulses: only while the runtime runs.
-    pub(crate) live: bool,
-    /// Whether the runtime itself says so.
-    pub(crate) proven: bool,
-    /// Whether the program runs.
-    pub(crate) running: bool,
-    /// Whether the program was started: it runs, is held, or stopped on a fault.
-    pub(crate) started: bool,
-    /// What is wrong, when something is.
-    pub(crate) trouble: Option<Trouble>,
-    /// What the state means here, when the word alone does not say it.
-    pub(crate) about: Option<&'static str>,
-}
-
-impl State {
-    fn fixed(word: &str, tone: Tone) -> Self {
-        Self {
-            word: word.to_owned(),
-            tone,
-            live: false,
-            proven: true,
-            running: false,
-            started: false,
-            trouble: None,
-            about: None,
-        }
-    }
-
-    /// A state that nothing proves yet: never green.
-    fn pending(word: &str) -> Self {
-        Self {
-            proven: false,
-            ..Self::fixed(word, Tone::Neutral)
-        }
-    }
-
-    fn running() -> Self {
-        Self {
-            live: true,
-            running: true,
-            started: true,
-            ..Self::fixed(texts::RUNNING, Tone::Ok)
-        }
-    }
-
-    fn stopped() -> Self {
-        Self::fixed(texts::STOPPED, Tone::Neutral)
-    }
-
-    /// A runtime whose program state the panel cannot know, and why.
-    fn unknown(word: &str, trouble: Trouble) -> Self {
-        Self {
-            tone: Tone::Warning,
-            trouble: Some(trouble),
-            ..Self::pending(word)
-        }
-    }
-
-    fn fault(word: &str, trouble: Trouble) -> Self {
-        Self {
-            trouble: Some(trouble),
-            ..Self::fixed(word, Tone::Error)
-        }
-    }
-
-    /// The simulator that reported itself without a program state: its own word names its
-    /// lifecycle, and a word about its connections comes from a program that runs.
-    fn of_simulator(word: &str) -> Self {
-        match word.trim().to_ascii_lowercase().as_str() {
-            "stopped" => Self::stopped(),
-            "pending" | "starting" | "" => Self::pending(texts::STARTING),
-            "unknown" => Self::pending(texts::UNKNOWN),
-            _ => Self::running(),
-        }
-    }
-}
-
-/// The state of a runtime (specification 25 §5.1, §5.5 and §6.5): the managed runtime's lifecycle,
-/// the simulator's, why the runtime could not be asked, and the program state that its `status`
-/// names. The states of its devices are not in it.
-pub(crate) fn state(subject: &Subject<'_>) -> State {
-    if let Some(step) = subject.transition {
-        return match step {
-            Transition::Stopping => State::pending(texts::STOPPING),
-            // The start goes on by itself once the compiler is there.
-            _ if subject.preparing_compiler => State {
-                about: Some(sentences::PREPARING_COMPILER),
-                ..State::pending(texts::PREPARING_COMPILER)
-            },
-            Transition::Starting => State::pending(texts::STARTING),
-            Transition::Restarting => State::pending(texts::RESTARTING),
-        };
-    }
-    match subject.owner {
-        Owner::Managed(managed) => match managed.state {
-            ManagedState::Stopped if subject.failed_start.is_some() => {
-                return State::fault(words::DID_NOT_START, Trouble::NotStarted)
-            }
-            ManagedState::Stopped => return State::stopped(),
-            ManagedState::Starting => return State::pending(texts::STARTING),
-            ManagedState::Stopping => return State::pending(texts::STOPPING),
-            ManagedState::Unavailable if managed.ports.is_some() => {
-                return State::unknown(words::PORT_IN_USE, Trouble::NotStarted)
-            }
-            ManagedState::Unavailable => {
-                return State::unknown(words::NO_ANSWER, Trouble::Unanswered)
-            }
-            // Its process runs; its `status` says whether its program does.
-            ManagedState::Running => {
-                return match subject.contact {
-                    Contact::Answered(status) if status.state.is_some() => of_program(status),
-                    _ => State::running(),
-                }
-            }
-        },
-        Owner::Simulator if !subject.simulator_answered => {
-            if subject.simulator_failed {
-                return State::fault(words::DID_NOT_START, Trouble::NotStarted);
-            }
-            return match subject.simulator {
-                SimulatorState::Running => State::running(),
-                SimulatorState::Starting => State::pending(texts::STARTING),
-                SimulatorState::NotStarted if subject.failed_start.is_some() => {
-                    State::fault(words::DID_NOT_START, Trouble::NotStarted)
-                }
-                SimulatorState::NotStarted => {
-                    let another = subject.simulates_another;
-                    let about = another.then_some(sentences::SIMULATES_ANOTHER);
-                    State {
-                        about,
-                        ..State::stopped()
-                    }
-                }
-            };
-        }
-        Owner::Simulator | Owner::Session => {}
-    }
-    match subject.contact {
-        Contact::AuthFailed(AuthFailure::Missing) => {
-            State::unknown(words::LOGIN_REQUIRED, Trouble::TokenMissing)
-        }
-        Contact::AuthFailed(AuthFailure::Rejected) => {
-            State::unknown(words::LOGIN_REQUIRED, Trouble::TokenRejected)
-        }
-        Contact::UnknownCertificate(certificate) => {
-            State::unknown(words::NOT_TRUSTED, Trouble::UnknownCertificate(certificate))
-        }
-        Contact::Unreachable => State::unknown(words::NOT_REACHABLE, Trouble::Unreachable),
-        Contact::Unanswered => State::unknown(words::NO_ANSWER, Trouble::Unanswered),
-        Contact::Answered(status) if status.state.is_some() => of_program(status),
-        Contact::Answered(_) | Contact::NotAsked | Contact::NoEndpoint => {
-            if subject.owner == Owner::Simulator {
-                return State::of_simulator(subject.own_word);
-            }
-            if matches!(subject.contact, Contact::Answered(_)) {
-                return State {
-                    about: Some(sentences::STATE_NOT_REPORTED),
-                    ..State::pending(texts::UNKNOWN)
-                };
-            }
-            State {
-                about: Some(if subject.announced {
-                    sentences::ANNOUNCED
-                } else if subject.endpoint.is_some() {
-                    sentences::SEEN_BY_ANOTHER
-                } else {
-                    sentences::NO_ADDRESS
-                }),
-                ..State::pending(words::NOT_ASKED)
-            }
-        }
-    }
-}
-
-/// The state that a runtime's `status` names.
-fn of_program(status: &RuntimeStatus) -> State {
-    match status.state {
-        Some(ProgramState::Running) => State::running(),
-        Some(ProgramState::Stopped) if status.has_no_program() => State {
-            about: Some(sentences::NO_PROGRAM),
-            ..State::fixed(crate::texts::controller::NO_PROGRAM, Tone::Neutral)
-        },
-        Some(ProgramState::Stopped) => State::stopped(),
-        Some(ProgramState::Faulted) => State {
-            started: true,
-            ..State::fault(words::FAULT, Trouble::Faulted)
-        },
-        Some(ProgramState::Paused) => State {
-            started: true,
-            about: Some(sentences::PAUSED),
-            ..State::fixed(texts::PAUSED, Tone::Warning)
-        },
-        Some(ProgramState::Ready) => State {
-            about: Some(sentences::READY),
-            ..State::fixed(texts::READY, Tone::Neutral)
-        },
-        Some(ProgramState::Boot) => State::pending(texts::STARTING),
-        None => State::pending(texts::UNKNOWN),
-    }
 }
 
 /// A detail as the panel words it: without the prefix that says where a configuration comes from,

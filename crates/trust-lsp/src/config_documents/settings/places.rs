@@ -280,6 +280,7 @@ const PROJECT_PLACES: [Place; 12] = [
             "libraries",
             "dependencies",
             "package",
+            "native",
             "dependency_policy",
             "signing",
         ],

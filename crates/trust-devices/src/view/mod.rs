@@ -38,7 +38,7 @@ mod routes;
 pub(crate) mod runtimes;
 pub(crate) mod search;
 mod shared;
-mod slots;
+pub(crate) mod slots;
 pub(crate) mod states;
 pub(crate) mod status;
 pub(crate) mod story;
@@ -155,7 +155,7 @@ fn render(
         search::apply_search(&mut computers, &mut graph, &issues, &request.view.search);
     let between = branches::fill(&mut computers, &graph.devices, &graph.links);
     shared::describe(&mut graph.devices, &between, &computers);
-    story::devices_in_trouble(&mut computers);
+    story::devices_in_trouble(&mut computers, &between.peers);
     search.hits = hits::find(&computers, &graph.devices, &between, &request.view.search);
     branches::list_in_panels(&mut computers);
     runtimes::sign_run_target(&mut computers);

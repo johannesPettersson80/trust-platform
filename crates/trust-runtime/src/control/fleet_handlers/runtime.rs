@@ -255,6 +255,12 @@ fn driver_live(
 }
 
 pub(super) fn driver_health(driver: &IoDriverStatus) -> (String, String) {
+    if driver.switched_off {
+        return (
+            "switched_off".to_string(),
+            "The program switched its link off.".to_string(),
+        );
+    }
     match &driver.health {
         IoDriverHealth::Ok if driver.idle => (
             "idle".to_string(),

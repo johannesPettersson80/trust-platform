@@ -13,6 +13,7 @@ import {
   type ReactFlowInstance,
   ReactFlowProvider,
   useStore,
+  type Viewport,
   ViewportPortal,
 } from "@xyflow/react";
 import { Maximize, Minus, Plus, RotateCcw } from "lucide-react";
@@ -42,10 +43,19 @@ const ZOOM = { min: 0.2, max: 1.8, step: 1.25 };
 const fitting = (window: { w: number; h: number }, area: Box) =>
   Math.min((window.w - 2 * TOOLS) / area.w, window.h / area.h);
 
+/** Whether a window of this size shows a part of `area` from there. */
+const inSight = (window: { w: number; h: number }, area: Box, { x, y, zoom }: Viewport) =>
+  x + area.x * zoom < window.w &&
+  x + (area.x + area.w) * zoom > 0 &&
+  y + area.y * zoom < window.h &&
+  y + (area.y + area.h) * zoom > 0;
+
 /** What the user did to the picture, kept with the project. */
 export interface CanvasMemory {
   moved: Record<string, Point>;
   toggled: string[];
+  /** Where the user left the canvas, once they moved or zoomed it; without it the canvas shows everything. */
+  at?: Viewport;
 }
 
 export const NO_MEMORY: CanvasMemory = { moved: {}, toggled: [] };
@@ -265,11 +275,25 @@ function Plant({
   );
   const opened = React.useRef(false);
   React.useEffect(() => {
-    if (flow !== undefined && !opened.current && plan.computers.length > 0) {
-      opened.current = true;
+    if (flow === undefined || opened.current || plan.computers.length === 0) {
+      return;
+    }
+    opened.current = true;
+    const { at } = memory;
+    if (at !== undefined && inSight(size(), plan.area, at)) {
+      shown.current = "choice";
+      void flow.setViewport(at);
+    } else {
       open(READABLE, 0);
     }
   }, [flow, open, plan]);
+  /** Keeps where the user left the canvas, or, without a place, that it shows everything. */
+  const keep = (at?: Viewport) => {
+    const before = memory.at;
+    if (at?.x !== before?.x || at?.y !== before?.y || at?.zoom !== before?.zoom) {
+      onMemory({ ...memory, at });
+    }
+  };
 
   // An item inside a folded branch is unfolded before it is shown.
   React.useEffect(() => {
@@ -592,13 +616,19 @@ function Plant({
             shown.current = "choice";
           }
         }}
+        onMoveEnd={(_, now) => {
+          if (shown.current === "choice") {
+            keep(now);
+          }
+        }}
         onNodeDragStart={() => {
           shown.current = "choice";
         }}
         onNodeDrag={(_, dragged) => setDrag(dragTo(dragged.id, dragged.position))}
         onNodeDragStop={() => {
           if (drag !== undefined) {
-            onMemory({ ...memory, moved: { ...memory.moved, [drag.id]: drag.by } });
+            const at = flow?.getViewport();
+            onMemory({ ...memory, moved: { ...memory.moved, [drag.id]: drag.by }, at });
           }
           setDrag(undefined);
         }}
@@ -631,6 +661,7 @@ function Plant({
             title="Show everything"
             onClick={() => {
               shown.current = "plant";
+              keep();
               open(ZOOM.min, 220);
             }}
           >

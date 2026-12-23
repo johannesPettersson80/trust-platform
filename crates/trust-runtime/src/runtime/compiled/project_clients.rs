@@ -38,6 +38,7 @@ impl CompiledRuntime {
     /// does not fit, and for a client that this build does not have.
     pub fn check_project_clients(&self, project: &RuntimeBundle) -> Result<(), RuntimeError> {
         let runtime = &project.runtime;
+        let names = self.names();
         #[cfg(not(feature = "ads-wire"))]
         in_this_build(!runtime.ads.enabled, "runtime.ads", "ads-wire")?;
         #[cfg(not(feature = "opcua-wire"))]
@@ -49,14 +50,14 @@ impl CompiledRuntime {
         if runtime.ads.enabled {
             let config = loaded(project.ads.as_ref(), "runtime.ads", "ADS client")?;
             for connection in &config.connections {
-                crate::ads::resolve_compiled_bindings(self, connection)
+                crate::ads::resolve_compiled_bindings(&names, &connection.points)
                     .map_err(|error| refused("ADS connection", &connection.route.name, &error))?;
             }
         }
         if runtime.enip.enabled {
             let config = loaded(project.enip.as_ref(), "runtime.enip", "EtherNet/IP")?;
             for connection in &config.connections {
-                crate::enip::resolve(self, &connection.points)
+                crate::enip::resolve(&names, &connection.points)
                     .map_err(|why| refused("EtherNet/IP connection", &connection.name, &why))?;
             }
         }
@@ -64,12 +65,12 @@ impl CompiledRuntime {
             let config = project.opcua_client.as_ref();
             for connection in &loaded(config, "runtime.opcua_client", "OPC UA client")?.connections
             {
-                crate::opcua::resolve_compiled_opcua_client_bindings(self, connection)?;
+                crate::opcua::resolve_compiled_opcua_client_bindings(&names, connection)?;
             }
         }
         if runtime.s7.enabled {
             for connection in &loaded(project.s7.as_ref(), "runtime.s7", "S7")?.connections {
-                crate::s7::resolve_bindings(self, connection)?;
+                crate::s7::resolve_bindings(&names, connection)?;
             }
         }
         Ok(())

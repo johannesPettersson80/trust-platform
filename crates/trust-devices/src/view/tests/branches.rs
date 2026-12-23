@@ -15,7 +15,7 @@ use crate::gather::TargetReport;
 use crate::request::{RunMode, ViewOptions, ViewRequest};
 use crate::targets::TargetOrigin;
 use crate::view::project as project_view;
-use crate::view::types::{Branch, Card, DevicesView, Tone};
+use crate::view::types::{Branch, Card, DevicesView, Op, Tone, UiOp};
 
 const CONTROL: &str = "tcp://192.168.10.20:5680";
 
@@ -84,9 +84,9 @@ pub(super) fn view_of_each(answer: &serde_json::Value) -> DevicesView {
             let items = answer[list].as_array().into_iter().flatten();
             let mut items: Vec<_> = items.filter(|item| reached(item)).cloned().collect();
             if list == "shared" {
-                items
-                    .iter_mut()
-                    .for_each(|item| item["used_by"] = json!([id]));
+                for item in &mut items {
+                    item["used_by"] = json!([id]);
+                }
             }
             answer[list] = json!(items);
         }
@@ -256,9 +256,10 @@ fn a_runtime_has_one_branch_for_each_protocol() {
     assert!(branches[1].connection.is_some());
 }
 
-/// The device with the problem comes first; the reason is on its card and on no healthy card.
+/// Specification 25 §5.14: a new fault never moves an item. The reason is on the card of the device that has it,
+/// and on no healthy one. Catches a device that jumps to the front of its group while somebody looks for it.
 #[test]
-fn a_device_with_a_problem_comes_first_with_its_reason() {
+fn a_device_with_a_problem_keeps_its_place_and_says_its_reason() {
     let mut broken = endpoint("line", "modbus_tcp", "Drive B", "error");
     broken["detail"] = json!("No answer from 192.168.10.61:502.");
     let view = plant(vec![
@@ -266,12 +267,12 @@ fn a_device_with_a_problem_comes_first_with_its_reason() {
         broken,
     ]);
     let branch = branches(&view)[0].clone();
-    assert_eq!(names(&branch.cards), ["Drive B", "Drive A"]);
+    assert_eq!(names(&branch.cards), ["Drive A", "Drive B"]);
+    assert_eq!(branch.cards[0].note, None);
     assert_eq!(
-        branch.cards[0].note.as_deref(),
+        branch.cards[1].note.as_deref(),
         Some("The device does not answer")
     );
-    assert_eq!(branch.cards[1].note, None);
     assert_eq!(branch.summary.word, "1 connected, 1 problem");
     assert_eq!(branch.summary.tone, Tone::Error);
 }
@@ -294,7 +295,7 @@ fn more_than_twelve_devices_start_folded() {
     let branch = branches(&thirteen)[0].clone();
     assert!(branch.folded);
     assert_eq!(branch.summary.word, "12 connected, 1 problem");
-    assert_eq!(branch.cards[0].name, "Meter 5");
+    assert_eq!(branch.cards[4].name, "Meter 5", "it keeps its place");
 }
 
 /// What the runtime offers is on its own card and hangs nowhere as a device.
@@ -418,21 +419,12 @@ fn a_system_that_two_runtimes_use_is_drawn_once() {
         .all(|wire| !wire.secure && wire.label == "MQTT"));
 }
 
-/// Two runtimes of the panel that talk to each other have a line between them, and neither is
-/// drawn as an outside device of the other.
-#[test]
-fn two_runtimes_that_talk_have_a_line_between_them() {
-    let line = runtime(
-        "line",
-        "Line controller",
-        "connected",
-        vec![endpoint(
-            "line",
-            "opcua_client",
-            "Packaging values",
-            "connected",
-        )],
-    );
+/// The runtime `Line controller`, whose OPC UA client `Packaging values` is as `health` and `detail` say, and the
+/// runtime `Packaging` that it reads.
+fn line_that_reads_packaging(health: &str, detail: &str) -> DevicesView {
+    let mut client = endpoint("line", "opcua_client", "Packaging values", health);
+    client["detail"] = json!(detail);
+    let line = runtime("line", "Line controller", "connected", vec![client]);
     let mut server = endpoint("packaging", "opcua", "OPC UA server", "connected");
     server["role"] = json!("server");
     let packaging = runtime("packaging", "Packaging", "connected", vec![server]);
@@ -445,10 +437,17 @@ fn two_runtimes_that_talk_have_a_line_between_them() {
     answer["links"] = json!([{
         "id": "link:line:packaging", "from": "endpoint:line:opcua_client",
         "to": "endpoint:packaging:opcua", "protocol": "opcua_client", "role": "client",
-        "direction": "outbound", "same_host": true, "status": "connected", "secure": true,
-        "detail": "",
+        "direction": "outbound", "same_host": true, "status": health, "secure": true,
+        "detail": detail,
     }]);
-    let view = view_of(answer);
+    view_of(answer)
+}
+
+/// Two runtimes of the panel that talk to each other have a line between them, and neither is
+/// drawn as an outside device of the other.
+#[test]
+fn two_runtimes_that_talk_have_a_line_between_them() {
+    let view = line_that_reads_packaging("connected", "");
     assert_eq!(branches(&view).len(), 0);
     assert_eq!(view.peers.len(), 1);
     let peer = &view.peers[0];
@@ -463,4 +462,59 @@ fn two_runtimes_that_talk_have_a_line_between_them() {
     assert_eq!(name(peer.from.as_str()), "Line controller");
     assert_eq!(name(peer.to.as_str()), "Packaging");
     assert!(peer.secure);
+    for runtime in view
+        .computers
+        .iter()
+        .flat_map(|computer| &computer.runtimes)
+    {
+        assert_eq!(runtime.wrong, None, "{}", runtime.name);
+    }
+}
+
+/// Specification 25 §5.7: a line between two runtimes has no card at its end, so that the runtime that needs the
+/// connection says on its own card when it is lost. Its program runs on, so its state stays. Catches a lost
+/// connection that nothing on the canvas shows, and the runtime that is only read marked for it.
+#[test]
+fn a_lost_connection_to_another_runtime_stands_on_the_card_of_the_one_that_needs_it() {
+    let refused = "connection refused by 192.168.10.20:4840 (os error 111)";
+    let view = line_that_reads_packaging("error", refused);
+    let said: Vec<_> = view
+        .computers
+        .iter()
+        .flat_map(|computer| &computer.runtimes)
+        .filter(|runtime| runtime.name != "Simulator")
+        .map(|runtime| {
+            let wrong = runtime.wrong.as_ref();
+            (
+                runtime.name.as_str(),
+                runtime.state.word.as_str(),
+                wrong.map(|wrong| (wrong.text.as_str(), wrong.tone)),
+            )
+        })
+        .collect();
+    assert_eq!(
+        said,
+        [
+            (
+                "Line controller",
+                "Running",
+                Some(("Packaging values: No connection", Tone::Error))
+            ),
+            ("Packaging", "Not connected", None),
+        ]
+    );
+    let mut runtimes = view
+        .computers
+        .iter()
+        .flat_map(|computer| &computer.runtimes);
+    let line = runtimes
+        .find(|runtime| runtime.name == "Line controller")
+        .expect("the runtime that reads");
+    let problem = line.inspector.problem.as_ref().expect("in its panel too");
+    assert_eq!(problem.title, "Packaging values needs attention");
+    assert!(
+        matches!(&problem.fix[0].op, Op::Ui { ui: UiOp::Focus { item } } if *item == view.peers[0].connection),
+        "its button shows the connection: {:?}",
+        problem.fix
+    );
 }

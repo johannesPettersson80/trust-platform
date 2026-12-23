@@ -22,10 +22,10 @@ pub(crate) fn carried_by(host: &Host) -> Option<String> {
         )
     });
     for endpoint in asked.filter_map(|runtime| runtime.control_endpoint.as_deref()) {
-        if let Some(carrier) = carrier(endpoint.trim()) {
-            if !carriers.contains(&carrier) {
-                carriers.push(carrier);
-            }
+        if let Some(carrier) = carrier(endpoint.trim())
+            && !carriers.contains(&carrier)
+        {
+            carriers.push(carrier);
         }
     }
     (!carriers.is_empty()).then(|| carriers.join(", "))

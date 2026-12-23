@@ -7,6 +7,10 @@ const FILE: &str = "runtime.toml";
 /// What truST does no longer, and what stays in the file for older projects.
 const NOTHING: &str = "Does nothing any more. It stays so that older projects open.";
 
+/// How often the runtime starts a program again that keeps failing, and what follows then.
+const THREE_TIMES: &str =
+    "At most three times in a row. Then the outputs take their safe values, and the program stays stopped.";
+
 pub(super) const GROUPS: &[Group] = &[
     group(
         FILE,
@@ -104,7 +108,7 @@ pub(super) const GROUPS: &[Group] = &[
                     "Stop with safe outputs",
                     "The outputs take their safe values, and the program stays stopped.",
                 ),
-                ("restart", "Start the program again", ""),
+                ("restart", "Start the program again", THREE_TIMES),
             ])
             .when("enabled", ON),
             row(
@@ -142,7 +146,7 @@ pub(super) const GROUPS: &[Group] = &[
                 "Stop with safe outputs",
                 "The outputs take their safe values, and the program stays stopped.",
             ),
-            ("restart", "Start the program again", ""),
+            ("restart", "Start the program again", THREE_TIMES),
         ])],
     ),
     group(

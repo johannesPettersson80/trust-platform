@@ -331,7 +331,7 @@ button.line-label::after {
 }
 
 /* A long text on a card goes on in the next lines and ends with an ellipsis. */
-.card :is(.card-name, .card-sub, .card-address, .card-state > span:last-child, .card-mistake) {
+.card :is(.card-name, .card-sub, .card-address, .card-state > span:last-child, .card-wrong) {
   display: -webkit-box;
   overflow: hidden;
   -webkit-box-orient: vertical;
@@ -431,12 +431,16 @@ button.line-label::after {
   cursor: default;
 }
 
-.card .card-mistake {
+.card .card-wrong {
   -webkit-line-clamp: 3;
   margin-top: 8px;
   color: var(--error);
   font-size: 12px;
   line-height: 16px;
+}
+
+.card .card-wrong[data-tone="warning"] {
+  color: var(--warning);
 }
 
 /* What the board of a runtime has itself, and what it offers to others: small buttons in the card. */
@@ -536,6 +540,12 @@ button.line-label::after {
 .dc .add-here:is(:hover, :focus-visible) {
   color: var(--strong);
   background: var(--raised);
+}
+
+.dc .add-here[aria-disabled="true"] {
+  color: var(--muted);
+  background: none;
+  opacity: 0.6;
 }
 
 /* A device: its name, its address and how it is. */
@@ -779,7 +789,7 @@ button.line-label::after {
 
 /* Far away, a card says its name and its state. */
 
-.canvas[data-far="true"] :is(.add-here, .add-runtime, .card-sub, .card-address, .card-mistake, .vacant-text, .position, .chips h4, .chip > span:not(.dot), .card-more, .computer-caption, .pill-extra) {
+.canvas[data-far="true"] :is(.add-here, .add-runtime, .card-sub, .card-address, .card-wrong, .vacant-text, .position, .chips h4, .chip > span:not(.dot), .card-more, .computer-caption, .pill-extra) {
   display: none;
 }
 

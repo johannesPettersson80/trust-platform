@@ -181,6 +181,9 @@ pub enum ControlError {
         error: String,
         /// The refusal code; absent for a refused `config.set`.
         code: Option<String>,
+        /// What the refusal names for a tool, such as the points of `links_unfit`
+        /// (specification 11 §6.7.1).
+        result: Option<Value>,
     },
     /// The answer is not a control response.
     #[error("the runtime's answer is not a control response: {0}")]
@@ -617,6 +620,7 @@ impl ControlClient {
             return Err(ControlError::Refused {
                 error: format!("invalid request: request longer than {frame} bytes"),
                 code: None,
+                result: None,
             });
         }
         line.push('\n');
@@ -788,6 +792,7 @@ fn result_of(response: Value, kind: &str) -> Result<Value, ControlError> {
                 .error
                 .unwrap_or_else(|| format!("the runtime refused {kind}")),
             code: response.error_code,
+            result: response.result,
         });
     }
     response
@@ -889,7 +894,8 @@ mod tests {
             refusal,
             ControlError::Refused {
                 error: "Recording channels are limited to 32.".into(),
-                code: Some("recording_unavailable".into())
+                code: Some("recording_unavailable".into()),
+                result: None,
             }
         );
         let request = server.join().expect("server");

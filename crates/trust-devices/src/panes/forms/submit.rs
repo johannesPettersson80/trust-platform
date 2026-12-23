@@ -271,7 +271,7 @@ fn described_item(
         errors.push(FieldError {
             field: format!("{path}.{id}"),
             message,
-        })
+        });
     };
     for property in &words.item_fields {
         let value = given.get(&property.id).filter(|_| applies(property, given));

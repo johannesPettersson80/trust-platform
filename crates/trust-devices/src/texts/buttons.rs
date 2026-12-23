@@ -19,9 +19,9 @@ pub const CONNECT: &str = "Connect";
 pub const CONTINUE: &str = "Continue";
 pub const CONTINUE_WITHOUT_ENCRYPTION: &str = "Continue without encryption";
 pub const CONTROL_STUDIO: &str = "Open in Control Studio";
-/// The entry goes into `StaticRoutes.xml` of the TwinCAT controller.
+/// The entry goes into `StaticRoutes.xml` of the `TwinCAT` controller.
 pub const COPY_ROUTE_ENTRY: &str = "Copy the route entry";
-/// The script runs in PowerShell on the TwinCAT controller.
+/// The script runs in `PowerShell` on the `TwinCAT` controller.
 pub const COPY_SCRIPT: &str = "Copy the script";
 pub const CREATE_PROJECT: &str = "Create project";
 pub const CREATE_ROUTE: &str = "Create route";

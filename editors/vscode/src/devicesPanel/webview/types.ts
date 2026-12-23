@@ -394,8 +394,8 @@ export interface Runtime {
   started: boolean;
   /** The time of its last cycle, while it runs. */
   cycle?: string;
-  /** Which file of its project has a mistake that belongs to no single device. */
-  mistake?: string;
+  /** What is wrong that no other card says, such as a lost connection to another runtime. */
+  wrong?: { text: string; tone: Tone };
   /** Whether Run and Debug use it. */
   run_target: boolean;
   /** What stands under its name: that it is no real plant, or the container that it runs in. */

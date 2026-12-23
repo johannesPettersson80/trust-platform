@@ -16,6 +16,7 @@ use crate::view::status::{ProgramControl, ProgramState, RuntimeStatus};
 pub mod download;
 pub mod names;
 mod panel;
+pub mod refused;
 mod sending;
 mod speed;
 #[cfg(test)]
@@ -96,7 +97,7 @@ impl Installed {
     pub(crate) fn from_lookup(reply: &Result<Value, ControlError>) -> Self {
         match reply {
             Ok(reply) => Self::from_result(reply),
-            Err(ControlError::Refused { error, code }) => Self::refused(error, code.as_deref()),
+            Err(ControlError::Refused { error, code, .. }) => Self::refused(error, code.as_deref()),
             Err(ControlError::Transport { .. } | ControlError::Malformed(_)) => Self::Unavailable,
         }
     }

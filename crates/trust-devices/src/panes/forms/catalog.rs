@@ -67,6 +67,10 @@ pub struct CatalogProtocol {
 
 /// A field of a protocol.
 #[derive(Debug, Clone, PartialEq)]
+#[allow(
+    clippy::struct_excessive_bools,
+    reason = "the flags are independent facts of the field"
+)]
 pub struct CatalogField {
     /// Its ID.
     pub id: String,

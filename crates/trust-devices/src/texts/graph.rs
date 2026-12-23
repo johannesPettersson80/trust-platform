@@ -30,6 +30,7 @@ pub fn health_word(token: &str) -> String {
         "configured_policy" => "Configured",
         "disabled" => "Disabled",
         "idle" => super::states::NOT_USED_YET,
+        "switched_off" => super::states::SWITCHED_OFF,
         "refused" => super::states::CHECK_SETTINGS,
         "not_configured" => "Not configured",
         "runtime_unreachable" => "Runtime unreachable",
@@ -413,14 +414,16 @@ pub fn capitalized(word: &str) -> String {
 /// Where nothing can be kept for the user.
 pub const NO_DATA_FOLDER: &str = "This computer gives truST no folder to keep the certificate in.";
 
-/// The question before a restart; `retains` is whether the RETAIN variables survive it.
+/// The question before a restart; `retains` is whether the RETAIN variables survive it, when that is known.
 #[must_use]
-pub fn confirm_restart(retains: bool) -> String {
-    let kept = if retains {
-        "RETAIN variables keep their values."
-    } else {
-        "Every variable gets its initial value, RETAIN variables too, because this runtime does not \
-         save them."
+pub fn confirm_restart(retains: Option<bool>) -> String {
+    let kept = match retains {
+        Some(true) => "RETAIN variables keep their values.",
+        Some(false) => {
+            "Every variable gets its initial value, RETAIN variables too, because this runtime does not \
+             save them."
+        }
+        None => "RETAIN variables keep their values where the runtime saves them.",
     };
     format!(
         "Its program stops and starts again with the saved settings. truST sets every output that has \
@@ -490,14 +493,18 @@ pub fn certificate_not_kept(file: &str, error: &std::io::Error) -> String {
 /// The refusal of an Identify for a runtime that did not answer the last round: nothing is sent.
 #[must_use]
 pub fn identify_unanswered(name: &str) -> String {
-    format!("{name} did not answer, so nothing was sent.")
+    format!(
+        "{} did not answer, so nothing was sent.",
+        super::subject(name)
+    )
 }
 
 /// The notice of an accepted Identify: the runtime blinks its identify output for `seconds`
 /// seconds (specification 25 §5.12).
 #[must_use]
 pub fn identifying(name: &str, seconds: u64) -> String {
-    format!("Identifying {name}: its identify output blinks for {seconds} seconds.")
+    let runtime = super::spoken(name);
+    format!("Identifying {runtime}: its identify output blinks for {seconds} seconds.")
 }
 
 /// What the program actions are called in their reasons.

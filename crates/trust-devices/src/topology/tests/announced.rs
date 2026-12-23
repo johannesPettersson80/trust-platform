@@ -45,8 +45,8 @@ fn canvas(peers: Vec<RuntimeReport>) -> Topology {
 
 /// Each computer that has the runtime `Packing` or another one of [`LINE`], with its runtimes.
 fn runtimes(canvas: &Topology) -> Vec<(&str, Vec<&str>)> {
-    let named = |host: &'_ topology::Host| host.all_runtimes().any(|_| !host.ips.is_empty());
-    let hosts = canvas.hosts.iter().filter(|host| named(host));
+    let placed = |host: &'_ topology::Host| host.all_runtimes().any(|_| !host.ips.is_empty());
+    let hosts = canvas.hosts.iter().filter(|host| placed(host));
     hosts
         .map(|host| {
             let names = host.all_runtimes().map(|runtime| runtime.name.as_str());

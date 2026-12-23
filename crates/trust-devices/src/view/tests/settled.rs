@@ -17,7 +17,7 @@ use crate::gather::{ManagedState, ProjectInputs, Reach, TargetReport};
 use crate::request::{HostFacts, RunMode};
 use crate::targets::TargetOrigin;
 use crate::view::project as project_view;
-use crate::view::types::{DevicesView, Emphasis, Op, Runtime, Severity, Tone};
+use crate::view::types::{DevicesView, Emphasis, Mark, Op, Runtime, Severity, Tone};
 
 /// The control endpoint of the line's PLC.
 const PLC: &str = "tcp://192.168.10.31:5680";
@@ -376,6 +376,28 @@ fn without_a_project_nothing_is_drawn() {
         NOW_MS,
     );
     assert!(view.computers.is_empty() && view.issues.groups.is_empty());
+}
+
+/// Specification 25 §5.5: a device that the program switched off with its `Comm.Link` says so. It is no
+/// fault, and the user can still turn it off in the project. Catches a card that reads `Connected` while
+/// nothing is exchanged, and one that offers `Turn on` for what only the program switches on.
+#[test]
+fn a_device_that_the_program_switched_off_says_so() {
+    let view = plc_with(|drive| drive["health"] = json!("switched_off"));
+    let drive = first_connection(runtime_named(&view, "Line PLC"));
+    assert_eq!(
+        (drive.state.word.as_str(), drive.state.tone),
+        ("Switched off", Tone::Neutral)
+    );
+    assert_eq!(
+        drive.inspector.about.as_deref(),
+        Some("The program has switched it off.")
+    );
+    assert_eq!(drive.inspector.problem, None, "that is no fault");
+    assert_eq!(drive.marks, [Mark::Disabled], "its card is pale");
+    let turn_off = action(&drive.inspector.secondary, "disable");
+    assert_eq!(turn_off.label, "Turn off");
+    assert_eq!((view.summary.faults, view.summary.warnings), (0, 0));
 }
 
 /// Specification 25 §5.5: a device that no variable of the program uses has not been asked, so it is

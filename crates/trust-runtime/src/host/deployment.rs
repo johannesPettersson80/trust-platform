@@ -30,6 +30,9 @@ pub use configuration_apply::brought_by_a_download;
 #[path = "deployment/install.rs"]
 pub mod install;
 
+#[path = "deployment/refusal.rs"]
+pub mod refusal;
+
 #[path = "program_store.rs"]
 pub mod program_store;
 

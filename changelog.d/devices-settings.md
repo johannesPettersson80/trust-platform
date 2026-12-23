@@ -11,6 +11,8 @@
 - **One window adds everything**: a runtime on this computer or on another device, a device, a server for other systems, or a
   simulated plant. **Add device** stands in the card of every runtime. A form asks only what truST cannot know, and says at its
   buttons when the runtime uses the device. What cannot work with the chosen runtime says why, and what to do instead.
+- The canvas opens where you left it, with your zoom, the places of what you moved and the groups that you opened, for each
+  project. **Show everything** fits it to the window again.
 - **Search for devices** looks for everything at once, on the network and on USB, with one click. What it finds waits under the
   canvas until you choose **Add**. Runtimes that announce themselves and chips that you plug in appear by themselves. A found
   EtherCAT bus brings its terminals.
@@ -31,8 +33,8 @@
   chip over the USB cable only.
 - Update an older truST on a chip or on another Linux computer from its panel.
 - Add Siemens S7, EtherNet/IP, CAN, analog, PWM and counter devices from the canvas, and choose the variables of OPC UA,
-  TwinCAT, S7 and EtherNet/IP controllers. For a TwinCAT controller that does not know your computer yet, truST creates the
-  route.
+  TwinCAT, S7 and EtherNet/IP controllers. A TwinCAT controller tells its AMS Net ID by itself, and for one that does not know
+  your computer yet, truST creates the route.
 - See what a TCP or UDP block sent and received, save it for Wireshark, and test its connection step by step.
 - The runtime of the open project appears on the canvas by itself, also when you started it in a terminal.
 - The Simulator runs the project's OPC UA, TwinCAT, S7 and EtherNet/IP connections.
@@ -45,7 +47,12 @@
   program, and asks before a password goes over the network without encryption. Its questions, and those of Online Change, say in
   plain words what happens to the running program.
 - A lost device reads the same for every protocol: whether it refuses the connection, does not answer, cannot be reached or
-  hung up, and what to check. When a device stops the program, truST names the device.
+  hung up, and what to check. When a device stops the program, truST names the device. An EtherCAT bus names the terminal that
+  dropped out, and both lists when its terminals are not the ones of the project.
+- A device that the program switched off, with `Enable` of its `Comm.Link` or of its socket block, says `Switched off` on its card.
+  A runtime reports it as the health `switched_off`.
+- A **Download** or an **Online Change** that a runtime cannot take says in plain words what it lacks, or which devices the changed
+  program does not fit any more, and what to do.
 - A runtime that cannot start says why: the port that is taken, with a free one to use, or the line of the program that has the
   error.
 - **truST: Install truST on a Computer over SSH…** opens the canvas, where each step shows on the computer. The commands to

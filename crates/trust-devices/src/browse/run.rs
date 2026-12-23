@@ -16,7 +16,7 @@ use trust_runtime::io::params_toml;
 use super::{server, twincat};
 use crate::actions::write::{self, Asker};
 use crate::panes::browse::{self, Capability};
-use crate::request::{BrowseRequest, Token};
+use crate::request::{BrowseRequest, BrowseSource, Token};
 use crate::session::{KnownConnection, KnownRuntime, Session};
 use crate::texts::browse as texts;
 use crate::texts::settings::project_elsewhere;
@@ -300,6 +300,59 @@ fn to_controller(
         .collect()
 }
 
+/// The device that a request names, as the session last showed it.
+struct Asked<'a> {
+    /// The runtime that it belongs to.
+    runtime: Option<&'a KnownRuntime>,
+    protocol: String,
+    /// The connection that it is; `None` for a found one that no project has.
+    named: Option<&'a KnownConnection>,
+    params: Map<String, Value>,
+}
+
+impl<'a> Asked<'a> {
+    fn of(session: &'a Session, source: &BrowseSource) -> Result<Self, String> {
+        if let Some(id) = source.connection() {
+            let (runtime, connection) = session
+                .runtimes()
+                .iter()
+                .find_map(|runtime| Some((runtime, runtime.connection(id)?)))
+                .ok_or_else(|| texts::connection_not_shown(id))?;
+            return Ok(Self {
+                runtime: Some(runtime),
+                protocol: connection.protocol.clone(),
+                named: Some(connection),
+                params: connection.params.clone(),
+            });
+        }
+        let (Some(_), Some(protocol)) = (source.found(), source.protocol()) else {
+            return Err(texts::NO_SOURCE.to_owned());
+        };
+        let runtime = match &source.runtime {
+            Some(id) => Some(
+                session
+                    .runtime(id)
+                    .ok_or_else(|| crate::texts::forms::RUNTIME_NOT_SHOWN.to_owned())?,
+            ),
+            None => session
+                .runtimes()
+                .iter()
+                .find(|runtime| runtime.folder.is_some()),
+        };
+        // A device that the project already has is the one of the project, whichever way it was
+        // found: its own settings reach it.
+        let target = source.target().cloned().unwrap_or_default();
+        let named = runtime.and_then(|runtime| known(runtime, protocol, &target));
+        let params = named.map_or(target, |named| named.params.clone());
+        Ok(Self {
+            runtime,
+            protocol: protocol.to_owned(),
+            named,
+            params,
+        })
+    }
+}
+
 /// Finds the device that `request` names in what the session last showed, and what one browse of it
 /// needs.
 ///
@@ -313,40 +366,12 @@ pub(crate) fn resolve(
     let source = &request.source;
     let kind = browse::kind_of_request(&request.kind);
     let refuse = |detail: String| unresolved(kind, detail);
-    let (runtime, protocol, named, mut params) = if let Some(id) = source.connection() {
-        let (runtime, connection) = session
-            .runtimes()
-            .iter()
-            .find_map(|runtime| Some((runtime, runtime.connection(id)?)))
-            .ok_or_else(|| refuse(texts::connection_not_shown(id)))?;
-        (
-            Some(runtime),
-            connection.protocol.clone(),
-            Some(connection),
-            connection.params.clone(),
-        )
-    } else {
-        let (Some(_), Some(protocol)) = (source.found(), source.protocol()) else {
-            return Err(refuse(texts::NO_SOURCE.to_owned()));
-        };
-        let runtime = match &source.runtime {
-            Some(id) => Some(
-                session
-                    .runtime(id)
-                    .ok_or_else(|| refuse(crate::texts::forms::RUNTIME_NOT_SHOWN.to_owned()))?,
-            ),
-            None => session
-                .runtimes()
-                .iter()
-                .find(|runtime| runtime.folder.is_some()),
-        };
-        // A device that the project already has is the one of the project, whichever way it was
-        // found: its own settings reach it.
-        let target = source.target().cloned().unwrap_or_default();
-        let known = runtime.and_then(|runtime| known(runtime, protocol, &target));
-        let params = known.map_or(target, |known| known.params.clone());
-        (runtime, protocol.to_owned(), known, params)
-    };
+    let Asked {
+        runtime,
+        protocol,
+        named,
+        mut params,
+    } = Asked::of(session, source).map_err(refuse)?;
     let capability =
         browse::capability(&protocol).ok_or_else(|| refuse(texts::not_browsable(&protocol)))?;
     let refuse = |detail: String| unresolved(capability.kind, detail);

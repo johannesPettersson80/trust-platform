@@ -14,6 +14,10 @@ use crate::view::types::{Action, Computer, ItemId, Mark, Runtime, RuntimeIcon};
 
 /// One runtime, as the last view showed it.
 #[derive(Debug, Clone, PartialEq)]
+#[allow(
+    clippy::struct_excessive_bools,
+    reason = "the flags are independent facts of the runtime"
+)]
 pub struct KnownRuntime {
     /// Its identity.
     pub id: ItemId,

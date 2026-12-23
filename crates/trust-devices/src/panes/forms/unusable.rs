@@ -9,6 +9,10 @@ use crate::view::states;
 
 /// What a form knows of the runtime that it adds to.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+#[allow(
+    clippy::struct_excessive_bools,
+    reason = "the flags are independent facts of the runtime"
+)]
 pub struct At<'a> {
     /// Its name.
     pub name: &'a str,

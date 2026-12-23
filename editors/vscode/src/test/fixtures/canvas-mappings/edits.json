@@ -769,6 +769,13 @@
     ],
     [
       "trust-lsp.toml",
+      "[native]\n",
+      {
+        "native.crate": "native/fixture-blocks"
+      }
+    ],
+    [
+      "trust-lsp.toml",
       "[dependencies.example]\n[dependency_policy]\nallowed_git_hosts = ['']\n",
       {
         "dependencies.example.git": "https://example.invalid/fixture.git",

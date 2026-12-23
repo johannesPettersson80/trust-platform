@@ -348,6 +348,15 @@ pub enum ComputerKind {
     Chip,
 }
 
+/// What is wrong, as the card of a runtime says it under its state.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct Wrong {
+    /// What it is, in a few words.
+    pub text: String,
+    /// How bad it is.
+    pub tone: Tone,
+}
+
 /// A runtime card (specification 25 §5.12).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[allow(
@@ -398,9 +407,10 @@ pub struct Runtime {
     /// chip. Not part of the view's JSON.
     #[serde(skip)]
     pub system: String,
-    /// Which file of its project has a mistake that belongs to no single device.
+    /// What is wrong that no other card says: a file of its project with a mistake that belongs to no
+    /// single device, or a connection to another runtime that is lost.
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub mistake: Option<String>,
+    pub wrong: Option<Wrong>,
     /// Whether its program still runs a device that its files do not hold any more.
     #[serde(skip)]
     pub restart_to_apply: bool,

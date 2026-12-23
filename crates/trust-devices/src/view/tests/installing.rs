@@ -4,14 +4,14 @@
 use serde_json::json;
 
 use super::fixtures::{
-    answered, computer_headed, gathered, host, open_project, report, request, runtime, status,
-    NOW_MS,
+    answered, computer_headed, gathered, host, open_project, report, request, runtime,
+    runtime_named, status, NOW_MS,
 };
 use crate::gather::TargetReport;
 use crate::request::{ChipInstall, HostFacts, Installation, RunMode};
 use crate::targets::TargetOrigin;
 use crate::view::project;
-use crate::view::types::{ComputerKind, DevicesView, HostEffect, Op};
+use crate::view::types::{ComputerKind, DevicesView, HostEffect, Op, Tone};
 
 const PORT: &str = "/dev/ttyACM0";
 
@@ -66,7 +66,7 @@ fn a_chip_that_gets_trust_stands_on_the_canvas() {
         chip.inspector.about.as_deref(),
         Some("Installing truST on the ESP32-C6")
     );
-    assert!(chip.runtimes.is_empty());
+    assert_eq!(chip.runtimes, []);
     let vacancy = chip.vacancy.as_ref().expect("the place of its runtime");
     assert_eq!(
         (vacancy.state.word.as_str(), vacancy.text.as_deref()),
@@ -97,19 +97,21 @@ fn a_chip_that_gets_trust_stands_on_the_canvas() {
 fn a_chip_with_a_runtime_is_not_drawn_twice() {
     let mut answers = status("running", "admin");
     answers["platform"] = json!("esp32c6");
-    let known = answered(
-        TargetOrigin::Configured,
-        &format!("serial://{PORT}"),
-        None,
-        answers,
-        report(
-            "host:chip",
-            "controller",
-            &[],
-            vec![runtime("chip", "Controller", "connected", Vec::new())],
-        ),
-    );
-    let view = canvas(Some("line-3"), "Writing", None, vec![known]);
+    let known = || {
+        answered(
+            TargetOrigin::Configured,
+            &format!("serial://{PORT}"),
+            None,
+            answers.clone(),
+            report(
+                "host:chip",
+                "controller",
+                &[],
+                vec![runtime("chip", "Controller", "connected", Vec::new())],
+            ),
+        )
+    };
+    let view = canvas(Some("line-3"), "Writing", None, vec![known()]);
     let chips: Vec<_> = view
         .computers
         .iter()
@@ -123,6 +125,23 @@ fn a_chip_with_a_runtime_is_not_drawn_twice() {
         "it is this runtime that truST puts there anew"
     );
     assert_eq!(chips[0].vacancy, None);
+
+    // Its card says that it failed too. The program that was there may still run, so its state stays.
+    let failed = canvas(
+        Some("line-3"),
+        "",
+        Some("it did not answer"),
+        vec![known()],
+    );
+    let card = runtime_named(&failed, "Controller");
+    assert_eq!(card.state.word, "Running");
+    let wrong = card.wrong.as_ref().expect("the line on its card");
+    assert_eq!(
+        (wrong.text.as_str(), wrong.tone),
+        ("truST was not installed", Tone::Error)
+    );
+    let problem = card.inspector.problem.as_ref().expect("the reason");
+    assert_eq!(problem.text.as_deref(), Some("it did not answer"));
 }
 
 /// A failure stays with its reason, and the next try knows what was typed. Catches a reason that only

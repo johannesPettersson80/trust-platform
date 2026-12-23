@@ -124,9 +124,14 @@ fn logs_in(device: &Endpoint) -> bool {
 
 /// The entry of the project's `io.toml` that `device` is.
 fn driver_of<'a>(device: &Endpoint, drivers: &'a [FileDevice]) -> Option<&'a FileDevice> {
+    drivers.get(place_of(device)?)
+}
+
+/// The place of `device`, an I/O driver, among the drivers of the project's `io.toml`.
+pub(super) fn place_of(device: &Endpoint) -> Option<usize> {
     let instance = connection_instance_id(&device.id)?;
     let (_, place) = instance.rsplit_once(':')?;
-    drivers.get(place.parse::<usize>().ok()?)
+    place.parse().ok()
 }
 
 /// Whether the settings of `driver` hold a password: a login with a user name alone has an empty one.
@@ -135,7 +140,7 @@ fn has_password(driver: &FileDevice) -> bool {
 }
 
 /// What a text about the runtime calls `device`.
-fn called(device: &Endpoint) -> String {
+pub(super) fn called(device: &Endpoint) -> String {
     let address = device.address.as_deref();
     cards::named_elsewhere(&display_name(device), device.protocol.trim(), address)
 }

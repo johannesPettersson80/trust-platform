@@ -563,6 +563,34 @@ fn the_order_of_the_settings_does_not_make_a_changed_device() {
     assert_eq!(one.settings_number(), other.settings_number());
 }
 
+/// Specification 11, fleet topology, and specification 42 §4 item 6: a driver whose link the program
+/// switched off is neither read nor written, whatever it said before, so it shows no values either. Catches
+/// a pump that reads as connected while its `Comm.Link` has `Enable` FALSE, and one whose old failure stands
+/// there as a fault of now.
+#[test]
+fn a_driver_that_the_program_switched_off_is_neither_connected_nor_faulted() {
+    let faulted = IoDriverHealth::Faulted {
+        error: SmolStr::new("refused"),
+    };
+    for before in [IoDriverHealth::Ok, faulted] {
+        let mut status = driver_status("modbus-tcp", before);
+        status.switched_off = true;
+        assert_eq!(driver_health(&status).0, "switched_off");
+        let config = driver_config("modbus-tcp", true, params("address = \"192.0.2.7:502\""));
+        let endpoint = endpoint_from_driver_config(
+            "runtime",
+            std::slice::from_ref(&config),
+            0,
+            Some(&status),
+            Some(&IoSnapshot::default()),
+            123,
+            LIVE_CONFIGURED_DRIVER_DETAILS,
+        );
+        assert_eq!(endpoint.health, "switched_off");
+        assert!(endpoint.live.is_none(), "nothing is exchanged");
+    }
+}
+
 /// Specification 11, fleet topology: a driver that has nothing to read or write has not asked its
 /// device, so its ok health proves nothing. Catches the green of a new project's Modbus device with
 /// a wrong address, whose program has no inputs or outputs yet.
@@ -805,7 +833,7 @@ fn fleet_io_contract_health_only_order_is_preserved_without_config() {
 
 /// The places of a driver that exchanges the raw image, and those of a Modbus device with one word at %IW2.
 fn places(driver: &str) -> DevicePlaces {
-    let word = "address = 'meter:502'\noutput_points = []\ninput_points = [{ function = 'read_holding_registers', \
+    let word = "address = '192.168.1.50:502'\noutput_points = []\ninput_points = [{ function = 'read_holding_registers', \
         address = 0, data_type = 'u16', image_offset = 2 }]";
     let settings = if driver == "modbus-tcp" { word } else { "" };
     DevicePlaces::of(driver, &params(settings))

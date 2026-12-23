@@ -225,6 +225,9 @@ fn bus_in(health: &str, detail: &str) -> DevicesView {
         })
     };
     bus["children"] = json!([module(0, "EK1100", 1), module(1, "EL1008", 8)]);
+    bus["params"] = json!({ "adapter": "eth1", "modules": [
+        { "model": "EK1100", "slot": 0 }, { "model": "EL1008", "slot": 1 },
+    ] });
     peer_view(
         topology_of(vec![bus], Vec::new(), Vec::new()),
         None,
@@ -239,6 +242,70 @@ fn bus_of(view: &DevicesView) -> &Connection {
     buses
         .find(|connection| connection.protocol == "ethercat")
         .expect("the bus")
+}
+
+/// Specification 25 §5.13: a bus names the terminal that dropped out, and the terminals that it has when they
+/// are not the ones of the project. Catches `The device does not answer` with a check of the first cable
+/// while one terminal lost its power, a promise that it comes back by itself, and the byte counts of the
+/// driver as an explanation.
+#[test]
+fn a_bus_says_which_terminal_is_wrong() {
+    let told = |health: &str, detail: &str| {
+        let view = bus_in(health, detail);
+        let bus = bus_of(&view);
+        let problem = bus.inspector.problem.clone().expect("what is wrong");
+        assert_eq!(bus.detail.as_ref(), Some(&problem.title), "said once");
+        let fix: Vec<_> = problem.fix.iter().map(|action| action.id.clone()).collect();
+        (bus.state.word.clone(), problem.title, problem.text, fix)
+    };
+    let firmly =
+        "It is at place 1 of the bus. Check that it has power and that it sits firmly beside the \
+                  one before it. Then restart the runtime.";
+    assert_eq!(
+        told(
+            "error",
+            "Driver faulted: ethercat read: i/o driver error 'EL1008@1 does not answer'"
+        ),
+        (
+            "Fault".to_owned(),
+            "EL1008 does not answer".to_owned(),
+            Some(firmly.to_owned()),
+            vec![]
+        )
+    );
+    assert_eq!(
+        told(
+            "degraded",
+            "Driver is degraded: ethercat write: i/o driver error 'EL1008@1 is in the state SAFE-OP, not \
+             Operational'"
+        ),
+        (
+            "Warning".to_owned(),
+            "EL1008 exchanges no values any more".to_owned(),
+            Some(firmly.to_owned()),
+            vec![]
+        )
+    );
+    let (state, title, text, fix) = told(
+        "error",
+        "Driver faulted: ethercat discovered [EK1100@0, EL1018@1] on adapter 'eth1' (I=1B O=0B); config \
+         expects I=2B O=0B",
+    );
+    assert_eq!(
+        (state.as_str(), title.as_str(), fix),
+        (
+            "Fault",
+            "The terminals are not the ones of the project",
+            vec!["settings".to_owned()]
+        )
+    );
+    assert_eq!(
+        text.as_deref(),
+        Some(
+            "The bus has EK1100 and EL1018, and the project expects EK1100 and EL1008. Correct them in \
+             Settings, or connect the ones of the project. Then restart the runtime."
+        )
+    );
 }
 
 /// Specification 25 §5.13: a terminal is called by what it is, with its place and its channels, and leads to

@@ -47,6 +47,8 @@ enum Change {
     NotInstalled(&'static str),
     /// It refuses the change with this text as `hmi_bindings_broken`.
     Refused(&'static str),
+    /// Its links do not fit the changed program, which has the variable of a Siemens PLC no more.
+    Unfit,
 }
 
 /// A runtime on `platform` whose program is in `state`, or running once `started` is set, as
@@ -94,6 +96,18 @@ fn with_active(
             });
             return Some(refusal.to_string());
         }
+        if let (Change::Unfit, "bytecode.reload") = (change, kind) {
+            let refusal = json!({
+                "id": request["id"],
+                "ok": false,
+                "error": "reload: the changed program does not fit the runtime's links",
+                "error_code": "links_unfit",
+                "result": { "links": [
+                    { "protocol": "s7", "name": "Press", "variable": "speed" },
+                ] },
+            });
+            return Some(refusal.to_string());
+        }
         let result = match kind {
             "status" => json!({
                 "state": if started.load(Ordering::SeqCst) { "running" } else { state },
@@ -137,7 +151,9 @@ fn with_active(
                 Change::NotInstalled(reason) => {
                     json!({ "status": "reloaded", "install_error": reason })
                 }
-                Change::InMemory | Change::Refused(_) => json!({ "status": "reloaded" }),
+                Change::InMemory | Change::Refused(_) | Change::Unfit => {
+                    json!({ "status": "reloaded" })
+                }
             },
             _ => json!({}),
         };
@@ -382,6 +398,32 @@ fn a_refused_online_change_frees_its_upload_and_falls_back_to_nothing() {
         .requests()
         .iter()
         .any(|request| request["type"] == "shutdown"));
+}
+
+/// Specification 25 §6.1: an Online Change that no longer fits a device says which one, with what to do.
+/// Catches a message that shows the words of the protocol, and one that leaves out the name of the device.
+#[test]
+fn an_online_change_that_a_device_does_not_fit_names_the_device() {
+    let state = ServerState::new();
+    let runtime = runtime(
+        "running",
+        "linux-x86_64",
+        &Arc::default(),
+        false,
+        Change::Unfit,
+    );
+    let refused = transfer(
+        &state,
+        &args(&state, &runtime, "onlineChange", true),
+        recorded(&Asked::default()),
+    )
+    .expect_err("refused");
+    assert_eq!(
+        refused,
+        "Online Change failed: the changed program does not fit Press (speed) any more: this variable is \
+         gone or has another type. Correct it, or stop the program and use Download, which brings the \
+         devices of the project along."
+    );
 }
 
 #[test]

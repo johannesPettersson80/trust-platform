@@ -405,6 +405,10 @@ pub enum RuntimeOrigin {
 /// One connection or service of a runtime (see
 /// [`FleetEndpoint`](trust_runtime::fleet_topology::FleetEndpoint)), with its connector status.
 #[derive(Debug, Clone, PartialEq)]
+#[allow(
+    clippy::struct_excessive_bools,
+    reason = "the flags are independent facts of the report"
+)]
 pub struct Endpoint {
     /// The endpoint's identity, scoped by its runtime.
     pub id: String,

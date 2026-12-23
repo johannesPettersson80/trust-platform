@@ -30,6 +30,7 @@ use crate::address;
 use crate::controller::{self, Control, ProgramBar, Transition};
 use crate::found;
 use crate::panes::forms::{self, FormRequest, RuntimeSetup};
+use crate::texts::computers as computer_texts;
 use crate::texts::forms as form_texts;
 use crate::texts::found as found_texts;
 use crate::texts::graph as texts;
@@ -107,6 +108,8 @@ pub(crate) struct Subject<'a> {
     pub(crate) preparing_compiler: bool,
     /// Why its last start failed, for a managed runtime.
     pub(crate) failed_start: Option<&'a FleetStartFailure>,
+    /// Whether nobody added it yet: only its announcement or another runtime speaks of it.
+    pub(crate) heard: bool,
     /// Whether all that is known of it is that it announces itself in the network.
     pub(crate) announced: bool,
     /// Whether its project has a device that it reaches over a cable or a network.
@@ -505,7 +508,7 @@ fn restart(subject: &Subject<'_>) -> Option<Action> {
         Owner::Managed(managed) => (managed.state == ManagedState::Running).then(|| {
             ready(
                 managed_op(managed, ManagedAction::Restart),
-                &texts::confirm_restart(managed.retains),
+                &texts::confirm_restart(Some(managed.retains)),
             )
         }),
         Owner::Session => {
@@ -521,7 +524,8 @@ fn restart(subject: &Subject<'_>) -> Option<Action> {
             let faulted =
                 subject.status().and_then(|status| status.state) == Some(ProgramState::Faulted);
             match bar.restart.reason {
-                None => Some(ready(op, &texts::confirm_restart(true))),
+                // Nobody here knows whether a runtime elsewhere saves them.
+                None => Some(ready(op, &texts::confirm_restart(None))),
                 // The one button that helps after a fault says why it cannot be used.
                 Some(reason) if faulted => Some(disabled("restart", texts::RESTART, reason, op)),
                 Some(_) => None,
@@ -661,9 +665,13 @@ fn logs(subject: &Subject<'_>) -> Option<Action> {
 }
 
 /// What is not done every day: `Set as run target` of a runtime that is not it, `Restart`,
-/// `Identify` where the runtime can answer it, `Connect` or `Disconnect`, `Logs`, and `Remove`
-/// where the user added the runtime.
-pub(crate) fn secondary_actions(subject: &Subject<'_>, selected: bool) -> Vec<Action> {
+/// `Identify` where the runtime can answer it, `Connect` or `Disconnect`, the `update` of an older truST,
+/// `Logs`, and `Remove` where the user added the runtime.
+pub(crate) fn secondary_actions(
+    subject: &Subject<'_>,
+    selected: bool,
+    update: Option<Action>,
+) -> Vec<Action> {
     let mut actions = Vec::new();
     if !selected {
         actions.push(set_as_run_target(subject));
@@ -686,6 +694,7 @@ pub(crate) fn secondary_actions(subject: &Subject<'_>, selected: bool) -> Vec<Ac
             actions.push(connect(subject));
         }
     }
+    actions.extend(update);
     actions.extend(logs(subject));
     if subject.added {
         actions.push(Action {
@@ -708,12 +717,13 @@ pub(crate) fn secondary_actions(subject: &Subject<'_>, selected: bool) -> Vec<Ac
 /// The right-click menu of a runtime (specification 25 §5.11): the device it gets next, what its
 /// panel offers first, and `Set as run target`.
 pub(crate) fn context_menu(subject: &Subject<'_>, selected: bool) -> Vec<Action> {
-    let mut actions = vec![enabled(
-        "add",
-        texts::ADD_DEVICE_OR_CONNECTION_MENU,
-        Emphasis::Secondary,
-        open_add(Some(subject.id)),
-    )];
+    let open = open_add(Some(subject.id));
+    let label = texts::ADD_DEVICE_OR_CONNECTION_MENU;
+    let mut actions = vec![if subject.heard {
+        disabled("add", label, computer_texts::ADD_THE_RUNTIME_FIRST, open)
+    } else {
+        enabled("add", label, Emphasis::Secondary, open)
+    }];
     actions.extend(primary_actions(subject));
     if !selected {
         actions.push(set_as_run_target(subject));

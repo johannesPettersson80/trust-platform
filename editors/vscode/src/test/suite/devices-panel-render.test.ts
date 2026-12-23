@@ -117,6 +117,52 @@ suite("Devices & Connections page", function () {
     assert.ok(runtime.left >= 0 && runtime.right <= width - buttons, JSON.stringify(runtime));
   });
 
+  test("the canvas opens where the user left it, until it shows everything again", async () => {
+    // Specification 25 §5.11: "The user's own zoom, places and unfolded groups are kept with the project." Catches a
+    // canvas that forgets the zoom with every visit, one that keeps what it did by itself, and a kept place from which
+    // nothing of the plant can be seen.
+    const view = goldenView("three_runtimes_on_two_computers_with_a_chip");
+    const placeOf = () => {
+      const moved = /translate\((-?[\d.]+)px, ?(-?[\d.]+)px\) scale\(([\d.]+)\)/.exec(page.one(".react-flow__viewport").style.transform);
+      return moved === null ? undefined : { x: Number(moved[1]), y: Number(moved[2]), zoom: Number(moved[3]) };
+    };
+    const kept = () => page.told.filter(({ type }) => type === "remember").map(({ memory }) => memory.canvas?.at);
+    await open(view);
+    const first = await page.until("the first view", () => (placeOf()?.zoom === 1 ? undefined : placeOf()));
+    page.click(page.button("Zoom in"));
+    const [at] = await page.until("the kept place", () => kept().length > 0 && kept());
+    assert.ok(at.zoom > first.zoom, `${at.zoom} is nearer than ${first.zoom}`);
+    assert.deepStrictEqual(placeOf(), at);
+
+    const again = async (place: Body) => {
+      page.close();
+      page = await DevicesDrawn.open(view, undefined, undefined, { canvas: { moved: {}, toggled: [], at: place } });
+    };
+    await again(at);
+    await page.until("the kept view", () => placeOf()?.zoom === at.zoom);
+    assert.deepStrictEqual(placeOf(), at);
+    page.click(page.button("Show everything"));
+    await page.until("the whole plant", () => placeOf()!.zoom <= first.zoom);
+    assert.deepStrictEqual(kept(), [undefined], "from now on it fits itself again");
+
+    await again({ x: -90000, y: 0, zoom: 1 });
+    await page.until("the plant again", () => placeOf()?.zoom === first.zoom);
+  });
+
+  test("a runtime says on its card what no other card can say", async () => {
+    // Specification 25 §5.7 and §5.12. Catches a lost connection between two runtimes that only their panels tell, and
+    // a card without the edge that says that it needs attention.
+    const view = goldenView("runtimes_that_share_and_talk");
+    const [runtime] = runtimesOf(view);
+    runtime.wrong = { text: "Packing values: No connection", tone: "error" };
+    await open(view);
+    const card = page.one(`.cover[data-item="${runtime.id}"]`).closest(".card.plc");
+    assert.strictEqual(wordsOf(card.querySelector(".card-wrong")), "Packing values: No connection");
+    assert.strictEqual(card.dataset.tone, "error");
+    assert.ok(wordsOf(card.querySelector(".pill-word")).startsWith(runtime.state.word), "its own state stays");
+    assert.ok(card.querySelector(".cover").getAttribute("aria-label").includes("Packing values: No connection"));
+  });
+
   test("a chosen action goes back to where Rust sent it, unchanged", async () => {
     // Catches a page that builds a request of its own or presses an action that Rust refused.
     const view = goldenView("three_runtimes_on_two_computers_with_a_chip");
@@ -235,6 +281,20 @@ suite("Devices & Connections page", function () {
     assert.deepStrictEqual([...new Set(plusses.map(wordsOf))], ["Add device"], "it has the same words everywhere");
     page.click(plusses[plusses.length - 1]);
     await page.until("the window that adds a device", () => page.one(".window"));
+  });
+
+  test("a runtime that can get no device yet says why, and opens no window", async () => {
+    // Specification 25 §5.2 and rule 8. Catches a grey button that opens the window for another runtime.
+    const view = goldenView("computers_of_the_user");
+    const [runtime] = runtimesOf(view).filter(({ hidden }) => hidden !== true);
+    const reason = "Add this runtime first. Then it can get devices.";
+    Object.assign(runtime.slot.actions[0], { enabled: false, reason });
+    await open(view);
+    const [button] = page.all(".add-here").filter((shown) => nameOf(shown) === runtime.slot.label);
+    assert.strictEqual(button.getAttribute("aria-disabled"), "true");
+    page.click(button);
+    await page.until("the reason", () => page.words(".menu").includes(reason));
+    assert.strictEqual(page.one(".window"), null);
   });
 
   test("every computer and chip has the button that adds a runtime, and a grey one says why it cannot", async () => {

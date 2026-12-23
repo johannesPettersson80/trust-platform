@@ -6958,17 +6958,20 @@ driver that ran before, nor that of a neighbour in the file. Healthy, degraded,
 and faulted driver evidence map to `connected`, `degraded`, and `error` with the
 underlying detail retained. A driver whose program has no inputs and outputs for
 it, and a hardware driver without a channel or message, has asked nobody: its
-healthy evidence maps to `idle`, not to `connected`. Missing health is
-`configured_policy`; a disabled endpoint is `disabled`, has no live sample, and
-does not advertise Test. As long as the program still runs a driver of its
-protocol with exactly its parameters, which no enabled endpoint has taken, the
-live evidence of the disabled one is `{"in_use": true}`: it is turned off in the
-file and waits for the restart. While the program runs a driver that the file
-does not hold any more, because it was changed, turned off, or removed, the
-runtime reports `restart_to_apply: true`; the field is absent otherwise. Test
-support is true exactly for an enabled canonical Modbus TCP or MQTT endpoint,
-regardless of accepted hyphen, underscore, or ASCII-case spelling. Health-only
-endpoints use the same canonical protocol, role, health, ID, and Test rules.
+healthy evidence maps to `idle`, not to `connected`. A driver whose link the
+program switched off (specification 42 §4 item 6) is neither read nor written:
+it maps to `switched_off`, whatever its evidence said before, and has no live
+sample. Missing health is `configured_policy`; a disabled endpoint is
+`disabled`, has no live sample, and does not advertise Test. As long as the
+program still runs a driver of its protocol with exactly its parameters, which
+no enabled endpoint has taken, the live evidence of the disabled one is
+`{"in_use": true}`: it is turned off in the file and waits for the restart.
+While the program runs a driver that the file does not hold any more, because it
+was changed, turned off, or removed, the runtime reports `restart_to_apply:
+true`; the field is absent otherwise. Test support is true exactly for an
+enabled canonical Modbus TCP or MQTT endpoint, regardless of accepted hyphen,
+underscore, or ASCII-case spelling. Health-only endpoints use the same canonical
+protocol, role, health, ID, and Test rules.
 
 **Siemens S7 and EtherNet/IP connections** (specifications 42 §2, 50 and 51).
 Devices & Connections receives one client endpoint for each configured S7

@@ -81,9 +81,10 @@ pub(crate) fn is_not_simulated(protocol: &str) -> bool {
 
 /// Whether a service with this state works for others, or should: the rest is only listed.
 pub(crate) fn is_on(state: &Pill) -> bool {
-    const OFF: [&str; 4] = [
+    const OFF: [&str; 5] = [
         texts::OFF,
         texts::TURNED_OFF,
+        texts::SWITCHED_OFF,
         texts::NOT_SET_UP,
         texts::NOT_IN_BUILD,
     ];
@@ -113,7 +114,10 @@ pub(crate) fn connection(reported: Reported<'_>) -> Pill {
         return quiet(texts::RUNTIME_NOT_REACHABLE);
     }
     match health.as_str() {
+        // The user turns a device off, the program its own socket block.
+        "disabled" if is_socket(reported.protocol) => quiet(texts::SWITCHED_OFF),
         "disabled" => quiet(texts::TURNED_OFF),
+        "switched_off" => quiet(texts::SWITCHED_OFF),
         "closed" => quiet(texts::CLOSED),
         "not_configured" => quiet(texts::NOT_SET_UP),
         "not_in_build" => quiet(texts::NOT_IN_BUILD),

@@ -53,3 +53,35 @@ fn an_older_runtime_offers_its_update() {
         assert_eq!(update(version, platform), None, "{version} {platform}");
     }
 }
+
+/// Specification 25 §5.12: `More` has one order, with what a user looks for most often first. Catches an update that
+/// stands in front of everything, and one behind the entry that takes the runtime off the canvas.
+#[test]
+fn more_has_one_order() {
+    let mut answer = status("running", "admin");
+    answer["version"] = json!("0.24.70");
+    answer["platform"] = json!("linux-aarch64");
+    let mut facts = host(RunMode::Online, "");
+    facts.settings.additional_endpoints = vec!["tcp://192.168.10.31:5680".to_owned()];
+    let view = remote(answer, facts);
+    let more = &runtime_named(&view, "cell").inspector.secondary;
+    let labels: Vec<&str> = more.iter().map(|action| action.label.as_str()).collect();
+    assert_eq!(
+        labels,
+        [
+            "Set as run target",
+            "Restart",
+            "Identify",
+            "Connect",
+            "Update truST",
+            "Remove from the canvas"
+        ]
+    );
+    // Nobody here knows whether a runtime elsewhere saves its values, so that the question promises none.
+    let restart = more[1].confirm.as_ref().expect("a question");
+    assert!(
+        restart.text.ends_with("RETAIN variables keep their values where the runtime saves them."),
+        "{}",
+        restart.text
+    );
+}

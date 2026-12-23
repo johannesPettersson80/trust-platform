@@ -37,7 +37,7 @@ fn a_device_exchanges_the_values_at_its_own_places() {
     );
     let pins = "inputs = [{ address = '%IX3.2', line = 17 }]";
     assert_eq!(exchanged("gpio", pins, &addresses), ["%IX3.2"]);
-    let sensor = "inputs = [{ address = '%IW8', path = '/sys/bus/iio/devices/iio:device0/in_voltage0_raw' }]";
+    let sensor = "inputs = [{ address = '%IW8', line = 'iio:device0/in_voltage1' }]";
     assert_eq!(exchanged("analog", sensor, &addresses), ["%IW8"]);
 }
 

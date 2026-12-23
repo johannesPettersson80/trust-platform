@@ -340,7 +340,7 @@ export function App({ bridge }: { bridge: Bridge }) {
                 }}
                 onAdd={(slot, item, at) => {
                   const [only, ...others] = slot.actions;
-                  if (others.length > 0) {
+                  if (others.length > 0 || only?.enabled === false) {
                     setMenu({ ...at, item, title: slot.label, actions: slot.actions });
                   } else if (only !== undefined) {
                     runOn(item)(only);

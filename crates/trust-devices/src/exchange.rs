@@ -115,13 +115,18 @@ mod tests {
         places.iter().copied().collect()
     }
 
+    /// The inputs of a device that fills one range of bytes.
+    fn one(bytes: Range<usize>) -> Vec<Range<usize>> {
+        vec![bytes]
+    }
+
     /// Specification 25 §5.14: when a device's inputs are also filled by another one, both say so, and the
     /// program gets the values of the later one in the file. Worked out by hand: the first device fills bytes 0
     /// to 7, the second 2 and 3, the third 6 to 9 and the fourth 20. Catches a device that is told of one that
     /// only stands beside it, and the earlier one named as the one that counts.
     #[test]
     fn the_later_device_counts_where_two_fill_the_same_inputs() {
-        let same = same_inputs(&[vec![0..8], vec![2..4], vec![6..10], vec![20..21]]);
+        let same = same_inputs(&[0..8, 2..4, 6..10, 20..21].map(one));
         let told = |others: &[usize], wins: &[usize]| SameInputs {
             others: set(others),
             wins: set(wins),
@@ -177,7 +182,7 @@ mod tests {
     #[test]
     fn devices_side_by_side_fill_no_input_together() {
         assert_eq!(
-            same_inputs(&[vec![0..2], vec![2..4]]),
+            same_inputs(&[0..2, 2..4].map(one)),
             [SameInputs::default(), SameInputs::default()]
         );
     }
@@ -197,7 +202,7 @@ mod tests {
             ],
             "output_points": [],
         });
-        assert_eq!(filled_inputs(MODBUS, &reads), [6..8]);
+        assert_eq!(filled_inputs(MODBUS, &reads), one(6..8));
         let reads = params_toml(&reads).expect("settings");
         assert_eq!(exchanges_whole(&reads), Some([false, false]));
     }

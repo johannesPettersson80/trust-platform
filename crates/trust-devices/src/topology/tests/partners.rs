@@ -11,11 +11,13 @@ const OTHER: &str = "192.168.10.30";
 
 /// An endpoint of the runtime `owner`, as its report gives it.
 fn end(owner: &str, protocol: &str, address: &str, params: Value) -> Value {
-    json!({
+    let mut end = json!({
         "id": format!("endpoint:{owner}:{protocol}"), "kind": "service", "protocol": protocol,
         "name": protocol, "address": address, "health": "connected", "detail": "", "owned": true,
-        "supports_test": false, "params": params,
-    })
+        "supports_test": false,
+    });
+    end["params"] = params;
+    end
 }
 
 /// What the runtime `name` answers at `port` of the computer `ip`: itself, and the addresses that `lines`
@@ -28,7 +30,7 @@ fn answers(name: &str, ip: &str, port: u16, ends: &[Value], lines: &[[&str; 4]])
                 "direction": "outbound" })
         })
         .collect();
-    let links: Vec<Value> = lines
+    let wires: Vec<Value> = lines
         .iter()
         .map(|[protocol, id, _, detail]| {
             json!({ "from": format!("endpoint:{name}:{protocol}"), "to": id, "protocol": protocol,
@@ -38,7 +40,7 @@ fn answers(name: &str, ip: &str, port: u16, ends: &[Value], lines: &[[&str; 4]])
         .collect();
     let endpoint = format!("tcp://{ip}:{port}");
     let report = json!({
-        "schema_version": 3, "links": links, "shared": [], "external": external,
+        "schema_version": 3, "links": wires, "shared": [], "external": external,
         "hosts": [{
             "host_id": format!("host:{ip}"), "hostname": format!("pc-{}", &ip[11..]), "arch": "x86_64",
             "os": "linux", "ips": [ip], "containers": [],

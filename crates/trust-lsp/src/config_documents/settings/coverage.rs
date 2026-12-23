@@ -396,12 +396,11 @@ fn every_driver_parameter_has_an_enabled_canvas_case() {
     );
 }
 
+/// Specification 25 §5.9: every setting of every file takes a value that a user types, and the file holds
+/// it afterwards. Catches a setting that was added without a case, a control that keeps its value, and a
+/// save that loses one.
 #[test]
-fn each_project_setting_has_a_public_canvas_save_and_reopen_case() {
-    // The browser runs each group using the real inspector, Save and Rust
-    // reader. Inventory the keys here so an omitted field cannot go green.
-    // The browser separately enumerates every driver and device parameter
-    // dynamically, including new ones, against the offline and fake targets.
+fn each_project_setting_takes_a_value_and_the_file_holds_it() {
     let path = Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("../../editors/vscode/src/test/fixtures/canvas-mappings/edits.json");
     let cases: Value = serde_json::from_slice(&std::fs::read(path).unwrap()).unwrap();
@@ -421,7 +420,15 @@ fn each_project_setting_has_a_public_canvas_save_and_reopen_case() {
             .flat_map(|group| group.as_array().unwrap())
             .filter(|case| case[0] == file)
         {
-            for key in case[2].as_object().unwrap().keys() {
+            let source = case[1].as_str().unwrap();
+            let mut values = json!(source.parse::<toml::Table>().unwrap());
+            for (key, input) in case[2].as_object().unwrap() {
+                fields::fields(&schema, &values)
+                    .into_iter()
+                    .find(|field| field.key == *key)
+                    .unwrap_or_else(|| panic!("{file} has no control for {key}"))
+                    .edit(&mut values, "set", input.as_str().unwrap())
+                    .unwrap_or_else(|e| panic!("{file} refuses {input} for {key}: {e}"));
                 // The independent schema sample calls every user-named
                 // entry "example". Real designs require valid names.
                 let path = match file {
@@ -435,11 +442,15 @@ fn each_project_setting_has_a_public_canvas_save_and_reopen_case() {
                 };
                 keys.remove(&format!(".{path}"));
             }
+            let edited =
+                trust_runtime::config::edit_project_settings(source, values.as_object().unwrap())
+                    .unwrap();
+            assert!(
+                json!(edited.parse::<toml::Table>().unwrap()) == values,
+                "{file} holds what was set: {edited}"
+            );
         }
-        assert!(
-            keys.is_empty(),
-            "{file} lacks canvas save cases for {keys:?}"
-        );
+        assert!(keys.is_empty(), "{file} lacks cases for {keys:?}");
     }
 }
 

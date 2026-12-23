@@ -219,6 +219,8 @@ fn a_chip_has_settings_of_its_own() {
     let project = card(&view);
     assert!(project.inspector.settings);
     assert_eq!(owner(&mut here, &project.id).0, SettingsOwner::Runtime);
+    let last = project.inspector.secondary.last();
+    assert_eq!(last, beside(&project).as_ref(), "what is seldom needed stands last");
     let beside = beside(&project).expect("the chip's own settings");
     assert_eq!(beside.label, "Network and name");
     let Op::Ui {

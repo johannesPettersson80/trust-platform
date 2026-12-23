@@ -381,8 +381,8 @@ fn an_address_where_nothing_answers_can_be_added_anyway() {
 fn a_created_runtime_is_shown_and_offers_its_start() {
     let mut panel = Sessions::default();
     let session = panel.session("dc-test", Instant::now());
-    let mut create = request("runtime.add", json!({ "form": "runtime.add" }));
-    create.values.insert("where".to_owned(), json!("here"));
+    // The form in the frame of this computer asks for the name alone.
+    let mut create = request("runtime.add", json!({ "form": "runtime.add", "where": "here" }));
     create.values.insert("name".to_owned(), json!("cell"));
     create.project = Some(PathBuf::from("/line"));
     create.host.runtime_executable = Some(PathBuf::from(TRUST_RUNTIME));

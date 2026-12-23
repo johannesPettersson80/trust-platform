@@ -130,10 +130,10 @@ pub(crate) fn answer(
 /// Puts words in the place of the members of each event in `part`.
 fn say_events(part: &mut Part, socket: Socket) {
     for row in &mut part.rows {
-        if let Held::Event { event } = &mut row.held {
-            if let Ok(members) = serde_json::from_str(event) {
-                *event = happened(socket, &members);
-            }
+        if let Held::Event { event } = &mut row.held
+            && let Ok(members) = serde_json::from_str(event)
+        {
+            *event = happened(socket, &members);
         }
     }
 }

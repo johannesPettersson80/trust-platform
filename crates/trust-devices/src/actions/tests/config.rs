@@ -397,11 +397,11 @@ fn what_the_settings_saved_reaches_the_copy_of_the_run_target() {
         vec![project_target(&runtime)],
     );
     let session = panel.session("dc-test", Instant::now());
-    let coupled = named(&view, "line").connections[0].id.as_str();
+    let device = named(&view, "line").connections[0].id.as_str();
     project.write("io.toml", &coupler(9));
 
-    let change = IntoCopy::of(session, coupled).expect("a copy that takes changes");
-    assert!(change.store(coupled, &HostFacts::default()));
+    let change = IntoCopy::of(session, device).expect("a copy that takes changes");
+    assert!(change.store(device, &HostFacts::default()));
 
     let sent = stored(&runtime);
     assert_eq!(sent.len(), 1, "{sent:?}");
@@ -505,7 +505,7 @@ fn save_writes_to_the_runtime_chosen_in_the_form() {
     );
     assert_eq!(
         reply.notice.map(|notice| notice.text).as_deref(),
-        Some("Saved in cell1.")
+        Some("Saved in the runtime cell1.")
     );
     assert_eq!(stored(&peer).len(), 1);
     assert!(
@@ -691,7 +691,7 @@ fn a_device_that_is_turned_on_again_before_the_restart_waits_for_nothing() {
 
         assert!(reply.ok, "{reply:?}");
         let notice = reply.notice.expect("it says what it did");
-        assert_eq!(notice.text, "Turned on in line.");
+        assert_eq!(notice.text, "Turned on in the runtime line.");
         assert_eq!(
             (notice.detail.is_some(), notice.until_start.is_some()),
             (waits, waits),
@@ -1267,7 +1267,7 @@ fn secret_over_plain_remote_tcp_is_refused_by_the_server() {
     assert!(reply.ok, "a trusted same-host channel applies the secret");
     assert_eq!(
         reply.notice.as_ref().map(|notice| notice.text.as_str()),
-        Some("Saved in line.")
+        Some("Saved in the runtime line.")
     );
 }
 

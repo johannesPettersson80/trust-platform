@@ -48,7 +48,7 @@ you review, version and test like any other code.
 | Code from another PLC | vendor profiles for CODESYS and TwinCAT, Siemens SCL and Mitsubishi GX Works3, and PLCopen XML import and export |
 | To see inside a running program | breakpoints, stepping, the call stack and variables on the compiled program, and Live Values to read, write and force I/O |
 | Operator screens | the HMI Builder in VS Code; the runtime serves the screens at `/hmi`, with trends and alarms |
-| Field devices | Modbus TCP, MQTT with Sparkplug B, OPC UA, Beckhoff ADS, EtherCAT and GPIO |
+| Field devices | Modbus TCP, MQTT with Sparkplug B, OPC UA, Siemens S7, EtherNet/IP, Beckhoff ADS, EtherCAT, CAN and GPIO, all set up on one canvas in VS Code |
 | Process data in a database | OpenOT records values, alarms and messages in SQLite, PostgreSQL, TimescaleDB, MySQL, MariaDB, SQL Server or InfluxDB 3 |
 | Tuned control loops | `Control.PID`, simulated plants and Control Studio, which identifies, tunes, validates and applies |
 | PLC code in CI | a command line that builds, tests, deploys and rolls back, and Structured Text unit tests with JUnit output |
@@ -122,7 +122,9 @@ checks the program as you type and knows every symbol of the project and its lib
 - Visual editors for Ladder, SFC, Blockly and statecharts keep a Structured Text companion in the
   project.
 - Libraries: OSCAT, PLCopen Motion, and truST's control, plant, alarm, HMI and communication
-  libraries; share your own through a package registry.
+  libraries; share your own through a package registry. A library can bring Rust code for its
+  function blocks: a program gets the code of the blocks that it uses, and `trust-runtime build`
+  shows how much of the program each library takes.
 
 <img src="docs/public/assets/images/readme/editor.png" alt="Completion while Structured Text is typed in VS Code, with the problem count updated as you type" width="100%">
 
@@ -206,15 +208,16 @@ LIC-101's setpoint, and the level follows.</em>
 
 ### Devices, data and fleets
 
-- Modbus TCP, MQTT with Sparkplug B, OPC UA, Beckhoff ADS, EtherCAT and GPIO.
+- Modbus TCP, MQTT with Sparkplug B, OPC UA, Beckhoff ADS, EtherCAT, CAN and GPIO.
 - Siemens S7-300, S7-400, S7-1200 and S7-1500 over S7 communication (PUT/GET), and Logix
   controllers, ControlLogix and CompactLogix, over EtherNet/IP. Both drivers are tested against
   simulated controllers so far, as the protocol matrix records.
 - The program opens TCP and UDP connections of its own with `Comm.TcpClient`, `Comm.TcpServer` and
   `Comm.UdpSocket`, and Devices & Connections shows each TCP connection's state, traffic and latest
   error with its cause.
-- Devices & Connections in VS Code shows a machine on one canvas: it finds computers, chips and devices, installs truST
-  on them, and changes every setting of a project.
+- Devices & Connections in VS Code shows a machine on one canvas: its computers and chips, the runtimes on them, and the
+  devices of each. It finds what is on the network and on USB, installs truST, says in plain words what is wrong and what
+  helps, and changes every setting of a project.
 - OpenOT records values, alarms, messages and the audit trail in SQLite, PostgreSQL, TimescaleDB,
   MySQL, MariaDB, SQL Server or InfluxDB 3, over CA-verified TLS to a database server.
 - Prometheus metrics and historian files for monitoring.

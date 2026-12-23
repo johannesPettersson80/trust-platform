@@ -200,7 +200,7 @@ impl Document {
 
     /// The value of a Modbus device that the setting at `path` of an `io.toml` belongs to.
     fn modbus_value(&self, path: &[String]) -> Option<ModbusValue<'_>> {
-        let io = Some(&self.values["io"]).filter(|_| self.name == IO)?;
+        let io = (self.name == IO).then_some(&self.values["io"])?;
         let path: Vec<&str> = path.iter().map(String::as_str).collect();
         let (device, list, at) = match path[..] {
             ["io", "drivers", device, "params", list, at, _] => {

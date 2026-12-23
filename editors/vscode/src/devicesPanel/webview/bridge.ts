@@ -18,7 +18,11 @@ export type Command =
 
 /** What the panel keeps for the project between two sessions: how the user arranged it. */
 export interface Memory {
-  canvas?: { moved: Record<string, { x: number; y: number }>; toggled: string[] };
+  canvas?: {
+    moved: Record<string, { x: number; y: number }>;
+    toggled: string[];
+    at?: { x: number; y: number; zoom: number };
+  };
   /** The protocols that the user hides. */
   hidden?: string[];
   /** The width of the panel at the right. */

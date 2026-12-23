@@ -77,10 +77,10 @@ fn runtime(platform: &'static str, topology: Value, knows_clients: bool) -> Fake
                 installed.store(true, Ordering::SeqCst);
                 let mut reply = identity;
                 reply["status"] = json!("installed");
-                if let Some(clients) = request["params"]["clients"].as_object() {
-                    if knows_clients {
-                        reply["clients"] = clients.keys().map(|name| json!(name)).collect();
-                    }
+                if let Some(clients) = request["params"]["clients"].as_object()
+                    && knows_clients
+                {
+                    reply["clients"] = clients.keys().map(|name| json!(name)).collect();
                 }
                 reply
             }
@@ -148,7 +148,7 @@ fn a_download_to_an_older_runtime_names_what_it_did_not_take() {
     let (message, _) = downloaded(&runtime, &project);
     assert_eq!(
         message,
-        "Downloaded. Start runs it. Packing runs an older truST, which did not take Oven. Update \
+        "Downloaded. Start runs it. The runtime Packing runs an older truST, which did not take Oven. Update \
          truST there, then download again."
     );
 }

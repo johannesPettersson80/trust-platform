@@ -298,14 +298,14 @@ impl RuntimeRecordingSession {
             match send_start(&mut client, params, &plan.recording_id) {
                 Ok(()) => return Ok(session),
                 // No coherent inspection of the symbols is current: a fresh inspection and a new start follow (E11.4).
-                Err(ControlError::Refused { error, code })
+                Err(ControlError::Refused { error, code, .. })
                     if may_retry_start(
                         attempt,
                         symbolic && program_revision.is_some(),
                         code.as_deref(),
                         &error,
                     ) => {}
-                Err(ControlError::Refused { error, code }) => {
+                Err(ControlError::Refused { error, code, .. }) => {
                     // The refusal came before any buffer was allocated, so nothing is left to recover (E11.6).
                     if let Some(journal) = persistence {
                         journal.clear(&owner).map_err(RecordingStartError::Failed)?;
@@ -619,7 +619,7 @@ fn lost_failure(error: ControlError) -> Failure {
         ControlError::Transport {
             message: reason, ..
         } => Failure::unreachable(&reason),
-        ControlError::Refused { error, code } => {
+        ControlError::Refused { error, code, .. } => {
             Failure::from_runtime(code.as_deref().unwrap_or_default(), &error)
         }
         ControlError::Malformed(_) => Failure::invalid_response("control.recording.start"),

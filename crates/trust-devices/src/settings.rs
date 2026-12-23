@@ -137,7 +137,7 @@ fn of_chip(session: &Session, chip: &KnownChip) -> SettingsScope {
         folder: PathBuf::new(),
         catalog: None,
         simulator: false,
-        in_use: InUse::Always(chip_texts::EFFECT.to_owned(), Some(restart(chip))),
+        in_use: InUse::Always(chip_texts::EFFECT.to_owned(), Some(Box::new(restart(chip)))),
     }
 }
 
@@ -206,7 +206,9 @@ pub(crate) fn offer(session: &Session, view: &mut DevicesView) {
                 label: chip_texts::NETWORK_AND_NAME.to_owned(),
                 ..open(&chip.id)
             };
-            card.inspector.secondary.insert(0, own.clone());
+            let more = &mut card.inspector.secondary;
+            let last = more.iter().position(|action| action.id == "remove");
+            more.insert(last.unwrap_or(more.len()), own.clone());
             card.context_menu.push(own);
         }
     }

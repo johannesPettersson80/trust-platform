@@ -266,13 +266,13 @@ pub fn goes_to_others_too(devices: &[(String, [bool; 2])], gains: [bool; 2]) -> 
         } else {
             "outputs"
         };
-        let (exchange, them, they) = match written.len() {
+        let (exchange, goes_to, writes) = match written.len() {
             1 => ("exchanges", "it", "it"),
             _ => ("exchange", "them", "they"),
         };
         text.push(format!(
-            "{} {exchange} all {what} of the program, so the new values go to {them} too. That can write to \
-             registers that {they} did not write to before.",
+            "{} {exchange} all {what} of the program, so the new values go to {goes_to} too. That can write to \
+             registers that {writes} did not write to before.",
             super::listed(&written)
         ));
     }

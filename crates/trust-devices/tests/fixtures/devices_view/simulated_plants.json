@@ -904,27 +904,6 @@
               "secure": false,
               "cards": [
                 {
-                  "item": "trust-fleet-v1:WyJwbGFudCIsInRydXN0LWZsZWV0LXYxOld5SnlkVzUwYVcxbElpd2ljR0Z1Wld3aUxHNTFiR3dzSW5OcGJYVnNZWFJ2Y2lKZCIsInB1bXAiXQ",
-                  "connection": "trust-fleet-v1:WyJwbGFudCIsInRydXN0LWZsZWV0LXYxOld5SnlkVzUwYVcxbElpd2ljR0Z1Wld3aUxHNTFiR3dzSW5OcGJYVnNZWFJ2Y2lKZCIsInB1bXAiXQ",
-                  "protocol": "plant",
-                  "symbol": {
-                    "kind": "protocol",
-                    "protocol": "plant"
-                  },
-                  "name": "Pump",
-                  "address": "Second order",
-                  "state": {
-                    "word": "Failed",
-                    "tone": "error",
-                    "live": false
-                  },
-                  "note": "The plant's calculation failed",
-                  "marks": [],
-                  "secure": false,
-                  "dimmed": false,
-                  "hidden": false
-                },
-                {
                   "item": "trust-fleet-v1:WyJwbGFudCIsInRydXN0LWZsZWV0LXYxOld5SnlkVzUwYVcxbElpd2ljR0Z1Wld3aUxHNTFiR3dzSW5OcGJYVnNZWFJ2Y2lKZCIsInRhbmsiXQ",
                   "connection": "trust-fleet-v1:WyJwbGFudCIsInRydXN0LWZsZWV0LXYxOld5SnlkVzUwYVcxbElpd2ljR0Z1Wld3aUxHNTFiR3dzSW5OcGJYVnNZWFJ2Y2lKZCIsInRhbmsiXQ",
                   "protocol": "plant",
@@ -959,6 +938,27 @@
                     "tone": "ok",
                     "live": true
                   },
+                  "marks": [],
+                  "secure": false,
+                  "dimmed": false,
+                  "hidden": false
+                },
+                {
+                  "item": "trust-fleet-v1:WyJwbGFudCIsInRydXN0LWZsZWV0LXYxOld5SnlkVzUwYVcxbElpd2ljR0Z1Wld3aUxHNTFiR3dzSW5OcGJYVnNZWFJ2Y2lKZCIsInB1bXAiXQ",
+                  "connection": "trust-fleet-v1:WyJwbGFudCIsInRydXN0LWZsZWV0LXYxOld5SnlkVzUwYVcxbElpd2ljR0Z1Wld3aUxHNTFiR3dzSW5OcGJYVnNZWFJ2Y2lKZCIsInB1bXAiXQ",
+                  "protocol": "plant",
+                  "symbol": {
+                    "kind": "protocol",
+                    "protocol": "plant"
+                  },
+                  "name": "Pump",
+                  "address": "Second order",
+                  "state": {
+                    "word": "Failed",
+                    "tone": "error",
+                    "live": false
+                  },
+                  "note": "The plant's calculation failed",
                   "marks": [],
                   "secure": false,
                   "dimmed": false,
@@ -1432,28 +1432,6 @@
         "dimmed": false
       },
       {
-        "item": "trust-fleet-v1:WyJwbGFudCIsInRydXN0LWZsZWV0LXYxOld5SnlkVzUwYVcxbElpd2ljR0Z1Wld3aUxHNTFiR3dzSW5OcGJYVnNZWFJ2Y2lKZCIsInB1bXAiXQ",
-        "symbol": {
-          "kind": "protocol",
-          "protocol": "plant"
-        },
-        "state": {
-          "word": "Failed",
-          "tone": "error",
-          "live": false
-        },
-        "cells": {
-          "address": "Second order",
-          "belongs_to": "Simulator",
-          "detail": "The plant's calculation failed",
-          "kind": "Simulated plant",
-          "name": "Pump",
-          "state": "Failed",
-          "type": "Simulated plant"
-        },
-        "dimmed": false
-      },
-      {
         "item": "trust-fleet-v1:WyJwbGFudCIsInRydXN0LWZsZWV0LXYxOld5SnlkVzUwYVcxbElpd2ljR0Z1Wld3aUxHNTFiR3dzSW5OcGJYVnNZWFJ2Y2lKZCIsInRhbmsiXQ",
         "symbol": {
           "kind": "protocol",
@@ -1492,6 +1470,28 @@
           "kind": "Simulated plant",
           "name": "Oven",
           "state": "Running",
+          "type": "Simulated plant"
+        },
+        "dimmed": false
+      },
+      {
+        "item": "trust-fleet-v1:WyJwbGFudCIsInRydXN0LWZsZWV0LXYxOld5SnlkVzUwYVcxbElpd2ljR0Z1Wld3aUxHNTFiR3dzSW5OcGJYVnNZWFJ2Y2lKZCIsInB1bXAiXQ",
+        "symbol": {
+          "kind": "protocol",
+          "protocol": "plant"
+        },
+        "state": {
+          "word": "Failed",
+          "tone": "error",
+          "live": false
+        },
+        "cells": {
+          "address": "Second order",
+          "belongs_to": "Simulator",
+          "detail": "The plant's calculation failed",
+          "kind": "Simulated plant",
+          "name": "Pump",
+          "state": "Failed",
           "type": "Simulated plant"
         },
         "dimmed": false

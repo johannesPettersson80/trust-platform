@@ -325,9 +325,8 @@ fn a_direction_without_values_sends_nothing() {
         "the only request is the read"
     );
 
-    let mut bench = Bench::new(concat!(
-        r#""input_points":[],"output_points":[{"image_offset":0,"address":5}]"#
-    ));
+    let mut bench =
+        Bench::new(r#""input_points":[],"output_points":[{"image_offset":0,"address":5}]"#);
     assert_eq!(bench.exchange.request_inputs(0, 4), 0);
     let mut image = [0xA5; 4];
     assert_eq!(bench.exchange.read_inputs(0, &mut image), Ok(()));

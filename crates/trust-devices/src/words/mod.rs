@@ -110,6 +110,7 @@ pub fn label(key: &str) -> (String, Option<&'static str>) {
 }
 
 /// `words_like_this` as `Words like this`, with acronyms as they are written.
+#[must_use]
 pub fn sentence(key: &str) -> String {
     let words: Vec<String> = key
         .split(['_', '-', ' '])
@@ -342,6 +343,17 @@ fn refused_value(message: &str) -> Option<String> {
     }
 }
 
+/// Two points of a file for one variable: `OPC UA point 'Level' is bound more than once; …`.
+fn used_twice(message: &str) -> Option<String> {
+    let (before, _) = message
+        .split_once("' is bound more than once")
+        .or_else(|| message.split_once("' is bound twice"))?;
+    let (_, variable) = before.rsplit_once('\'')?;
+    Some(format!(
+        "The variable {variable} is used for two values. Choose another variable for one of them."
+    ))
+}
+
 /// `message` as a rule about the setting that it names. A driver writes `modbus-tcp: address: must
 /// be …`: which driver it is, the user sees on the card.
 fn rule(message: &str) -> String {
@@ -430,7 +442,7 @@ pub fn reason(message: &str) -> String {
         .unwrap_or(message);
     // The path of a driver's setting starts where its settings do.
     let message = &rule(&message.replace("io.params.", ""));
-    if let Some(said) = unknown_key(message) {
+    if let Some(said) = unknown_key(message).or_else(|| used_twice(message)) {
         return said;
     }
     let named = |start: &str| {
@@ -521,6 +533,15 @@ mod tests {
     fn a_reason_reads_as_a_sentence() {
         // "missing field `bundle`" and "invalid config '…'" are a program's words.
         for (said, read) in [
+            (
+                "invalid config 'OPC UA point 'Level' is bound more than once; one binding per declared \
+                 variable is required'",
+                "The variable Level is used for two values. Choose another variable for one of them.",
+            ),
+            (
+                "enip.toml: var 'speed' is bound twice in the file",
+                "The variable speed is used for two values. Choose another variable for one of them.",
+            ),
             (
                 "missing field `bundle`",
                 "The setting \"bundle\" is missing.",

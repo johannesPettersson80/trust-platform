@@ -20,7 +20,7 @@ pub enum ProjectClient {
     S7,
     /// The connections to Rockwell Logix controllers over EtherNet/IP (specification 50).
     Enip,
-    /// The connections to TwinCAT controllers over ADS.
+    /// The connections to `TwinCAT` controllers over ADS.
     Ads,
     /// The connections to OPC UA servers.
     OpcUaClient,

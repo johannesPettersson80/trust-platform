@@ -128,7 +128,7 @@ pub fn done(done: &str, runtime: Option<&str>) -> String {
     let word = if done == REMOVED { "from" } else { "in" };
     runtime.map_or_else(
         || format!("{done}."),
-        |runtime| format!("{done} {word} {runtime}."),
+        |runtime| format!("{done} {word} {}.", super::spoken(runtime)),
     )
 }
 /// The note of a connection that is turned off.

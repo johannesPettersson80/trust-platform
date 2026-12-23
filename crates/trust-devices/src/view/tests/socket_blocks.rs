@@ -207,7 +207,7 @@ fn a_socket_block_is_a_tcp_connection_in_its_links_state() {
 
     let switched_off = connection(&view, "Main.Scale.Client");
     assert_eq!(switched_off.marks, [Mark::Disabled]);
-    assert_eq!(switched_off.state.word, "Turned off");
+    assert_eq!(switched_off.state.word, "Switched off");
 }
 
 /// What went wrong before is no fact of a link that works; its events keep it. Catches a connection
@@ -410,7 +410,7 @@ fn a_socket_of_a_codesys_program_is_named_by_what_it_reaches() {
             (
                 "Main.Scale.Client",
                 "Main.Scale.Client",
-                "Turned off",
+                "Switched off",
                 "The program has switched it off."
             ),
         ]

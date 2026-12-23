@@ -164,7 +164,7 @@ fn a_file_with_a_mistake_is_on_the_card_and_in_the_count() {
         );
         let simulator = runtime_named(&view, "Simulator");
         let problem = simulator.inspector.problem.clone().expect("the mistake");
-        let short = simulator.mistake.clone().expect("on the card");
+        let short = simulator.wrong.clone().expect("on the card").text;
         assert!(problem.title.starts_with(&short), "{short}");
         let faults: Vec<_> = view
             .issues

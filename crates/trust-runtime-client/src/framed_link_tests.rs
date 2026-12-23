@@ -181,6 +181,7 @@ fn a_request_longer_than_the_frame_is_refused_before_it_is_sent() {
         Err(ControlError::Refused {
             error: "invalid request: request longer than 8192 bytes".into(),
             code: None,
+            result: None,
         })
     );
     assert_eq!(watch.written_bytes(), 0, "nothing is written");
@@ -525,6 +526,7 @@ fn exchange_returns_the_whole_response_and_request_turns_a_refusal_into_an_error
         Err(ControlError::Refused {
             error: "insufficient role for shutdown".into(),
             code: Some("insufficient_role".into()),
+            result: None,
         })
     );
 }

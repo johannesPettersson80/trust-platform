@@ -82,7 +82,7 @@ pub fn lifecycle_reached(start: bool, status: &str) -> bool {
 /// `runtime.identify`: asks the runtime that the payload names to show where it is, with
 /// `identify {"duration_s": 10}` over its control endpoint (specification 25 §5.12; specification
 /// 11, "Identify"), and shows the runtime's own answer as the notice of the pane that started it:
-/// `Identifying <name>` with the seconds the runtime reports, or the runtime's refusal text as it
+/// `Identifying the runtime <name>` with the seconds the runtime reports, or the runtime's refusal text as it
 /// is, such as `identify is not configured: set [runtime.identify] output in runtime.toml`. A
 /// runtime that did not answer the last round is refused by name, and nothing is sent.
 #[must_use]
@@ -131,10 +131,12 @@ pub(crate) fn identify(session: &Session, request: &ActRequest) -> ActReply {
 /// wrong and what to do.
 #[must_use]
 pub(crate) fn add(session: &Session, request: &ActRequest, fleet: &dyn Fleet) -> ActReply {
-    if super::typed(request, WHERE).as_deref() == Some(HERE) {
+    let payload = &request.op.payload;
+    // The user answers where it runs, unless the form was opened in the frame of this computer.
+    let place = super::typed(request, WHERE).or_else(|| super::payload_text(payload, WHERE));
+    if place.as_deref() == Some(HERE) {
         return create(session, request, fleet);
     }
-    let payload = &request.op.payload;
     let found = super::payload_text(payload, ADDRESS);
     let typed = super::typed(request, ADDRESS);
     let at = DeviceAt {

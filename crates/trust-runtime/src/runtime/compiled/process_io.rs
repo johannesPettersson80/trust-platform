@@ -88,10 +88,9 @@ impl HostIo {
         settings: Option<u64>,
         driver: Box<dyn IoDriver>,
     ) {
-        lock_drivers(&self.drivers).push(IoDriverEntry {
-            settings,
-            ..IoDriverEntry::new(name.into(), link, driver)
-        });
+        let mut entry = IoDriverEntry::new(name.into(), link, driver);
+        entry.settings = settings;
+        lock_drivers(&self.drivers).push(entry);
     }
 
     /// Stops using every driver.

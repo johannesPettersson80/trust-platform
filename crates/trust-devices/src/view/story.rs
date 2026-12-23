@@ -13,8 +13,8 @@ use trust_runtime::config::fleet_manifest::{FleetStartFailure, PortClash};
 use super::states::{self, Reported};
 use super::status::RuntimeStatus;
 use super::types::{
-    Action, Computer, Device, Emphasis, HostEffect, Inspector, ItemId, Op, Pane, Pill, Problem,
-    Runtime, Tile, Tone, UiOp,
+    Action, Computer, Connection, Device, Emphasis, HostEffect, Inspector, ItemId, Op, Pane,
+    PeerWire, Pill, Problem, Runtime, Tile, Tone, UiOp, Wrong,
 };
 use crate::texts::cards;
 use crate::texts::connections;
@@ -298,8 +298,8 @@ pub(crate) fn connection_tiles(
 /// What the state of a connection means here, in one sentence.
 pub(crate) fn connection_about(reported: Reported<'_>, runtime: &str) -> Option<String> {
     let health = reported.health.trim().to_ascii_lowercase();
-    if health == "disabled" {
-        let of_program = states::is_socket(reported.protocol);
+    if matches!(health.as_str(), "disabled" | "switched_off") {
+        let of_program = health == "switched_off" || states::is_socket(reported.protocol);
         let about = if of_program {
             texts::SWITCHED_OFF
         } else {
@@ -465,12 +465,16 @@ pub(crate) fn not_allowed(
 }
 
 /// Tells every runtime that has no problem of its own which of its devices need attention, and one
-/// without such a device that it still runs earlier settings.
-pub(crate) fn devices_in_trouble(computers: &mut [Computer]) {
+/// without such a device that it still runs earlier settings. A lost connection to another runtime, the
+/// end of one of the lines `peers`, has no card, so that the runtime that needs it says it on its own.
+pub(crate) fn devices_in_trouble(computers: &mut [Computer], peers: &[PeerWire]) {
     for runtime in computers
         .iter_mut()
         .flat_map(|computer| &mut computer.runtimes)
     {
+        if runtime.wrong.is_none() {
+            runtime.wrong = lost_partner(runtime, peers);
+        }
         let stopped_by = stopped_by(runtime);
         match (&mut runtime.inspector.problem, stopped_by) {
             (Some(problem), Some((reason, device))) => {
@@ -479,10 +483,40 @@ pub(crate) fn devices_in_trouble(computers: &mut [Computer]) {
             }
             (Some(_), None) => {}
             (None, _) => {
-                runtime.inspector.problem = attention(runtime).or_else(|| earlier_devices(runtime));
+                runtime.inspector.problem =
+                    attention(runtime, peers).or_else(|| earlier_devices(runtime));
             }
         }
     }
+}
+
+/// The connections of `runtime` to other runtimes of the canvas: each ends at a card that says how that
+/// runtime is, and nothing of the connection.
+fn partners<'a>(
+    runtime: &'a Runtime,
+    peers: &'a [PeerWire],
+) -> impl Iterator<Item = &'a Connection> {
+    let mut connections = runtime.connections.iter();
+    std::iter::from_fn(move || {
+        connections.find(|connection| {
+            let mut ends = peers.iter().flat_map(|peer| &peer.connections);
+            ends.any(|end| *end == connection.id)
+        })
+    })
+}
+
+/// The connection to another runtime that needs attention, the worst one first.
+fn lost_partner(runtime: &Runtime, peers: &[PeerWire]) -> Option<Wrong> {
+    let lost: Vec<&Connection> = partners(runtime, peers)
+        .filter(|connection| matches!(connection.state.tone, Tone::Error | Tone::Warning))
+        .collect();
+    let worst = lost
+        .iter()
+        .min_by_key(|connection| connection.state.tone != Tone::Error)?;
+    Some(Wrong {
+        text: texts::partner_lost(&worst.inspector.title, &worst.state.word, lost.len() - 1),
+        tone: worst.state.tone,
+    })
 }
 
 /// The device whose failure stopped the program, which the fault names by its address: what
@@ -555,7 +589,7 @@ struct Troubled<'a> {
 }
 
 /// What of a runtime needs attention: the one thing with its reason, or each with its own.
-fn attention(runtime: &Runtime) -> Option<Problem> {
+fn attention(runtime: &Runtime, peers: &[PeerWire]) -> Option<Problem> {
     let devices = runtime.branches.iter().flat_map(|branch| &branch.cards);
     let devices = devices.map(|card| Troubled {
         item: &card.item,
@@ -585,8 +619,20 @@ fn attention(runtime: &Runtime) -> Option<Problem> {
             reason: problem.map(|problem| problem.title.as_str()),
         }
     });
+    let partners = partners(runtime, peers).map(|connection| {
+        let problem = connection.inspector.problem.as_ref();
+        Troubled {
+            item: &connection.id,
+            name: &connection.inspector.title,
+            protocol: &connection.protocol,
+            address: connection.address.as_deref(),
+            tone: connection.state.tone,
+            reason: problem.map(|problem| problem.title.as_str()),
+        }
+    });
     let mut troubled: Vec<Troubled<'_>> = devices
         .chain(own)
+        .chain(partners)
         .filter(|one| matches!(one.tone, Tone::Error | Tone::Warning))
         .collect();
     troubled.sort_by_key(|one| one.tone != Tone::Error);

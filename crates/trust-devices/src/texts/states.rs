@@ -34,6 +34,8 @@ pub const RUNTIME_NOT_REACHABLE: &str = "Runtime not reachable";
 pub const LOGIN_REQUIRED: &str = "Login required";
 /// A connection that the user turned off.
 pub const TURNED_OFF: &str = "Turned off";
+/// A device or a connection that the program switched off, with `Enable` of its block.
+pub const SWITCHED_OFF: &str = "Switched off";
 /// A connection that the program closed itself.
 pub const CLOSED: &str = "Closed";
 /// A connection or a service whose settings are missing.

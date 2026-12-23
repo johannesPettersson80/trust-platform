@@ -138,7 +138,7 @@ fn identifies(runtime: &FakeRuntime) -> Vec<Value> {
 fn identify_on_a_runtime_card_sends_identify_for_ten_seconds() {
     // Specification 25 §5.12: `Identify` sends `identify {"duration_s": 10}` to the runtime,
     // with the token the extension stored for its endpoint, and shows the runtime's answer as the
-    // notice of the runtime's inspector: `Identifying line: its identify output blinks for 10
+    // notice of the runtime's inspector: `Identifying the runtime line: its identify output blinks for 10
     // seconds.`, with the seconds the runtime reports. The panel needs no refresh. Wrong
     // behaviour: another duration, another request type, a request without the token (the runtime
     // would refuse it), a notice that does not come from the answer, or a notice in another pane.
@@ -161,7 +161,7 @@ fn identify_on_a_runtime_card_sends_identify_for_ten_seconds() {
     assert_eq!(notice.tone, Tone::Ok);
     assert_eq!(
         notice.text,
-        "Identifying line: its identify output blinks for 10 seconds."
+        "Identifying the runtime line: its identify output blinks for 10 seconds."
     );
     assert_eq!(reply.refresh, Refresh::None);
     let sent = identifies(&runtime);
@@ -212,6 +212,9 @@ fn identify_sends_nothing_to_a_runtime_that_did_not_answer() {
     let notice = reply.notice.expect("the refusal is a notice");
     assert_eq!(notice.tone, Tone::Error);
     assert_eq!(notice.pane, format!("inspector:{item}"));
-    assert_eq!(notice.text, "line did not answer, so nothing was sent.");
+    assert_eq!(
+        notice.text,
+        "The runtime line did not answer, so nothing was sent."
+    );
     assert_eq!(identifies(&runtime).len(), 0, "nothing was sent");
 }

@@ -130,8 +130,10 @@ fn free_name(session: &Session) -> String {
         let mut known = session.runtimes().iter();
         known.any(|known| known.base_name.eq_ignore_ascii_case(name))
     };
+    // One name more than there are runtimes, so that one of them is free.
+    let more = 2..=session.runtimes().len() + 1;
     std::iter::once(DEFAULT_RUNTIME.to_owned())
-        .chain((2_u32..).map(|number| format!("{DEFAULT_RUNTIME}{number}")))
+        .chain(more.map(|number| format!("{DEFAULT_RUNTIME}{number}")))
         .find(|name| !taken(name))
         .unwrap_or_default()
 }

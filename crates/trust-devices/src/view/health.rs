@@ -131,6 +131,7 @@ pub fn needs_attention(word: &str) -> bool {
             | "disabled"
             | "idle"
             | "stopped"
+            | "switched_off"
             | "simulate"
     ) && !word.is_empty()
 }
@@ -222,14 +223,14 @@ pub fn draft_like(protocol: &str, role: &str, health: &str) -> bool {
 }
 
 /// The marks of a connection pill (specification 25 §5.13): `DRAFT` while it is a draft, and
-/// `Disabled` while its health word is `disabled`.
+/// `Disabled` while the user or the program has it off.
 #[must_use]
 pub fn connection_marks(protocol: &str, role: &str, health: &str) -> Vec<Mark> {
     let mut marks = Vec::new();
     if draft_like(protocol, role, health) {
         marks.push(Mark::Draft);
     }
-    if normalized(health) == "disabled" {
+    if matches!(normalized(health).as_str(), "disabled" | "switched_off") {
         marks.push(Mark::Disabled);
     }
     marks

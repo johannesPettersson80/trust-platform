@@ -105,7 +105,7 @@ fn the_add_forms_save_adds_a_second_device_and_selects_it() {
     );
     assert_eq!(
         reply.notice.as_ref().map(|notice| notice.text.as_str()),
-        Some("Saved in line.")
+        Some("Saved in the runtime line.")
     );
     assert!(reply.close_pane, "the add form closes");
     assert_eq!(

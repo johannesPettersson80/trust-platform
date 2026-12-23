@@ -175,8 +175,8 @@ pub(super) fn route(data: &Browse<'_>, port: u16, plan: Option<&Value>) -> Route
     let runtime = &data.resolved.runtime_name;
     let end = |label: &str, key: &str| {
         let end = said(key)?;
-        let part = |key: &str| end.get(key)?.as_str().filter(|part| !part.is_empty());
-        let parts = [part("ip").or_else(|| part("chosen_ip")), part("ams_net_id")];
+        let text = |key: &str| end.get(key)?.as_str().filter(|text| !text.is_empty());
+        let parts = [text("ip").or_else(|| text("chosen_ip")), text("ams_net_id")];
         let value: Vec<&str> = parts.into_iter().flatten().collect();
         let mut letters = label.chars();
         let first = letters.next()?.to_uppercase();

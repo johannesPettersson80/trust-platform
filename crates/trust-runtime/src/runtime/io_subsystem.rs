@@ -59,6 +59,7 @@ impl IoDriverEntry {
             name: self.name.clone(),
             health: self.driver.health(),
             idle: self.driver.is_idle(),
+            switched_off: !self.enabled,
             settings: self.settings,
         }
     }

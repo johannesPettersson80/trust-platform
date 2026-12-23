@@ -237,11 +237,11 @@ function stateHeight(state: Pill, next?: Action, cycle?: string): number {
 }
 
 function plcHeight(runtime: Runtime): number {
-  const { name, sub, run_target, state, next, cycle, mistake } = runtime;
+  const { name, sub, run_target, state, next, cycle } = runtime;
   const text =
     textHeight(name, PLC.text - (run_target ? 24 : 0), NAME, 20, 2) +
     textHeight(sub, PLC.text, SMALL, 17, 2);
-  const wrong = textHeight(mistake, PLC.room, SMALL, 16, 3);
+  const wrong = textHeight(runtime.wrong?.text, PLC.room, SMALL, 16, 3);
   return (
     16 +
     Math.max(38, text) +

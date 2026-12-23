@@ -170,19 +170,7 @@ pub(crate) fn find(
             );
         }
     }
-    // A device that is its connection's card is that connection's answer.
-    let cards = computers
-        .iter()
-        .flat_map(|computer| &computer.runtimes)
-        .flat_map(|runtime| &runtime.branches)
-        .flat_map(|branch| &branch.cards)
-        .chain(
-            between
-                .shared
-                .iter()
-                .flat_map(|shared| &shared.branch.cards),
-        );
-    for card in cards.filter(|card| card.item != card.connection && !card.hidden) {
+    for card in own_cards(computers, between) {
         let Some(device) = devices.iter().find(|device| device.id == card.item) else {
             continue;
         };
@@ -207,6 +195,22 @@ pub(crate) fn find(
     found.sort_by_key(|(rank, _)| *rank);
     found.truncate(LIMIT);
     found.into_iter().map(|(_, hit)| hit).collect()
+}
+
+/// The cards of the devices that answer for themselves. One that is its connection's card is that
+/// connection's answer.
+fn own_cards<'a>(
+    computers: &'a [Computer],
+    between: &'a Between,
+) -> impl Iterator<Item = &'a Card> {
+    let shared = between.shared.iter().map(|shared| &shared.branch);
+    computers
+        .iter()
+        .flat_map(|computer| &computer.runtimes)
+        .flat_map(|runtime| &runtime.branches)
+        .chain(shared)
+        .flat_map(|branch| &branch.cards)
+        .filter(|card| card.item != card.connection && !card.hidden)
 }
 
 fn card<'a>(branches: &'a [super::types::Branch], item: &ItemId) -> Option<&'a Card> {

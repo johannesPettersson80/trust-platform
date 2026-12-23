@@ -17,6 +17,8 @@ pub const NO_RUNTIME_ABOUT: &str =
 /// does not run them yet).
 pub const CHIP_RUNS_ONE: &str =
     "A chip runs one runtime for now. Choose a computer for another one, or connect a second chip.";
+/// Why a runtime that only announces itself, or that only another one speaks of, gets no device.
+pub const ADD_THE_RUNTIME_FIRST: &str = "Add this runtime first. Then it can get devices.";
 /// Why a computer gets no runtime at this moment.
 pub const BEING_INSTALLED: &str = "truST is being installed here. Wait until that is done.";
 /// A second runtime on a computer that truST cannot install itself on.

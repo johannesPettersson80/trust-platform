@@ -9,15 +9,19 @@ use crate::panes::forms::{self, setup_form, FormRequest, RuntimeSetup, Site};
 use crate::request::{RunMode, ViewRequest};
 use crate::targets::TargetOrigin;
 use crate::view::project as project_view;
+use crate::view::slots;
 use crate::view::tests::fixtures::{
     answered, gathered, host, managed, open_project, report, request, runtime, status,
     with_simulator, NOW_MS, SIMULATOR,
 };
 use crate::view::types::{AddDialog, AddEntry, FieldKind, Form, HostEffect, Op};
 
+/// The words of an entry: its protocol, its title, its badge and its purpose.
+type Words<'a> = (&'a str, &'a str, &'a str, &'a str);
+
 /// The groups of the window and their entries: protocol, title, badge and purpose (specification 25
 /// §5.14). A group is named after what the user has or wants, and an entry after the thing.
-const GROUPS: [(&str, &[(&str, &str, &str, &str)]); 4] = [
+const GROUPS: [(&str, &[Words<'static>]); 4] = [
     (
         "Devices",
         &[
@@ -251,7 +255,7 @@ fn entry<'a>(dialog: &'a AddDialog, protocol: &str) -> &'a AddEntry {
         .unwrap_or_else(|| panic!("an entry {protocol}"))
 }
 
-fn words(entry: &AddEntry) -> (&str, &str, &str, &str) {
+fn words(entry: &AddEntry) -> Words<'_> {
     (
         entry.protocol.as_str(),
         entry.title.as_str(),
@@ -286,7 +290,7 @@ fn the_window_offers_a_runtime_then_the_devices_by_name() {
     let dialog = dialog_with(Ok(library()), Vec::new());
     assert_eq!(dialog.title, "Add");
     assert_eq!(dialog.runtimes.label, "Controller");
-    let shown: Vec<(&str, Vec<(&str, &str, &str, &str)>)> = dialog
+    let shown: Vec<(&str, Vec<Words<'_>>)> = dialog
         .groups
         .iter()
         .map(|group| {
@@ -296,7 +300,7 @@ fn the_window_offers_a_runtime_then_the_devices_by_name() {
             )
         })
         .collect();
-    let expected: Vec<(&str, Vec<(&str, &str, &str, &str)>)> = GROUPS
+    let expected: Vec<(&str, Vec<Words<'_>>)> = GROUPS
         .iter()
         .map(|(label, entries)| (*label, entries.to_vec()))
         .collect();
@@ -386,7 +390,7 @@ fn a_protocol_that_the_tool_does_not_know_goes_into_other() {
     );
     let dialog = running_simulator_dialog(catalog);
     assert_eq!(labels(&dialog).last(), Some(&"Other"));
-    let shown: Vec<(&str, &str, &str, &str)> = dialog.groups[GROUPS.len()]
+    let shown: Vec<Words<'_>> = dialog.groups[GROUPS.len()]
         .entries
         .iter()
         .map(words)
@@ -697,4 +701,25 @@ fn a_service_is_added_to_a_runtime_that_runs_it() {
         on(&alone, "modbus_tcp"),
         "the project keeps it"
     );
+}
+
+/// Specification 25 §5.2: `Add runtime` never asks what the canvas knows already, so that the form in the frame of
+/// this computer asks for a name alone. Catches the question where the runtime runs, whose other answer would put it
+/// on another computer than the one that the user chose.
+#[test]
+fn a_runtime_in_the_frame_of_this_computer_needs_only_a_name() {
+    let Op::Rust { payload, .. } = slots::add_runtime(&slots::Site::Here, None).op else {
+        panic!("it opens a form");
+    };
+    let request: FormRequest = serde_json::from_value(payload).expect("a request");
+    let form = setup_form(RuntimeSetup::Runtime, &request, &Site::default());
+    let fields = form.sections.iter().flat_map(|section| &section.fields);
+    let fields: Vec<_> = fields
+        .map(|field| (field.id.as_str(), field.visible_when.is_none()))
+        .collect();
+    assert_eq!(fields, [("name", true)]);
+    let Op::Rust { action, payload } = &form.buttons[0].op else {
+        panic!("it adds the runtime: {:?}", form.buttons[0].op);
+    };
+    assert_eq!((action.as_str(), &payload["where"]), ("runtime.add", &json!("here")));
 }

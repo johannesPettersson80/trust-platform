@@ -411,8 +411,8 @@ pub fn addresses_not_taken(target: &str) -> String {
 
 fn not_taken(target: &str, what: &str) -> String {
     format!(
-        "{target} runs an older truST, which did not take {what}. Update truST there, then \
-         download again."
+        "{} runs an older truST, which did not take {what}. Update truST there, then download again.",
+        super::subject(target)
     )
 }
 
@@ -428,6 +428,82 @@ pub fn not_on_a_chip(client: &str, names: &[String]) -> String {
     format!(
         "This chip reaches no {kind}, so the program runs without {}.",
         self::names(names)
+    )
+}
+
+/// A Download or an Online Change to the runtime `target` of an older truST, which runs no program that
+/// this one builds.
+#[must_use]
+pub fn older_there(target: &str) -> String {
+    format!(
+        "{} runs an older truST, which cannot run a program of this version. Update truST there, then try \
+         again.",
+        super::subject(target)
+    )
+}
+
+/// A program that needs the part `component` of a runtime, which the one that it goes to does not have, or
+/// only in an `earlier` version.
+#[must_use]
+pub fn part_missing(component: &str, earlier: bool) -> String {
+    let device = "Turn that device off, or choose another runtime.";
+    let (has, lacks, helps) = match component {
+        "gpio" => ("uses the pins of a board", "cannot reach any", device),
+        "analog" => ("has analog inputs or outputs", "cannot reach any", device),
+        "counter" => ("has counters", "cannot read any", device),
+        "pwm" => ("has PWM outputs", "cannot drive any", device),
+        "debug" => (
+            "allows debugging",
+            "was built without it",
+            "Turn off Allow debugging in the settings of that runtime.",
+        ),
+        "traces" => (
+            "keeps cycles for a fault",
+            "was built without that",
+            "Set Cycles kept for a fault to 0 in the settings of that runtime.",
+        ),
+        other => {
+            return if earlier {
+                format!(
+                    "the program needs a newer {other} than the truST there has. Update truST there, then \
+                     try again."
+                )
+            } else {
+                format!(
+                    "the program needs {other}, which the truST there does not have. Choose another runtime."
+                )
+            };
+        }
+    };
+    if earlier {
+        return format!(
+            "this project {has}, for which the truST there is too old. Update truST there, then try again."
+        );
+    }
+    format!("this project {has}, and the truST there {lacks}. {helps}")
+}
+
+/// An Online Change to a program that has the variables of these `devices` no more, or with another type.
+#[must_use]
+pub fn devices_unfit(devices: &[(String, Vec<String>)]) -> String {
+    let named: Vec<String> = devices
+        .iter()
+        .map(|(device, variables)| format!("{device} ({})", self::names(variables)))
+        .collect();
+    let one = devices
+        .iter()
+        .map(|(_, variables)| variables.len())
+        .sum::<usize>()
+        == 1;
+    let (what, it) = if one {
+        ("this variable is gone or has", "it")
+    } else {
+        ("these variables are gone or have", "them")
+    };
+    format!(
+        "the changed program does not fit {} any more: {what} another type. Correct {it}, or stop the \
+         program and use Download, which brings the devices of the project along.",
+        self::names(&named)
     )
 }
 

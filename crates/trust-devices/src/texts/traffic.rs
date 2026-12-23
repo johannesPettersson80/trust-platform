@@ -231,6 +231,10 @@ mod tests {
     /// words, a time of 0 ms, a fact beside a step that failed, and a server or a UDP socket said to be
     /// connected.
     #[test]
+    #[allow(
+        clippy::too_many_lines,
+        reason = "one assertion for each step that a runtime reports"
+    )]
     fn a_step_is_a_few_words_and_a_fact() {
         let words = |socket, name, ok, result, ms| {
             let (said, fact) = step(socket, name, ok, result, ms);

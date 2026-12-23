@@ -9,8 +9,8 @@ use crate::panes::forms::{self, DeviceAt, FormRequest, RuntimeSetup};
 use crate::texts::computers as texts;
 use crate::texts::forms as form_texts;
 
-/// The plus on the card of the runtime `id`.
-pub(crate) fn of_runtime(id: &ItemId, name: &str) -> Slot {
+/// The plus on the card of the runtime `id`. While it can get no device it says `why`.
+pub(crate) fn of_runtime(id: &ItemId, name: &str, why: Option<&str>) -> Slot {
     let label = texts::connect_a_device(name);
     let open = Op::Ui {
         ui: UiOp::Open {
@@ -21,7 +21,11 @@ pub(crate) fn of_runtime(id: &ItemId, name: &str) -> Slot {
     };
     Slot {
         word: texts::DEVICE.to_owned(),
-        actions: vec![action("add_connection", texts::DEVICE, open)],
+        actions: vec![Action {
+            enabled: why.is_none(),
+            reason: why.map(str::to_owned),
+            ..action("add_connection", texts::DEVICE, open)
+        }],
         label,
     }
 }
@@ -40,7 +44,7 @@ pub(crate) enum Site<'a> {
 /// where nobody knows the address it asks for that. While it cannot add one it says `why`.
 pub(crate) fn add_runtime(site: &Site<'_>, why: Option<&str>) -> Action {
     let op = match site {
-        Site::Here => forms::setup(RuntimeSetup::Runtime),
+        Site::Here => forms::runtime_here(),
         Site::There { address, system } => DeviceAt {
             // The port of an address is the one of its SSH server.
             endpoint: Computer::at(address).map_or_else(

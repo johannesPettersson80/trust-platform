@@ -722,6 +722,12 @@ fn the_card_offers_the_step_that_comes_next() {
         let view = remote(keeps_control(status(state, "admin")), online());
         assert_eq!(next(&view, "cell").as_deref(), step, "{state}");
     }
+    // Nothing here could start this one again: its button is grey and says why, and no `Stop` stands in for it.
+    let ended = remote(status("faulted", "admin"), online());
+    let shown = runtime_named(&ended, "cell").next.as_ref();
+    let shown = shown.expect("the button of `Fault`");
+    assert_eq!((shown.label.as_str(), shown.enabled), ("Restart", false));
+    assert!(shown.reason.is_some(), "a grey button says why");
     let certificate = UnknownCertificate::new(&"ab".repeat(32), false).expect("a sum");
     for (probe, step) in [
         (
@@ -914,10 +920,27 @@ fn a_status_answer_without_a_program_state_proves_nothing() {
         .as_object_mut()
         .expect("a status answer is an object")
         .remove("state");
-    let view = remote(answer, host(RunMode::Online, ""));
+    let view = remote(answer.clone(), host(RunMode::Online, ""));
     let cell = runtime_named(&view, "cell");
     assert_eq!(state(cell), ("Unknown", Tone::Neutral));
+    assert_eq!(cell.next, None, "§5.5 gives `Unknown` no button");
     assert_eq!(view.summary.running, 0);
+
+    // It is no other for a runtime of this computer, whose process runs.
+    let endpoint = "tcp://127.0.0.1:9902";
+    let mut line = runtime("line", "line", "connected", Vec::new());
+    line["control_endpoint"] = json!(endpoint);
+    let told = report("host:line-pc", "line-pc", &["127.0.0.1"], vec![line]);
+    let own = managed(
+        "line",
+        endpoint,
+        ManagedState::Running,
+        Some((answer, told)),
+    );
+    let view = self::view(vec![own], host(RunMode::Simulate, ""));
+    let line = runtime_named(&view, "line");
+    assert_eq!(state(line), ("Unknown", Tone::Neutral));
+    assert_eq!(line.next, None);
 }
 
 /// Specification 25 §5.1 and §5.6: the project's run target that does not answer keeps its place, its

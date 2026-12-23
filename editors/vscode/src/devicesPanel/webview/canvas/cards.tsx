@@ -141,12 +141,15 @@ function Chips({
 
 /** The last row of a runtime's card: it adds something that the runtime reaches. */
 function AddHere({ slot, onAdd }: { slot: Slot; onAdd: (slot: Slot, at: Point) => void }) {
+  const grey = slot.actions.every((action) => !action.enabled);
   return (
     <button
       type="button"
       className="add-here"
       aria-label={slot.label}
       aria-haspopup={slot.actions.length > 1 ? "menu" : undefined}
+      aria-disabled={grey}
+      title={grey ? slot.actions[0]?.reason : undefined}
       onClick={(event) => onAdd(slot, under(event.currentTarget))}
     >
       <Plus size={15} strokeWidth={2.2} aria-hidden="true" />
@@ -174,17 +177,17 @@ export function PlcCard({
   onAction: RunOnCard;
   onAdd: (slot: Slot, at: Point) => void;
 }) {
-  const { mistake, next, sub } = runtime;
+  const { next, sub, wrong } = runtime;
   return (
     <article
       className="card plc"
       data-selected={selected}
       data-dimmed={runtime.dimmed === true}
-      data-tone={mistake === undefined ? runtime.state.tone : "error"}
+      data-tone={wrong?.tone ?? runtime.state.tone}
     >
       <Cover
         id={runtime.id}
-        label={[runtime.name, runtime.state.word, mistake].filter(Boolean).join(", ")}
+        label={[runtime.name, runtime.state.word, wrong?.text].filter(Boolean).join(", ")}
         selected={selected}
         onSelect={onSelect}
       />
@@ -210,9 +213,9 @@ export function PlcCard({
           <NextStep action={next} name={runtime.name} busy={busy === next.id} onAction={onAction} />
         )}
       </div>
-      {mistake !== undefined && (
-        <p className="card-mistake" title={mistake}>
-          {mistake}
+      {wrong !== undefined && (
+        <p className="card-wrong" data-tone={wrong.tone} title={wrong.text}>
+          {wrong.text}
         </p>
       )}
       <Chips

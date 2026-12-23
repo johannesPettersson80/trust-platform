@@ -345,7 +345,11 @@ fn a_computer_takes_both_lists_of_allowed_addresses_as_they_are() {
     let expected = |table: &str| Some(toml_of(&format!("{RUNTIME}{table}")));
     let address = json!("10.0.1.7:102");
     assert_eq!(
-        with_lists("", &[address.clone()], &[json!(2001), json!("192.168.10.5:2222")]),
+        with_lists(
+            "",
+            std::slice::from_ref(&address),
+            &[json!(2001), json!("192.168.10.5:2222")]
+        ),
         expected("\n[runtime.sockets]\nconnect = [\"10.0.1.7:102\"]\nlisten = [2001, \"192.168.10.5:2222\"]\n")
     );
     assert_eq!(

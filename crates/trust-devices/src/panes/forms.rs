@@ -89,6 +89,15 @@ pub(crate) fn setup(setup: RuntimeSetup) -> Op {
     })
 }
 
+/// The action that opens the form of a runtime on this computer, which asks for its name alone.
+pub(crate) fn runtime_here() -> Op {
+    opened(&FormRequest {
+        setup: Some(RuntimeSetup::Runtime),
+        prefill: Some(Map::from_iter([(WHERE.to_owned(), json!(HERE))])),
+        ..FormRequest::default()
+    })
+}
+
 /// The device whose runtime a card adds without a form: its address, what the canvas calls the
 /// runtime, and the computer of the canvas that it is.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -333,52 +342,6 @@ pub fn connection_form(protocol: &str, inputs: &FormInputs<'_>) -> Result<Form, 
     let id = form_id(&request);
     // A client's server is asked for its variables before anything is written.
     let by_address = edited.is_none() && topology::lists_variables(&schema.id);
-    let (basic, advanced): (Vec<&CatalogField>, Vec<&CatalogField>) = schema
-        .fields
-        .iter()
-        .filter(|field| edited.is_some() || !field.kept)
-        .partition(|field| !field.advanced);
-    let section = |heading: Option<&str>, fields: Vec<&CatalogField>| FormSection {
-        heading: heading.map(str::to_owned),
-        collapsed: heading.is_some(),
-        fields: fields
-            .into_iter()
-            .map(|field| {
-                let everything = exchanges_everything(&schema.id, field, inputs);
-                let value = match everything {
-                    Some(_) => Value::Null,
-                    None => current_value(field, inputs),
-                };
-                let mut shown = form_field(field, value);
-                shown.placeholder = kept_secret(field, inputs).or(shown.placeholder);
-                if let Some(list) = &mut shown.list {
-                    list.absent_text = everything.map(str::to_owned);
-                }
-                shown
-            })
-            .collect(),
-    };
-    let sections = if by_address {
-        let mut sections = vec![FormSection {
-            heading: None,
-            collapsed: false,
-            fields: vec![address_field(&schema.id, inputs.prefill)],
-        }];
-        if schema.id == "ads" {
-            sections.push(FormSection {
-                heading: Some(texts::ADVANCED.to_owned()),
-                collapsed: true,
-                fields: vec![net_id_field(inputs.prefill)],
-            });
-        }
-        sections
-    } else {
-        let mut sections = vec![section(None, basic)];
-        if !advanced.is_empty() {
-            sections.push(section(Some(texts::ADVANCED), advanced));
-        }
-        sections
-    };
     let (title, runtime_choices) = match edited {
         // An edit writes to the runtime the connection belongs to, so it offers no other one.
         Some(connection) => (connection.protocol_name.clone(), Vec::new()),
@@ -428,7 +391,11 @@ pub fn connection_form(protocol: &str, inputs: &FormInputs<'_>) -> Result<Form, 
         runtime_fixed: inputs.only_there,
         runtime_choices,
         warning: limit.as_ref().map(|limit| limit.text().to_owned()),
-        sections: if unusable { Vec::new() } else { sections },
+        sections: if unusable {
+            Vec::new()
+        } else {
+            sections(schema, inputs, by_address)
+        },
         note: match edited {
             Some(connection) if connection.disabled => Some(texts::DISABLED_NOTE.to_owned()),
             Some(_) => None,
@@ -439,6 +406,53 @@ pub fn connection_form(protocol: &str, inputs: &FormInputs<'_>) -> Result<Form, 
             None => Some(inputs.used.to_owned()),
         },
     })
+}
+
+/// What the user fills in: the address alone where the other side is asked for its variables, else every
+/// field. What hardly anybody changes follows under `More settings`.
+fn sections(
+    schema: &CatalogProtocol,
+    inputs: &FormInputs<'_>,
+    by_address: bool,
+) -> Vec<FormSection> {
+    let headed = |heading: Option<&str>, fields: Vec<FormField>| FormSection {
+        heading: heading.map(str::to_owned),
+        collapsed: heading.is_some(),
+        fields,
+    };
+    if by_address {
+        let address = vec![address_field(&schema.id, inputs.prefill)];
+        let mut sections = vec![headed(None, address)];
+        if schema.id == "ads" {
+            let net_id = vec![net_id_field(inputs.prefill)];
+            sections.push(headed(Some(texts::ADVANCED), net_id));
+        }
+        return sections;
+    }
+    let shown = |field: &&CatalogField| {
+        let everything = exchanges_everything(&schema.id, field, inputs);
+        let value = match everything {
+            Some(_) => Value::Null,
+            None => current_value(field, inputs),
+        };
+        let mut shown = form_field(field, value);
+        shown.placeholder = kept_secret(field, inputs).or(shown.placeholder);
+        if let Some(list) = &mut shown.list {
+            list.absent_text = everything.map(str::to_owned);
+        }
+        shown
+    };
+    let (basic, advanced): (Vec<&CatalogField>, Vec<&CatalogField>) = schema
+        .fields
+        .iter()
+        .filter(|field| inputs.connection.is_some() || !field.kept)
+        .partition(|field| !field.advanced);
+    let mut sections = vec![headed(None, basic.iter().map(shown).collect())];
+    if !advanced.is_empty() {
+        let fields = advanced.iter().map(shown).collect();
+        sections.push(headed(Some(texts::ADVANCED), fields));
+    }
+    sections
 }
 
 /// Whether the form adds what others read to the simulator, which runs none, and the canvas has no other

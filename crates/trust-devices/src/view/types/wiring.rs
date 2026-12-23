@@ -9,6 +9,10 @@ use super::{ItemId, Mark, Pill, Symbol};
 /// One protocol of one runtime: the line from its card, the protocol's word on it and the devices
 /// at the line's end.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[allow(
+    clippy::struct_excessive_bools,
+    reason = "the flags are independent facts of the contract's JSON"
+)]
 pub struct Branch {
     /// Its identity, the same at every refresh.
     pub id: String,
@@ -22,10 +26,9 @@ pub struct Branch {
     pub connection: Option<ItemId>,
     /// Whether the way to every device of it is encrypted.
     pub secure: bool,
-    /// The devices, those with a problem first.
+    /// The devices, in the order of the project. A fault moves none of them.
     pub cards: Vec<Card>,
-    /// Whether the devices are wired one after the other, as on a fieldbus. Such devices keep
-    /// their order.
+    /// Whether the devices are wired one after the other, as on a fieldbus.
     #[serde(skip)]
     pub chain: bool,
     /// Whether the runtime makes the devices up, to try a program without them. Not part of the view's
@@ -130,6 +133,9 @@ pub struct PeerWire {
     pub to: ItemId,
     /// The connection that a click on it shows.
     pub connection: ItemId,
+    /// Every connection that it stands for, whichever of the two needs it. Not part of the view's JSON.
+    #[serde(skip)]
+    pub connections: Vec<ItemId>,
     /// The protocol.
     pub protocol: String,
     /// The word on it.

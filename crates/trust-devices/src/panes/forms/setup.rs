@@ -80,6 +80,15 @@ pub fn setup_form(setup: RuntimeSetup, request: &FormRequest, site: &Site<'_>) -
     let model = said("chip").map(|chip| chips::model(chip).unwrap_or_else(|| chip.to_owned()));
     let model = model.unwrap_or_default();
     let parts = match setup {
+        // The frame that it was opened in says where it runs.
+        RuntimeSetup::Runtime if said(WHERE) == Some(HERE) => Parts {
+            title: graph::RUNTIME_KIND.to_owned(),
+            purpose: texts::RUNTIME_PURPOSE.to_owned(),
+            fields: vec![name_field()],
+            more: Vec::new(),
+            action: "runtime.add",
+            label: texts::ADD,
+        },
         RuntimeSetup::Runtime => Parts {
             title: label.unwrap_or(graph::RUNTIME_KIND).to_owned(),
             purpose: texts::RUNTIME_PURPOSE.to_owned(),
@@ -177,7 +186,7 @@ fn chip_parts(site: &Site<'_>, label: Option<&str>, model: &str, plugged: bool) 
 fn payload(id: &str, request: &FormRequest, site: &Site<'_>, label: Option<&str>) -> Value {
     let said = |key: &str| request.prefill.as_ref()?.get(key);
     let mut payload = json!({ "form": id });
-    for key in ["chip", "port"] {
+    for key in ["chip", "port", WHERE] {
         if let Some(value) = said(key).filter(|value| value.is_string()) {
             payload[key] = value.clone();
         }
@@ -208,6 +217,17 @@ fn filled(mut fields: Vec<FormField>, prefill: Option<&Map<String, Value>>) -> V
     fields
 }
 
+/// What a new runtime on this computer is called.
+fn name_field() -> FormField {
+    field(
+        NAME,
+        texts::RUNTIME_NAME,
+        FieldKind::Text,
+        texts::RUNTIME_NAME_PLACEHOLDER,
+        texts::RUNTIME_NAME_HELP,
+    )
+}
+
 /// Where the runtime runs, and what that needs: a name on this computer, an address of another device.
 /// `at_an_address` says that the address is known, which answers the question.
 fn runtime_fields(at_an_address: bool) -> Vec<FormField> {
@@ -226,13 +246,7 @@ fn runtime_fields(at_an_address: bool) -> Vec<FormField> {
         },
         FormField {
             visible_when: Some(where_is(HERE)),
-            ..field(
-                NAME,
-                texts::RUNTIME_NAME,
-                FieldKind::Text,
-                texts::RUNTIME_NAME_PLACEHOLDER,
-                texts::RUNTIME_NAME_HELP,
-            )
+            ..name_field()
         },
         only_elsewhere(field(
             ADDRESS,

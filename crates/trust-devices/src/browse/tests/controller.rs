@@ -283,9 +283,9 @@ fn the_first_tags_of_a_controller_elsewhere_ask_about_the_encryption() {
 }
 
 /// What `browse.server` asks for a controller at `address`, with the Net ID that the user typed.
-fn typed(bench: &mut Bench, values: Value) -> ActReply {
+fn typed(bench: &mut Bench, values: &Value) -> ActReply {
     let form = bench.form("ads", None);
-    bench.submit(&form, "choose_variables", &values)
+    bench.submit(&form, "choose_variables", values)
 }
 
 /// Specification 25 §5.4: a controller that answers tells its AMS Net ID itself. For one that does not,
@@ -297,7 +297,7 @@ fn a_controller_that_does_not_tell_its_net_id_is_added_with_it() {
         Script::running().answer("comm.discover", Reply::Result(json!({ "candidates": [] })));
     let mut bench = Bench::new("net-id", "", &[], nobody);
 
-    let silent = typed(&mut bench, json!({ "address": "192.0.2.9" }));
+    let silent = typed(&mut bench, &json!({ "address": "192.0.2.9" }));
     let wrong = silent.notice.expect("the refusal").field_errors;
     let told: Vec<_> = wrong
         .iter()
@@ -320,7 +320,7 @@ fn a_controller_that_does_not_tell_its_net_id_is_added_with_it() {
     for mistake in ["5.23.91.12.1", "5.23.91.12.1.256", "192.0.2.9"] {
         let refused = typed(
             &mut bench,
-            json!({ "address": "192.0.2.9", "ams_net_id": mistake }),
+            &json!({ "address": "192.0.2.9", "ams_net_id": mistake }),
         );
         let errors = refused.notice.expect("the refusal").field_errors;
         assert_eq!(errors.len(), 1, "{mistake}");
@@ -330,7 +330,7 @@ fn a_controller_that_does_not_tell_its_net_id_is_added_with_it() {
     let searched = bench.asked("comm.discover").len();
     let opened = typed(
         &mut bench,
-        json!({ "address": "192.0.2.9", "ams_net_id": " 5.23.91.12.1.1 " }),
+        &json!({ "address": "192.0.2.9", "ams_net_id": " 5.23.91.12.1.1 " }),
     );
     assert!(opened.ok && opened.close_pane, "{opened:?}");
     assert_eq!(bench.asked("comm.discover").len(), searched);

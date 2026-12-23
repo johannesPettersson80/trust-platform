@@ -606,6 +606,7 @@ pub use graph::{
     FilterLine, FilterProtocol, FilterReport, Hit, Inspector, Issue, IssueGroup, Issues,
     IssuesButton, ListCells, ListRow, ListView, Mark, Network, Problem, ProjectBar, ProjectChoice,
     Runtime, RuntimeIcon, SearchEcho, Slot, Summary, Symbol, Tile, Toolbar, Vacancy, ViewSwitch,
+    Wrong,
 };
 pub use panes::{
     AddDialog, AddEntry, AddGroup, BrowseKind, BrowsePart, BrowseView, ErrorBox, FieldKind,

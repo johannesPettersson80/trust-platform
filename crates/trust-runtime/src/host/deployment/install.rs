@@ -25,6 +25,7 @@ use super::clients::ProjectClients;
 mod needs;
 #[cfg(test)]
 pub(crate) use needs::tests::small_image;
+pub use needs::EarlierRelease;
 
 /// The longest part of an upload (specification 34, PORT-05): every part but the last has the
 /// size that `transfer.begin` names, and a full part's base64 fits a chip's frame.
@@ -379,16 +380,34 @@ pub fn free_upload(client: &mut ControlClient, transfer: &str) {
     let _ = client.request("transfer.abort", Some(json!({ "transfer": transfer })));
 }
 
+/// A step of a transfer that failed: its text is the runtime's own, with the code when it gives one.
+#[derive(Debug)]
+pub struct StepFailed {
+    step: String,
+    /// What the client says of it.
+    pub error: ControlError,
+}
+
+impl std::fmt::Display for StepFailed {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "{} failed: {}", self.step, self.error)?;
+        match &self.error {
+            ControlError::Refused {
+                code: Some(code), ..
+            } => write!(f, " ({code})"),
+            _ => Ok(()),
+        }
+    }
+}
+
+impl std::error::Error for StepFailed {}
+
 /// The failure of `step` with the runtime's own text, and its code when it gives one.
 #[must_use]
 pub fn step_failed(step: &str, error: &ControlError) -> anyhow::Error {
-    match error {
-        ControlError::Refused {
-            error,
-            code: Some(code),
-        } => anyhow!("{step} failed: {error} ({code})"),
-        other => anyhow!("{step} failed: {other}"),
-    }
+    let error = error.clone();
+    let step = step.to_owned();
+    StepFailed { step, error }.into()
 }
 
 /// The SHA-256 of `bytes` as 64 lowercase hexadecimal digits.

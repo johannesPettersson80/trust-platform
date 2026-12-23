@@ -57,6 +57,7 @@ export class DevicesDrawn {
     private view: DevicesView,
     private readonly answer: (asked: Asked) => unknown,
     size: typeof WINDOW,
+    private readonly memory?: Body,
   ) {
     const dom = new JSDOM('<!doctype html><html lang="en"><body class="vscode-dark"><div id="root"></div></body></html>', {
       runScripts: "outside-only",
@@ -100,13 +101,15 @@ export class DevicesDrawn {
     });
   }
 
-  /** Opens the page over `view`. `answer` gives the answers to everything but a look at the view, at once or later. */
+  /** Opens the page over `view`. `answer` gives the answers to everything but a look at the view, at once or later;
+   *  `memory` is what the project kept of an earlier session. */
   static async open(
     view: DevicesView,
     answer: (asked: Asked) => unknown = () => ({ ok: true, effects: [], refresh: "none" }),
     size = WINDOW,
+    memory?: Body,
   ): Promise<DevicesDrawn> {
-    const page = new DevicesDrawn(view, answer, size);
+    const page = new DevicesDrawn(view, answer, size, memory);
     page.window.eval(fs.readFileSync(path.join(ROOT, "media", "devicesPanelWebview.js"), "utf8"));
     await page.until("the canvas", () =>
       page.one("header.toolbar") && page.all(".card.plc").length > 0);
@@ -116,6 +119,9 @@ export class DevicesDrawn {
   private hear(message: Body): void {
     if (message.type !== "ask") {
       this.told.push(message);
+      if (message.type === "ready" && this.memory !== undefined) {
+        this.send({ type: "memory", memory: this.memory });
+      }
       return;
     }
     const asked = { command: message.command as string, body: message.body as Body };

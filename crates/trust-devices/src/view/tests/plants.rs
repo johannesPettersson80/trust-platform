@@ -140,9 +140,9 @@ fn a_running_plant_is_a_card_of_its_runtime() {
         .find(|branch| branch.protocol == "plant")
         .expect("a branch of the plants");
     assert_eq!(branch.label, "Simulated plant");
-    // What needs attention comes first.
+    // In the order of the project: the plant whose calculation failed keeps its place.
     let names: Vec<&str> = branch.cards.iter().map(|card| card.name.as_str()).collect();
-    assert_eq!(names, ["Pump", "Buffer tank", "Oven", "Mixer"]);
+    assert_eq!(names, ["Buffer tank", "Oven", "Pump", "Mixer"]);
 
     let tank = shown(simulator, "Buffer tank");
     assert_eq!(tank.state.word, "Running");

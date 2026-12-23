@@ -21,6 +21,7 @@ mod live;
 mod same_inputs;
 mod servers;
 mod sockets;
+mod terminals;
 
 pub(crate) use clients::signals;
 
@@ -340,7 +341,7 @@ fn connection(
 fn loss(endpoint: &Endpoint) -> Option<Loss> {
     let protocol = endpoint.protocol.trim();
     let health = endpoint.health.trim();
-    if clients::does_not_know_trust(endpoint).is_some() {
+    if clients::does_not_know_trust(endpoint).is_some() || terminals::trouble(endpoint).is_some() {
         return None;
     }
     let own_word = topology::is_client(protocol) || states::is_socket(protocol);
@@ -385,6 +386,9 @@ fn said(
     }
     if let Some(lost) = lost {
         return lost.title(reported.protocol);
+    }
+    if let Some(trouble) = terminals::trouble(endpoint) {
+        return trouble.reason;
     }
     let detail = runtimes::clean_detail(&endpoint.detail);
     if is_connected(&endpoint.health) && detail.eq_ignore_ascii_case(HEALTHY) {
@@ -519,7 +523,7 @@ fn inspector(
             check: Some(what_helps(lost, endpoint, address, owning)),
             fix: &["diagnose", "test"],
         },
-        (None, None) => Evidence {
+        (None, None) => terminals::trouble(endpoint).unwrap_or_else(|| Evidence {
             reason: sockets::reason(endpoint)
                 .unwrap_or_else(|| runtimes::clean_detail(&endpoint.detail)),
             check: sockets::check(endpoint).or_else(|| {
@@ -527,7 +531,7 @@ fn inspector(
                     .then(|| story_texts::ASK_ITS_MANUAL.to_owned())
             }),
             fix: &["diagnose", "test"],
-        },
+        }),
     };
     let problem = story::connection_problem(reported, &state, evidence, address, waits, &primary);
     let problem = problem.map(|mut problem| {

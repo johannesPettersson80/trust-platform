@@ -50,7 +50,7 @@ fn ask(chip: &FakeChip, mut body: Value) -> Value {
         simulator: false,
         in_use: InUse::Always(
             "The chip uses a saved change after it restarts.".to_owned(),
-            Some(restart),
+            Some(Box::new(restart)),
         ),
     };
     match perform(&request, &scope) {

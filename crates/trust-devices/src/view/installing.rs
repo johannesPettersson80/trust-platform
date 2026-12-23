@@ -1,14 +1,17 @@
 //! A chip that gets truST at this moment, or on which that failed (specification 25 §5.12). It has no
 //! runtime that the canvas could show yet, so it stands there as a frame of its own until it has one.
 
+use trust_runtime::computer_install::facts::other_system;
+
 use super::chips;
 use super::computers::row;
 use super::list::{self, ComputerCells};
 use super::slots::{self, Site};
 use super::types::{
     Action, Computer, ComputerKind, Emphasis, HostEffect, Inspector, ItemId, Op, Pill, Problem,
-    Runtime, Section, Tone, Vacancy,
+    Runtime, Section, Tone, Vacancy, Wrong,
 };
+use crate::actions::runtimes::guide;
 use crate::inputs::Facts;
 use crate::panes::forms;
 use crate::request::{ChipInstall, Installation};
@@ -56,8 +59,21 @@ pub(super) fn tell(
         card.inspector.primary.clear();
         card.next = None;
     } else if let Some(problem) = problem {
+        card.wrong = Some(Wrong {
+            text: problem.title.clone(),
+            tone: problem.tone,
+        });
         card.inspector.problem = Some(problem.clone());
     }
+}
+
+/// Whether an installation failed because the computer runs Windows or macOS, where trying again changes
+/// nothing: truST is installed on that computer itself.
+fn needs_the_guide(install: &Installation) -> bool {
+    let said = install.failure.as_deref().unwrap_or_default();
+    ["Windows", "Darwin"]
+        .iter()
+        .any(|system| said.contains(&other_system(system)))
 }
 
 /// What the panel of an installation that failed offers.
@@ -71,7 +87,12 @@ pub(super) fn after_failure(install: &Installation) -> Vec<Action> {
         confirm: None,
         op,
     };
-    vec![
+    let again = if needs_the_guide(install) {
+        Action {
+            emphasis: Emphasis::Primary,
+            ..guide()
+        }
+    } else {
         action(
             "try_again",
             texts::TRY_AGAIN,
@@ -80,7 +101,10 @@ pub(super) fn after_failure(install: &Installation) -> Vec<Action> {
                 Some(chip) => forms::install_again(chip),
                 None => forms::install_there(&install.computer, None),
             },
-        ),
+        )
+    };
+    vec![
+        again,
         // The place of a chip goes with it. A computer stays, and only what was said about it goes.
         action(
             "dismiss",

@@ -1,8 +1,8 @@
 //! What the canvas draws under and between the runtimes (specification 25 §5.7): the wiring.
 //!
 //! - A [`Branch`] is one protocol of one runtime: the line down from its card, the protocol's
-//!   word on it, and the devices at its end. A device with a problem comes first, except on a
-//!   fieldbus, whose devices keep the order in which they are wired.
+//!   word on it, and the devices at its end, in the order of the project; those of a fieldbus in the
+//!   order in which they are wired. A fault moves none of them.
 //! - A device that one connection reaches is that connection's card, so a click on it opens the
 //!   connection's settings. What several runtimes use is [`Shared`]: the devices that the same
 //!   runtimes reach over the same protocol stand together, with one line from each runtime.
@@ -490,6 +490,7 @@ impl<'a> Drawing<'a> {
                 };
                 if let Some(peer) = peers.iter_mut().find(same) {
                     peer.secure &= link.secure;
+                    peer.connections.push(connection.id.clone());
                     continue;
                 }
                 peers.push(PeerWire {
@@ -497,6 +498,7 @@ impl<'a> Drawing<'a> {
                     from: runtime.id.clone(),
                     to: to.clone(),
                     connection: connection.id.clone(),
+                    connections: vec![connection.id.clone()],
                     protocol: connection.protocol.clone(),
                     label,
                     secure: link.secure,
@@ -507,7 +509,7 @@ impl<'a> Drawing<'a> {
     }
 }
 
-/// A branch with these cards, before [`settle`] orders and sums them up.
+/// A branch with these cards, before [`settle`] sums them up.
 fn branch(id: String, protocol: &str, cards: Vec<Card>) -> Branch {
     Branch {
         id,
@@ -527,11 +529,8 @@ fn branch(id: String, protocol: &str, cards: Vec<Card>) -> Branch {
     }
 }
 
-/// Orders the cards of a branch, and says what they say together.
+/// Says what the cards of a branch say together.
 fn settle(branch: &mut Branch) {
-    if !branch.chain {
-        branch.cards.sort_by_key(|card| urgency(card.state.tone));
-    }
     branch.summary = summary(&branch.cards);
     if branch.chain && is_wrong(&branch.summary) {
         // The runtime reports its bus as one, so that its state says more than a count of terminals.
@@ -544,7 +543,7 @@ fn settle(branch: &mut Branch) {
         }
     }
     if branch.made_up && !is_wrong(&branch.summary) {
-        branch.summary.word = SIMULATED.to_owned();
+        SIMULATED.clone_into(&mut branch.summary.word);
     }
     branch.folded = branch.cards.len() > FOLD_ABOVE;
     branch.secure = branch.cards.iter().all(|card| card.secure);
@@ -580,7 +579,7 @@ fn wires(users: &[(&Place<'_>, &Link)]) -> Vec<SharedWire> {
     wires
 }
 
-/// The order of the cards: a fault first, then a warning, then the rest as they are configured.
+/// How urgent a state is: a fault first, then a warning, then the rest.
 fn urgency(tone: Tone) -> u8 {
     match tone {
         Tone::Error => 0,

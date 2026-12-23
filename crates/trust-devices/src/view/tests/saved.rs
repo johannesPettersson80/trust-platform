@@ -49,11 +49,13 @@ fn view(plc: TargetReport, endpoints: Value) -> DevicesView {
 }
 
 fn endpoint(runtime: &str, protocol: &str, health: &str, params: Value) -> Value {
-    json!({
+    let mut endpoint = json!({
         "id": format!("endpoint:{runtime}:{protocol}"), "kind": "field", "protocol": protocol,
         "name": protocol, "address": params["address"], "role": "client", "health": health,
-        "detail": "", "owned": true, "supports_test": true, "params": params,
-    })
+        "detail": "", "owned": true, "supports_test": true,
+    });
+    endpoint["params"] = params;
+    endpoint
 }
 
 /// The OPC UA client of the PLC, which reads `variables` of the server `Boiler house`.
