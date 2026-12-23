@@ -235,7 +235,7 @@ impl ProgramLoader<Platform, Cycle> for Loader {
         // The candidate's process image is the host's, as the running program's is.
         let mut cycle = CompiledCycle::candidate(program, HostIo, running);
         cycle
-            .check_safe_outputs()
+            .reserve_safe_outputs()
             .map_err(|error| error.to_string())?;
         let payload = cycle
             .program()

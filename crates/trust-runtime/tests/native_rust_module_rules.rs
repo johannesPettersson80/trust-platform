@@ -318,12 +318,14 @@ fn up(n: u32) -> u32 { n.wrapping_mul(3) }
 fn down(n: u32) -> u32 { n ^ 7 }
 fn left(n: u32) -> u32 { n.rotate_left(5) }
 fn right(n: u32) -> u32 { n.count_ones() }
-static STEPS: [fn(u32) -> u32; 4] = [up, down, left, right];
+// The compiler makes a `match` of a shorter table of short functions.
+static STEPS: [fn(u32) -> u32; 12] =
+    [up, down, left, right, down, up, right, left, up, right, down, left];
 
 #[trust_function(name = \"STEPPED\")]
 #[budget(\"1us\")]
 pub fn stepped(_cx: &mut Cx, n: u32) -> Result<i32, Fault> {
-    Ok(STEPS.get((n % 4) as usize).map_or(0, |step| step(n)) as i32)
+    Ok(STEPS.get((n % 12) as usize).map_or(0, |step| step(n)) as i32)
 }
 ";
     let writing = "

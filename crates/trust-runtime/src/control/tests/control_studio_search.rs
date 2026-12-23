@@ -275,8 +275,10 @@ fn finite_search_caps_total_retained_results_without_silent_truncation() {
     request["step_ms"] = json!(1);
     request["duration_ms"] = json!(99_999);
     request["max_total_cycles"] = json!(500_000);
+    // The time is not what this test limits: a trial that a loaded machine ends for its time would keep
+    // its result out of the total.
     request["wall_budget_ms"] = json!(300_000);
-    request["per_trial_wall_ms"] = json!(60_000);
+    request["per_trial_wall_ms"] = json!(300_000);
     request["requirements"] = json!([]);
     request["objective"] = json!({"reference_symbol":"Main.SP","feedback_symbol":"Main.E0","error_unit":"C"});
     request["observations"] = json!([
@@ -296,9 +298,15 @@ fn finite_search_caps_total_retained_results_without_silent_truncation() {
     loop {
         let result=handle_request_value(json!({"id":8642,"type":"control.search.status","params":{"job_id":job,"expected_project_revision":revision}}),&state,None).result.unwrap();
         if !matches!(result["status"].as_str(), Some("queued" | "running")) {
+            let ends: Vec<_> = result["trials"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .map(|trial| format!("{} ({})", trial["status"], trial["reason"]))
+                .collect();
             assert_eq!(
                 result["status"], "failed",
-                "aggregate output over budget must fail explicitly"
+                "aggregate output over budget must fail explicitly; the trials: {ends:?}"
             );
             assert!(result["reason"]
                 .as_str()

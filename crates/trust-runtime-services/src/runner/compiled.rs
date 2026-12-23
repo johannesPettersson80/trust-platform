@@ -103,7 +103,8 @@ impl<'i, C: MonotonicClock, I: ProcessIo, K: ModuleCode> CompiledCycle<'i, C, I,
     ///
     /// # Errors
     ///
-    /// The fault of the program's cold-start initialization.
+    /// The fault of the program's cold-start initialization, and that of a safe state which the
+    /// program's outputs cannot take ([`Self::reserve_safe_outputs`]).
     pub fn start(
         mut program: NativeProgram<'i, K>,
         io: I,
@@ -111,7 +112,9 @@ impl<'i, C: MonotonicClock, I: ProcessIo, K: ModuleCode> CompiledCycle<'i, C, I,
         clock: C,
     ) -> Result<Self, RuntimeError> {
         program.cold_start(Duration::ZERO)?;
-        Ok(Self::built(program, io, settings, clock))
+        let mut cycle = Self::built(program, io, settings, clock);
+        cycle.reserve_safe_outputs()?;
+        Ok(cycle)
     }
 
     /// This cycle with the checkpoint store of `retain` (specification 34 §10; specification 44

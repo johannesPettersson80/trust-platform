@@ -213,6 +213,23 @@ pub fn write_flat_image(
     }
 }
 
+/// The length of the flat image that holds the value at `address`, its last byte included.
+///
+/// # Errors
+///
+/// [`RuntimeError::InvalidIoAddress`] for an address that a flat image has no place for.
+pub fn flat_image_len(address: &IoAddress) -> Result<usize, RuntimeError> {
+    validate_flat_address(address)?;
+    let width = match address.size {
+        IoSize::Bit | IoSize::Byte => 1,
+        IoSize::Word => 2,
+        IoSize::DWord => 4,
+        IoSize::LWord => 8,
+        IoSize::Bytes(len) => len as usize,
+    };
+    Ok(address.byte as usize + width)
+}
+
 fn validate_flat_address(address: &IoAddress) -> Result<(), RuntimeError> {
     validate_process_image_address(address)?;
     if address.path.len() > 1 {

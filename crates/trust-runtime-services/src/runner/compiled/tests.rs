@@ -423,6 +423,11 @@ pub(super) fn cycle_with<'b>(
     safe_outputs: Vec<(IoAddress, Value)>,
     api: &'static KernelApi,
 ) -> (Cycle<'b>, Rc<RefCell<Driven>>, Rc<Cell<u64>>) {
+    started(program(bytes, api), safe_outputs)
+}
+
+/// The program of the image `bytes`, which calls the kernel functions `api`.
+fn program<'b>(bytes: &'b [u8], api: &'static KernelApi) -> NativeProgram<'b, StandIn> {
     let device = Device {
         target: Target::this_cpu().unwrap_or(Target::X86_64),
         program_memory: 1_000,
@@ -433,9 +438,7 @@ pub(super) fn cycle_with<'b>(
         wall_clock: true,
     };
     let admitted = admit(bytes, &device).expect("the image is admitted");
-    let program =
-        NativeProgram::new(admitted, StandIn, &device, api).expect("the program is built");
-    started(program, safe_outputs)
+    NativeProgram::new(admitted, StandIn, &device, api).expect("the program is built")
 }
 
 /// A started cycle with its drivers' record and its clock.
@@ -775,6 +778,55 @@ fn the_safe_outputs_are_driven_from_the_output_image() {
         )]
     );
     assert_eq!(cycle.images().outputs, vec![0]);
+}
+
+#[test]
+fn a_safe_state_has_its_memory_since_the_program_started() {
+    // Specification 34 STATE-02 and MEM-09 (checklist G897): the program has one output byte and the
+    // safe state names `%QB40`, so a stop or a fault drives an image of 41 bytes, for which the started
+    // program holds the memory in each of its images. Until then the drivers get the program's one byte,
+    // as a driver that sends the whole image expects. Catches an image that grows at the moment of the
+    // fault, where a chip's heap may be full, and one that the reservation makes longer.
+    let bytes = image(0);
+    let address = IoAddress::parse("%QB40").expect("the address parses");
+    let (mut cycle, driven, _) = cycle(&bytes, vec![(address, Value::Byte(0x5A))]);
+    let room = |cycle: &Cycle<'_>| {
+        [
+            cycle.program.outputs.capacity(),
+            cycle.committed.capacity(),
+            cycle.images.outputs.capacity(),
+        ]
+    };
+    let started = room(&cycle);
+    assert!(started.iter().all(|&bytes| bytes >= 41), "{started:?}");
+    run_two_scans(&mut cycle);
+    assert_eq!(driven.borrow().outputs, [vec![0], vec![0b10]]);
+
+    cycle.apply_safe_outputs().expect("the safe outputs drive");
+
+    let mut safe = vec![0; 41];
+    (safe[0], safe[40]) = (0b10, 0x5A);
+    assert_eq!(driven.borrow().safe, [safe]);
+    assert_eq!(room(&cycle), started);
+}
+
+#[test]
+fn a_program_whose_outputs_cannot_take_a_safe_value_does_not_start() {
+    // Specification 34 STATE-02 (checklist G897): a safe value that is no value of its address, and an
+    // address beyond every process image, would leave a stop or a fault without its safe state, so the
+    // program does not start. Catches a chip that finds this out at the fault.
+    let bytes = image(0);
+    let refused = |address: &str| {
+        let address = IoAddress::parse(address).expect("the address parses");
+        let safe = settings(vec![(address, Value::Bool(true))]);
+        let program = program(&bytes, &WITHOUT_DEBUGGER);
+        let clock = Clock(Rc::default());
+        let started = CompiledCycle::start(program, Drivers::default(), safe, clock);
+        started.err().expect("the program does not start")
+    };
+    assert_eq!(refused("%QB0"), RuntimeError::TypeMismatch);
+    let far = format!("{}", refused("%QX4000000000.0"));
+    assert!(far.contains("process image area limit"), "{far}");
 }
 
 /// An observer that writes `%QX0.2` after the inputs, as a queued write is applied, and what its links

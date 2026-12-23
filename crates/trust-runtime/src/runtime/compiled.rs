@@ -746,7 +746,7 @@ impl CompiledRuntime {
         if let Some(debugger) = &self.debugger {
             candidate.attach_compiled_hold(debugger.hold());
         }
-        candidate.check_safe_outputs()?;
+        candidate.reserve_safe_outputs()?;
         operations::operate(&mut candidate, &self.worker, self.clock)?;
         let payload = candidate.program().retain_payload_bound()?;
         self.cycle.reserve_retain(payload)?;

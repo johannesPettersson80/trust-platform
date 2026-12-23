@@ -453,7 +453,7 @@ where
         .map_err(|refusal| format!("the change cannot be loaded: {refusal}"))?;
     let mut cycle = CompiledCycle::candidate(program, io, running);
     cycle
-        .check_safe_outputs()
+        .reserve_safe_outputs()
         .map_err(|error| error.to_string())?;
     let payload = cycle
         .program()

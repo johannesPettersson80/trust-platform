@@ -5,7 +5,7 @@
 //! at the commit the running cycle's lines and checkpoint store.
 
 use trust_runtime_core::error::RuntimeError;
-use trust_runtime_core::io_image::write_flat_image;
+use trust_runtime_core::io_image::{flat_image_len, write_flat_image};
 use trust_runtime_core::native::change::ChangeReport;
 use trust_runtime_core::native::library_code::CallWatch;
 use trust_runtime_core::native::program::{ModuleCode, NativeProgram};
@@ -16,6 +16,53 @@ use crate::runner::hold::CompiledHold;
 use crate::runner::operations::nanos;
 use crate::runner::retain::CycleRetain;
 use crate::runner::ProcessIo;
+
+impl<C, I, K, H, R> CompiledCycle<'_, C, I, K, H, R>
+where
+    C: MonotonicClock,
+    I: ProcessIo,
+    K: ModuleCode,
+    H: CompiledHold,
+    R: CycleRetain,
+{
+    /// Checks that the safe state is a valid write of the program's output image, as a stop or a
+    /// fault writes it, and gives the output images room for it, so that the write needs no memory
+    /// when it is due (specification 34 STATE-02 and §11.3, the lines, check 2). The images keep
+    /// their length: a driver that sends the whole image sends what it sent.
+    ///
+    /// # Errors
+    ///
+    /// The error of the first entry that the output image does not take, and
+    /// [`RuntimeError::InvalidConfig`] when the device has no memory for the image.
+    pub fn reserve_safe_outputs(&mut self) -> Result<(), RuntimeError> {
+        let mut length = 0;
+        for (address, _) in &self.settings.safe_outputs {
+            length = length.max(flat_image_len(address)?);
+        }
+        for image in [
+            &mut self.program.outputs,
+            &mut self.committed,
+            &mut self.images.outputs,
+        ] {
+            let more = length.saturating_sub(image.len());
+            image.try_reserve_exact(more).map_err(|_| {
+                RuntimeError::InvalidConfig(smol_str::format_smolstr!(
+                    "the safe state needs {length} bytes of outputs, for which the device has no \
+                     memory left"
+                ))
+            })?;
+        }
+        // The reads' image takes the trial: nothing reads it before the program's first scan.
+        let trial = &mut self.images.outputs;
+        let written = self
+            .settings
+            .safe_outputs
+            .iter()
+            .try_for_each(|(address, value)| write_flat_image(trial, address, value.clone()));
+        self.images.outputs.clone_from(&self.program.outputs);
+        written
+    }
+}
 
 impl<'i, C, I, K, H, R> CompiledCycle<'i, C, I, K, H, R>
 where
@@ -80,20 +127,6 @@ where
         self.committed[..shared].copy_from_slice(&running.committed[..shared]);
         self.generation = generation;
         Ok(report)
-    }
-
-    /// Whether the running program's safe state is a valid write of the candidate's output image,
-    /// as a stop or a fault would write it (specification 34 §11.3, the lines, check 2).
-    ///
-    /// # Errors
-    ///
-    /// The error of the first entry the candidate's output image does not take.
-    pub fn check_safe_outputs(&self) -> Result<(), RuntimeError> {
-        let mut outputs = self.program.outputs.clone();
-        for (address, value) in &self.settings.safe_outputs {
-            write_flat_image(&mut outputs, address, value.clone())?;
-        }
-        Ok(())
     }
 
     /// Gives the running cycle's checkpoint store room for a capture of `bytes`, keeping the room
