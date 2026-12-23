@@ -20,15 +20,17 @@ use trust_ads_core::{
 };
 use trust_enip::logix::{code, DataType};
 use trust_runtime_core::sockets::{ConnectEntry, SocketAllowList};
-use trust_runtime_core::trace::{encode, Change, ChangeKind, ChangeSource, Trace};
+use trust_runtime_core::trace::{encode, Change, ChangeKind, ChangeSource, IoArea, Trace};
 
 use crate::ads::{
     parse_ads_toml, AdsDeviceState, AdsHandleRequest, AdsNotificationSample, AdsReadResult,
     AdsResolvedHandle, AdsSubscribeRequest, AdsSubscription, AdsTransport, AdsTransportError,
     AdsWriteRequest, MockAdsTransport,
 };
+use crate::debug::DebugControl;
 use crate::enip::{fake::Controller, parse_enip_toml};
 use crate::harness::TestHarness;
+use crate::io::IoAddress;
 use crate::opcua::{
     map_point_value, opcua_client_now_ms, parse_opcua_client_toml, value_from_opcua_variant,
     OpcUaClientBridgeError, OpcUaClientConnectionConfig, OpcUaClientConnectionState,
@@ -854,4 +856,48 @@ fn a_trace_holds_what_the_opc_ua_points_write() {
     let trace = rig.recorded();
     assert_eq!(changes(&trace), [written("speed", "DINT", &[10, 0, 0, 0])]);
     replays(GLOBALS, &trace);
+}
+
+/// Specification 48 RU-59 with specification 44 §13.3: a tool's write at the address of a variable that a link
+/// fills is the variable's value until the link writes it again, which it does before the program runs. Worked
+/// by hand: the device's speed is 10 and `speed` lies at `%MD0`; a tool writes 99 there before the 6th recorded
+/// scan. The program shows 10 in every scan, and the trace holds in that one the tool's 99, 0, 0, 0 and then the
+/// link's 10, 0, 0, 0, with which a replay without the device shows 10 there too. Catches checklist G910: the
+/// link's write left out of the trace, as the variable did not show the tool's value yet.
+#[test]
+fn a_trace_holds_a_links_write_over_a_tools_at_the_variables_address() {
+    let globals = "speed AT %MD0 : DINT; setpoint : DINT;";
+    let mut rig = s7();
+    rig.change(globals, &times(2)).expect("the change fits");
+    rig.exchanges(10, 20);
+    let debug = DebugControl::new();
+    let runtime = rig.harness.runtime_mut();
+    runtime.set_debug_control(debug.clone());
+    let traces = record_cycles(runtime, 10);
+    for scan in 0..10 {
+        if scan == 5 {
+            let address = IoAddress::parse("%MD0").expect("the address");
+            debug.enqueue_io_write(address, Value::DInt(99));
+        }
+        rig.scan();
+        assert_eq!(
+            rig.harness.get_output("P1.shown"),
+            Some(Value::DInt(10)),
+            "scan {scan}"
+        );
+    }
+    let trace = ended_trace(&traces);
+    let of_the_tool = Change {
+        source: ChangeSource::ControlLink,
+        kind: ChangeKind::AddressWrite {
+            area: IoArea::Memory,
+            bit: None,
+            offset: 0,
+            bytes: vec![99, 0, 0, 0],
+        },
+    };
+    let expected = [of_the_tool, written("speed", "DINT", &[10, 0, 0, 0])];
+    assert_eq!(trace.cycles[5].changes, expected);
+    assert_eq!(changes(&trace), expected, "in the other scans none");
+    replays(globals, &trace);
 }

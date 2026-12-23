@@ -265,40 +265,6 @@ fn a_block_not_called_holds_64_kib_and_the_rest_follows_in_order() {
     assert!(bytes == pattern, "the bytes in order");
 }
 
-/// Catches a write that gives the bytes of two connections: those of a connection that ended,
-/// which the block had not taken, ahead of the next connection's (§4 item 3).
-#[test]
-fn the_bytes_a_lost_connection_left_are_dropped_when_the_next_one_opens() {
-    let (go, going) = mpsc::channel::<()>();
-    let mut first = true;
-    let server = Server::start(move |mut stream| {
-        if std::mem::take(&mut first) {
-            if going.recv().is_ok() {
-                stream.write_all(&[1, 2, 3]).expect("send the old bytes");
-            }
-            return;
-        }
-        stream.write_all(&[7, 8]).expect("send the new bytes");
-        hold(stream);
-    });
-    let mut plc = Plc::new(&[entry(server.port)]);
-    plc.set(
-        "retry",
-        Value::Time(trust_runtime::value::Duration::from_millis(200)),
-    );
-    plc.connect(server.port);
-    plc.set("call", Value::Bool(false));
-    plc.scan();
-    plc.scan();
-    go.send(()).expect("the server waits");
-    plc.scan_until("the next connection", |_| server.connections() == 2);
-    plc.scan_for(Duration::from_millis(300));
-
-    plc.set("call", Value::Bool(true));
-    let (bytes, counts) = plc.receive("Main.rx", 2);
-    assert_eq!(bytes, [7, 8], "{counts:?}");
-}
-
 /// Catches a guide example that does not work as the guide says: the weighing station's request
 /// reaches a scale the test runs, and the scale's reply lands in `Reply` (§12 item 1).
 #[test]

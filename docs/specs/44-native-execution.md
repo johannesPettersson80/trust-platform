@@ -3339,10 +3339,11 @@ replaces it, as an I/O update replaces a written input. A `TIME` bound in whole 
 or a marker that its address cannot hold is refused, after the scan as well, before any binding of
 the written variable is written out, and each such `TIME` of it takes back its address's value. A write at a hold
 reaches its variable for the rest of the held scan, which sampled its inputs before it stopped
-(§13.2). A write at an output address, a queued write or a force, also writes the program's
-output area there and every variable bound to the bytes or the bit it writes, through its binding's
-codec, so that the program reads it and each scan's publication carries it to the drivers until the
-program writes the variable itself, as CODESYS writes the variable of an output. The value a request
+(§13.2). A write at an output or a marker address, a queued write or a force, is the value of its
+variables at once: it also writes every variable bound to the bytes or the bit it writes, through its
+binding's codec, and at an output the program's output area there, so that the program and the
+runtime's links read it, and each scan's publication carries it on, an output's to the drivers, until
+the program writes the variable itself, as CODESYS writes the variable of an output. The value a request
 carries is an IEC 61131-3 literal of the declared type of its target, through aliases and
 subranges, or at a process-image address of the variable bound there, when the program resolves the
 target as the request arrives (specification 11, "Runtime control I/O and variable mutation

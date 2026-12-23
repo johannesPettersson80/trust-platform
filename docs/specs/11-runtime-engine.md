@@ -3153,6 +3153,10 @@ and stages all compatible migrations:
 
 - a safe declared numeric widening such as `INT` to `DINT` preserves the
   mathematical value;
+- a `TIME` restores into an `LTIME`, which counts in the same nanoseconds (the
+  standard's implicit conversion, IEC 61131-3 Figure 12). The releases to
+  0.48.0 saved the `PT` and `ET` of a retained `TON_LTIME`, `TOF_LTIME` or
+  `TP_LTIME` as `TIME`s; they are `LTIME`s, as specification 08 declares them;
 - a retained `STRING` or `WSTRING` longer than its current declared capacity is
   cut to that capacity by the ordinary store rule of specification 10 §2.3.1
   (UTF-8 bytes or UTF-16 code units, never splitting a character; 80 without a

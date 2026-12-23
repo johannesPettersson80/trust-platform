@@ -1189,9 +1189,9 @@ RU-59, "Memory"). On a computer, that is a cycle whose changes pass 64 KiB.
        the time of the last of them (§8 item 3);
      - a client turned away between two pieces of the recording block's bytes sits between them
        (§8 item 3);
-     - while no scan takes what a block's connection did, a client that keeps reconnecting stops
-       once 64 KiB wait, a port stops taking clients once 4,096 pieces wait, and both go on once a
-       scan takes them or closes the block (§8 item 3);
+     - while no scan takes what a block's connection did, a client that keeps reconnecting stops,
+       and a port stops taking clients, once 4,096 pieces wait, and both go on once a scan takes
+       them or closes the block (§8 item 3);
      - the pcapng file is read back by a reader the test writes from the pcapng specification. It
        holds the packets with the block's addresses and ports, the sequence numbers counting the
        bytes each way, and the events' packets and comments. A record that counts repeated events

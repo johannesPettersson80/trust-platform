@@ -66,6 +66,10 @@ fn ms(value: i64) -> Value {
     Value::Time(Duration::from_millis(value))
 }
 
+fn long_ms(value: i64) -> Value {
+    Value::LTime(Duration::from_millis(value))
+}
+
 /// The blocks after `scans` scans following the restart (1 or 2).
 fn assert_continued(harness: &TestHarness, scans: i64) {
     let more = 10 * (scans - 1);
@@ -209,11 +213,12 @@ impl RetainStore for Saved {
     }
 }
 
-/// The releases to 0.47.1 save the `PT` and `ET` of a retained `TON_LTIME` as `TIME`s, and a restore
-/// takes a value only into its own type and refuses the whole file for one that it cannot take
-/// (specification 11 §6.7). The timer continues at the 20 ms saved: the first scan counts no time, the
-/// second 10 ms. `Batch` keeps its 41. Catches the two members given another type without a
-/// migration, by which a plant would lose every retained value when its runtime is updated.
+/// The releases to 0.48.0 saved the `PT` and `ET` of a retained `TON_LTIME` as `TIME`s, which restore into
+/// the `LTIME`s that they are (specification 11 §6.7; specification 08, "Timer Variants"). The timer
+/// continues at the 20 ms saved: the first scan counts no time, the second 10 ms. `Batch` keeps its 41, and
+/// a tool sets the preset as an `LTIME`. Catches the two members shown as `TIME`s, and a restore that
+/// refuses the whole file for them, by which a plant would lose every retained value when its runtime is
+/// updated.
 #[test]
 fn a_retain_file_of_an_earlier_release_restores_a_long_timer() {
     let source = "
@@ -253,7 +258,12 @@ END_CONFIGURATION
         .expect("the file restores");
     for elapsed in [20, 30] {
         scan(&mut harness);
-        assert_eq!(value(&harness, "P1.Long.ET"), ms(elapsed));
+        assert_eq!(value(&harness, "P1.Long.ET"), long_ms(elapsed));
     }
+    assert_eq!(value(&harness, "P1.Long.PT"), long_ms(100));
     assert_eq!(value(&harness, "P1.Batch"), Value::Int(41));
+    harness
+        .try_set_input("P1.Long.PT", long_ms(250))
+        .expect("an LTIME is the preset's own type");
+    assert_eq!(value(&harness, "P1.Long.PT"), long_ms(250));
 }

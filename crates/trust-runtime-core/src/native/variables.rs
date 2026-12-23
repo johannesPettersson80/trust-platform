@@ -110,8 +110,8 @@ impl<C: ModuleCode> NativeProgram<'_, C> {
         }
     }
 
-    /// Writes `value` at process-image `address`: into the input image the next scan samples, the
-    /// output image, or the marker area. A write never grows an image: the scan samples and
+    /// Writes `value` at process-image `address`: into the input image the next scan samples, or into
+    /// the output image or the marker area and at once into the variables bound there. A write never grows an image: the scan samples and
     /// publishes exactly the program's areas, so an address whose bytes lie past its area is
     /// refused and the image keeps its bytes.
     ///
@@ -132,13 +132,13 @@ impl<C: ModuleCode> NativeProgram<'_, C> {
             IoArea::Output => {
                 within_area(address, self.outputs.len(), "output")?;
                 write_flat_image(&mut self.outputs, address, value)?;
-                self.take_output_write(address)
+                self.take_write(address)
             }
             IoArea::Memory => {
                 let mut markers = self.markers();
                 write_flat_image(&mut markers, address, value)?;
                 if self.write(trust_plc_abi::AREA_MARKERS, 0, &markers) {
-                    Ok(())
+                    self.take_write(address)
                 } else {
                     Err(RuntimeError::IoAddress(
                         "the address lies outside the program's marker area".into(),

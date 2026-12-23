@@ -733,7 +733,8 @@ impl Writer<'_, '_> {
     }
 
     /// Writes the elementary `value` as kind `kind` at `offset`: a number widened within its family,
-    /// a `REAL` as an `LREAL`, every other value only as its own kind (specification 11 §6.7).
+    /// a `REAL` as an `LREAL`, a `TIME` as an `LTIME`, every other value only as its own kind
+    /// (specification 11 §6.7).
     fn write_scalar(
         &mut self,
         kind: u32,
@@ -762,7 +763,8 @@ impl Writer<'_, '_> {
             (kind::REAL, Value::Real(number)) => (widen(&number.to_le_bytes()), 4),
             (kind::LREAL, Value::Real(number)) => (f64::from(*number).to_le_bytes(), 8),
             (kind::LREAL, Value::LReal(number)) => (number.to_le_bytes(), 8),
-            (kind::TIME, Value::Time(span)) | (kind::LTIME, Value::LTime(span)) => {
+            (kind::TIME, Value::Time(span))
+            | (kind::LTIME, Value::Time(span) | Value::LTime(span)) => {
                 (span.as_nanos().to_le_bytes(), 8)
             }
             (kind::DATE, Value::Date(date)) => (date.ticks().to_le_bytes(), 8),

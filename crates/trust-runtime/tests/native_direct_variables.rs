@@ -7,6 +7,7 @@
 //! The tests need the toolchain of specification 44 §4.6 at `TRUST_TOOLCHAIN`.
 
 use trust_runtime::harness::TestHarness;
+use trust_runtime::io::IoAddress;
 use trust_runtime::value::{Duration, Value};
 
 const PROGRAM: &str = r#"
@@ -92,4 +93,54 @@ fn bodies_read_inputs_keep_markers_and_write_outputs_at_their_addresses() {
     assert_eq!(at(&harness, "%QX0.2"), Value::Bool(false));
     assert_eq!(at(&harness, "%QX0.3"), Value::Bool(true));
     assert_eq!(at(&harness, "%QX0.4"), Value::Bool(true));
+}
+
+/// A write at the address of a marker or of an output is its variable's value at once and stays it until the
+/// program writes the variable: the name and the address name one location (IEC 61131-3 §6.5.5.3;
+/// specification 44 §13.3). Worked by hand: the program only reads the four variables, so 7 written at `%MW2`
+/// and TRUE at `%QX0.1`, `%MX1.2.3` and `%QX1.2.4` are read by their names before the next scan and after it,
+/// and at their addresses after it. Catches a marker whose variable keeps its old value until the scan samples
+/// it, so that a link takes the old one for the current one, and a hierarchical output whose write the next
+/// publication replaces.
+#[test]
+fn a_write_at_a_marker_or_an_output_is_its_variables_value_at_once() {
+    let mut harness = TestHarness::from_source(
+        "PROGRAM Main
+VAR
+    Level AT %MW2 : INT;
+    Lamp AT %QX0.1 : BOOL;
+    Mark AT %MX1.2.3 : BOOL;
+    Horn AT %QX1.2.4 : BOOL;
+    Seen : INT;
+END_VAR
+IF Lamp AND Mark AND Horn THEN
+    Seen := Level;
+END_IF;
+END_PROGRAM
+",
+    )
+    .unwrap_or_else(|error| panic!("must compile: {error}"));
+    activate(&mut harness);
+    let written = [
+        ("%MW2", "Level", Value::Word(7), Value::Int(7)),
+        ("%QX0.1", "Lamp", Value::Bool(true), Value::Bool(true)),
+        ("%MX1.2.3", "Mark", Value::Bool(true), Value::Bool(true)),
+        ("%QX1.2.4", "Horn", Value::Bool(true), Value::Bool(true)),
+    ];
+    for (address, name, value, read) in &written {
+        let at = IoAddress::parse(address).unwrap_or_else(|error| panic!("{address}: {error}"));
+        harness
+            .runtime_mut()
+            .write_io(&at, value.clone())
+            .unwrap_or_else(|error| panic!("{address}: {error}"));
+        harness.assert_eq(name, read.clone());
+    }
+    for _ in 0..2 {
+        activate(&mut harness);
+        harness.assert_eq("Seen", Value::Int(7));
+        for (address, name, value, read) in &written {
+            assert_eq!(at(&harness, address), *value, "{address}");
+            harness.assert_eq(name, read.clone());
+        }
+    }
 }

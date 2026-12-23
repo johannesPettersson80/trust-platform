@@ -186,6 +186,11 @@ impl<'a, 'b> CallChecker<'a, 'b> {
                 && let Some(call_target) = self.checker.resolve_ref().resolve_call_target(member_id)
             {
                 self.checker.record_resolved_symbol(callee, member_id);
+                // A program's PRIVATE or PROTECTED method is its own (specification 04 §4); the call
+                // is checked on, as one that names an INTERNAL function is.
+                self.checker
+                    .resolve()
+                    .check_member_access(member_id, callee.text_range());
                 self.check_call_arguments(call_target.param_owner, &call_target.kind, node);
                 return self.checked_call_result_type(node, &call_target);
             }

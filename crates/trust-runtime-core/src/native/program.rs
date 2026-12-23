@@ -31,6 +31,7 @@ use crate::cycle::{sort_ready_tasks_by_priority, ReadyTask};
 use crate::error::{ExecutionLimitKind, RuntimeError};
 use crate::io_address::{IoAddress, IoSize};
 use crate::io_image::{read_flat_image, write_flat_image, FlatImages, IoAddressKey};
+use crate::memory::IoArea;
 use crate::retain::capture::RetainCapture;
 use crate::task::{evaluate_task_readiness, TaskState};
 use crate::value::{DateTimeError, Duration, Value};
@@ -681,23 +682,25 @@ impl<'i, C: ModuleCode> NativeProgram<'i, C> {
         }
     }
 
-    /// Carries a write at the flat output `address`, which the output image already holds, into the program: the output
-    /// area's bytes there and every variable bound to the bytes, or to the bit, that it wrote. The program then reads the
-    /// written value, and each scan's publication carries it to the drivers until the program writes the variable itself
-    /// (specification 44 §13.3). Before, the publication of the variable bound there replaced the write after one scan.
-    pub(super) fn take_output_write(&mut self, address: &IoAddress) -> Result<(), RuntimeError> {
+    /// Carries a write at the flat output or marker `address`, which its image already holds, into the program: an
+    /// output's bytes into the output area, and every variable bound to the bytes, or to the bit, that it wrote. The program
+    /// and the runtime's links then read the written value, and each scan's publication carries it on, an output's to the
+    /// drivers, until the program writes the variable itself (specification 44 §13.3).
+    pub(super) fn take_write(&mut self, address: &IoAddress) -> Result<(), RuntimeError> {
         let Some(end) = address.flat_byte_end()? else {
             return Ok(());
         };
         let (start, end) = (address.byte as usize, end as usize);
+        let output = address.area == IoArea::Output;
         let length = self.outputs.len().min(self.areas[1].len);
-        if start < length {
+        if output && start < length {
             self.areas[1].write(start, &self.outputs[start..end.min(length)]);
         }
+        let image = if output { 2 } else { 3 };
         let bit = (address.size == IoSize::Bit).then_some(address.bit);
         for index in 0..self.bindings.len() {
             let binding = self.bindings[index];
-            if binding.image != 2 || binding.hierarchical {
+            if binding.image != image || binding.hierarchical {
                 continue;
             }
             let binding_start = binding.byte as usize;
@@ -859,8 +862,8 @@ impl<'i, C: ModuleCode> NativeProgram<'i, C> {
         read_flat_image(bytes, &slot_address(address))
     }
 
-    /// Writes `value` at the hierarchical address `address`, which the next scan samples into its
-    /// variable.
+    /// Writes `value` at the hierarchical address `address`: an input's is sampled into its variable
+    /// by the next scan, an output's or a marker's is the variable's at once ([`Self::take_write`]).
     ///
     /// # Errors
     ///
@@ -876,6 +879,12 @@ impl<'i, C: ModuleCode> NativeProgram<'i, C> {
         write_flat_image(&mut bytes, &slot_address(address), value)?;
         self.hierarchical[slot..slot + HIERARCHICAL_SLOT]
             .copy_from_slice(&bytes[..HIERARCHICAL_SLOT]);
+        for index in 0..self.bindings.len() {
+            let binding = self.bindings[index];
+            if binding.hierarchical && binding.image != 1 && binding.byte as usize == slot {
+                self.sample_binding(binding);
+            }
+        }
         Ok(())
     }
 
