@@ -1,7 +1,16 @@
 //! A replay's writes of part of a variable (specification 49 §11; specification 48 RU-60, "Each
-//! cycle", and Appendix C, C.6 kind 8), and its forces over what a link wrote.
+//! cycle", and Appendix C, C.6 kind 8), its forces over what a link wrote, and a recorded fault of
+//! library code (RU-60, "A cycle that a library fault ended"; specification 44 NX-32).
 
-use trust_runtime_core::trace::{encode, Change, ChangeKind, ChangeSource, Trace};
+use trust_runtime_core::fault::LibraryPart;
+use trust_runtime_core::native::image::{
+    FamilyRecord, Image, InstanceRecord, KindRecord, Record, TypeRecord, TABLE_PREFIX_BYTES,
+};
+use trust_runtime_core::trace::replay::recorded_image;
+use trust_runtime_core::trace::{
+    encode, Change, ChangeKind, ChangeSource, Cycle, CycleFault, CycleFaultSite, LibraryTables,
+    Trace, TraceEnd,
+};
 use trust_runtime_services::simulator_replay::ReplayReport;
 
 use super::super::trace::{ended_trace, record_cycles};
@@ -36,6 +45,31 @@ END_RESOURCE
 END_CONFIGURATION
 ";
 
+/// A program with a block whose library code a recording runtime ran, `P1.client`. It shows what the
+/// block received and counts its scans.
+const BLOCK_PROGRAM: &str = "
+FUNCTION_BLOCK TcpClient
+VAR_OUTPUT
+    Received : USINT;
+END_VAR
+END_FUNCTION_BLOCK
+PROGRAM Main
+VAR
+    client : TcpClient;
+    q0 AT %QB0 : USINT;
+    scans AT %QB1 : USINT;
+END_VAR
+q0 := client.Received;
+scans := scans + 1;
+END_PROGRAM
+CONFIGURATION Plant
+RESOURCE Probe ON PLC
+    TASK Fast (INTERVAL := T#10ms, PRIORITY := 1);
+    PROGRAM P1 WITH Fast : Main;
+END_RESOURCE
+END_CONFIGURATION
+";
+
 /// The type of `rx`, as the image names an anonymous array (IEC 61131-3 Table 11).
 const RX_TYPE: &str = "ARRAY[0..3] OF BYTE";
 
@@ -52,10 +86,10 @@ fn part_write(path: &str, type_name: &str, offset: u32, bytes: &[u8]) -> Change 
     }
 }
 
-/// The recording of `cycles` scans of [`PROGRAM`], 10 ms apart, `between` called before each
-/// recorded scan with its index.
-fn recorded(cycles: u64, mut between: impl FnMut(&mut TestHarness, u64)) -> Trace {
-    let mut recorder = TestHarness::from_source(PROGRAM).unwrap();
+/// The recording of `cycles` scans of the program `source`, 10 ms apart, `between` called before
+/// each recorded scan with its index.
+fn recorded(source: &str, cycles: u64, mut between: impl FnMut(&mut TestHarness, u64)) -> Trace {
+    let mut recorder = TestHarness::from_source(source).unwrap();
     recorder.cycle();
     let traces = record_cycles(recorder.runtime_mut(), cycles);
     for cycle in 0..cycles {
@@ -101,7 +135,7 @@ fn a_part_write_is_replayed_at_its_offset_and_leaves_the_rest() {
     // written at the variable's start (20 30 3 4), written with the rest of the variable cleared
     // (0 20 30 0), refused when it ends at the variable's last byte, or refused for a type's name
     // in other case (the third cycle gives 1 20 30 4).
-    let mut trace = recorded(3, |recorder, cycle| match cycle {
+    let mut trace = recorded(PROGRAM, 3, |recorder, cycle| match cycle {
         1 => {
             recorder.set_input("P1.rx[1]", Value::Byte(20));
             recorder.set_input("P1.rx[2]", Value::Byte(30));
@@ -142,7 +176,7 @@ fn a_part_write_the_build_does_not_take_is_noted_once_and_skipped() {
     // they were come from writes the replay skipped. Catches a write of another type made (byte 0
     // gives 7), a write past the end made in part (byte 3 gives 9), a refusal without its note or
     // noted for each write, and a note that names another cause.
-    let mut trace = recorded(2, |_, _| {});
+    let mut trace = recorded(PROGRAM, 2, |_, _| {});
     assert_eq!(outputs(&trace), [[1, 2, 3, 4], [1, 2, 3, 4]]);
     for cycle in &mut trace.cycles {
         cycle.changes = vec![
@@ -240,4 +274,143 @@ fn a_force_holds_over_a_links_write_in_a_replay_as_in_the_recording() {
     assert_eq!(report.cycles, 3);
     assert_eq!(report.first_difference, None, "{report:?}");
     assert_eq!(report.notes, Vec::<String>::new());
+}
+
+/// A table of the one record `record`, as an image holds it (specification 44 §5.2).
+fn table<R: Record>(record: &R) -> Vec<u8> {
+    let mut bytes = vec![0; TABLE_PREFIX_BYTES + R::BYTES];
+    bytes[0] = 1;
+    record.write(&mut bytes[TABLE_PREFIX_BYTES..]);
+    bytes
+}
+
+/// Gives the recorded program of `trace` the library code of `P1.client`: a block of the kind
+/// `TcpClient`, of the family `sockets` of `Comm`.
+fn with_library_code(trace: &mut Trace) {
+    let [library, name, path] = ["Comm", "sockets", "P1.client"].map(|text| {
+        let offset = trace.image.strings.len();
+        trace.image.strings.extend(text.bytes().chain([0]));
+        u32::try_from(offset).unwrap()
+    });
+    let image = recorded_image(trace).unwrap();
+    let image = Image::parse(&image).unwrap();
+    let type_index = (0..)
+        .zip(image.table::<TypeRecord>().unwrap().iter())
+        .find(|(_, ty)| image.string(ty.name) == Some("TcpClient"))
+        .map(|(index, _)| index)
+        .expect("the block's type");
+    let family = FamilyRecord {
+        library,
+        name,
+        version: 1,
+        converts_from: u32::MAX,
+        shared_bytes: 0,
+        instance_bytes: 0,
+        alignment: 8,
+        queue_bytes: 24,
+        largest_record: 16,
+        diagnosis: 0,
+        exchange_stack: 0,
+        operation_stack: 0,
+        first_kind: 0,
+        kinds: 1,
+        first_instance: 0,
+        instances: 1,
+    };
+    let kind = KindRecord {
+        family: 0,
+        type_index,
+        reserved: 0,
+    };
+    let client = InstanceRecord {
+        family: 0,
+        kind: 0,
+        path,
+        type_index,
+        area: 6,
+        offset: 0,
+        variable: 0,
+        reserved: 0,
+    };
+    trace.image.library = Some(LibraryTables {
+        families: table(&family),
+        kinds: table(&kind),
+        instances: table(&client),
+    });
+}
+
+#[test]
+fn a_recorded_fault_of_library_code_is_raised_again_before_the_tasks_and_noted() {
+    // Specification 48 RU-60, "A cycle that a library fault ended", with C.6: the replay applies
+    // the cycle's changes, raises the recorded fault at the exchange point, so that no task runs,
+    // compares no image and notes the fault by the names in the trace's tables, since the build
+    // that replays holds no library code. Worked by hand: the scan before the recording counts 1.
+    // This test gives the trace a library's writes of 5 and 7 to `P1.client.Received` before its two
+    // cycles; the first shows 5 and counts 2; the second ends with the fault, so the replaying
+    // program keeps the 7 written and its count of 2. A misuse and a watchdog's fault concern the
+    // family and so name no instance. The simulator then is faulted with the recorded fault, a misuse
+    // among them. Catches a replay that runs the faulted cycle's task (3), loses its writes (5), or
+    // takes the recorded fault for a difference, a fault named from the build's tables, by its number
+    // alone or as a statement's, and a simulator that faults with an invalid state in place of a misuse.
+    let cases = [
+        (
+            (1, LibraryPart::Exchange, 0),
+            "division by zero in the exchange of Comm/sockets, TcpClient P1.client",
+            "runtime_division_by_zero",
+        ),
+        (
+            (16, LibraryPart::Exchange, u32::MAX),
+            "library code misused a function of the kernel in the exchange of Comm/sockets",
+            "runtime_library_misuse",
+        ),
+        (
+            (0, LibraryPart::Operation, u32::MAX),
+            "watchdog timeout in the operation of Comm/sockets",
+            "runtime_watchdog_timeout",
+        ),
+    ];
+    let received = |value| {
+        vec![Change {
+            source: ChangeSource::Link,
+            kind: ChangeKind::VariableWrite {
+                path: "P1.client.Received".into(),
+                type_name: "USINT".into(),
+                value: vec![value],
+            },
+        }]
+    };
+    let mut trace = recorded(BLOCK_PROGRAM, 2, |_, _| {});
+    with_library_code(&mut trace);
+    trace.meta.end = TraceEnd::Faulted;
+    trace.cycles[0].changes = received(5);
+    assert_eq!(trace.cycles[0].outputs[..2], [0, 2]);
+    trace.cycles[0].outputs[0] = 5;
+    for ((code, part, instance), named, stable_code) in cases {
+        let site = CycleFaultSite::Library {
+            part,
+            family: 0,
+            instance,
+        };
+        trace.cycles[1] = Cycle {
+            time_ns: trace.cycles[1].time_ns,
+            changes: received(7),
+            fault: Some(CycleFault { code, site }),
+            ..Cycle::default()
+        };
+        let mut replayer = TestHarness::from_source(BLOCK_PROGRAM).unwrap();
+
+        let report = replayer
+            .runtime_mut()
+            .replay_trace(&encode(&trace))
+            .expect("a replay");
+
+        assert_eq!((report.cycles, report.later_differing_cycles), (2, 0));
+        assert_eq!(report.first_difference, None, "{report:?}");
+        let note = "cycle 1 ended with a fault of library code, raised as recorded: ";
+        assert_eq!(report.notes, [format!("{note}{named}")]);
+        let kept = ["P1.client.Received", "P1.scans"].map(|name| replayer.get_output(name));
+        assert_eq!(kept, [Some(Value::USInt(7)), Some(Value::USInt(2))]);
+        let latched = replayer.runtime().last_fault().expect("the fault");
+        assert_eq!(latched.stable_code().as_str(), stable_code);
+    }
 }

@@ -14,10 +14,14 @@ pub mod replay;
 mod write;
 
 #[cfg(test)]
+mod library_tests;
+#[cfg(test)]
 mod tests;
 
 use alloc::string::String;
 use alloc::vec::Vec;
+
+use crate::fault::LibraryPart;
 
 pub use names::{named_changes, named_cycle};
 pub use read::{decode, Decoded};
@@ -29,8 +33,10 @@ pub use write::{
 
 /// The file's magic (Appendix C, C.1).
 pub const MAGIC: [u8; 8] = *b"TRSTT001";
-/// The format version this code writes and reads (Appendix C, C.1).
+/// The format version of the trace of a program without library code (Appendix C, C.1).
 pub const FORMAT_VERSION: u16 = 1;
+/// The format version of the trace of a program with library code (Appendix C, C.1).
+pub const LIBRARY_FORMAT_VERSION: u16 = 2;
 /// The bytes of the header (Appendix C, C.1).
 pub const HEADER_BYTES: usize = 64;
 /// The bytes of one entry of the section table (Appendix C, C.2).
@@ -60,6 +66,12 @@ pub mod section {
     pub const IMAGE_TYPES: u32 = 109;
     /// The recorded image's string pool (10 plus 100).
     pub const IMAGE_STRINGS: u32 = 110;
+    /// The recorded image's family table (20 plus 100), in version 2.
+    pub const IMAGE_FAMILIES: u32 = 120;
+    /// The recorded image's kinds of the block families (21 plus 100), in version 2.
+    pub const IMAGE_KINDS: u32 = 121;
+    /// The recorded image's instances of the block families (22 plus 100), in version 2.
+    pub const IMAGE_INSTANCES: u32 = 122;
 }
 
 /// A cycle trace (specification 48 RU-59).
@@ -238,6 +250,31 @@ pub struct ImageTables {
     pub types: Vec<u8>,
     /// The string pool.
     pub strings: Vec<u8>,
+    /// The tables of its library code, when it has any: the trace is then of version 2.
+    pub library: Option<LibraryTables>,
+}
+
+impl ImageTables {
+    /// The format version of the trace of a program with these tables (Appendix C, C.1).
+    #[must_use]
+    pub const fn format_version(&self) -> u16 {
+        if self.library.is_some() {
+            LIBRARY_FORMAT_VERSION
+        } else {
+            FORMAT_VERSION
+        }
+    }
+}
+
+/// The recorded image's tables of library code (specification 44 §8.11), byte for byte.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct LibraryTables {
+    /// The family table.
+    pub families: Vec<u8>,
+    /// The kinds of the block families.
+    pub kinds: Vec<u8>,
+    /// The instances of the block families.
+    pub instances: Vec<u8>,
 }
 
 /// One cycle's record (Appendix C, C.6).
@@ -271,12 +308,41 @@ pub struct Activation {
 /// The fault that ended a cycle: its fault record (specification 44 §8.6).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct CycleFault {
-    /// The fault's code.
+    /// The fault's code, 0 for a fault from outside the program.
     pub code: u32,
-    /// The POU's id.
-    pub pou: u32,
-    /// The statement's id.
-    pub statement: u32,
+    /// Where it was raised.
+    pub site: CycleFaultSite,
+}
+
+impl CycleFault {
+    /// Whether the program's library code raised it.
+    #[must_use]
+    pub const fn is_of_library_code(&self) -> bool {
+        matches!(self.site, CycleFaultSite::Library { .. })
+    }
+}
+
+/// Where the fault that ended a cycle was raised, by the numbers of the recorded image's tables
+/// (Appendix C, C.6).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CycleFaultSite {
+    /// In the scan (site 0): the POU's id and the statement's, 0 each for a fault from outside the
+    /// program.
+    Scan {
+        /// The POU's id.
+        pou: u32,
+        /// The statement's id.
+        statement: u32,
+    },
+    /// In the library code (sites 1 and 2; specification 44 NX-32), before any task ran.
+    Library {
+        /// The part: the exchange or the operation.
+        part: LibraryPart,
+        /// The family's index.
+        family: u32,
+        /// The instance's number in its family, `u32::MAX` for the family as a whole.
+        instance: u32,
+    },
 }
 
 /// A change made to the program from outside (Appendix C, C.6).
@@ -423,7 +489,7 @@ pub enum TraceError {
     #[error("not a cycle trace: the file does not start with TRSTT001")]
     NotATrace,
     /// A format version this code does not read.
-    #[error("the trace's format version {0} is not version 1, which this runtime reads")]
+    #[error("the trace's format version {0} is neither 1 nor 2, which this runtime reads")]
     UnsupportedVersion(u16),
     /// The header's checksum does not match the header and the section table.
     #[error("the trace's header or section table is damaged (its CRC-32 does not match)")]

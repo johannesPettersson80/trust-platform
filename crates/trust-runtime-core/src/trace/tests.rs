@@ -26,7 +26,7 @@ fn meta() -> Meta {
     }
 }
 
-fn empty_trace() -> Trace {
+pub(super) fn empty_trace() -> Trace {
     Trace {
         meta: meta(),
         located: Vec::new(),
@@ -39,21 +39,21 @@ fn empty_trace() -> Trace {
     }
 }
 
-fn u32_at(bytes: &[u8], at: usize) -> u32 {
+pub(super) fn u32_at(bytes: &[u8], at: usize) -> u32 {
     u32::from_le_bytes(bytes[at..at + 4].try_into().unwrap())
 }
 
-fn u64_at(bytes: &[u8], at: usize) -> u64 {
+pub(super) fn u64_at(bytes: &[u8], at: usize) -> u64 {
     u64::from_le_bytes(bytes[at..at + 8].try_into().unwrap())
 }
 
-fn text(s: &str) -> String {
+pub(super) fn text(s: &str) -> String {
     String::from(s)
 }
 
 /// A trace with every kind of record: two located variables, a start state with an area and two
 /// forces, the image's tables, and two cycles, the second faulted.
-fn full_trace() -> Trace {
+pub(super) fn full_trace() -> Trace {
     let mut trace = empty_trace();
     trace.meta.end = TraceEnd::Faulted;
     trace.meta.origin = TraceOrigin::FlightRecorder;
@@ -104,6 +104,7 @@ fn full_trace() -> Trace {
         symbols: vec![6; 24],
         types: vec![7],
         strings: vec![0, b'M', 0],
+        library: None,
     };
     let changes = vec![
         Change {
@@ -194,8 +195,10 @@ fn full_trace() -> Trace {
             outputs: vec![0, 0, 0, 0],
             fault: Some(CycleFault {
                 code: 3,
-                pou: 12,
-                statement: 345,
+                site: CycleFaultSite::Scan {
+                    pou: 12,
+                    statement: 345,
+                },
             }),
         },
     ];
@@ -435,8 +438,8 @@ fn a_damaged_header_or_required_section_refuses_the_trace() {
     damaged[0] = b'X';
     assert_eq!(decode(&damaged), Err(TraceError::NotATrace));
     let mut damaged = bytes.clone();
-    damaged[12] = 2;
-    assert_eq!(decode(&damaged), Err(TraceError::UnsupportedVersion(2)));
+    damaged[12] = 3;
+    assert_eq!(decode(&damaged), Err(TraceError::UnsupportedVersion(3)));
     assert_eq!(
         decode(&bytes[..bytes.len() - 8]),
         Err(TraceError::Truncated("the file"))

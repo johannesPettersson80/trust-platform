@@ -5,11 +5,11 @@
 
 use alloc::boxed::Box;
 use alloc::format;
-use alloc::string::String;
 use alloc::vec;
 use alloc::vec::Vec;
+use core::fmt;
 
-use smol_str::SmolStr;
+use smol_str::{SmolStr, SmolStrBuilder};
 
 use super::image::{
     Image, RetainRecord, SymbolRecord, TypeRecord, MEMBER_HIDDEN, NONE, SYMBOL_INSTANCE,
@@ -573,33 +573,47 @@ pub fn layout(image: &Image<'_>, type_index: u32) -> Result<Layout, RuntimeError
 /// type.
 #[must_use]
 pub fn type_name(image: &Image<'_>, type_index: u32) -> SmolStr {
-    Types::of(image)
-        .map(|types| named(&types, type_index, 0))
-        .unwrap_or_default()
+    let mut name = SmolStrBuilder::new();
+    // A text in memory takes every write.
+    let _ = write_type_name(image, type_index, &mut name);
+    name.finish()
 }
 
-/// The name of type `type_index` at the array nesting `depth`, which a damaged table cannot make
-/// endless.
-fn named(types: &Types<'_>, type_index: u32, depth: u8) -> SmolStr {
+/// Writes the name that [`type_name`] gives type `type_index`.
+pub(crate) fn write_type_name(
+    image: &Image<'_>,
+    type_index: u32,
+    to: &mut dyn fmt::Write,
+) -> fmt::Result {
+    Types::of(image).map_or(Ok(()), |types| write_named(&types, type_index, 0, to))
+}
+
+/// Writes the name of type `type_index` at the array nesting `depth`, which a damaged table cannot
+/// make endless.
+fn write_named(
+    types: &Types<'_>,
+    type_index: u32,
+    depth: u8,
+    to: &mut dyn fmt::Write,
+) -> fmt::Result {
     use super::image::type_kind as kind;
-    let Ok(ty) = types.get(type_index) else {
-        return SmolStr::default();
+    let Some(ty) = types.find(type_index) else {
+        return Ok(());
     };
-    let name = types.string(ty.name).unwrap_or("");
+    let name = types.find_string(ty.name).unwrap_or("");
     if !name.is_empty() || ty.kind != kind::ARRAY || depth >= 8 {
-        return SmolStr::new(name);
+        return to.write_str(name);
     }
-    let Ok((element, dimensions)) = types.array(&ty) else {
-        return SmolStr::default();
+    let Some((element, dimensions)) = types.find_array(&ty) else {
+        return Ok(());
     };
-    let bounds = dimensions
-        .map(|(lower, upper)| format!("{lower}..{upper}"))
-        .collect::<Vec<String>>()
-        .join(", ");
-    SmolStr::new(format!(
-        "ARRAY[{bounds}] OF {}",
-        named(types, element, depth + 1)
-    ))
+    to.write_str("ARRAY[")?;
+    for (number, (lower, upper)) in dimensions.enumerate() {
+        let comma = if number == 0 { "" } else { ", " };
+        write!(to, "{comma}{lower}..{upper}")?;
+    }
+    to.write_str("] OF ")?;
+    write_named(types, element, depth + 1, to)
 }
 
 /// What a type of the type table is, as a tool compares it with its own description of a variable,

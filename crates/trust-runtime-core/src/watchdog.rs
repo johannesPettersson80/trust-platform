@@ -293,7 +293,7 @@ impl FaultSubsystem {
     /// (specification 34 MEM-05) and returning the record for the caller that renders it.
     #[must_use]
     pub fn record_at(&mut self, err: RuntimeError, now: Duration) -> FaultRecord {
-        let record = FaultRecord::latch(&err, FaultSite::NONE, NO_TASK, now);
+        let record = FaultRecord::latch(&err, FaultSite::None, NO_TASK, now);
         self.faulted = true;
         self.last_record = Some(record);
         self.last_fault = Some(err);

@@ -411,18 +411,17 @@ where
     /// outputs follow when `decision` asks for them, the fault counts in the metrics and the
     /// events, and the fault to report comes back, the safe-output failure included.
     fn apply_fault(&mut self, error: RuntimeError, decision: FaultDecision) -> RuntimeError {
-        self.apply_fault_at(error, FaultSite::NONE, decision)
+        self.apply_fault_at(error, FaultSite::None, decision)
     }
 
-    /// Where the program raised the fault that ended its last scan: the statement of the kernel's
-    /// record and its POU (specification 34 MEM-05), none for a fault from outside the program.
+    /// Where the program raised the fault that ended its last scan (specification 34 MEM-05).
     fn program_fault_site(&self) -> FaultSite {
-        match (self.cycle.last_fault_site(), self.cycle.variables_memory()) {
-            (Some((code, statement)), Some(memory)) => {
-                fault_site(&memory.image(), code, statement, self.cycle.generation())
-            }
-            _ => FaultSite::NONE,
-        }
+        self.cycle
+            .variables_memory()
+            .map_or(FaultSite::None, |memory| {
+                let raised = self.cycle.raised_fault();
+                fault_site(&memory.image(), raised, self.cycle.generation())
+            })
     }
 
     /// [`Self::apply_fault`] for a fault that the program raised at `site`, which the fault's

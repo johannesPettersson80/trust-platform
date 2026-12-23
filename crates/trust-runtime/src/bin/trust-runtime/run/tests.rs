@@ -14,6 +14,9 @@ use trust_runtime::error::RuntimeError;
 use trust_runtime::harness::{SourceFile, TestHarness};
 use trust_runtime::io::IoDriver;
 use trust_runtime::value::{Duration, Value};
+use trust_runtime_core::fault::LibraryPart;
+use trust_runtime_core::native::fault_place::FaultPlace;
+use trust_runtime_services::events::NamedPlace;
 
 #[path = "tests/console_stop.rs"]
 mod console_stop;
@@ -1405,11 +1408,11 @@ fn a_runtime_fault_line_names_where_the_program_faulted() {
     let placed = runtime_fault_fields(
         String::from("division by zero"),
         5_000,
-        Some(trust_runtime_services::events::NamedPlace {
-            pou: String::from("Main"),
-            file: String::from("src/Main.st"),
+        Some(NamedPlace::from(FaultPlace::Statement {
+            pou: "Main",
+            file: "src/Main.st",
             line: 17,
-        }),
+        })),
     );
     assert_eq!(
         placed,
@@ -1420,6 +1423,27 @@ fn a_runtime_fault_line_names_where_the_program_faulted() {
             "pou": "Main",
             "file": "src/Main.st",
             "line": 17,
+        })
+    );
+    // A fault of library code, here of the exchange of Comm's family sockets at the TcpClient
+    // Main.Client, is named by its library, family, part, block and instance.
+    let library = FaultPlace::Library {
+        library: "Comm",
+        family: "sockets",
+        part: LibraryPart::Exchange,
+        instance: Some(("TcpClient", "Main.Client")),
+    };
+    assert_eq!(
+        runtime_fault_fields(String::from("division by zero"), 7, Some(library.into())),
+        serde_json::json!({
+            "event_id": "TRUST-RT-FAULT-001",
+            "error": "division by zero",
+            "time_ms": 7,
+            "library": "Comm",
+            "family": "sockets",
+            "part": "exchange",
+            "block": "TcpClient",
+            "instance": "Main.Client",
         })
     );
     let unplaced = runtime_fault_fields(String::from("watchdog timeout"), 3, None);
@@ -1437,30 +1461,29 @@ fn a_runtime_fault_line_names_where_the_program_faulted() {
 fn the_run_log_asks_the_control_state_for_a_faults_place_once_it_exists() {
     // Specification 11, the fault entry: the place comes from the program that runs, which the
     // control state holds once it exists. Before that, and for a fault from outside the program
-    // (`FaultSite::NONE`), the logger names none; after it, the logger names what the lookup
+    // (`FaultSite::None`), the logger names none; after it, the logger names what the lookup
     // names, for every clone. Catches a logger that never asks, one that asks for a fault from
     // outside the program, and a clone that does not share the lookup.
     use trust_runtime_core::fault::FaultSite;
     use trust_runtime_core::memory::Generation;
     let logger = RuntimeLogger::new(trust_runtime_core::deployment::LogLevel::Info);
     let clone = logger.clone();
-    let site = FaultSite {
+    let site = FaultSite::Statement {
         pou: 0,
         statement: 3,
         generation: Generation(2),
     };
-    assert_eq!(clone.fault_place(site), None);
-    logger.locate(FaultPlaces(Arc::new(|site: FaultSite| {
-        (site.statement == 3).then(|| trust_runtime_services::events::NamedPlace {
-            pou: String::from("Main"),
-            file: String::from("src/Main.st"),
+    let place = || {
+        NamedPlace::from(FaultPlace::Statement {
+            pou: "Main",
+            file: "src/Main.st",
             line: 17,
         })
+    };
+    assert_eq!(clone.fault_place(site), None);
+    logger.locate(FaultPlaces(Arc::new(move |asked: FaultSite| {
+        (asked == site).then(place)
     })));
-    let named = clone.fault_place(site).expect("the place of statement 3");
-    assert_eq!(
-        (named.pou.as_str(), named.file.as_str(), named.line),
-        ("Main", "src/Main.st", 17)
-    );
-    assert_eq!(clone.fault_place(FaultSite::NONE), None);
+    assert_eq!(clone.fault_place(site), Some(place()));
+    assert_eq!(clone.fault_place(FaultSite::None), None);
 }

@@ -3,12 +3,14 @@
 //! `ARRAY[*] OF BYTE` reference names (specification 49 §11).
 
 use alloc::string::String;
+use alloc::vec;
 use alloc::vec::Vec;
+use core::fmt::{self, Write};
 
-use super::{indices_text, kind, unaliased, ArrayShape, Located, MAX_DEPTH};
+use super::{element_count, kind, unaliased, Located, MAX_DEPTH};
 use crate::error::RuntimeError;
 use crate::native::image::{Image, SymbolRecord, NONE};
-use crate::native::memory::Place;
+use crate::native::memory::{write_type_name, Place};
 use crate::native::values::{damaged, Types};
 
 /// The path of the variable, member or element at `at`, which
@@ -23,7 +25,9 @@ use crate::native::values::{damaged, Types};
 pub fn path_of(image: &Image<'_>, at: &Located) -> Result<Option<String>, RuntimeError> {
     let types = Types::of(image)?;
     let same = |node: &Located| same_type(&types, node.type_index, at.type_index);
-    Ok(first_at(image, &types, at.place, &same)?.map(|(path, _)| path))
+    let mut path = String::new();
+    let found = first_at(image, &types, at.place, &same, &mut path)?;
+    Ok(found.map(|_| path))
 }
 
 /// The array of `BYTE` elements that starts at `offset` of area `area` and holds `extent` bytes,
@@ -40,6 +44,24 @@ pub fn byte_array_at(
     offset: u32,
     extent: u32,
 ) -> Result<Option<(String, Located)>, RuntimeError> {
+    let mut path = String::new();
+    let found = write_byte_array_path(image, area, offset, extent, &mut path)?;
+    Ok(found.map(|at| (path, at)))
+}
+
+/// The array that [`byte_array_at`] finds, its path written into `path` in place of what stood
+/// there. A `path` with room for the longest one ([`longest_names`]) makes it allocate nothing.
+///
+/// # Errors
+///
+/// As [`byte_array_at`].
+pub(crate) fn write_byte_array_path(
+    image: &Image<'_>,
+    area: u8,
+    offset: u32,
+    extent: u32,
+    path: &mut String,
+) -> Result<Option<Located>, RuntimeError> {
     let types = Types::of(image)?;
     let bytes = |node: &Located| -> Result<bool, RuntimeError> {
         let (_, record) = unaliased(&types, node.type_index)?;
@@ -49,18 +71,19 @@ pub fn byte_array_at(
         let (element, _) = types.array(&record)?;
         Ok(unaliased(&types, element)?.1.kind == kind::BYTE)
     };
-    first_at(image, &types, Place::Area { area, offset }, &bytes)
+    first_at(image, &types, Place::Area { area, offset }, &bytes, path)
 }
 
-/// The first variable, member or element at `place` that `wanted` takes, with its path, searched
-/// from the symbols whose variables hold the place, the innermost first: a member's own symbol
-/// before its instance's and its program's.
+/// The first variable, member or element at `place` that `wanted` takes, its path written into
+/// `path`, searched from the symbols whose variables hold the place, the innermost first: a member's
+/// own symbol before its instance's and its program's.
 fn first_at(
     image: &Image<'_>,
     types: &Types<'_>,
     place: Place,
     wanted: &dyn Fn(&Located) -> Result<bool, RuntimeError>,
-) -> Result<Option<(String, Located)>, RuntimeError> {
+    path: &mut String,
+) -> Result<Option<Located>, RuntimeError> {
     let Place::Area { area, offset } = place else {
         return Ok(None);
     };
@@ -70,17 +93,24 @@ fn first_at(
     let symbols = image
         .table::<SymbolRecord>()
         .map_err(|_| damaged("symbol table"))?;
-    let mut holders: Vec<SymbolRecord> = symbols
-        .iter()
-        .filter(|symbol| {
-            symbol.area == area
-                && symbol.type_index != NONE
-                && offset >= symbol.offset
-                && offset - symbol.offset < symbol.size.max(1)
-        })
-        .collect();
-    holders.sort_by_key(|symbol| symbol.size);
-    for symbol in holders {
+    // A list of the holders would allocate: each next one is looked up in the table.
+    let next_holder = |searched: Option<(u32, usize)>| {
+        symbols
+            .iter()
+            .enumerate()
+            .filter(|(_, symbol)| {
+                symbol.area == area
+                    && symbol.type_index != NONE
+                    && offset >= symbol.offset
+                    && offset - symbol.offset < symbol.size.max(1)
+            })
+            .map(|(number, symbol)| ((symbol.size, number), symbol))
+            .filter(|&(order, _)| Some(order) > searched)
+            .min_by_key(|&(order, _)| order)
+    };
+    let mut searched = None;
+    while let Some((order, symbol)) = next_holder(searched) {
+        searched = Some(order);
         let Some(name) = image.string(symbol.display) else {
             continue;
         };
@@ -91,29 +121,31 @@ fn first_at(
             },
             type_index: symbol.type_index,
         };
-        if let Some(found) = descend(types, start, String::from(name), place, wanted, 0)? {
+        path.clear();
+        path.push_str(name);
+        if let Some(found) = descend(types, start, path, place, wanted, 0)? {
             return Ok(Some(found));
         }
     }
     Ok(None)
 }
 
-/// The path from `current`, named `path`, down to the first variable at `target` that `wanted`
-/// takes, through the members and elements that hold the place, with where it lies; `None` when
-/// none reaches it.
+/// The first variable at `target` that `wanted` takes, from `current`, named `path`, down through
+/// the members and elements that hold the place: `path` is then its path. `None` when none reaches
+/// it, with `path` left longer.
 fn descend(
     types: &Types<'_>,
     current: Located,
-    path: String,
+    path: &mut String,
     target: Place,
     wanted: &dyn Fn(&Located) -> Result<bool, RuntimeError>,
     depth: usize,
-) -> Result<Option<(String, Located)>, RuntimeError> {
+) -> Result<Option<Located>, RuntimeError> {
     if depth > MAX_DEPTH {
         return Ok(None);
     }
     if current.place == target && wanted(&current)? {
-        return Ok(Some((path, current)));
+        return Ok(Some(current));
     }
     let (Place::Area { offset: from, .. }, Place::Area { offset: to, .. }) =
         (current.place, target)
@@ -126,6 +158,7 @@ fn descend(
     let (_, record) = unaliased(types, current.type_index)?;
     match record.kind {
         kind::STRUCT | kind::UNION | kind::FUNCTION_BLOCK | kind::CLASS | kind::PROGRAM => {
+            let own = path.len();
             for detail in types.members(&record)? {
                 let name = types.string(detail.name)?;
                 let width = types.get(detail.type_index)?.size;
@@ -139,10 +172,10 @@ fn descend(
                     place: current.place.at(detail.offset),
                     type_index: detail.type_index,
                 };
-                let mut named = path.clone();
-                named.push('.');
-                named.push_str(name);
-                if let Some(found) = descend(types, member, named, target, wanted, depth + 1)? {
+                path.truncate(own);
+                path.push('.');
+                path.push_str(name);
+                if let Some(found) = descend(types, member, path, target, wanted, depth + 1)? {
                     return Ok(Some(found));
                 }
             }
@@ -150,31 +183,127 @@ fn descend(
         }
         kind::ARRAY => {
             let (element, dimensions) = types.array(&record)?;
-            let shape = ArrayShape {
-                element,
-                dimensions: dimensions.collect(),
-                stride: types.get(element)?.size,
-            };
-            if shape.stride == 0 {
+            let stride = types.get(element)?.size;
+            if stride == 0 {
                 return Ok(None);
             }
-            let position =
-                usize::try_from(within / shape.stride).map_err(|_| RuntimeError::Overflow)?;
-            if position >= shape.count() {
+            let position = usize::try_from(within / stride).map_err(|_| RuntimeError::Overflow)?;
+            let count = element_count(dimensions.clone());
+            if position >= count {
                 return Ok(None);
             }
             let item = Located {
-                place: current.place.at(within / shape.stride * shape.stride),
+                place: current.place.at(within / stride * stride),
                 type_index: element,
             };
-            let mut named = path;
-            named.push('[');
-            named.push_str(&indices_text(&shape.indices(position)));
-            named.push(']');
-            descend(types, item, named, target, wanted, depth + 1)
+            // A text in memory takes every write.
+            let _ = write_indices(path, dimensions, count, position);
+            descend(types, item, path, target, wanted, depth + 1)
         }
         _ => Ok(None),
     }
+}
+
+/// Appends the indices of the element at `position` of the `count` elements of an array, such as
+/// `[1,2]`: the last dimension moves fastest.
+fn write_indices(
+    path: &mut String,
+    dimensions: impl Iterator<Item = (i64, i64)>,
+    count: usize,
+    position: usize,
+) -> fmt::Result {
+    // The elements between two indices of the dimension, one after the last.
+    let (mut between, mut rest) = (count, position);
+    let mut before = '[';
+    for (lower, upper) in dimensions {
+        between /= element_count([(lower, upper)].into_iter());
+        let index = i64::try_from(rest / between).unwrap_or(0);
+        rest %= between;
+        write!(path, "{before}{}", lower.saturating_add(index))?;
+        before = ',';
+    }
+    path.write_char(']')
+}
+
+/// The bytes that the longest path of the program of `image` takes, as [`path_of`] gives one or as a
+/// member of an instance has one (specification 44 NX-24), and its longest type name, as
+/// [`type_name`](crate::native::memory::type_name) gives one.
+///
+/// # Errors
+///
+/// [`RuntimeError::InvalidBundle`] for tables that do not read.
+pub(crate) fn longest_names(image: &Image<'_>) -> Result<(usize, usize), RuntimeError> {
+    let types = Types::of(image)?;
+    let symbols = image
+        .table::<SymbolRecord>()
+        .map_err(|_| damaged("symbol table"))?;
+    let below = longest_below(&types)?;
+    let mut path = 0;
+    for symbol in symbols.iter().filter(|symbol| symbol.type_index != NONE) {
+        let own = image.string(symbol.display).map_or(0, str::len);
+        let (index, _) = unaliased(&types, symbol.type_index)?;
+        path = path.max(own + below[index as usize]);
+    }
+    let type_name = |index| written(|to| write_type_name(image, index, to));
+    Ok((path, (0..types.len()).map(type_name).max().unwrap_or(0)))
+}
+
+/// For each type, the bytes that the longest path of a member or an element of a variable of that type
+/// adds to the variable's own: 0 for a type without any. The deepest path has [`MAX_DEPTH`] steps to an
+/// instance and one to its member (specification 44 NX-24).
+fn longest_below(types: &Types<'_>) -> Result<Vec<usize>, RuntimeError> {
+    let mut longest = vec![0; types.len() as usize];
+    // Each round adds the paths of one step more, whatever the types' order in the table. The bound ends
+    // it for a type that holds itself, which has longer ones in every round.
+    for _ in 0..=MAX_DEPTH {
+        let one_step_more = (0..types.len()).map(|index| step_below(types, index, &longest));
+        let one_step_more = one_step_more.collect::<Result<Vec<_>, _>>()?;
+        if one_step_more == longest {
+            break;
+        }
+        longest = one_step_more;
+    }
+    Ok(longest)
+}
+
+/// The bytes that one step from a variable of type `index`, and from there the longest path that
+/// `below` has for the member's or element's type, add to the variable's own path.
+fn step_below(types: &Types<'_>, index: u32, below: &[usize]) -> Result<usize, RuntimeError> {
+    let record = types.get(index)?;
+    let of_type = |index| unaliased(types, index).map(|(index, _)| below[index as usize]);
+    let mut longest = 0;
+    match record.kind {
+        kind::STRUCT | kind::UNION | kind::FUNCTION_BLOCK | kind::CLASS | kind::PROGRAM => {
+            for detail in types.members(&record)? {
+                let name = 1 + types.string(detail.name)?.len();
+                longest = longest.max(name + of_type(detail.type_index)?);
+            }
+        }
+        kind::ARRAY => {
+            let (element, dimensions) = types.array(&record)?;
+            // No index between two bounds takes more digits than both.
+            let digits = |index: i64| written(|to| write!(to, "{index}"));
+            let indices = dimensions.map(|(lower, upper)| 1 + digits(lower).max(digits(upper)));
+            longest = 1 + indices.sum::<usize>() + of_type(element)?;
+        }
+        _ => {}
+    }
+    Ok(longest)
+}
+
+/// The bytes that `write` writes.
+fn written(write: impl FnOnce(&mut dyn fmt::Write) -> fmt::Result) -> usize {
+    struct Count(usize);
+    impl fmt::Write for Count {
+        fn write_str(&mut self, text: &str) -> fmt::Result {
+            self.0 += text.len();
+            Ok(())
+        }
+    }
+    let mut count = Count(0);
+    // A counter takes every write.
+    let _ = write(&mut count);
+    count.0
 }
 
 /// Whether the types `left` and `right` are one type, through their aliases.

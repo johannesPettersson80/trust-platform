@@ -681,6 +681,7 @@ fn a_trace_of_an_image_has_its_layout_and_another_images_has_not() {
         symbols: section(SectionId::Symbols),
         types: section(SectionId::Types),
         strings: section(SectionId::Strings),
+        library: None,
     };
     assert!(same_layout(&tables, &image));
     let other = image_with(0, 100, 50, device.target, output_bit(), 4, 0);

@@ -4075,6 +4075,7 @@ Additional modernization and Rust design sources consulted on 9 October 2026:
 | 0.92 | 18 December 2026 | Section 9 of the deployment record: the crates of the selected libraries count too, with the checksums of the build's lock (specification 48 RU-92). |
 | 0.93 | 18 December 2026 | The needs (specification 52 RC-41 to RC-43, step 2): the deployment record's version 5 with section 11, the requirements; admission step 5 checks them against the device's components, which its descriptor holds; Appendix H.3 holds RC-41's catalogue, the ESP32-C6 with `gpio`; decided under the owner's delegation of that day. |
 | 0.94 | 22 December 2026 | §11.2, §5.1.1: the checks of an install in the order of specification 44 §10.2: the program image with its memory figure before its retained values, so that a program that the device cannot run is refused for that. The text still described the dry run of the bytecode engine, which built the new program and ran its warm start; a compiled program's image is compared with the retained values where it lies. |
+| 0.95 | 23 December 2026 | Appendix D.2: the C6's RAM code names the functions of the resource loop's supervision that a scan runs, not its module: a stop, a start, a restart and a fault's report run from flash. |
 
 Version 0.8 divides aggregate Scope A into A1–A4, with one final batch per explicitly
 bounded scope, and adds the implementation checklist/current-checkpoint pointer.
@@ -4497,10 +4498,12 @@ board by two M0 probes on 15 October 2026 before any firmware was written.
   of the scan path whose types no control-path code takes as arguments; the C6's own GPIO type is
   an argument of every method of the resource loop, so the two GPIO methods a scan calls run from
   RAM by esp-hal's `#[ram]` instead of a pattern, which had drawn 8.9 KB of the runner's control
-  path into RAM (checklist G217, 18 November 2026). The control path, the runner's stepped scans
-  and debug reads (`runner::stepping`) and its program (`runner::program`), runs from flash, and
-  `build-firmware esp32c6` refuses an image whose control path lies in RAM, judged by each
-  function's own module. The
+  path into RAM (checklist G217, 18 November 2026). The loop's supervision (`runner::supervision`) is
+  listed by function, a boundary and its scan: a stop, a start, a restart and a fault's report, which
+  the module holds too, run between scans and from flash (6.1 KB, 23 December 2026). The control
+  path, the runner's stepped scans and debug reads (`runner::stepping`) and its program
+  (`runner::program`), runs from flash, and `build-firmware esp32c6` refuses an image whose control
+  path lies in RAM, judged by each function's own module. The
   standard functions and function blocks, REAL to text, string semantics, value display, date and
   time and sorting run from flash (57,500 bytes moved on 19 October 2026), so that the radio's RAM
   fits (checklist L3). Measured on the C6 with the perf bench program, the move costs 1.5 ms of its

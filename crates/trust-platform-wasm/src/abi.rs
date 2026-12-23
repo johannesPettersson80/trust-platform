@@ -7,7 +7,7 @@
 //! interface's contract the host reads or writes only those bytes, only during the call, and never
 //! calls the instance from inside an import.
 
-use trust_plc_abi::kernel::Entry;
+use trust_plc_abi::kernel::{Entry, LibEntry};
 
 #[link(wasm_import_module = "trust")]
 unsafe extern "C" {
@@ -166,6 +166,13 @@ pub(crate) fn table_entry(slot: u32) -> Entry {
     // stays installed until the module is unbound, after its program and every copy of the entry
     // are dropped.
     unsafe { Entry::from_address(core::ptr::without_provenance(slot as usize)) }
+}
+
+/// [`table_entry`] for an entry of library code (specification 44 §5.4, kinds 10 to 12).
+pub(crate) fn library_table_entry(slot: u32) -> LibEntry {
+    // SAFETY: as for `table_entry`: an entry of library code has the same type, `(i32) -> i32`
+    // (specification 44 NX-25).
+    unsafe { LibEntry::from_address(core::ptr::without_provenance(slot as usize)) }
 }
 
 /// `trust_interface_version`.

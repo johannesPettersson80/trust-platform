@@ -1,16 +1,18 @@
 //! What a replay of a cycle trace needs from the trace and from the build that replays it
 //! (specification 48 RU-60): the recorded tasks' names, whether the build lays its memory out as
 //! the recorded program did, the recorded program's image and memory that another build carries
-//! its values from, and the located outputs whose bytes differ after a cycle.
+//! its values from, a recorded fault of library code as the build raises it again, and the located
+//! outputs whose bytes differ after a cycle.
 
 use alloc::format;
 use alloc::string::{String, ToString};
 use alloc::vec::Vec;
 use smol_str::SmolStr;
 
-use super::{section, ImageTables, IoArea, Located, Trace, TraceError};
+use super::{section, CycleFault, CycleFaultSite, ImageTables, IoArea, Located, Trace, TraceError};
 use crate::error::RuntimeError;
 use crate::io_address::IoAddress;
+use crate::native::fault_place::{recorded_library_fault, RaisedFault};
 use crate::native::image::{
     EntryRecord, FileRecord, Image, ImageWriter, MemoryFigure, Record, RetainRecord, SectionId,
     StmtRecord, Target, TaskRecord, TABLE_PREFIX_BYTES,
@@ -61,8 +63,60 @@ pub fn same_layout(tables: &ImageTables, image: &Image<'_>) -> bool {
         && tables.types == image.section_bytes(SectionId::Types)
 }
 
+/// A fault of library code that ended a recorded cycle, as the build that replays the cycle raises it
+/// again (RU-60, "A cycle that a library fault ended").
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ReplayedFault {
+    /// The error that ends the cycle.
+    pub error: RuntimeError,
+    /// The fault in the build's own records: its code and its place by the build's tables, or none when
+    /// they number the library code otherwise.
+    pub raised: RaisedFault,
+}
+
+/// The fault `fault` of a recorded cycle, when library code raised it, for the build of `image`: it has
+/// a place there when the build's tables of library code, with the types and the names that they refer
+/// to, equal the trace's, `tables`, byte for byte.
+#[must_use]
+pub fn replayed_fault(
+    fault: &CycleFault,
+    tables: &ImageTables,
+    image: &Image<'_>,
+) -> Option<ReplayedFault> {
+    let CycleFaultSite::Library {
+        part,
+        family,
+        instance,
+    } = fault.site
+    else {
+        return None;
+    };
+    let same = |recorded: &[u8], id| recorded == image.section_bytes(id);
+    let same_library = tables.library.as_ref().is_some_and(|library| {
+        same(&library.families, SectionId::Families)
+            && same(&library.kinds, SectionId::Kinds)
+            && same(&library.instances, SectionId::Instances)
+            && same(&tables.types, SectionId::Types)
+            && same(&tables.strings, SectionId::Strings)
+    });
+    Some(ReplayedFault {
+        error: recorded_library_fault(fault.code),
+        raised: if same_library {
+            RaisedFault::Library {
+                code: fault.code,
+                part,
+                family,
+                instance: (instance != u32::MAX).then_some(instance),
+            }
+        } else {
+            RaisedFault::None
+        },
+    })
+}
+
 /// The recorded program's image, put together from the trace's tables (Appendix C, C.2): its area,
-/// task, I/O binding, symbol and type tables and its string pool, with no module, and empty entry,
+/// task, I/O binding, symbol and type tables, its string pool and, in a trace of version 2, the tables
+/// of its library code, by which a library fault is named, with no module, and empty entry,
 /// statement, retain and file tables, no starting memory and an empty memory figure, which an image
 /// must hold (specification 44 §5.3) and which reading the memory does not use. A replay reads the
 /// recorded memory by it, and a build whose memory is laid out otherwise carries its values from
@@ -87,6 +141,11 @@ pub fn recorded_image(trace: &Trace) -> Result<Vec<u8>, TraceError> {
         (SectionId::Strings, &tables.strings),
     ] {
         writer.section(id, bytes.clone());
+    }
+    if let Some(library) = &tables.library {
+        writer.section(SectionId::Families, library.families.clone());
+        writer.section(SectionId::Kinds, library.kinds.clone());
+        writer.section(SectionId::Instances, library.instances.clone());
     }
     writer.table::<EntryRecord>(&[], &[]);
     writer.section(SectionId::Init, Vec::new());

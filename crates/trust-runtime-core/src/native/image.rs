@@ -600,6 +600,29 @@ pub struct Table<'a, R> {
 }
 
 impl<'a, R: Record + 'a> Table<'a, R> {
+    /// The table that `section`, the bytes of its section, holds.
+    ///
+    /// # Errors
+    ///
+    /// [`ImageError::Table`] when the count's records do not fit the section.
+    pub fn of_section(section: &'a [u8]) -> Result<Self, ImageError> {
+        let refused = ImageError::Table(R::SECTION);
+        if section.len() < TABLE_PREFIX_BYTES {
+            return Err(refused);
+        }
+        let count = u32_at(section, 0);
+        let end = usize::try_from(count)
+            .ok()
+            .and_then(|count| count.checked_mul(R::BYTES))
+            .and_then(|records| records.checked_add(TABLE_PREFIX_BYTES))
+            .ok_or(refused)?;
+        Ok(Self {
+            records: section.get(TABLE_PREFIX_BYTES..end).ok_or(refused)?,
+            count,
+            record: PhantomData,
+        })
+    }
+
     /// The number of records.
     #[must_use]
     pub fn len(&self) -> u32 {
@@ -796,22 +819,8 @@ impl<'a> Image<'a> {
     /// # Errors
     ///
     /// [`ImageError::Table`] when the count's records do not fit the section.
-    pub fn table<R: Record>(&self) -> Result<Table<'a, R>, ImageError> {
-        let bytes = self.section_bytes(R::SECTION);
-        let count = u32_at(bytes, 0);
-        let end = usize::try_from(count)
-            .ok()
-            .and_then(|count| count.checked_mul(R::BYTES))
-            .and_then(|records| records.checked_add(TABLE_PREFIX_BYTES))
-            .ok_or(ImageError::Table(R::SECTION))?;
-        if bytes.len() < TABLE_PREFIX_BYTES || end > bytes.len() {
-            return Err(ImageError::Table(R::SECTION));
-        }
-        Ok(Table {
-            records: bytes.get(TABLE_PREFIX_BYTES..end).unwrap_or(&[]),
-            count,
-            record: PhantomData,
-        })
+    pub fn table<R: Record + 'a>(&self) -> Result<Table<'a, R>, ImageError> {
+        Table::of_section(self.section_bytes(R::SECTION))
     }
 
     /// The `RESOURCE` name the program's `CONFIGURATION` declares; `None` when it declares none

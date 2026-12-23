@@ -13,9 +13,11 @@ use trust_runtime_core::error::RuntimeError;
 use trust_runtime_core::io_address::IoAddress;
 use trust_runtime_core::io_image::FlatImages;
 use trust_runtime_core::memory::Generation;
+use trust_runtime_core::native::fault_place::RaisedFault;
 use trust_runtime_core::native::tool::MethodCallError;
 use trust_runtime_core::ports::{MonotonicInstant, TimeSpan};
 use trust_runtime_core::retain::{RestartMode, RetainApplyEvent};
+use trust_runtime_core::trace::replay::ReplayedFault;
 use trust_runtime_core::value::{Duration, Value};
 use trust_runtime_core::watchdog::{FaultPolicy, WatchdogPolicy};
 
@@ -145,8 +147,10 @@ pub trait ResourceCycle {
     /// Runs one scan of a replay at logical time `now` (specification 48 RU-60): as
     /// [`Self::run_scan`], with the trace's input image `inputs`, the bytes both images have, in
     /// place of the drivers' read, and exactly the recorded cycle's task `activations` (each a task's
-    /// index and logical time) in place of the tasks due. The default refuses: a cycle replays when
-    /// it implements this.
+    /// index and logical time) in place of the tasks due. It runs no library code, and raises `fault`,
+    /// the recorded fault of library code that ended the cycle, where the runtime raised it: at the
+    /// exchange point, so that no task runs; [`Self::raised_fault`] then gives its place. The default
+    /// refuses: a cycle replays when it implements this.
     ///
     /// # Errors
     ///
@@ -157,9 +161,10 @@ pub trait ResourceCycle {
         now: Duration,
         activations: &[(usize, Duration)],
         inputs: &[u8],
+        fault: Option<&ReplayedFault>,
         observer: &mut dyn CycleHooks,
     ) -> Result<(), RuntimeError> {
-        let _ = (now, activations, inputs, observer);
+        let _ = (now, activations, inputs, fault, observer);
         Err(RuntimeError::InvalidExecutionState)
     }
 
@@ -331,10 +336,10 @@ pub trait ResourceCycle {
         None
     }
 
-    /// The code and the statement of the record of the last fault the program raised
-    /// (specification 44 §8.6), which a cycle trace keeps with a faulted scan; none for a cycle
-    /// without a compiled program. The default has none.
-    fn last_fault_site(&self) -> Option<(u32, u32)> {
-        None
+    /// The fault that the program raised in its last scan or call (specification 44 §8.6, NX-32),
+    /// which the runtime's fault record and a cycle trace name; none for a cycle without a compiled
+    /// program. The default has none.
+    fn raised_fault(&self) -> RaisedFault {
+        RaisedFault::None
     }
 }

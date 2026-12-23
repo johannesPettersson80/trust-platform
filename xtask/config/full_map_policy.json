@@ -4332,19 +4332,27 @@
       },
       {
         "path": "crates/trust-plc-abi/src/kernel.rs",
-        "line": 293,
-        "owner": "native execution (specification 44)",
-        "invariant": "out is the module's own aligned i64, which it holds for the call (module::wall_clock); null is refused before.",
-        "test_evidence": "cargo test -p trust-plc-abi; cargo test -p trust-runtime --lib runtime_clock_source (CURRENT_DT on this computer's wall clock).",
-        "review_date": "2026-10-25"
-      },
-      {
-        "path": "crates/trust-plc-abi/src/kernel.rs",
         "line": 180,
         "owner": "native execution (specification 44)",
         "invariant": "out is the module's own aligned f64, which it holds for the call (module::read_real); null is refused before.",
         "test_evidence": "cargo test -p trust-plc-abi (layouts, views, budget, breakpoint stop, fault records); every generated module runs through these sites in the pasteurizer runs of specification 44 \u00a714.1.",
         "review_date": "2026-10-22"
+      },
+      {
+        "path": "crates/trust-plc-abi/src/kernel.rs",
+        "line": 248,
+        "owner": "native execution (specification 44)",
+        "invariant": "out is the module's own aligned i64, which it holds for the call (module::clock); null is refused before.",
+        "test_evidence": "cargo test -p trust-plc-abi (a_debug_image_notes_a_rust_pou_call_in_the_record_of_its_number); cargo test -p trust-runtime --test native_rust_budget.",
+        "review_date": "2026-11-18"
+      },
+      {
+        "path": "crates/trust-plc-abi/src/kernel.rs",
+        "line": 293,
+        "owner": "native execution (specification 44)",
+        "invariant": "out is the module's own aligned i64, which it holds for the call (module::wall_clock); null is refused before.",
+        "test_evidence": "cargo test -p trust-plc-abi; cargo test -p trust-runtime --lib runtime_clock_source (CURRENT_DT on this computer's wall clock).",
+        "review_date": "2026-10-25"
       },
       {
         "path": "crates/trust-plc-abi/src/kernel.rs",
@@ -4356,7 +4364,7 @@
       },
       {
         "path": "crates/trust-plc-abi/src/kernel.rs",
-        "line": 335,
+        "line": 333,
         "owner": "native execution (specification 44)",
         "invariant": "The module is executable and unchanged as the caller of InPlace::new promised, and offset is checked inside the module.",
         "test_evidence": "cargo test -p trust-plc-abi (layouts, views, budget, breakpoint stop, fault records); every generated module runs through these sites in the pasteurizer runs of specification 44 \u00a714.1.",
@@ -4364,7 +4372,15 @@
       },
       {
         "path": "crates/trust-plc-abi/src/kernel.rs",
-        "line": 375,
+        "line": 343,
+        "owner": "native execution (specification 44)",
+        "invariant": "The module is executable and unchanged as the caller of InPlace::new promised, and offset is checked inside the module; the kernel asks only for the offsets of the entries of kinds 10 to 12 of an admitted image (specification 44 \u00a75.4, NX-34).",
+        "test_evidence": "cargo test -p trust-plc-abi --lib library (a call of each function through the ABI, null pointers, a call outside an entry); cargo test -p trust-runtime-core --lib library_code.",
+        "review_date": "2026-12-22"
+      },
+      {
+        "path": "crates/trust-plc-abi/src/kernel.rs",
+        "line": 386,
         "owner": "native execution (specification 44)",
         "invariant": "A computer kernel's executable mapping holds an admitted module's code copied in before the mapping was made executable and never written after; offset is checked inside the mapping, and the program keeps the mapping alive as long as its entries.",
         "test_evidence": "cargo test -p trust-plc-abi (layouts, views, budget, breakpoint stop, fault records); every generated module runs through these sites in the pasteurizer runs of specification 44 \u00a714.1.",
@@ -4372,11 +4388,11 @@
       },
       {
         "path": "crates/trust-plc-abi/src/kernel.rs",
-        "line": 248,
+        "line": 397,
         "owner": "native execution (specification 44)",
-        "invariant": "out is the module's own aligned i64, which it holds for the call (module::clock); null is refused before.",
-        "test_evidence": "cargo test -p trust-plc-abi (a_debug_image_notes_a_rust_pou_call_in_the_record_of_its_number); cargo test -p trust-runtime --test native_rust_budget.",
-        "review_date": "2026-11-18"
+        "invariant": "A computer kernel's executable mapping holds an admitted module's code copied in before the mapping was made executable and never written after; offset is checked inside it, and the kernel asks only for the offsets of the entries of kinds 10 to 12 of an admitted image (specification 44 \u00a75.4, NX-34).",
+        "test_evidence": "cargo test -p trust-plc-abi --lib library (a call of each function through the ABI, null pointers, a call outside an entry); cargo test -p trust-runtime-core --lib library_code.",
+        "review_date": "2026-12-22"
       },
       {
         "path": "crates/trust-plc-abi/src/kernel/library.rs",
@@ -4396,7 +4412,23 @@
       },
       {
         "path": "crates/trust-plc-abi/src/kernel/library.rs",
-        "line": 135,
+        "line": 92,
+        "owner": "native execution (specification 44)",
+        "invariant": "Only LibEntry::call calls an entry, with a pointer to its own context, which nothing else uses before the entry returns (specification 44 NX-25); the stand-in keeps no borrow past the call (x86-64, System V calling convention).",
+        "test_evidence": "cargo test -p trust-plc-abi --lib library (a call of each function through the ABI, null pointers, a call outside an entry); cargo test -p trust-runtime-core --lib library_code.",
+        "review_date": "2026-12-22"
+      },
+      {
+        "path": "crates/trust-plc-abi/src/kernel/library.rs",
+        "line": 101,
+        "owner": "native execution (specification 44)",
+        "invariant": "Only LibEntry::call calls an entry, with a pointer to its own context, which nothing else uses before the entry returns (specification 44 NX-25); the stand-in keeps no borrow past the call (every other CPU, C calling convention).",
+        "test_evidence": "cargo test -p trust-plc-abi --lib library (a call of each function through the ABI, null pointers, a call outside an entry); cargo test -p trust-runtime-core --lib library_code.",
+        "review_date": "2026-12-22"
+      },
+      {
+        "path": "crates/trust-plc-abi/src/kernel/library.rs",
+        "line": 165,
         "owner": "native execution (specification 44)",
         "invariant": "Library code calls the kernel's functions with the context of its own entry's call, which is valid for that call (specification 44 NX-25); null is refused before, and only the kernel's own pointer is read, which library code never writes.",
         "test_evidence": "cargo test -p trust-plc-abi --lib library (a call of each function through the ABI, null pointers, a call outside an entry); cargo test -p trust-runtime-core --lib library_code.",
@@ -4404,7 +4436,7 @@
       },
       {
         "path": "crates/trust-plc-abi/src/kernel/library.rs",
-        "line": 141,
+        "line": 171,
         "owner": "native execution (specification 44)",
         "invariant": "LibEntry::call puts a pointer to its own &mut dyn LibrarySink behind cx.kernel for the length of the entry's call and takes it away after it; one call of a family runs at a time (specification 44 NX-25), so nothing else reaches the sink meanwhile.",
         "test_evidence": "cargo test -p trust-plc-abi --lib library (a call of each function through the ABI, null pointers, a call outside an entry); cargo test -p trust-runtime-core --lib library_code.",
@@ -4412,7 +4444,7 @@
       },
       {
         "path": "crates/trust-plc-abi/src/kernel/library.rs",
-        "line": 155,
+        "line": 185,
         "owner": "native execution (specification 44)",
         "invariant": "Library code passes a borrow of its own len bytes for the length of the call (specification 44 NX-25; the SDK gives them as borrows); null with a length that is not 0 is refused before, and no caller keeps the slice past the call.",
         "test_evidence": "cargo test -p trust-plc-abi --lib library (a call of each function through the ABI, null pointers, a call outside an entry); cargo test -p trust-runtime-core --lib library_code.",
@@ -4420,7 +4452,7 @@
       },
       {
         "path": "crates/trust-plc-abi/src/kernel/library.rs",
-        "line": 169,
+        "line": 199,
         "owner": "native execution (specification 44)",
         "invariant": "Library code passes an exclusive borrow of its own len bytes for the length of the call (specification 44 NX-25); null with a length that is not 0 is refused before, and no caller keeps the slice past the call.",
         "test_evidence": "cargo test -p trust-plc-abi --lib library (a call of each function through the ABI, null pointers, a call outside an entry); cargo test -p trust-runtime-core --lib library_code.",
@@ -4428,7 +4460,7 @@
       },
       {
         "path": "crates/trust-plc-abi/src/kernel/library.rs",
-        "line": 177,
+        "line": 207,
         "owner": "native execution (specification 44)",
         "invariant": "out is null or library code's own aligned value, which it lends exclusively for the length of the call (specification 44 NX-25); no caller keeps the borrow past it.",
         "test_evidence": "cargo test -p trust-plc-abi --lib library (a call of each function through the ABI, null pointers, a call outside an entry); cargo test -p trust-runtime-core --lib library_code.",
@@ -4436,7 +4468,7 @@
       },
       {
         "path": "crates/trust-plc-abi/src/kernel/library.rs",
-        "line": 185,
+        "line": 215,
         "owner": "native execution (specification 44)",
         "invariant": "buffer is null or library code's own aligned Buffer, lent for the length of the call (specification 44 NX-25), and is copied at once.",
         "test_evidence": "cargo test -p trust-plc-abi --lib library (a call of each function through the ABI, null pointers, a call outside an entry); cargo test -p trust-runtime-core --lib library_code.",
@@ -4516,11 +4548,19 @@
       },
       {
         "path": "crates/trust-platform-esp32/src/hardware/code_region.rs",
-        "line": 179,
+        "line": 188,
         "owner": "native execution (specification 44)",
         "invariant": "The module lies in the program region, which the CPU executes, in a block the code owns (a copy, or an online change's image), unchanged since fence.i for as long as the program lives; offset is checked inside the module.",
         "test_evidence": "The pasteurizer changed online on ESP32-C6-DevKitC-1 (24 October 2026, N4 bench): the program region of the heap holds the installed module's copy and the change's image, whose module runs where it lies.",
         "review_date": "2026-10-24"
+      },
+      {
+        "path": "crates/trust-platform-esp32/src/hardware/code_region.rs",
+        "line": 197,
+        "owner": "native execution (specification 44)",
+        "invariant": "The module lies in the program region, which the CPU executes, in a block the code owns, unchanged since fence.i, and offset is checked inside it; the kernel asks only for the offsets of the entries of kinds 10 to 12 of an admitted image (specification 44 \u00a75.4, NX-34).",
+        "test_evidence": "cargo test -p trust-runtime-core --lib library_code (the entries by offset); the C6 build of the firmware (agent-check CHIPS). No device run yet: no release image carries library code before interface version 11.",
+        "review_date": "2026-12-22"
       },
       {
         "path": "crates/trust-platform-esp32/src/compiled_loader.rs",

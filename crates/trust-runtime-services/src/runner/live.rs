@@ -28,7 +28,7 @@ use trust_runtime_core::memory::{Generation, InstanceId, IoArea};
 use trust_runtime_core::native::program::RustPouReport;
 use trust_runtime_core::native::variables::{CompiledAccessPoint, CompiledVariables};
 use trust_runtime_core::ports::MonotonicClock;
-use trust_runtime_core::trace::ChangeSource;
+use trust_runtime_core::trace::{ChangeRef, ChangeSource};
 use trust_runtime_core::value::{Duration, Value};
 
 use super::state::Records;
@@ -403,9 +403,10 @@ impl<C: MonotonicClock> CycleHooks for LiveValuesHooks<'_, '_, C> {
     /// The Live Values of a compiled program reach its variables through the symbol table
     /// (specification 44 §13.3): the queued variable writes and the variable forces at the cycle
     /// start; the queued image writes, the variable forces again and the input and marker forces
-    /// after the drivers read the inputs; and the variable forces again, with the outputs held,
-    /// then the marker and output forces before the outputs reach the drivers (specification 10
-    /// §4.7, steps 2 and 6).
+    /// after the drivers read the inputs, and the forces once more when the program's library code
+    /// has written what it received; and the variable forces again, with the outputs held, then the
+    /// marker and output forces before the outputs reach the drivers (specification 10 §4.7, steps
+    /// 2 and 6).
     fn on_compiled_access(
         &mut self,
         point: CompiledAccessPoint,
@@ -447,6 +448,9 @@ impl<C: MonotonicClock> CycleHooks for LiveValuesHooks<'_, '_, C> {
                             self,
                         )?;
                     }
+                    CompiledAccessPoint::AfterExchange => {
+                        apply::compiled_after_links(&mut queues, generation, variables, now, self)?;
+                    }
                     // The task boundaries belong to the computer's services, not to Live Values.
                     CompiledAccessPoint::TaskStart(_) | CompiledAccessPoint::TaskEnd(_) => {}
                 }
@@ -463,12 +467,22 @@ impl<C: MonotonicClock> CycleHooks for LiveValuesHooks<'_, '_, C> {
             }
             // The input image as the scan samples it, once everything that writes it before the
             // program has.
-            CompiledAccessPoint::AfterInputs => {
+            CompiledAccessPoint::AfterExchange => {
                 self.traces.inputs(variables.input_image());
             }
             _ => {}
         }
         self.observer.on_compiled_access(point, now, variables)
+    }
+
+    fn records_changes(&self) -> bool {
+        self.traces.records()
+    }
+
+    /// What the program's library code wrote is a link's change of this cycle (specification 44
+    /// NX-26).
+    fn on_library_change(&mut self, change: &ChangeRef<'_>) {
+        self.traces.linked(change);
     }
 
     /// A debug image's Rust POU reports reach the loop's observer, which records them

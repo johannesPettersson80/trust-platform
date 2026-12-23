@@ -343,7 +343,7 @@ fn name_tables(writer: &mut ImageWriter, strings: &mut StringPool, debug: bool) 
 /// What the stand-in drivers saw: each output image they drove and each safe output image.
 #[derive(Default)]
 pub(super) struct Driven {
-    outputs: Vec<Vec<u8>>,
+    pub(super) outputs: Vec<Vec<u8>>,
     safe: Vec<Vec<u8>>,
 }
 
@@ -432,6 +432,21 @@ pub(super) fn cycle_with<'b>(
     let admitted = admit(bytes, &device).expect("the image is admitted");
     let program =
         NativeProgram::new(admitted, StandIn, &device, api).expect("the program is built");
+    started(program, safe_outputs)
+}
+
+/// A started cycle with its drivers' record and its clock.
+type Started<'i, K> = (
+    CompiledCycle<'i, Clock, Drivers, K>,
+    Rc<RefCell<Driven>>,
+    Rc<Cell<u64>>,
+);
+
+/// The cycle of `program`, started, with its drivers' record and its clock.
+pub(super) fn started<K: ModuleCode>(
+    program: NativeProgram<'_, K>,
+    safe_outputs: Vec<(IoAddress, Value)>,
+) -> Started<'_, K> {
     let driven = Rc::new(RefCell::new(Driven::default()));
     let time = Rc::new(Cell::new(0));
     let cycle = CompiledCycle::start(
@@ -569,7 +584,7 @@ fn live_values_reach_a_compiled_scan_at_the_cycle_start_after_the_inputs_and_bef
     assert_eq!(driven.borrow().outputs, [vec![0], vec![0b10], vec![0b10]]);
     assert_eq!(live.1, [vec![0], vec![0b10], vec![0b10]]);
     assert_eq!(cycle.program().value("MAIN.COUNT"), Some(Value::USInt(42)));
-    let last = &live.0[live.0.len() - 14..];
+    let last = &live.0[live.0.len() - 15..];
     assert_eq!(
         last,
         [
@@ -577,6 +592,7 @@ fn live_values_reach_a_compiled_scan_at_the_cycle_start_after_the_inputs_and_bef
             "access CycleStart",
             "BeforeInputSample",
             "access AfterInputs",
+            "access AfterExchange",
             "TaskStart(0)",
             "access TaskStart(Some(0))",
             "ProgramStart(0)",
@@ -639,15 +655,17 @@ fn a_task_boundary_writes_what_the_task_reads_and_what_its_outputs_publish() {
     assert_eq!(driven.borrow().outputs, [vec![0], vec![0], vec![0]]);
     assert_eq!(cycle.program().value("MAIN.COUNT"), Some(Value::USInt(43)));
     assert_eq!(
-        &boundaries.0[..10],
+        &boundaries.0[..12],
         [
             "CycleStart",
             "AfterInputs",
+            "AfterExchange",
             "TaskStart(Some(0))",
             "TaskEnd(Some(0))",
             "BeforeOutputs",
             "CycleStart",
             "AfterInputs",
+            "AfterExchange",
             "TaskStart(Some(0))",
             "TaskEnd(Some(0))",
             "BeforeOutputs",

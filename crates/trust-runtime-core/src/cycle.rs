@@ -3,8 +3,10 @@
 
 use crate::error::RuntimeError;
 use crate::io_image::FlatImages;
+use crate::native::library_code::Publication;
 use crate::native::program::RustPouReport;
 use crate::native::variables::{CompiledAccessPoint, CompiledVariables};
+use crate::trace::ChangeRef;
 use crate::value::Duration;
 
 /// A boundary of a scan at which a device's services act (specification 44 §8.7).
@@ -76,6 +78,23 @@ pub trait CycleHooks {
         _variables: &mut dyn CompiledVariables,
     ) -> Result<(), RuntimeError> {
         Ok(())
+    }
+
+    /// Whether a cycle trace records, so that [`Self::on_library_change`] gets what the program's
+    /// library code changes in the program (specification 44 NX-26). The default is no.
+    fn records_changes(&self) -> bool {
+        false
+    }
+
+    /// What library code has just changed in the program at this cycle's exchange point: changes
+    /// come in their order, also those before a fault that ends the point (specification 44 NX-32).
+    /// The default does nothing.
+    fn on_library_change(&mut self, _change: &ChangeRef<'_>) {}
+
+    /// Where this cycle's exchange point makes visible what the library code staged (specification
+    /// 44 NX-28). The default is nowhere.
+    fn publication(&mut self) -> Option<&mut dyn Publication> {
+        None
     }
 
     /// The first report of a newly built program's Rust POU records, before its POUs: they replace

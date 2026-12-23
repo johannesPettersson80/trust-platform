@@ -4,7 +4,8 @@
 use std::sync::{Arc, OnceLock};
 
 use trust_plc_abi::kernel::{
-    clock, wall_clock, with_clock, with_wall_clock, Entry, Executable, KernelClock, WallClock,
+    clock, wall_clock, with_clock, with_wall_clock, Entry, Executable, KernelClock, LibEntry,
+    WallClock,
 };
 use trust_plc_abi::{FaultCode, KernelApi};
 use trust_runtime_core::native::program::{
@@ -78,6 +79,10 @@ pub struct HostCode(Executable);
 impl ModuleCode for HostCode {
     fn entry(&self, offset: u32) -> Option<Entry> {
         self.0.entry(offset)
+    }
+
+    fn library_entry(&self, offset: u32) -> Option<LibEntry> {
+        self.0.library_entry(offset)
     }
 }
 

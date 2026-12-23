@@ -15,8 +15,8 @@ use serde_json::json;
 use sha2::{Digest, Sha256};
 use trust_runtime_core::native::image::{Image, StmtRecord, SymbolRecord};
 use trust_runtime_core::trace::{
-    Activation, Change, ChangeKind, ChangeSource, CycleFault, IoArea, Located, TraceEnd,
-    TraceOrigin,
+    Activation, Change, ChangeKind, ChangeSource, CycleFault, CycleFaultSite, IoArea, Located,
+    TraceEnd, TraceOrigin,
 };
 
 use simulator_support::{decoded, project_with, project_with_io, Simulator};
@@ -669,8 +669,10 @@ fn a_recording_ends_when_stopped_and_with_the_fault_of_its_last_cycle() {
         cycle.fault,
         Some(CycleFault {
             code: 1,
-            pou: u32::from(record.pou),
-            statement,
+            site: CycleFaultSite::Scan {
+                pou: u32::from(record.pou),
+                statement,
+            },
         })
     );
 

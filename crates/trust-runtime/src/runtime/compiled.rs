@@ -38,6 +38,7 @@ use trust_runtime_services::cycle_step::{StepOutcome, StepRefusal, StepRequest};
 use trust_runtime_services::runner::{
     CompiledCycle, CycleSettings, ResourceCycle, RetainSource, TaskDescriptor,
 };
+use trust_runtime_services::trace::session;
 
 use super::ads_subsystem::AdsSubsystem;
 use super::metrics_subsystem::MetricsSubsystem;
@@ -437,10 +438,13 @@ impl CompiledRuntime {
             flight: self.flight.as_mut(),
         };
         let mut result = match replay {
-            Some(replayed) => {
-                self.cycle
-                    .replay_scan(now, replayed.activations, replayed.inputs, &mut observer)
-            }
+            Some(replayed) => self.cycle.replay_scan(
+                now,
+                replayed.activations,
+                replayed.inputs,
+                replayed.fault,
+                &mut observer,
+            ),
             None => self.cycle.run_scan(now, deadline, &mut observer),
         };
         let task_runs = std::mem::take(&mut observer.task_runs);
@@ -448,8 +452,7 @@ impl CompiledRuntime {
         // (specification 48 RU-59).
         if result.is_err() && (self.trace.is_some() || self.flight.is_some()) {
             observer::take_readings(trace::recordings(&mut self.trace, &mut self.flight));
-            let fault = self.cycle.program().last_fault();
-            let fault = trace::cycle_fault(&self.image.image(), &fault);
+            let fault = session::cycle_fault(&self.image.image(), self.cycle.raised_fault());
             if let Some(session) = self.trace.as_mut() {
                 session.shared.recorder().end_cycle(Some(fault));
             }
@@ -746,17 +749,14 @@ impl CompiledRuntime {
 
     /// Latches `error`, applies `decision`'s output action and records the fault.
     fn apply_fault(&mut self, error: RuntimeError, decision: FaultDecision) -> RuntimeError {
-        self.apply_fault_at(error, FaultSite::NONE, decision)
+        self.apply_fault_at(error, FaultSite::None, decision)
     }
 
-    /// Where the program raised the fault that ended its last call: the statement of the kernel's
-    /// record and its POU (specification 34 MEM-05), none for a fault from outside the program.
+    /// Where the program raised the fault that ended its last scan or call (specification 34 MEM-05).
     fn program_fault_site(&self) -> FaultSite {
-        let fault = self.cycle.program().last_fault();
         fault_site(
             &self.image.image(),
-            fault.code,
-            fault.stmt,
+            self.cycle.raised_fault(),
             self.cycle.generation(),
         )
     }

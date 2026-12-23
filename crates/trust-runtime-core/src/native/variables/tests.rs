@@ -42,8 +42,8 @@ use crate::native::memory::{
 };
 use crate::native::program::{admit, Device, ModuleCode, NativeProgram};
 use crate::native::reflect::{
-    array_shape, is_variable_path, leaf_type, path_of, resolve_for_write, resolve_path, Located,
-    PathError,
+    array_shape, is_variable_path, leaf_type, longest_names, path_of, resolve_for_write,
+    resolve_path, Located, PathError,
 };
 use crate::value::{Duration, Value};
 
@@ -523,6 +523,17 @@ fn a_place_has_the_path_that_finds_it_again() {
         INT,
     );
     assert_eq!(path_of(&image, &frame), Ok(None));
+}
+
+#[test]
+fn the_longest_names_of_a_program_are_known_before_it_runs() {
+    // Specification 34 MEM-09: a scan names what a trace records in room made before it, for the
+    // longest path that a place has and the longest type name. Worked by hand from the layout
+    // above: `Main.Pumps[3].Speed` and `Main.Pumps[3].Pos.Y` have 19 bytes, `ARRAY[1..2, 1..3] OF
+    // INT` 24. Catches a path measured without its indices or down to its first member only.
+    let bytes = image();
+    let image = Image::parse(&bytes).unwrap();
+    assert_eq!(longest_names(&image), Ok((19, 24)));
 }
 
 #[test]

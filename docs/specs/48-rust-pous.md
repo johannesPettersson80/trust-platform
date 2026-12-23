@@ -1595,7 +1595,15 @@ cycle's output image with the trace's (specification 11 §6.8.1, `simulator.repl
         raised it, at the cycle's exchange point, so that the cycle runs no task, and compares no image,
         since the cycle reached neither the input sample nor the output sample (C.6). The report
         names the fault from the trace's own tables, whatever the build: its library, its family, its
-        part and, for an instance, its block's type and its path (specification 44 NX-32).
+        part and, for an instance, its kind's type and its path (specification 44 NX-32). Since the
+        replay raised it as recorded, that cycle is no difference, and the report has a note of it:
+        `cycle <n> ended with a fault of library code, raised as recorded: <text> in the <part> of
+        <library>/<family>`, then for an instance `, <block> <path>`. The text of a misuse is
+        `library code misused a function of the kernel`, since the numbers that name the function
+        are not in the trace. The simulator is then faulted as the device was, with the error of the
+        recorded code. Its own fault entry, and a recording that runs meanwhile, give the recorded place
+        when the build's tables of library code, types and names equal the trace's, and else none, since
+        the recorded numbers name something else there.
     - **What was replayed.** The report names it, from the sources' hash and target of the trace and
         of the build (an image's build time makes every build's SHA-256 its own):
         - the same program: the same sources, built for the same target;
