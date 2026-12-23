@@ -62,7 +62,15 @@ impl ProjectParts {
     /// Those of [`crate_build`] and of [`library_crates::read`], and [`NativeError::Compile`] for a file
     /// of the project's settings that does not read.
     pub(super) fn read(project: &Path, options: &Options) -> Result<Self, NativeError> {
-        let libraries = library_crates::read(project)?;
+        Self::with_libraries(project, options, library_crates::read(project)?)
+    }
+
+    /// [`Self::read`] with the crates `libraries`.
+    fn with_libraries(
+        project: &Path,
+        options: &Options,
+        libraries: Vec<LibraryCrate>,
+    ) -> Result<Self, NativeError> {
         let crate_build = crate_build(project, options, &libraries)?;
         let services = rust_pous::service_writes(project)
             .map_err(|message| NativeError::Compile(format!("trust.toml: {message}")))?;
@@ -82,6 +90,35 @@ impl ProjectParts {
             embed_source: settings::embed_source(project)?,
             sockets: crate::socket_literals::allow_list(project),
         })
+    }
+
+    /// What the build of an isolated run takes (protocol annex E8.2): the Rust crate of the project in
+    /// `copy`, the folder that holds the files of the project's crate, and the crates of the libraries
+    /// of the project in `libraries_of`, where they lie. A project without a crate has no copy, one
+    /// without libraries that have crates names no folder.
+    ///
+    /// # Errors
+    ///
+    /// Those of [`Self::read`].
+    pub(super) fn of_isolated_run(
+        copy: Option<&Path>,
+        libraries_of: Option<&Path>,
+        options: &Options,
+    ) -> Result<Self, NativeError> {
+        let libraries = match libraries_of {
+            Some(project) => library_crates::read(project)?,
+            None => Vec::new(),
+        };
+        match (copy, libraries_of) {
+            (Some(copy), _) => Self::with_libraries(copy, options, libraries),
+            (None, Some(project)) => Ok(Self {
+                timing: rust_pous::timing(project, triple(options.target), None)
+                    .map_err(NativeError::Compile)?,
+                libraries,
+                ..Self::default()
+            }),
+            (None, None) => Ok(Self::default()),
+        }
     }
 }
 
@@ -493,3 +530,7 @@ fn image_writer(
         .map_or(0, |elapsed| elapsed.as_secs());
     Ok(writer)
 }
+
+#[cfg(test)]
+#[path = "assembly_tests.rs"]
+mod tests;

@@ -357,6 +357,23 @@ impl<'a> Image<'a> {
         Ok(end)
     }
 
+    /// The largest stack bound of the parts of the library code, in bytes (NX-33). Zero without library
+    /// code.
+    ///
+    /// # Errors
+    ///
+    /// The table's.
+    pub fn library_stack(&self) -> Result<u32, ImageError> {
+        if !self.has_library_code() {
+            return Ok(0);
+        }
+        let families = self.table::<FamilyRecord>()?;
+        let bounds = families
+            .iter()
+            .map(|family| family.exchange_stack.max(family.operation_stack));
+        Ok(bounds.max().unwrap_or(0))
+    }
+
     /// The record of the family `index` and where its parts lie in the library area (NX-23).
     ///
     /// # Errors

@@ -35,6 +35,20 @@ fn for_this_kernel(change: fn(&mut Library)) -> Vec<u8> {
     image
 }
 
+/// A device of the sample's CPU that has room for every program and whose runtime implements
+/// `components`.
+const fn device(components: &'static [Component]) -> Device {
+    Device {
+        target: Target::X86_64,
+        program_memory: u64::MAX,
+        task_stack: u64::MAX,
+        max_statements: 1_000,
+        trusted_keys: &[],
+        components,
+        wall_clock: true,
+    }
+}
+
 /// The checks' verdict on the sample with the library's tables as `change` leaves them.
 fn verdict(change: fn(&mut Library)) -> Result<(), ImageError> {
     Image::parse(&sample_with_library(change, None)).and_then(|image| image.check_tables())
@@ -151,21 +165,11 @@ fn a_count_that_hides_a_need_is_refused() {
 }
 
 /// §10.2, step 5: a device admits an image only when its runtime implements each system family that the
-/// image needs, at that version or a later one, in the words of the specification. The sample's library
-/// code itself no kernel of this interface runs, which is the next check: an image whose needs are met
-/// gets as far as that. Catches a device that would link library code against functions it does not
-/// have, and a device with the family that refuses it all the same.
+/// image needs, at that version or a later one, in the words of the specification. Catches a device that
+/// would link library code against functions it does not have, and a device with the family that refuses
+/// it all the same.
 #[test]
 fn a_device_refuses_an_image_that_needs_what_its_runtime_lacks() {
-    let device = |components| Device {
-        target: Target::X86_64,
-        program_memory: u64::MAX,
-        task_stack: u64::MAX,
-        max_statements: 1_000,
-        trusted_keys: &[],
-        components,
-        wall_clock: true,
-    };
     let refusal = |bytes: &[u8], components| {
         admit(bytes, &device(components))
             .err()
@@ -178,13 +182,46 @@ fn a_device_refuses_an_image_that_needs_what_its_runtime_lacks() {
         without.to_string(),
         "the program needs net, which this runtime does not implement"
     );
-    assert_eq!(
-        refusal(&net, &[Component::Engine, Component::Net]),
-        Refusal::LibraryCode
-    );
+    let with_net = device(&[Component::Engine, Component::Net]);
+    assert_eq!(admit(&net, &with_net).err(), None);
     let later = for_this_kernel(|library| set(library, &[("can", 1), ("net", 2)]));
     assert_eq!(
         refusal(&later, &Component::ALL).to_string(),
         "the program needs net version 2, this runtime implements version 1"
+    );
+}
+
+/// §8.11 NX-33 and §10.2, step 6: a device refuses library code whose exchange and lifecycle, or whose
+/// operation, needs more stack than the device has, with both numbers, and takes it on a stack of just
+/// that size. Catches a bound that nobody compares, one of the two left out, and a stack that has to be
+/// larger than the bound.
+#[test]
+fn a_device_refuses_library_code_that_needs_more_stack_than_it_has() {
+    let with_stack = |task_stack| Device {
+        task_stack,
+        ..device(&Component::ALL)
+    };
+    let exchange = for_this_kernel(|library| {
+        library.families[0].exchange_stack = 40_000;
+        library.families[0].operation_stack = 30_000;
+    });
+    let operation = for_this_kernel(|library| {
+        library.families[0].exchange_stack = 30_000;
+        library.families[0].operation_stack = 50_000;
+    });
+    for (image, bound) in [(&exchange, 40_000), (&operation, 50_000)] {
+        assert_eq!(admit(image, &with_stack(bound)).err(), None);
+        assert_eq!(
+            admit(image, &with_stack(bound - 1)).err(),
+            Some(Refusal::LibraryStack {
+                needs: bound,
+                has: bound - 1
+            })
+        );
+    }
+    let refusal = admit(&exchange, &with_stack(39_999)).err();
+    assert_eq!(
+        refusal.expect("the image is refused").to_string(),
+        "insufficient stack: the program's library code needs 40000 bytes, the task stack has 39999"
     );
 }

@@ -1,6 +1,6 @@
 # 44 — Native execution: compiled programs and the kernel
 
-- **Status:** 0.102 (0.1 approved by the owner on 22 October 2026, "implement the checklist"; 0.2 to
+- **Status:** 0.103 (0.1 approved by the owner on 22 October 2026, "implement the checklist"; 0.2 to
   0.9 make exact what the implementation of milestones M1 and M2 decided within that design,
   Appendix B; the kernel interface version 2 of 0.7 approved by the owner on 23 October 2026; the
   release images of 0.10 and the M5 request context chosen by the owner on 23 October 2026; the
@@ -2840,7 +2840,11 @@ Before an image runs, on every device, in this order, and the first failure name
       about the wall clock`), so that a path that admits an image without its record, such as an online
       change, refuses a program that reads the clock on a device without one.
 6. The memory figure (§10.4), with the library area (§8.11), against the device's program memory, and the stack bound (§8.5)
-   against the task stack.
+   against the task stack, with library code each family's two bounds (NX-33) too: a computer's
+   communication worker has a stack as large as the scan thread's, and a chip and a WebAssembly host
+   run the operations on the stack of the cycle (NX-27). The refusals are `insufficient stack: the
+   program needs <n> bytes, the task stack has <m>` and `insufficient stack: the program's library
+   code needs <n> bytes, the task stack has <m>`.
 7. For an install while a program is held: the retained-value check of specification 34 §11.2
    (decision G13), which now compares the new image's retain map with the checkpoint's keys and
    types by name, without building the program.
@@ -3593,6 +3597,7 @@ call of library code by a misuse is reported as the runtime error `LibraryMisuse
 | 0.100 | 22 December 2026 | §4.4: a WebAssembly module's data is one segment, and the build reads a changing `static` from the linker's map, which names each piece of it. The linker joins the data of a position-independent module whatever `--no-merge-data-segments` says, so the build took the segment of two constant tables for a `static` that changes and refused the project |
 | 0.101 | 22 December 2026 | §8.5: the stack bound of `MEMFIG` counts the entries of the program's own code; those of library code have the bounds of their own that `FAMILIES` gives (NX-33), so that a program's figure does not grow by code that the kernel admits on its own. |
 | 0.102 | 23 December 2026 | §10.2 step 5: the words of the refusals of a program that reads the wall clock on a runtime without one, and of a deployment record that disagrees with its image about the needs or the wall clock (specification 52 RC-42, step 2). |
+| 0.103 | 23 December 2026 | §10.2 step 6: the stack bounds of library code are checked against the task stack, in words of their own. With it a kernel of interface version 11 (§8.2) admits and runs library code (specification 52 RC-10, step 2). |
 | 0.42 | 6 November 2026 | A recursive call that finds no depth left is reported as the runtime error `CallDepthExceeded`, `call depth exceeded`, with its stable code `vm_call_stack_overflow` (§6.4, Appendix A). Before, the kernel reported it through the bytecode engine's fault type, which the deletion of the engine (0.22) had left with this one fault and a text for the others, `invalid bytecode '<detail>'`, that nothing produced any more. The error's text and stable code are unchanged (checklist G61). |
 | 0.41 | 6 November 2026 | Round 2 of the CODESYS vendor conversions of specification 07 §2.10 (`docs/IEC_DEVIATIONS.md` DEV-045), which the type checker accepts under the CODESYS rules, compiled (§6.8): an integer (its low-order 32 bits) and a real to a `TIME` as a count of milliseconds, a `DWORD` to a time of day, and a text to an integer or a bit string by the vendor's parse. The build refused the first three, and parsed a text by the IEC rules. And a `TIME` or an `LTIME` as text, the vendor's text measured on a PFC200 (`T#1s500ms`), which the build refused (NX-09). |
 | 0.40 | 6 November 2026 | The CODESYS vendor conversions of specification 07 §2.4 and §2.7 (`docs/IEC_DEVIATIONS.md` DEV-036), which the type checker accepted under the CODESYS rules since 31 October 2026, compiled (§6.8): a duration to an integer, a time of day to a `DWORD`, a `BOOL` and an enumerated value as text. The build refused the first three, and spelled an enumerated value as its number. `TO_STRING` of a duration stays refused (NX-09) until the vendor's text is measured. |

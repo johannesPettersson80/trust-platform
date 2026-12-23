@@ -104,6 +104,7 @@ fn an_isolated_run_builds_the_projects_rust_crate() {
         process_inputs_revision: String::new(),
         conversion_profile: String::new(),
         crate_files: crate_files::read(&root).expect("the crate's files"),
+        crates_in_place: Vec::new(),
     };
     let files: Vec<SourceFile> = sources
         .iter()

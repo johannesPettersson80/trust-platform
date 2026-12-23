@@ -7,17 +7,15 @@
 //! The tests need the toolchain of specification 44 §4.6 at `TRUST_TOOLCHAIN`. With a toolchain that has
 //! no cargo and SDK sources they end at the build's refusal, which names them.
 
+mod library_code_support;
 mod rust_pous_support;
 
 use std::path::{Path, PathBuf};
 
+use library_code_support::{build, Library};
 use rust_pous_support::{manifest, vendor, VENDORED};
-
-use trust_runtime::bundle_builder::{check_program, collect_project_sources_labelled};
-use trust_runtime::native::{
-    build_project, triple, Build, BuiltFamily, NativeError, Options, Target, Toolchain,
-};
-use trust_runtime::stdlib::conversions::ConversionProfile;
+use trust_runtime::bundle_builder::check_program;
+use trust_runtime::native::{Build, BuiltFamily, NativeError, Target};
 use trust_runtime_core::components::{Component, Need};
 use trust_runtime_core::native::image::{
     EntryKind, EntryRecord, FamilyRecord, Image, InstanceRecord,
@@ -217,28 +215,13 @@ fn program(sender: bool) -> String {
 
 /// A project that selects the library Tally, whose crate's exchange holds `more`.
 fn project(name: &str, more: &str, sender: bool) -> PathBuf {
-    let folder = trust_test_support::unique_temp_path(name);
-    let sdk = env!("CARGO_PKG_VERSION");
-    let manifest = format!(
-        "[package]\nname = \"tally-native\"\nversion = \"1.2.0\"\nedition = \"2024\"\n\n\
-         [dependencies]\ntrust-plc = \"{sdk}\"\n"
-    );
-    for (path, text) in [
-        (
-            "line/trust-lsp.toml",
-            "[dependencies]\nTally = \"../tally\"\n",
-        ),
-        ("line/src/main.st", program(sender).as_str()),
-        ("tally/trust-lsp.toml", "[native]\ncrate = \"native\"\n"),
-        ("tally/src/tally.st", LIBRARY),
-        ("tally/native/Cargo.toml", manifest.as_str()),
-        ("tally/native/src/lib.rs", crate_with(more).as_str()),
-    ] {
-        let file = folder.join(path);
-        std::fs::create_dir_all(file.parent().expect("a folder")).expect("the folder");
-        std::fs::write(file, text).expect("the file");
-    }
-    folder.join("line")
+    let library = Library {
+        folder: "tally",
+        name: "Tally",
+        st: LIBRARY,
+        code: &crate_with(more),
+    };
+    library_code_support::project(name, &library, &program(sender))
 }
 
 /// Gives the crate in the folder `krate`, whose package is `package`, the crate `gain` of the version
@@ -313,27 +296,6 @@ fn gains(built: &Build) -> Vec<(&str, bool)> {
 fn holds(built: &Build, text: &str) -> bool {
     let mut places = built.image.windows(text.len());
     places.any(|bytes| bytes == text.as_bytes())
-}
-
-/// The project in `root` built for `target`, or the build's refusal; none with a toolchain without cargo
-/// and the SDK's sources.
-fn build(root: &Path, target: Target) -> Option<Result<Build, NativeError>> {
-    let toolchain =
-        Toolchain::find().expect("TRUST_TOOLCHAIN names the toolchain of specification 44 §4.6");
-    let sources = collect_project_sources_labelled(root, &[root.join("src")]).expect("the sources");
-    let options = Options {
-        target,
-        hooks: true,
-    };
-    let work = root.join("build/native").join(triple(target));
-    let iec = ConversionProfile::Iec;
-    let built = build_project(root, &sources, &[], &options, iec, &toolchain, &work);
-    if toolchain.cargo.is_none() || toolchain.sdk.is_none() {
-        let error = built.err().expect("the build is refused").to_string();
-        assert!(error.contains("no cargo and SDK sources"), "{error}");
-        return None;
-    }
-    Some(built)
 }
 
 /// RU-90, RU-93, RU-94 and RU-96 with NX-23 and NX-24: for each target, the image holds the family with

@@ -6,9 +6,7 @@
 
 mod simulator_support;
 
-use base64::Engine as _;
-use serde_json::{json, Value};
-use sha2::{Digest, Sha256};
+use serde_json::json;
 
 use simulator_support::{decoded, project_with, Simulator};
 
@@ -90,7 +88,7 @@ END_CONFIGURATION
             source
         );
         let mut simulator = Simulator::start(&project);
-        let transfer = upload_trace(&mut simulator, 10, &file);
+        let transfer = simulator.upload_trace(10, &file);
         let report = simulator.request(20, "simulator.replay", json!({"transfer": transfer}));
         println!("IEC recording replayed under {profile}: {report}");
         assert_eq!(report["cycles"], 1);
@@ -144,36 +142,6 @@ END_CONFIGURATION
     )
 }
 
-/// Uploads `trace` for a replay (`transfer.begin {"for": "trace"}` and its parts, specification 11
-/// §6.8.1, "Replaying a trace") from request `id` on, and gives the transfer's id.
-fn upload_trace(simulator: &mut Simulator, id: u64, trace: &[u8]) -> Value {
-    let digest: String = Sha256::digest(trace)
-        .iter()
-        .fold(String::new(), |mut text, byte| {
-            text.push_str(&format!("{byte:02x}"));
-            text
-        });
-    let begun = simulator.request(
-        id,
-        "transfer.begin",
-        json!({"bytes": trace.len(), "sha256": digest, "for": "trace"}),
-    );
-    let transfer = begun["transfer"].clone();
-    for (index, part) in trace.chunks(4_096).enumerate() {
-        simulator.request(
-            id + 1 + u64::try_from(index).unwrap(),
-            "transfer.part",
-            json!({
-                "transfer": transfer,
-                "offset": index * 4_096,
-                "data": base64::engine::general_purpose::STANDARD.encode(part),
-                "crc32": format!("{:08x}", trust_runtime_core::crc32::checksum(part)),
-            }),
-        );
-    }
-    transfer
-}
-
 #[test]
 fn a_trace_replays_in_a_simulator_of_its_build_and_shows_where_a_changed_build_differs() {
     // Specification 48 RU-60 and specification 11 §6.8.1, "Replaying a trace": a simulator takes
@@ -197,7 +165,7 @@ fn a_trace_replays_in_a_simulator_of_its_build_and_shows_where_a_changed_build_d
     assert_eq!(recorded.cycles.len(), 3);
 
     let mut same = Simulator::start(&project);
-    let transfer = upload_trace(&mut same, 10, &file);
+    let transfer = same.upload_trace(10, &file);
     let replayed = same.request(20, "simulator.replay", json!({"transfer": transfer}));
     assert_eq!(
         replayed,
@@ -210,14 +178,14 @@ fn a_trace_replays_in_a_simulator_of_its_build_and_shows_where_a_changed_build_d
     // interval, the same declarations and logic, matches every recorded cycle.
     let slower = project_with(&counting_st(10, 20));
     let mut scheduled = Simulator::start(&slower);
-    let transfer = upload_trace(&mut scheduled, 22, &file);
+    let transfer = scheduled.upload_trace(22, &file);
     let replayed = scheduled.request(29, "simulator.replay", json!({"transfer": transfer}));
     assert_eq!(replayed["matched"], json!(true), "{replayed}");
     assert_eq!(replayed["kind"], json!("changed_program"));
 
     let changed = project_with(&counting_st(20, 10));
     let mut other = Simulator::start(&changed);
-    let transfer = upload_trace(&mut other, 30, &file);
+    let transfer = other.upload_trace(30, &file);
     let replayed = other.request(40, "simulator.replay", json!({"transfer": transfer}));
     assert_eq!(replayed["matched"], json!(false), "{replayed}");
     assert_eq!(replayed["kind"], json!("changed_program"));
@@ -229,7 +197,7 @@ fn a_trace_replays_in_a_simulator_of_its_build_and_shows_where_a_changed_build_d
             {"path": "level", "address": "%QW0", "trace": 10, "build": 20}]})
     );
 
-    let transfer = upload_trace(&mut other, 50, &file);
+    let transfer = other.upload_trace(50, &file);
     let refused = other.call(&json!({"id": 60, "type": "simulator.replay",
         "params": {"transfer": transfer}}));
     assert_eq!(refused["ok"], json!(false), "{refused}");
@@ -351,7 +319,7 @@ fn a_replay_applies_the_traces_forces_changes_and_clock_readings() {
     );
 
     let mut replayer = Simulator::start(&project);
-    let transfer = upload_trace(&mut replayer, 20, &file);
+    let transfer = replayer.upload_trace(20, &file);
     let replayed = replayer.request(30, "simulator.replay", json!({"transfer": transfer}));
     assert_eq!(
         replayed,
@@ -425,7 +393,7 @@ fn a_replay_applies_the_traces_address_forces_and_releases() {
     assert_eq!(outputs, [(5, 5), (8, 40), (5, 5), (5, 5)]);
 
     let mut replayer = Simulator::start(&project);
-    let transfer = upload_trace(&mut replayer, 20, &file);
+    let transfer = replayer.upload_trace(20, &file);
     let replayed = replayer.request(30, "simulator.replay", json!({"transfer": transfer}));
     assert_eq!(
         replayed,
@@ -527,7 +495,7 @@ fn a_changed_build_takes_the_traces_values_as_an_online_change_does_and_shows_wh
     assert_eq!(levels, [13, 26, 28]);
 
     let mut replayer = Simulator::start(&project_with(AFTER_CHANGE_ST));
-    let transfer = upload_trace(&mut replayer, 20, &file);
+    let transfer = replayer.upload_trace(20, &file);
     let replayed = replayer.request(30, "simulator.replay", json!({"transfer": transfer}));
     assert_eq!(
         replayed,
@@ -571,7 +539,7 @@ fn a_replays_report_names_each_fault_by_its_text_and_where_the_program_raised_it
 
     let guarded = project_with(&dividing_st(3, true));
     let mut fixed = Simulator::start(&guarded);
-    let transfer = upload_trace(&mut fixed, 10, &file);
+    let transfer = fixed.upload_trace(10, &file);
     let replayed = fixed.request(20, "simulator.replay", json!({"transfer": transfer}));
     assert_eq!(replayed["kind"], json!("changed_program"), "{replayed}");
     assert_eq!(
@@ -583,7 +551,7 @@ fn a_replays_report_names_each_fault_by_its_text_and_where_the_program_raised_it
 
     let earlier = project_with(&dividing_st(2, false));
     let mut sooner = Simulator::start(&earlier);
-    let transfer = upload_trace(&mut sooner, 30, &file);
+    let transfer = sooner.upload_trace(30, &file);
     let replayed = sooner.request(40, "simulator.replay", json!({"transfer": transfer}));
     assert_eq!(
         replayed["first_difference"],

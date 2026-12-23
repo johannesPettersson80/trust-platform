@@ -3,8 +3,8 @@
 use std::path::{Path, PathBuf};
 
 use super::{
-    configuration_for_all, configuration_of, missing_crate, root_folder, sources, write_sources,
-    Configured,
+    configuration_for_all, configuration_of, local_crates, missing_crate, root_folder, sources,
+    write_sources, Configured,
 };
 use crate::native::NativeError;
 
@@ -56,6 +56,20 @@ fn the_build_takes_where_crates_come_from_and_nothing_else() {
     .expect("the expected table");
     assert_eq!(sources(&text, &folder), Ok(expected));
     assert!(sources("[source", &folder).is_err());
+}
+
+#[test]
+fn the_local_crates_of_a_configuration_are_those_of_its_patches_and_paths() {
+    // Protocol annex E8.2: a crate that `[patch]` puts in the place of one of any registry or repository, and those of
+    // `paths`, by their folders seen from the configuration's. A crate of a repository lies in no folder. Catches a
+    // local crate whose changes a controller search does not see.
+    let text = "paths = [\"../shared\"]\n\
+        [patch.crates-io]\nfilter = { git = \"https://example.test/filter\" }\ngain = { path = \"local/gain\" }\n\
+        [patch.\"https://example.test/plant\"]\npump = { path = \"local/pump\" }\n";
+    let folder = std::env::temp_dir().join("line");
+    let crates = local_crates(text, &folder).expect("a configuration");
+    let expected = ["local/gain", "local/pump", "../shared"].map(|path| folder.join(path));
+    assert_eq!(crates, expected);
 }
 
 #[test]

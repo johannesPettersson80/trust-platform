@@ -232,7 +232,7 @@ fn a_project_without_a_crate_keeps_the_revision_it_had_before_crates() {
     }];
     let before = digest(("/project", &sources, "[plant]"));
     assert_eq!(
-        project_revision("/project", &sources, &[], "[plant]"),
+        project_revision("/project", &sources, &[], &[], "[plant]"),
         before
     );
     let files = [CrateFile {
@@ -240,7 +240,7 @@ fn a_project_without_a_crate_keeps_the_revision_it_had_before_crates() {
         bytes: base64::engine::general_purpose::STANDARD.encode(b"// lib"),
     }];
     assert_ne!(
-        project_revision("/project", &sources, &files, "[plant]"),
+        project_revision("/project", &sources, &files, &[], "[plant]"),
         before
     );
 }

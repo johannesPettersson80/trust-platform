@@ -252,7 +252,7 @@ pub(super) fn families(
 
 /// How messages name `file`: by its path in the folder `base`, or by its whole path outside it, as a
 /// library's is; with `/`, and without the verbatim prefix that a canonical path has on Windows.
-pub(super) fn label(base: &Path, file: &Path) -> String {
+pub(crate) fn label(base: &Path, file: &Path) -> String {
     let Ok(relative) = file.strip_prefix(base) else {
         return super::cargo_build::cargo_path(file);
     };

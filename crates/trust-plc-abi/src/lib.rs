@@ -52,8 +52,9 @@ pub use strings::{Str, StrView, WStr, WStrView};
 /// (specification 48 RU-49); version 9 the layout of a reference, whose position says where a
 /// pointer's target lies in its object ([`RefValue::position`], specification 44 §7.3); version 10
 /// the numbers of a call's own variables, by which a reference names one ([`Cx::next_number`],
-/// [`AREA_CALL`], specification 44 §7.3).
-pub const INTERFACE_VERSION: u32 = 10;
+/// [`AREA_CALL`], specification 44 §7.3); version 11 library code: its entries, their context
+/// [`LibCx`] and the kernel's functions for them, [`LibApi`] (specification 44 §8.11).
+pub const INTERFACE_VERSION: u32 = 11;
 
 /// The id of the input area, `%I` (specification 44 §7.1).
 pub const AREA_INPUTS: u8 = 1;

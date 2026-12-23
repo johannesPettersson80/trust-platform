@@ -11,7 +11,7 @@ use std::path::{Component, Path, PathBuf};
 use base64::Engine as _;
 use serde::{Deserialize, Serialize};
 
-use crate::native::cargo_config::{configuration_of, sources};
+use crate::native::cargo_config::{configuration_of, local_crates, sources};
 
 /// The most files the crate's copy holds.
 pub(super) const MAX_FILES: usize = 256;
@@ -24,6 +24,15 @@ pub(super) const TOO_LARGE: &str =
 const SKIPPED: [&str; 5] = ["target", "build", "vendor", ".git", "node_modules"];
 /// The dependency tables of a manifest whose entries may name a `path`.
 const DEPENDENCY_TABLES: [&str; 3] = ["dependencies", "dev-dependencies", "build-dependencies"];
+
+/// Why a crate's files were not read.
+#[derive(Debug)]
+pub(super) enum Unread {
+    /// The crate holds more than [`MAX_FILES`] files or [`MAX_BYTES`] bytes.
+    TooLarge,
+    /// The file or folder that cannot be read, and why.
+    File(String),
+}
 
 /// One file of the crate's copy.
 #[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
@@ -42,43 +51,106 @@ pub(super) struct CrateFile {
 /// [`TOO_LARGE`] for a crate past the limits, the dependency whose `path` leaves the crate's
 /// folder, and a file that cannot be read.
 pub(super) fn read(root: &Path) -> Result<Vec<CrateFile>, String> {
-    let layout =
-        crate::native::rust_pous::layout(root).map_err(|error| format!("trust.toml: {error}"))?;
-    let folder = root.join(&layout.crate_folder);
-    if !folder.join("Cargo.toml").is_file() {
+    let Some(folder) = crate_folder(root)? else {
         return Ok(Vec::new());
-    }
-    let mut paths = Vec::new();
-    collect(&folder, &mut paths)?;
-    paths.extend(Some(root.join("trust.toml")).filter(|path| path.is_file()));
-    // Those that the project's builds read (specification 48 RU-75), also through a link, which `collect`
-    // passes over.
-    paths.extend([root, &folder].into_iter().filter_map(configuration_of));
-    paths.sort();
-    paths.dedup();
-    if paths.len() > MAX_FILES {
-        return Err(TOO_LARGE.into());
-    }
-    let mut files = Vec::with_capacity(paths.len());
-    let mut total = 0usize;
-    for path in &paths {
-        let bytes = std::fs::read(path).map_err(|error| format!("{}: {error}", path.display()))?;
-        total = total.saturating_add(bytes.len());
-        if total > MAX_BYTES {
-            return Err(TOO_LARGE.into());
+    };
+    // Beside the crate the project's builds read these (specification 48 RU-75), also through a link, which
+    // `collect` passes over.
+    let mut beside = vec![root.join("trust.toml")];
+    beside.retain(|path| path.is_file());
+    beside.extend([root, &folder].into_iter().filter_map(configuration_of));
+    let found = contents(root, &folder, &beside).map_err(|unread| match unread {
+        Unread::TooLarge => TOO_LARGE.to_owned(),
+        Unread::File(message) => message,
+    })?;
+    let mut files = Vec::with_capacity(found.len());
+    for (path, bytes) in found {
+        let manifest = root.join(&path);
+        if manifest
+            .file_name()
+            .is_some_and(|name| name == "Cargo.toml")
+        {
+            check_paths_inside(&manifest, &bytes, &folder)?;
         }
-        if path.file_name().is_some_and(|name| name == "Cargo.toml") {
-            check_paths_inside(path, &bytes, &folder)?;
-        }
-        let relative = path
-            .strip_prefix(root)
-            .map_err(|_| format!("{} lies outside the project", path.display()))?;
         files.push(CrateFile {
-            path: slashed(relative),
+            path,
             bytes: base64::engine::general_purpose::STANDARD.encode(&bytes),
         });
     }
     Ok(files)
+}
+
+/// The folder of the crate of the project at `root`; none for a project without a crate.
+fn crate_folder(root: &Path) -> Result<Option<PathBuf>, String> {
+    let layout =
+        crate::native::rust_pous::layout(root).map_err(|error| format!("trust.toml: {error}"))?;
+    let folder = root.join(&layout.crate_folder);
+    Ok(folder.join("Cargo.toml").is_file().then_some(folder))
+}
+
+/// The folders of the local crates that the cargo configurations of the project at `root` name, which a
+/// build of its crate reads where they lie. One that is not there is left out: a build that needs it
+/// says so.
+///
+/// # Errors
+///
+/// A configuration that does not read.
+pub(super) fn configured_crates(root: &Path) -> Result<Vec<PathBuf>, String> {
+    let Some(folder) = crate_folder(root)? else {
+        return Ok(Vec::new());
+    };
+    let mut crates = Vec::new();
+    for place in [root, &folder] {
+        let Some(file) = configuration_of(place) else {
+            continue;
+        };
+        let failed = |error: String| format!("{}: {error}", file.display());
+        let text = std::fs::read_to_string(&file).map_err(|error| failed(error.to_string()))?;
+        let named = local_crates(&text, place).map_err(failed)?;
+        crates.extend(named.iter().filter_map(|path| path.canonicalize().ok()));
+    }
+    crates.sort();
+    crates.dedup();
+    Ok(crates)
+}
+
+/// The files of the crate in `folder` without the [`SKIPPED`] folders, and those `beside` it, in the
+/// order of their paths: each one's path in `root`, with `/`, and its bytes.
+///
+/// # Errors
+///
+/// [`Unread`].
+pub(super) fn contents(
+    root: &Path,
+    folder: &Path,
+    beside: &[PathBuf],
+) -> Result<Vec<(String, Vec<u8>)>, Unread> {
+    let mut paths = Vec::new();
+    collect(folder, &mut paths)?;
+    paths.extend_from_slice(beside);
+    paths.sort();
+    paths.dedup();
+    if paths.len() > MAX_FILES {
+        return Err(Unread::TooLarge);
+    }
+    let mut files = Vec::with_capacity(paths.len());
+    let mut total = 0usize;
+    for path in &paths {
+        let bytes = std::fs::read(path).map_err(|error| unread(path, &error))?;
+        total = total.saturating_add(bytes.len());
+        if total > MAX_BYTES {
+            return Err(Unread::TooLarge);
+        }
+        let relative = path
+            .strip_prefix(root)
+            .map_err(|_| Unread::File(format!("{} lies outside the project", path.display())))?;
+        files.push((slashed(relative), bytes));
+    }
+    Ok(files)
+}
+
+fn unread(path: &Path, error: &std::io::Error) -> Unread {
+    Unread::File(format!("{}: {error}", path.display()))
 }
 
 /// Writes `files` below `folder`, the project of an isolated run. A copied cargo configuration keeps what
@@ -125,15 +197,12 @@ pub(super) fn write(files: &[CrateFile], folder: &Path, project: &Path) -> Resul
 }
 
 /// Every file below `folder`, without the [`SKIPPED`] folders.
-fn collect(folder: &Path, paths: &mut Vec<PathBuf>) -> Result<(), String> {
-    let entries =
-        std::fs::read_dir(folder).map_err(|error| format!("{}: {error}", folder.display()))?;
+fn collect(folder: &Path, paths: &mut Vec<PathBuf>) -> Result<(), Unread> {
+    let entries = std::fs::read_dir(folder).map_err(|error| unread(folder, &error))?;
     for entry in entries {
-        let entry = entry.map_err(|error| format!("{}: {error}", folder.display()))?;
+        let entry = entry.map_err(|error| unread(folder, &error))?;
         let path = entry.path();
-        let kind = entry
-            .file_type()
-            .map_err(|error| format!("{}: {error}", path.display()))?;
+        let kind = entry.file_type().map_err(|error| unread(&path, &error))?;
         if kind.is_dir() {
             let skipped = path
                 .file_name()
@@ -145,7 +214,7 @@ fn collect(folder: &Path, paths: &mut Vec<PathBuf>) -> Result<(), String> {
         } else if kind.is_file() {
             paths.push(path);
             if paths.len() > MAX_FILES {
-                return Err(TOO_LARGE.into());
+                return Err(Unread::TooLarge);
             }
         }
     }
@@ -155,11 +224,42 @@ fn collect(folder: &Path, paths: &mut Vec<PathBuf>) -> Result<(), String> {
 /// Refuses a dependency of the manifest at `manifest`, whose text is `bytes`, whose `path` leaves
 /// `folder`: its sources would not be in the copy.
 fn check_paths_inside(manifest: &Path, bytes: &[u8], folder: &Path) -> Result<(), String> {
-    let text =
-        std::str::from_utf8(bytes).map_err(|error| format!("{}: {error}", manifest.display()))?;
-    let table: toml::Table =
-        toml::from_str(text).map_err(|error| format!("{}: {error}", manifest.display()))?;
     let base = manifest.parent().unwrap_or(folder);
+    let paths = paths_of(bytes).map_err(|error| format!("{}: {error}", manifest.display()))?;
+    for path in paths {
+        if !lexically_inside(&base.join(&path), folder) {
+            return Err(format!(
+                "the Rust crate's dependency {path} lies outside its folder, which an isolated run does not copy"
+            ));
+        }
+    }
+    Ok(())
+}
+
+/// The folders outside `folder` of the crates that its file `file`, whose bytes are `bytes`, names when it is
+/// a manifest. One that does not read names none, and neither does a crate that is not there: a build
+/// that needs them says so.
+pub(super) fn crates_outside(file: &Path, bytes: &[u8], folder: &Path) -> Vec<PathBuf> {
+    if file.file_name().is_none_or(|name| name != "Cargo.toml") {
+        return Vec::new();
+    }
+    let base = file.parent().unwrap_or(folder);
+    let paths = paths_of(bytes).unwrap_or_default();
+    let folders = paths.iter().map(|path| base.join(path));
+    folders
+        .filter(|path| path.is_dir() && !lexically_inside(path, folder))
+        .collect()
+}
+
+/// The `path` of each crate in a folder that the manifest with the bytes `bytes` names: its dependencies,
+/// also those for a target and those of its workspace, and its patches.
+///
+/// # Errors
+///
+/// Why the bytes are no manifest.
+fn paths_of(bytes: &[u8]) -> Result<Vec<String>, String> {
+    let text = std::str::from_utf8(bytes).map_err(|error| error.to_string())?;
+    let table: toml::Table = toml::from_str(text).map_err(|error| error.to_string())?;
     let mut tables: Vec<&toml::Table> = Vec::new();
     for name in DEPENDENCY_TABLES {
         tables.extend(table.get(name).and_then(toml::Value::as_table));
@@ -187,19 +287,9 @@ fn check_paths_inside(manifest: &Path, bytes: &[u8], folder: &Path) -> Result<()
             .into_iter()
             .flat_map(|patch| patch.values().filter_map(toml::Value::as_table)),
     );
-    for dependencies in tables {
-        for dependency in dependencies.values() {
-            let Some(path) = dependency.get("path").and_then(toml::Value::as_str) else {
-                continue;
-            };
-            if !lexically_inside(&base.join(path), folder) {
-                return Err(format!(
-                    "the Rust crate's dependency {path} lies outside its folder, which an isolated run does not copy"
-                ));
-            }
-        }
-    }
-    Ok(())
+    let crates = tables.into_iter().flat_map(toml::Table::values);
+    let paths = crates.filter_map(|krate| krate.get("path")?.as_str());
+    Ok(paths.map(str::to_owned).collect())
 }
 
 /// Whether `path` lies inside `folder`, its `..` and `.` resolved without the file system.

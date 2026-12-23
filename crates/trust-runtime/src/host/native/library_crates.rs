@@ -93,6 +93,20 @@ pub(super) fn read(project: &Path) -> Result<Vec<LibraryCrate>, NativeError> {
     }
 }
 
+/// The name and the crate's folder of each library with Rust code of the project in folder `project`,
+/// in the order of [`read`].
+///
+/// # Errors
+///
+/// Those of [`read`].
+pub(crate) fn folders(project: &Path) -> Result<Vec<(String, PathBuf)>, NativeError> {
+    let crates = read(project)?;
+    Ok(crates
+        .into_iter()
+        .map(|found| (found.library, found.folder))
+        .collect())
+}
+
 fn canonical(path: &Path) -> PathBuf {
     std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf())
 }

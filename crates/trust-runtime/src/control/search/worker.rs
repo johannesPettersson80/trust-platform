@@ -237,6 +237,7 @@ fn execute(
             &input.snapshot.project_identity,
             &input.snapshot.sources,
             &input.snapshot.crate_files,
+            &input.snapshot.crates_in_place,
             &input.snapshot.simulation,
         )
     {
@@ -461,11 +462,12 @@ fn execute(
 }
 
 /// The revision of the program a run executes: its sources, with the files of the project's Rust crate
-/// when it has one (protocol annex E8.2).
-fn program_revision(snapshot: &Snapshot) -> String {
-    if snapshot.crate_files.is_empty() {
-        digest(&snapshot.sources)
-    } else {
-        digest((&snapshot.sources, &snapshot.crate_files))
+/// and the crates of its libraries when there are any (protocol annex E8.2).
+pub(super) fn program_revision(snapshot: &Snapshot) -> String {
+    let (sources, files) = (&snapshot.sources, &snapshot.crate_files);
+    match (files.as_slice(), snapshot.crates_in_place.as_slice()) {
+        ([], []) => digest(sources),
+        (_, []) => digest((sources, files)),
+        (_, libraries) => digest((sources, files, libraries)),
     }
 }

@@ -87,11 +87,15 @@ pub enum Refusal {
         /// The task stack.
         has: u64,
     },
+    /// A stack bound of the program's library code exceeds the task stack (§8.11 NX-33).
+    LibraryStack {
+        /// The largest bound.
+        needs: u64,
+        /// The task stack.
+        has: u64,
+    },
     /// An entry point the platform cannot reach.
     Entry(u32),
-    /// The image holds library code (specification 44 §8.11), which this kernel does not run yet:
-    /// the kernel interface version 11 brings it (§8.2).
-    LibraryCode,
 }
 
 impl fmt::Display for Refusal {
@@ -143,11 +147,11 @@ impl fmt::Display for Refusal {
                 f,
                 "insufficient stack: the program needs {needs} bytes, the task stack has {has}"
             ),
-            Self::Entry(offset) => write!(f, "the entry point at code offset {offset} cannot be reached"),
-            Self::LibraryCode => write!(
+            Self::LibraryStack { needs, has } => write!(
                 f,
-                "the program holds library code, which this runtime does not run: rebuild the project with this release's toolchain"
+                "insufficient stack: the program's library code needs {needs} bytes, the task stack has {has}"
             ),
+            Self::Entry(offset) => write!(f, "the entry point at code offset {offset} cannot be reached"),
         }
     }
 }
@@ -163,7 +167,7 @@ impl From<Refusal> for RuntimeError {
 
 /// Admits the image in `bytes` on `device`: its header and the program library it links, its section
 /// table, its signature against the device's trusted keys, its tables and I/O bindings, what it needs
-/// of the device's runtime, its memory figure and its stack bound (specification 44 §10.2, steps 2 to
+/// of the device's runtime, its memory figure and its stack bounds (specification 44 §10.2, steps 2 to
 /// 6). The image is read where it lies and nothing is allocated.
 ///
 /// # Errors
@@ -227,11 +231,6 @@ pub(super) fn admit_with<'i>(
     if image.header().reads_wall_clock() && !device.wall_clock {
         return Err(Refusal::WallClock);
     }
-    // After step 5, whose checks name their own reasons first: a program whose block families never
-    // ran would run without the code it needs.
-    if image.has_library_code() {
-        return Err(Refusal::LibraryCode);
-    }
     let figure = image.memory_figure();
     if figure.total > device.program_memory {
         return Err(Refusal::Memory {
@@ -242,6 +241,15 @@ pub(super) fn admit_with<'i>(
     if figure.stack > device.task_stack {
         return Err(Refusal::Stack {
             needs: figure.stack,
+            has: device.task_stack,
+        });
+    }
+    // The operations' stack is as large: a computer's communication worker has the scan thread's, and a
+    // chip and a WebAssembly host run them in the loop, on the stack of the cycle (§8.11 NX-27).
+    let library = u64::from(image.library_stack().map_err(Refusal::Image)?);
+    if library > device.task_stack {
+        return Err(Refusal::LibraryStack {
+            needs: library,
             has: device.task_stack,
         });
     }

@@ -79,6 +79,7 @@ pub use conversion_api::{
     write_bindings,
 };
 pub use declared_shape::declared_shape;
+pub(crate) use library_crates::folders as library_crate_folders;
 pub use run::{load, load_kept, read_wall_clock_from, HostCode};
 pub use rust_messages::{RustDiagnostic, RustSeverity};
 pub use settings::{
@@ -644,6 +645,26 @@ pub fn build_project_with_language(
 ) -> Result<Build, NativeError> {
     let parts = ProjectParts::read(project, options)?;
     build_sources(sources, tests, options, language, toolchain, work, parts)
+}
+
+/// Builds the program of an isolated run (protocol annex E8.2) from `sources` as
+/// [`build_project_with_language`] does, with the Rust crate of the project in `copy` and the crates of
+/// the libraries of the project in `libraries_of`; without either, from the Structured Text alone.
+///
+/// # Errors
+///
+/// Those of [`build_project_with_language`].
+pub(crate) fn build_isolated_run(
+    copy: Option<&Path>,
+    libraries_of: Option<&Path>,
+    sources: &[SourceFile],
+    options: &Options,
+    language: Dialect,
+    toolchain: &Toolchain,
+    work: &Path,
+) -> Result<Build, NativeError> {
+    let parts = ProjectParts::of_isolated_run(copy, libraries_of, options)?;
+    build_sources(sources, &[], options, language, toolchain, work, parts)
 }
 
 #[cfg(test)]

@@ -84,6 +84,27 @@ pub(crate) fn sources(text: &str, folder: &Path) -> Result<toml::Table, String> 
     Ok(configuration)
 }
 
+/// The folders of the local crates that the configuration `text` of the folder `folder` names in `[patch]` and
+/// in `paths`, as [`sources`] gives them.
+///
+/// # Errors
+///
+/// Why `text` is no configuration.
+pub(crate) fn local_crates(text: &str, folder: &Path) -> Result<Vec<PathBuf>, String> {
+    let mut taken = sources(text, folder)?;
+    let mut crates = Vec::new();
+    for (_, patches) in tables_of(taken.get_mut("patch")) {
+        let paths = patches
+            .values()
+            .filter_map(|patch| patch.get("path")?.as_str());
+        crates.extend(paths.map(PathBuf::from));
+    }
+    let paths = taken.get("paths").and_then(toml::Value::as_array);
+    let paths = paths.into_iter().flatten().filter_map(toml::Value::as_str);
+    crates.extend(paths.map(PathBuf::from));
+    Ok(crates)
+}
+
 /// The tables in the table `value`, by their names.
 fn tables_of(value: Option<&mut toml::Value>) -> impl Iterator<Item = (&str, &mut toml::Table)> {
     let tables = value.and_then(toml::Value::as_table_mut).into_iter();
