@@ -178,7 +178,7 @@ fn a_start_that_waits_for_the_compiler_says_so() {
         let simulator = runtime_named(&waiting, "Simulator");
         assert_eq!(
             state(simulator),
-            ("Preparing the compiler", Tone::Neutral, Look::Pending)
+            ("Preparing compiler", Tone::Neutral, Look::Pending)
         );
         assert_eq!(
             simulator.inspector.about.as_deref(),

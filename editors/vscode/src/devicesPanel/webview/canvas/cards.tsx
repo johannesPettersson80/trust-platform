@@ -13,7 +13,7 @@ import {
 } from "lucide-react";
 
 import { actionIcon } from "../ActionButton";
-import { Badge, Dot, protocolLook, runtimeLook } from "../look";
+import { Badge, Dot, Parts, protocolLook, runtimeLook } from "../look";
 import type { Action, Branch, Card, Computer, Mark, Pill, Route, Runtime } from "../types";
 import type { ComputerPlace, Point, SlotPlace } from "./plan";
 
@@ -24,7 +24,7 @@ export function StatePill({ pill, extra }: { pill: Pill; extra?: string }) {
   return (
     <span className="pill" data-tone={pill.tone}>
       <Dot tone={pill.tone} live={pill.live} />
-      {extra === undefined ? pill.word : `${pill.word} · ${extra}`}
+      <span className="pill-word">{extra === undefined ? pill.word : `${pill.word} · ${extra}`}</span>
     </span>
   );
 }
@@ -325,7 +325,7 @@ export function ComputerBox({
       >
         <Dot tone={reachability.tone} live={reachability.live} />
         <strong>{continued ? `${computer.heading}, continued` : computer.heading}</strong>
-        {computer.caption !== "" && <span className="computer-caption">{computer.caption}</span>}
+        {computer.caption !== "" && <Parts className="computer-caption" line={computer.caption} />}
         {trouble && (
           <span className="route-words" data-tone={reachability.tone}>
             {reachability.word}

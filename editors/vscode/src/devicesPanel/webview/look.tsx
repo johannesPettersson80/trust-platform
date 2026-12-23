@@ -116,6 +116,18 @@ export function Badge({ look, size = "m" }: { look: Look; size?: "s" | "m" | "l"
   );
 }
 
+/** A line whose parts are joined by dots, such as `Raspberry Pi 5 · Linux aarch64`. A part that has no room is
+ *  left out whole. */
+export function Parts({ line = "", className }: { line?: string; className: string }) {
+  return (
+    <span className={`parts ${className}`}>
+      {line.split(/(?=· )/).map((part, index) => (
+        <span key={index}>{part}</span>
+      ))}
+    </span>
+  );
+}
+
 /** The dot in front of a state's word. Its meaning is always in the word beside it. */
 export function Dot({ tone, live = false }: { tone: Tone; live?: boolean }) {
   return <span className="dot" data-tone={tone} data-live={live} aria-hidden="true" />;

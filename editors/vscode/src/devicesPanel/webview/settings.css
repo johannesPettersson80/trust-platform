@@ -89,18 +89,14 @@
 }
 
 .setting-line > .setting-label {
-  flex: 1 0 auto;
+  flex: none;
   max-width: 72%;
 }
 
 .setting-summary {
   flex: 1 1 0;
-  min-width: 0;
-  overflow: hidden;
+  justify-content: flex-end;
   color: var(--muted);
-  text-align: right;
-  text-overflow: ellipsis;
-  white-space: nowrap;
 }
 
 .section-head {

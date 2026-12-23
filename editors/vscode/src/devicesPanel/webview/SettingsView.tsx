@@ -19,6 +19,7 @@ import {
 import { Actions } from "./ActionButton";
 import type { Bridge } from "./bridge";
 import { ValueInput } from "./Field";
+import { Parts } from "./look";
 import { findSettings, keyOf, type Settings, type SettingsDrafts, useSettings } from "./settings";
 import type { Setting, SettingsProblem, SettingsSection } from "./settingsTypes";
 import type { Action } from "./types";
@@ -169,7 +170,7 @@ function Sections({ settings }: { settings: Settings }) {
                   {section.title}
                   <Marks settings={settings} section={section} nodes={section.nodes} />
                 </span>
-                <span className="setting-summary">{section.summary}</span>
+                <Parts className="setting-summary" line={section.summary} />
                 <ChevronRight size={15} aria-hidden="true" />
               </button>
             ))}
@@ -369,7 +370,7 @@ function Foldout({ settings, section, setting }: Part & { setting: Setting }) {
             {setting.label}
             {!shows && <Marks settings={settings} section={section} nodes={nodes} />}
           </span>
-          {!shows && <span className="setting-summary">{setting.summary}</span>}
+          {!shows && <Parts className="setting-summary" line={setting.summary} />}
         </button>
         {setting.kind === "entry" && (
           <button

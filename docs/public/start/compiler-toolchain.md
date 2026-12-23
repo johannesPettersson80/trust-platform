@@ -21,7 +21,7 @@ The extension carries the toolchain of your computer in its package, so you need
 anything: when you open a truST project, the extension installs it in the background, with no
 download. The status bar shows the progress. This takes some seconds, once for each version of
 truST. If you press **Start** before that, the start waits for it, and the card of the runtime
-says `Preparing the compiler`. When an install fails, the extension offers
+says `Preparing compiler`. When an install fails, the extension offers
 **truST: Install Toolchain from File**, which installs a bundle file that you choose
 ([On a computer without internet](#on-a-computer-without-internet)).
 

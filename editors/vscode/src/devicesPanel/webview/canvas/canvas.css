@@ -417,6 +417,15 @@
   font-size: 11.5px;
 }
 
+/* A device's card has room for its name, two lines and three more: a sentence such as why it is lost is whole. */
+.card.device .card-address {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow-wrap: anywhere;
+  white-space: normal;
+}
+
 .card.plc .pill {
   margin: 4px 0 3px;
   font-size: 12.5px;
@@ -439,7 +448,7 @@
   display: -webkit-box;
   overflow: hidden;
   -webkit-box-orient: vertical;
-  -webkit-line-clamp: 2;
+  -webkit-line-clamp: 3;
   line-height: 1.3;
   overflow-wrap: anywhere;
 }
@@ -663,11 +672,8 @@
 /* It takes the room that the name leaves, so that a long model never cuts the name. */
 .computer-caption {
   flex: 1 1 0;
-  min-width: 0;
-  overflow: hidden;
   color: var(--muted);
   font-size: 12px;
-  text-overflow: ellipsis;
 }
 
 .computer-name .route-words {

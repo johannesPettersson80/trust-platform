@@ -193,6 +193,11 @@
   white-space: nowrap;
 }
 
+/* What an item says about itself is a sentence, which is read to its end. */
+.table td:last-child {
+  white-space: normal;
+}
+
 .table thead th {
   position: sticky;
   z-index: 1;
@@ -262,6 +267,12 @@
   min-height: 38px;
   padding: 3px 4px 3px calc(4px + var(--depth, 0) * 18px);
   border-bottom: 1px solid color-mix(in srgb, var(--fg) 8%, var(--bg));
+}
+
+/* Where a found variable lies is what tells it from another of its name, so it is never cut. */
+.tag-row .card-address {
+  overflow-wrap: anywhere;
+  white-space: normal;
 }
 
 .tag-row .card-text {

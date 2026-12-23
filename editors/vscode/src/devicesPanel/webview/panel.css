@@ -190,6 +190,30 @@
   white-space: nowrap;
 }
 
+.pill-word {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* A part that does not fit goes to the next line, which nobody sees: what is shown is whole. */
+.parts {
+  display: flex;
+  flex-wrap: wrap;
+  column-gap: 4px;
+  min-width: 0;
+  height: 18px;
+  overflow: hidden;
+  line-height: 18px;
+  white-space: nowrap;
+}
+
+.parts > span {
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
 .pill[data-tone="neutral"],
 .pill[data-tone="muted"] {
   color: var(--fg);

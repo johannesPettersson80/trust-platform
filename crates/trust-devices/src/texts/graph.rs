@@ -64,7 +64,7 @@ pub const READY: &str = "Ready";
 /// The state of a runtime that is starting.
 pub const STARTING: &str = "Starting";
 /// The state of a runtime whose start waits for the compiler.
-pub const PREPARING_COMPILER: &str = "Preparing the compiler";
+pub const PREPARING_COMPILER: &str = "Preparing compiler";
 /// The state of a runtime that is stopping.
 pub const STOPPING: &str = "Stopping";
 /// The state of a runtime that stops and starts again.

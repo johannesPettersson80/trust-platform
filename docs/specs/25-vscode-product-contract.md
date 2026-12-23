@@ -860,12 +860,12 @@ Five rules hold everywhere:
 
 ### 5.5 Words and states
 
-- A runtime reads `Running`, `Paused`, `Ready`, `Stopped`, `No program`, `Starting`, `Preparing the compiler`, `Stopping`,
+- A runtime reads `Running`, `Paused`, `Ready`, `Stopped`, `No program`, `Starting`, `Preparing compiler`, `Stopping`,
   `Restarting`, `Fault`, or why nothing is known of it: `Not reachable`, `No answer`, `Login required`, `Not trusted yet`, `Not connected`,
   `Did not start`, `Port in use`, `Unknown`. Only a runtime whose own `status` says so runs; that it answers does not
   prove it, and another runtime's word for it does not either. A runtime whose picture cannot be read, because it is
   too large or refused, is still drawn from its `status`.
-- It reads `Preparing the compiler` while its start waits for the compiler's installation (specification 44 §4.6), and its
+- It reads `Preparing compiler` while its start waits for the compiler's installation (specification 44 §4.6), and its
   panel says that this happens once for each version of truST and that the program starts after it.
 - A connection or device reads `Connected`, `On`, `Not connected`, `Not running`, `Connecting`, `No connection`,
   `Ready, no client yet`, `On, nobody found yet`, `Rules set`, `Not active yet`, `Not used yet`, `Check settings`,
@@ -1137,8 +1137,9 @@ several (owner, 17 October 2026).
   a program belongs to the release that built it. A chip that the canvas reaches over its network has to be on this
   computer's USB for it: the chip there is asked which one it is, and another one is never written.
 - A computer's panel shows its address, how it is reached, its system, board, temperature, up time and load as far as a
-  runtime reports them, and its runtimes with their states. The canvas names a board in few words, such as `Raspberry Pi
-  5`, and never cuts the computer's own name for it; the panel has the board's whole name. A chip's shows its model, clock, flash and memory and the parts
+  runtime reports them, and its runtimes with their states. Beside the computer's name the canvas shows its board in few
+  words, such as `Raspberry Pi 5`, and then its system. It never cuts the name for them, and leaves the system out whole
+  where it does not fit; the panel has everything. A chip's shows its model, clock, flash and memory and the parts
   that its firmware holds. A container with one runtime is a line on that runtime; one with several is a frame.
 
 ### 5.13 Devices, systems and connections

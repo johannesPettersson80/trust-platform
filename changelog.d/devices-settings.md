@@ -39,7 +39,7 @@
 - The Simulator asks before it leaves another project that it runs.
 - **Start** of the Simulator is done as soon as the program runs. It waited 2.5 seconds longer before.
 - The extension prepares the compiler that it carries when you open a project, so that the first **Start** need not wait for it.
-  A **Start** before that says `Preparing the compiler`.
+  A **Start** before that says `Preparing compiler`.
 - `trust-runtime toolchain install` takes `--carried`, which installs only the bundle beside the tools, and reports how much is
   unpacked. It removes what a stopped installation left.
 - A simulated plant is added with the plus at its runtime. Dragging it from a list is gone.
