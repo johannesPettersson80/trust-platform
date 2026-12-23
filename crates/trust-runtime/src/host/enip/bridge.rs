@@ -123,6 +123,22 @@ struct Slot {
     quality: Option<QualitySlot>,
 }
 
+impl Slot {
+    /// Whether the global, which holds `held` before the controller's value goes there, was changed
+    /// since the runtime last saw it, by a tool or the HMI: the change goes out after the scan
+    /// (specification 11, "Points that are read and written" item 2). What it holds at the first look
+    /// is the start's value, which is no change.
+    fn was_changed(&mut self, held: Value) -> bool {
+        match &self.baseline {
+            Some(seen) => *seen != held && (!self.layout.is_float() || is_finite(&held)),
+            None => {
+                self.baseline = Some(held);
+                false
+            }
+        }
+    }
+}
+
 /// A point's `<var>_quality` global.
 #[derive(Debug)]
 struct QualitySlot {
@@ -230,6 +246,19 @@ impl Bridge {
         }
     }
 
+    /// The program starts again: a change that waits to be written is dropped where the controller's
+    /// value comes back, and what such a global holds next is the start's (specification 11, "Points
+    /// that are read and written" item 4).
+    pub(crate) fn program_restarted(&mut self) {
+        let mut state = self.shared.lock();
+        for (slot, point) in self.points.iter_mut().zip(&mut state.points) {
+            if slot.access == Access::ReadWrite {
+                slot.baseline = None;
+                point.pending = None;
+            }
+        }
+    }
+
     /// The connection's name.
     #[must_use]
     pub fn name(&self) -> &str {
@@ -245,7 +274,8 @@ impl Bridge {
     /// Puts each point's latest value into its global and its quality into its `_quality`
     /// global, after the scan's inputs are read (§5 item 4). A point whose value is not there
     /// yet, or is older than the quality allows, keeps the global's last value, and a
-    /// `read_write` point does not overwrite the global while the program's write waits.
+    /// `read_write` point does not overwrite the global while the program's write waits, nor a change
+    /// that a tool made since the last scan.
     ///
     /// `changed`, when given, takes the name of each global whose value the runtime changed, a
     /// point's and a quality's, for a cycle trace (§10).
@@ -276,7 +306,9 @@ impl Bridge {
                 .collect()
         };
         for (slot, (value, quality)) in self.points.iter_mut().zip(taken) {
-            if let Some(value) = value {
+            let from_a_tool = slot.access == Access::ReadWrite
+                && slot.was_changed(variables.read(&slot.global)?);
+            if let Some(value) = value.filter(|_| !from_a_tool) {
                 write_noted(variables, &slot.global, &value, changed.as_deref_mut())?;
                 slot.baseline = Some(value);
             }

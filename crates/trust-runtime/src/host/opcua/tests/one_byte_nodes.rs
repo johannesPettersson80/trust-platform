@@ -9,15 +9,22 @@ use ::opcua::types::{NodeId, ObjectId, Variant};
 
 use super::*;
 
+/// Whether the clients may write a node of the server.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum Access {
+    Readable,
+    Writable,
+}
+
 /// A new folder `name`.
-fn folder(name: &str) -> PathBuf {
+pub(super) fn folder(name: &str) -> PathBuf {
     let folder = trust_test_support::unique_temp_path(name);
     std::fs::create_dir_all(&folder).expect("the folder");
     folder
 }
 
-/// truST's server with the nodes `nodes`, which every client may write.
-fn server(nodes: &[(&NodeId, Variant)]) -> OpcUaWireServer {
+/// truST's server with the nodes `nodes`.
+pub(super) fn server(nodes: &[(&NodeId, Variant, Access)]) -> OpcUaWireServer {
     let root = folder("opcua-one-byte-server");
     // The URL of its endpoint names the server's port, so that it cannot listen on port 0.
     for _ in 0..10 {
@@ -37,10 +44,13 @@ fn server(nodes: &[(&NodeId, Variant)]) -> OpcUaWireServer {
                 let server = server.expect("the server is enabled");
                 let space = server.server.read().address_space();
                 let mut space = space.write();
-                for (id, value) in nodes {
+                for (id, value, access) in nodes {
                     let node = VariableBuilder::new(id, id.to_string(), id.to_string());
                     let node = node.data_type(value.scalar_data_type().expect("a scalar"));
-                    let node = node.value(value.clone()).writable();
+                    let mut node = node.value(value.clone());
+                    if *access == Access::Writable {
+                        node = node.writable();
+                    }
                     assert!(node
                         .organized_by(ObjectId::ObjectsFolder)
                         .insert(&mut space));
@@ -63,7 +73,10 @@ fn server(nodes: &[(&NodeId, Variant)]) -> OpcUaWireServer {
 #[test]
 fn a_node_of_one_byte_is_read_and_written_as_its_own_type() {
     let (offset, mask) = (NodeId::new(1, "offset"), NodeId::new(1, "mask"));
-    let server = server(&[(&offset, Variant::SByte(-128)), (&mask, Variant::Byte(255))]);
+    let server = server(&[
+        (&offset, Variant::SByte(-128), Access::Writable),
+        (&mask, Variant::Byte(255), Access::Writable),
+    ]);
     let mut connection = opcua_connection(Vec::new());
     connection.endpoint_url.clone_from(&server.endpoint_url);
     let pki = folder("opcua-one-byte-client");
@@ -126,7 +139,10 @@ fn a_node_of_one_byte_is_read_and_written_as_its_own_type() {
 #[test]
 fn a_connection_of_a_project_exchanges_nodes_of_one_byte() {
     let (offset, mask) = (NodeId::new(1, "offset"), NodeId::new(1, "mask"));
-    let server = server(&[(&offset, Variant::SByte(-128)), (&mask, Variant::Byte(255))]);
+    let server = server(&[
+        (&offset, Variant::SByte(-128), Access::Writable),
+        (&mask, Variant::Byte(255), Access::Writable),
+    ]);
     let point = |var: &str, node: &NodeId, data_type| {
         let access = OpcUaClientPointAccess::ReadWrite;
         opcua_point(var, &node.to_string(), data_type, access)
@@ -166,8 +182,9 @@ fn a_connection_of_a_project_exchanges_nodes_of_one_byte() {
     };
     until(Value::SInt(-128), Value::USInt(255));
     let [offset, mask] = points;
-    client
+    let answers = client
         .write_values(&[(offset, Value::SInt(1)), (mask, Value::Byte(2))])
-        .expect("the server takes values of the nodes' types");
+        .expect("the server answers");
+    assert_eq!(answers, [Ok(()), Ok(())], "values of the nodes' types");
     until(Value::SInt(1), Value::USInt(2));
 }

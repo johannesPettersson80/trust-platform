@@ -313,6 +313,77 @@ fn a_read_write_point_is_not_overwritten_while_the_programs_write_waits() {
     assert_eq!(rig.controller.count("write_tag Mode"), 1);
 }
 
+/// A `read_write` point at a controller whose tag holds 1. A session that the controller refuses at
+/// first puts the first scan before the first reading.
+fn unread_mode() -> Rig {
+    let controller = Controller::start(0);
+    controller.add("Mode", DataType::Atomic(code::DINT), 4, dints(&[1]), true);
+    controller.settings(|settings| settings.refuse_session = Some(1));
+    let point = dint_point("mode", "mode_quality", "Mode", Access::ReadWrite);
+    Rig::new(controller, NORMAL, &[point])
+}
+
+/// The global starts at -1, which the controller never gets: its 1 comes, also after a restart, which
+/// drops the 2 that waits (specification 11, "Points that are read and written" items 1 and 4). Catches
+/// checklist G917's initial value at the controller, and a command of before the restart that goes out
+/// after it.
+#[test]
+fn the_start_of_the_program_writes_nothing_into_a_read_write_point() {
+    let mut rig = unread_mode();
+    rig.inputs();
+    rig.outputs();
+    rig.set("mode", Value::DInt(2));
+    rig.outputs();
+    rig.set("mode", Value::DInt(-1));
+    rig.bridge.program_restarted();
+    rig.inputs();
+    rig.outputs();
+    rig.controller.settings(|settings| settings.refuse_session = None);
+    rig.until("the controller's value", |rig| {
+        rig.get("mode") == Value::DInt(1)
+    });
+    std::thread::sleep(Duration::from_millis(100));
+    rig.inputs();
+    rig.outputs();
+    assert_eq!(rig.get("mode"), Value::DInt(1));
+    assert_eq!(rig.controller.count("write_tag Mode"), 0);
+}
+
+/// What the program sets in its first scan, 7, goes to the controller once it is connected, and the
+/// controller's 1 does not come over it before that (items 1 and 2). Catches a first assignment that is
+/// taken for the value of the start.
+#[test]
+fn what_the_program_sets_in_its_first_scan_goes_to_the_controller() {
+    let mut rig = unread_mode();
+    rig.inputs();
+    rig.set("mode", Value::DInt(7));
+    rig.outputs();
+    rig.controller.settings(|settings| settings.refuse_session = None);
+    rig.until("the program's value at the controller", |rig| {
+        assert_eq!(rig.get("mode"), Value::DInt(7));
+        rig.controller.bytes("Mode").unwrap() == dints(&[7])
+    });
+    assert_eq!(rig.controller.count("write_tag Mode"), 1);
+}
+
+/// A tool or the HMI writes 2 into the global between two scans. The inputs leave it, so the program
+/// runs with it and the controller gets it (item 2). Catches checklist G929: the controller's 1 put over
+/// it before the program ran.
+#[test]
+fn a_tools_change_of_a_read_write_point_goes_to_the_controller() {
+    let mut rig = unread_mode();
+    rig.controller.settings(|settings| settings.refuse_session = None);
+    rig.until("the controller's value", |rig| {
+        rig.get("mode") == Value::DInt(1)
+    });
+    rig.set("mode", Value::DInt(2));
+    rig.until("the tool's value at the controller", |rig| {
+        assert_eq!(rig.get("mode"), Value::DInt(2));
+        rig.controller.bytes("Mode").unwrap() == dints(&[2])
+    });
+    assert_eq!(rig.controller.count("write_tag Mode"), 1);
+}
+
 /// Catches a `NaN` being written to the controller: a `REAL` that is not finite is not written, the
 /// point's quality is `Error` (2) with `<var> is not a finite number`, and the link is `Degraded`;
 /// a finite value is written again and the point is `Good`. The `REAL` 1.5 is `00 00 C0 3F` and 2.0

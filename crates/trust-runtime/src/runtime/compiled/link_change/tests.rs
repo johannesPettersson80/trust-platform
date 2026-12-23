@@ -10,6 +10,7 @@
 //! 44 §4.6 at `TRUST_TOOLCHAIN`.
 
 use std::collections::BTreeMap;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::{Duration, Instant};
@@ -29,10 +30,10 @@ use crate::ads::{
 use crate::enip::{fake::Controller, parse_enip_toml};
 use crate::harness::TestHarness;
 use crate::opcua::{
-    map_point_value, opcua_client_now_ms, parse_opcua_client_toml, OpcUaClientBridgeError,
-    OpcUaClientConnectionConfig, OpcUaClientConnectionState, OpcUaClientEventSink,
-    OpcUaClientPointConfig, OpcUaClientSample, OpcUaClientSessionInfo, OpcUaClientTransport,
-    OpcUaVariant,
+    map_point_value, opcua_client_now_ms, parse_opcua_client_toml, value_from_opcua_variant,
+    OpcUaClientBridgeError, OpcUaClientConnectionConfig, OpcUaClientConnectionState,
+    OpcUaClientEventSink, OpcUaClientPointConfig, OpcUaClientSample, OpcUaClientSessionInfo,
+    OpcUaClientTransport, OpcUaVariant, OpcUaWriteAnswers,
 };
 use crate::runtime::{ended_trace, record_cycles, RestartMode};
 use crate::s7::fake::{Behaviour, FakeCpu, DATA_BLOCK};
@@ -40,6 +41,7 @@ use crate::s7::parse_s7_toml;
 use crate::value::{Duration as PlcTime, Value};
 
 mod points_by_type;
+mod read_and_written;
 
 const ALARM: &str = include_str!("../../../../../../libraries/alarm/src/alarm.st");
 const COMM: &str = include_str!("../../../../../../libraries/comm/src/comm.st");
@@ -301,11 +303,24 @@ fn enip() -> Linked {
 /// Values by the names of their points.
 type Values = Arc<Mutex<BTreeMap<String, Value>>>;
 
-/// The ADS mock with the values that the device holds now, and those that it was given last.
+/// The ADS mock with the values that the device holds now, those that it was given last, and how many
+/// it was given.
 struct AdsDevice {
     mock: MockAdsTransport,
     values: Values,
     given: Values,
+    writes: Arc<AtomicUsize>,
+}
+
+impl AdsDevice {
+    fn new(symbols: Vec<SymbolDescriptor>) -> Self {
+        Self {
+            mock: MockAdsTransport::new(symbols),
+            values: Values::default(),
+            given: Values::default(),
+            writes: Arc::default(),
+        }
+    }
 }
 
 impl AdsTransport for AdsDevice {
@@ -348,8 +363,11 @@ impl AdsTransport for AdsDevice {
         writes: &[AdsWriteRequest],
     ) -> Result<Vec<PointQuality>, AdsTransportError> {
         for write in writes {
-            let (point, value) = (write.handle.point_name.clone(), write.value.clone());
-            self.given.lock().expect("the values").insert(point, value);
+            for values in [&self.values, &self.given] {
+                let (point, value) = (write.handle.point_name.clone(), write.value.clone());
+                values.lock().expect("the values").insert(point, value);
+            }
+            self.writes.fetch_add(1, Ordering::SeqCst);
         }
         self.mock.sumup_write(writes)
     }
@@ -370,9 +388,16 @@ impl AdsTransport for AdsDevice {
     }
 }
 
+/// The device's symbol `name`, a DINT that every client may read and write.
+fn dint_symbol(name: &str, offset: u32) -> SymbolDescriptor {
+    let dint = AdsDataTypeDescriptor::scalar("DINT", IecDataType::Dint);
+    SymbolDescriptor::new(name, dint, 0x4020, offset, 4)
+        .with_flag(SymbolFlag::Read)
+        .with_flag(SymbolFlag::Write)
+}
+
 /// An ADS connection `line1` to a device whose symbols `MAIN.Speed` and `MAIN.Setpoint` are DINTs.
 fn ads() -> Linked {
-    let (values, given) = (Values::default(), Values::default());
     let give = move |values: &Values, speed| {
         let speed = Value::DInt(speed);
         values
@@ -380,23 +405,10 @@ fn ads() -> Linked {
             .expect("the values")
             .insert("speed".into(), speed);
     };
+    let symbols = [("MAIN.Speed", 0), ("MAIN.Setpoint", 4)];
+    let device = AdsDevice::new(symbols.map(|(name, at)| dint_symbol(name, at)).to_vec());
+    let (values, given) = (Arc::clone(&device.values), Arc::clone(&device.given));
     give(&values, 0);
-    let symbol = |name: &str, offset| {
-        SymbolDescriptor::new(
-            name,
-            AdsDataTypeDescriptor::scalar("DINT", IecDataType::Dint),
-            0x4020,
-            offset,
-            4,
-        )
-        .with_flag(SymbolFlag::Read)
-        .with_flag(SymbolFlag::Write)
-    };
-    let device = AdsDevice {
-        mock: MockAdsTransport::new(vec![symbol("MAIN.Speed", 0), symbol("MAIN.Setpoint", 4)]),
-        values: Arc::clone(&values),
-        given: Arc::clone(&given),
-    };
     Linked::start(
         &[],
         |harness| {
@@ -427,14 +439,20 @@ fn dint(values: &Values, point: &str) -> Option<i32> {
     }
 }
 
+/// How long after a write the server samples and reports the written node.
+const REPORTED_AFTER: Duration = Duration::from_millis(30);
+
 /// An OPC UA server with one client: the subscription to which it reports, the values that it has to
-/// report, and those that it was given last, also as its nodes hold them.
+/// report, those that it was given last, also as its nodes hold them, and when it reports each value
+/// that it was given.
 #[derive(Default)]
 struct OpcUaNodes {
     subscription: Mutex<Option<OpcUaClientEventSink>>,
     samples: Values,
     given: Values,
     held: Mutex<BTreeMap<String, OpcUaVariant>>,
+    written: Mutex<Vec<(Instant, String, Value)>>,
+    writes: AtomicUsize,
 }
 
 /// The client's connection to an [`OpcUaNodes`].
@@ -465,15 +483,28 @@ impl OpcUaClientTransport for OpcUaServer {
     fn write_values(
         &mut self,
         values: &[(OpcUaClientPointConfig, Value)],
-    ) -> Result<(), OpcUaClientBridgeError> {
+    ) -> Result<OpcUaWriteAnswers, OpcUaClientBridgeError> {
         let mut given = self.0.given.lock().expect("the values");
         for (point, value) in values {
             given.insert(point.var.to_string(), value.clone());
             let node = map_point_value(point.data_type, value).expect("a value of a node");
+            let sample = value_from_opcua_variant(point.data_type, node.value.clone());
+            let sample = sample.expect("a node's value is one of its point's type");
+            self.0.written.lock().expect("the values").push((
+                Instant::now() + REPORTED_AFTER,
+                point.var.to_string(),
+                sample,
+            ));
+            self.0.writes.fetch_add(1, Ordering::SeqCst);
             let mut held = self.0.held.lock().expect("the nodes");
             held.insert(point.var.to_string(), node.value);
         }
-        Ok(())
+        Ok(vec![Ok(()); values.len()])
+    }
+
+    fn sampling_interval_ms(&self) -> u64 {
+        // The server's thread may be late by as much again.
+        2 * u64::try_from(REPORTED_AFTER.as_millis()).expect("milliseconds")
     }
 
     fn disconnect(&mut self) -> Result<(), OpcUaClientBridgeError> {
@@ -490,8 +521,14 @@ fn report(server: &Arc<OpcUaNodes>, points: Vec<OpcUaClientPointConfig>) {
         let Some(subscription) = &*subscription else {
             return;
         };
+        let mut samples = std::mem::take(&mut *nodes.samples.lock().expect("the values"));
+        let mut written = nodes.written.lock().expect("the values");
+        for (_, var, value) in written.extract_if(.., |(due, ..)| *due <= Instant::now()) {
+            samples.insert(var, value);
+        }
+        drop(written);
         let _ = subscription.publish_heartbeat(opcua_client_now_ms());
-        for (var, value) in std::mem::take(&mut *nodes.samples.lock().expect("the values")) {
+        for (var, value) in samples {
             let point = points
                 .iter()
                 .find(|point| point.var == var)
@@ -807,8 +844,8 @@ fn a_trace_holds_what_the_ads_points_write() {
 
 /// Specification 48 RU-59 for the points of an OPC UA client connection: the sample 10 is one change
 /// from a link, and a replay without the server shows it from the same cycle on. The point that is
-/// read and written gives nothing while the server publishes nothing for it. Catches checklist
-/// G886, as for ADS.
+/// read and written gives nothing: the server reports the setpoint that the program wrote, which its
+/// global holds. Catches checklist G886, as for ADS.
 #[test]
 fn a_trace_holds_what_the_opc_ua_points_write() {
     let mut rig = opcua();

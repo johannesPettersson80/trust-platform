@@ -220,7 +220,7 @@ Controllers Data Access", for the Logix tag services.
 
    | Point key | Default | Meaning |
    |---|---|---|
-   | `var` | required | a global of the program; each global is bound once in the file |
+   | `var` | required | a global of the program; each global is bound once in the file, whatever the case of its name |
    | `tag` | required | the tag (§4 item 1) |
    | `access` | `read` | `read` (from the controller into the global), `write` (from the global to the controller) or `read_write` |
 
@@ -245,9 +245,11 @@ Controllers Data Access", for the Logix tag services.
    - a `write` point is written when its global changed since the runtime last took it, and once
      after each connection, so that the controller has the program's value; the newest value
      wins over one that waits;
-   - a `read_write` point is written when the program changed its global, and not at the start of
-     a connection: its global takes the controller's value first. Until that write is done, the
-     point's reads do not overwrite the global, so the program's value does not flicker back;
+   - a `read_write` point is written when the program, a tool or the HMI changed its global, and
+     not at the start of the program or of a connection: its global takes the controller's value
+     first. Until that write is done, the point's reads do not overwrite the global, so the changed
+     value does not flicker back. Specification 11, "Points that are read and written", has the
+     whole rule, which the ADS and the OPC UA client follow too;
    - a `REAL` or `LREAL` that is not a finite number is not written: the point's quality is
      `Error`, with the cause `BadInput` and the text `<var> is not a finite number`, until a
      finite value is written.

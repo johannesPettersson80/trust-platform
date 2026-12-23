@@ -6,6 +6,9 @@ use smol_str::SmolStr;
 mod client_contracts;
 #[cfg(feature = "opcua-wire")]
 mod one_byte_nodes;
+mod read_and_written;
+#[cfg(feature = "opcua-wire")]
+mod refused_nodes;
 mod subscription_freshness;
 mod worker_integrity;
 
@@ -480,6 +483,9 @@ fn persistent_worker_rejected_write_marks_point_without_reconnecting() {
         OpcUaClientBridge::with_transport(connection, transport, bindings).expect("bridge");
 
     worker.tick(0).expect("connect");
+    bridge
+        .apply_inputs_compiled(&mut storage, 11)
+        .expect("the scan begins");
     write_global(&mut storage, "line1_setpoint", Value::Real(31.0));
     bridge
         .capture_outputs_compiled(&mut storage, 12)
@@ -775,6 +781,10 @@ struct MockOpcUaClientTransport {
     disconnect_count: usize,
     write_batches: Vec<Vec<(SmolStr, Value)>>,
     write_error: Option<OpcUaClientBridgeError>,
+    /// The variable of the point whose values the server refuses.
+    refused: Option<&'static str>,
+    /// How often the server samples its nodes.
+    sampling_interval_ms: u64,
     sink: Option<OpcUaClientEventSink>,
 }
 
@@ -858,7 +868,7 @@ impl OpcUaClientTransport for MockOpcUaClientTransport {
     fn write_values(
         &mut self,
         values: &[(OpcUaClientPointConfig, Value)],
-    ) -> Result<(), OpcUaClientBridgeError> {
+    ) -> Result<OpcUaWriteAnswers, OpcUaClientBridgeError> {
         if let Some(error) = self.write_error.clone() {
             return Err(error);
         }
@@ -868,7 +878,19 @@ impl OpcUaClientTransport for MockOpcUaClientTransport {
                 .map(|(point, value)| (point.var.clone(), value.clone()))
                 .collect(),
         );
-        Ok(())
+        let answers = values.iter().map(|(point, _)| {
+            if self.refused != Some(point.var.as_str()) {
+                return Ok(());
+            }
+            let node = &point.node_id;
+            let why = format!("OPC UA node '{node}' write returned BadUserAccessDenied");
+            Err(OpcUaClientBridgeError::validation(why))
+        });
+        Ok(answers.collect())
+    }
+
+    fn sampling_interval_ms(&self) -> u64 {
+        self.sampling_interval_ms
     }
 
     fn recover_after_disconnect(

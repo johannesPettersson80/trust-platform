@@ -664,6 +664,11 @@ impl CompiledRuntime {
         if let Some(operations) = self.cycle.operations_mut() {
             operations.start_again();
         }
+        // The points of the clients' connections, which go on, begin anew (specification 11, "Points
+        // that are read and written" item 4).
+        self.enip.program_restarted();
+        self.ads.program_restarted();
+        self.opcua_client.program_restarted();
         // The HMI finds the restarted program's blocks again and withdraws the method commands
         // queued for it before the restart (specification 39 §21.2).
         self.hmi.program_changed();

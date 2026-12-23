@@ -148,6 +148,27 @@ fn rejects_insecure_ack_without_plain_transport() {
         .contains("insecure_transport=true without transport='plain'"));
 }
 
+/// `speed` and `SPEED` name one variable, so a file binds it once. Catches two points that each write
+/// the other's value back to its own symbol.
+#[test]
+fn a_variable_has_one_point_whatever_the_case_of_its_name() {
+    let config = |second: &str| {
+        let points = [("speed", "MAIN.a"), (second, "MAIN.b")].map(|(var, symbol)| {
+            format!("[[connections.points]]\nsymbol = \"{symbol}\"\nvar = \"{var}\"\ntype = \"INT\"\n")
+        });
+        format!(
+            "[[connections]]\nname = \"line1\"\ntarget_net_id = \"5.23.91.12.1.1\"\n\
+             host = \"192.168.10.5\"\nams_port = 851\ntransport = \"plain\"\n\
+             insecure_transport = true\n{}",
+            points.concat()
+        )
+    };
+    parse_ads_toml(&config("other")).expect("two variables");
+    let refused = parse_ads_toml(&config("SPEED")).expect_err("one variable twice");
+    let why = "ADS point 'SPEED' is bound more than once";
+    assert!(refused.to_string().contains(why), "{refused}");
+}
+
 #[test]
 fn rejects_duplicate_declared_variable_binding() {
     let text = VALID_ADS_TOML.replace("var = \"line1_setpoint\"", "var = \"line1_temp\"");
@@ -768,54 +789,6 @@ fn bridge_applies_reads_at_input_phase_and_publishes_writes_at_output_phase() {
         Some(&Value::Real(31.0))
     );
     assert_eq!(bridge.pending_write("line1_setpoint"), None);
-}
-
-#[test]
-fn bridge_reports_writable_points_and_queues_live_writes_for_them_only() {
-    let runtime = program_with_globals(vec![
-        (
-            "line1_temp",
-            TypeId::REAL,
-            Value::Real(20.5),
-            RetainPolicy::NonRetain,
-        ),
-        (
-            "line1_setpoint",
-            TypeId::REAL,
-            Value::Real(31.0),
-            RetainPolicy::NonRetain,
-        ),
-    ]);
-    let connection = connection_with_points(vec![
-        point_config(
-            "line1_temp",
-            "MAIN.Temperature",
-            real_type(),
-            PointAccess::Read,
-            false,
-        ),
-        point_config(
-            "line1_setpoint",
-            "GVL.Setpoint",
-            real_type(),
-            PointAccess::ReadWrite,
-            false,
-        ),
-    ]);
-    let bindings =
-        resolve_compiled_bindings(&runtime.names(), &connection.points).expect("bindings");
-    let mut bridge = AdsConnectionBridge::new(bindings).expect("bridge");
-
-    assert_eq!(bridge.live_value_writable("line1_temp"), Some(false));
-    assert_eq!(bridge.live_value_writable("line1_setpoint"), Some(true));
-    assert_eq!(bridge.live_value_writable("missing"), None);
-
-    assert!(bridge.queue_live_write("line1_setpoint", Value::Real(42.0)));
-    assert_eq!(
-        bridge.pending_write("line1_setpoint"),
-        Some(Value::Real(42.0)),
-    );
-    assert!(!bridge.queue_live_write("line1_temp", Value::Real(42.0)));
 }
 
 #[test]

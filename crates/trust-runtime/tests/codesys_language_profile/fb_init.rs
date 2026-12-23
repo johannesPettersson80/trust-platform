@@ -2,6 +2,7 @@
 //! module of its own so that the CODESYS profile's test program stays below the 1,000 lines of a file.
 
 use trust_runtime::error::RuntimeError;
+use trust_runtime::value::Duration;
 
 use super::*;
 
@@ -442,10 +443,10 @@ END_PROGRAM
 }
 
 // Specification 34 §10: a restart whose initialization faults leaves the variables and the process images as
-// they were, cold and warm. The input image is carried over, so FB_init divides by 0 once the input byte is 1.
-// `kept` and `counted` count the scans from their initial values 5 and 0: 2 scans give 7 and 2, the restart
-// fails, and the third scan gives 8 and 3; the marker byte keeps the 9 that the program wrote. Catches the
-// starting values left in place (checklist G890): a stop would then save them as the retained values.
+// they were, cold and warm. A restart keeps the logical time, so FB_init divides by 0 at each one but the first
+// start, at T#0ms. `kept` and `counted` count the scans from their initial values 5 and 0: 2 scans give 7 and 2,
+// the restart fails, and the third scan gives 8 and 3; the marker byte keeps the 9 that the program wrote. Catches
+// the starting values left in place (checklist G890): a stop would then save them as the retained values.
 #[test]
 fn a_restart_whose_fb_init_faults_leaves_the_program_as_it_was() {
     let source = r#"
@@ -463,7 +464,9 @@ VAR_INPUT
     bInCopyCode : BOOL;
 END_VAR
 %MB0 := 4;
-ratio := 10 / (1 - BYTE_TO_INT(%IB0));
+IF TIME() > T#0ms THEN
+    ratio := 10 / ratio;
+END_IF;
 FB_init := TRUE;
 END_METHOD
 END_FUNCTION_BLOCK
@@ -486,9 +489,7 @@ END_PROGRAM
         let mut harness =
             TestHarness::from_session(session).expect("the CODESYS profile builds it");
         harness.cycle();
-        harness
-            .set_direct_input("%IB0", Value::Byte(1))
-            .expect("the input is set");
+        harness.advance_time(Duration::from_millis(10));
         harness.cycle();
 
         let error = harness.restart(mode).expect_err("FB_init faults");

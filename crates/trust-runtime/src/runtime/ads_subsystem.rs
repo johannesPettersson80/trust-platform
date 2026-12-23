@@ -146,6 +146,13 @@ impl AdsSubsystem {
         }
     }
 
+    /// The program starts again.
+    pub(super) fn program_restarted(&mut self) {
+        for connection in &mut self.connections {
+            connection.bridge.program_restarted();
+        }
+    }
+
     /// Takes what the program wrote into the globals of the writing points, after its scan.
     pub(super) fn capture_outputs_compiled(
         &mut self,

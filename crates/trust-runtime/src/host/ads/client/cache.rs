@@ -21,10 +21,15 @@ struct AdsCacheState {
     write_generations: BTreeMap<String, u64>,
 }
 
+/// The detail of a point's quality while a write of it waits.
+const WRITE_PENDING: &str = "ADS write pending";
+
 #[derive(Debug, Clone)]
 pub(super) struct PendingWrite {
     pub(super) value: Value,
     pub(super) generation: u64,
+    /// The quality of the point's latest reading, which it has again when the write is dropped.
+    reading: PointQuality,
 }
 
 #[derive(Debug, Clone)]
@@ -83,12 +88,28 @@ impl AdsSharedCache {
             .state = state;
     }
 
-    pub(super) fn set_value(&self, point_name: &str, value: Value) {
-        self.inner
-            .lock()
-            .unwrap_or_else(|err| err.into_inner())
-            .values
-            .insert(point_name.to_string(), value);
+    /// Takes what the device gave for the point, `value` with `quality`. While a write of the point
+    /// waits, a good reading leaves its quality as pending.
+    pub(super) fn take_reading(
+        &self,
+        point_name: &str,
+        value: Option<Value>,
+        quality: PointQuality,
+    ) {
+        let mut guard = self.inner.lock().unwrap_or_else(|err| err.into_inner());
+        let state = &mut *guard;
+        let good = quality.state == QualityState::Good;
+        if let Some(value) = value.filter(|_| good) {
+            state.values.insert(point_name.to_string(), value);
+        }
+        let shown = match state.pending_writes.get_mut(point_name) {
+            Some(pending) if good => {
+                pending.reading = quality;
+                PointQuality::stale(WRITE_PENDING)
+            }
+            _ => quality,
+        };
+        state.qualities.insert(point_name.to_string(), shown);
     }
 
     pub(super) fn set_quality(&self, point_name: &str, quality: PointQuality) {
@@ -131,13 +152,37 @@ impl AdsSharedCache {
     pub(super) fn queue_write(&self, point_name: String, value: Value) -> u64 {
         let mut guard = self.inner.lock().unwrap_or_else(|err| err.into_inner());
         let generation = next_generation(&mut guard, point_name.as_str());
-        guard
-            .pending_writes
-            .insert(point_name.clone(), PendingWrite { value, generation });
-        guard
+        let shown = guard
             .qualities
-            .insert(point_name, PointQuality::stale("ADS write pending"));
+            .insert(point_name.clone(), PointQuality::stale(WRITE_PENDING));
+        let reading = match guard.pending_writes.remove(point_name.as_str()) {
+            Some(replaced) => replaced.reading,
+            None => shown.unwrap_or_else(|| PointQuality::stale(WRITE_PENDING)),
+        };
+        guard.pending_writes.insert(
+            point_name,
+            PendingWrite {
+                value,
+                generation,
+                reading,
+            },
+        );
         generation
+    }
+
+    /// Drops the point's write that waits, or whose answer is outstanding: its value is the device's
+    /// again.
+    pub(super) fn drop_write(&self, point_name: &str) {
+        let mut guard = self.inner.lock().unwrap_or_else(|err| err.into_inner());
+        let Some(dropped) = guard.pending_writes.remove(point_name) else {
+            return;
+        };
+        next_generation(&mut guard, point_name);
+        if let Some(quality) = guard.qualities.get_mut(point_name)
+            && quality.detail.as_deref() == Some(WRITE_PENDING)
+        {
+            *quality = dropped.reading;
+        }
     }
 
     pub(super) fn pending_write_batch(
@@ -159,6 +204,9 @@ impl AdsSharedCache {
             .insert(point_name.to_string(), PointQuality::error(now_ms, detail));
     }
 
+    /// The device took the write `generation` of the point: its value is the point's until the device
+    /// gives another (specification 11, "Points that are read and written" item 3). Whether the write
+    /// was still the point's latest.
     pub(super) fn ack_write_if_current(
         &self,
         point_name: &str,
@@ -169,7 +217,9 @@ impl AdsSharedCache {
         if !pending_generation_matches(&guard, point_name, generation) {
             return false;
         }
-        guard.pending_writes.remove(point_name);
+        if let Some(written) = guard.pending_writes.remove(point_name) {
+            guard.values.insert(point_name.to_string(), written.value);
+        }
         guard
             .qualities
             .insert(point_name.to_string(), PointQuality::good(now_ms));

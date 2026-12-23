@@ -23,6 +23,24 @@ impl OpcUaClientBinding {
         client_samples::declared_value(value, &self.shape, self.enumeration.as_ref())
             .map_err(|why| format!("OPC UA input '{var}': {why}"))
     }
+
+    /// What the node gets of `value`, which the global holds: an enumeration's value as its name, so
+    /// that another name of the same number is another value.
+    ///
+    /// # Errors
+    ///
+    /// Why the node gets nothing: for a value that is not finite, and for one that no OPC UA value
+    /// stands for.
+    fn node_value(&self, value: &Value) -> Result<OpcUaValue, String> {
+        let point = &self.point;
+        let refused = |why: String| format!("OPC UA output '{}' {why}", point.var);
+        if !opcua_output_is_finite(point, value) {
+            let data_type = point.data_type.as_config_value();
+            return Err(refused(format!("rejected non-finite {data_type} value")));
+        }
+        map_point_value(point.data_type, value)
+            .ok_or_else(|| refused(format!("has no OPC UA value for {value:?}")))
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -93,7 +111,7 @@ impl std::error::Error for OpcUaClientBridgeError {
 pub struct OpcUaClientBridge {
     bindings: Vec<OpcUaClientBinding>,
     shared: OpcUaSharedClientCache,
-    last_queued_values: std::collections::BTreeMap<SmolStr, Value>,
+    seen: crate::runtime::LastSeen<OpcUaValue>,
 }
 
 impl OpcUaClientBridge {
@@ -106,7 +124,7 @@ impl OpcUaClientBridge {
         Ok(Self {
             bindings,
             shared: OpcUaSharedClientCache::new(points.as_slice()),
-            last_queued_values: std::collections::BTreeMap::new(),
+            seen: crate::runtime::LastSeen::new(),
         })
     }
 
@@ -131,6 +149,12 @@ impl OpcUaClientBridge {
             .iter()
             .filter(|binding| binding.point.access.can_read())
         {
+            let shared = binding.point.access.can_write();
+            let changed = shared
+                && port.read(&binding.target).is_ok_and(|held| {
+                    let held = binding.node_value(&held).ok();
+                    self.seen.changed(&binding.point.var, &held)
+                });
             let Some(status) = snapshot
                 .point_statuses
                 .iter()
@@ -145,11 +169,16 @@ impl OpcUaClientBridge {
                 );
                 continue;
             };
-            if status.state != OpcUaClientConnectionState::Connected {
+            let var = &binding.point.var;
+            let waits = snapshot.pending_writes.contains_key(var);
+            if status.state != OpcUaClientConnectionState::Connected || changed || waits {
                 continue;
             }
-            let var = &binding.point.var;
             let sample = snapshot.values.get(var.as_str());
+            // The server took a value of the program's before it reported one.
+            if shared && sample.is_none() {
+                continue;
+            }
             let mut failure = None;
             let taken = binding.program_value(sample).and_then(|value| {
                 port.write(&binding.target, value).map_err(|error| {
@@ -166,20 +195,29 @@ impl OpcUaClientBridge {
                 continue;
             }
             // What the global holds now, a text cut to its length too, is no output of the program.
-            if binding.point.access.can_write()
-                && let Ok(held) = port.read(&binding.target)
-            {
-                self.last_queued_values
-                    .insert(binding.point.var.clone(), held);
+            if shared && let Ok(held) = port.read(&binding.target) {
+                self.seen.note(var, binding.node_value(&held).ok());
             }
         }
         Ok(())
     }
 
     /// Goes on with `bindings`, those of the connection's points to the program of an online change
-    /// (specification 11 §6.7.1).
+    /// (specification 11 §6.7.1). A global whose type the change replaced begins anew.
     pub(crate) fn rebind(&mut self, bindings: Vec<OpcUaClientBinding>) {
+        for (before, after) in self.bindings.iter().zip(&bindings) {
+            if before.shape != after.shape {
+                self.seen.forget(&after.point.var);
+            }
+        }
         self.bindings = bindings;
+    }
+
+    /// The program starts again: a change that waits to be written is dropped, and what the globals
+    /// hold next is the start's (specification 11, "Points that are read and written" item 4).
+    pub(crate) fn program_restarted(&mut self) {
+        self.seen.forget_all();
+        self.shared.drop_writes();
     }
 
     pub fn state(&self) -> OpcUaClientConnectionState {

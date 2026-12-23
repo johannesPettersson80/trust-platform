@@ -215,9 +215,13 @@ fn contained_resource_panic_is_never_retried_under_the_restart_policy() {
 const DRIVEN: u8 = 1;
 const SAFE: u8 = 2;
 
-/// Drives [`DRIVEN`]. A scan faults while the input byte is 2 or 3, and `FB_init`, so a restart, while it
-/// is 1 or 3: a restart carries the input image over.
+/// Drives [`DRIVEN`]. A scan faults while the input byte is 2 or 3, and `FB_init`, so a warm restart, once a
+/// scan has read a 1 or a 3, which `asked` keeps.
 const FAULTS_BY_INPUT: &str = "
+VAR_GLOBAL RETAIN
+    asked : INT;
+END_VAR
+
 FUNCTION_BLOCK FB_Starts
 VAR
     ratio : INT;
@@ -227,11 +231,7 @@ VAR_INPUT
     bInitRetains : BOOL;
     bInCopyCode : BOOL;
 END_VAR
-VAR
-    fed : INT;
-END_VAR
-fed := BYTE_TO_INT(%IB0);
-ratio := 10 / ((1 - fed) * (3 - fed));
+ratio := 10 / ((1 - asked) * (3 - asked));
 FB_init := TRUE;
 END_METHOD
 END_FUNCTION_BLOCK
@@ -240,12 +240,11 @@ PROGRAM Main
 VAR
     Lamps AT %QB0 : BYTE;
     starts : FB_Starts;
-    fed : INT;
     ratio : INT;
 END_VAR
 Lamps := 1;
-fed := BYTE_TO_INT(%IB0);
-ratio := 10 / ((2 - fed) * (3 - fed));
+asked := BYTE_TO_INT(%IB0);
+ratio := 10 / ((2 - asked) * (3 - asked));
 END_PROGRAM
 ";
 
@@ -267,7 +266,7 @@ impl IoDriver for FedDevice {
     }
 }
 
-/// Runs [`FAULTS_BY_INPUT`] under `policy` until it drives its output, feeds it `fed`, asks for a cold
+/// Runs [`FAULTS_BY_INPUT`] under `policy` until it drives its output, feeds it `fed`, asks for a warm
 /// restart when `restart`, and gives the output and the error of the resource once it is faulted.
 fn output_and_error_of_the_fault(
     policy: FaultPolicy,
@@ -305,13 +304,13 @@ fn output_and_error_of_the_fault(
 
     input.store(fed, Ordering::SeqCst);
     if restart {
-        // The restart finds the input in the image once a scan has read it.
+        // The restart finds what the program kept of the input once a scan has read it.
         let scans = driven.lock().expect("the outputs").len() + 2;
         while driven.lock().expect("the outputs").len() < scans {
             assert!(Instant::now() < deadline, "the program scans no more");
             std::thread::sleep(StdDuration::from_millis(1));
         }
-        *signal.lock().expect("the restart signal") = Some(RestartMode::Cold);
+        *signal.lock().expect("the restart signal") = Some(RestartMode::Warm);
     }
     wait_for_fault(&handle);
     let outcome = (last(), handle.last_error());

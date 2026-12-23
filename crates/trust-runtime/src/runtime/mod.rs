@@ -18,6 +18,7 @@ mod hmi_subsystem;
 #[cfg(test)]
 mod identify_cycle_tests;
 mod io_subsystem;
+mod last_seen;
 mod link_subsystem;
 pub(crate) mod metadata;
 mod metrics_subsystem;
@@ -51,6 +52,7 @@ pub use compiled::{
     CompiledDebugger, CompiledRuntime, CompiledState, CompiledVariable, NamedVariable, ProgramNames,
 };
 pub(crate) use hmi_methods::InvocationError;
+pub(crate) use last_seen::LastSeen;
 pub(crate) use link_subsystem::{LinkReading, LinkState};
 pub use metadata::RuntimeMetadata;
 pub use program_access::{Access, Located, PathError, ProgramRead, ProgramWrite, View, Walk};

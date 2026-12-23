@@ -184,7 +184,11 @@ impl LifecycleFixture {
             }
             "write" => {
                 let value_milli = trace_i64(&step.stimulus, "value_milli")?;
-                // The program writes the value, and its scan captures it at the output boundary.
+                // The scan begins with the inputs, the program writes the value, and the scan captures it
+                // at the output boundary.
+                self.bridge
+                    .apply_inputs_compiled(&mut self.globals, now_ms)
+                    .map_err(|error| error.to_string())?;
                 self.globals
                     .write_named("line1_value", &Value::Real(value_milli as f32 / 1_000.0))
                     .map_err(|error| format!("line1_value write failed: {error}"))?;
@@ -310,7 +314,7 @@ impl OpcUaClientTransport for LifecycleTransport {
     fn write_values(
         &mut self,
         values: &[(OpcUaClientPointConfig, Value)],
-    ) -> Result<(), OpcUaClientBridgeError> {
+    ) -> Result<OpcUaWriteAnswers, OpcUaClientBridgeError> {
         if let Some(error) = self.write_error.clone() {
             return Err(error);
         }
@@ -320,7 +324,7 @@ impl OpcUaClientTransport for LifecycleTransport {
                 .map(|(point, value)| (point.var.clone(), value.clone()))
                 .collect(),
         );
-        Ok(())
+        Ok(vec![Ok(()); values.len()])
     }
 
     fn recover_after_disconnect(

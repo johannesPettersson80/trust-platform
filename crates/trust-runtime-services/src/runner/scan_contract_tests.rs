@@ -3,6 +3,7 @@
 //! that the loop waits instead of spinning (PORT-03), with the board probe on the compiled cycle.
 
 use alloc::string::ToString;
+use alloc::vec;
 use alloc::vec::Vec;
 
 use serde_json::{json, Value};

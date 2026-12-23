@@ -1,3 +1,4 @@
+mod read_and_written;
 mod support;
 mod write_generation;
 
@@ -159,8 +160,9 @@ fn poll_results_require_exact_order_and_cardinality_before_cache_commit() {
         let transport = ScriptedAdsTransport::for_bindings(&bindings);
         let (shared, mut worker) = worker_fixture(bindings.clone(), transport);
         worker.connect(0).expect("connect poll worker");
-        shared.set_value("first", Value::Real(1.0));
-        shared.set_value("second", Value::Real(2.0));
+        for (point, value) in [("first", 1.0), ("second", 2.0)] {
+            shared.take_reading(point, Some(Value::Real(value)), PointQuality::good(0));
+        }
         worker.transport_mut().script_reads(reads);
 
         let result = worker.tick(1);
@@ -298,8 +300,7 @@ fn symbol_version_change_invalidates_old_state_and_requires_stable_candidate() {
     unstable_refresh.script_symbol_versions([7, 7, 8, 9, 10]);
     let (shared, mut worker) = worker_fixture(vec![input], unstable_refresh);
     worker.connect(0).expect("stable initial candidate");
-    shared.set_value("input", Value::Real(42.0));
-    shared.set_quality("input", PointQuality::good(1));
+    shared.take_reading("input", Some(Value::Real(42.0)), PointQuality::good(1));
 
     let result = worker.tick(100);
     let snapshot = shared.snapshot();
@@ -414,7 +415,7 @@ fn reconnect_invalidates_local_correlation_and_marks_cached_inputs_stale() {
         QualityState::Good,
         "write acknowledgement must establish the regression precondition"
     );
-    shared.set_value("input", Value::Real(42.0));
+    shared.take_reading("input", Some(Value::Real(42.0)), PointQuality::good(2));
 
     worker
         .transport_mut()
@@ -637,8 +638,9 @@ fn worker_shutdown_and_drop_interrupt_idle_wait() {
         }
         assert!(probe.connects() > 0, "worker never entered its idle wait");
         std::thread::sleep(Duration::from_millis(20));
-        bridge.shared.set_value("good", Value::Real(42.0));
-        bridge.shared.set_quality("good", PointQuality::good(1));
+        bridge
+            .shared
+            .take_reading("good", Some(Value::Real(42.0)), PointQuality::good(1));
         bridge
             .shared
             .queue_write("pending".to_string(), Value::Real(7.0));

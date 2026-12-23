@@ -1300,7 +1300,9 @@ generation that was transmitted. Completion of an older value cannot remove a
 newer queued value or overwrite its pending or error quality. A correctly
 correlated validation rejection terminally removes that exact generation,
 faults the affected point visibly, and does not reconnect the otherwise
-healthy session.
+healthy session. The server judges each value of a batch on its own: the
+points whose values it took are written, and only those that it refused are
+faulted, each with the server's status.
 
 The worker sends the captured outputs while its session is up, whether the
 connection is connected or stale. Staleness describes the read values, not the
@@ -1332,12 +1334,19 @@ transport. The queued-value baseline is cleared so a later finite value can be
 queued normally. The runtime does not clamp, normalize, or substitute a
 default.
 
-At the OPC UA wire adapter boundary, a write response is successful only when
-it contains exactly one status for every request, in request order, and every
-status is `Good`. A missing, extra, or non-good result cannot be
-reported to the worker as a successful batch. This is a fail-closed truST
-adapter rule; it does not claim that IEC 61131-3 defines OPC UA service-result
-semantics.
+At the OPC UA wire adapter boundary, a write response counts only when it
+contains exactly one status for every request, in request order: a missing or
+an extra status fails the whole batch. A value is written only when its own
+status is `Good`. This is a fail-closed truST adapter rule; it does not claim
+that IEC 61131-3 defines OPC UA service-result semantics.
+
+A server can also refuse to monitor a point's node, for one that it does not
+know, for example. The point is then faulted with the server's status, and the
+connection goes on with its other points.
+
+(Until 23 December 2026, checklist G935, one value that the server refused
+faulted every point that was written with it, and a node that the server refused
+to monitor left its point at "connecting" without a reason.)
 
 Worker shutdown or drop must wake an idle interval wait promptly rather than
 sleeping for the configured tick interval, attempt transport disconnect, make
@@ -1345,6 +1354,15 @@ the shared connection and readable-point authority non-good, and join the
 worker thread. Raw values may remain available for diagnostics. This local
 wakeup guarantee does not claim cancellation of a transport call already in
 flight.
+
+The OPC UA and the ADS client judge silence, the order of events and the wait
+before the next attempt to connect by a clock that never goes back. It is the
+computer's clock, in milliseconds since 1970; where that clock is set back, the
+clients' clock goes on from the time that it had, until the computer's has
+caught up. (Until 23 December 2026, checklist G934, an OPC UA client dropped
+every report of its server for as long as the computer's clock had been set
+back, while the point showed its old value as live, and a lost connection of
+either client was not opened again before that time.)
 
 The wire transport's disconnect, at shutdown and before a reconnect, first
 stops the session's run loop and waits for it, because the loop reconnects a
@@ -1360,6 +1378,56 @@ Whether pending outputs replay after reconnect and how server source
 timestamps are ordered remain unresolved product decisions. This contract does
 not provide authority for tests that select those behaviors.
 
+###### Points that are read and written
+
+These rules hold for every `read_write` point of the OPC UA and the ADS client,
+and of EtherNet/IP (specification 50 §5 item 4). The device and the program
+share the value of such a point, so the runtime writes only what was changed on
+its own side, and what the device held before that write does not come back to
+the program.
+
+1. **What goes out.** The runtime keeps the value that it last saw in the
+   point's global: the one that it put there before a scan, or that it found
+   there after one. A global that holds another value after a scan was changed,
+   by the program, or since the scan before by a tool or the HMI, and the new
+   value is written once. The value that the global has as the program starts,
+   its declared or its retained one, is no change: it is never written, and the
+   device's value replaces it. What the program itself assigns is a change from
+   its first scan on, also before the device gave a value.
+2. **What comes in.** Before each scan the global takes the device's value, but
+   never in place of a change of the runtime's side: not while one waits to be
+   written or its answer is outstanding, and not when a tool or the HMI changed
+   the global since the scan before. The program then runs with the changed
+   value, which is written after the scan.
+3. **After the answer.** Once the device took a written value, the point holds
+   that value until the device gives one of a later time. What the device gives
+   of the time before the answer counts no more:
+   - EtherNet/IP and an ADS point in poll mode read the point again after each
+     write, and that reading counts.
+   - An ADS point in notify mode is read once, two of its notification cycles
+     (200 ms) after the answer. Its notifications count again from then on.
+   - An OPC UA point takes the reports of its subscription again once one of
+     them gives the written value. A server that keeps its own value, or that
+     changes the written one back before it samples the node, reports nothing.
+     So after three heartbeats that came later than the answer by the longest
+     sampling interval of the connection's points, as the server revised it,
+     the last value that the server reported counts again.
+4. **A restart** of the program begins anew: a change that still waits is
+   dropped, and what the global then holds is the value of a start. An online
+   change goes on with what the runtime last saw, and begins anew only for a
+   global whose type it changes.
+
+A point that the runtime only writes, which ADS and EtherNet/IP have, gives the
+device its global's value from the program's start on.
+
+(Until 23 December 2026, checklist G926, G917 and G929, an OPC UA or an ADS point
+that is read and written put the device's old value back into its global in every
+scan between the program's change and the device's next report, so that a command
+that the program took back in that time was never sent, and one that it gave in
+every scan was sent again and again. Its global's starting value overwrote the
+device's at every start, and a restart sent it again. A value that a tool or the
+HMI wrote into such a global, of EtherNet/IP too, was lost in the same scan.)
+
 ###### OPC UA client configuration, trust, and one-shot operation integrity
 
 This is a truST OPC UA product and security contract outside IEC 61131-3.
@@ -1371,8 +1439,9 @@ An OPC UA client configuration contains at least one connection. Connection
 names are trimmed, non-empty, and unique across the complete configuration.
 Every connection has a trimmed non-empty `opc.tcp://` endpoint with a
 non-empty authority and at least one point. Point variable names are unique
-across all connections; variable and node identifiers are trimmed and
-non-empty. Node-ID grammar remains a wire-boundary validation because the
+across all connections, compared as the names of Structured Text are, without
+regard to case and without a leading `global.`, so that one variable never has
+two points; variable and node identifiers are trimmed and non-empty. Node-ID grammar remains a wire-boundary validation because the
 parser must remain available when OPC UA wire support is not compiled.
 
 The parser defaults omitted client security policy and mode to `none`/`none`.
@@ -1412,8 +1481,8 @@ the value of the name that the text gives, compared without regard to case. A sa
 has no value for, such as 300 for a `BYTE`, a text of two characters for a `CHAR` or a name that the
 enumeration does not declare, faults the point with the reason and leaves the global, until a later
 sample fits. A text longer than its `STRING` or `WSTRING` is cut to the declared length, and a null
-text is an empty one. A `read_write` point does not write to the node the value that the global took
-from a sample, a cut text among them. An enumeration goes to the node as its value's name, and so
+text is an empty one. What a global took from a sample, a cut text among them, is no change that a
+`read_write` point writes ("Points that are read and written"). An enumeration goes to the node as its value's name, and so
 does a new name that an online change gives the same number.
 
 (Until 23 December 2026, checklist G909, a point on a global of the types `SINT`,
@@ -6928,7 +6997,7 @@ requires explicit insecure-transport acknowledgement, and that acknowledgement
 is invalid for any non-plain transport.
 
 Across the complete configuration, every declared global variable binding is
-unique. Each point supplies exactly one complete address form: either one
+unique, whatever the case in which two points write its name. Each point supplies exactly one complete address form: either one
 nonblank symbol or the complete index-group, index-offset, and non-zero size
 tuple. Notification options are valid only for notify-mode points, and every
 point's IEC type, STRING capacity, array dimensions, address size, access, and
@@ -6941,8 +7010,9 @@ The points cross at the boundaries of the scan (specification 44 §8.8). After t
 drivers read the inputs, before the program runs, the runtime writes the value of
 each good sample into its global and the quality of every point, also of one that
 is only written, into the point's `<name>_quality` when the program declares it;
-after the scan it takes the globals of the writing points. So a program sees each
-value with its quality, and a cycle trace holds both (specification 48 RU-59). A
+after the scan it takes the globals of the writing points. A point that is both
+read and written follows "Points that are read and written" above. So a program
+sees each value with its quality, and a cycle trace holds both (specification 48 RU-59). A
 constant takes neither: one that a reading point or a quality would fill refuses
 the start, naming it.
 
@@ -7134,7 +7204,8 @@ atomically replaces the point's queued value with the latest value and reports
 `ADS write pending`. A write completion may acknowledge or update quality only
 when it still names the generation that was transmitted; completion for an
 older value cannot remove a newer queued value or overwrite its pending/error
-quality. The worker validates write-response cardinality before any per-result
+quality. A good reading or notification that comes while a write waits leaves
+the quality `ADS write pending`. The worker validates write-response cardinality before any per-result
 acknowledgement or quality commit. A malformed response therefore performs no
 partial per-result commit and leaves every transmitted generation pending. A
 correlated success atomically acknowledges that generation and reports good

@@ -14,8 +14,8 @@ impl AdsConnectionBridge {
         self.apply_inputs_with(now_ms, variables)
     }
 
-    /// Captures the program's values after its scan, keeping the unchanged-value suppression and
-    /// the worker's generation-bound write acknowledgements.
+    /// Captures the program's values after its scan: a value that changed waits for the worker
+    /// (specification 11, "Points that are read and written").
     pub(crate) fn capture_outputs_compiled(
         &mut self,
         variables: &mut (impl GlobalPort + ?Sized),
@@ -53,13 +53,7 @@ impl AdsConnectionBridge {
                     continue;
                 }
             };
-            queue_output(
-                &self.shared,
-                &mut self.last_queued_values,
-                binding,
-                value,
-                now_ms,
-            );
+            queue_output(&self.shared, &mut self.seen, binding, value, now_ms);
         }
         Ok(())
     }
@@ -76,36 +70,32 @@ pub(super) fn propagate_execution_error(error: RuntimeError) -> Result<(), AdsBr
     }
 }
 
-pub(super) fn queue_output(
+fn queue_output(
     shared: &AdsSharedCache,
-    previous: &mut BTreeMap<String, Value>,
+    seen: &mut LastSeen<Value>,
     binding: &AdsBinding,
     value: Value,
     now_ms: u64,
 ) {
-    if contains_non_finite_float(&value) {
-        shared.reject_write(
-            binding.point.point_name.as_str(),
+    let name = binding.point.point_name.as_str();
+    let output = binding.device_value(value);
+    let unchanged = if binding.is_shared() {
+        !seen.changed(name, &output)
+    } else {
+        seen.holds(name, &output)
+    };
+    match &output {
+        None => shared.reject_write(
+            name,
             now_ms,
-            format!(
-                "ADS output '{}' contains a non-finite REAL/LREAL value",
-                binding.point.point_name,
-            ),
-        );
-        previous.remove(binding.point.point_name.as_str());
-        return;
+            format!("ADS output '{name}' contains a non-finite REAL/LREAL value"),
+        ),
+        Some(_) if unchanged => return,
+        Some(value) => {
+            shared.queue_write(name.to_owned(), value.clone());
+        }
     }
-    if previous
-        .get(binding.point.point_name.as_str())
-        .is_some_and(|last| last == &value)
-    {
-        return;
-    }
-    shared.queue_write(
-        binding.point.point_name.clone(),
-        binding.device_value(&value),
-    );
-    previous.insert(binding.point.point_name.clone(), value);
+    seen.note(name, output);
 }
 
 #[cfg(test)]
@@ -126,6 +116,7 @@ mod tests {
             },
             enumeration: None,
             target: BoundGlobal("probe_depth".into()),
+            shape: TypeShape::Elementary(type_kind::INT),
             quality_target: None,
             retain: false,
         }
@@ -161,8 +152,9 @@ mod tests {
     #[test]
     fn input_cycle_limit_keeps_its_structured_cause_and_point_diagnostic() {
         let mut bridge = AdsConnectionBridge::new(vec![binding(PointAccess::Read)]).unwrap();
-        bridge.shared.set_value("point", Value::Int(2));
-        bridge.shared.set_quality("point", PointQuality::good(10));
+        bridge
+            .shared
+            .take_reading("point", Some(Value::Int(2)), PointQuality::good(10));
         let cause = RuntimeError::ExecutionLimit {
             kind: trust_runtime_core::error::ExecutionLimitKind::Work,
             used: 10,
@@ -187,8 +179,9 @@ mod tests {
     #[test]
     fn capture_keeps_the_read_baseline_and_the_write_generation_of_a_duplicate() {
         let mut bridge = AdsConnectionBridge::new(vec![binding(PointAccess::ReadWrite)]).unwrap();
-        bridge.shared.set_value("point", Value::Int(2));
-        bridge.shared.set_quality("point", PointQuality::good(10));
+        bridge
+            .shared
+            .take_reading("point", Some(Value::Int(2)), PointQuality::good(10));
         let mut port = OneGlobal(Value::Int(1));
         bridge.apply_inputs_with(10, &mut port).unwrap();
         bridge.capture_outputs_through(&mut port, 10).unwrap();

@@ -229,9 +229,9 @@ fn projected() -> [Row; 17] {
 
 /// Specification 11: a point fills a global of every type that the server's projection gives the
 /// point's type, and the program's value goes back to the node. A text of 8 characters fills a
-/// `STRING[5]` with the first 5, and no value that came from the server goes back to it. Catches
-/// checklist G909: a point whose global stays at its initial value although the server reports, and a
-/// cut text that overwrites the server's.
+/// `STRING[5]` with the first 5. Neither a global's initial value nor one that came from the server
+/// goes to it. Catches checklist G909: a point whose global stays at its initial value although the
+/// server reports, and a cut text that overwrites the server's.
 #[test]
 fn an_opc_ua_point_fills_a_global_of_each_type_of_the_projection() {
     let rows = projected();
@@ -251,11 +251,6 @@ fn an_opc_ua_point_fills_a_global_of_each_type_of_the_projection() {
     let server = Arc::new(OpcUaNodes::default());
     let mut rig = rig(&globals, &sets);
     connect_opcua(&mut rig.harness, &server, &points);
-    // Each point first gives the server its global's initial value.
-    rig.scan_until("the initial values", |_| {
-        server.held.lock().expect("the nodes").len() == rows.len()
-    });
-    server.held.lock().expect("the nodes").clear();
 
     let give = |var: &str, value: &Value| {
         server
@@ -454,12 +449,8 @@ fn an_ads_point_exchanges_the_number_of_an_enumerations_value() {
         }
         symbols.push(symbol(row.0, data_type, row.3));
     }
-    let (values, given) = (Values::default(), Values::default());
-    let device = AdsDevice {
-        mock: MockAdsTransport::new(symbols),
-        values: Arc::clone(&values),
-        given: Arc::clone(&given),
-    };
+    let device = AdsDevice::new(symbols);
+    let (values, given) = (Arc::clone(&device.values), Arc::clone(&device.given));
     let config = parse_ads_toml(&config).expect("an ads.toml");
     let mut rig = rig(&globals, &sets);
     rig.harness
@@ -473,11 +464,6 @@ fn an_ads_point_exchanges_the_number_of_an_enumerations_value() {
             .expect("the values")
             .insert(point.into(), value.clone())
     };
-    // Each point first gives the device its global's initial value.
-    rig.scan_until("the initial values", |_| {
-        given.lock().expect("the values").len() == rows.len()
-    });
-    given.lock().expect("the values").clear();
     for row in &rows {
         give(row.0, &row.4);
     }

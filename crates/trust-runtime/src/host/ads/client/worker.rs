@@ -1,10 +1,11 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::{Arc, Condvar, Mutex};
 use std::thread;
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::time::{Duration, Instant};
 
 use trust_ads_core::{PointQuality, QualityState, UpdateMode};
 
+use crate::host_clock::steady_epoch_ms;
 use crate::value::Value;
 
 use super::super::descriptors::{point_reads, point_writes};
@@ -17,6 +18,10 @@ use super::{validate_remote_symbols, AdsBinding, AdsBridgeError, AdsConnectionSt
 
 const DEFAULT_WORKER_TICK_INTERVAL: Duration = Duration::from_millis(20);
 
+/// How long after the answer to a write a notification of the point can still tell of the time before
+/// it: two of the notification cycles in which the device looks at the value.
+const NOTIFICATIONS_SETTLE_MS: u64 = 200;
+
 #[cfg(test)]
 mod tests;
 
@@ -26,6 +31,9 @@ pub struct AdsConnectionWorker<T> {
     shared: AdsSharedCache,
     handles: BTreeMap<String, AdsResolvedHandle>,
     subscriptions: BTreeMap<String, AdsSubscription>,
+    /// The written points in notify mode whose notifications do not count yet, each with the time from
+    /// which they do, and at which the point is read once.
+    settling: BTreeMap<String, u64>,
     symbol_version: Option<u32>,
     reconnect_backoff_ms: u64,
     next_reconnect_after_ms: Option<u64>,
@@ -79,6 +87,7 @@ impl<T: AdsTransport> AdsConnectionWorker<T> {
             shared,
             handles: BTreeMap::new(),
             subscriptions: BTreeMap::new(),
+            settling: BTreeMap::new(),
             symbol_version: None,
             reconnect_backoff_ms,
             next_reconnect_after_ms: None,
@@ -182,7 +191,7 @@ impl<T: AdsTransport> AdsConnectionWorker<T> {
                     if stop_requested(stop_ref.as_ref()) {
                         break;
                     }
-                    let _ = worker.tick(now_ms());
+                    let _ = worker.tick(steady_epoch_ms());
                     if wait_for_stop(stop_ref.as_ref(), interval) {
                         break;
                     }
@@ -256,7 +265,10 @@ impl<T: AdsTransport> AdsConnectionWorker<T> {
             .bindings
             .iter()
             .filter(|binding| {
-                point_reads(binding.point.access) && binding.point.mode != UpdateMode::Notify
+                let settled = self.settling.get(binding.point.point_name.as_str());
+                point_reads(binding.point.access)
+                    && (binding.point.mode != UpdateMode::Notify
+                        || settled.is_some_and(|settled| *settled <= now_ms))
             })
             .map(|binding| self.handle_for_binding(binding))
             .collect::<Result<Vec<_>, _>>()?;
@@ -287,12 +299,11 @@ impl<T: AdsTransport> AdsConnectionWorker<T> {
                 now_ms,
                 "read",
             );
-            if quality.state == QualityState::Good
-                && let Some(value) = value
-            {
-                self.shared.set_value(read.point_name.as_str(), value);
+            if quality.state == QualityState::Good {
+                self.settling.remove(read.point_name.as_str());
             }
-            self.shared.set_quality(read.point_name.as_str(), quality);
+            self.shared
+                .take_reading(read.point_name.as_str(), value, quality);
         }
         Ok(())
     }
@@ -318,12 +329,14 @@ impl<T: AdsTransport> AdsConnectionWorker<T> {
                 now_ms,
                 "notification",
             );
+            let settled = self.settling.get(sample.point_name.as_str());
             if quality.state == QualityState::Good
-                && let Some(value) = value
+                && settled.is_some_and(|settled| now_ms < *settled)
             {
-                self.shared.set_value(sample.point_name.as_str(), value);
+                continue;
             }
-            self.shared.set_quality(sample.point_name.as_str(), quality);
+            self.shared
+                .take_reading(sample.point_name.as_str(), value, quality);
         }
         Ok(())
     }
@@ -367,6 +380,7 @@ impl<T: AdsTransport> AdsConnectionWorker<T> {
         if writes.is_empty() {
             return Ok(());
         }
+        let started = Instant::now();
         let qualities = self.transport.sumup_write(&writes).map_err(|error| {
             WorkerPollError::after_write(
                 AdsBridgeError::from(error),
@@ -383,12 +397,19 @@ impl<T: AdsTransport> AdsConnectionWorker<T> {
                 write_generation_baseline,
             ));
         }
+        let waited_ms = u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX);
+        let settled_ms = now_ms
+            .saturating_add(waited_ms)
+            .saturating_add(NOTIFICATIONS_SETTLE_MS);
         for ((point_name, generation), quality) in point_names.into_iter().zip(qualities) {
             let quality = normalize_write_quality(quality, now_ms);
             if quality.state == QualityState::Good {
                 let acknowledged_at = quality.last_update_ms.unwrap_or(now_ms);
                 self.shared
                     .ack_write_if_current(point_name.as_str(), generation, acknowledged_at);
+                if self.subscriptions.contains_key(point_name.as_str()) {
+                    self.settling.insert(point_name, settled_ms);
+                }
             } else {
                 self.shared
                     .fail_write_if_current(point_name.as_str(), generation, quality);
@@ -481,6 +502,7 @@ impl<T: AdsTransport> AdsConnectionWorker<T> {
     fn invalidate_local_correlation(&mut self) {
         self.handles.clear();
         self.subscriptions.clear();
+        self.settling.clear();
         self.symbol_version = None;
         self.next_symbol_version_check_ms = None;
     }
@@ -707,13 +729,4 @@ fn wait_for_stop(stop: &(Mutex<bool>, Condvar), interval: Duration) -> bool {
         .wait_timeout_while(stopped, interval, |stopped| !*stopped)
         .unwrap_or_else(|err| err.into_inner());
     *stopped
-}
-
-fn now_ms() -> u64 {
-    SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .unwrap_or_default()
-        .as_millis()
-        .try_into()
-        .unwrap_or(u64::MAX)
 }

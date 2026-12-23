@@ -35,6 +35,7 @@ fn binding(
         },
         enumeration: modes.cloned(),
         target: BoundGlobal(name.into()),
+        shape: TypeShape::Other,
         quality_target: quality.map(|name| BoundGlobal(name.into())),
         retain: false,
     }
@@ -91,8 +92,9 @@ fn a_number_that_the_enumeration_lacks_is_a_quality_error_until_one_fits() {
             ("state_quality", quality_value(QualityState::Stale)),
         ]));
 
-        bridge.shared.set_value("state", bad);
-        bridge.shared.set_quality("state", PointQuality::good(10));
+        bridge
+            .shared
+            .take_reading("state", Some(bad), PointQuality::good(10));
         bridge
             .apply_inputs_compiled(&mut globals, 10)
             .expect("the scan goes on");
@@ -105,8 +107,9 @@ fn a_number_that_the_enumeration_lacks_is_a_quality_error_until_one_fits() {
         assert_eq!(quality.state, QualityState::Error);
         assert_eq!(quality.detail.as_deref(), Some(why));
 
-        bridge.shared.set_value("state", good);
-        bridge.shared.set_quality("state", PointQuality::good(20));
+        bridge
+            .shared
+            .take_reading("state", Some(good), PointQuality::good(20));
         bridge
             .apply_inputs_compiled(&mut globals, 20)
             .expect("the scan goes on");
@@ -169,8 +172,7 @@ fn a_value_that_comes_while_a_scan_refuses_the_one_before_is_taken() {
     .expect("the points bind");
     let client = bridge.shared.clone();
     let give = |name: &str, number: i16, at_ms: u64| {
-        client.set_value(name, Value::Int(number));
-        client.set_quality(name, PointQuality::good(at_ms));
+        client.take_reading(name, Some(Value::Int(number)), PointQuality::good(at_ms));
     };
     let idle = modes.value_of(1).expect("a declared value");
     let mut globals = NamedGlobals(BTreeMap::from([

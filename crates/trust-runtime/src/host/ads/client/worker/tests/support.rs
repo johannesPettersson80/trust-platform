@@ -8,6 +8,9 @@ use trust_ads_core::{
 
 use std::collections::BTreeMap;
 
+use trust_runtime_core::native::image::type_kind;
+use trust_runtime_core::native::memory::TypeShape;
+
 use crate::runtime::{BoundGlobal, NamedGlobals};
 use crate::value::Value;
 
@@ -309,6 +312,7 @@ pub(super) fn point(
 pub(super) fn binding(point: AdsPointConfig) -> AdsBinding {
     AdsBinding {
         target: BoundGlobal(point.point_name.as_str().into()),
+        shape: TypeShape::Elementary(type_kind::REAL),
         point,
         enumeration: None,
         quality_target: None,
@@ -316,7 +320,7 @@ pub(super) fn binding(point: AdsPointConfig) -> AdsBinding {
     }
 }
 
-fn symbol_for_binding(binding: &AdsBinding, index: usize) -> Option<SymbolDescriptor> {
+pub(super) fn symbol_for_binding(binding: &AdsBinding, index: usize) -> Option<SymbolDescriptor> {
     let AdsPointAddress::Symbol(symbol_name) = &binding.point.address else {
         return None;
     };

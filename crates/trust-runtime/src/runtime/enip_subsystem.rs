@@ -65,6 +65,13 @@ impl EnipSubsystem {
         }
     }
 
+    /// The program starts again.
+    pub(super) fn program_restarted(&mut self) {
+        for connection in &mut self.connections {
+            connection.bridge.program_restarted();
+        }
+    }
+
     /// Puts what each connection's worker holds into the program's globals, after the scan's
     /// inputs are read (§5 item 4). With `record`, the globals whose value it changed, for a
     /// cycle trace (§10).

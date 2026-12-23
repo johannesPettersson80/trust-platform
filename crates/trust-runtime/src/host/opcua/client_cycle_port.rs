@@ -14,8 +14,8 @@ impl OpcUaClientBridge {
         self.apply_inputs_with(now_ms, variables)
     }
 
-    /// Captures the program's values after its scan, keeping the unchanged-value suppression and
-    /// the worker's generation-bound write acknowledgements.
+    /// Captures the program's values after its scan: a value that changed waits for the worker
+    /// (specification 11, "Points that are read and written").
     pub(crate) fn capture_outputs_compiled(
         &mut self,
         variables: &mut (impl GlobalPort + ?Sized),
@@ -53,13 +53,7 @@ impl OpcUaClientBridge {
                     continue;
                 }
             };
-            queue_output(
-                &self.shared,
-                &mut self.last_queued_values,
-                binding,
-                value,
-                now_ms,
-            )?;
+            queue_output(&self.shared, &mut self.seen, binding, value, now_ms)?;
         }
         Ok(())
     }
@@ -74,45 +68,26 @@ pub(super) fn propagate_execution_error(error: RuntimeError) -> Result<(), OpcUa
     }
 }
 
-pub(super) fn queue_output(
+fn queue_output(
     shared: &OpcUaSharedClientCache,
-    previous: &mut std::collections::BTreeMap<SmolStr, Value>,
+    seen: &mut crate::runtime::LastSeen<OpcUaValue>,
     binding: &OpcUaClientBinding,
     value: Value,
     now_ms: u64,
 ) -> Result<(), OpcUaClientBridgeError> {
-    if previous
-        .get(binding.point.var.as_str())
-        .is_some_and(|last| same_for_the_node(last, &value))
-    {
-        return Ok(());
+    let var = &binding.point.var;
+    let output = binding.node_value(&value);
+    let held = output.as_ref().ok().cloned();
+    let changed = seen.changed(var, &held);
+    match output {
+        Err(why) => shared.reject_output(&binding.point, now_ms, why)?,
+        Ok(_) if changed => {
+            shared.queue_write(&binding.point, value)?;
+        }
+        Ok(_) => return Ok(()),
     }
-    if !opcua_output_is_finite(&binding.point, &value) {
-        shared.reject_output(
-            &binding.point,
-            now_ms,
-            format!(
-                "OPC UA output '{}' rejected non-finite {} value",
-                binding.point.var,
-                binding.point.data_type.as_config_value(),
-            ),
-        )?;
-        previous.remove(binding.point.var.as_str());
-        return Ok(());
-    }
-    shared.queue_write(&binding.point, value.clone())?;
-    previous.insert(binding.point.var.clone(), value);
+    seen.note(var, held);
     Ok(())
-}
-
-/// Whether the node gets the same for `one` as for `other`. An enumeration's value goes out as its
-/// name, and a changed program can have another name for the number.
-fn same_for_the_node(one: &Value, other: &Value) -> bool {
-    let name = |value: &Value| match value {
-        Value::Enum(value) => Some(value.variant_name().clone()),
-        _ => None,
-    };
-    one == other && name(one) == name(other)
 }
 
 #[cfg(test)]

@@ -295,7 +295,7 @@ impl PointSection {
         point_names: &mut BTreeSet<String>,
     ) -> Result<AdsPointConfig, RuntimeError> {
         let point_name = non_empty("connections.points.var", self.var.clone())?;
-        if !point_names.insert(point_name.clone()) {
+        if !point_names.insert(point_name.to_ascii_lowercase()) {
             return invalid(format!(
                 "ADS point '{point_name}' is bound more than once; one binding per declared variable is required"
             ));
