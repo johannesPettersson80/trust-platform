@@ -10,12 +10,12 @@ use serde_json::{json, Value};
 use trust_runtime_core::error::RuntimeError;
 use trust_runtime_core::memory::Generation;
 use trust_runtime_core::scheduler::ResourceState;
-use trust_runtime_core::watchdog::{FaultPolicy, WatchdogAction, WatchdogPolicy};
+use trust_runtime_core::watchdog::FaultPolicy;
 
 use super::program::Program;
 use super::ResourceCycle;
 use crate::live_values::var_requests::VariableQueuePort;
-use crate::tests::runner_ports::{ms, Fixture, TestRunner};
+use crate::tests::runner_ports::{Fixture, TestRunner};
 
 /// `io.write` of `value` to `address`.
 fn io_write(id: u64, address: &str, value: &str) -> Value {
@@ -492,26 +492,23 @@ fn a_program_that_starts_shows_no_io_before_its_own_first_scan_completed() {
 
 /// Specification 11, "Safe state in the reads": no driver takes the output at a hierarchical address, so a safe
 /// state changes none, and the reads keep the last completed scan's value. Worked by hand: `led := button` gives
-/// `%QX1.2.4` FALSE in the scan at 0 ms and, with `%IX0.0` forced TRUE, TRUE in the one at 10 ms, whose watchdog
-/// of 5 ms elapses before its outputs go out. Catches a value of a failed scan shown as the safe state's.
+/// `%QX1.2.4` FALSE in the scan at 0 ms and, with `%IX0.0` forced TRUE, TRUE in the one at 10 ms, whose outputs
+/// the driver then refuses. Catches a value of a failed scan shown as the safe state's.
 #[test]
 fn a_safe_state_keeps_the_last_scans_value_at_a_hierarchical_output() {
     let fixture = Fixture::with_the_led_at("%QX1.2.4");
+    fixture.script.borrow_mut().fault_policy = FaultPolicy::SafeHalt;
     fixture.script.borrow_mut().safe_outputs = alloc::vec![(
         trust_runtime_core::io_address::IoAddress::parse("%QX0.0").expect("the address parses"),
         trust_runtime_core::value::Value::Bool(false),
     )];
-    fixture.script.borrow_mut().watchdog = WatchdogPolicy {
-        enabled: true,
-        timeout: trust_runtime_core::value::Duration::from_millis(5),
-        action: WatchdogAction::SafeHalt,
-    };
     let mut runner = fixture.runner();
     fixture.pass_at(&mut runner, 0);
     let _ = fixture.call_at(&mut runner, 3, &io_force(1, "%IX0.0", "TRUE"));
-    fixture.script.borrow_mut().stall = ms(6);
+    let refused = RuntimeError::IoDriver("the output module is offline".into());
+    fixture.io.state.borrow_mut().write_error = Some(refused.clone());
     fixture.pass_at(&mut runner, 10);
-    assert_eq!(runner.last_error(), Some(RuntimeError::WatchdogTimeout));
+    assert_eq!(runner.last_error(), Some(refused));
 
     let reply = fixture.call(&mut runner, &io_read(2));
     let snapshot = &reply["result"]["snapshot"];

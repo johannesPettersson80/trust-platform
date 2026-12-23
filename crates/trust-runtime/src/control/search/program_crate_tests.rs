@@ -79,7 +79,10 @@ fn project() -> std::path::PathBuf {
     root
 }
 
+/// The project at `root` as a request takes it: a running program has the folder and its sources where they
+/// lie, however the project was opened.
 fn snapshot(root: &std::path::Path) -> (Snapshot, Vec<SourceFile>, BuildSetting) {
+    let root = &root.canonicalize().expect("the project's folder");
     let layout = crate::native::rust_pous::layout(root).expect("the layout");
     let sources: Vec<Source> = ["src/main.st".to_string(), layout.declarations]
         .iter()
