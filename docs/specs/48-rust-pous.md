@@ -439,9 +439,11 @@ impl Family for Sockets {
     the program has an instance of it or not. No kind derives from another kind of any family, and
     no two families claim one kind (NX-34);
   - `#[needs]`: each system family its code calls and the oldest version of it that the code
-    needs, for the whole family or for one kind (`#[needs(Server: net = 2)]`). The build gathers
-    them from the families and kinds the program instantiates, the highest version of each, as the
-    image's needs, which the next part of step 2 of specification 52 records and checks (§7);
+    needs, for the whole family or for one kind (`#[needs(Server: net = 2)]`), by the name of its
+    component (specification 34 Appendix H.3) with `_` for each `-`, such as `ethernet_frames`; the
+    build refuses a name that is no system family's. The build gathers them from the families and
+    kinds the program instantiates, the highest version of each, as the image's needs (specification
+    44 §5.15), and refuses a target that does not implement them (specification 52 RC-43);
   - `#[budget]` and `#[stages]` (RU-96).
 - **Its members:** an `impl` with `#[members(kind = ...)]`, one for each kind, names the members of
   the kind that the exchange uses, each once and as a constant, and holds nothing else: `In<F, T>`

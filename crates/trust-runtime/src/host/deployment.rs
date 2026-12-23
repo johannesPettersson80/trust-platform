@@ -126,7 +126,40 @@ fn read_optional(path: &Path) -> io::Result<Option<Vec<u8>>> {
 
 #[cfg(test)]
 mod tests {
+    use trust_plc_abi::INTERFACE_VERSION;
+    use trust_runtime_core::deployment::{AdmissionRefusal, Capabilities};
+    use trust_runtime_core::native::image::Target;
+
     use super::*;
+
+    /// Specification 44 §10.2: a project's record that requires the wall clock, which its image does not
+    /// read, refuses the project at step 5, and an image built for another kernel interface is left to its
+    /// own check of step 2, which tells the user to rebuild. Catches the comparison made before the
+    /// image's header is checked, which names the record as the reason, and one that is not made.
+    #[test]
+    fn a_projects_record_is_compared_with_its_image_after_the_images_own_checks() {
+        let Some(target) = Target::this_cpu() else {
+            return;
+        };
+        let folder = trust_test_support::unique_temp_path("trust-record-comparison");
+        std::fs::create_dir_all(&folder).expect("create the test folder");
+        let admitted = |interface| {
+            let image = install::small_image(target, interface, false, &[]);
+            let mut record = DeploymentRecord::for_image(&image, [0; 32]).expect("a record");
+            record.contracts.capabilities = Capabilities::WALL_CLOCK;
+            let record = record.encode().expect("its bytes");
+            std::fs::write(folder.join(DEPLOYMENT_RECORD_FILE), record).expect("the record");
+            admit_project_image(&folder, &image)
+        };
+        assert_eq!(
+            admitted(INTERFACE_VERSION),
+            Err(RuntimeError::DeploymentRefused(
+                AdmissionRefusal::OtherClock
+            ))
+        );
+        assert_eq!(admitted(INTERFACE_VERSION + 1), Ok(()));
+        std::fs::remove_dir_all(&folder).expect("remove the test folder");
+    }
 
     #[test]
     fn the_program_files_identity_changes_with_the_image_and_with_its_record() {

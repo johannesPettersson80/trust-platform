@@ -2,6 +2,7 @@
 //! RU-93 say; every expected order, place and refusal is theirs, worked out by hand.
 
 use trust_hir::Dialect;
+use trust_runtime_core::components::Component;
 use trust_runtime_core::native::image::{
     Image, MemberDetail, SectionId, Target, TypeRecord, MEMBER_BYTES,
 };
@@ -11,7 +12,7 @@ use trust_runtime_core::native::reflect::{type_is_a, walk_instances, Walk};
 use super::super::front::Front;
 use super::super::prepare::{generate, Generation, Prepared};
 use super::super::{rust_pous, service_table};
-use super::{of_program, Instance, LibraryCrate, Numbers};
+use super::{of_program, Instance, LibraryCrate, Numbers, SystemNeed};
 use crate::harness::SourceFile;
 
 /// The library: a client, a server, a pipe that another family serves and a class, and a client of
@@ -521,6 +522,48 @@ fn a_kind_has_one_family() {
         message.contains("its kind `Comm.Server` belongs to the block family"),
         "{message}"
     );
+}
+
+/// RU-93: a family names the system families that its code calls by their components, with `_` for each `-`;
+/// a name that is none is refused with the names that are, also for a family that the program does not
+/// use. Here the program has a server, whose family needs `net` and, for its clients, `ethernet_frames`.
+/// Catches a misspelt need that a library's author never hears of, a component of the runtime that is no
+/// system family, and a need that loses its kind or its version.
+#[test]
+fn a_family_names_the_system_families_that_its_code_calls() {
+    let needing = |needs: &str| {
+        let family = family("sockets", SOCKETS, "", PORT);
+        let family = family.replace("#[budget", &format!("#[needs({needs})]\n#[budget"));
+        comm("Fsockets", &family)
+    };
+    let served = main("Up : Comm.Server;");
+    let library = [needing("net = 2, Client: ethernet_frames = 1")];
+    let mut program = prepared(&served);
+    let families = of_program(&library, &served, &mut program.model)
+        .expect("the needs are known")
+        .0;
+    let need = |kind, system, version| SystemNeed {
+        kind,
+        system,
+        version,
+    };
+    assert_eq!(
+        families[0].needs,
+        [
+            need(None, Component::Net, 2),
+            need(Some(0), Component::EthernetFrames, 1)
+        ]
+    );
+
+    let without = main("Count : INT;");
+    for system in ["nets", "gpio", "ethernet_frame"] {
+        let message = refusal(needing(&format!("{system} = 1")), &without);
+        let named = format!(
+            "it needs `{system}`, which is no system family of the runtime; they are net, serial, can, \
+             ethernet_frames, opcua_stack (specification 48 RU-93)"
+        );
+        assert!(message.contains(&named), "{message}");
+    }
 }
 
 /// RU-93: a kind is a block of the library's own Structured Text. Catches a library that takes over a block

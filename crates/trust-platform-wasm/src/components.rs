@@ -13,3 +13,23 @@ pub const COMPONENTS: &[Component] = &[
     Component::Deploy,
     Component::Traces,
 ];
+
+#[cfg(test)]
+mod tests {
+    use super::COMPONENTS;
+
+    /// Specification 44 §4.6: the toolchain bundle's list of the module's components has one
+    /// `<name> <version>` per line, ordered by name, and is the list that the module reports, since the
+    /// build checks a `--target wasm` project against it (specification 34 §5.1.1). Catches a component
+    /// that joins or leaves the module without the list, with which a project would build that the module
+    /// refuses.
+    #[test]
+    fn the_toolchain_bundles_list_is_the_modules() {
+        let mut lines: Vec<String> = COMPONENTS
+            .iter()
+            .map(|component| format!("{} {}\n", component.name(), component.version()))
+            .collect();
+        lines.sort();
+        assert_eq!(include_str!("../COMPONENTS"), lines.concat());
+    }
+}

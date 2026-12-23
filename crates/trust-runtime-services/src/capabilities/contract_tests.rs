@@ -2,7 +2,7 @@
 //! the last reset its reply renders, and the role that may read it (specification 11, the runtime
 //! device capabilities contract; specification 34 §5.1.1).
 
-use serde_json::json;
+use serde_json::{json, Value};
 use smol_str::SmolStr;
 use trust_runtime_core::components::Component;
 use trust_runtime_core::deployment::{
@@ -12,7 +12,7 @@ use trust_runtime_core::deployment::{
 
 use trust_runtime_core::retain::checkpoint::Slot;
 
-use super::{LastReset, ResetCauseName};
+use super::{capabilities_json, reported_capabilities, LastReset, ResetCauseName};
 use crate::access::AccessRole;
 use crate::chip::network::NetworkFacts;
 use crate::dispatch::dispatch_value;
@@ -58,6 +58,21 @@ fn chip_descriptor() -> DeviceDescriptor {
         trusted_keys: &[],
         native: None,
     }
+}
+
+/// Specification 11, the runtime device capabilities contract: a device lists each capability by its wire
+/// name, `wall_clock` for bit 0 and `capability_bit_<n>` for a bit without a name, and a tool reads the same
+/// set from the list. Here bits 0, 5 and 15. Catches a tool that refuses a program for a capability that the
+/// device has, and one that takes a name that it does not know for a capability.
+#[test]
+fn a_tool_reads_the_capabilities_that_a_device_lists() {
+    let set = Capabilities(0b1000_0000_0010_0001);
+    let names = json!(["wall_clock", "capability_bit_5", "capability_bit_15"]);
+    assert_eq!(capabilities_json(set), names);
+    assert_eq!(reported_capabilities(&names), set);
+    let unknown = json!(["telepathy", "capability_bit_16", 5]);
+    assert_eq!(reported_capabilities(&unknown), Capabilities::NONE);
+    assert_eq!(reported_capabilities(&Value::Null), Capabilities::NONE);
 }
 
 #[test]

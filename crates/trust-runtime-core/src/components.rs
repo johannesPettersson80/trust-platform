@@ -180,6 +180,16 @@ impl Need {
         let implemented = components
             .contains(&self.component)
             .then(|| self.component.version());
+        self.check_version(implemented)
+    }
+
+    /// Checks the need against a runtime that implements the component at the version `implemented`, as
+    /// its `capabilities` says, or lacks it: a runtime of another release may have a later version.
+    ///
+    /// # Errors
+    ///
+    /// [`Unmet`] when the runtime lacks the component or implements only an earlier version of it.
+    pub fn check_version(self, implemented: Option<u32>) -> Result<(), Unmet> {
         if implemented.is_some_and(|version| version >= self.version) {
             return Ok(());
         }
@@ -302,6 +312,9 @@ mod tests {
                 implemented: None,
             })
         );
+        // A later release's runtime with `net` at version 3 serves a program that needs version 2.
+        assert_eq!(net(2).check_version(Some(3)), Ok(()));
+        assert_eq!(net(2).check_version(Some(2)), Ok(()));
         let words = |need: Need| need.check(&has).expect_err("unmet").to_string();
         assert_eq!(
             words(net(2)),

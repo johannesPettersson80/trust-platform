@@ -1,4 +1,7 @@
 fn validate_bundle(bundle: &RuntimeBundle) -> anyhow::Result<()> {
+    // The computer whose runtime this is starts from the store that the bundle goes into, so it must
+    // implement what the project's configuration needs (specification 34 §5.1.1).
+    trust_runtime::components::admit_configuration(&bundle.runtime, &bundle.io)?;
     let registry = IoDriverRegistry::default_registry();
     for driver in &bundle.io.drivers {
         if !driver.enabled {

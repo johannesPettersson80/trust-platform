@@ -11,5 +11,8 @@
   refused before it is installed or started, with the name of the component: "the program needs pwm, which the device
   does not implement". On macOS and Windows a project with an `analog`, `counter` or `pwm` driver gets this message
   in place of the driver's own.
+- The same refusal comes earlier. `trust-runtime build` refuses a project that no runtime of its target could run and
+  names the chips whose firmware has the component. `trust-runtime ctl install` and the download from VS Code ask the
+  device what it holds before they send a program.
 - The deployment record that `trust-runtime build` writes has version 5, which lists the parts of a runtime that the
   program needs. This release reads the records of earlier ones; an earlier release refuses one of version 5.

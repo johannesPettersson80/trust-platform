@@ -9,7 +9,7 @@ use std::process::Command;
 use flate2::write::GzEncoder;
 use flate2::Compression;
 
-use super::super::toolchain::MACRO_LIBRARY;
+use super::super::toolchain::{read_components, COMPONENTS_FILE, MACRO_LIBRARY};
 use super::{
     bundle_targets, file_sha256, files_below, relative, this_platform, Manifest, ManifestFile,
     MANIFEST_FILE, MANIFEST_FORMAT, TRUST_VERSION, WASM_TARGET,
@@ -37,6 +37,27 @@ fn require_archives(
         }
     }
     Ok(())
+}
+
+/// The WebAssembly libraries `files` are the program library, its interface and the crates they link,
+/// with the list of what the release's WebAssembly runtime implements, against which the build checks a
+/// project (specification 34 §5.1.1).
+fn require_wasm_parts(files: &[(String, PathBuf)]) -> Result<(), NativeError> {
+    let archives = [
+        "libtrust_plc_abi-",
+        "libtrust_plc_lib-",
+        "liblibm-",
+        "libryu-",
+    ];
+    require_archives(files, &archives, WASM_TARGET)?;
+    let list = files.iter().find(|(name, _)| name == COMPONENTS_FILE);
+    let (_, list) = list.ok_or_else(|| {
+        NativeError::Toolchain(format!(
+            "the libraries of {WASM_TARGET} lack {COMPONENTS_FILE}: build them again with \
+             scripts/native/build_toolchain_libraries.sh"
+        ))
+    })?;
+    read_components(list).map(drop)
 }
 
 /// Writes the bundle of this computer's platform into `archive` from the development toolchain
@@ -134,16 +155,7 @@ pub fn write_bundle(folder: &Path, archive: &Path) -> Result<Manifest, NativeErr
         }
         let files = files_in(&libraries, |_| true)?;
         if triple == WASM_TARGET {
-            require_archives(
-                &files,
-                &[
-                    "libtrust_plc_abi-",
-                    "libtrust_plc_lib-",
-                    "liblibm-",
-                    "libryu-",
-                ],
-                triple,
-            )?;
+            require_wasm_parts(&files)?;
         }
         for (name, path) in files {
             parts.push((format!("lib/{triple}/{name}"), path));
@@ -355,5 +367,36 @@ mod tests {
         require_archives(&files, &STD_PARTS, WASM_TARGET).unwrap();
         files.push(("libcompiler_builtins-03.rlib".into(), PathBuf::new()));
         assert!(require_archives(&files, &STD_PARTS, WASM_TARGET).is_err());
+    }
+
+    /// Specification 44 §4.6 and 34 §5.1.1: the WebAssembly target's part of a bundle is its four
+    /// libraries and the list of the runtime's components, which names one at least. Catches a bundle from
+    /// a folder of before the list, with which no project could be built for the browser, and one with an
+    /// empty list, for which each project with debugging would be refused.
+    #[test]
+    fn a_bundle_needs_the_list_of_the_webassembly_runtimes_components() {
+        let named = |names: &[&str]| -> Vec<(String, PathBuf)> {
+            let files = names.iter();
+            files.map(|name| ((*name).into(), PathBuf::new())).collect()
+        };
+        let mut files = named(&[
+            "libtrust_plc_abi-1.rlib",
+            "libtrust_plc_lib-1.rlib",
+            "liblibm-1.rlib",
+            "libryu-1.rlib",
+            "LIBRARY",
+        ]);
+        let error = require_wasm_parts(&files).unwrap_err().to_string();
+        assert!(error.contains("lack COMPONENTS"), "{error}");
+        let list = trust_test_support::unique_temp_path("bundle-components");
+        std::fs::write(&list, "").unwrap();
+        files.push(("COMPONENTS".into(), list.clone()));
+        let error = require_wasm_parts(&files).unwrap_err().to_string();
+        assert!(error.contains("it lists no engine"), "{error}");
+        std::fs::write(&list, "debug 1\nengine 1\n").unwrap();
+        require_wasm_parts(&files).unwrap();
+        files.remove(0);
+        assert!(require_wasm_parts(&files).is_err());
+        std::fs::remove_file(&list).unwrap();
     }
 }

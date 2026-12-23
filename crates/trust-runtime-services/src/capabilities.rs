@@ -131,6 +131,16 @@ fn capability_name(bit: u16) -> String {
     }
 }
 
+/// The capabilities that a device's `capabilities` reply lists in `names`; a name that no bit has gives
+/// none.
+#[must_use]
+pub fn reported_capabilities(names: &Value) -> Capabilities {
+    let names = names.as_array().map_or(&[][..], Vec::as_slice);
+    let listed = |bit: &u16| names.iter().any(|name| *name == capability_name(*bit));
+    let bits = (0..16).filter(listed);
+    Capabilities(bits.fold(0, |mask, bit| mask | 1 << bit))
+}
+
 /// The components of the device's runtime, each with its version, ordered by their names
 /// (specification 52 RC-41).
 fn components_json(components: &[Component]) -> Value {

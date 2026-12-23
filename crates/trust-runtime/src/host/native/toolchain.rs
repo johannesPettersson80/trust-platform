@@ -11,6 +11,7 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 
 use super::NativeError;
+use trust_runtime_core::components::Component;
 use trust_runtime_core::native::image::Target;
 
 /// The Rust target triple of a module for `target` (specification 44 §4.4): one freestanding module
@@ -64,6 +65,43 @@ pub(super) const LINKER_SCRIPT: &str = "SECTIONS
   }
 }
 ";
+
+/// The file of the WebAssembly libraries' folder that lists the components of the release's WebAssembly
+/// module (specification 44 §4.6).
+pub(super) const COMPONENTS_FILE: &str = "COMPONENTS";
+
+/// The components that the list `path`, a [`COMPONENTS_FILE`], names, each with its version.
+///
+/// # Errors
+///
+/// [`NativeError::Toolchain`] for a list that cannot be read, a line that names no component with its
+/// version, and a list without the engine, which every runtime has: its file was cut off.
+pub(super) fn read_components(path: &Path) -> Result<Vec<(Component, u32)>, NativeError> {
+    let unknown = |reason: &str| {
+        NativeError::Toolchain(format!(
+            "{} does not say what the WebAssembly runtime implements ({reason}): build its libraries \
+             again with scripts/native/build_toolchain_libraries.sh",
+            path.display()
+        ))
+    };
+    let text = std::fs::read_to_string(path).map_err(|error| unknown(&error.to_string()))?;
+    let component = |line: &str| {
+        let (name, version) = line.split_once(' ')?;
+        let version = version.parse().ok().filter(|version| *version > 0)?;
+        Some((Component::from_name(name)?, version))
+    };
+    let components = text
+        .lines()
+        .map(|line| component(line).ok_or_else(|| unknown(&format!("`{line}` is no component"))))
+        .collect::<Result<Vec<_>, _>>()?;
+    if !components
+        .iter()
+        .any(|(part, _)| *part == Component::Engine)
+    {
+        return Err(unknown("it lists no engine"));
+    }
+    Ok(components)
+}
 
 /// The file of the SDK's prebuilt procedural macro library in a toolchain's `macros` folder, as
 /// this computer names a dynamic library (specification 48 RU-74).
@@ -256,6 +294,17 @@ impl Toolchain {
         Ok(text.trim().to_string())
     }
 
+    /// The components of the release's WebAssembly module, each with its version, as the toolchain's
+    /// `COMPONENTS` file lists them (specification 44 §4.6; specification 34 Appendix D.6).
+    ///
+    /// # Errors
+    ///
+    /// [`NativeError::Toolchain`] when the toolchain has no such list, or one that does not read.
+    pub fn wasm_components(&self) -> Result<Vec<(Component, u32)>, NativeError> {
+        let folder = self.libraries.join(triple(Target::Wasm));
+        read_components(&folder.join(COMPONENTS_FILE))
+    }
+
     /// The program library's and the interface's compiled crates for `target`.
     fn library(&self, target: Target, name: &str) -> Result<PathBuf, NativeError> {
         let folder = self.libraries.join(triple(target));
@@ -424,5 +473,46 @@ mod tests {
                 ("_RNvCs_4core".to_string(), 0)
             ]
         );
+    }
+
+    /// Specification 34 §5.1.1 and Appendix D.6: the toolchain's list names each component of the
+    /// WebAssembly runtime with its version. Catches a list whose versions are not read, a line that is
+    /// passed over, and a toolchain without the list that would let every project through.
+    #[test]
+    fn the_webassembly_runtimes_components_are_those_of_the_toolchains_list() {
+        let libraries = trust_test_support::unique_temp_path("toolchain-components");
+        let folder = libraries.join("wasm32v1-none");
+        std::fs::create_dir_all(&folder).expect("the folder");
+        let toolchain = Toolchain {
+            rustc: PathBuf::new(),
+            linker: PathBuf::new(),
+            libraries: libraries.clone(),
+            version: String::new(),
+            cargo: None,
+            sdk: None,
+            macros: None,
+            vendor: None,
+            cargo_home: PathBuf::new(),
+        };
+        let missing = toolchain.wasm_components().expect_err("no list");
+        assert!(missing.to_string().contains("build its libraries again"));
+
+        let read = |text: &str| {
+            std::fs::write(folder.join("COMPONENTS"), text).expect("the list");
+            toolchain.wasm_components()
+        };
+        let listed = read("debug 1\nengine 2\n").expect("the list reads");
+        assert_eq!(listed, [(Component::Debug, 1), (Component::Engine, 2)]);
+        for line in ["telepathy 1", "debug", "debug one", "debug 0", ""] {
+            let refused = read(&format!("engine 1\n{line}\n")).expect_err("no component");
+            let refused = refused.to_string();
+            let named = format!("`{line}` is no component");
+            assert!(refused.contains(&named), "{refused}");
+        }
+        for cut_off in ["", "debug 1\n"] {
+            let refused = read(cut_off).expect_err("a list without the engine");
+            assert!(refused.to_string().contains("it lists no engine"));
+        }
+        std::fs::remove_dir_all(&libraries).expect("remove the test folder");
     }
 }

@@ -1,7 +1,7 @@
 //! The components of a computer's runtime (specification 34 Appendix H.3; specification 52 RC-41 and
 //! RC-44): what its `capabilities` reports, and what a program and its configuration may need.
 
-use trust_runtime_core::components::{Component, Need};
+use trust_runtime_core::components::{Component, Need, Unmet};
 use trust_runtime_core::deployment::{admit_needs, configuration_needs, DeviceDescriptor};
 
 use crate::config::{IoConfig, RuntimeConfig};
@@ -41,6 +41,44 @@ pub const COMPONENTS: &[Component] = &[
     Component::Simulation,
 ];
 
+/// Whether a release's runtime for a computer holds `component`, unless its operating system cannot: a
+/// component that has landed. A build for a computer checks a project against these, since its target
+/// names a processor and not an operating system (specification 34 §5.1.1).
+#[must_use]
+pub fn has_landed(component: Component) -> bool {
+    !component.is_system_family()
+}
+
+/// The refusal of a project that needs `unmet` from the runtime `runtime`, such as "the runtime of the
+/// stm32u5a9", with the chips whose firmware has the component (specification 34 ARCH-14).
+#[must_use]
+pub fn refusal(unmet: Unmet, runtime: &str) -> String {
+    let Unmet { need, implemented } = unmet;
+    let name = need.component.name();
+    let refusal = match implemented {
+        Some(implemented) => format!(
+            "the program needs {name} version {}, {runtime} implements {name} version {implemented}",
+            need.version
+        ),
+        None => format!("the program needs {name}, which {runtime} does not implement"),
+    };
+    // The catalogue's own tests read its files, so none is left out here.
+    let chips = trust_chips::Catalog::embedded()
+        .map(|catalog| {
+            let chips = catalog.chips_with(need.component);
+            chips.into_iter().map(String::from).collect::<Vec<_>>()
+        })
+        .unwrap_or_default();
+    // A chip file lists the components of this release's firmware, each at this release's version.
+    if chips.is_empty() || need.version > need.component.version() {
+        return refusal;
+    }
+    format!(
+        "{refusal}; chips whose firmware has it: {}",
+        chips.join(", ")
+    )
+}
+
 /// Refuses what a program needs and this runtime lacks (specification 34 §5.1.1, admission step 5).
 ///
 /// # Errors
@@ -70,6 +108,54 @@ pub fn admit_configuration(runtime: &RuntimeConfig, io: &IoConfig) -> Result<(),
 mod tests {
     use super::*;
     use crate::config::IoDriverConfig;
+
+    /// Specification 34 Appendix H.3: the runtime that a release builds for Linux, with every feature,
+    /// holds every component that has landed, so that a project that builds for a computer runs on Linux.
+    /// Catches a component that joins one of the two lists alone.
+    #[cfg(all(target_os = "linux", feature = "opcua-wire", feature = "ads-server"))]
+    #[test]
+    fn linux_holds_every_component_that_has_landed() {
+        let landed = Component::ALL.into_iter().filter(|part| has_landed(*part));
+        assert_eq!(COMPONENTS, landed.collect::<Vec<_>>());
+    }
+
+    /// Specification 34 §5.1.1 and ARCH-14: a refusal names the component, what lacks it and the chips
+    /// whose files list it. Of the two chips the C6 alone drives PWM outputs (`chips/*.toml`), both read
+    /// digital inputs, and neither finds devices; no chip has a later version than this release's. Catches
+    /// a chip that is left out or that has not got the component, and an empty list of chips.
+    #[test]
+    fn a_refusal_names_the_component_and_the_chips_that_have_it() {
+        let lacks = |component| Unmet {
+            need: Need::of(component),
+            implemented: None,
+        };
+        let u5 = "the runtime of the stm32u5a9";
+        assert_eq!(
+            refusal(lacks(Component::Pwm), u5),
+            "the program needs pwm, which the runtime of the stm32u5a9 does not implement; chips whose \
+             firmware has it: esp32c6"
+        );
+        assert_eq!(
+            refusal(lacks(Component::Gpio), "the WebAssembly runtime"),
+            "the program needs gpio, which the WebAssembly runtime does not implement; chips whose \
+             firmware has it: esp32c6, stm32u5a9"
+        );
+        assert_eq!(
+            refusal(lacks(Component::Discovery), u5),
+            "the program needs discovery, which the runtime of the stm32u5a9 does not implement"
+        );
+        let later = Unmet {
+            need: Need {
+                component: Component::Gpio,
+                version: 2,
+            },
+            implemented: Some(1),
+        };
+        assert_eq!(
+            refusal(later, u5),
+            "the program needs gpio version 2, the runtime of the stm32u5a9 implements gpio version 1"
+        );
+    }
 
     /// Specification 34 Appendix H.3 and §5.1.1, step 5: Linux drives every line of `gpio`, `analog`,
     /// `counter` and `pwm`; macOS and Windows drive none of the last three, whose drivers use Linux's

@@ -155,6 +155,15 @@ pub fn admit_needs(
     })
 }
 
+impl DeploymentRecord {
+    /// Whether the record is the one of `program`: its length and its SHA-256 (admission step 1).
+    #[must_use]
+    pub fn is_of(&self, program: &[u8]) -> bool {
+        usize::try_from(self.application.program_bytes).ok() == Some(program.len())
+            && identity::sha256(program) == self.application.program_sha256
+    }
+}
+
 /// Admit `program` with its `record` on `device`, before any state exists. The checks run in
 /// the order of specification 34 §5.1.1, and the first that fails refuses the deployment.
 /// Nothing is constructed either way.
@@ -168,13 +177,10 @@ pub fn admit(
     device: &DeviceDescriptor,
 ) -> Result<(), RuntimeError> {
     let refuse = |reason| Err(RuntimeError::DeploymentRefused(reason));
-    let application = &record.application;
-    if usize::try_from(application.program_bytes).ok() != Some(program.len())
-        || identity::sha256(program) != application.program_sha256
-    {
+    if !record.is_of(program) {
         return refuse(AdmissionRefusal::ProgramMismatch);
     }
-    let version = application.program_version;
+    let version = record.application.program_version;
     if !device.program_versions.contains(&version) {
         return refuse(AdmissionRefusal::ProgramVersion {
             major: version.major,

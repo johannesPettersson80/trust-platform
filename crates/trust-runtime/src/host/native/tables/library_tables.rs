@@ -1,12 +1,15 @@
 //! The tables of library code (specification 44 §8.11): the block families that the program has
-//! instances of, their kinds and their instances (`FAMILIES`, `KINDS`, `INSTANCES`).
+//! instances of, their kinds and their instances (`FAMILIES`, `KINDS`, `INSTANCES`), and the system
+//! families that their code calls (`NEEDS`, §5.15).
+
+use std::collections::BTreeMap;
 
 use trust_plc_decl::family::{Family, StagedBytes};
 use trust_runtime_core::native::image::{
-    FamilyRecord, ImageWriter, InstanceRecord, KindRecord, StringPool, NONE,
+    FamilyRecord, ImageWriter, InstanceRecord, KindRecord, NeedRecord, StringPool, NONE,
 };
 
-use super::super::library_families::ProgramFamily;
+use super::super::library_families::{ProgramFamily, SystemNeed};
 use super::super::library_layer::FamilyFigures;
 use super::super::NativeError;
 use super::Sorted;
@@ -30,7 +33,33 @@ pub(super) fn write(
     writer.table(&records, &[]);
     writer.table(&kinds, &[]);
     writer.table(&instances, &[]);
+    let needs: Vec<NeedRecord> = needs(families)
+        .into_iter()
+        .map(|(name, version)| NeedRecord {
+            name: pool.add(name),
+            version,
+        })
+        .collect();
+    if !needs.is_empty() {
+        writer.table(&needs, &[]);
+    }
     Ok(())
+}
+
+/// The system families that the code of `families` calls, in the order of their names, each with the
+/// highest version that any of them needs: what a family needs for all its kinds, and what it needs for a
+/// kind that the program has an instance of (specification 44 §5.15).
+fn needs(families: &[(ProgramFamily<'_>, FamilyFigures)]) -> BTreeMap<&'static str, u32> {
+    let mut needs = BTreeMap::new();
+    for (family, _) in families {
+        let counts = family.counts();
+        let used = |need: &&SystemNeed| need.kind.is_none_or(|kind| counts[kind] > 0);
+        for need in family.needs.iter().filter(used) {
+            let version = needs.entry(need.system.name()).or_insert(need.version);
+            *version = need.version.max(*version);
+        }
+    }
+    needs
 }
 
 /// The records of the three tables, the kinds and the instances of each family after those of the

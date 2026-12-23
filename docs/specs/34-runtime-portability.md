@@ -836,10 +836,13 @@ chips whose files list it (ARCH-14), and writes no record. Before `transfer.begi
 ctl install` and VS Code's download of a program check the program's image and record, with the
 shared core, against the device's `capabilities` (specification 11): the image's `NEEDS` and its
 wall-clock flag and their agreement with the record (specification 44 §10.2 step 5), and admission
-step 5 with what the record's configuration needs. They show a refusal, and a program that these
+step 5 with what the record's configuration needs, which is nothing on a computer that keeps its own
+beside a record without a resource name (§11.2). They show a refusal, and a program that these
 checks refuse erases no slot; a runtime whose `capabilities` has no `components` is of an earlier
 release, which runs no image of this one, and the tool refuses as specification 44 §10.2 step 2
-does. `trust-runtime deploy` checks against the components of the runtime it runs with, which serves
+does. A file that does not read, the record of another program and an image of another release go to
+the device, whose own checks name the reason. `trust-runtime deploy` checks against the components of
+the runtime it runs with, which serves
 its deployment store. Version 5 added section 11 (decision of 18 December 2026, specification 52
 RC-42: a section added after those of version 4, as the rule below has a later version do).
 `trust-runtime build` and every tool that writes a record write version 5; a runtime that reads only

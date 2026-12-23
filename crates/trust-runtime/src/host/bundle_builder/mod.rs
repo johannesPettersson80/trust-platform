@@ -8,6 +8,8 @@ use std::path::{Path, PathBuf};
 
 use crate::harness::SourceFile;
 
+mod needs;
+
 include!("contracts.rs");
 include!("build.rs");
 include!("replacing.rs");

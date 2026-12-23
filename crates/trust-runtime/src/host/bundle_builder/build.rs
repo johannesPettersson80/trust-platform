@@ -5,8 +5,9 @@
 /// `[build] debug` chooses a debug or a release image (§13.2), its `[project] vendor_profile` the
 /// conversion rules (specification 07 §2.10), the image is signed with the
 /// project's key or the user's own (§5.11) before its record names its bytes (§10.1), and
-/// `build/build.json` gets the report. The generated crate stays in the build folder with
-/// `emit_source`. A source set that declares OpenOT data gets its hash-bound
+/// `build/build.json` gets the report. A project that needs a component that the runtimes of `target`
+/// do not implement is refused, and neither file is written (specification 34 §5.1.1). The generated
+/// crate stays in the build folder with `emit_source`. A source set that declares OpenOT data gets its hash-bound
 /// `openot-definition.json` too.
 pub fn build_program_image(
     bundle_root: &Path,
@@ -65,9 +66,10 @@ pub fn build_program_image(
             build_folder.join(format!("deployment-record.{}.bin", triple(target))),
         )
     };
+    let record_bytes = crate::deployment::image_record(bundle_root, &built.image)?;
+    needs::check(&record_bytes, target, toolchain)?;
     fs::create_dir_all(&build_folder)?;
     write_replacing(&image, &built.image)?;
-    let record_bytes = crate::deployment::image_record(bundle_root, &built.image)?;
     write_replacing(&record, &record_bytes)?;
     // The container `trust-runtime ctl install` installs, the image with its record, packed as every
     // image container is (specification 34 §5.1 and §11.2; specification 44 §4.1).

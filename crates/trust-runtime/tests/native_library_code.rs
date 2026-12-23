@@ -1,6 +1,7 @@
 //! A project that selects a library with Rust code is built with it: the library's crate is compiled
 //! with the program, for a computer, a chip and a browser alike, and the image holds the block families
-//! that the program has instances of (specification 48 RU-90, RU-93 to RU-96; specification 44 §8.11).
+//! that the program has instances of, and what their code needs of the runtime (specification 48 RU-90,
+//! RU-93 to RU-96; specification 44 §5.15 and §8.11).
 //! Every expected number is worked out by hand from these.
 //!
 //! The tests need the toolchain of specification 44 §4.6 at `TRUST_TOOLCHAIN`. With a toolchain that has
@@ -15,6 +16,7 @@ use trust_runtime::native::{
     build_project, triple, Build, BuiltFamily, NativeError, Options, Target, Toolchain,
 };
 use trust_runtime::stdlib::conversions::ConversionProfile;
+use trust_runtime_core::components::{Component, Need};
 use trust_runtime_core::native::image::{
     EntryKind, EntryRecord, FamilyRecord, Image, InstanceRecord,
 };
@@ -57,6 +59,7 @@ trust_plc::families!(Counters);
 /// Counts the cycles in which each counter is active.
 #[trust_family(name = "counters", version = 3, converts_from = 2)]
 #[kinds(Counter = "Tally.Counter", Sender = "Tally.Sender")]
+#[needs(ethernet_frames = 1, Sender: can = 1)]
 #[budget(exchange = "50us", operation = "200us", lifecycle = "1ms")]
 #[stages(largest = 4, exchange(Counter = 16), stop(family = 16))]
 pub struct Counters;
@@ -294,6 +297,14 @@ fn a_librarys_code_is_built_into_the_program_for_every_target() {
             (8, 4, 8),
             "{target:?}"
         );
+        assert_eq!(
+            image.needs().collect::<Vec<_>>(),
+            [
+                Need::of(Component::Can),
+                Need::of(Component::EthernetFrames)
+            ],
+            "{target:?}"
+        );
         // Three counters stage 16 bytes each in an exchange, and a stop 16 for the family.
         assert_eq!((family.queue_bytes, family.largest_record), (64, 4));
         assert!(family.exchange_stack > 0 && family.operation_stack > 0);
@@ -355,9 +366,10 @@ fn a_librarys_code_is_built_into_the_program_for_every_target() {
     }
 }
 
-/// RU-93: the code of a kind that the program has no instance of is not linked. Catches the kinds' bits
-/// given to the entry as if the program had them all, with which every program would carry the code of
-/// every block of its libraries.
+/// RU-93 and specification 44 §5.15: the code of a kind that the program has no instance of is not
+/// linked, and the program does not need what that kind alone needs, the sender's `can`. Catches the
+/// kinds' bits given to the entry as if the program had them all, with which every program would carry the
+/// code of every block of its libraries, and a device refused for a block that the program does not use.
 #[test]
 fn the_code_of_a_kind_without_an_instance_is_not_linked() {
     let host = Target::this_cpu().expect("a computer target");
@@ -372,6 +384,10 @@ fn the_code_of_a_kind_without_an_instance_is_not_linked() {
             .windows(SENT.len())
             .any(|bytes| bytes == SENT.as_bytes());
         assert_eq!(holds, sender, "{target:?}");
+        let image = Image::parse(&built.image).expect("the image reads");
+        let needs_can = image.needs().any(|need| need.component == Component::Can);
+        assert_eq!(needs_can, sender, "{target:?}");
+        assert_eq!(image.needs().count(), 1 + usize::from(sender));
     }
 }
 

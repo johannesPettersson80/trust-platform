@@ -8,6 +8,7 @@ use std::collections::HashMap;
 use trust_plc_abi as abi;
 use trust_plc_decl::family::{Access, Member as Named};
 use trust_plc_decl::DataType;
+use trust_runtime_core::components::Component;
 use trust_runtime_core::native::image::{SYMBOL_CONSTANT, SYMBOL_INPUT, SYMBOL_IN_OUT};
 use trust_syntax::syntax::SyntaxKind;
 
@@ -33,6 +34,8 @@ pub(super) struct ProgramFamily<'c> {
     pub(super) declared: &'c LibraryFamily,
     /// The type of each kind.
     pub(super) kinds: Vec<Ty>,
+    /// The system families that its code calls.
+    pub(super) needs: Vec<SystemNeed>,
     /// Its instances, in the order in which it serves them.
     pub(super) instances: Vec<Instance>,
     /// The members' numbers in each type that one of its instances has.
@@ -76,6 +79,16 @@ pub(super) struct Instance {
     pub(super) variable: String,
 }
 
+/// A system family that a block family's code calls (specification 48 RU-93).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(super) struct SystemNeed {
+    /// The number of the kind that needs it, or none when the family needs it for all its kinds.
+    pub(super) kind: Option<usize>,
+    pub(super) system: Component,
+    /// The lowest version that serves the code.
+    pub(super) version: u32,
+}
+
 /// The numbers of the members that a family's code names of a kind (NX-25).
 #[derive(Debug, PartialEq, Eq)]
 pub(super) struct Numbers {
@@ -111,6 +124,7 @@ pub(super) fn of_program<'c>(
     let mut families = Vec::new();
     for (krate, library, declared) in declared {
         let whose = (library.library.as_str(), declared);
+        let needs = needs(whose, &mut findings);
         let instances = instances(whose, model, &mut findings);
         if instances.is_empty() {
             continue;
@@ -129,6 +143,7 @@ pub(super) fn of_program<'c>(
             library: whose.0,
             declared,
             kinds,
+            needs,
             numbers: numbers(whose, &instances, &model.types, &mut findings),
             instances,
         });
@@ -261,6 +276,40 @@ fn check_members(
         }
     }
     Ok(())
+}
+
+/// The system families that `family` declares its code to call, each by the name of its component with `_`
+/// for each `-` (RU-93).
+fn needs(family: (&str, &LibraryFamily), findings: &mut Findings) -> Vec<SystemNeed> {
+    let mut needs = Vec::new();
+    for need in &family.1.family.needs {
+        let named = Component::from_name(&need.system.replace('_', "-"));
+        match named.filter(|component| component.is_system_family()) {
+            Some(system) => needs.push(SystemNeed {
+                kind: need.kind,
+                system,
+                version: need.version,
+            }),
+            None => findings
+                .errors
+                .push(about(family, &no_system_family(&need.system))),
+        }
+    }
+    needs
+}
+
+/// The refusal of the need of `system`, which is no system family.
+fn no_system_family(system: &str) -> String {
+    let known: Vec<String> = Component::ALL
+        .into_iter()
+        .filter(|component| component.is_system_family())
+        .map(|component| component.name().replace('-', "_"))
+        .collect();
+    format!(
+        "it needs `{system}`, which is no system family of the runtime; they are {} (specification 48 \
+         RU-93)",
+        known.join(", ")
+    )
 }
 
 /// The instances of `family` in the program of `model`, in their order.
