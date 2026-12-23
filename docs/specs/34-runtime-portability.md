@@ -817,13 +817,18 @@ reads at that start or restart, with or without a record (§5.1.1, version 1 abo
 - **Services:** `debug`, at version 1, when the configuration enables debugging (`debug_enabled`),
   and `traces`, at version 1, when it keeps a flight recorder.
 
+`trust-runtime simulate` starts none of the project's drivers, so a configuration needs no board I/O
+there: a project for a board with `pwm` simulates on every computer. The simulator of VS Code starts
+them (specification 44 §8.9), so it needs what a run on that computer needs.
+
 Until the drivers' protocol code moves into the program image (specification 52 steps 5 to 8), a
 runtime also refuses an `io.toml` driver whose code it does not carry, by name, as section 8 says.
 
 **Checks before a program reaches a device.** `trust-runtime build` checks the program's needs, the
 image's system families and what the project's configuration needs, against its target before it
 writes the record: a chip's file; for a computer target the components of the release's computer
-runtime, every component that has landed (specification 52 RC-44); and for `--target wasm` the
+runtime, every component that has landed (specification 52 RC-44), since a target names a processor
+and not an operating system, whose runtime may lack one (Appendix H.3); and for `--target wasm` the
 versioned component list of the release's WebAssembly module (Appendix D.6), identical to its
 `capabilities.components`, which the toolchain bundle carries (specification 44 §4.6). It refuses a
 project that needs a component that the target does not implement, naming the component and the
@@ -929,7 +934,7 @@ and the memory it has for programs. A computer runs, on an x86-64, AArch64 or 32
 compiled program images, version 44.1 (specification 44 §4.4, §8.8; the STBC versions went with the
 bytecode engine, specification 44 §15), `cooperative-resource-v1` and numeric contract 1, has
 unqualified timing evidence and the wall clock, implements the components of its running build,
-which for the released computer runtime are every component of Appendix H.3 that has landed
+which for a released computer runtime are every component that it can hold (Appendix H.3)
 (specification 52 RC-44), keeps the newest 1,000 events by default and admits at most 1,000,000, and
 has no maximum for the preparation limits, no application slot and no maximum of memory for programs
 (HOST-02). A chip's descriptor comes from its chip file (TARGET-03), but for its components, which
@@ -4076,6 +4081,7 @@ Additional modernization and Rust design sources consulted on 9 October 2026:
 | 0.93 | 18 December 2026 | The needs (specification 52 RC-41 to RC-43, step 2): the deployment record's version 5 with section 11, the requirements; admission step 5 checks them against the device's components, which its descriptor holds; Appendix H.3 holds RC-41's catalogue, the ESP32-C6 with `gpio`; decided under the owner's delegation of that day. |
 | 0.94 | 22 December 2026 | §11.2, §5.1.1: the checks of an install in the order of specification 44 §10.2: the program image with its memory figure before its retained values, so that a program that the device cannot run is refused for that. The text still described the dry run of the bytecode engine, which built the new program and ran its warm start; a compiled program's image is compared with the retained values where it lies. |
 | 0.95 | 23 December 2026 | Appendix D.2: the C6's RAM code names the functions of the resource loop's supervision that a scan runs, not its module: a stop, a start, a restart and a fault's report run from flash. |
+| 0.96 | 23 December 2026 | The components as the runtimes hold them (specification 52 RC-41 to RC-44, step 2). H.3: a runtime claims no component of which it has only a part, and the runtimes of macOS and Windows lack `analog`, `counter` and `pwm`, whose drivers refuse the start there since they exist, and Windows' lacks `openot`; the text had said that they run every component. §5.1.1: a run of `trust-runtime simulate` needs no board I/O, and a build for a computer target checks against every component that has landed. |
 
 Version 0.8 divides aggregate Scope A into A1–A4, with one final batch per explicitly
 bounded scope, and adds the implementation checklist/current-checkpoint pointer.
@@ -4968,19 +4974,25 @@ that is not an addition gets a new name. Every component is at version 1.
 | `simulation` | Simulation (SERVICE-05). |
 
 Each runtime reports the components compiled into it, with their versions, in its descriptor
-(specification 11, `capabilities`), so that it never claims one it lacks. A chip file lists exactly
-the components of the chip's released firmware, which a test of that firmware's build checks, so
-that the build checks a project for a chip against what the chip runs; that the chip's hardware is
-qualified is a separate matter (H.4, H.5). The released runtime of each platform holds every
-component that its platform can hold (specification 52 RC-44), and a system family joins a runtime's
-list with the step of specification 52 that brings its implementation there (§10 of that
-specification). Several resources in one configuration, and several runtimes on one chip (ARCH-15),
-are not components: every firmware runs them, and how many runtimes fit a chip is measured and
-reported (ARCH-13). The released runtimes of Linux, macOS and Windows run every component and have
-no chip file. For a build that targets a chip, the tools use its chip file; for a connected runtime,
-they offer exactly the components that its `capabilities` reports. They refuse a project that needs
-a component the target lacks, naming the chips whose files list it (ARCH-14; the needs, §5.1.1
-section 11).
+(specification 11, `capabilities`), so that it never claims one it lacks, nor one of which it has a
+part: the ESP32-C6's firmware, which has no TLS and finds no Bluetooth devices, claims neither
+`access` nor `discovery`, although it has tokens, pairing and signed programs and is found on its
+network. A chip file lists exactly the components of the chip's released firmware, which a test of
+that firmware's build checks, so that the build checks a project for a chip against what the chip
+runs; that the chip's hardware is qualified is a separate matter (H.4, H.5). The released runtime of
+each platform holds every component that its platform can hold (specification 52 RC-44), and a
+system family joins a runtime's list with the step of specification 52 that brings its
+implementation there (§10 of that specification). Several resources in one configuration, and
+several runtimes on one chip (ARCH-15), are not components: every firmware runs them, and how many
+runtimes fit a chip is measured and reported (ARCH-13). The released runtimes of computers have no
+chip file. Linux's holds every component that has landed. Those of macOS and Windows hold all of
+them but `analog`, `counter` and `pwm`, whose drivers use Linux's own device files, and refuse the
+start of a project that uses one of the three. Windows' lacks `openot` too, whose records go into a
+memory that Unix programs share, and refuses the start of a project that enables it, although
+SERVICE-04 asks for it there. For a build that targets a chip, the tools use its chip file; for a
+connected runtime, they offer exactly the components that its `capabilities` reports. They refuse a
+project that needs a component the target lacks, naming the chips whose files list it (ARCH-14; the
+needs, §5.1.1 section 11).
 
 ### H.4 Measured and data-sheet values
 

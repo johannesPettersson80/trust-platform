@@ -1,6 +1,6 @@
 # 44 — Native execution: compiled programs and the kernel
 
-- **Status:** 0.101 (0.1 approved by the owner on 22 October 2026, "implement the checklist"; 0.2 to
+- **Status:** 0.102 (0.1 approved by the owner on 22 October 2026, "implement the checklist"; 0.2 to
   0.9 make exact what the implementation of milestones M1 and M2 decided within that design,
   Appendix B; the kernel interface version 2 of 0.7 approved by the owner on 23 October 2026; the
   release images of 0.10 and the M5 request context chosen by the owner on 23 October 2026; the
@@ -994,16 +994,16 @@ constant indices, whose type is elementary, an enumeration, a subrange or a stri
 the table lets no service write a variable.
 ### 5.15 Needs
 
-`NEEDS` lists the system families that the module's library code calls (specification 52 RC-42),
-as the block families that the program instantiates declare them, a declaration for one kind
-counting only when the program has an instance of that kind (specification 48 RU-93). One
-8-byte record per system family: the offset of its name in the string pool (4), its component's
-name in specification 34 Appendix H.3, such as `net`, and the lowest version of it that the program
-needs (4), the highest that any of those families declares. The records are ordered by the bytes of
-the name, each once. An image whose library code needs no system family has no `NEEDS`. The table
-lies before `SIGN`, so the signature covers it: a signed image says what it needs of the runtime.
-The deployment record's section 11 lists the same system families, and admission adds what the
-configuration needs (specification 34 §5.1.1).
+`NEEDS` lists the system families that the module's library code calls (specification 52 RC-42), as
+the block families that the program instantiates declare them, a declaration for one kind counting
+only when the program has an instance of that kind (specification 48 RU-93). One 8-byte record per
+system family: the offset of its name in the string pool (4), its component's name in specification
+34 Appendix H.3, such as `net`, and the lowest version of it that the program needs (4), the highest
+that any of those families declares. The records are ordered by the bytes of the name, each once,
+and the section ends with the last. An image whose library code needs no system family has no
+`NEEDS`. The table lies before `SIGN`, so the signature covers it: a signed image says what it needs
+of the runtime. The deployment record's section 11 lists the same system families, and admission
+adds what the configuration needs (specification 34 §5.1.1).
 
 ## 6. Code generation
 
@@ -2824,19 +2824,21 @@ Before an image runs, on every device, in this order, and the first failure name
    three process images as its `max_process_image_bytes`, which step 1 compares with the device's
    maximum. With library code, this step also checks §8.11's tables (NX-34). On every image, with
    library code or not, it checks:
-    - the needs (§5.15): an absent `NEEDS` is an empty list, and one that is present but empty, or
-      present without `FAMILIES`, is refused; each record's name is a string of the pool that names
-      a system family of specification 34 Appendix H.3, its version is above 0, and the records are
-      in their order, each once; the device implements each, at that version or a later one (`the
-      program needs <name> version <n>, this runtime implements version <m>`, or `the program needs
-      <name>, which this runtime does not implement`); and a deployment record that comes with the
-      image lists exactly these names and versions in its section 11, one of version 1 to 4 none
-      (specification 34 §5.1.1);
+    - the needs (§5.15): an absent `NEEDS` is an empty list, and one that is present but empty,
+      longer than its records, or present without `FAMILIES`, is refused; each record's name is a
+      string of the pool that names a system family of specification 34 Appendix H.3, its version is
+      above 0, and the records are in their order, each once; the device implements each, at that
+      version or a later one (`the program needs <name> version <n>, this runtime implements version
+      <m>`, or `the program needs <name>, which this runtime does not implement`); and a deployment
+      record that comes with the image lists exactly these names and versions in its section 11, one
+      of version 1 to 4 none (specification 34 §5.1.1; `the deployment record lists other needs than
+      the program image`);
     - the wall clock: when the header's flag bit 1 is set, the device supplies the wall clock
-      (`wall_clock`), and a deployment record that comes with the image requires it exactly when the
-      flag is set (its Contracts' bit 0, specification 34 §5.1.1), so that a path that admits an
-      image without its record, such as an online change, refuses a program that reads the clock on
-      a device without one.
+      (`wall_clock`; `the program reads the wall clock, which this runtime does not have`), and a
+      deployment record that comes with the image requires it exactly when the flag is set (its
+      Contracts' bit 0, specification 34 §5.1.1; `the deployment record and the program image disagree
+      about the wall clock`), so that a path that admits an image without its record, such as an online
+      change, refuses a program that reads the clock on a device without one.
 6. The memory figure (§10.4), with the library area (§8.11), against the device's program memory, and the stack bound (§8.5)
    against the task stack.
 7. For an install while a program is held: the retained-value check of specification 34 §11.2
@@ -3590,6 +3592,7 @@ call of library code by a misuse is reported as the runtime error `LibraryMisuse
 | 0.99 | 22 December 2026 | §8.11 NX-25: the build finds the numbers of the members that library code names and writes them into generated layer 3 (specification 48 RU-93), so `LibApi` has no function `member` that searched for a name in every scan, and the functions' places move up by one. Interface version 11, which brings library code, is not released yet. |
 | 0.100 | 22 December 2026 | §4.4: a WebAssembly module's data is one segment, and the build reads a changing `static` from the linker's map, which names each piece of it. The linker joins the data of a position-independent module whatever `--no-merge-data-segments` says, so the build took the segment of two constant tables for a `static` that changes and refused the project |
 | 0.101 | 22 December 2026 | §8.5: the stack bound of `MEMFIG` counts the entries of the program's own code; those of library code have the bounds of their own that `FAMILIES` gives (NX-33), so that a program's figure does not grow by code that the kernel admits on its own. |
+| 0.102 | 23 December 2026 | §10.2 step 5: the words of the refusals of a program that reads the wall clock on a runtime without one, and of a deployment record that disagrees with its image about the needs or the wall clock (specification 52 RC-42, step 2). |
 | 0.42 | 6 November 2026 | A recursive call that finds no depth left is reported as the runtime error `CallDepthExceeded`, `call depth exceeded`, with its stable code `vm_call_stack_overflow` (§6.4, Appendix A). Before, the kernel reported it through the bytecode engine's fault type, which the deletion of the engine (0.22) had left with this one fault and a text for the others, `invalid bytecode '<detail>'`, that nothing produced any more. The error's text and stable code are unchanged (checklist G61). |
 | 0.41 | 6 November 2026 | Round 2 of the CODESYS vendor conversions of specification 07 §2.10 (`docs/IEC_DEVIATIONS.md` DEV-045), which the type checker accepts under the CODESYS rules, compiled (§6.8): an integer (its low-order 32 bits) and a real to a `TIME` as a count of milliseconds, a `DWORD` to a time of day, and a text to an integer or a bit string by the vendor's parse. The build refused the first three, and parsed a text by the IEC rules. And a `TIME` or an `LTIME` as text, the vendor's text measured on a PFC200 (`T#1s500ms`), which the build refused (NX-09). |
 | 0.40 | 6 November 2026 | The CODESYS vendor conversions of specification 07 §2.4 and §2.7 (`docs/IEC_DEVIATIONS.md` DEV-036), which the type checker accepted under the CODESYS rules since 31 October 2026, compiled (§6.8): a duration to an integer, a time of day to a `DWORD`, a `BOOL` and an enumerated value as text. The build refused the first three, and spelled an enumerated value as its number. `TO_STRING` of a duration stays refused (NX-09) until the vendor's text is measured. |

@@ -488,8 +488,9 @@ that the runtime loads.
 - **What stays:** the Contracts section and its capability bits remain, so a program that needs the
   wall clock for `CURRENT_DT` is refused as it is today (specification 34 §5.1.1, specification 44
   §5.2).
-- **Where they are checked:** at an install, at boot, at a restart and at an online change
-  (specification 34 §5.1.1 admission step 5; specification 44 §10.2 step 5).
+- **Where they are checked:** at an install, at boot, at a restart that loads the program again and at
+  an online change (specification 34 §5.1.1 admission step 5; specification 44 §10.2 step 5). A
+  restart in place runs the program that was admitted, with the configuration it was loaded with.
 
 **RC-43. The checks.**
 - **The build** checks the needs against its target: a chip's file, the released runtime of a
