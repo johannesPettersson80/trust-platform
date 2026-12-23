@@ -9,6 +9,7 @@ mod clients;
 mod debugger;
 mod enip;
 pub(crate) mod flight;
+mod halt;
 mod identify;
 mod io_config;
 mod link_change;
@@ -825,22 +826,11 @@ impl CompiledRuntime {
             debug.clear_runtime_mutations();
         }
         self.cycle.latch_fault(error.clone());
-        let mut reported = error.clone();
-        if decision.apply_safe_state
-            && let Err(safe_error) = self.apply_io_safe_state()
-        {
-            reported = RuntimeError::SafeStateFailed {
-                root: error.to_string().into(),
-                error: safe_error.to_string().into(),
-            };
-            if let Some(debug) = &self.debug {
-                debug.push_runtime_event(RuntimeEvent::SafeStateFailed {
-                    root: error.to_string(),
-                    error: safe_error.to_string(),
-                    time: self.current_time,
-                });
-            }
-        }
+        let reported = if decision.apply_safe_state {
+            self.safe_state_for(&error)
+        } else {
+            error.clone()
+        };
         self.metrics.record_fault();
         if let Some(debug) = &self.debug {
             debug.push_runtime_event(RuntimeEvent::program_fault(&error, site, self.current_time));

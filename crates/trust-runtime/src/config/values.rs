@@ -50,7 +50,11 @@ pub(crate) const WATCHDOG_ACTION: [Choice; 3] = [
         "The same as `halt`: drives the outputs to the safe values of `[[io.safe_state]]`, if \
          any, and halts the resource.",
     ),
-    Choice::new("restart", "Restarts the resource."),
+    Choice::new(
+        "restart",
+        "Restarts the program, at most three times in a row. When no restart follows, drives the \
+         outputs to the safe values of `[[io.safe_state]]`, if any, and halts the resource.",
+    ),
 ];
 
 /// `runtime.watchdog.hang_action`.
@@ -73,7 +77,11 @@ pub(crate) const FAULT_POLICY: [Choice; 3] = [
         "safe_halt",
         "Drives the outputs to the safe values of `[[io.safe_state]]`, then halts the resource.",
     ),
-    Choice::new("restart", "Restarts the program."),
+    Choice::new(
+        "restart",
+        "Restarts the program, at most three times in a row. When no restart follows, drives the \
+         outputs to the safe values of `[[io.safe_state]]`, if any, and halts the resource.",
+    ),
 ];
 
 /// `runtime.web.auth`.

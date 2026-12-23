@@ -177,9 +177,9 @@ impl CompiledRuntime {
 
     /// The same fault for a restart that waited for the operation, also when the restart was the recovery
     /// from another fault. No restart runs any more, so the watchdog's action decides about the outputs,
-    /// and its action `restart` leaves them (specification 44 NX-33).
+    /// and its action `restart` makes them safe too (specification 44 NX-33).
     pub(crate) fn abandoned_restart(&mut self) -> Option<RuntimeError> {
-        self.raise_the_hang(self.watchdog.decision())
+        self.raise_the_hang(self.watchdog.decision().without_restart())
     }
 
     fn raise_the_hang(&mut self, decision: FaultDecision) -> Option<RuntimeError> {

@@ -116,25 +116,17 @@ fn a_boot_after_a_watchdog_reset_stays_faulted_until_a_restart() {
     assert_eq!(runner.last_error(), None);
 }
 
-/// The safe outputs after a hang follow the watchdog's action, as for an overrun: `halt` drives
-/// them, `restart` does not; and the watchdog's `restart` does not restart a program after a hang,
-/// which only the hang action decides, as trust-runtime's supervisor faults the resource whatever
-/// the watchdog's action. Catches a hang treated as an overrun that restarts.
+/// The outputs are safe after a hang, whatever the watchdog's action: `restart` does not restart a
+/// program after a hang, which only the hang action decides, as trust-runtime's supervisor faults the
+/// resource whatever the watchdog's action, and no restart follows (specification 11 §6.6). Catches a
+/// hang treated as an overrun that restarts, and a device that leaves its outputs on.
 #[test]
-fn after_a_watchdog_reset_the_safe_outputs_follow_the_watchdog_action() {
-    for (action, expected) in [
-        (
-            WatchdogAction::Halt,
-            vec![
-                latch(&RuntimeError::WatchdogTimeout),
-                CycleCall::SafeOutputs,
-            ],
-        ),
-        (
-            WatchdogAction::Restart,
-            vec![latch(&RuntimeError::WatchdogTimeout)],
-        ),
-    ] {
+fn after_a_watchdog_reset_the_outputs_are_safe_whatever_the_watchdog_action() {
+    let expected = [
+        latch(&RuntimeError::WatchdogTimeout),
+        CycleCall::SafeOutputs,
+    ];
+    for action in [WatchdogAction::Halt, WatchdogAction::Restart] {
         let fixture = Fixture::board_probe();
         fixture.script.borrow_mut().watchdog = WatchdogPolicy {
             enabled: true,
@@ -172,9 +164,10 @@ fn with_hang_action_abort_a_watchdog_reset_runs_the_program() {
 
 /// A panic ends the boot with its location in the reset record: the program stays faulted with
 /// `resource panic 'src/main.rs:42'`, and the safe outputs follow the fault policy as for a scan's
-/// panic on trust-runtime: `safe_halt` drives them, `halt` and `restart` do not. A panic is never
-/// restarted automatically, so `restart` too stays faulted. Catches a chip that runs again after a
-/// panic, one that drops the location, and a panic restarted by the fault policy.
+/// panic on trust-runtime: `safe_halt` and `restart` drive them, `halt` does not. A panic is never
+/// restarted automatically, so `restart` too stays faulted, with its outputs safe. Catches a chip that
+/// runs again after a panic, one that drops the location, a panic restarted by the fault policy, and
+/// outputs that stay on under it.
 #[test]
 fn a_boot_after_a_panic_stays_faulted_with_the_panic_location() {
     for (policy, expected) in [
@@ -183,7 +176,10 @@ fn a_boot_after_a_panic_stays_faulted_with_the_panic_location() {
             FaultPolicy::SafeHalt,
             vec![latch(&panic_error()), CycleCall::SafeOutputs],
         ),
-        (FaultPolicy::Restart, vec![latch(&panic_error())]),
+        (
+            FaultPolicy::Restart,
+            vec![latch(&panic_error()), CycleCall::SafeOutputs],
+        ),
     ] {
         let fixture = Fixture::board_probe();
         fixture.script.borrow_mut().fault_policy = policy;

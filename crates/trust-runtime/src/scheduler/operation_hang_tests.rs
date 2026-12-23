@@ -211,7 +211,8 @@ gated!(Restarts, RESTARTS);
 
 /// NX-33: no automatic restart runs beside a hung call, though the watchdog's action and the fault
 /// policy ask for one: the restart is refused with the watchdog's fault, which the resource keeps, and
-/// it scans no more. Catches three warm restarts that each run library code again.
+/// it scans no more. Its outputs are safe, as no restart follows (specification 11 section 6.6). Catches
+/// three warm restarts that each run library code again, and outputs that stay on for good.
 #[test]
 fn no_automatic_restart_runs_beside_a_hung_operation() {
     let resource = Resource::start::<Restarts>(Setup::under(watchdog(WatchdogAction::Restart)));
@@ -224,6 +225,7 @@ fn no_automatic_restart_runs_beside_a_hung_operation() {
     let driven = resource.outputs.lock().expect("the outputs").len();
     std::thread::sleep(StdDuration::from_millis(50));
     assert_eq!(resource.outputs.lock().expect("the outputs").len(), driven);
+    assert_eq!(resource.last_output(), Some(SAFE));
     assert_eq!(resource.handle.state(), ResourceState::Faulted);
     let fault = resource.handle.last_error();
     assert_eq!(fault, Some(RuntimeError::WatchdogTimeout));

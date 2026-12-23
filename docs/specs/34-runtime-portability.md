@@ -2263,7 +2263,9 @@ cover the same byte, the variable's value is the one the first scan reads
 (specification 11 §6.7). Image carry-over must not overwrite an initializer's
 result after construction.
 An initialization or budget failure leaves the complete installed state, images
-and logical time unchanged. This specifies the portable image lifecycle alongside
+and logical time unchanged. For that a restart keeps a copy of the variables and the images until
+its initialization has ended; a device whose heap has no room for the copy restarts without it, and
+a failure then leaves what the restart wrote. This specifies the portable image lifecycle alongside
 the variable-retention rules of IEC 61131-3 §6.5.6; it does not change hosted 1.1
 restart behavior or authorize input writes during PLC execution.
 Warm in-process restart transfers retained global object graphs into replacement
@@ -2817,14 +2819,14 @@ supervision). The boot starts the program and, before its first scan, reads the 
 11, `last_reset`). The hardware watchdog (TIME-04) resets the chip when a pass of the loop does not
 return, whether or not `[runtime.watchdog]` is enabled; after its reset the resource faults with
 `WatchdogTimeout` when `runtime.watchdog.hang_action` is `fault`, the default, and the safe outputs
-follow the watchdog's action as after an overrun (`halt` and `safe_halt` drive them, `restart` does
-not, and does not restart the program); with `abort` the program runs, as trust-runtime's service
-manager starts its process again. After a panic the resource faults with `ResourcePanic` and the
+are driven whatever the watchdog's action: `restart` does not restart the program after a hang, and
+where no restart follows it drives them as `safe_halt` does (specification 11 §6.6); with `abort`
+the program runs, as trust-runtime's service manager starts its process again. After a panic the resource faults with `ResourcePanic` and the
 record's location; a panic of an allocation that found no room records `no heap for <bytes> B,
 <free> free` instead, the request and the heap's free bytes, since the allocator's location says
 nothing of the program. The safe outputs follow `[runtime.fault]` as after a scan's panic on
-trust-runtime (`safe_halt` drives them); a panic is never restarted automatically, under `restart`
-either. The fault is logged at the program's time zero, `status` reports it, and a `restart` starts
+trust-runtime (`safe_halt` drives them, and `restart` too, since a panic is never restarted
+automatically). The fault is logged at the program's time zero, `status` reports it, and a `restart` starts
 the program. A power-on, a host reset and a requested restart end no program, so the program runs.
 A boot that a reset ended while it loaded the installed program does not load it again: the boot
 marks its load where a panic or watchdog reset keeps the mark and a power-on clears it, and the

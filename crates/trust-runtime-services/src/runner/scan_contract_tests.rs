@@ -200,8 +200,8 @@ fn a_failed_restart_faults_a_running_program_and_keeps_a_faulted_one_faulted() {
     assert_eq!(runner.last_error(), Some(failed.clone()));
     assert_eq!(
         fixture.take_calls(),
-        [restart_from(RetainSource::Memory)],
-        "the failed restart halts without a fault action and without a scan, as on the host"
+        [restart_from(RetainSource::Memory), latch(&failed)],
+        "the failed restart is the program's fault, whose policy `halt` keeps the outputs, and no scan runs"
     );
 
     let fixture = Fixture::board_probe();
@@ -311,7 +311,11 @@ fn fault_policy_restart_restarts_in_place_with_backoff_until_the_budget_is_spent
         );
     }
     fixture.pass_at(&mut runner, 70);
-    assert_eq!(fixture.take_calls(), [scan(70, None), divide]);
+    assert_eq!(
+        fixture.take_calls(),
+        [scan(70, None), divide, CycleCall::SafeOutputs],
+        "no restart follows, so the outputs are made safe (specification 11 §6.6)"
+    );
     assert_eq!(runner.resource_state(), ResourceState::Faulted);
     assert_eq!(
         runner.last_error(),
@@ -322,6 +326,63 @@ fn fault_policy_restart_restarts_in_place_with_backoff_until_the_budget_is_spent
     );
     let status = fixture.call(&mut runner, &request(1, "status"));
     assert_eq!(status["result"]["metrics"]["faults"], json!(4));
+}
+
+/// Specification 11 §6.6: a restart that fails is not tried again, so the outputs are made safe under
+/// `safe_halt` and `restart`, and stay under `halt`, for one on request; the policy's own restart that
+/// fails makes them safe. The failure of the safe outputs is reported with the restart's. Catches a
+/// machine that stays on after its program did not start again.
+#[test]
+fn a_restart_that_fails_makes_the_outputs_safe_unless_the_policy_keeps_them() {
+    let failed = RuntimeError::Overflow;
+    let in_memory = restart_from(RetainSource::Memory);
+    for (policy, safe) in [
+        (FaultPolicy::Halt, false),
+        (FaultPolicy::SafeHalt, true),
+        (FaultPolicy::Restart, true),
+    ] {
+        let fixture = Fixture::board_probe();
+        fixture.script.borrow_mut().fault_policy = policy;
+        let mut runner = fixture.runner();
+        fixture.pass_at(&mut runner, 0);
+        let _ = fixture.take_calls();
+        let failing = [failed.clone()];
+        fixture.script.borrow_mut().failing_restarts.extend(failing);
+        let _ = fixture.call_at(&mut runner, 3, &warm_restart(1));
+        fixture.pass_at(&mut runner, 10);
+        let mut expected = vec![in_memory.clone(), latch(&failed)];
+        expected.extend(safe.then_some(CycleCall::SafeOutputs));
+        assert_eq!(fixture.take_calls(), expected, "{policy:?}");
+        assert_eq!(runner.last_error(), Some(failed.clone()), "{policy:?}");
+    }
+
+    let offline = RuntimeError::ControlError(SmolStr::new("output driver offline"));
+    let fixture = Fixture::board_probe();
+    {
+        let mut script = fixture.script.borrow_mut();
+        script.fault_policy = FaultPolicy::Restart;
+        script.failing_scans.push_back(RuntimeError::DivisionByZero);
+        script.failing_restarts.push_back(failed.clone());
+        script.safe_outputs_error = Some(offline.clone());
+    }
+    let mut runner = fixture.runner();
+    fixture.pass_at(&mut runner, 0);
+    let expected = [
+        scan(0, None),
+        latch(&RuntimeError::DivisionByZero),
+        in_memory,
+        latch(&failed),
+        CycleCall::SafeOutputs,
+    ];
+    assert_eq!(fixture.take_calls(), expected);
+    assert_eq!(runner.resource_state(), ResourceState::Faulted);
+    assert_eq!(
+        runner.last_error(),
+        Some(RuntimeError::SafeStateFailed {
+            root: SmolStr::new(failed.to_string()),
+            error: SmolStr::new(offline.to_string()),
+        })
+    );
 }
 
 #[test]

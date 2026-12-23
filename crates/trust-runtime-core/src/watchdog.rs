@@ -190,6 +190,16 @@ impl FaultDecision {
             },
         }
     }
+
+    /// The decision where nothing starts the program again by itself, as after the last automatic
+    /// restart: `restart` then drives the safe outputs as `safe_halt` does (specification 11 §6.6).
+    #[must_use]
+    pub fn without_restart(self) -> Self {
+        match self.action {
+            FaultAction::Restart => Self::from_fault_policy(FaultPolicy::SafeHalt),
+            FaultAction::Halt | FaultAction::SafeHalt => self,
+        }
+    }
 }
 
 impl Default for WatchdogPolicy {
@@ -391,6 +401,18 @@ mod tests {
                 apply_safe_state: false,
             }
         );
+
+        // Where no restart follows, `restart` is `safe_halt`, and the others are what they are.
+        for (policy, last) in [
+            (FaultPolicy::Halt, FaultPolicy::Halt),
+            (FaultPolicy::SafeHalt, FaultPolicy::SafeHalt),
+            (FaultPolicy::Restart, FaultPolicy::SafeHalt),
+        ] {
+            assert_eq!(
+                FaultDecision::from_fault_policy(policy).without_restart(),
+                FaultDecision::from_fault_policy(last),
+            );
+        }
 
         for (policy, expected) in [
             (

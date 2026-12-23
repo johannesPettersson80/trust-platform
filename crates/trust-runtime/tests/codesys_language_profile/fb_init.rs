@@ -1,6 +1,8 @@
 //! CODESYS's implicit `FB_init` (specification 10 §4.8): when a restart calls it, in which order and with what, in a
 //! module of its own so that the CODESYS profile's test program stays below the 1,000 lines of a file.
 
+use trust_runtime::error::RuntimeError;
+
 use super::*;
 
 // Specification 10 §4.8: under the CODESYS profiles a restart calls FB_init of every instance whose
@@ -437,4 +439,78 @@ END_PROGRAM
             .contains("FB_Named.FB_init's input sTitle from the instance's declaration"),
         "{error}"
     );
+}
+
+// Specification 34 §10: a restart whose initialization faults leaves the variables and the process images as
+// they were, cold and warm. The input image is carried over, so FB_init divides by 0 once the input byte is 1.
+// `kept` and `counted` count the scans from their initial values 5 and 0: 2 scans give 7 and 2, the restart
+// fails, and the third scan gives 8 and 3; the marker byte keeps the 9 that the program wrote. Catches the
+// starting values left in place (checklist G890): a stop would then save them as the retained values.
+#[test]
+fn a_restart_whose_fb_init_faults_leaves_the_program_as_it_was() {
+    let source = r#"
+VAR_GLOBAL RETAIN
+    kept : INT := 5;
+END_VAR
+
+FUNCTION_BLOCK FB_Starts
+VAR
+    ratio : INT;
+END_VAR
+METHOD FB_init : BOOL
+VAR_INPUT
+    bInitRetains : BOOL;
+    bInCopyCode : BOOL;
+END_VAR
+%MB0 := 4;
+ratio := 10 / (1 - BYTE_TO_INT(%IB0));
+FB_init := TRUE;
+END_METHOD
+END_FUNCTION_BLOCK
+
+PROGRAM Main
+VAR
+    starts : FB_Starts;
+    counted : INT;
+    marked : BYTE;
+END_VAR
+marked := %MB0;
+%MB0 := 9;
+kept := kept + 1;
+counted := counted + 1;
+END_PROGRAM
+"#;
+    for mode in [RestartMode::Cold, RestartMode::Warm] {
+        let session =
+            CompileSession::from_source(source).with_conversion_profile(ConversionProfile::Codesys);
+        let mut harness =
+            TestHarness::from_session(session).expect("the CODESYS profile builds it");
+        harness.cycle();
+        harness
+            .set_direct_input("%IB0", Value::Byte(1))
+            .expect("the input is set");
+        harness.cycle();
+
+        let error = harness.restart(mode).expect_err("FB_init faults");
+        assert_eq!(error, RuntimeError::DivisionByZero, "{mode:?}");
+        let values =
+            |harness: &TestHarness| ["kept", "counted"].map(|name| harness.get_output(name));
+        assert_eq!(
+            values(&harness),
+            [Some(Value::Int(7)), Some(Value::Int(2))],
+            "{mode:?}"
+        );
+        let cycle = harness.cycle();
+        assert!(cycle.errors.is_empty(), "{mode:?}: {:?}", cycle.errors);
+        assert_eq!(
+            values(&harness),
+            [Some(Value::Int(8)), Some(Value::Int(3))],
+            "{mode:?}"
+        );
+        assert_eq!(
+            harness.get_output("marked"),
+            Some(Value::Byte(9)),
+            "{mode:?}"
+        );
+    }
 }

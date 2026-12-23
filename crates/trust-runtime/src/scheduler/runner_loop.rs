@@ -116,6 +116,7 @@ fn run_resource_loop_core<C, F>(
     let mut held = runner.clock.holds_time().then_some(Duration::ZERO);
     loop {
         if let Err(err) = supervisor::sync_hang_supervisor(&mut runner, &supervision) {
+            let err = runner.runtime.halts_with(err, false);
             if halt(&mut runner, &shared, &mut restarts, err) == Next::Exit {
                 return;
             }
@@ -140,7 +141,8 @@ fn run_resource_loop_core<C, F>(
         // fault's output policy acts here when no scan ended with it.
         if let Some(fault) = runner.runtime.operation_hang() {
             let watchdog = runner.runtime.watchdog_policy();
-            if handle_cycle_error(&mut runner, &shared, &mut restarts, watchdog, fault) == Next::Exit
+            if handle_cycle_error(&mut runner, &shared, &mut restarts, watchdog, fault)
+                == Next::Exit
             {
                 return;
             }
@@ -152,7 +154,8 @@ fn run_resource_loop_core<C, F>(
             // A method call that faulted and an online change that hung fault the resource as a
             // scan does (specification 44 §13.3 and NX-33): the fault policy or the watchdog acts.
             let watchdog = runner.runtime.watchdog_policy();
-            if handle_cycle_error(&mut runner, &shared, &mut restarts, watchdog, fault) == Next::Exit
+            if handle_cycle_error(&mut runner, &shared, &mut restarts, watchdog, fault)
+                == Next::Exit
             {
                 return;
             }
@@ -173,7 +176,7 @@ fn run_resource_loop_core<C, F>(
                 // A restart that failed halts the resource, whose faulted wait answers from here
                 // on: the resource is faulted before the slot empties, as after any restart.
                 Err(err) => {
-                    let err = failed_restart(&mut runner, err);
+                    let err = failed_restart(&mut runner, err, false);
                     set_resource_state(&state, ResourceState::Faulted);
                     faulted::restart_ran(&runner, mode);
                     if halt(&mut runner, &shared, &mut restarts, err) == Next::Exit {
@@ -568,14 +571,16 @@ fn sleep_one_interval<C: Clock + Clone>(runner: &ResourceRunner<C>, from: Durati
     sleep_unless_hung(runner, deadline);
 }
 
-/// The fault of a running resource whose restart failed with `error`: the watchdog's, when the restart
-/// waited for an operation that did not return (specification 44 NX-33).
+/// The fault of a resource whose restart failed with `error`, once its outputs follow it: the watchdog's,
+/// when the restart waited for an operation that did not return (specification 44 NX-33). An `automatic`
+/// restart that failed is not tried again (specification 11 section 6.6).
 fn failed_restart<C: Clock + Clone>(
     runner: &mut ResourceRunner<C>,
     error: RuntimeError,
+    automatic: bool,
 ) -> RuntimeError {
     let Some(hang) = runner.runtime.abandoned_restart() else {
-        return error;
+        return runner.runtime.halts_with(error, automatic);
     };
     runner.runtime.fault_flight();
     hang
@@ -592,13 +597,13 @@ fn try_automatic_restart<C: Clock + Clone>(
     let attempt = match automatic_restarts.next_attempt(reason) {
         Ok(attempt) => attempt,
         Err(err) => {
-            set_last_error(last_error, err);
+            set_last_error(last_error, runner.runtime.restarts_are_spent(&err));
             set_resource_state(state, ResourceState::Faulted);
             return false;
         }
     };
     if let Err(restart_err) = runner.restart(crate::RestartMode::Warm) {
-        set_last_error(last_error, failed_restart(runner, restart_err));
+        set_last_error(last_error, failed_restart(runner, restart_err, true));
         set_resource_state(state, ResourceState::Faulted);
         return false;
     }
@@ -1148,7 +1153,9 @@ fn apply_runner_command(
 ) {
     match command {
         ResourceCommand::MeshCatalogue { respond_to, .. } if refuse_mesh_catalogue => {
-            let _ = respond_to.send(Err("mesh catalogue unavailable in debug control".to_string()));
+            let _ = respond_to.send(Err(
+                "mesh catalogue unavailable in debug control".to_string()
+            ));
         }
         other => apply_resource_command(runtime, other),
     }

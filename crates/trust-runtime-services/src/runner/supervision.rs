@@ -74,7 +74,7 @@ where
     /// resource must not go on as if it had. A hold that finds it fails its scan the same way.
     pub(super) fn fault_on_shell_defect(&mut self) {
         if self.shell.take_fault() {
-            self.halt(RuntimeError::InvalidExecutionState);
+            self.halt_for_good(RuntimeError::InvalidExecutionState, false);
         }
     }
 
@@ -106,7 +106,7 @@ where
         self.apply_online_change();
         if let Some(mode) = self.shell.resource.take_pending_restart() {
             if let Err(error) = self.restart_in_place(mode) {
-                self.halt(error);
+                self.halt_for_good(error, false);
                 return;
             }
             self.restarts.reset();
@@ -442,33 +442,42 @@ where
         // does (specification 11 §6.9.2).
         self.live.clear();
         let time = self.program_time;
-        let root = error.to_string();
         // The fixed record and the hosted message the fault log renders, built while the error
         // is still here (specification 34 MEM-05): recording the event allocates nothing.
         let event = RuntimeEvent::program_fault(&error, site, time);
         let mut reported = error.clone();
         self.cycle.latch_fault(error);
         if decision.apply_safe_state {
-            match self.cycle.apply_safe_outputs() {
-                Ok(outputs) => self.note_safe_state(outputs, time),
-                Err(safe_error) => {
-                    let safe_error = safe_error.to_string();
-                    reported = RuntimeError::SafeStateFailed {
-                        root: SmolStr::new(&root),
-                        error: SmolStr::new(&safe_error),
-                    };
-                    self.shell
-                        .records
-                        .push_event(RuntimeEvent::SafeStateFailed {
-                            root: root.clone(),
-                            error: safe_error,
-                            time,
-                        });
-                }
-            }
+            reported = self.safe_state_for(reported);
         }
         self.shell.records.record(RuntimeMetrics::record_fault);
         self.shell.records.push_event(event);
+        reported
+    }
+
+    /// Drives the safe outputs for the fault `error`, and gives the error to report: `error`, or that and
+    /// the failure of the safe outputs.
+    fn safe_state_for(&mut self, error: RuntimeError) -> RuntimeError {
+        let time = self.program_time;
+        let safe_error = match self.cycle.apply_safe_outputs() {
+            Ok(outputs) => {
+                self.note_safe_state(outputs, time);
+                return error;
+            }
+            Err(safe_error) => safe_error.to_string(),
+        };
+        let root = error.to_string();
+        let reported = RuntimeError::SafeStateFailed {
+            root: SmolStr::new(&root),
+            error: SmolStr::new(&safe_error),
+        };
+        self.shell
+            .records
+            .push_event(RuntimeEvent::SafeStateFailed {
+                root,
+                error: safe_error,
+                time,
+            });
         reported
     }
 
@@ -494,17 +503,19 @@ where
     }
 
     /// An automatic warm restart in place for `reason`, within the shared restart budget and with
-    /// its backoff; a spent budget or a failed restart leaves the resource faulted.
+    /// its backoff; a spent budget or a failed restart leaves the resource faulted, with its outputs
+    /// safe (specification 11 §6.6).
     fn automatic_restart(&mut self, reason: &RuntimeError) {
         let attempt = match self.restarts.next_attempt(reason) {
             Ok(attempt) => attempt,
             Err(limit) => {
-                self.halt(limit);
+                let reported = self.safe_state_for(limit);
+                self.halt(reported);
                 return;
             }
         };
         if let Err(error) = self.restart_in_place(RestartMode::Warm) {
-            self.halt(error);
+            self.halt_for_good(error, true);
             return;
         }
         self.shell.resource.set_state(ResourceState::Running);
@@ -537,7 +548,8 @@ where
             ),
             _ => return,
         };
-        let reported = self.apply_fault(error, decision);
+        // Nothing restarts the program by itself (specification 11 §6.6).
+        let reported = self.apply_fault(error, decision.without_restart());
         self.halt(reported);
     }
 
@@ -589,6 +601,21 @@ where
             }
             None => self.shell.resource.set_state(ResourceState::Stopped),
         }
+    }
+
+    /// Halts the program with the fault `error` that nothing recovers from by itself, such as that of a
+    /// restart that failed: the fault is recorded, and the outputs follow the fault policy, whose
+    /// `restart` makes them safe, as every `automatic` restart that failed does (specification 11 §6.6).
+    fn halt_for_good(&mut self, error: RuntimeError, automatic: bool) {
+        let policy = if automatic {
+            FaultPolicy::Restart
+        } else {
+            self.cycle.fault_policy()
+        };
+        let site = self.program_fault_site();
+        let decision = FaultDecision::from_fault_policy(policy).without_restart();
+        let reported = self.apply_fault_at(error, site, decision);
+        self.halt(reported);
     }
 
     /// The resource faults with `error` and runs no scan until a restart; the faulted wait polls

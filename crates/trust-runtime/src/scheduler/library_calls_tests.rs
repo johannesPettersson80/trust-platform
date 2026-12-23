@@ -197,9 +197,9 @@ fn an_automatic_restart_that_a_hung_operation_holds_up_ends_in_the_watchdogs_act
 
 gated!(HoldsTheLastRestartUp, HOLDS_THE_LAST_RESTART_UP);
 
-/// NX-33: the watchdog's action `restart` leaves the outputs as they were when no restart runs any more,
-/// here undriven, as the driver fails at its first image. The log still names the operation that held the
-/// recovery up. Catches a hang that the log leaves out, and outputs that nobody asked to be made safe.
+/// NX-33 and specification 11 section 6.6: the watchdog's action `restart` makes the outputs safe once no
+/// restart runs any more. The log still names the operation that held the recovery up. Catches a hang that
+/// the log leaves out, and a machine whose outputs stay on after the last restart was given up.
 #[test]
 fn a_recovery_that_a_hung_operation_holds_up_has_a_fault_that_names_it() {
     let debug = DebugControl::new();
@@ -220,7 +220,7 @@ fn a_recovery_that_a_hung_operation_holds_up_has_a_fault_that_names_it() {
 
     let fault = resource.handle.last_error();
     assert_eq!(fault, Some(RuntimeError::WatchdogTimeout));
-    assert_eq!(resource.last_output(), None);
+    assert_eq!(resource.last_output(), Some(SAFE));
     let events = debug.drain_runtime_events();
     let last = events.iter().rev().find_map(|event| match event {
         RuntimeEvent::Fault { fault, .. } => Some(fault),

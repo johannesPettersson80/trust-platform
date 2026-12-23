@@ -2686,7 +2686,8 @@ lifecycle call outside an online change is the program's fault (specification 11
   that waits for it is refused, a restart that waits for it is abandoned with the program installed
   and Faulted, and a stop goes on. When the abandoned restart was one of a running program, or an
   automatic one, the watchdog's action applies to the outputs, whatever fault the restart was to
-  recover from. From then on the kernel never reads, copies, converts, zeroes or
+  recover from; its action `restart` drives the safe outputs, since no restart follows
+  (specification 11 §6.6). From then on the kernel never reads, copies, converts, zeroes or
   frees what the call can still reach, its family's state block and staging queue and the handles
   that the family owns, and it keeps the module, the context and the resources that the call can
   still use. The supervisor latches the condition apart from any cycle's deadline: no output image is

@@ -19,7 +19,7 @@ use super::image::{
 use super::library_code::LibraryCode;
 use super::program::{
     process_image, slot, AdmittedImage, Binding, ImageBytes, Memory, ModuleCode, NativeProgram,
-    NativeTask, HIERARCHICAL_SLOT,
+    NativeTask, HIERARCHICAL_SLOT, STACK,
 };
 use super::retain;
 use super::values::Types;
@@ -280,20 +280,50 @@ impl<'i, C: ModuleCode> NativeProgram<'i, C> {
     ///
     /// # Errors
     ///
-    /// The fault of the initialization.
+    /// The fault of the initialization, which leaves the program as it was ([`Self::or_as_it_was`]).
     pub fn cold_start(&mut self, now: Duration) -> Result<(), RuntimeError> {
-        self.exit(now)?;
-        let uninitialized = self.noinit_bytes()?;
-        self.start_memory(|id| !process_image(id))?;
-        if let Some(entry) = self.cold {
-            self.call(entry, u32::MAX, now, None)?;
+        self.or_as_it_was(|program| {
+            program.exit(now)?;
+            let uninitialized = program.noinit_bytes()?;
+            program.start_memory(|id| !process_image(id))?;
+            if let Some(entry) = program.cold {
+                program.call(entry, u32::MAX, now, None)?;
+            }
+            program.keep(&uninitialized)?;
+            program.has_started(now)
+        })
+    }
+
+    /// Runs `restart` on a program that has started, and puts its variables and its process images back
+    /// when it fails (specification 34 §10, "An initialization or budget failure"). On a device whose heap
+    /// has no room for the copy, a restart that fails leaves what it wrote.
+    fn or_as_it_was<T>(
+        &mut self,
+        restart: impl FnOnce(&mut Self) -> Result<T, RuntimeError>,
+    ) -> Result<T, RuntimeError> {
+        // The stack holds nothing between two calls.
+        let copied = |areas: &[Memory]| areas[..STACK].iter().map(Memory::copied).collect();
+        let before: Option<Vec<Memory>> = self.started.then(|| copied(&self.areas)).flatten();
+        let hierarchical = self.hierarchical.clone();
+        let result = restart(self);
+        if result.is_err()
+            && let Some(before) = before
+        {
+            for (area, before) in self.areas.iter_mut().zip(before) {
+                *area = before;
+            }
+            self.hierarchical = hierarchical;
         }
-        self.keep(&uninitialized)?;
+        result
+    }
+
+    /// The end of a start: the variables located at `%M` in the marker image, and then the tasks'
+    /// timing, which samples the event inputs' starting or retained values.
+    fn has_started(&mut self, now: Duration) -> Result<(), RuntimeError> {
+        self.publish_markers()?;
         self.started = true;
-        // After the initialization, so that a registration samples the event inputs' starting
-        // values.
         self.reset_task_timing(now);
-        self.publish_markers()
+        Ok(())
     }
 
     /// A warm restart: every retained variable the retain map names keeps what it holds, and every
@@ -305,10 +335,12 @@ impl<'i, C: ModuleCode> NativeProgram<'i, C> {
     ///
     /// # Errors
     ///
-    /// The fault of the initialization.
+    /// The fault of the initialization, which leaves the program as it was ([`Self::or_as_it_was`]).
     pub fn warm_start(&mut self, now: Duration) -> Result<(), RuntimeError> {
-        self.exit(now)?;
-        self.restart_warm(now)
+        self.or_as_it_was(|program| {
+            program.exit(now)?;
+            program.restart_warm(now)
+        })
     }
 
     /// The warm restart of [`Self::warm_start`] once the instances have left.
@@ -323,11 +355,7 @@ impl<'i, C: ModuleCode> NativeProgram<'i, C> {
             self.call(entry, u32::MAX, now, None)?;
         }
         self.keep(&uninitialized)?;
-        self.started = true;
-        // After the initialization, so that a registration samples the event inputs' retained or
-        // starting values.
-        self.reset_task_timing(now);
-        self.publish_markers()
+        self.has_started(now)
     }
 
     /// A warm restart from the checkpoint `snapshot`: the checkpoint is restored into the retained
@@ -338,8 +366,18 @@ impl<'i, C: ModuleCode> NativeProgram<'i, C> {
     ///
     /// # Errors
     ///
-    /// The refusal of a value, which changes nothing, or the fault of the initialization.
+    /// The refusal of a value, which changes nothing, or the fault of the initialization, which leaves
+    /// the program as it was ([`Self::or_as_it_was`]).
     pub fn warm_start_from(
+        &mut self,
+        now: Duration,
+        snapshot: &RetainSnapshot,
+    ) -> Result<Vec<RetainApplyEvent>, RuntimeError> {
+        self.or_as_it_was(|program| program.restore_and_start(now, snapshot))
+    }
+
+    /// The restore and the warm restart of [`Self::warm_start_from`].
+    fn restore_and_start(
         &mut self,
         now: Duration,
         snapshot: &RetainSnapshot,

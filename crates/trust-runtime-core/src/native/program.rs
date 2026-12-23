@@ -125,6 +125,17 @@ impl Memory {
         self.read(0, &mut bytes);
         bytes
     }
+
+    /// A copy of the area, or `None` when the heap has no room for it.
+    pub(super) fn copied(&self) -> Option<Self> {
+        let mut words = Vec::new();
+        words.try_reserve_exact(self.words.len()).ok()?;
+        words.extend_from_slice(&self.words);
+        Some(Self {
+            words,
+            len: self.len,
+        })
+    }
 }
 
 impl AreaBytes for Memory {
@@ -376,7 +387,7 @@ pub(super) fn slot(id: u8) -> Option<usize> {
 
 /// The index of the stack area in a program's memory: the texts of a failed assertion
 /// (specification 44 §7.1).
-const STACK: usize = trust_plc_abi::AREA_STACK as usize - 1;
+pub(super) const STACK: usize = trust_plc_abi::AREA_STACK as usize - 1;
 
 /// Whether area `id` is a process image: `%I`, `%Q` or `%M`.
 pub(super) fn process_image(id: u32) -> bool {

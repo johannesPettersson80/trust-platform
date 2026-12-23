@@ -2598,6 +2598,14 @@ execution model, not an IEC deviation.
 - Automatic restart attempts are bounded to three consecutive attempts for the
   same unresolved fault. Exhaustion leaves the resource faulted with a
   diagnosable restart-limit error.
+- **The outputs are safe once no restart follows.** Between the attempts the
+  outputs keep the values of the last scan that drove them, since the program is
+  about to drive them again. When nothing starts the program again by itself, the
+  configured safe outputs are driven as with `safe_halt`: after the last attempt,
+  after an automatic restart that fails, and after a restart that a hung
+  operation holds up (specification 44 NX-33). The same holds for the watchdog's
+  action `restart`. (23 December 2026, checklist G893: the outputs kept their
+  last values for good, although `io.toml` gave them safe values.)
 - Consecutive automatic retries use a nonzero monotonic backoff derived from
   the configured cycle interval. The base is clamped to the inclusive range
   from one millisecond through one second, later attempts increase
@@ -2626,6 +2634,13 @@ execution model, not an IEC deviation.
   explicit exit (section 6.9) stops it in the same way and ends the process. A
   failed recovery leaves the resource in FAULT with the new error. `pause` and
   `resume` are rejected while faulted.
+- A restart that fails, as when its initialization faults, leaves the variables,
+  the process images and the logical time as they were before it (specification
+  34, section 10), so a stop after it saves the retained values that the program
+  had. A `restart` on request that fails faults a running or paused program: its
+  fault is recorded, and the fault policy decides about the outputs. `halt` keeps
+  them, `safe_halt` drives the safe outputs, and so does `restart`, since nothing
+  tries the restart again.
 - The root fault stays in `last_error`, and `status` reports it, until the next
   start: a stop of the faulted resource keeps it, and a `restart` that starts the
   program clears it.
@@ -5307,7 +5322,8 @@ one coherent cached scan, including only the force marks captured with that
 scan.
 
 **Safe state in the reads** (checklist G228). When the safe state of a stop or of a fault whose
-policy applies it (`safe_halt`, a watchdog's `halt` or `safe_halt`) drives the outputs of
+policy applies it (`safe_halt`, a watchdog's `halt` or `safe_halt`, `restart` once no restart
+follows: section 6.6) drives the outputs of
 `[[io.safe_state]]`, the reads between scans answer with the outputs as it drove them: the
 snapshot of `io.list` and `io.read` keeps the number of the last scan that completed and that
 scan's inputs and memory, holds the safe values in its outputs, and is marked `"safe_state": true`,
