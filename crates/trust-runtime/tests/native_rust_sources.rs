@@ -55,12 +55,14 @@ fn package(name: &str, edition: &str) -> String {
 fn a_vendored_crate_is_built_in_and_no_setting_from_outside_the_project_counts() {
     // RU-10 and RU-75. The project's crate depends on `gain` of the registry, which `cargo vendor`, run in
     // `rust/`, put into `rust/vendor`; the configuration holds the lines that it prints, where it says to
-    // write them. Beside them stands a profile of the user's own cargo, and in the folder above the project
-    // a configuration that does not read, as a user's home may hold one. `cargo vendor` also put the newest
+    // write them. Beside them stand a profile of the user's own cargo and a patch with which that cargo finds
+    // the SDK, whose folder is gone since the last release; and in the folder above the project stands a
+    // configuration that does not read, as a user's home may hold one. `cargo vendor` also put the newest
     // `unicode-ident` there, which the SDK's macros are built from, and the project's lock pins it. Plain `+`
     // wraps (RU-15): the number after 32767 is -32768. Catches a build that looks for the vendored crate from
     // its own folder, one that stops at a configuration outside the project, one whose arithmetic a profile
-    // changes, and one that takes the newer `unicode-ident` for a copy of the toolchain's (RU-12).
+    // changes, one that looks for the SDK where the project's patch says (RU-12), and one that takes the newer
+    // `unicode-ident` for a copy of the toolchain's.
     let home = trust_test_support::unique_temp_path("rust-sources-home");
     std::fs::create_dir_all(home.join(".cargo")).expect("the folder above the project");
     std::fs::write(home.join(".cargo/config.toml"), "no configuration").expect("its configuration");
@@ -83,6 +85,7 @@ fn a_vendored_crate_is_built_in_and_no_setting_from_outside_the_project_counts()
                 ".cargo/config.toml",
                 "[source.crates-io]\nreplace-with = \"vendored-sources\"\n\n\
                  [source.vendored-sources]\ndirectory = \"vendor\"\n\n\
+                 [patch.crates-io]\ntrust-plc = { path = \"../../older/trust-plc\" }\n\n\
                  [profile.release]\noverflow-checks = true\n",
             ),
             ("vendor/gain/Cargo.toml", &package("gain", "2024")),
