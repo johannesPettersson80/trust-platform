@@ -343,11 +343,16 @@ fn refused_value(message: &str) -> Option<String> {
     }
 }
 
-/// Two points of a file for one variable: `OPC UA point 'Level' is bound more than once; …`.
+/// Two points of a file for one variable: `OPC UA point 'Level' is bound more than once; …`, and of a Siemens
+/// PLC `… point 'Level': the global is bound by another point: …`.
 fn used_twice(message: &str) -> Option<String> {
-    let (before, _) = message
-        .split_once("' is bound more than once")
-        .or_else(|| message.split_once("' is bound twice"))?;
+    let (before, _) = [
+        "' is bound more than once",
+        "' is bound twice",
+        "': the global is bound by another point",
+    ]
+    .iter()
+    .find_map(|said| message.split_once(said))?;
     let (_, variable) = before.rsplit_once('\'')?;
     Some(format!(
         "The variable {variable} is used for two values. Choose another variable for one of them."
@@ -540,6 +545,10 @@ mod tests {
             ),
             (
                 "enip.toml: var 'speed' is bound twice in the file",
+                "The variable speed is used for two values. Choose another variable for one of them.",
+            ),
+            (
+                "s7.toml: connection 'b': point 'speed': the global is bound by another point: a global is                  bound once in the whole file",
                 "The variable speed is used for two values. Choose another variable for one of them.",
             ),
             (

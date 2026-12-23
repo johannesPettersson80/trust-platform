@@ -206,6 +206,27 @@ fn a_removed_computer_can_come_back() {
     assert_eq!(fs::read_to_string(&file).expect("the file"), before);
 }
 
+/// Specification 25 §5.3: `Undo` takes back the last change of the project's files, a computer's name and address
+/// too. Catches a change that the user can only take back by typing the old address again.
+#[test]
+fn a_changed_computer_gets_its_earlier_name_and_address_back() {
+    let folder = TempFolder::new("computers-undo");
+    let before = named("192.168.1.30", "Filling line");
+    project_choices::save_computers(&folder.path, std::slice::from_ref(&before)).expect("saved");
+    let mut sessions = Sessions::default();
+    let session = sessions.session("dc-computers", Instant::now());
+    let typed = [("address", "10.0.0.30"), ("name", "Capping")];
+    let payload = json!({ "computer": "192.168.1.30" });
+    let reply = act(session, asked(&folder, "computer.save", payload, &typed));
+    let notice = reply.notice.expect("what happened");
+    assert_eq!((reply.ok, notice.text.as_str()), (true, "Saved."));
+    assert_eq!(computers(&folder), [named("10.0.0.30", "Capping")]);
+
+    let undo = button(Some(&notice));
+    assert!(act(session, asked(&folder, "project.undo", undo, &[])).ok);
+    assert_eq!(computers(&folder), [before]);
+}
+
 /// The runtimes of a removed computer leave the canvas with it, the others stay. No Undo is offered,
 /// as it could bring only the half back. Catches a computer that is back at once because one of its
 /// runtimes still belongs to the canvas.

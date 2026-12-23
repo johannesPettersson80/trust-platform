@@ -3,7 +3,13 @@
 
 use serde_json::{json, Value};
 
-use crate::actions::config::test_message;
+use crate::actions::config;
+use crate::browse::server;
+
+/// What the test says of a connection that names no security.
+fn test_message(protocol: &str, answer: &Value) -> String {
+    config::test_message(protocol, answer, None)
+}
 
 /// The answer of a runtime to `comm.test`, for a device at `target`.
 fn answer(ok: bool, detail: &str, target: &str) -> Value {
@@ -44,6 +50,33 @@ fn a_failed_test_says_what_happened_as_the_card_does() {
         test_message("mqtt", &silent),
         "The broker does not answer. Check that it is on, that 192.168.1.5:1883 is its address, and \
          that no firewall is in between."
+    );
+}
+
+/// Specification 25 §5.4: a server that offers no security that the settings ask for says which one. Catches a user
+/// who has to guess what to change.
+#[test]
+fn a_server_without_the_security_says_which_one_was_asked_for() {
+    let refused = json!({
+        "ok": false, "detail": "BadSecurityPolicyRejected",
+        "error": { "code": "unsupported_security_profile" },
+    });
+    let asked = |policy: &str, mode: &str| {
+        let settings = json!({
+            "endpoint_url": "opc.tcp://10.0.0.5:4840", "security_policy": policy, "security_mode": mode,
+        });
+        let security = server::security(settings.as_object().expect("the settings"));
+        config::test_message("opcua_client", &refused, security.as_deref())
+    };
+    assert_eq!(
+        asked("basic256sha256", "sign_and_encrypt"),
+        "The server does not offer Basic256Sha256 with signed and encrypted messages. Choose another one in the \
+         settings, then test again."
+    );
+    assert_eq!(
+        asked("none", "none"),
+        "The server does not offer a connection without encryption. Choose another one in the settings, then \
+         test again."
     );
 }
 

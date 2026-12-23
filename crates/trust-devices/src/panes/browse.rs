@@ -162,7 +162,7 @@ pub(crate) fn view(data: &Browse<'_>) -> BrowseView {
         kind,
         loading,
         close_label: texts::CLOSE.to_owned(),
-        hint: can_choose.then(|| texts::hint(kind).to_owned()),
+        hint: can_choose.then(|| texts::hint(kind, protocol).to_owned()),
         search: (entries.len() > EASY_TO_SEE).then(|| SearchBox {
             placeholder: texts::find(kind).to_owned(),
             no_match: if parts.iter().any(|part| waits(&part.nodes)) {
@@ -566,7 +566,7 @@ fn save(data: &Browse<'_>) -> SaveButton {
         unchanged: texts::NOTHING_CHANGED.to_owned(),
         add: texts::add(*kind),
         remove: texts::remove(*kind),
-        both: texts::both(*kind).to_owned(),
+        both: texts::both(*kind),
         note: (*kind == BrowseKind::Channels).then(|| texts::EVERY_CHANNEL.to_owned()),
     }
 }

@@ -54,7 +54,12 @@ pub(crate) fn save(request: &ActRequest) -> ActReply {
     computer.runtimes = std::mem::take(&mut computers[changed].runtimes);
     computers[changed] = computer;
     match project_choices::save_computers(project, &computers) {
-        Ok(()) => super::reply(true, None, vec![effects::select(item)], true, Refresh::Now),
+        Ok(()) => {
+            // `Undo` stands beside it.
+            let notice = super::notice(Tone::Ok, &pane, form_texts::done(form_texts::SAVED, None));
+            let select = vec![effects::select(item)];
+            super::reply(true, Some(notice), select, true, Refresh::Now)
+        }
         Err(reason) => super::error(&pane, &reason),
     }
 }

@@ -23,9 +23,10 @@ pub fn title(kind: BrowseKind) -> &'static str {
     }
 }
 
-/// What a tick means.
+/// What a tick means and, for a server of truST, what holds without one: an ADS server publishes nothing then,
+/// an OPC UA server every variable.
 #[must_use]
-pub fn hint(kind: BrowseKind) -> &'static str {
+pub fn hint(kind: BrowseKind, protocol: &str) -> &'static str {
     match kind {
         BrowseKind::Nodes | BrowseKind::AdsTags => {
             "Tick what the program should use. truST declares each one as a variable of the program."
@@ -33,7 +34,13 @@ pub fn hint(kind: BrowseKind) -> &'static str {
         BrowseKind::Channels => {
             "Tick the channels that the program uses. truST declares each one as a variable of the program."
         }
-        BrowseKind::Expose => "Tick the variables of the program that others may read.",
+        BrowseKind::Expose if protocol == "ads_server" => {
+            "Tick the variables of the program that others may read. Without a tick, they read none."
+        }
+        BrowseKind::Expose => {
+            "Tick the variables of the program that others may read. Without a tick, they read every one, \
+             up to the limit of the server."
+        }
     }
 }
 
@@ -180,14 +187,19 @@ pub fn remove(kind: BrowseKind) -> [String; 2] {
     ]
 }
 
-/// What a save that does both does, where `{add}` and `{remove}` stand for the numbers.
+/// What a save that does both does, for one and for several new entries, where `{add}` and `{remove}` stand
+/// for the numbers.
 #[must_use]
-pub fn both(kind: BrowseKind) -> &'static str {
-    if kind == BrowseKind::Expose {
-        "Publishes {add}, stops publishing {remove}."
+pub fn both(kind: BrowseKind) -> [String; 2] {
+    let removes = if kind == BrowseKind::Expose {
+        "stops publishing"
     } else {
-        "Adds {add}, removes {remove}."
-    }
+        "removes"
+    };
+    add(kind).map(|adds| {
+        let adds = adds.trim_end_matches('.').replace("{count}", "{add}");
+        format!("{adds}, {removes} {{remove}}.")
+    })
 }
 
 /// What a save did.
@@ -277,6 +289,30 @@ pub fn not_browsable(protocol: &str) -> String {
 /// Why the choice cannot be opened: the runtime that reads the device does not answer.
 pub const NOT_BROWSED: &str = "Connect the runtime first: it reads the device from where it runs.";
 
+/// What helps when a server does not offer the security of the settings.
+pub const ANOTHER_SECURITY: &str = "Choose a security that the server offers in the settings.";
+/// The security that the settings ask for and the server does not offer.
+#[must_use]
+pub fn asked_for_security(security: &str) -> String {
+    format!("The settings ask for {security}. {ANOTHER_SECURITY}")
+}
+
+/// The security of an OPC UA connection in the words of its choices, from its `policy` and its `mode`. Settings
+/// that name none ask for none.
+#[must_use]
+pub fn opcua_security(policy: Option<&str>, mode: Option<&str>) -> String {
+    let policy = match policy {
+        Some("basic256sha256") => "Basic256Sha256",
+        Some("aes128sha256rsaoaep") => "Aes128-Sha256-RsaOaep",
+        _ => return "a connection without encryption".to_owned(),
+    };
+    match mode {
+        Some("sign_and_encrypt") => format!("{policy} with signed and encrypted messages"),
+        Some("sign") => format!("{policy} with signed messages"),
+        _ => format!("{policy} with messages that are not protected"),
+    }
+}
+
 /// An error with its title, what helps, and whether the settings of the device are the place.
 #[must_use]
 pub fn problem(code: &str, device: &str) -> Option<(String, &'static str)> {
@@ -300,7 +336,7 @@ pub fn problem(code: &str, device: &str) -> Option<(String, &'static str)> {
         ),
         "unsupported_security_profile" => (
             format!("{device} does not offer this security"),
-            "Choose a security that the server offers in the settings.",
+            ANOTHER_SECURITY,
         ),
         "endpoint_unreachable" => (
             format!("{device} does not answer"),

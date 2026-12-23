@@ -701,6 +701,58 @@ fn a_device_that_is_turned_on_again_before_the_restart_waits_for_nothing() {
     }
 }
 
+/// Specification 25 §5.3: turned on again from its form, a device that the program still uses waits for nothing
+/// either, as long as the form still says what the device has. Catches the message that asks for a restart because
+/// the form sent its fields along, and one that leaves out the restart that a changed field needs.
+#[test]
+fn turned_on_from_its_form_a_device_waits_only_for_a_changed_field() {
+    for (unit_id, waits) in [(None, false), (Some(3), true)] {
+        let mut topology = topology_of("host:line-pc", "line", "line");
+        let meter = &mut topology["hosts"][0]["runtimes"][0]["endpoints"][0];
+        meter["health"] = json!("disabled");
+        meter["live"] = json!({ "in_use": true });
+        let runtime = FakeRuntime::start(script(topology.clone()));
+        let (mut panel, view) = seen(
+            Some(configured_topology(true)),
+            vec![project_target_with(&runtime, topology)],
+        );
+        let session = panel.session("dc-test", Instant::now());
+        let of_the_meter = json!({
+            "protocol": "modbus_tcp",
+            "runtime": named(&view, "line").id,
+            "connection": modbus(named(&view, "line")).id,
+        });
+        let mut asked = |action: &str, payload: Value, values: Map<String, Value>| {
+            let mut asked = request(action, payload);
+            asked.values = values;
+            let token = Token::new(TOKEN);
+            asked.host.tokens.insert(runtime.endpoint.clone(), token);
+            act(session, asked)
+        };
+        let form = asked("form.open", of_the_meter, Map::new())
+            .form
+            .expect("the form of the device");
+        let fields = form.sections.iter().flat_map(|section| &section.fields);
+        let mut typed: Map<String, Value> = fields
+            .map(|field| (field.id.clone(), field.value.clone()))
+            .collect();
+        if let Some(unit_id) = unit_id {
+            typed.insert("unit_id".to_owned(), json!(unit_id));
+        }
+        let turn_on = form.buttons.iter().find(|button| button.id == "enable");
+        let Op::Rust { action, payload } = &turn_on.expect("Turn on").op else {
+            panic!("Turn on asks nothing");
+        };
+
+        let reply = asked(action, payload.clone(), typed);
+
+        assert!(reply.ok, "{reply:?}");
+        let notice = reply.notice.expect("it says what it did");
+        assert_eq!(notice.text, "Turned on in the runtime line.");
+        assert_eq!(notice.detail.is_some(), waits, "{notice:?}");
+    }
+}
+
 #[test]
 fn enable_writes_a_disabled_connection_enabled_with_the_forms_values() {
     // Specification 11 (communication apply mutation): `Enable` of a disabled connection writes it

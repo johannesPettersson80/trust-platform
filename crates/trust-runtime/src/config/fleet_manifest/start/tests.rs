@@ -34,10 +34,17 @@ fn settings(control: u16, web: u16) -> String {
         .expect("a valid template")
 }
 
-/// Two ports that nothing holds.
-fn free_ports() -> (u16, u16) {
+/// Where the test number `test` looks for its ports: below the ports that a system gives to programs which name none, and
+/// away from the other tests of this file, so that nobody takes a port between two looks at it.
+fn first_port(test: u16) -> u16 {
+    let run = u16::try_from(std::process::id() % 100).expect("below 100");
+    20_000 + 90 * run + 30 * test
+}
+
+/// Two ports that nothing holds, for the test number `test`.
+fn free_ports(test: u16) -> (u16, u16) {
     let mut used = BTreeSet::new();
-    let first = free_port(42_000, &mut used).expect("a free port");
+    let first = free_port(first_port(test), &mut used).expect("a free port");
     (first, free_port(first, &mut used).expect("another"))
 }
 
@@ -45,10 +52,9 @@ fn free_ports() -> (u16, u16) {
 /// fleet already gave to the runtime's own web page, and a rewritten file.
 #[test]
 fn a_runtime_gets_a_free_port_in_the_place_of_a_taken_one() {
-    let other = TcpListener::bind("127.0.0.1:0").expect("another program");
-    let taken = other.local_addr().expect("its address").port();
     // The next port belongs to the runtime's own web page, so it is not offered.
-    let web = taken.checked_add(1).expect("a port above");
+    let (taken, web) = free_ports(0);
+    let _other = TcpListener::bind(("127.0.0.1", taken)).expect("another program");
     let (root, press) = fleet("taken", taken, web);
 
     let clash = port_clash(&root, &press)
@@ -80,7 +86,7 @@ fn a_runtime_gets_a_free_port_in_the_place_of_a_taken_one() {
 /// Catches a change of files that need none.
 #[test]
 fn a_runtime_whose_ports_are_free_keeps_them() {
-    let (control, web) = free_ports();
+    let (control, web) = free_ports(1);
     let (root, press) = fleet("free", control, web);
     assert_eq!(port_clash(&root, &press).expect("both files"), None);
     assert_eq!(use_free_ports(&root, "Press").expect("both files"), None);
@@ -113,7 +119,7 @@ fn another_runtime_at_the_endpoint_is_told_from_this_one() {
             let _ = writer.write_all(answer);
         }
     });
-    let (web, _) = free_ports();
+    let (web, _) = free_ports(2);
     let (root, press) = fleet("another", port, web);
     let error = managed_status(&root, &press).expect_err("its state is unknown");
     assert!(error.is::<AnotherProgram>(), "{error:#}");

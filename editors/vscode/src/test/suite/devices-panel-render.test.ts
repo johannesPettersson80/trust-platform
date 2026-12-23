@@ -526,6 +526,22 @@ suite("Devices & Connections page", function () {
     assert.strictEqual(sent.length, 1, "nothing is sent before the answer");
   });
 
+  test("a double click on Add adds one device", async () => {
+    // Specification 25 §5.14: "A form sends one request at a time". Catches two devices of one double click, and a button
+    // that is dead after its first answer.
+    const form = golden<Body>("devices_forms", "modbus_tcp_prefilled");
+    const refused = { ok: false, effects: [], refresh: "none" };
+    await openForm(form, () => refused);
+    const sent = () => page.asked.filter(({ body }) => body.op?.action === "connection.save").length;
+    page.click(page.button("Add", ".form-foot"));
+    page.click(page.button("Add", ".form-foot"));
+    assert.strictEqual(sent(), 1);
+    await page.until("a second try", () => {
+      page.click(page.button("Add", ".form-foot"));
+      return sent() === 2;
+    });
+  });
+
   test("a device without values of its own says that it exchanges all of the program", async () => {
     // Specification 25 §5.14. Catches `Nothing` at a device that reads every input of the program.
     const form = golden<Body>("devices_forms", "modbus_tcp_edit");
@@ -625,6 +641,14 @@ suite("Devices & Connections page", function () {
     const box = await page.until("the variables", () => page.all(".side .tag-row input").find((input) => !input.checked && !input.disabled));
     page.click(box);
     await page.until("the count beside the button", () => page.words(".side .counted") === browse.save.add[0]);
+    // Specification 25 §5.4: the text says what the save does, "such as `Adds 7 variables, removes 1.`".
+    const ticked = () => page.all(".side .tag-row input").find((input) => input !== box && input.checked && !input.disabled);
+    const used = ticked();
+    page.click(used);
+    const both = "Publishes 1 variable, stops publishing 1.";
+    await page.until("what goes too", () => page.words(".side .counted") === both);
+    page.click(used);
+    await page.until("the count as before", () => page.words(".side .counted") === browse.save.add[0]);
     page.click(page.button("Save", ".side"));
     const saved = await page.until("the save", () => page.asked.find(({ body }) => body.op?.action === "browse.save"));
     assert.strictEqual((saved.body.values.add ?? []).length, 1, JSON.stringify(saved.body.values));

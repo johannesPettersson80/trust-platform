@@ -742,8 +742,8 @@ export interface SaveButton {
   add: [string, string];
   /** Its text for one and for several entries that go. */
   remove: [string, string];
-  /** Its text when both happen. */
-  both: string;
+  /** Its text when both happen, for one and for several new entries. */
+  both: [string, string];
 }
 
 /** A switch of a browse pane (panes.rs `Toggle`). */

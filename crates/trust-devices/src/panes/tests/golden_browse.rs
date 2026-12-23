@@ -183,6 +183,51 @@ fn globals() -> Value {
     )
 }
 
+/// Specification 25 §5.4: "Without a tick an ADS server publishes nothing, and an OPC UA server every variable, up
+/// to its limit. The window says which of them holds." Catches one sentence for both, by which a user publishes
+/// the whole program and does not know it.
+#[test]
+fn a_server_says_what_others_read_without_a_tick() {
+    let hint = |protocol: &str| {
+        let mode = json!({ "id": "Mode", "name": "Mode", "path": "global.Mode", "type": "INT" });
+        let answer =
+            json!({ "tree": [{ "name": "global", "path": "global", "children": [mode] }] });
+        let server = device(protocol, "Server", &json!({}), true);
+        pane(&server, &[(0, Some(answer))])["hint"].clone()
+    };
+    let tick = "Tick the variables of the program that others may read. Without a tick, they read";
+    assert_eq!(hint("ads_server"), format!("{tick} none."));
+    assert_eq!(
+        hint("opcua"),
+        format!("{tick} every one, up to the limit of the server.")
+    );
+}
+
+/// Specification 25 §5.4: "The text beside `Save` says what it will do, such as `Adds 7 variables, removes 1.`"
+/// Catches a text with numbers of nothing, and `1 variables`.
+#[test]
+fn a_save_says_what_it_adds_and_what_it_removes() {
+    let both = |of: Value| of["save"]["both"].clone();
+    assert_eq!(
+        both(server()),
+        json!([
+            "Adds 1 variable, removes {remove}.",
+            "Adds {add} variables, removes {remove}."
+        ])
+    );
+    assert_eq!(
+        both(globals()),
+        json!([
+            "Publishes 1 variable, stops publishing {remove}.",
+            "Publishes {add} variables, stops publishing {remove}."
+        ])
+    );
+    assert_eq!(
+        both(channels())[1],
+        "Adds {add} channels, removes {remove}."
+    );
+}
+
 fn press() -> Value {
     json!({ "host": "192.168.10.9", "target_net_id": "5.23.91.12.1.1" })
 }
@@ -283,6 +328,10 @@ fn all() -> Vec<(&'static str, Value)> {
         ("server_login", failed("auth_required", false)),
         ("server_saved_login_refused", failed("auth_required", true)),
         ("server_unreachable", failed("endpoint_unreachable", true)),
+        (
+            "server_security",
+            failed("unsupported_security_profile", true),
+        ),
         ("channels", channels()),
         ("globals", globals()),
         ("controller", controller()),

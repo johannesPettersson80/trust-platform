@@ -1070,7 +1070,7 @@ where it was chosen.
 | a kind of thing that the runtime does not have | why: `The truST on a chip has no OPC UA server. Choose a runtime on a computer.`, or for an older truST `This runtime does not know Siemens S7 yet. Update truST there, then try again.` | the field `Runtime`; `Update truST` where it can be done from here |
 | something for a runtime whose truST is too old to say what it can use | in place of the kinds: `truST cannot tell which devices this runtime can use. Update truST, then try again.` | `truST runtime` stays in the window |
 | a TwinCAT controller or an OPC UA server that refuses the runtime | the steps of §5.4 | in the same window |
-| a Siemens or Rockwell PLC that refuses a variable | which one, and what to change in the PLC and where its engineering tool has it, such as the access by PUT and GET (specification 51 §7) | `Test` in the panel of the PLC, once the runtime uses it (§5.14) |
+| a Siemens or Rockwell PLC that refuses a variable | which one, and what to change in the PLC and where its engineering tool has it, such as the access by PUT and GET (specification 51 §7) | in the panel of the PLC, as soon as the program runs (§5.14) |
 | something that no entry fits | `Your own protocol`: the program talks to it itself (§5.14) | opens the examples |
 
 The sentence names the runtime's own system: on Windows it reads `This runtime runs on Windows`.
@@ -1095,7 +1095,9 @@ The sentence names the runtime's own system: on Windows it reads `This runtime r
 - After each of them the item's panel stays, or its runtime's when the item is gone, and says when the change is used.
 - **`Undo`** puts back every file that the last change of the project's files changed or made, with its earlier
   rights, as long as none of them changed since. A button takes back its own change: when a newer one followed, it
-  says `You saved another change after this one. Only the last change can be undone.` A chip has no `Undo`.
+  says `You saved another change after this one. Only the last change can be undone.` A chip has no `Undo`, and
+  neither has a computer that left the canvas together with runtimes: those stand in the settings of VS Code, and come
+  back with `Add`.
 - A change of a connection names it by its place in its file and by the settings that were shown. When the file
   changed since, so that the place holds another connection, nothing is written:
   `It changed since you opened it. Open it again.`
@@ -1816,13 +1818,14 @@ the firmware of a chip (specification 34 ARCH-11 and ARCH-14).
     1. its symbol, its name, its kind, and its state;
     2. what it is waiting for, or the problem with its step (§5.10);
     3. the main actions: `Settings`; `Test`, where there is one (§5.14); and `Choose variables` or `Choose channels`,
-       where there is something to choose (§5.4). While its runtime is stopped `Start` stands before them;
+       where there is something to choose (§5.4). While its runtime is stopped `Start` stands before them, and at a
+       device that is turned off `Turn on`;
     4. how many of its values arrive, when it was last heard, and how fast it answers;
     5. the runtime that it belongs to, its address, its login and its security;
     6. `Live values`: those that the device itself exchanges with the program, as far as its runtime reports them, and
        never those of another device;
     7. `Settings`: the few that matter most, in plain words;
-    8. `More`: `Turn off` or `Turn on`, `Remove from the project`.
+    8. `More`: `Turn off`, `Remove from the project`.
 - **How a program gets its values** is said in the panel: the variables that truST declared, each with what it is on
   the device, such as `Level: holding register 0`. For a device with addresses only it names the first one to read and
   the first one to write, such as `%IW0` and `%QW0`. While the program uses none of them the panel says
@@ -1963,11 +1966,12 @@ the firmware of a chip (specification 34 ARCH-11 and ARCH-14).
     - `Modbus TCP` and `MQTT broker`: that something answers at the address and port.
       `The port answers. The running program shows whether its values arrive.`
     - `OPC UA server`: that the server accepts the security and the login.
-    - `Siemens S7` and `Rockwell Logix`, once the runtime uses them, and a socket of the program: step by step, each
-      with a tick or a cross, down to the variable that the PLC refuses and what to change in the PLC (specification
-      51 §7). Their form says it before `Add`: `You can test this PLC once the runtime uses it.`
+    - a socket of the program: step by step, each with a tick or a cross (§5.13).
 
-    What has no `Test` tells by its own state how it is, as soon as the program runs.
+    What has no `Test` tells by its own state how it is, as soon as the program runs. `Siemens S7` and
+    `Rockwell Logix` have none until a runtime can test them step by step (specification 51 §8 item 4 and
+    specification 50 §8 item 4). Their panel names the variable that the PLC refuses and what to change in the PLC
+    (specification 51 §7), and their form says before `Add`: `The card of the PLC then says whether it answers.`
 - `Add` writes it into the project of the runtime (§5.9), closes the window, selects the new device and says when it
   is used: at the next start, after a restart, or with the next download. `Beckhoff TwinCAT` and `OPC UA server` have
   `Choose variables` as the main button of their form instead, because such a device is saved together with what the

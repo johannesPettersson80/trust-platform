@@ -26,12 +26,13 @@ use super::effects;
 use super::refusal;
 use super::together;
 use super::write::{self, Asker, Target, Writes, Written};
+use crate::browse::server;
 use crate::exchange;
 use crate::found::usb;
 use crate::in_use::{Change, InUse};
 use crate::panes::forms::{
-    self, visible, At, Catalog, CatalogProtocol, EditedConnection, FormInputs, FormRequest,
-    RuntimeSetup, Site, ETHERCAT,
+    self, coerce_change, visible, At, Catalog, CatalogProtocol, EditedConnection, FormInputs,
+    FormRequest, RuntimeSetup, Site, ETHERCAT,
 };
 use crate::plants;
 use crate::request::ActRequest;
@@ -446,6 +447,7 @@ pub(crate) fn test(session: &Session, request: &ActRequest) -> ActReply {
         Err(Tested::Fields(errors)) => return refusal::of_fields(&pane, errors),
         Err(Tested::Unknown(message)) => return super::error(&pane, &message),
     };
+    let security = server::security(&params);
     let sent = match &tester {
         Asker::Runtime(endpoint) => send_entry(
             request,
@@ -462,9 +464,10 @@ pub(crate) fn test(session: &Session, request: &ActRequest) -> ActReply {
         Sent::Answered(Written { answer, .. }) => {
             let ok = answer.get("ok").and_then(Value::as_bool).unwrap_or(false);
             let tone = if ok { Tone::Ok } else { Tone::Error };
+            let said = test_message(&protocol, &answer, security.as_deref());
             super::reply(
                 ok,
-                Some(super::notice(tone, &pane, test_message(&protocol, &answer))),
+                Some(super::notice(tone, &pane, said)),
                 Vec::new(),
                 false,
                 Refresh::None,
@@ -520,8 +523,9 @@ fn tested(
 
 /// The text one `comm.test` answer gives (specification 25 §5.10 and §5.14): what the test proved, or
 /// how the device got lost, with what to check. A failed OPC UA client test names the server's recovery
-/// text by its error code. Everything else keeps the answer's own `detail`.
-pub(crate) fn test_message(protocol: &str, answer: &Value) -> String {
+/// text by its error code, with the `security` that its settings ask for. Everything else keeps the answer's own
+/// `detail`.
+pub(crate) fn test_message(protocol: &str, answer: &Value, security: Option<&str>) -> String {
     let detail = super::payload_text(answer, "detail").unwrap_or_default();
     let ok = answer.get("ok").and_then(Value::as_bool) == Some(true);
     if matches!(protocol, "modbus_tcp" | "mqtt") {
@@ -549,7 +553,7 @@ pub(crate) fn test_message(protocol: &str, answer: &Value) -> String {
         Some("auth_required") => texts::OPCUA_AUTH_REQUIRED.to_owned(),
         Some("cert_untrusted") => texts::OPCUA_CERT_UNTRUSTED.to_owned(),
         Some("client_cert_refused") => texts::OPCUA_CLIENT_REFUSED.to_owned(),
-        Some("unsupported_security_profile") => texts::OPCUA_UNSUPPORTED_SECURITY.to_owned(),
+        Some("unsupported_security_profile") => texts::opcua_unsupported_security(security),
         Some("browse_denied") => texts::OPCUA_BROWSE_DENIED.to_owned(),
         _ => detail,
     }
@@ -599,6 +603,8 @@ fn change(session: &Session, request: &ActRequest, action: &str, with_values: bo
     let whole_client = action != "remove" && topology::is_client(&protocol);
     let instance_id = (!whole_client).then_some(instance_id);
     let shown = shown_params(target.runtime, request).filter(|_| !whole_client);
+    // Turned on with the settings that it has, it goes on as before (§5.3).
+    let mut as_it_was = with_values && request.values.is_empty();
     let params = match (&shown, with_values) {
         (_, false) => Map::new(),
         _ if whole_client => Map::from_iter([("enabled".to_owned(), json!(true))]),
@@ -613,10 +619,18 @@ fn change(session: &Session, request: &ActRequest, action: &str, with_values: bo
             let Ok(schema) = schema_of(target.runtime, &protocol) else {
                 return super::error(&pane, &no_schema(&protocol));
             };
-            match refusal::submitted(&schema, request) {
+            let params = match refusal::submitted(&schema, request) {
                 Ok(params) => params,
                 Err(errors) => return refusal::of_fields(&pane, errors),
-            }
+            };
+            as_it_was |= shown
+                .as_ref()
+                .and_then(Value::as_object)
+                .is_some_and(|stored| {
+                    coerce_change(&schema, &forms::untouched(&schema, stored), stored)
+                        .is_ok_and(|untouched| untouched == params)
+                });
+            params
         }
     };
     match send(
@@ -643,7 +657,7 @@ fn change(session: &Session, request: &ActRequest, action: &str, with_values: bo
                 pane.clone()
             };
             let mut told = notice_of(&shown_in, done, &target, &protocol, &written);
-            if with_values && request.values.is_empty() && still_runs(target.runtime, request) {
+            if as_it_was && still_runs(target.runtime, request) {
                 // The program never stopped using it, so nothing waits.
                 told = super::notice_line(Tone::Ok, &shown_in, told.text, None);
             }

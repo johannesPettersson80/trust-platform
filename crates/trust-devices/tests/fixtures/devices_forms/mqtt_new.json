@@ -95,6 +95,20 @@
           "forget_after_post": false
         },
         {
+          "id": "tls_ca_path",
+          "label": "CA certificate",
+          "required": false,
+          "kind": "text",
+          "value": "",
+          "options": [],
+          "help": "The PEM file on the runtime's computer that proves who the broker is. Encrypt needs it.",
+          "visible_when": {
+            "field": "tls",
+            "equals": "true"
+          },
+          "forget_after_post": false
+        },
+        {
           "id": "allow_insecure_remote",
           "label": "Allow it without encryption",
           "required": false,
@@ -160,23 +174,17 @@
           "forget_after_post": false
         },
         {
-          "id": "tls_ca_path",
-          "label": "CA certificate",
-          "required": false,
-          "kind": "text",
-          "value": "",
-          "options": [],
-          "help": "The PEM file that proves who the broker is. Encrypt needs it.",
-          "forget_after_post": false
-        },
-        {
           "id": "tls_client_cert_path",
           "label": "Client certificate",
           "required": false,
           "kind": "text",
           "value": "",
           "options": [],
-          "help": "Only for a broker that wants a certificate from this runtime.",
+          "help": "Only for a broker that wants a certificate from this runtime. A PEM file on the runtime's computer.",
+          "visible_when": {
+            "field": "tls",
+            "equals": "true"
+          },
           "forget_after_post": false
         },
         {
@@ -186,7 +194,11 @@
           "kind": "text",
           "value": "",
           "options": [],
-          "help": "The private key of the client certificate.",
+          "help": "The private key of the client certificate. A PEM file on the runtime's computer.",
+          "visible_when": {
+            "field": "tls",
+            "equals": "true"
+          },
           "forget_after_post": false
         },
         {
@@ -197,6 +209,10 @@
           "value": [],
           "options": [],
           "help": "For a broker that shares its port with other services.",
+          "visible_when": {
+            "field": "tls",
+            "equals": "true"
+          },
           "list": {
             "item_title": "Name",
             "first_number": 1,

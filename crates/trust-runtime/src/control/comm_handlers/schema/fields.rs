@@ -150,12 +150,13 @@ fn optional(mut field: CommFieldSchema) -> CommFieldSchema {
     field
 }
 
+/// A field that counts only while the field `field_id` has the value `value`.
 fn visible_when_eq(
     mut field: CommFieldSchema,
     field_id: &'static str,
-    value: &'static str,
+    value: impl Into<serde_json::Value>,
 ) -> CommFieldSchema {
-    field.visible_when = Some(json!({ "field": field_id, "equals": value }));
+    field.visible_when = Some(json!({ "field": field_id, "equals": value.into() }));
     field
 }
 

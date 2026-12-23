@@ -185,6 +185,7 @@ fn a_form_asks_the_few_and_folds_the_rest() {
             "username",
             "password",
             "tls",
+            "tls_ca_path",
             "allow_insecure_remote",
         ]
     );
@@ -197,7 +198,6 @@ fn a_form_asks_the_few_and_folds_the_rest() {
             "reconnect_ms",
             "keep_alive_s",
             "on_error",
-            "tls_ca_path",
             "tls_client_cert_path",
             "tls_client_key_path",
             "tls_alpn",
@@ -235,6 +235,29 @@ fn a_form_asks_the_few_and_folds_the_rest() {
     );
     assert_eq!(field(&mqtt, "password").kind, FieldKind::Secret);
     assert_eq!(field(&mqtt, "password").value, Value::Null);
+}
+
+/// Specification 25 §5.14: "The field of the CA certificate stands under `Encrypt` as soon as that is on", and
+/// its help says on which computer the file is. Catches a certificate that is asked for under `More settings`
+/// or without encryption, which the driver refuses.
+#[test]
+fn the_certificate_of_a_broker_is_asked_for_where_the_encryption_is_turned_on() {
+    let catalog = catalog();
+    let mqtt = catalog.protocol("mqtt").expect("mqtt");
+    let form = new_form(&catalog, "mqtt", true);
+    let basic = ids(&form, 0);
+    let encrypt = basic.iter().position(|id| *id == "tls").expect("Encrypt");
+    assert_eq!(basic[encrypt + 1], "tls_ca_path");
+    let asked = field(&form, "tls_ca_path");
+    assert!(
+        asked.help.contains("on the runtime's computer"),
+        "{asked:?}"
+    );
+    let shown = |on: bool| {
+        let ca = mqtt.field("tls_ca_path").expect("the CA certificate");
+        visible(mqtt, ca, &values(json!({ "tls": on })))
+    };
+    assert!(shown(true) && !shown(false));
 }
 
 #[test]
@@ -324,12 +347,14 @@ fn coerce_submission_by_schema_type() {
     );
     let refused = coerce_submission(
         mqtt,
-        &values(json!({ "tls": "yes", "tls_alpn": "h2", "client_id": 5 })),
+        &values(json!({
+            "tls": true, "allow_insecure_remote": "yes", "tls_alpn": "h2", "client_id": 5,
+        })),
     );
     assert_eq!(
         refused,
         Err(errors(&[
-            ("tls", "Choose one of the listed values."),
+            ("allow_insecure_remote", "Choose one of the listed values."),
             ("client_id", "Enter a text."),
             ("tls_alpn", "This is not a list. Add its entries again."),
         ]))

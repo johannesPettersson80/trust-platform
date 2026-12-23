@@ -333,5 +333,5 @@
       }
     }
   ],
-  "note": "The Simulator uses a saved change the next time it starts. You can test this PLC once the runtime uses it."
+  "note": "The Simulator uses a saved change the next time it starts. The card of the PLC then says whether it answers."
 }

@@ -46,7 +46,7 @@ export function changesText(save: SaveButton, add: number, remove: number): stri
   const counted = ([one, many]: [string, string], count: number) =>
     count === 1 ? one : many.replace("{count}", String(count));
   if (add > 0 && remove > 0) {
-    return save.both.replace("{add}", String(add)).replace("{remove}", String(remove));
+    return save.both[add === 1 ? 0 : 1].replace("{add}", String(add)).replace("{remove}", String(remove));
   }
   return remove > 0
     ? counted(save.remove, remove)

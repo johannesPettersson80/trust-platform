@@ -9,7 +9,8 @@
 //!   contain it; a connection also matches by its protocol's identifier and by each variable
 //!   that it fills, whether its panel lists it or not. What an item holds
 //!   matches when the item matches: a runtime when its computer does, a connection when its
-//!   runtime does, a device on a bus when its connection does. An item is lit when it matches, or
+//!   runtime does, a device on a bus when its connection does. A computer or a runtime that only its panel
+//!   names matches alone, without what it holds. An item is lit when it matches, or
 //!   when what it is connected with or the link between them does; a computer or a runtime is lit
 //!   when something it holds is. Every item that is not lit is dimmed.
 
@@ -245,6 +246,7 @@ impl Needle<'_> {
 
     fn in_connection(&self, connection: &Connection) -> bool {
         self.in_item(&connection.id, &connection.list)
+            || self.found(&connection.inspector.title)
             || self.found(&connection.protocol)
             || self.in_rows(&connection.inspector.sections)
             || signals(connection.params.as_ref()).any(|(name, source)| {
@@ -253,7 +255,9 @@ impl Needle<'_> {
     }
 
     fn in_device(&self, device: &Device) -> bool {
-        self.in_item(&device.id, &device.list) || self.in_rows(&device.inspector.sections)
+        self.in_item(&device.id, &device.list)
+            || self.found(&device.inspector.title)
+            || self.in_rows(&device.inspector.sections)
     }
 }
 
@@ -262,12 +266,12 @@ fn matched(needle: &Needle<'_>, computers: &[Computer], graph: &Graph) -> BTreeS
     let mut matched = BTreeSet::new();
     for computer in computers {
         let computer_matches = needle.in_item(&computer.id, &computer.list);
-        if computer_matches {
+        if computer_matches || needle.in_rows(&computer.inspector.sections) {
             matched.insert(computer.id.clone());
         }
         for runtime in &computer.runtimes {
             let runtime_matches = computer_matches || needle.in_item(&runtime.id, &runtime.list);
-            if runtime_matches {
+            if runtime_matches || needle.in_rows(&runtime.inspector.sections) {
                 matched.insert(runtime.id.clone());
             }
             for connection in &runtime.connections {

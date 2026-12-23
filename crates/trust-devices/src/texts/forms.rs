@@ -149,9 +149,13 @@ pub const OPCUA_CLIENT_REFUSED: &str =
     "The server does not accept truST yet. Accept truST's certificate in its settings, then test \
      again.";
 /// Why it failed: the server offers neither the selected security policy nor its mode.
-pub const OPCUA_UNSUPPORTED_SECURITY: &str =
-    "The server does not offer this kind of security. Choose another one in the settings, then test \
-     again.";
+#[must_use]
+pub fn opcua_unsupported_security(security: Option<&str>) -> String {
+    format!(
+        "The server does not offer {}. Choose another one in the settings, then test again.",
+        security.unwrap_or("this kind of security")
+    )
+}
 /// Why it failed: the server denied access.
 pub const OPCUA_BROWSE_DENIED: &str =
     "The server does not let this user in. Check the user's rights on the server.";
@@ -331,8 +335,8 @@ pub const RUNTIME_REFUSES_TOKEN: &str = "The runtime does not accept this access
 /// What a test proved that only reached the device's port.
 pub const PORT_ANSWERS: &str =
     "The port answers. The running program shows whether its values arrive.";
-/// Beside the buttons of a new PLC, whose variables only a running runtime can ask for.
-pub const TESTED_LATER: &str = "You can test this PLC once the runtime uses it.";
+/// Beside the buttons of a new PLC, which has no `Test`.
+pub const CARD_TELLS: &str = "The card of the PLC then says whether it answers.";
 /// What to check when nothing answers.
 pub const NOTHING_ANSWERS_HELP: &str =
     "Is the device switched on, and in the same network as this computer? On a Windows computer or a \

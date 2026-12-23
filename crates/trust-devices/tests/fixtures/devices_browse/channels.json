@@ -159,7 +159,10 @@
       "Adds 1 channel.",
       "Adds {count} channels."
     ],
-    "both": "Adds {add}, removes {remove}.",
+    "both": [
+      "Adds 1 channel, removes {remove}.",
+      "Adds {add} channels, removes {remove}."
+    ],
     "note": "The bus still reads every input and switches every output. An output that the program does not use stays off.",
     "remove": [
       "Removes 1 channel.",

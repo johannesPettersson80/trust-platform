@@ -100,15 +100,15 @@ fn all() -> Vec<(&'static str, Form)> {
     ]
 }
 
-/// Specification 25 §5.14: the variables of a Siemens or Rockwell PLC can be asked for once a program
-/// uses it, and its form says so before `Add`. Catches a form that offers no `Test` and does not say why,
-/// and the sentence at a device that has a `Test` of its own.
+/// Specification 25 §5.14: a Siemens or Rockwell PLC has no `Test`, and its form says before `Add` what tells
+/// whether it answers. Catches a form that promises a test which no runtime has, and the sentence at a device
+/// that has a `Test` of its own.
 #[test]
-fn the_form_of_a_plc_says_when_it_can_be_tested() {
+fn the_form_of_a_plc_says_what_tells_whether_it_answers() {
     let note = |protocol: &str| new_form(protocol, true).note.expect("when it is used");
-    let later = format!("{USED} You can test this PLC once the runtime uses it.");
-    assert_eq!(note("s7"), later);
-    assert_eq!(note("enip"), later);
+    let card = format!("{USED} The card of the PLC then says whether it answers.");
+    assert_eq!(note("s7"), card);
+    assert_eq!(note("enip"), card);
     assert_eq!(note("modbus_tcp"), USED);
 }
 

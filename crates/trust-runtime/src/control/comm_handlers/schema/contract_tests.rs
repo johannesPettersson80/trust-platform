@@ -633,11 +633,13 @@ fn visibility_predicates_reference_valid_controlling_fields_and_values() {
     }
 }
 
-/// Three fields depend on a choice: the chip of a GPIO driver and the folder of an old Linux on the
-/// way to its pins, and the made-up inputs of an EtherCAT bus on its running without hardware. Catches a
-/// form that asks for the made-up inputs of a real bus.
+/// The fields that depend on a choice (specification 11, `comm.schema`): the chip of a GPIO driver and the
+/// folder of an old Linux on the way to its pins, the made-up inputs of an EtherCAT bus on its running
+/// without hardware, and the files and names of the encryption of an MQTT broker on that. Catches a form
+/// that asks for the made-up inputs of a real bus, and one that takes a certificate which the driver
+/// refuses without encryption.
 #[test]
-fn gpio_visibility_predicates_are_the_exact_registered_set() {
+fn visibility_predicates_are_the_exact_registered_set() {
     let protocols = protocols();
     let gpio = protocol(&protocols, "gpio");
     assert_eq!(
@@ -652,12 +654,26 @@ fn gpio_visibility_predicates_are_the_exact_registered_set() {
         field_by_id(protocol(&protocols, "ethercat"), "mock_inputs").visible_when,
         Some(json!({ "field": "adapter", "equals": "mock" }))
     );
+    let mqtt = protocol(&protocols, "mqtt");
+    for (field, advanced) in [
+        ("tls_ca_path", false),
+        ("tls_client_cert_path", true),
+        ("tls_client_key_path", true),
+        ("tls_alpn", true),
+    ] {
+        let field = field_by_id(mqtt, field);
+        assert_eq!(
+            field.visible_when,
+            Some(json!({ "field": "tls", "equals": true }))
+        );
+        assert_eq!(field.advanced, advanced, "{}", field.id);
+    }
     let visible_count = protocols
         .iter()
         .flat_map(|protocol| &protocol.fields)
         .filter(|field| field.visible_when.is_some())
         .count();
-    assert_eq!(visible_count, 3);
+    assert_eq!(visible_count, 7);
 }
 
 #[test]

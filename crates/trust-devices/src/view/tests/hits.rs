@@ -1,11 +1,13 @@
 //! The answers of the search field (specification 25 §5.5).
 
+use std::collections::BTreeMap;
+
 use serde_json::json;
 
 use super::branches::plant_with_search;
 use super::fixtures::endpoint;
 use super::wiring::{modbus, runs, searched_canvas};
-use crate::view::types::Hit;
+use crate::view::types::{Hit, Inspector};
 
 fn answers(query: &str) -> Vec<Hit> {
     let mut meter = endpoint("line", "modbus_rtu", "Energy meter", "error");
@@ -20,6 +22,67 @@ fn answers(query: &str) -> Vec<Hit> {
 
 fn names(query: &str) -> Vec<String> {
     answers(query).into_iter().map(|hit| hit.name).collect()
+}
+
+/// Specification 25 §5.14: "What does not match becomes pale", and what is listed under the field does match.
+/// Every text that a name, a card or a panel shows is searched for. Catches an answer that stands pale on the
+/// canvas, such as a device without a name of its own or a runtime that only its panel names.
+#[test]
+fn whatever_answers_the_search_is_lit() {
+    let mut unnamed = endpoint("line", "modbus_tcp", "", "connected");
+    unnamed["address"] = json!("192.168.1.50:502");
+    let view = |query: &str| {
+        let devices = [
+            unnamed.clone(),
+            endpoint("line", "mqtt", "Meter values", "error"),
+            endpoint("line", "opcua_client", "Boiler house", "connected"),
+        ];
+        plant_with_search(devices.to_vec(), query)
+    };
+    let rows = |inspector: &Inspector| -> Vec<String> {
+        let sections = inspector.sections.iter().flat_map(|section| &section.rows);
+        sections
+            .flat_map(|row| [row.label.clone(), row.value.clone()])
+            .chain([inspector.title.clone()])
+            .collect()
+    };
+    let mut shown = Vec::new();
+    let everything = view("");
+    for computer in &everything.computers {
+        shown.extend(rows(&computer.inspector));
+        for runtime in &computer.runtimes {
+            shown.extend(rows(&runtime.inspector));
+            let own = runtime.connections.iter();
+            shown.extend(own.flat_map(|connection| rows(&connection.inspector)));
+        }
+    }
+    let of_devices = everything.devices.iter();
+    shown.extend(of_devices.flat_map(|device| rows(&device.inspector)));
+    shown.sort_unstable();
+    shown.dedup();
+    let mut answered = 0;
+    for text in shown.iter().filter(|text| !text.trim().is_empty()) {
+        let view = view(text);
+        let runtimes = || {
+            view.computers
+                .iter()
+                .flat_map(|computer| &computer.runtimes)
+        };
+        let computers = view.computers.iter().map(|it| (&it.id, it.dimmed));
+        let of_runtimes = runtimes().map(|it| (&it.id, it.dimmed));
+        let connections = runtimes().flat_map(|runtime| &runtime.connections);
+        let devices = view.devices.iter().map(|it| (&it.id, it.dimmed));
+        let pale: BTreeMap<_, _> = computers
+            .chain(of_runtimes)
+            .chain(connections.map(|it| (&it.id, it.dimmed)))
+            .chain(devices)
+            .collect();
+        for hit in &view.search.hits {
+            answered += 1;
+            assert!(!pale[&hit.item], "{} is pale for {text:?}", hit.name);
+        }
+    }
+    assert!(answered > 10, "only {answered} answers");
 }
 
 /// A name that begins with the search answers before one that only contains it, whatever their

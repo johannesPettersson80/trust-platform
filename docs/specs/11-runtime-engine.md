@@ -6003,6 +6003,13 @@ needs a user name and a password, or the user's permission for clients without a
 login; and a new `modbus_tcp` device needs at least one value in one of its two
 lists.
 
+A field that counts only while another one has a certain value carries
+`visible_when` with that `field` and the value under `equals`: a form shows it
+only then, and leaves it out otherwise. These are `chip` and `sysfs_base` of
+`gpio` by its `backend`, `mock_inputs` of `ethercat` while its `adapter` is
+`mock`, and `tls_ca_path`, `tls_client_cert_path`, `tls_client_key_path` and
+`tls_alpn` of `mqtt` while `tls` is on, which the driver refuses without it.
+
 Two text fields take the name of a port of the runtime's computer: `adapter` of
 EtherCAT and `line` of CAN. The user knows which cable goes in where and not the
 name that the system gave the port, so these two carry `suggestions`, each with

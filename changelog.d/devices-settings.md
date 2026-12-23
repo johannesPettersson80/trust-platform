@@ -32,9 +32,9 @@
 - Change a chip's settings on the canvas. It asks before it restarts the chip. A new Wi-Fi password or access token goes to the
   chip over the USB cable only.
 - Update an older truST on a chip or on another Linux computer from its panel.
-- Add Siemens S7, EtherNet/IP, CAN, analog, PWM and counter devices from the canvas, and choose the variables of OPC UA,
-  TwinCAT, S7 and EtherNet/IP controllers. A TwinCAT controller tells its AMS Net ID by itself, and for one that does not know
-  your computer yet, truST creates the route.
+- Add Siemens S7, EtherNet/IP, CAN, analog, PWM and counter devices from the canvas, and choose the variables of an OPC UA
+  server or a TwinCAT controller from the list that it gives. A TwinCAT controller tells its AMS Net ID by itself, and for one
+  that does not know your computer yet, truST creates the route.
 - See what a TCP or UDP block sent and received, save it for Wireshark, and test its connection step by step.
 - The runtime of the open project appears on the canvas by itself, also when you started it in a terminal.
 - The Simulator runs the project's OPC UA, TwinCAT, S7 and EtherNet/IP connections.

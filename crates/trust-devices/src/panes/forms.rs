@@ -401,7 +401,7 @@ pub fn connection_form(protocol: &str, inputs: &FormInputs<'_>) -> Result<Form, 
             Some(_) => None,
             None if by_address || limit.is_some() => None,
             None if matches!(protocol, "s7" | "enip") => {
-                Some(format!("{} {}", inputs.used, texts::TESTED_LATER))
+                Some(format!("{} {}", inputs.used, texts::CARD_TELLS))
             }
             None => Some(inputs.used.to_owned()),
         },
@@ -581,6 +581,27 @@ fn choice_action(runtime: &RuntimeRef, schema: &CatalogProtocol, form: &str) -> 
             }),
         },
     )
+}
+
+/// What the form of a connection with the settings `stored` sends when the user leaves it as it is.
+pub(crate) fn untouched(
+    schema: &CatalogProtocol,
+    stored: &Map<String, Value>,
+) -> Map<String, Value> {
+    let whole = |field: &CatalogField| {
+        schema.id == MODBUS
+            && VALUES.contains(&field.id.as_str())
+            && !stored.contains_key(&field.id)
+    };
+    let shown = |field: &CatalogField| match stored.get(&field.id) {
+        _ if field.secret || whole(field) => Value::Null,
+        Some(kept) => form_field(field, kept.clone()).value,
+        None => form_field(field, field.default.clone()).value,
+    };
+    let fields = schema.fields.iter();
+    fields
+        .map(|field| (field.id.clone(), shown(field)))
+        .collect()
 }
 
 /// A field's value in the form: never a secret; else the edited connection's value, or the

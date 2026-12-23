@@ -177,6 +177,17 @@ pub(crate) fn safest<'a, T>(
         .max_by_key(|way| safety(params(way)))
 }
 
+/// The security that the settings of an OPC UA server ask for, in the user's words; `None` for settings of
+/// anything else.
+pub(crate) fn security(params: &Map<String, Value>) -> Option<String> {
+    let said = |key: &str| twincat::text(params, &[key]);
+    said("endpoint_url")?;
+    Some(texts::opcua_security(
+        said("security_policy"),
+        said("security_mode"),
+    ))
+}
+
 /// Puts the login that the user gave this panel for the server into `target`, and says whether
 /// there is one.
 pub(super) fn signed_in(session: &Session, target: &mut Map<String, Value>) -> bool {

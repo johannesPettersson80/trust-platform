@@ -74,7 +74,12 @@ pub(super) fn problem(data: &Browse<'_>, port: u16, error: &BrowsedError) -> Err
                 shown.actions.push(save_certificate(&own.der));
             }
         }
-        "unsupported_security_profile" => shown.actions.extend(settings("security")),
+        "unsupported_security_profile" => {
+            if let Some(security) = server::security(&data.resolved.params) {
+                shown.detail = texts::asked_for_security(&security);
+            }
+            shown.actions.extend(settings("security"));
+        }
         "endpoint_unreachable" => {
             shown.actions.push(again(data, port));
             shown.actions.extend(settings("endpoint"));

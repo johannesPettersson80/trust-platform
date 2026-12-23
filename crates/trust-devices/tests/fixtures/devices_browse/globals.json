@@ -26,7 +26,7 @@
     }
   },
   "close_label": "Close",
-  "hint": "Tick the variables of the program that others may read.",
+  "hint": "Tick the variables of the program that others may read. Without a tick, they read every one, up to the limit of the server.",
   "id": "browse",
   "kind": "expose",
   "loading": false,
@@ -98,7 +98,10 @@
       "Publishes 1 variable.",
       "Publishes {count} variables."
     ],
-    "both": "Publishes {add}, stops publishing {remove}.",
+    "both": [
+      "Publishes 1 variable, stops publishing {remove}.",
+      "Publishes {add} variables, stops publishing {remove}."
+    ],
     "remove": [
       "Stops publishing 1 variable.",
       "Stops publishing {count} variables."

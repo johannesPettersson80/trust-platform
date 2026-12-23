@@ -394,12 +394,15 @@ export function useEngine(bridge: Bridge, looking: Looking, shell: Shell): Engin
     },
     [askBrowse, bridge, say, settle],
   );
+  /** What was pressed and is not answered yet: a second press of the same, as a double click makes it, asks nothing. */
+  const underway = React.useRef(new Set<string>());
   const run = React.useCallback(
     (action: Action, values?: Record<string, unknown>, pane: string = NOWHERE) => {
-      if (action.enabled) {
+      const same = JSON.stringify(action.op);
+      const press = `${pane} ${same}`;
+      if (action.enabled && !underway.current.has(press)) {
         // What a message offered is done with once it is pressed, here or on the card, and what a pane said about the
         // last action once the next one starts there.
-        const same = JSON.stringify(action.op);
         const next = action.op.kind === "ui" ? undefined : pane;
         setNotices((all) =>
           all.filter(
@@ -407,7 +410,8 @@ export function useEngine(bridge: Bridge, looking: Looking, shell: Shell): Engin
               notice.pane !== next && !notice.actions.some(({ op }) => JSON.stringify(op) === same),
           ),
         );
-        void perform(action, action.op, pane, values);
+        underway.current.add(press);
+        void perform(action, action.op, pane, values).finally(() => underway.current.delete(press));
       }
     },
     [perform],

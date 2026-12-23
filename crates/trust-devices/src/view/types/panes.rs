@@ -452,8 +452,8 @@ pub struct SaveButton {
     pub add: [String; 2],
     /// For one that goes, and for `{count}`.
     pub remove: [String; 2],
-    /// For `{add}` new ones and `{remove}` that go.
-    pub both: String,
+    /// For one new entry and `{remove}` that go, and for `{add}` and `{remove}`.
+    pub both: [String; 2],
     /// What a save does not change, where the user could take it for that.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub note: Option<String>,

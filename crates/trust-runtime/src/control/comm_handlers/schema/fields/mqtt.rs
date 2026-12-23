@@ -6,8 +6,13 @@ use trust_runtime_services::io_drivers::mqtt::MqttParams;
 
 use super::{
     advanced, asked, endpoint_field, field, number_field, on_error_field, optional, secret,
-    toml_integer, with_port, CommFieldSchema,
+    toml_integer, visible_when_eq, with_port, CommFieldSchema,
 };
+
+/// A setting of the encryption, which the driver refuses without it.
+fn encrypted(field: CommFieldSchema) -> CommFieldSchema {
+    visible_when_eq(optional(field), "tls", true)
+}
 
 pub(in crate::control::comm_handlers::schema) fn mqtt_fields() -> Vec<CommFieldSchema> {
     vec![
@@ -63,6 +68,14 @@ pub(in crate::control::comm_handlers::schema) fn mqtt_fields() -> Vec<CommFieldS
             false,
             "The broker must offer it, most often at port 8883, and truST needs its CA certificate.",
         ),
+        encrypted(field(
+            "tls_ca_path",
+            "CA certificate",
+            "path",
+            json!(""),
+            false,
+            "The PEM file on the runtime's computer that proves who the broker is. Encrypt needs it.",
+        )),
         field(
             "allow_insecure_remote",
             "Allow it without encryption",
@@ -99,31 +112,24 @@ pub(in crate::control::comm_handlers::schema) fn mqtt_fields() -> Vec<CommFieldS
             "What the program does when the broker does not answer, a message does not fit, or a \
              value is too old.",
         )),
-        advanced(optional(field(
-            "tls_ca_path",
-            "CA certificate",
-            "path",
-            json!(""),
-            false,
-            "The PEM file that proves who the broker is. Encrypt needs it.",
-        ))),
-        advanced(optional(field(
+        advanced(encrypted(field(
             "tls_client_cert_path",
             "Client certificate",
             "path",
             json!(""),
             false,
-            "Only for a broker that wants a certificate from this runtime.",
+            "Only for a broker that wants a certificate from this runtime. A PEM file on the \
+             runtime's computer.",
         ))),
-        advanced(optional(field(
+        advanced(encrypted(field(
             "tls_client_key_path",
             "Client key",
             "path",
             json!(""),
             false,
-            "The private key of the client certificate.",
+            "The private key of the client certificate. A PEM file on the runtime's computer.",
         ))),
-        advanced(optional(field(
+        advanced(encrypted(field(
             "tls_alpn",
             "Protocol names (ALPN)",
             "json_array",

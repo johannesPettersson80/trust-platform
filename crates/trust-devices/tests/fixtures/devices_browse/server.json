@@ -150,7 +150,10 @@
       "Adds 1 variable.",
       "Adds {count} variables."
     ],
-    "both": "Adds {add}, removes {remove}.",
+    "both": [
+      "Adds 1 variable, removes {remove}.",
+      "Adds {add} variables, removes {remove}."
+    ],
     "remove": [
       "Removes 1 variable.",
       "Removes {count} variables."
