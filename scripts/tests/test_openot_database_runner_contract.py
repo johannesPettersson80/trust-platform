@@ -172,6 +172,66 @@ esac
             self.assertIn(f"network ls -q --filter label={ownership}", calls)
             self.assertIn("network rm owned-network", calls)
 
+    def wait_for_a_server(self, running: str) -> tuple[subprocess.CompletedProcess, int]:
+        """The script's `wait_for` for a server that never answers, in a container whose state says
+        `running` for "is it running", with the number of seconds that it waited."""
+        prepare = (ROOT / "scripts/openot_database_runner_prepare.sh").read_text()
+        start = prepare.index("wait_for() {\n")
+        function = prepare[start : prepare.index("\n}\n", start) + 3]
+        with tempfile.TemporaryDirectory() as temporary:
+            root = pathlib.Path(temporary)
+            fakes = {
+                "docker": f"""case "$1" in
+  inspect) case "$3" in *Running*) echo {running} ;; *) echo "exit code 1" ;; esac ;;
+  logs) echo "sa has the password topsecret, root hidden, the token abc/def+g=="
+        echo "The disk is full" >&2 ;;
+esac""",
+                "sleep": f'echo waited >>"{root}/waits"',
+            }
+            for name, body in fakes.items():
+                fake = root / name
+                fake.write_text(f"#!/usr/bin/env bash\n{body}\n", encoding="utf-8")
+                fake.chmod(0o755)
+            (root / "waits").touch()
+            completed = subprocess.run(
+                [
+                    "bash",
+                    "-c",
+                    "set -euo pipefail; password=hidden; sqlserver_password=topsecret; "
+                    f"influx_token=abc/def+g==\n{function}\nwait_for SQLServer server false",
+                ],
+                env={**os.environ, "PATH": f"{root}{os.pathsep}{os.environ['PATH']}"},
+                check=False,
+                capture_output=True,
+                text=True,
+            )
+            return completed, len((root / "waits").read_text().splitlines())
+
+    def test_a_server_that_ended_fails_at_once_with_its_last_lines(self) -> None:
+        # Specification 33: catches a wait of two minutes for a container that is gone, a failure
+        # that leaves its reason in a container that the teardown deletes, and a secret in the log.
+        completed, waited = self.wait_for_a_server(running="false")
+
+        self.assertEqual(completed.returncode, 1)
+        self.assertEqual(waited, 0)
+        for line in (
+            "SQLServer has ended",
+            "exit code 1",
+            "sa has the password ***, root ***, the token ***",
+            "The disk is full",
+        ):
+            self.assertIn(line, completed.stderr)
+
+    def test_a_server_that_never_answers_fails_after_two_minutes(self) -> None:
+        # Specification 33: catches a running server given up at its first refusal, and one that is
+        # waited for without an end.
+        completed, waited = self.wait_for_a_server(running="true")
+
+        self.assertEqual(completed.returncode, 1)
+        self.assertEqual(waited, 120)
+        self.assertIn("SQLServer does not answer within two minutes", completed.stderr)
+        self.assertIn("The disk is full", completed.stderr)
+
     def test_teardown_does_not_delete_unlabelled_names_when_state_exists(self) -> None:
         with tempfile.TemporaryDirectory() as temporary:
             root = pathlib.Path(temporary)

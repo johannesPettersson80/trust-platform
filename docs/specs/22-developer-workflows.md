@@ -903,7 +903,12 @@ for each chip's target and for the WebAssembly runtime's, `wasm32-unknown-unknow
 (specification 44 §8.10): on the `no_std` core, and on the chip's board adapter
 or `trust-platform-wasm` with the shared services (G301, 24 November 2026: two
 lints in the C6 adapter's Wi-Fi driver had reached `main`, where only
-`cargo check` ran).
+`cargo check` ran). The Linux ARMv7 job lints the code that only a 32-bit
+computer compiles, but a pull request in the quick tier does not run that job.
+The Clippy job therefore also runs Clippy with warnings denied for
+`armv7-unknown-linux-gnueabihf` on the program interface, `trust-plc-abi` with
+its `host` feature and all targets, whose tests hold such code (23 December
+2026: a lint in one of them passed its pull request and failed on `main`).
 
 The mesh TLS stability gate (`runtime_mesh_tls_stability_gate.sh`, four runs on
 Linux and macOS) is the job's last cargo step, after the full suite and its doc
