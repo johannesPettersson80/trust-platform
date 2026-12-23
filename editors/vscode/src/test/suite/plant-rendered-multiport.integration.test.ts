@@ -515,13 +515,13 @@ async function captureMultiportEvidence(
   session: RenderedPlantSession,
   model: "robot_joint" | "state_space"
 ): Promise<void> {
-  const surface = JSON.parse(await session.inner("var panel=d.querySelector('[data-plant-layout=main-canvas]');var rect=panel?.getBoundingClientRect();return JSON.stringify({clientWidth:panel?.clientWidth,scrollWidth:panel?.scrollWidth,overflowX:Boolean(panel&&panel.scrollWidth>panel.clientWidth+1),left:rect&&Math.round(rect.left),right:rect&&Math.round(rect.right),portCount:d.querySelectorAll('select[data-plant-port-direction]').length});"));
+  const surface = JSON.parse(await session.inner("var panel=d.querySelector('.plant-window');var rect=panel?.getBoundingClientRect();return JSON.stringify({clientWidth:panel?.clientWidth,scrollWidth:panel?.scrollWidth,overflowX:Boolean(panel&&panel.scrollWidth>panel.clientWidth+1),left:rect&&Math.round(rect.left),right:rect&&Math.round(rect.right),portCount:d.querySelectorAll('select[data-plant-port-direction]').length});"));
   assert.strictEqual(surface.overflowX, false, `${model} multiport editor must not overflow horizontally: ${JSON.stringify(surface)}`);
   const screenshot = process.env.TRUST_PLANT_RENDERED_SCREENSHOT?.trim();
   if (!screenshot) return;
   const captureStartingConditions = model === "robot_joint"
     && process.env.TRUST_PLANT_RENDERED_CAPTURE_SECTION === "starting_conditions";
-  const capturePosition = JSON.parse(await session.inner(`var panel=d.querySelector('[data-plant-layout=main-canvas]');var target=d.querySelector('[data-plant-setup-section=${captureStartingConditions ? "starting-conditions" : "connections"}]');if(panel&&target)panel.scrollTop=Math.max(0,target.offsetTop-70);return JSON.stringify({scrollTop:panel?.scrollTop,targetTop:target?.getBoundingClientRect().top,panelTop:panel?.getBoundingClientRect().top});`));
+  const capturePosition = JSON.parse(await session.inner(`var panel=d.querySelector('.plant-window');var target=d.querySelector('[data-plant-setup-section=${captureStartingConditions ? "starting-conditions" : "connections"}]');if(panel&&target)panel.scrollTop=Math.max(0,target.offsetTop-70);return JSON.stringify({scrollTop:panel?.scrollTop,targetTop:target?.getBoundingClientRect().top,panelTop:panel?.getBoundingClientRect().top});`));
   await sleep(250);
   captureRenderedWorkbench(screenshot);
   const evidencePath = screenshot.toLowerCase().endsWith(".png")
@@ -544,9 +544,9 @@ async function captureStartingConditionsEvidence(
 ): Promise<void> {
   const screenshot = process.env.TRUST_PLANT_RENDERED_SCREENSHOT?.trim();
   if (!screenshot || process.env.TRUST_PLANT_RENDERED_CAPTURE_MODEL !== model) return;
-  const surface = JSON.parse(await session.inner("var panel=d.querySelector('[data-plant-layout=main-canvas]');var rect=panel?.getBoundingClientRect();return JSON.stringify({clientWidth:panel?.clientWidth,scrollWidth:panel?.scrollWidth,overflowX:Boolean(panel&&panel.scrollWidth>panel.clientWidth+1),left:rect&&Math.round(rect.left),right:rect&&Math.round(rect.right)});"));
+  const surface = JSON.parse(await session.inner("var panel=d.querySelector('.plant-window');var rect=panel?.getBoundingClientRect();return JSON.stringify({clientWidth:panel?.clientWidth,scrollWidth:panel?.scrollWidth,overflowX:Boolean(panel&&panel.scrollWidth>panel.clientWidth+1),left:rect&&Math.round(rect.left),right:rect&&Math.round(rect.right)});"));
   assert.strictEqual(surface.overflowX, false, `${model} Starting conditions must not overflow horizontally: ${JSON.stringify(surface)}`);
-  const capturePosition = JSON.parse(await session.inner("var panel=d.querySelector('[data-plant-layout=main-canvas]');var target=d.querySelector('[data-plant-setup-section=starting-conditions]');if(panel&&target)panel.scrollTop=Math.max(0,target.offsetTop-70);return JSON.stringify({scrollTop:panel?.scrollTop,targetTop:target?.getBoundingClientRect().top,panelTop:panel?.getBoundingClientRect().top});"));
+  const capturePosition = JSON.parse(await session.inner("var panel=d.querySelector('.plant-window');var target=d.querySelector('[data-plant-setup-section=starting-conditions]');if(panel&&target)panel.scrollTop=Math.max(0,target.offsetTop-70);return JSON.stringify({scrollTop:panel?.scrollTop,targetTop:target?.getBoundingClientRect().top,panelTop:panel?.getBoundingClientRect().top});"));
   await sleep(250);
   captureRenderedWorkbench(screenshot);
   const evidencePath = screenshot.toLowerCase().endsWith(".png")

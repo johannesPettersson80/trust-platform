@@ -1356,10 +1356,11 @@ offers with the same words.
 the status bar refer to the same selected controller. Reachability, selection,
 connection, program state and debugger attachment are separate facts.
 For the same endpoint and controller ID, every surface reports the
-same connection even without a debugger. The canvas shows both program
-controls for an external runtime that reports `keeps_control`. Until connected
-they are disabled. Once connected, Start or Resume and Stop use the bar's
-permissions, reasons, confirmation and recheck. A control chosen on the canvas acts on
+same connection even without a debugger. For an external runtime that reports
+`keeps_control` the canvas offers the one of Start (or Resume) and Stop that applies,
+and both while its program is paused, whether or not the window is connected to it
+(§5.12). They use the bar's permissions, reasons, confirmation and recheck. A control
+chosen on the canvas acts on
 the runtime that the user pointed at, and `Download` and `Online Change` build the project
 that the canvas shows, whichever editor is active. When the selected target is another
 runtime by then, nothing is sent: `The target or its program changed since this was shown.

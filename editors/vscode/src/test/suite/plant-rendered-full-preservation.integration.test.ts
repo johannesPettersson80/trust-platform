@@ -182,7 +182,7 @@ async function saveDraft(session: RenderedPlantSession): Promise<void> {
   try {
     await pollValue("saved full candidate closes", () => session.inner("return String(Boolean(d.querySelector('.plant-window')));"), (value) => value === "false", 20_000);
   } catch (error) {
-    const diagnostic = await session.inner("var panel=d.querySelector('.plant-window');return JSON.stringify({summary:(panel?.querySelector('[data-plant-validation-summary]')?.textContent||'').trim(),conflict:(panel?.querySelector('[data-plant-revision-conflict]')?.textContent||'').trim(),footer:(panel?.querySelector('footer')?.textContent||'').trim()});");
+    const diagnostic = await session.inner("var panel=d.querySelector('.plant-window');return JSON.stringify({summary:(panel?.querySelector('[data-plant-validation-summary]')?.textContent||'').trim(),notice:(panel?.querySelector('.notice')?.textContent||'').trim(),footer:(panel?.querySelector('footer')?.textContent||'').trim()});");
     if (process.env.TRUST_PLANT_RENDERED_SCREENSHOT) captureRenderedWorkbench(process.env.TRUST_PLANT_RENDERED_SCREENSHOT);
     throw new Error(`${error instanceof Error ? error.message : String(error)}; UI diagnostic: ${diagnostic}`);
   }

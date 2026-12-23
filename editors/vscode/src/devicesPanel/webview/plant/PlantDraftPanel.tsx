@@ -283,7 +283,7 @@ export function PlantDraftPanel({
                     void requestStartingPoint("temperature_example", event.currentTarget)
                   }
                 >
-                  Use the temperature example
+                  Use temperature example
                 </button>
               )}
               {pendingStartingPoint && (
@@ -309,14 +309,14 @@ export function PlantDraftPanel({
                       className="button small primary"
                       onClick={() => void applyStartingPoint(pendingStartingPoint.id)}
                     >
-                      Replace the values
+                      Replace values
                     </button>
                     <button
                       type="button"
                       className="button small"
                       onClick={closeStartingPointConfirmation}
                     >
-                      Keep them
+                      Keep current values
                     </button>
                   </span>
                 </div>
