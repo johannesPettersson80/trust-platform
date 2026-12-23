@@ -217,9 +217,16 @@ impl CompiledRuntime {
         budget: u32,
     ) -> Result<Self, RuntimeError> {
         let resource_name = resource_name.into();
-        crate::native::check_resource(&bytes, &resource_name)?;
         let trusted_keys = crate::native::computer_trusted_keys()
             .map_err(|error| RuntimeError::InvalidConfig(error.to_string().into()))?;
+        // The image's header before what it holds: a program of another release says so, and not
+        // that a section is unknown (specification 44 §10.2).
+        trust_runtime_core::native::program::read(&bytes, &computer(budget, trusted_keys)?)
+            .map_err(|refusal| {
+                let refused = crate::native::NativeError::Image(refusal.to_string());
+                RuntimeError::InvalidBundle(refused.to_string().into())
+            })?;
+        crate::native::check_resource(&bytes, &resource_name)?;
         Self::load_trusting(bytes, resource_name, budget, trusted_keys)
     }
 

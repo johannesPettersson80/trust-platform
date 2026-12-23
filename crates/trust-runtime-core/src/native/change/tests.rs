@@ -215,6 +215,11 @@ impl Program {
             };
             detail.extend_from_slice(&member.bytes());
         }
+        if matches!(kind, kind::FUNCTION_BLOCK | kind::CLASS) {
+            // It extends nothing and implements no interface (specification 44 §5.8).
+            detail.extend_from_slice(&NONE.to_le_bytes());
+            detail.extend_from_slice(&0u32.to_le_bytes());
+        }
         let index = self.add(kind, name, layout, count(fields.len()), &detail);
         self.fields.insert(index, fields);
         index

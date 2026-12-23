@@ -12,6 +12,7 @@ use base64::engine::general_purpose::STANDARD;
 use base64::Engine;
 use serde_json::{json, Value};
 use trust_runtime_core::native::image::Image;
+use trust_runtime_core::native::program::read;
 
 use super::deploy::DeployRequest;
 use crate::control::hmi_ports::CheckedImage;
@@ -80,7 +81,15 @@ pub(super) fn check_program_change(
     };
     let program = match Image::parse(&bytes) {
         Ok(image) => RunningProgram::new(image),
-        Err(error) => return unreadable(&error),
+        Err(error) => {
+            // A program of another release holds sections that this runtime does not know: its
+            // header, which comes first (specification 44 §10.2), says to rebuild the project.
+            let device = crate::native::runtime_device().ok().flatten();
+            return match device.and_then(|device| read(&bytes, &device).err()) {
+                Some(refusal) => unreadable(&refusal),
+                None => unreadable(&error),
+            };
+        }
     };
     if let Some(updated) = hmi {
         return check_updated(updated, &program, "the new program", access, remote);

@@ -378,8 +378,10 @@ impl Executable {
 
 #[cfg(feature = "host")]
 mod icache;
+mod library;
 mod stops;
 
+pub use library::{LibEntry, LibrarySink, LIBRARY_API};
 pub use stops::{
     area_address, call_with_sink, frames, read_area, stop_to_sink, with_debugger, write_area,
     FrameView, Frames, StopSink, MAX_FRAMES,

@@ -659,15 +659,9 @@ pub fn unaliased_type(image: &Image<'_>, type_index: u32) -> Result<u32, Runtime
 
 /// Type `type_index` through its aliases, with its record.
 fn unaliased(types: &Types<'_>, type_index: u32) -> Result<(u32, TypeRecord), RuntimeError> {
-    let mut index = type_index;
-    for _ in 0..MAX_TYPE_NESTING {
-        let ty = types.get(index)?;
-        if ty.kind != super::image::type_kind::ALIAS {
-            return Ok((index, ty));
-        }
-        index = alias_base(types, &ty)?;
-    }
-    Err(damaged("type table"))
+    types
+        .resolved(type_index)
+        .ok_or_else(|| damaged("type table"))
 }
 
 /// The base type that the alias `ty` names in its detail.

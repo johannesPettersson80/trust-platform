@@ -137,8 +137,10 @@ pub struct System {
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Buffer {
-    /// The kernel's number of the buffer within the call.
-    pub id: u32,
+    /// The instance whose in-out member names the buffer.
+    pub instance: u32,
+    /// The in-out member.
+    pub member: u32,
     /// The bytes of the buffer.
     pub len: u32,
 }

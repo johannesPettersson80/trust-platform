@@ -457,6 +457,49 @@ fn an_image_that_cannot_be_read_is_refused() {
     );
 }
 
+/// Specification 39 §16.2 and 44 §10.2: the header's reason comes before what the image holds. The
+/// image of a later release, of the next kernel interface and with a section that this runtime does
+/// not know (id 99 here), cannot be read, and the refusal says to rebuild the project. Catches the
+/// answer "image has unknown section 99", which tells the user nothing to do.
+#[test]
+fn an_image_of_a_later_release_says_to_rebuild_the_project() {
+    let plant = plant("program-image-later", WebAuthMode::Local, None);
+    stop_program(&plant.running);
+    let mut image = STANDARD.decode(image_of(RENAMED)).expect("the image");
+    let word = |image: &[u8], at: usize| {
+        u32::from_le_bytes(image[at..at + 4].try_into().expect("four bytes")) as usize
+    };
+    let next = trust_plc_abi::INTERFACE_VERSION + 1;
+    image[18..20].copy_from_slice(&u16::try_from(next).expect("a small version").to_le_bytes());
+    let table = word(&image, 116);
+    image[table..table + 4].copy_from_slice(&99_u32.to_le_bytes());
+    let end = table + 16 * word(&image, 112);
+    let crc = trust_runtime_core::crc32::checksum(&image[12..end]);
+    image[8..12].copy_from_slice(&crc.to_le_bytes());
+
+    let (status, answer, _) = post(
+        &plant.running.base,
+        "/api/deploy",
+        json!({ "program_tpi_b64": STANDARD.encode(&image) }),
+        &[],
+    );
+    assert_eq!(status, 422, "{answer}");
+    assert_eq!(
+        answer["error"],
+        json!(format!(
+            "the program image cannot be read: kernel interface {next} required, this runtime has \
+             {}: rebuild the project",
+            trust_plc_abi::INTERFACE_VERSION
+        ))
+    );
+
+    // A start of such a program gives the same reason, also under a name that its RESOURCE has not.
+    let refused = trust_runtime::CompiledRuntime::load_deployed(image, "Main", 1_000_000)
+        .expect_err("the start refuses it")
+        .to_string();
+    assert!(refused.contains("rebuild the project"), "{refused}");
+}
+
 /// Specification 39 §16.4 item 6: an updated bundle that comes with a new image must pass against
 /// the new program. `RENAMED` lacks `Main.Level`, which the updated bundle binds and the running
 /// program has. Catches an updated bundle checked against the running program.

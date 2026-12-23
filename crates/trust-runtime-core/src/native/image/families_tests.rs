@@ -1,42 +1,49 @@
 //! The tables of library code (specification 44 §8.11: NX-23, NX-24) and the checks of step 5 that
 //! NX-34 adds for them, on the sample image of the image tests with library code: one family,
-//! `Comm.sockets`, of one kind, `TcpClient`, with two instances in the global area, `Main.Client`, a
-//! `TcpClient` at offset 0, and `Main.Logger`, a `LogClient`, which extends `TcpClient`, at offset 8.
-//! The global area holds 32 bytes; a `TcpClient` takes 8 and a `LogClient` 12. `TcpAlias`, after
-//! them in `TYPES`, is an alias of `TcpClient`. Every expected value is worked out from the
-//! specification.
+//! `Comm.sockets`, of one kind, `TcpClient`, with two instances in the global `Weigher`, a structure
+//! `Station` at the start of the global area: `Weigher.Client`, a `TcpClient` at offset 0, and
+//! `Weigher.Logger`, a `LogClient`, which extends `TcpClient`, at offset 8. The global area holds 32
+//! bytes; a `TcpClient` takes 8, a `LogClient` 12 and `Weigher` 20. `TcpAlias`, after the two blocks
+//! in `TYPES`, is an alias of `TcpClient`, and `Station` follows it. Every expected value is worked
+//! out from the specification.
 
 use alloc::vec;
 use alloc::vec::Vec;
 
-use super::super::tests::sample_with_library;
-use super::super::{ImageWriter, StringPool, TypeRecord, TABLE_PREFIX_BYTES};
+use super::super::tests::{sample_with_library, AddedType};
+use super::super::{ImageWriter, StringPool, SymbolRecord};
 use super::*;
 
-/// A type that the sample adds for library code: a function block or a class with its base,
-/// [`NONE`] for none, its number of interfaces and their names' string offsets, or an alias with the
-/// type it names.
-#[derive(Clone)]
-pub(in crate::native::image) struct LibraryType {
+/// A type that the sample adds for library code.
+#[derive(Clone, Default)]
+pub(in crate::native) struct LibraryType {
     pub name: &'static str,
     pub kind: u32,
+    /// What a function block or class extends, [`NONE`] for nothing, the type that an alias names or
+    /// that of an array's elements.
     pub base: u32,
     pub size: u32,
-    pub interfaces: u32,
-    pub names: Vec<u32>,
+    /// The members of a structure, function block or class: each name, type, offset and flags.
+    pub members: Vec<(&'static str, u32, u32, u32)>,
+    /// An array's dimensions.
+    pub bounds: Vec<(i64, i64)>,
 }
 
 /// The library tables, entries and types that the sample writes, for a test to change.
-pub(in crate::native::image) struct Library {
+pub(in crate::native) struct Library {
     pub families: Vec<FamilyRecord>,
     pub kinds: Vec<KindRecord>,
     pub instances: Vec<InstanceRecord>,
     pub entries: Vec<EntryRecord>,
     pub types: Vec<LibraryType>,
+    /// The global variables, whose symbols follow the sample's own three.
+    pub variables: Vec<SymbolRecord>,
     /// Whether the sample writes the three tables; the entries are written in any case.
     pub tables: bool,
     /// The entry that the sample's task runs, its program body (0) unless a test changes it.
     pub task_program: u32,
+    /// The bytes of the global area.
+    pub globals: u64,
 }
 
 impl Library {
@@ -46,7 +53,15 @@ impl Library {
         block: u32,
         change: fn(&mut Library),
     ) -> Self {
-        let names = ["Comm", "sockets", "Main.Client", "Main.Logger"].map(|name| strings.add(name));
+        let names = [
+            "Comm",
+            "sockets",
+            "Weigher.Client",
+            "Weigher.Logger",
+            "WEIGHER",
+            "Weigher",
+        ];
+        let names = names.map(|name| strings.add(name));
         let mut library = Self::sample(names, block);
         change(&mut library);
         library
@@ -61,43 +76,42 @@ impl Library {
         }
     }
 
-    /// Adds the library's types to the sample's, after its other records, which move the details on
-    /// by their 24 bytes each. A block's or class's detail is its base, its number of interfaces and
-    /// their names, without members, and an alias's the type it names (§5.8).
-    pub(in crate::native::image) fn add_types(
-        &self,
-        types: &mut Vec<TypeRecord>,
-        details: &mut Vec<u8>,
-        strings: &mut StringPool,
-    ) {
-        let added = u32::try_from(self.types.len() * TypeRecord::BYTES).unwrap();
-        for ty in types.iter_mut().filter(|ty| ty.detail != 0) {
-            ty.detail += added;
-        }
-        let start = TABLE_PREFIX_BYTES + (types.len() + self.types.len()) * TypeRecord::BYTES;
-        for ty in &self.types {
-            types.push(TypeRecord {
+    /// The library's types for the sample's table, their details as §5.8 lays them out.
+    pub(in crate::native::image) fn added_types(&self, strings: &mut StringPool) -> Vec<AddedType> {
+        let added = self.types.iter().map(|ty| {
+            let mut words = Vec::new();
+            for &(name, type_index, offset, flags) in &ty.members {
+                words.extend([strings.add(name), type_index, offset, flags]);
+            }
+            match ty.kind {
+                type_kind::STRUCT => {}
+                type_kind::ALIAS => words.push(ty.base),
+                // A block's base and its number of interfaces; an array's element and a word kept.
+                _ => words.extend([ty.base, 0]),
+            }
+            let mut detail: Vec<u8> = words.iter().flat_map(|word| word.to_le_bytes()).collect();
+            for (lower, upper) in &ty.bounds {
+                detail.extend(lower.to_le_bytes());
+                detail.extend(upper.to_le_bytes());
+            }
+            AddedType {
                 kind: ty.kind,
                 name: strings.add(ty.name),
                 size: ty.size,
-                alignment: 4,
-                detail: u32::try_from(start + details.len()).unwrap(),
-                count: 0,
-            });
-            details.extend_from_slice(&ty.base.to_le_bytes());
-            if ty.kind != type_kind::ALIAS {
-                details.extend_from_slice(&ty.interfaces.to_le_bytes());
-                details.extend(ty.names.iter().flat_map(|name| name.to_le_bytes()));
+                count: u32::try_from(ty.members.len() + ty.bounds.len()).unwrap(),
+                detail,
             }
-        }
+        });
+        added.collect()
     }
 
     /// The sample's tables, valid: `names` are the string offsets of `Comm`, `sockets`,
-    /// `Main.Client` and `Main.Logger`, and `block` is the index of `TcpClient` in `TYPES`, with
-    /// `LogClient` and `TcpAlias` after it. The family's queue holds its largest record, 16 bytes,
-    /// rounded up to 8, and 8 bytes more: 24 bytes.
-    pub(in crate::native::image) fn sample(names: [u32; 4], block: u32) -> Self {
-        let [library, name, client, logger] = names;
+    /// `Weigher.Client` and `Weigher.Logger` and of the canonical and the display name of `Weigher`,
+    /// and `block` is the index of `TcpClient` in `TYPES`, with `LogClient`, `TcpAlias` and `Station`
+    /// after it. The family's queue holds its largest record, 16 bytes, rounded up to 8, and 8 bytes
+    /// more: 24 bytes.
+    pub(in crate::native::image) fn sample(names: [u32; 6], block: u32) -> Self {
+        let [library, name, client, logger, canonical, display] = names;
         let entry = |kind: EntryKind, code_offset| EntryRecord {
             kind: kind as u32,
             index: 0,
@@ -108,8 +122,7 @@ impl Library {
             kind,
             base,
             size,
-            interfaces: 0,
-            names: Vec::new(),
+            ..LibraryType::default()
         };
         Self {
             families: vec![FamilyRecord {
@@ -143,6 +156,7 @@ impl Library {
                     type_index: block,
                     area: 4,
                     offset: 0,
+                    variable: 3,
                     reserved: 0,
                 },
                 InstanceRecord {
@@ -152,6 +166,7 @@ impl Library {
                     type_index: block + 1,
                     area: 4,
                     offset: 8,
+                    variable: 3,
                     reserved: 0,
                 },
             ],
@@ -164,9 +179,28 @@ impl Library {
                 ty("TcpClient", type_kind::FUNCTION_BLOCK, NONE, 8),
                 ty("LogClient", type_kind::FUNCTION_BLOCK, block, 12),
                 ty("TcpAlias", type_kind::ALIAS, block, 8),
+                LibraryType {
+                    members: vec![("Client", block, 0, 0), ("Logger", block + 1, 8, 0)],
+                    ..ty("Station", type_kind::STRUCT, NONE, 20)
+                },
             ],
+            variables: vec![SymbolRecord {
+                canonical,
+                display,
+                type_index: block + 3,
+                area: 4,
+                flags: 0,
+                noinit: false,
+                hidden: false,
+                owner: 0,
+                offset: 0,
+                size: 20,
+                parent: NONE,
+                pou: NONE,
+            }],
             tables: true,
             task_program: 0,
+            globals: 32,
         }
     }
 }
@@ -211,7 +245,7 @@ fn the_library_tables_read_back_as_written() {
         (2, 1, 24, 2)
     );
     let instances: Vec<InstanceRecord> = image.table::<InstanceRecord>().unwrap().iter().collect();
-    assert_eq!(image.string(instances[1].path), Some("Main.Logger"));
+    assert_eq!(image.string(instances[1].path), Some("Weigher.Logger"));
     assert_eq!((instances[1].area, instances[1].offset), (4, 8));
     let without = sample_with_library(|_| {}, Some(SectionId::Families));
     assert!(!Image::parse(&without).unwrap().has_library_code());
@@ -272,11 +306,12 @@ fn each_family_has_its_three_entries() {
 /// NX-34's checks of a family, each on the field it names: the alignment, the field kept for the
 /// diagnosis, the version that it converts from, the queue against the largest record (24 bytes
 /// hold a record of 16, 23 do not; a record of 17 rounds up to 24, so it needs 32 bytes and 31 do
-/// not), the counts, the ranges and the names. Catches a family whose state or queue the kernel
-/// would lay out wrongly.
+/// not), the largest record against the 28 bits of a record's length in the queue (NX-28), the
+/// counts, the ranges and the names. Catches a family whose state or queue the kernel would lay out
+/// wrongly, and one whose largest record no queue takes.
 #[test]
 fn a_family_is_checked_field_by_field() {
-    let cases: [Case; 9] = [
+    let cases: [Case; 10] = [
         (
             |library| library.families[0].alignment = 3,
             "alignment not 1, 2, 4 or 8",
@@ -291,11 +326,11 @@ fn a_family_is_checked_field_by_field() {
         ),
         (
             |library| library.families[0].queue_bytes = 23,
-            "largest record of no bytes, or a queue that cannot hold it",
+            "largest record not 1 to 0x0FFF_FFFF bytes, or a queue that cannot hold it",
         ),
         (
             |library| library.families[0].largest_record = 0,
-            "largest record of no bytes, or a queue that cannot hold it",
+            "largest record not 1 to 0x0FFF_FFFF bytes, or a queue that cannot hold it",
         ),
         (
             |library| {
@@ -304,7 +339,16 @@ fn a_family_is_checked_field_by_field() {
                     library.families[0].queue_bytes,
                 ) = (17, 31)
             },
-            "largest record of no bytes, or a queue that cannot hold it",
+            "largest record not 1 to 0x0FFF_FFFF bytes, or a queue that cannot hold it",
+        ),
+        (
+            |library| {
+                (
+                    library.families[0].largest_record,
+                    library.families[0].queue_bytes,
+                ) = (0x1000_0000, 0x1000_0008)
+            },
+            "largest record not 1 to 0x0FFF_FFFF bytes, or a queue that cannot hold it",
         ),
         (
             |library| library.families[0].kinds = 0,
@@ -336,6 +380,13 @@ fn a_family_is_checked_field_by_field() {
             library.families[0].largest_record,
             library.families[0].queue_bytes
         ) = (17, 32)),
+        Ok(())
+    );
+    assert_eq!(
+        verdict(|library| (
+            library.families[0].largest_record,
+            library.families[0].queue_bytes
+        ) = (0x0FFF_FFFF, 0x1000_0008)),
         Ok(())
     );
 }
@@ -394,6 +445,14 @@ fn a_kind_is_checked() {
             "type not a function block type of TYPES"
         )
     );
+    assert_eq!(
+        verdict(|library| {
+            // `TcpClient` and its alias.
+            library.types[0].size = 0;
+            library.types[2].size = 0;
+        }),
+        refused(SectionId::Kinds, 0, "type of no bytes")
+    );
     // A second kind of the family: `LogClient`, then `TcpClient` again.
     fn second_kind(library: &mut Library, type_index: u32) {
         library.families[0].kinds = 2;
@@ -420,11 +479,13 @@ fn a_kind_is_checked() {
 
 /// NX-34's checks of an instance: its family, its kind, its path, its type (its kind's or one
 /// derived from it: `INT` is neither), its area (4, 5 or 6) and its place in it (a `LogClient` of 12
-/// bytes at 20 ends at the area's 32nd byte; at 24 it would end past it), its reserved bytes.
-/// Catches an instance that the kernel would read outside the program's memory.
+/// bytes at 24 would end past the area's 32nd byte), its reserved bytes, its variable (symbol 0 is the
+/// program `Vat`, symbol 99 none), and its path from there: `Comm` does not begin with `Weigher`, and
+/// `Weigher.Client` leads to offset 0. Catches an instance that the kernel would read outside the
+/// program's memory, or whose bytes are another variable's.
 #[test]
 fn an_instance_is_checked() {
-    let cases: [Case; 7] = [
+    let cases: [Case; 13] = [
         (
             |library| library.instances[1].family = 1,
             "family not the one whose range holds it",
@@ -453,6 +514,30 @@ fn an_instance_is_checked() {
             |library| library.instances[1].reserved = 1,
             "reserved bytes not 0",
         ),
+        (
+            |library| library.instances[1].variable = 0,
+            "variable not a program instance's own or a global",
+        ),
+        (
+            |library| library.instances[1].variable = 99,
+            "variable not a program instance's own or a global",
+        ),
+        (
+            |library| library.instances[1].path = library.families[0].library,
+            "path to no part of its variable",
+        ),
+        (
+            |library| library.instances[1].path = library.instances[0].path,
+            "path to no part of its variable",
+        ),
+        (
+            |library| library.instances[1].type_index = library.instances[0].type_index,
+            "path to another place or type",
+        ),
+        (
+            |library| library.instances[1].offset = 12,
+            "path to another place or type",
+        ),
     ];
     for (change, reason) in cases {
         assert_eq!(
@@ -461,12 +546,36 @@ fn an_instance_is_checked() {
             "{reason}"
         );
     }
-    assert_eq!(verdict(|library| library.instances[1].offset = 20), Ok(()));
+    // `Weigher` at 12 ends at the area's last byte, and so does its `Logger`, at 20.
+    assert_eq!(
+        verdict(|library| {
+            library.variables[0].offset = 12;
+            library.instances[0].offset = 12;
+            library.instances[1].offset = 20;
+        }),
+        Ok(())
+    );
+}
+
+/// NX-34's check of the order: the instances of a family come in NX-24's order, by their offsets in
+/// one global, and each once. Catches an instance that the kernel would serve twice in a scan, and
+/// instances served in another order than the build promises.
+#[test]
+fn the_instances_of_a_family_come_in_their_order() {
+    let reason = "instance not after the one before it";
+    assert_eq!(
+        verdict(|library| library.instances.swap(0, 1)),
+        refused(SectionId::Instances, 1, reason)
+    );
+    assert_eq!(
+        verdict(|library| library.instances[1] = library.instances[0]),
+        refused(SectionId::Instances, 1, reason)
+    );
 }
 
 /// NX-23's and NX-24's layouts, from bytes laid out by hand in the tables' order: the families'
-/// sixteen words, a kind's family and type, an instance's six words, each with 8 reserved bytes, the
-/// low word first; the sections' numbers 20 to 22 and the entries' kinds 10 to 12 (§5.3, §5.4), 13
+/// sixteen words, a kind's family and type and 8 reserved bytes, the low word first, and an
+/// instance's seven words and 4 reserved bytes; the sections' numbers 20 to 22 and the entries' kinds 10 to 12 (§5.3, §5.4), 13
 /// none. Catches a reader and a writer that agree with each other on a wrong place.
 #[test]
 fn the_records_have_nx23s_and_nx24s_layouts() {
@@ -517,7 +626,8 @@ fn the_records_have_nx23s_and_nx24s_layouts() {
         type_index: 4,
         area: 5,
         offset: 6,
-        reserved: 7 | 8 << 32,
+        variable: 7,
+        reserved: 8,
     };
     assert_eq!(InstanceRecord::read(&instance), expected);
     let mut out = [0; 32];
@@ -564,18 +674,22 @@ fn library_entries_need_the_tables_and_no_task_runs_one() {
 }
 
 /// NX-34 compares types, not the names that aliases give them: `LogClient` may extend
-/// `TcpAlias`, and an instance may be declared as `TcpAlias`, both of the kind `TcpClient`; a
-/// second kind `LogClient` that extends `TcpAlias` derives from the first kind's type. An alias that
-/// names itself, and bases that lead back to a type, directly or through an alias, are refused.
-/// Catches a check that compares a base's index unresolved, and a walk that never ends.
+/// `TcpAlias`, and an instance may be declared as `TcpAlias`, in its record or in the structure that
+/// holds it, all of the kind `TcpClient`; a
+/// second kind `LogClient` that extends `TcpAlias` derives from the first kind's type. Catches a check
+/// that compares a base's index unresolved.
 #[test]
-fn aliases_are_resolved_and_cycles_refused() {
+fn aliases_are_resolved() {
     assert_eq!(
         verdict(|library| library.types[1].base = library.kinds[0].type_index + 2),
         Ok(())
     );
     assert_eq!(
         verdict(|library| library.instances[0].type_index = library.kinds[0].type_index + 2),
+        Ok(())
+    );
+    assert_eq!(
+        verdict(|library| library.types[3].members[0].1 = library.kinds[0].type_index + 2),
         Ok(())
     );
     assert_eq!(
@@ -590,137 +704,87 @@ fn aliases_are_resolved_and_cycles_refused() {
         }),
         refused(SectionId::Kinds, 1, "type derives from another kind's type")
     );
-    assert_eq!(
-        verdict(|library| {
-            let alias = library.kinds[0].type_index + 2;
-            (library.types[1].base, library.types[2].base) = (alias, alias);
-        }),
-        refused(SectionId::Instances, 1, UNRESOLVED)
-    );
-    assert_eq!(
-        verdict(|library| library.types[0].base = library.kinds[0].type_index + 1),
-        refused(
-            SectionId::Kinds,
-            0,
-            "type's bases form a cycle or nest too deep"
-        )
-    );
-    assert_eq!(
-        verdict(|library| library.types[0].base = library.kinds[0].type_index + 2),
-        refused(
-            SectionId::Kinds,
-            0,
-            "type's bases form a cycle or nest too deep"
-        )
-    );
 }
 
-/// NX-34 follows only the bases that IEC 61131-3 allows: a function block extends a function block
-/// or a class, a class only a class (specification 04 §5). A class `LogClient` that extends
-/// `TcpClient`, directly or through `TcpAlias`, and a block that extends `INT` are refused. Catches a
-/// check that takes an inheritance that no program can declare for a derivation.
+/// A type is of its kind however many types lie between the two: `Weigher.Logger` of a block that
+/// extends `LogClient` through 99 others, 101 bases below `TcpClient`. Catches a walk that ends after
+/// a fixed number of bases, which the language does not bound.
 #[test]
-fn only_the_bases_that_iec_allows_are_followed() {
-    let reason = "type extends a type that it may not";
-    assert_eq!(
-        verdict(|library| library.types[1].kind = type_kind::CLASS),
-        refused(SectionId::Instances, 1, reason)
-    );
+fn a_type_is_of_its_kind_through_any_number_of_bases() {
     assert_eq!(
         verdict(|library| {
-            library.types[1].kind = type_kind::CLASS;
-            library.types[1].base = library.kinds[0].type_index + 2;
-        }),
-        refused(SectionId::Instances, 1, reason)
-    );
-    assert_eq!(
-        verdict(|library| library.types[1].base = 0),
-        refused(SectionId::Instances, 1, reason)
-    );
-}
-
-/// A base is read with its block's whole detail, as the debugger reads it: the list of interfaces
-/// lies inside `TYPES` and names strings of the pool (§5.8). 256 interfaces without their names run
-/// past the table, and a name outside the pool is refused; the family's library name is a string.
-/// Catches a walk that reads a base from a detail cut short.
-#[test]
-fn a_base_is_read_with_its_whole_detail() {
-    assert_eq!(
-        verdict(|library| library.types[1].interfaces = 256),
-        refused(SectionId::Instances, 1, UNREADABLE)
-    );
-    assert_eq!(
-        verdict(|library| {
-            library.types[1].interfaces = 1;
-            library.types[1].names = vec![0xFFFF_FF00];
-        }),
-        refused(SectionId::Instances, 1, UNREADABLE)
-    );
-    assert_eq!(
-        verdict(|library| {
-            library.types[1].interfaces = 1;
-            library.types[1].names = vec![library.families[0].library];
+            let block = library.kinds[0].type_index;
+            // `LogClient` is `block + 1`, and the types after `Station` start at `block + 4`.
+            for at in 0..100 {
+                library.types.push(LibraryType {
+                    name: "LogClient",
+                    kind: type_kind::FUNCTION_BLOCK,
+                    base: if at == 0 { block + 1 } else { block + 3 + at },
+                    size: 12,
+                    ..LibraryType::default()
+                });
+            }
+            library.instances[1].type_index = block + 103;
+            library.types[3].members[1].1 = block + 103;
         }),
         Ok(())
     );
 }
 
-/// A type resolves through at most 64 aliases (§5.8: a type nests 64 edges deep, 65 types):
-/// `Main.Client` declared as the last of a chain of 64 aliases of `TcpClient` is of its kind, and as
-/// the last of 65 it is refused. Catches a bound that refuses a table that the specification allows,
-/// and one that never ends.
+/// NX-23's library area of the sample: the state block, the 16-byte shared record and two 8-byte
+/// instance records, 32 bytes; the queue, 24 bytes, at 32; the kernel's records, 64 bytes and 8 per
+/// instance, 80 bytes, at 56: 136 bytes. Instance records of 4 bytes are rounded up to the alignment
+/// of 8, so the area stays 136 (128 without the rounding); a queue of 25 bytes ends at 57 and moves
+/// the kernel's records to 64: 144. Records of 0x7FFF_FFC0 bytes give 0xFFFF_FFF8 bytes, which fit
+/// 32 bits; of 0x7FFF_FFC8, 0x1_0000_0008, which do not, and step 5 refuses them (NX-34). Every
+/// field at its largest with an alignment of 1, read without the other checks, is refused without an
+/// overflow: the block alone takes 2^64 - 2^32 bytes. Without library code the area is empty. Catches
+/// a part not at a multiple of 8, a record not rounded to the alignment, a size that wraps or
+/// overflows, and a step 5 that does not check the size.
 #[test]
-fn aliases_resolve_to_the_nesting_bound() {
-    fn chain(library: &mut Library, aliases: u32) {
-        let block = library.kinds[0].type_index;
-        // `TcpAlias`, at `block + 2`, names `TcpClient`; each further alias names the one before it.
-        for at in 3..=aliases + 1 {
-            library.types.push(LibraryType {
-                name: "TcpAlias",
-                kind: type_kind::ALIAS,
-                base: block + at - 1,
-                size: 8,
-                interfaces: 0,
-                names: Vec::new(),
-            });
-        }
-        library.instances[0].type_index = block + aliases + 1;
-    }
-    assert_eq!(verdict(|library| chain(library, 64)), Ok(()));
-    assert_eq!(
-        verdict(|library| chain(library, 65)),
-        refused(SectionId::Instances, 0, UNRESOLVED)
-    );
-}
-
-/// A type nests at most 64 bases deep (§5.8), counted to its root, past its kind's type too:
-/// `LogClient`, which extends `TcpClient`, is of its kind when `TcpClient` has 63 bases above it, 64
-/// in all, and refused when `TcpClient` has 64, which `TcpClient` itself may have. Catches a walk that
-/// stops at the kind and admits a type deeper than the bound.
-#[test]
-fn bases_count_to_the_root() {
-    fn above(library: &mut Library, bases: u32) {
-        let block = library.kinds[0].type_index;
-        // `TcpClient`'s bases follow `TcpAlias`, from `block + 3` on, each extending the next.
-        library.types[0].base = block + 3;
-        for at in 0..bases {
-            library.types.push(LibraryType {
-                name: "Base",
-                kind: type_kind::FUNCTION_BLOCK,
-                base: if at + 1 < bases { block + 4 + at } else { NONE },
-                size: 8,
-                interfaces: 0,
-                names: Vec::new(),
-            });
-        }
-    }
-    assert_eq!(verdict(|library| above(library, 63)), Ok(()));
-    assert_eq!(
-        verdict(|library| above(library, 64)),
+fn the_library_area_is_nx23s_sum() {
+    let area = |change: fn(&mut Library)| {
+        let bytes = sample_with_library(change, None);
+        let image = Image::parse(&bytes).unwrap();
+        image.check_tables().and_then(|()| image.library_area())
+    };
+    let past = || {
         refused(
-            SectionId::Instances,
-            1,
-            "type's bases form a cycle or nest too deep"
+            SectionId::Families,
+            0,
+            "library area past 0xFFFF_FFFF bytes",
         )
+    };
+    assert_eq!(area(|_| {}), Ok(136));
+    assert_eq!(
+        area(|library| library.families[0].instance_bytes = 4),
+        Ok(136)
     );
+    assert_eq!(
+        area(|library| library.families[0].queue_bytes = 25),
+        Ok(144)
+    );
+    assert_eq!(
+        area(|library| library.families[0].instance_bytes = 0x7FFF_FFC0),
+        Ok(0xFFFF_FFF8)
+    );
+    assert_eq!(
+        verdict(|library| library.families[0].instance_bytes = 0x7FFF_FFC8),
+        past()
+    );
+    let largest = sample_with_library(
+        |library| {
+            let family = &mut library.families[0];
+            family.alignment = 1;
+            family.shared_bytes = u32::MAX;
+            family.instance_bytes = u32::MAX;
+            family.instances = u32::MAX;
+            family.queue_bytes = u32::MAX;
+        },
+        None,
+    );
+    let image = Image::parse(&largest).unwrap();
+    assert_eq!(image.library_area().map(|_| ()), past());
+    let without = sample_with_library(|library| library.tables = false, None);
+    assert_eq!(Image::parse(&without).unwrap().library_area(), Ok(0));
 }

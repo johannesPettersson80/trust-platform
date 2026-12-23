@@ -13,9 +13,11 @@
 
 mod crates;
 mod families;
+mod places;
 mod records;
 mod rust_pous;
 mod services;
+mod type_table;
 mod writer;
 
 use core::fmt;
@@ -24,12 +26,14 @@ use core::marker::PhantomData;
 use smol_str::SmolStr;
 use trust_plc_abi as abi;
 
-use super::values::Types;
 use crate::error::RuntimeError;
+use crate::native::values::Types;
 use crate::stdlib::conversions::ConversionProfile;
 
 pub use crates::{CrateRecord, CrateSource};
-pub use families::{FamilyRecord, InstanceRecord, KindRecord};
+pub use families::{
+    FamilyParts, FamilyRecord, InstanceRecord, KindRecord, FAMILY_RECORD_BYTES, LARGEST_RECORD,
+};
 pub use records::{
     type_kind, AreaRecord, EntryKind, EntryRecord, FileRecord, IoBindRecord, MemberDetail,
     MemoryFigure, Record, RetainRecord, StmtRecord, SymbolRecord, TaskRecord, TypeRecord,
@@ -988,42 +992,11 @@ impl<'a> Image<'a> {
         Ok(())
     }
 
-    /// Every type's name and detail inside their sections, and each dimension of an array with its
-    /// lower bound at most its upper bound and at most `i64::MAX` below it, as an open array's
-    /// sentinel `(0, i64::MAX)` is (§5.8); returns the number of types.
-    fn check_types(&self) -> Result<u32, ImageError> {
-        let types = self.table::<TypeRecord>()?;
-        let reader = Types::of(self).map_err(|_| ImageError::Table(SectionId::Types))?;
-        let types_bytes = self.section_bytes(SectionId::Types).len() as u64;
-        for (index, ty) in (0u32..).zip(types.iter()) {
-            if ty.name != 0 && self.string(ty.name).is_none() {
-                return Err(record(SectionId::Types, index, "name outside STRINGS"));
-            }
-            if u64::from(ty.detail) > types_bytes {
-                return Err(record(SectionId::Types, index, "detail outside TYPES"));
-            }
-            if ty.kind == type_kind::ARRAY {
-                let (_, mut dimensions) = reader
-                    .array(&ty)
-                    .map_err(|_| record(SectionId::Types, index, "detail outside TYPES"))?;
-                if !dimensions
-                    .all(|(lower, upper)| upper.checked_sub(lower).is_some_and(|span| span >= 0))
-                {
-                    return Err(record(
-                        SectionId::Types,
-                        index,
-                        "array bounds out of order or too wide",
-                    ));
-                }
-            }
-        }
-        Ok(types.len())
-    }
-
     /// The symbols sorted by canonical name, their names, types and parents in their tables and
     /// their variables inside their areas; returns the number of symbols.
     fn check_symbols(&self, types: u32) -> Result<u32, ImageError> {
         let symbols = self.table::<SymbolRecord>()?;
+        let of_types = Types::of(self).map_err(|_| ImageError::Table(SectionId::Types))?;
         let mut previous: Option<&str> = None;
         for (index, symbol) in (0u32..).zip(symbols.iter()) {
             let Some(name) = self.string(symbol.canonical) else {
@@ -1048,6 +1021,9 @@ impl<'a> Image<'a> {
             let typeless_pou = symbol.area == 0 && symbol.type_index == NONE;
             if symbol.type_index >= types && !typeless_pou {
                 return Err(record(SectionId::Symbols, index, "type outside TYPES"));
+            }
+            if of_types.open_rank(symbol.type_index) > 0 {
+                return Err(record(SectionId::Symbols, index, "open array's type"));
             }
             if symbol.parent != NONE && symbol.parent >= symbols.len() {
                 return Err(record(SectionId::Symbols, index, "parent outside SYMBOLS"));
@@ -1192,7 +1168,7 @@ impl<'a> Image<'a> {
     /// globals, retain or instance area (specification 44 §5.10).
     fn check_retain(&self) -> Result<(), ImageError> {
         let retain = self.table::<RetainRecord>()?;
-        let types = self.table::<TypeRecord>()?;
+        let types = Types::of(self).map_err(|_| ImageError::Table(SectionId::Types))?;
         for (index, retained) in (0u32..).zip(retain.iter()) {
             if self.string(retained.key).is_none() {
                 return Err(record(
@@ -1201,9 +1177,12 @@ impl<'a> Image<'a> {
                     "key outside the string pool",
                 ));
             }
-            let Some(ty) = types.get(retained.type_index) else {
+            let Some(ty) = types.find(retained.type_index) else {
                 return Err(record(SectionId::Retain, index, "type outside TYPES"));
             };
+            if types.open_rank(retained.type_index) > 0 {
+                return Err(record(SectionId::Retain, index, "open array's type"));
+            }
             let area = u8::try_from(retained.area)
                 .ok()
                 .filter(|area| {
@@ -1237,3 +1216,7 @@ fn record(section: SectionId, index: u32, reason: &'static str) -> ImageError {
 
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+pub(in crate::native) use families::tests::{Library, LibraryType};
+#[cfg(test)]
+pub(in crate::native) use tests::sample_with_library;

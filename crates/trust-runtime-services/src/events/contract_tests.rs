@@ -7,7 +7,7 @@ use alloc::vec::Vec;
 
 use serde_json::json;
 use trust_runtime_core::error::{ExecutionLimitKind, RuntimeError};
-use trust_runtime_core::fault::FaultSite;
+use trust_runtime_core::fault::{FaultSite, Misuse};
 use trust_runtime_core::memory::Generation;
 use trust_runtime_core::value::Duration;
 
@@ -407,6 +407,44 @@ fn a_rust_fault_replies_with_its_number_and_its_two_numbers() {
             .result
             .expect("events tail result"),
         json!({"events": [{"type": "fault", "error": text, "time_ns": 2_320_000_000_i64}]}),
+        "the events.tail reply"
+    );
+}
+
+/// Spec 44 NX-32 and spec 34 MEM-05: the record of a misuse of the kernel's functions keeps the
+/// function, the argument and its value, and every reply names them: `write` (3) with the member
+/// number 7 (argument 2). It would catch a record that keeps only the stable code, which sends the
+/// library's author to no function at all, and one that loses or swaps a number.
+#[test]
+fn a_misuse_of_the_kernels_functions_replies_with_the_function_and_the_argument() {
+    use crate::status::{events_tail, faults};
+    use crate::tests::fake_host::FakeHost;
+
+    let error = RuntimeError::LibraryMisuse(Misuse {
+        function: 3,
+        argument: 2,
+        value: 7,
+    });
+    let event = fault_at(&error, Duration::from_millis(20));
+    let expected = json!({
+        "type": "fault",
+        "error": "library code misused write: argument 2 is 7",
+        "time_ns": 20_000_000_i64,
+    });
+    assert_eq!(runtime_event_to_json(event.clone()), expected);
+
+    let host = FakeHost::running();
+    host.events.borrow_mut().push_back(event);
+    assert_eq!(
+        faults(1, None, &host).result.expect("faults result"),
+        json!({"faults": [expected]}),
+        "the faults reply"
+    );
+    assert_eq!(
+        events_tail(1, None, &host)
+            .result
+            .expect("events tail result"),
+        json!({"events": [expected]}),
         "the events.tail reply"
     );
 }

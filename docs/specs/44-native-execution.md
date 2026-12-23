@@ -1,6 +1,6 @@
 # 44 — Native execution: compiled programs and the kernel
 
-- **Status:** 0.89 (0.1 approved by the owner on 22 October 2026, "implement the checklist"; 0.2 to
+- **Status:** 0.93 (0.1 approved by the owner on 22 October 2026, "implement the checklist"; 0.2 to
   0.9 make exact what the implementation of milestones M1 and M2 decided within that design,
   Appendix B; the kernel interface version 2 of 0.7 approved by the owner on 23 October 2026; the
   release images of 0.10 and the M5 request context chosen by the owner on 23 October 2026; the
@@ -776,6 +776,34 @@ base's record under its own name (specification 02 §3.2); an open array (`ARRAY
 sentinel bounds `(0, i64::MAX)` in each dimension, and a reference or a pointer to one takes 16 + 16
 × rank bytes, the bounds of the array it names after the reference (§7.3). The table carries
 enough for a tool to format and write any variable without the sources.
+
+Step 5 of §10.2 checks the table once, record by record and without allocating, so that what reads
+an admitted image's types afterwards meets no record that it cannot read. A refusal names the record
+(`image TYPES record <n>: <reason>`). It checks that:
+
+- the kind is one of those above, the name 0 or a string of the pool, and the detail lies whole
+  inside the section;
+- a type takes the bytes of its kind, so that a value is read where it lies and no further: an
+  elementary type those of its range, where the count of a `BOOL` is at most 8; a subrange those of
+  its base, and an enumeration 1, 2, 4 or 8; a string at least 2 and its capacity, a wide string at
+  least 2 and twice its capacity; an interface 16; and a reference or a pointer 16, and 16 more for
+  each dimension of an open array that it names (§7.3);
+- the name of each member, value and interface is a string of the pool, and the type of each member
+  and element, the base of each alias and the target of each reference and pointer is a type of the
+  table;
+- a member, and an alias of a property, lies with its type's bytes inside the bytes of the type that
+  holds it;
+- an array has fewer than 2^32 elements, and they lie inside its bytes. An open array has the
+  sentinel in every dimension and takes no bytes, and only a reference, a pointer or an alias names
+  one: it is the type of no member, of no element and of no variable of `SYMBOLS` or `RETAIN`;
+- an alias takes the bytes of its base, and at most 64 aliases lead from one to a type that is none;
+- the type that a function block or class extends, its aliases resolved, is one that it may extend
+  (specification 04 §5; IEC 61131-3 Tables 40 and 48), a function block or a class for a function
+  block and a class for a class, comes before it in the table, so that no type extends itself, and
+  has no more bytes than it, as its bytes begin with those of the type that it extends.
+
+How deep values nest, which 64 levels bound, and that no type holds itself, are not checked here:
+that takes a walk of the values, not of the table.
 
 ### 5.9 Statement table
 
@@ -2134,19 +2162,22 @@ the order of `FAMILIES`:
 | 4 | Its own type in `TYPES`: its kind's type, or a type derived from it |
 | 4 | The area that holds it: 4 `G`, 5 `R` or 6 `P` (§7.1) |
 | 4 | Its offset in that area |
-| 8 | Reserved, 0 |
+| 4 | The variable that holds it, an index in `SYMBOLS` (§5.7): a program instance's own variable or a global |
+| 4 | Reserved, 0 |
 
 An instance's number is its place among its family's instances, from 0. Every function of this
 section names an instance by its number in the family that calls it.
 
-**The walk.** A family's instances are those that the kernel's walk of the program's instances finds,
-in its order, the walk with which today's engines find their blocks:
-- the program instances in the order of their symbols (§5.7), each with its own variables by area
-  and then by offset; then the globals, by area and then by offset;
-- within a variable, the members of structures and instances in the order of the type table, depth
-  first, and the elements of an array in row-major order, down to the walk's bound of 32 nested
-  levels;
-- an instance of one of the family's kinds is not searched for further instances of the family.
+**The instances and their order.** The build lists for a family every instance of its kinds, and of
+the blocks derived from them, that the program's variables hold: a variable itself, or the part of
+one to which at most 32 steps lead, each into a member of a structure or a block or to an element of
+an array. An instance inside another of the family is not listed: the block that holds it runs it.
+The build refuses an instance of the family that lies deeper, naming it; today's engines leave such a
+block without effect. A derived block may declare a variable with the name of a private one of its
+base (specification 09 §5.4): two instances then have one path, and their links one name, as with
+today's engines. The instances come in the order in which today's engines find their blocks:
+- those of the program instances in the order of their symbols (§5.7), and then those of the globals;
+- those of one program instance, and those of the globals, by area and then by offset.
 
 This order is seen from outside. A family's exchange serves its instances in it, whatever their
 kinds, so blocks whose buffers overlap see each other's bytes as they do today, and a port gives its
@@ -2165,7 +2196,7 @@ of the instance's function table. The kernel fills `LibCx` before each call, wit
 ```rust
 #[repr(C)]
 pub struct LibCx {
-    pub version: u32,           // the interface version the kernel implements, 10
+    pub version: u32,           // the interface version the kernel implements, 11
     pub family: u32,            // the family's index in FAMILIES
     pub part: u32,              // 1 the exchange, 2 the operation, 3 the lifecycle; 4 is kept (NX-31)
     pub call: u32,              // why the kernel calls: NX-26, NX-27 and NX-29
@@ -2189,7 +2220,7 @@ pub struct LibCx {
 }
 #[repr(C)] pub struct ConstArea { pub base: *const u8, pub len: u32 }
 #[repr(C)] pub struct System { pub id: u32, pub version: u32, pub table: *const c_void }
-#[repr(C)] pub struct Buffer { pub id: u32, pub len: u32 }
+#[repr(C)] pub struct Buffer { pub instance: u32, pub member: u32, pub len: u32 }
 #[repr(C)]
 pub struct LibApi {
     pub member: abi_fn!(*mut LibCx, u32, *const u8, u32, *mut u32 => u32),
@@ -2206,10 +2237,10 @@ pub struct LibApi {
 
 | Function | Its arguments after the context | What it does | Who may call it |
 |---|---|---|---|
-| `member` | an instance; a name and its length; where to write the member | Finds a member of the instance's own type by its name, compared without case, among the members that the type table gives that type, those it inherits included, each once (§5.8). A name that begins with `__` is the compiler's and is not found. It writes the member's number, its place in that list, which holds while the program is installed; 2, none, when there is no such member | the exchange |
+| `member` | an instance; a name and its length; where to write the member | Finds a member of the instance's own type by its name, compared without case, among the members that the type table gives that type, those it inherits included, each once (§5.8), the first of two with one name, which is its base's. A name that begins with `__`, such as `__CLASS`, is the compiler's: it is not found, and its number is no member to the functions below, so that library code cannot make an object one of another class. A property's alias is no member. It writes the member's number, its place in that list from 0, which holds while the program is installed; 2, none, when there is no such member | the exchange |
 | `read` | an instance; a member; where to write and the length | Copies the member's bytes; the length is the member's size, as a trace records the member (specification 48 Appendix C.6) | the exchange |
 | `write` | an instance; a member; the bytes and their length | Writes a member that is neither an input, an in-out member nor a constant (NX-26) | the exchange |
-| `buffer` | an instance; an in-out member; where to write the `Buffer` | Checks the variable that the member's reference names (NX-26) | the exchange |
+| `buffer` | an instance; an in-out member `ARRAY[*] OF BYTE`; where to write the `Buffer` | Checks the variable that the member's reference names (NX-26) | the exchange |
 | `buffer_read`, `buffer_write` | a `Buffer` of this call; an offset in it; the bytes and their length | Reads or writes that many bytes from the offset; a `buffer_write` is recorded (NX-26) | the exchange |
 | `stage` | an instance, or `0xFFFF_FFFF` for the family; a form; the record and its length | Stages a record (NX-28) | the exchange; the lifecycle's Stop and Retire |
 | `continues` | an instance; where to write | Writes the number of the running program's instance that the instance continues after an online change (NX-29); 2, none, for an instance that continues none | the exchange; the lifecycle's Convert |
@@ -2231,11 +2262,29 @@ pub struct LibApi {
 - **Misuse:** `0xFFFF_FFFF` means misuse and nothing else. It answers a call that only faulty library
   code makes: one that names an instance, a member, a form, a `Buffer` or a handle that the calling
   family or call does not have (a record of form 4 excepted, NX-30); gives a length other than the member's, or bytes past a `Buffer`'s
-  end; writes an input, an in-out member or a constant; calls a function that its part may not call
+  end; writes an input, an in-out member or a constant; asks for the buffer of a member that is no
+  in-out `ARRAY[*] OF BYTE`; calls a function that its part may not call
   (the table above); stages a record that its form refuses or that does not fit its
-  queue (NX-28); or passes a null pointer with a length that is not 0. The kernel then ends the
+  queue (NX-28); or passes a null pointer, other than one with a length of 0. The kernel then ends the
   entry's call with the fault `ModuleInternal`, whatever the entry returns, its detail naming the
-  function and the argument (NX-32).
+  function and the argument (NX-32). A call after the first misuse does nothing and is misuse too,
+  so the first one is reported.
+- **The detail of a misuse** tells the library's author which call to correct, in three numbers:
+  1. the function: its place in `LibApi`, from 1 (`member` 1, `read` 2, `write` 3, `buffer` 4,
+     `buffer_read` 5, `buffer_write` 6, `stage` 7, `continues` 8, `answer` 9); for a function of a
+     system family, the family's id times 65,536 plus the function's place in the family's table,
+     from 1;
+  2. the wrong argument: its place after the context, from 1; 0 when the part may not call the
+     function;
+  3. that argument's value when it is a number (an instance, a member, a form, an offset or a
+     length) or a `Buffer`, whose member's number it is; 0 for another pointer.
+
+  The kernel checks first whether the part may call the function, and then the arguments in their
+  order, so the first wrong one is named. A null pointer is the pointer's argument. A length that is
+  not the member's, that passes a `Buffer`'s end, that a record's form does not have, or for which
+  the queue has no room is the length's; a record whose bytes its form refuses is the record's. The
+  fault concerns the instance that the call names, when the family has it, and none otherwise
+  (NX-32).
 - **Pointers:** a pointer with a length of 0 may be null, and the kernel reads and writes nothing
   through it. What the kernel gives in `LibCx` (the context, `kinds`, `state`, `previous`, `request`
   and the tables) is valid during the call only, and library code keeps no pointer past it. Library
@@ -2274,16 +2323,19 @@ in form 4, is misuse. The exchange works on the blocks only through
   in-out member or a constant. When it changes the member's bytes, the kernel records the change
   while a trace records (specification 48 RU-59): a change of kind 1 from source 8, with the
   member's path, its type's name and its bytes. A write that leaves the bytes as they were is not
-  recorded (specification 49 §11).
+  recorded (specification 49 §11). A `TIME` that the member's address cannot hold (§5.6) is not
+  written: the member takes the address's value again, as when a client writes one (§13.3).
 - **Buffers.** `buffer` reads the reference that an in-out member holds and checks it as today's
   runtime does (specification 49 §2 item 5), in this order: 8 when it is `NULL`, 9 when it names no
-  variable, 10 when it carries another generation than this program's references (§7.3), 11 when
-  its variable lies in an area whose variables keep no value between the scans (any but `M`, `G`,
-  `R` and `P`), and 12 when its extent does not lie inside its area. `NoBuffer`'s texts for them are
-  the library's (specification 49 §7). A reference that passes gives a `Buffer`: a number valid in
-  that call and the length of the variable in bytes. The kernel keeps what the reference names: the
-  variable and its extent, which may be an element of an array or a member (`P1.Rx`,
-  `P1.Frame.Data`, `P1.Rows[2]`).
+  variable, 11 when its variable lies in an area whose variables keep no value between the scans (any
+  but `M`, `G`, `R` and `P`), 10 when it carries another generation than this program's references
+  (§7.3), and 12 when its extent does not lie inside its area. The area comes before the generation,
+  as a reference to a call's own variable has a number in place of one (§7.3). `NoBuffer`'s texts for
+  them are the library's (specification 49 §7). A reference that passes gives a `Buffer`, valid in that call:
+  the instance, the member and the length in bytes of the variable that the reference names, which
+  may be an element of an array or a member (`P1.Rx`, `P1.Frame.Data`, `P1.Rows[2]`). `buffer_read`
+  and `buffer_write` check the reference again, and a `Buffer` that then fails, or has another
+  length, is one that the call does not have (NX-25).
 - **Bytes.** Each `buffer_write` of at least one byte is one change of kind 8 from source 8, in the
   order of the calls: the path and the type's name of the variable that the reference names, the
   offset of the first byte written, and the bytes. A write of no bytes records nothing.
@@ -2340,7 +2392,8 @@ engine keeps its connections through them (specification 49 §4 item 7).
   records, with its pieces' own times and its order among the events, as that step specifies
   (specification 52 RC-14).
 - **The queue:** the kernel keeps a family's records in its staging queue in the order they were
-  staged, each taking its length rounded up to 8, and 8 bytes more. The build sizes each family's queue, from the
+  staged, each taking its length rounded up to 8, and 8 bytes more, which hold its instance, its form
+  (4 bits) and its length (28 bits). The build sizes each family's queue, from the
   program's instances and what its library declares, for the most that one exchange point stages,
   also when it faults, together with every Retire call and the Stop that may follow it while
   an online change is prepared (NX-29); Stop does not stage again the last records of an instance
@@ -2513,6 +2566,11 @@ lifecycle call outside an online change is the program's fault (specification 11
   operation's held fault or a fault in Stop, is recorded as an event and changes nothing else: the
   root fault stays (specification 34 STATE-08). Of several faults of operations that one quiescing
   holds, the first raised is the program's.
+- **A misuse** (NX-25) is the runtime error `LibraryMisuse` with the three numbers of its detail, and
+  the stable code `runtime_library_misuse`: `library code misused <function>: argument <n> is <value>`,
+  or `library code called <function>, which its part may not call` for argument 0. The function is
+  named as in `LibApi`; one of a system family by its two numbers, `<id>.<place>`. A `ModuleInternal`
+  that compiled code of the project raises stays an invalid execution state (Appendix A).
 - **The report:** the runtime's fault record keeps, as the fault's site, the family, the part and
   the instance in place of a statement and its POU (specification 34 MEM-05). Specification 11's
   fault entry names them as `"library"`, `"family"` and `"part"` (`exchange`, `operation` or
@@ -2579,19 +2637,29 @@ lifecycle call outside an online change is the program's fault (specification 11
 - **Each family:** its library's name and its own name are strings of the pool that are not empty,
   and no other family has the same two; its alignment is 1, 2, 4 or 8; its field kept for the diagnosis is 0; the
   oldest version that it
-  converts from is below its own, or `0xFFFF_FFFF`; its largest record is at least 1 byte, and its
+  converts from is below its own, or `0xFFFF_FFFF`; its largest record is 1 to `0x0FFF_FFFF` bytes, and its
   queue holds at least that record rounded up to 8, and 8 bytes more; the ranges of its kinds and its
   instances follow the previous family's, from the first record of their tables to the last,
   without a gap.
 - **Each kind:** its family is the one whose range holds it; its type is a function block type of
-  `TYPES` that no other kind has and that derives from no other kind's type; its reserved bytes are 0.
+  `TYPES` that no other kind has and that derives from no other kind's type, and has at least 1
+  byte, so that no two instances lie at one place; its reserved bytes are 0.
 - **Each instance:** its family is the one whose range holds it; its kind is below the family's
   number of kinds; its path is a string of the pool that is not empty; its type is its kind's type or
   one derived from it; its area is 4, 5 or 6, and its offset plus the size of its type lies inside
   that area; its reserved bytes are 0.
-- **The walk:** the kernel walks the program's instances (NX-24) and finds, for each family, exactly
-  its instances, in their order, each at its path, area and offset, with its type, and of the kind
-  whose type it is or derives from.
+- **Each instance's place:** its variable is a program instance's own variable or a global. Its path
+  is that variable's name and then at most 32 steps, `.` and a member's name or `[i,j]` and an
+  element's indices in decimal, which lead through `TYPES` to the record's area, offset and type; a
+  hidden member (`__BASE`) and a property's alias are no steps, and of two members with one name the
+  step is the one whose bytes hold the instance. This check reads the types on the
+  path and no other value of the program, so its work grows with the tables and not with the
+  program's arrays (specification 34 LOAD-04).
+- **Their order:** an instance comes after the one before it in its family in NX-24's order, and when
+  one program instance, or the globals, hold both in one area, at or after its last byte. So no
+  variable has one listed twice or inside another. That two variables share no bytes, and that no
+  instance is left out, is the build's part: the kernel does not serve a block that is not listed,
+  and nothing else depends on it.
 - **The sizes:** the library area's bytes, computed as NX-23 says, fit in 32 bits.
 
 Step 6 counts the library area in the memory figure (§10.4).
@@ -2663,9 +2731,9 @@ Before an image runs, on every device, in this order, and the first failure name
    alignment, `SIGN` last.
 4. The signature (§5.11) against the device's trusted keys.
 5. Every offset in every table inside its section or area; every entry offset inside `CODE`; every
-   array type's dimensions inside `TYPES`, each lower bound at most its upper bound and at most
-   `i64::MAX` below it, as an open array's sentinel is (`image TYPES record <n>: array bounds out of
-   order or too wide`); every symbol's offset + size inside its area; every task's programs existing; every I/O binding inside
+   type as §5.8 has it, an array's bounds among them, each lower bound at most its upper bound and at
+   most `i64::MAX` below it, as an open array's sentinel is (`image TYPES record <n>: array bounds out
+   of order or too wide`); every symbol's offset + size inside its area; every task's programs existing; every I/O binding inside
    its process image, its byte and width inside the input, output or marker area the area table
    sizes (`I/O binding <n> lies outside its process image`); every retain record inside `R`; every
    crate's name and version a string of the pool that is not empty, its source 1, 2 or 3, the last
@@ -2701,9 +2769,12 @@ Before an image runs, on every device, in this order, and the first failure name
 The checks read the image where it lies and allocate nothing beyond a few records; on the C6 they
 take the mapped slot. An image that passes is "admitted"; nothing of it is copied to RAM except
 `INIT` into the areas at start and, on a device that runs its module from RAM, the module (§10.3).
-The program store's check of an install runs steps 2 to 6 in place of the dry-run preparation of
-STBC, against the device's descriptor (`DeviceDescriptor::native`) and its trusted keys; step 7 comes
-with the retain map (milestone M2).
+The program store's check of an install runs steps 2 to 7 in this order, against the device's
+descriptor (`DeviceDescriptor::native`) and its trusted keys. A path that reads an image before it
+admits it refuses one that it cannot read with the reason of steps 2 and 3, the header's first: a
+start, which compares the resource that the program declares with the computer's (specification 10
+§4.7), and the deployment through the web interface, which reads the program's variables for the HMI
+(specification 39 §16.4 item 6).
 
 ### 10.3 Mapping the code
 
@@ -3352,7 +3423,9 @@ finds no depth left, §6.4) is reported as the runtime error `CallDepthExceeded`
 `call depth exceeded`, stable code `vm_call_stack_overflow`. 20 `RustFault` (a Rust POU's own
 fault, specification 48 RU-14: the number the POU chose and two numbers of detail) is reported as
 the runtime error `RustFault`, `Rust fault <number> (<first>, <second>)`, stable code
-`runtime_rust_fault`; it came with the kernel interface version 6.
+`runtime_rust_fault`; it came with the kernel interface version 6. 16 `ModuleInternal` that ends a
+call of library code by a misuse is reported as the runtime error `LibraryMisuse`, stable code
+`runtime_library_misuse` (§8.11 NX-32).
 
 ## Appendix B — Revision history
 
@@ -3427,6 +3500,10 @@ the runtime error `RustFault`, `Rust fault <number> (<first>, <second>)`, stable
 | 0.87 | 22 December 2026 | §13.3: the forces are applied once more after the runtime's links have written what they received into the program, before its tasks run, so that a force holds over a link as it holds over a physical input (specification 10 §4.7, step 2: the runtime's inputs, then the forces). Before, the links wrote after the forces: every tool showed the forced value of an MQTT tag, of an ADS, OPC UA, S7 or EtherNet/IP point or of an output of a block of the Comm library, while the program ran on the link's. |
 | 0.88 | 22 December 2026 | §5.12: the crate table lists the crates of the selected libraries too, and an image has one whenever the project or a library it selects has a crate; the checksums come from the build's lock of specification 48 RU-92. |
 | 0.89 | 22 December 2026 | §5.15 `NEEDS` (section 23): the system families that the module's library code calls, signed with it; §10.2 step 5 checks them on every image against the device's components and the deployment record's section 11, and the wall clock against the header's flag (specification 52 RC-42, step 2, decided under the owner's delegation of 18 December). |
+| 0.90 | 22 December 2026 | §5.8, §10.2 step 5: the type table is checked whole, each record once and without allocating: its kind, its names and types, its members and elements inside its bytes, an open array only behind a reference, at most 64 aliases, and what a block extends before it in the table. The check had read only names, the start of a detail and array bounds, so that a tool could meet a record that it could not read. The build refuses an array of 2^32 or more elements without bytes. |
+| 0.91 | 22 December 2026 | §8.11 NX-24, NX-34: an instance's record names the variable that holds it, and step 5 follows its path from there to its area, offset and type, instead of a walk of all the program's values, whose work a few bytes of an image could make endless. The build lists the instances in the same order as before, and refuses one deeper than 32 levels. §5.8: a type takes the bytes of its kind, and an open array is the type of no variable; an online change had checked the bytes for itself. |
+| 0.92 | 22 December 2026 | §10.2: a path that reads an image before it admits it refuses one that it cannot read with the reason of steps 2 and 3, the header's first, so that a program of another release says to rebuild the project, and not that this runtime does not know a section; an install runs steps 2 to 7 in this order on every runtime, and so compares the retained values last. |
+| 0.93 | 22 December 2026 | §8.11 NX-25, NX-32: the detail of a misuse names the function, the argument and its value, and the first one is reported, as the runtime error `LibraryMisuse` with the stable code `runtime_library_misuse`. Before, the text said only that the detail names the function and the argument, and the fault would have reached the user as an invalid execution state. NX-26: `buffer` checks the area before the generation, as today's runtime does since interface version 10, so that a buffer in a call's own variable is not reported as another program's; a number of the compiler's own members, such as `__CLASS`, is no member; a `Buffer` names its instance and member instead of a number that the kernel would have to look up, and each use checks the reference again; it takes an in-out `ARRAY[*] OF BYTE` only. A `TIME` that a member's address cannot hold is not written. NX-28, NX-34: a staged record holds at most 28 bits of bytes (`0x0FFF_FFFF`), which leaves its form room beside its length. |
 | 0.42 | 6 November 2026 | A recursive call that finds no depth left is reported as the runtime error `CallDepthExceeded`, `call depth exceeded`, with its stable code `vm_call_stack_overflow` (§6.4, Appendix A). Before, the kernel reported it through the bytecode engine's fault type, which the deletion of the engine (0.22) had left with this one fault and a text for the others, `invalid bytecode '<detail>'`, that nothing produced any more. The error's text and stable code are unchanged (checklist G61). |
 | 0.41 | 6 November 2026 | Round 2 of the CODESYS vendor conversions of specification 07 §2.10 (`docs/IEC_DEVIATIONS.md` DEV-045), which the type checker accepts under the CODESYS rules, compiled (§6.8): an integer (its low-order 32 bits) and a real to a `TIME` as a count of milliseconds, a `DWORD` to a time of day, and a text to an integer or a bit string by the vendor's parse. The build refused the first three, and parsed a text by the IEC rules. And a `TIME` or an `LTIME` as text, the vendor's text measured on a PFC200 (`T#1s500ms`), which the build refused (NX-09). |
 | 0.40 | 6 November 2026 | The CODESYS vendor conversions of specification 07 §2.4 and §2.7 (`docs/IEC_DEVIATIONS.md` DEV-036), which the type checker accepted under the CODESYS rules since 31 October 2026, compiled (§6.8): a duration to an integer, a time of day to a `DWORD`, a `BOOL` and an enumerated value as text. The build refused the first three, and spelled an enumerated value as its number. `TO_STRING` of a duration stays refused (NX-09) until the vendor's text is measured. |
