@@ -54,6 +54,12 @@ entry!(dividing_by_zero, |cx, _| Err(fault(
     0
 )));
 
+// What the platform gives a call that reached the end of its stack, whose record holds another fault.
+entry!(overflowing, |cx, _| {
+    let _ = fault(cx, FaultCode::DivisionByZero, 7, 0, 0);
+    Err(fault(cx, FaultCode::StackOverflow, 0, 0, 0))
+});
+
 entry!(nothing, |_, _| Ok(()));
 
 // The program `MAIN` of the interval tests: byte 2 is the interval its activation reads, in ms.
@@ -87,7 +93,8 @@ entry!(recursing, |cx, areas| {
 });
 
 /// The module of the tests: code offset 0 counts, 16 divides by zero, 32 does nothing, 48 recurses,
-/// 56 reads its task's interval, 60 counts and keeps the time of its activation.
+/// 56 reads its task's interval, 60 counts and keeps the time of its activation, 64 ends with
+/// `StackOverflow`.
 struct StandIn;
 
 impl ModuleCode for StandIn {
@@ -99,6 +106,7 @@ impl ModuleCode for StandIn {
             48 => Some(Entry::from_fn(recursing)),
             56 => Some(Entry::from_fn(reading_interval)),
             60 => Some(Entry::from_fn(timing)),
+            64 => Some(Entry::from_fn(overflowing)),
             _ => None,
         }
     }
@@ -767,6 +775,31 @@ fn a_module_fault_ends_the_scan() {
     assert_eq!(result, Err(RuntimeError::DivisionByZero));
     assert_eq!(program.outputs[0], 0xAA);
     assert_eq!(program.last_fault().detail[0], 7);
+}
+
+/// A scan whose program reached the end of its stack ends with the runtime's error for it, which names no
+/// statement: the kernel found it after the call (specification 44 §8.5, Appendix A). Catches the text of
+/// a damaged image, "admitted execution metadata is inconsistent", and a fault at the statement of an
+/// earlier one.
+#[test]
+fn a_program_that_reached_the_end_of_its_stack_ends_the_scan_with_the_error_for_it() {
+    let device = device();
+    let bytes = image(64, 100, 1000, device.target);
+    let image = admit(&bytes, &device).unwrap();
+    let mut program = NativeProgram::new(image, StandIn, &device, &WITHOUT_DEBUGGER).unwrap();
+    program.cold_start(Duration::ZERO).unwrap();
+    let ended = program.scan(Duration::from_nanos(10 * MS), &mut NoHooks);
+    let error = ended.expect_err("the scan ends with the fault");
+    assert_eq!(error, crate::error::RuntimeError::StackOverflow);
+    assert_eq!(
+        error.to_string(),
+        "the program used more stack than the device gives it"
+    );
+    assert_eq!(error.stable_code().as_str(), "runtime_stack_overflow");
+    assert_eq!(
+        program.raised_fault(),
+        crate::native::fault_place::RaisedFault::None
+    );
 }
 
 /// A recursion takes the call depth the task stack holds beyond the stack bound (specification 44

@@ -553,6 +553,9 @@ fn fixed_message(code: StableErrorCode) -> &'static str {
         StableErrorCode::RuntimeWatchdogTimeout => "watchdog timeout",
         StableErrorCode::RuntimeExecutionTimeout => "execution timed out",
         StableErrorCode::VmCallStackOverflow => "call depth exceeded",
+        StableErrorCode::RuntimeStackOverflow => {
+            "the program used more stack than the device gives it"
+        }
         StableErrorCode::RuntimeStringCapacityExceeded => {
             "string result longer than the maximum of 65535"
         }

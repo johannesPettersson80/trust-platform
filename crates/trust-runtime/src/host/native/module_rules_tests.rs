@@ -245,7 +245,11 @@ fn a_refusal_names_the_library_whose_code_breaks_a_rule() {
         ],
         &[(0, 0), (1, 1), (0, 2), (1, 2)],
     );
-    let refused = check(statics.to_vec(), &calls, rust)
+    let written = WritableData {
+        statics: statics.to_vec(),
+        addresses: false,
+    };
+    let refused = check(written, &calls, None, rust)
         .expect_err("the module breaks the rules")
         .to_string();
     let lines: Vec<&str> = refused.lines().skip(1).collect();

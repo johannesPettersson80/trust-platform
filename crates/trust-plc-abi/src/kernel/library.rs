@@ -10,7 +10,7 @@ use core::ptr::NonNull;
 
 use super::empty_base;
 use crate::library::{result, Buffer, ConstArea, LibApi, LibCx, LibEntryFn, NO_INSTANCE};
-use crate::{Area, FaultRecord, INTERFACE_VERSION};
+use crate::{Area, FaultCode, FaultRecord, INTERFACE_VERSION};
 
 /// The kernel's side of [`LibApi`]: each method is the function of its name, and gives its
 /// [`result`]. `None` stands for a null pointer that the call may not pass.
@@ -65,12 +65,20 @@ impl LibEntry {
     }
 
     /// Calls the entry with `sink` behind `cx.kernel` for the length of the call, where the
-    /// functions of [`LIBRARY_API`] find it, and returns 0 or the code of the fault it ended with.
+    /// functions of [`LIBRARY_API`] find it, and returns 0 or the code of the fault it ended with, as
+    /// [`super::Entry::call`] does.
     pub fn call(self, cx: &mut LibCx, sink: &mut dyn LibrarySink) -> u32 {
         let mut sink: &mut dyn LibrarySink = sink;
         cx.kernel = (&raw mut sink).cast::<c_void>();
-        let code = (self.0)(cx);
+        let code = super::stack::watched(|| (self.0)(cx));
         cx.kernel = core::ptr::null_mut();
+        if code == FaultCode::StackOverflow as u32 {
+            // The kernel found it after the call: no instance raised it.
+            cx.fault = FaultRecord {
+                stmt: NO_INSTANCE,
+                ..FaultRecord::default()
+            };
+        }
         code
     }
 }

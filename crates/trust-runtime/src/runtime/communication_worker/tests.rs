@@ -151,6 +151,37 @@ fn a_call_that_returns_late_is_the_watchdogs_fault() {
     assert_eq!(faults(None), []);
 }
 
+/// An operation that uses the worker's stack of 2 MiB down to the 128 KiB that stay free below its end.
+struct Deep;
+
+impl StandIn for Deep {
+    fn call(_: &mut LibCx) -> u32 {
+        trust_test_support::stack::use_stack((2 << 20) - 128 * 1024);
+        0
+    }
+}
+
+/// NX-33: the worker checks the end of its stack after every call, so an operation that reached it is a
+/// fault of its family, `StackOverflow` (14), which the next exchange point raises. Catches a worker
+/// whose stack has no end that is checked.
+#[test]
+fn an_operation_that_reaches_the_end_of_the_workers_stack_is_a_fault() {
+    let (worker, mut program, _) = program(&["deep"]);
+    program.run(library(&[LibEntry::standing_in::<Deep>()]));
+    wait_until("the call ends", || worker.shared().lock().running.is_none());
+
+    let overflow = FamilyFault {
+        family: 0,
+        part: trust_runtime_core::fault::LibraryPart::Operation,
+        fault: LibraryFault {
+            instance: None,
+            code: 14,
+            error: RuntimeError::StackOverflow,
+        },
+    };
+    assert_eq!(program.quiesce().held_faults(), [overflow]);
+}
+
 gated!(Stuck, STUCK);
 gated!(Other, OTHER);
 

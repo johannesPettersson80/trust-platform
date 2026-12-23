@@ -198,8 +198,8 @@ what breaks it:
   use a `match` or a generic parameter there, which names the function that is meant.
 - **No constant that holds addresses.** A device places a program where it has room, so a table of texts
   (`const NAMES: [&str; 4]`), a table of functions, a `&dyn` value and the `write!` macro are refused:
-  each of them keeps addresses in the program. The build names the POU that uses one. Choose the text or
-  the function with a `match` instead:
+  each of them keeps addresses in the program. The build names the POU that uses one. Only a program for
+  the browser may hold such tables. Choose the text or the function with a `match` instead:
 
     ```rust
     let name = match step {

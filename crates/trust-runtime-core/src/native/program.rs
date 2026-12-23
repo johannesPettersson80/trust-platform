@@ -1286,10 +1286,10 @@ pub fn fault_error(record: &FaultRecord, code: u32, budget: u32) -> RuntimeError
             first: b,
             second: c,
         },
-        Some(
-            FaultCode::StackOverflow | FaultCode::MemoryProtection | FaultCode::ModuleInternal,
-        )
-        | None => RuntimeError::InvalidExecutionState,
+        Some(FaultCode::StackOverflow) => RuntimeError::StackOverflow,
+        Some(FaultCode::MemoryProtection | FaultCode::ModuleInternal) | None => {
+            RuntimeError::InvalidExecutionState
+        }
     }
 }
 

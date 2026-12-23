@@ -179,6 +179,11 @@ pub enum RuntimeError {
     #[error("call depth exceeded")]
     CallDepthExceeded,
 
+    /// A call of the program or of its library code reached the end of the stack that the device runs it
+    /// on (specification 44 §8.5, Appendix A).
+    #[error("the program used more stack than the device gives it")]
+    StackOverflow,
+
     /// A Rust POU's own fault (specification 48 RU-14, specification 44 Appendix A): the number the
     /// POU chose and its two numbers of detail.
     #[error("Rust fault {number} ({first}, {second})")]
@@ -358,6 +363,7 @@ impl RuntimeError {
             Self::IoFreshness(_) => StableErrorCode::RuntimeIoFreshness,
             Self::InitFailed { .. } => StableErrorCode::RuntimeInitFailed,
             Self::CallDepthExceeded => StableErrorCode::VmCallStackOverflow,
+            Self::StackOverflow => StableErrorCode::RuntimeStackOverflow,
             Self::RustFault { .. } => StableErrorCode::RuntimeRustFault,
             Self::LibraryMisuse(_) => StableErrorCode::RuntimeLibraryMisuse,
             Self::ThreadSpawn(_) => StableErrorCode::RuntimeThreadSpawn,

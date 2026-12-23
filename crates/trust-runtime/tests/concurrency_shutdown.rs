@@ -395,6 +395,48 @@ fn thread_init_hook_runs_on_the_scan_thread_before_the_first_cycle() {
     );
 }
 
+/// An entry point that uses the scan thread's stack of 2 MiB down to the 128 KiB that stay free below its
+/// end, and returns no fault.
+#[cfg(target_arch = "x86_64")]
+extern "sysv64" fn deep(_: *mut trust_plc_abi::Cx) -> u32 {
+    trust_test_support::stack::use_stack((2 << 20) - 128 * 1024);
+    0
+}
+
+/// As above, in the calling convention of the other targets.
+#[cfg(not(target_arch = "x86_64"))]
+extern "C" fn deep(_: *mut trust_plc_abi::Cx) -> u32 {
+    trust_test_support::stack::use_stack((2 << 20) - 128 * 1024);
+    0
+}
+
+#[test]
+fn the_scan_thread_checks_the_end_of_its_stack_after_a_call() {
+    // Specification 44 §8.5: a call of a program that reaches the end of the scan thread's stack ends with
+    // `StackOverflow`, 14, whatever it returned. Catches a scan thread whose stack has no end that is
+    // checked.
+    let code = Arc::new(AtomicUsize::new(0));
+    let hook_code = Arc::clone(&code);
+    let hook: Arc<dyn Fn() -> Result<(), RuntimeError> + Send + Sync> =
+        Arc::new(move || -> Result<(), RuntimeError> {
+            let mut cx = trust_plc_abi::Cx::new(&trust_plc_abi::kernel::WITHOUT_DEBUGGER);
+            let ended = trust_plc_abi::kernel::Entry::from_fn(deep).call(&mut cx);
+            hook_code.store(ended as usize, Ordering::SeqCst);
+            Ok(())
+        });
+    let runner = ResourceRunner::new(
+        one_input_runtime(),
+        StdClock::new(),
+        Duration::from_millis(1),
+    );
+    let handle = runner
+        .with_thread_init_hook(hook)
+        .spawn("deep-call")
+        .expect("spawn resource");
+    stop_and_join(handle);
+    assert_eq!(code.load(Ordering::SeqCst), 14);
+}
+
 #[test]
 fn a_failing_thread_init_hook_refuses_the_start_before_any_cycle() {
     let reads = Arc::new(AtomicUsize::new(0));

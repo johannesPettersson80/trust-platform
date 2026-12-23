@@ -71,7 +71,7 @@ pub enum FaultCode {
     NonFiniteValue = 12,
     /// The activation used up its statement budget (specification 44 §8.4).
     InfiniteLoop = 13,
-    /// The task stack reached its margin (specification 44 §8.5).
+    /// The call reached the end of its stack (specification 44 §8.5): `runtime_stack_overflow`.
     StackOverflow = 14,
     /// The CPU's memory protection stopped an access (specification 44 §10.5).
     MemoryProtection = 15,

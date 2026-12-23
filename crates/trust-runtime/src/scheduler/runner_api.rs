@@ -405,28 +405,25 @@ impl<C: Clock + Clone> ResourceRunner<C> {
         let supervision_thread = supervision.clone();
 
         let (id_tx, id_rx) = std::sync::mpsc::channel();
-        let builder = thread::Builder::new()
-            .name(name.into())
-            .stack_size(SCAN_THREAD_STACK_BYTES);
         let thread_init_hook = runner.thread_init_hook.clone();
-        let join = builder
-            .spawn(move || {
-                run_guarded_resource_thread(
-                    thread_init_hook,
-                    id_tx,
-                    state_thread.clone(),
-                    last_error_thread.clone(),
-                    move || {
-                        run_resource_loop(
-                            runner,
-                            stop_thread,
-                            state_thread,
-                            last_error_thread,
-                            supervision_thread,
-                        );
-                    },
-                );
-            })
+        let scan = move || {
+            run_guarded_resource_thread(
+                thread_init_hook,
+                id_tx,
+                state_thread.clone(),
+                last_error_thread.clone(),
+                move || {
+                    run_resource_loop(
+                        runner,
+                        stop_thread,
+                        state_thread,
+                        last_error_thread,
+                        supervision_thread,
+                    );
+                },
+            );
+        };
+        let join = trust_plc_abi::kernel::spawn_marked(name.into(), SCAN_THREAD_STACK_BYTES, scan)
             .map_err(|err| RuntimeError::ThreadSpawn(err.to_string().into()))?;
 
         let thread_id = match id_rx.recv() {

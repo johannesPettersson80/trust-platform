@@ -86,4 +86,7 @@ pub fn initialize() {
         HEAP.init_program_region(trust_platform_esp32::program_region());
     }
     TargetMemory::new(&HEAP, STACK_WINDOW).paint_inactive_stack();
+    // SAFETY: the window's lowest bytes lie in the main stack, whose deepest path keeps 2 KiB of the
+    // window free (specification 34 MEM-03), and nothing but the stack uses them.
+    unsafe { trust_platform_esp32::mark_stack_end(STACK_WINDOW.bottom()) };
 }

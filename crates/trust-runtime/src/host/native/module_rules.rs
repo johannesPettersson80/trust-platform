@@ -178,7 +178,7 @@ pub(super) fn check_elf(
     rust: RustCode<'_>,
 ) -> Result<(), NativeError> {
     let graph = super::call_graph::read(elf, target, pointer_calls)?;
-    check_data(
+    check(
         writable_data(elf, pointer_calls)?,
         &graph,
         pointer_calls,
@@ -198,26 +198,11 @@ pub(super) fn check_wasm(
     for (raw, section) in pieces.iter().copied().filter_map(wasm_writable) {
         written.note(raw, section, pointer_calls);
     }
-    check_data(written, graph, pointer_calls, rust)
+    check(written, graph, pointer_calls, rust)
 }
 
-/// Refuses a module as [`check`] does, and one whose constants hold addresses.
-fn check_data(
-    written: WritableData,
-    graph: &CallGraph,
-    pointer_calls: Option<&PointerCalls>,
-    rust: RustCode<'_>,
-) -> Result<(), NativeError> {
-    check(written.statics, graph, rust)?;
-    let users = pointer_calls.map(|calls| &calls.address_users);
-    match users.filter(|users| written.addresses && !users.is_empty()) {
-        Some(users) => Err(NativeError::Module(address_refusal(users, rust))),
-        None => Ok(()),
-    }
-}
-
-/// The refusal of a module whose functions `users` use constants with addresses: those of the project
-/// and of the libraries, or of the standard library when no other is among them.
+/// What a module whose functions `users` use constants with addresses breaks of RU-13, a line that names
+/// those of the project and of the libraries, or of the standard library when no other is among them.
 fn address_refusal(users: &BTreeSet<String>, rust: RustCode<'_>) -> String {
     let users: BTreeSet<String> = users.iter().map(|user| demangled(user)).collect();
     let own = |name: &&String| !name.starts_with("core::") && !name.starts_with("alloc::");
@@ -236,12 +221,13 @@ fn address_refusal(users: &BTreeSet<String>, rust: RustCode<'_>) -> String {
     )
 }
 
-/// Refuses a linked module, with the statics `statics` that change and the call graph `graph`,
-/// that can panic or breaks RU-13, RU-17 or RU-18, before it can be written to a program image
-/// (48 RU-45): the CPU's module and the WebAssembly target's alike.
-pub(super) fn check(
-    statics: Vec<(String, String)>,
+/// Refuses a linked module, with the writable data `written` and the call graph `graph`, that can panic
+/// or breaks RU-13, RU-17 or RU-18, before it can be written to a program image (48 RU-45): the CPU's
+/// module and the WebAssembly target's alike.
+fn check(
+    written: WritableData,
     graph: &CallGraph,
+    pointer_calls: Option<&PointerCalls>,
     rust: RustCode<'_>,
 ) -> Result<(), NativeError> {
     let calls = super::panics::panic_calls(graph);
@@ -249,7 +235,13 @@ pub(super) fn check(
         let refusal = super::panics::refusal(&calls, |function| rust.part(function));
         return Err(NativeError::Module(refusal));
     }
-    let broken = refusals(statics, graph, |name| rust.named(name));
+    let users = pointer_calls.map(|calls| &calls.address_users);
+    let users = users.filter(|users| written.addresses && !users.is_empty());
+    let mut broken: Vec<String> = users
+        .map(|users| address_refusal(users, rust))
+        .into_iter()
+        .collect();
+    broken.extend(refusals(written.statics, graph, |name| rust.named(name)));
     if !broken.is_empty() {
         return Err(NativeError::Module(format!(
             "the module breaks the rules of Rust in the scan (specification 48 §9.4):\n  - {}",

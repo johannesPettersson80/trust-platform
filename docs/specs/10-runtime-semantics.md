@@ -3314,7 +3314,8 @@ variants map to `runtime_<variant-name>` in lower snake case, including
 `runtime_index_out_of_bounds`, `runtime_subrange_violation`,
 `runtime_null_reference`, `runtime_for_step_zero`, `runtime_watchdog_timeout`, and
 `runtime_execution_timeout`. A call deeper than the kernel gives an activation keeps
-`vm_call_stack_overflow` (specification 44 §6.4). A Rust POU's own fault is `runtime_rust_fault`,
+`vm_call_stack_overflow` (specification 44 §6.4), and one that reached the end of its stack is
+`runtime_stack_overflow` (specification 44 §8.5). A Rust POU's own fault is `runtime_rust_fault`,
 with the number the POU chose and two numbers of detail (specification 48 RU-14). A call of the kernel
 that only faulty library code makes is `runtime_library_misuse`, with the function, the argument and
 its value (specification 44 NX-32). The codes of the bytecode container and its

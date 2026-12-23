@@ -342,6 +342,10 @@ fn a_fault_event_replies_as_before() {
             "execution timed out: allocation bytes limit 60, used 40, requested 24",
         ),
         (RuntimeError::CallDepthExceeded, "call depth exceeded"),
+        (
+            RuntimeError::StackOverflow,
+            "the program used more stack than the device gives it",
+        ),
     ];
 
     for (error, text) in cases {

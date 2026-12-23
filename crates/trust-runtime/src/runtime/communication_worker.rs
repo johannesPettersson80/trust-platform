@@ -10,6 +10,7 @@ use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 
 use smol_str::SmolStr;
+use trust_plc_abi::kernel::spawn_marked;
 use trust_runtime_core::native::image::{FamilyRecord, Image};
 use trust_runtime_core::native::library_code::{LibraryCode, OperationEnd};
 use trust_runtime_core::ports::MonotonicClock;
@@ -300,10 +301,8 @@ impl CommunicationWorker {
         let mut state = self.shared().lock();
         if !state.started {
             let shared = Arc::clone(self.shared());
-            std::thread::Builder::new()
-                .name("communication-worker".to_string())
-                .stack_size(SCAN_THREAD_STACK_BYTES)
-                .spawn(move || shared.run())
+            let name = "communication-worker".to_string();
+            spawn_marked(name, SCAN_THREAD_STACK_BYTES, move || shared.run())
                 .map_err(|error| RuntimeError::ThreadSpawn(error.to_string().into()))?;
             state.started = true;
         }

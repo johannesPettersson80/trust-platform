@@ -1848,9 +1848,18 @@ MEM-03: the C6's main stack window), with both numbers, and gives each activatio
 stack − bound) / call level, the recursive calls its task stack holds beyond the bound. Where a
 debugger's hold runs the library's operations on the held program's stack (NX-33), their largest
 bound is taken off as well, so that a held recursion leaves them their bytes. A computer's
-kernel gives as its task stack no more than the stack of the thread it runs a module on. The kernel
-fills the stack with a pattern at start and checks the high-water mark after every scan; a mark
-inside the margin is the fault `StackOverflow`. §10.5 adds a hardware guard.
+kernel gives as its task stack no more than the stack of the thread it runs a module on.
+
+The kernel checks after every call of an entry point that the call kept clear of the end of the stack:
+256 bytes there, which the platform painted, must be as they were. On a chip they are the lowest bytes of
+the main stack's window, inside the headroom that its deepest path keeps (specification 34 MEM-03); on a
+computer they lie 128 KiB above the last byte of the 2 MiB of the scan thread, and of the communication
+worker (§8.11 NX-27). A call that wrote into them ends with the fault `StackOverflow`, whatever it
+returned, and the fault policy decides what follows. It names no statement, because the kernel finds it
+after the call. What the kernel itself ran there between two calls is no fault of the program, and a call
+inside another one, as an operation of a library while a debugger holds the program, is judged with the
+outer one. A browser's engine and a computer's guard page end a call that goes beyond the whole stack.
+§10.5 adds a hardware guard.
 
 ### 8.6 Faults
 
@@ -2715,8 +2724,7 @@ lifecycle call outside an online change is the program's fault (specification 11
   the main stack: specification 34 MEM-03), naming both numbers. A chip and a WebAssembly host run
   the operations through a debugger's hold (NX-27), and then on top of the held program: there the
   kernel also refuses a debug image whose program's bound and largest operation bound exceed the
-  stack together. It checks each stack's high-water
-  mark after every call, as after a scan (§8.5).
+  stack together. It checks the end of the stack after every call, as after a program's (§8.5).
 
 **NX-34. The checks.** Step 5 of §10.2 also checks:
 - **The tables:** `FAMILIES`, `KINDS` and `INSTANCES` are present together or absent together. With
@@ -3509,8 +3517,10 @@ specification 10 §10.2 named after it: 1 `DivisionByZero`, 2 `ModuloByZero`, 3 
 `IndexOutOfBounds` (index, lower, upper), 5 `SubrangeViolation` (value, lower, upper), 6
 `NullReference`, 7 `ForStepZero`, 8 `TypeMismatch`, 9 `DateTimeRange`, 10
 `StringCapacityExceeded`, 11 `ReferenceLifetime`, 12 `NonFiniteValue`, 13 `InfiniteLoop` (reported
-as the work limit of TIME-08, `runtime_execution_timeout`), 14 `StackOverflow`, 15
-`MemoryProtection`, 16 `ModuleInternal` (the last three reported as an invalid execution state until
+as the work limit of TIME-08, `runtime_execution_timeout`), 14 `StackOverflow` (a call that reached the
+end of its stack, §8.5; `the program used more stack than the device gives it`, stable code
+`runtime_stack_overflow`), 15
+`MemoryProtection`, 16 `ModuleInternal` (the last two reported as an invalid execution state until
 the runtime has errors of their own), 17 `AssertionFailed` (a test's comparison or truth assertion:
 the operands' bytes, and the assertion with the type table's indexes of the operands' types; the
 kernel reads the operands through the type table and words the runtime's message; two texts compare

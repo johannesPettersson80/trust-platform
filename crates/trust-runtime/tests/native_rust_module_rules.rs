@@ -282,10 +282,11 @@ fn program_with(name: &str) -> String {
 fn a_constant_that_holds_addresses_is_refused_with_the_pous_that_use_it() {
     // RU-13, RU-45 (checklist G900): `LENGTH` reads a table of texts, `STEPPED` a `static` table of
     // functions and `WRITTEN` writes through `write!`, whose `dyn` value is a table of functions too;
-    // `NAMED` chooses its text with a `match`. The refusal names the first three with their places and
-    // says what to do, on each target, and never that a `static` changes. Without them the same crate
-    // builds for each target. Catches the refusal of 0.48.0, "the module has writable data in .data" on
-    // two targets and "the `static` .Lanon.… changes" on the others, which named nobody.
+    // `NAMED` chooses its text with a `match`. For each CPU the refusal names the first three with their
+    // places and says what to write instead, beside the recursion that `write!` has through its pointers,
+    // and never that a `static` changes; `NAMED` alone builds. A module for the browser, which has a place
+    // of its own, may hold the tables. Catches the refusal of 0.48.0, "the module has writable data in
+    // .data" on two targets and "the `static` .Lanon.… changes" on the others, which named nobody.
     let named = "#![cfg_attr(not(test), no_std)]
 #![forbid(unsafe_code)]
 
@@ -303,77 +304,84 @@ pub fn named(_cx: &mut Cx, n: u32) -> Result<i32, Fault> {
     Ok(name.bytes().fold(0, |sum, byte| sum + i32::from(byte)))
 }
 ";
-    let with_addresses = format!(
-        "{named}
+    let tables = "
 const NAMES: [&str; 4] = [\"idle\", \"filling\", \"full\", \"failed\"];
 
 #[trust_function(name = \"LENGTH\")]
 #[budget(\"1us\")]
-pub fn length(_cx: &mut Cx, n: u32) -> Result<i32, Fault> {{
+pub fn length(_cx: &mut Cx, n: u32) -> Result<i32, Fault> {
     let name = NAMES.get((n % 4) as usize).copied().unwrap_or(\"\");
     Ok(name.bytes().fold(0, |sum, byte| sum + i32::from(byte)))
-}}
+}
 
-fn up(n: u32) -> u32 {{ n.wrapping_mul(3) }}
-fn down(n: u32) -> u32 {{ n ^ 7 }}
+fn up(n: u32) -> u32 { n.wrapping_mul(3) }
+fn down(n: u32) -> u32 { n ^ 7 }
 static STEPS: [fn(u32) -> u32; 2] = [up, down];
 
 #[trust_function(name = \"STEPPED\")]
 #[budget(\"1us\")]
-pub fn stepped(_cx: &mut Cx, n: u32) -> Result<i32, Fault> {{
+pub fn stepped(_cx: &mut Cx, n: u32) -> Result<i32, Fault> {
     Ok(STEPS.get((n % 2) as usize).map_or(0, |step| step(n)) as i32)
-}}
-
+}
+";
+    let writing = "
 struct Count(i32);
 
-impl core::fmt::Write for Count {{
-    fn write_str(&mut self, text: &str) -> core::fmt::Result {{
+impl core::fmt::Write for Count {
+    fn write_str(&mut self, text: &str) -> core::fmt::Result {
         self.0 = self.0.wrapping_add(text.len() as i32);
         Ok(())
-    }}
-}}
+    }
+}
 
 #[trust_function(name = \"WRITTEN\")]
 #[budget(\"1us\")]
-pub fn written(_cx: &mut Cx, n: u32) -> Result<i32, Fault> {{
+pub fn written(_cx: &mut Cx, n: u32) -> Result<i32, Fault> {
     use core::fmt::Write;
     let mut count = Count(0);
-    let _ = write!(count, \"level {{n}}\");
+    let _ = write!(count, \"level {n}\");
     Ok(count.0)
-}}
-"
-    );
-    let calls = |names: &[&str]| {
-        let calls = names
+}
+";
+    let project = |folder: &str, code: &str, calls: &[&str]| {
+        let calls = calls
             .iter()
             .map(|name| format!("got := {name}(n := scans);\n"));
-        format!(
+        let program = format!(
             "PROGRAM Line\nVAR\n    scans : UDINT;\n    got : DINT;\nEND_VAR\n\
              scans := scans + 1;\n{}END_PROGRAM\n",
             calls.collect::<String>()
-        )
+        );
+        let files = [
+            ("Cargo.toml", manifest("")),
+            ("src/lib.rs", code.to_string()),
+        ];
+        let files = files.each_ref().map(|(path, text)| (*path, text.as_str()));
+        custom_project(folder, &files, &program)
     };
-    let refused = custom_project(
+    let all = project(
         "rust-pous-constants-with-addresses",
-        &[
-            ("Cargo.toml", &manifest("")),
-            ("src/lib.rs", &with_addresses),
-        ],
-        &calls(&["NAMED", "LENGTH", "STEPPED", "WRITTEN"]),
+        &format!("{named}{tables}{writing}"),
+        &["NAMED", "LENGTH", "STEPPED", "WRITTEN"],
     );
-    let built = custom_project(
-        "rust-pous-constants-without-addresses",
-        &[("Cargo.toml", &manifest("")), ("src/lib.rs", named)],
-        &calls(&["NAMED"]),
+    let with_tables = project(
+        "rust-pous-tables-in-the-browser",
+        &format!("{named}{tables}"),
+        &["NAMED", "LENGTH", "STEPPED"],
     );
+    let without = project("rust-pous-constants-without-addresses", named, &["NAMED"]);
     for target in TARGETS {
-        let (Some(result), Some(without)) =
-            (build_for(&refused, target), build_for(&built, target))
-        else {
+        let Some(built) = build_for(&without, target) else {
             return;
         };
-        without.unwrap_or_else(|error| panic!("{target:?}: {error}"));
-        let error = result.err().expect("the build is refused").to_string();
+        built.unwrap_or_else(|error| panic!("{target:?}: {error}"));
+        if target == Target::Wasm {
+            let built = build_for(&with_tables, target).expect("the toolchain builds Rust POUs");
+            built.unwrap_or_else(|error| panic!("{target:?}: {error}"));
+            continue;
+        }
+        let refused = build_for(&all, target).expect("the toolchain builds Rust POUs");
+        let error = refused.err().expect("the build is refused").to_string();
         assert!(
             error.contains("a constant of the module holds addresses"),
             "{target:?}: {error}"
@@ -383,7 +391,7 @@ pub fn written(_cx: &mut Cx, n: u32) -> Result<i32, Fault> {{
             assert!(error.contains(&place), "{target:?}: {place}: {error}");
         }
         assert!(
-            !error.contains("NAMED") && !error.contains("changes"),
+            !error.contains("NAMED") && !error.contains("` changes") && !error.contains(".Lanon"),
             "{target:?}: {error}"
         );
     }

@@ -36,9 +36,15 @@ impl Entry {
         Self(function)
     }
 
-    /// Calls the entry point with `cx` and returns 0 or the code of the fault it ended with.
+    /// Calls the entry point with `cx` and returns 0 or the code of the fault it ended with, which is
+    /// `StackOverflow` when the call reached the end of its stack ([`mark_end`]).
     pub fn call(self, cx: &mut Cx) -> u32 {
-        (self.0)(cx)
+        let code = stack::watched(|| (self.0)(cx));
+        if code == FaultCode::StackOverflow as u32 {
+            // The kernel found it after the call: no statement raised it.
+            cx.fault = FaultRecord::default();
+        }
+        code
     }
 }
 
@@ -406,9 +412,13 @@ impl Executable {
 #[cfg(feature = "host")]
 mod icache;
 mod library;
+mod stack;
 mod stops;
 
 pub use library::{LibEntry, LibrarySink, StandIn, LIBRARY_API};
+#[cfg(feature = "host")]
+pub use stack::spawn_marked;
+pub use stack::{mark_end, MARK_BYTES};
 pub use stops::{
     area_address, call_with_sink, frames, read_area, stop_to_sink, with_debugger, write_area,
     FrameView, Frames, StopSink, MAX_FRAMES,
