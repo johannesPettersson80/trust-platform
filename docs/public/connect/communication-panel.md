@@ -12,19 +12,35 @@ choose the project there.
 
 ## What You See
 
-- **A frame is a computer or a chip.** *This computer* is the one that VS Code runs on.
-- **A card in it is a runtime.** It runs your program. The *Simulator* is a runtime on this computer
-  that needs no hardware. The card says how it is, for example **Running · 0.4 ms** with the time of
-  one cycle, and offers the next step, such as **Start** or **Download**.
-- **The cards below are its devices and other systems**, such as a Modbus device, an MQTT broker or an
-  OPC UA server.
-- **A solid line works or has reported a problem. A dashed line has not proven anything yet.** The line
-  from *This computer* to another computer shows how VS Code reaches it.
+- **A frame is a computer or a chip.** Its head has its name and its address. Your own computer is there from
+  the start.
+- **A large card in it is a truST runtime.** It runs your program. The card says how it is, for example
+  **Running · 0.4 ms** with the time of one cycle, and has the next step beside it, such as **Start** or
+  **Stop**. The *Simulator* is a runtime on this computer that needs no hardware.
+- **The small cards below are the devices and other systems** that a runtime reaches over a cable or a
+  network, such as a Modbus device, an MQTT broker or an OPC UA server. Each says how its connection is.
+  Several of one kind stand together in one area.
+- **A line only says that two things are connected**, and its name says how. All lines look the same. A
+  lock means that the connection is encrypted. A device that several runtimes use is one card with a line
+  from each of them.
+- **Inside the runtime's card** stands what belongs to the runtime itself: **Built-in I/O**, which is the
+  inputs and outputs of the board that it runs on, and what **lets others read it**, such as its **HMI**.
 
 Click anything to open its panel at the right. It says how the thing is, what that means and what you
 can do. **List** shows the same things as a table.
 
 Nothing changes when you look around: selecting, searching and closing write nothing.
+
+## From An Empty Project To A Running Plant
+
+1. **Open the canvas.** This computer is there, with the Simulator in it. **Start** on the Simulator tries your
+   program without any hardware.
+2. **Bring in the computer or chip that will run the plant**, unless it is this one. **Search for devices** finds
+   it, or choose **Add**, then **truST runtime** and **Another device**, and type its address.
+3. **Add a runtime for each program** that will run on a computer: **Add runtime** in the head of its frame.
+4. **Add the devices** that the program uses: **Add device** at the bottom of the runtime's card.
+5. **Bring the program there**: **Download** on the runtime's card. A runtime of this computer needs none.
+6. Choose **Start**.
 
 ## Find What Is There
 
@@ -33,8 +49,9 @@ once. What it finds appears below the canvas, under **Found around this computer
 
 ![Found around this computer: runtimes, a computer and devices, each with an Add button](../assets/images/vscode/vscode-devices-search.png)
 
-Choose **Add** on what you want to keep. The form that opens is already filled in. Close the shelf
-when you are done; what you did not add is forgotten.
+Choose **Add** on what you want to keep. The form that opens is already filled in. A computer or a chip
+without a runtime offers **Install truST** instead. Close the shelf when you are done; what you did not
+add is forgotten.
 
 The canvas also shows by itself a runtime that announces itself on the network and a chip that you
 plug in.
@@ -44,16 +61,14 @@ device only.
 
 ## Add Something By Hand
 
-Choose **Edit**. Every place where something can be added shows a plus. Click the plus where it
-belongs, and only what fits there is offered:
-
-| The plus | Adds |
-| --- | --- |
-| on the canvas | a computer, a chip, or a runtime that you already have |
-| in a computer | a runtime there |
-| at a runtime | a device, a server, another system or a simulated plant |
-
-Choose **Done** when you are finished. **Add** at the top right offers everything in one window.
+- **A device**: choose **Add device** at the bottom of the runtime that shall use it. The window offers what this
+  runtime can use.
+- **A runtime on a computer of the canvas**: choose **Add runtime** in the head of its frame. A computer can have
+  several, each with a program of its own. truST installs itself on a Linux computer; on another Windows computer
+  or Mac you install it there once. A chip runs one runtime for now, so its button is grey and says so.
+- **Another computer or a chip**: choose **Add** at the top right, then **truST runtime** and **Another device**.
+  You type its address, and truST finds out what is there. It installs itself on a Linux computer that has no
+  runtime yet.
 
 [Add A Device](add-a-device.md) goes through it step by step. To set up a computer or a chip, see
 [Install On Target](../operate/install-on-target.md).
@@ -61,8 +76,8 @@ Choose **Done** when you are finished. **Add** at the top right offers everythin
 ## Change A Setting
 
 Open the item's **Settings**. The most used ones come first, and the others are in the sections below.
-Type a word to find a setting by its name or by its key in the file. Each says what it does and what
-its default is.
+Each setting says in one sentence what it does. The button with the **i** beside it tells more and names the
+key in the file. Type a word to find a setting by its name or its key.
 
 **Save** writes the change and says when it is used. **Undo** takes back the last change that you saved.
 Your files keep their order, their comments and everything else that you did not change.
@@ -89,13 +104,14 @@ that helps:
 | **No connection** | Check that the device is on and that its address is right. The runtime tries again by itself. |
 | **Login required** | Choose **Enter token**. The token is the `auth_token` in that runtime's `runtime.toml`. |
 | **Not trusted yet** | Compare the certificate's fingerprint, then choose **Trust this runtime**. |
-| **Port in use** | Another program uses the port. Choose **Use port …** to take a free one. |
-| **Did not start** | Choose **Show it** to go to the line of your program that has the error. |
+| **Port in use** | Another program uses the port. Choose **Use a free port**. |
+| **Did not start** | The panel says why. Choose **Open file** to go to the line of your program that has the error, or **Show log**. |
 | **No program** | Choose **Download**. |
-| **runtime.toml has a mistake** | Choose **Settings**, or **Open runtime.toml** for a line that cannot be read. It leads to what is wrong. |
-| **Not active yet** | You saved a change. Choose **Restart** to use it. |
+| **runtime.toml has a mistake** | Choose **Open file**, or **Settings**, where the reason stands at the setting that is wrong. |
+| **Check settings** | The panel says which setting of the device is wrong. Correct it in **Settings**. |
+| **Not active yet** | You saved a change. Choose **Restart** to use it, or **Download** for a runtime on another computer. |
 
-The strip at the bottom counts faults and warnings. Click it to see them all in one list.
+The strip at the bottom counts the problems. Click it to see them all in one list.
 
 ## Control A Runtime
 
@@ -112,15 +128,16 @@ A runtime of your project that you started in a terminal appears by itself, besi
 
 ## See What A Connection Sends
 
-A TCP or UDP block of your program is a card too. Its **Activity** shows what it sent and received.
-**Save capture…** writes a file that Wireshark opens. **Diagnose** tests the connection step by step
-and says where it stops.
+A TCP or UDP block of your program is a card too. Its **Activity** shows what happened to the connection
+and what it sent and received. **Save capture…** writes a file that Wireshark opens. **Test** checks the
+connection step by step and says where it stops.
 
 ## Keyboard
 
 | Key | Does |
 | --- | --- |
 | **Tab**, **Enter** | go to an item, open it |
+| arrow keys | go from card to card |
 | **/** | search |
 | **Escape** | close what is open |
 

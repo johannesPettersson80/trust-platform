@@ -1,5 +1,5 @@
 /// The keys of the driver's `io.params` (specification 11 §6.5). `selected_channels` holds the
-/// channels that Devices & Connections picked (specification 25 §5.2), which the driver does not
+/// channels that Devices & Connections picked (specification 25 §5.4), which the driver does not
 /// read.
 const KEYS: [&str; 10] = [
     "adapter",
@@ -108,7 +108,7 @@ fn parse_modules(
             let kind = module_kind(&model).ok_or_else(|| {
                 RuntimeError::InvalidConfig(
                     format!(
-                        "io.params.modules[{idx}].model '{model}' is unsupported in ethercat v1"
+                        "io.params.modules[{idx}].model: {model} at place {idx}: {ETHERCAT_MODULES}"
                     )
                     .into(),
                 )
@@ -121,8 +121,8 @@ fn parse_modules(
             if matches!(kind, EthercatModuleKind::Coupler) && channels != 1 {
                 return Err(RuntimeError::InvalidConfig(
                     format!(
-                        "io.params.modules[{idx}] coupler '{}' must use channels = 1",
-                        model
+                        "io.params.modules[{idx}].channels: {model} is the coupler, which has no \
+                         channels"
                     )
                     .into(),
                 ));
@@ -138,12 +138,16 @@ fn parse_modules(
     Ok(normalized)
 }
 
+/// The bytes of the chain in each direction: each terminal takes whole bytes of its own, as it does on
+/// the bus.
 fn expected_image_sizes(modules: &[EthercatModuleConfig]) -> (usize, usize) {
-    let (input_bits, output_bits) = modules.iter().fold((0usize, 0usize), |acc, module| {
+    modules.iter().fold((0usize, 0usize), |sizes, module| {
         let (input, output) = module_io_bits(module);
-        (acc.0.saturating_add(input), acc.1.saturating_add(output))
-    });
-    (input_bits.div_ceil(8), output_bits.div_ceil(8))
+        (
+            sizes.0.saturating_add(input.div_ceil(8)),
+            sizes.1.saturating_add(output.div_ceil(8)),
+        )
+    })
 }
 
 fn module_io_bits(module: &EthercatModuleConfig) -> (usize, usize) {
@@ -192,6 +196,16 @@ fn parse_hex_bytes(text: &str) -> Result<Vec<u8>, &'static str> {
         .iter()
         .map(|&[high, low]| -> Result<u8, &'static str> { Ok((digit(high)? << 4) | digit(low)?) })
         .collect()
+}
+
+/// Which modules of an `EtherCAT` bus truST can use, in a sentence.
+pub const ETHERCAT_MODULES: &str =
+    "truST knows the coupler EK1100 and the digital terminals EL1… and EL2…";
+
+/// What the module `model` of an `EtherCAT` bus is; `None` for one that truST cannot use.
+#[must_use]
+pub fn ethercat_module_kind(model: &str) -> Option<EthercatModuleKind> {
+    module_kind(&model.trim().to_ascii_uppercase())
 }
 
 fn module_kind(model: &str) -> Option<EthercatModuleKind> {

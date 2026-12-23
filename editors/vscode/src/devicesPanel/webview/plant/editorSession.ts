@@ -71,7 +71,6 @@ export interface PlantEditorView {
     commands: Array<{ address: string; initialInput: number | null; inputScale: number | null; inputOffset: number | null }>;
     feedbacks: Array<{ address: string; outputScale: number | null; outputOffset: number | null }>;
   };
-  stepText: string;
   stateSpace: null | {
     dimensions: { states: number; inputs: number; outputs: number };
     delays: Array<number | null>;

@@ -220,7 +220,7 @@ suite("F23: the project's own runtime in the Target picker", () => {
           const box = button.getBoundingClientRect();
           return button.innerText.trim() === label && box.width > 0 && box.right <= d.documentElement.clientWidth;
         });
-        return ["Topology", "List", "Edit", "Search for devices", "Add"].filter((label) => !seen(label)).join(", ");`);
+        return ["Topology", "List", "Search for devices", "Add"].filter((label) => !seen(label)).join(", ");`);
       expect(away === "", `the toolbar shows everything on half a window; not: ${away}`);
       const selected = await cdp.pollValue(`the ${PROJECT} runtime card`, () => selectRuntimeCard(s, canvas),
         (value) => value.startsWith("CLICKED:"), 30_000);

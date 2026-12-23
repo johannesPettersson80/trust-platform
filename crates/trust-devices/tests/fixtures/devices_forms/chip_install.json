@@ -1,9 +1,7 @@
 {
   "id": "chip.install~146babf2b5ae1e1f",
-  "protocol": "chip.install~146babf2b5ae1e1f",
+  "protocol": "chip.install",
   "title": "Install truST on the ESP32-C6",
-  "breadcrumb": "Devices & Connections / Runtime setup",
-  "owner_line": "",
   "purpose": "Connect the chip to this computer with a USB cable. truST replaces the firmware that is on it. Settings that the chip already has from truST stay.",
   "runtime_choices": [],
   "sections": [
@@ -54,7 +52,7 @@
           "kind": "boolean",
           "value": false,
           "options": [],
-          "help": "Its settings, its access token and its pairings. Use it when the token is lost. The program stays.",
+          "help": "Its name, its networks, its access token, its paired devices and the keys for signed programs. It then takes a program without a signature. The program on it stays, and starts again.",
           "forget_after_post": false
         },
         {
@@ -83,6 +81,18 @@
           "chip": "esp32c6",
           "form": "chip.install~146babf2b5ae1e1f",
           "port": "/dev/ttyACM0"
+        }
+      }
+    },
+    {
+      "id": "cancel",
+      "label": "Cancel",
+      "enabled": true,
+      "emphasis": "secondary",
+      "op": {
+        "kind": "ui",
+        "ui": {
+          "kind": "close_inspector"
         }
       }
     }

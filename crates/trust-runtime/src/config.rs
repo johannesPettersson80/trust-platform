@@ -31,12 +31,14 @@ pub mod fleet_manifest;
 mod identify;
 mod io_driver_edit;
 mod io_driver_list_edit;
+mod io_place_edit;
 mod key_edit;
 mod key_removal;
 mod parser;
 mod project_edit;
 mod refusal;
 mod table_set;
+mod when_used;
 pub(crate) use project_edit::original_layout;
 pub use project_edit::{
     device_settings_schema, edit_project_lists, edit_project_settings, validate_device_settings,
@@ -53,6 +55,7 @@ pub(crate) use io_driver_list_edit::{
     add_io_driver, push_list_entry, remove_io_driver, remove_list_entry, replace_io_drivers,
     set_driver_enabled, BOTH_DRIVER_FORMS,
 };
+pub(crate) use io_place_edit::{place_io_values, ValuePlace};
 pub use key_edit::{edit_runtime_toml_keys, RuntimeTomlKey, RuntimeTomlValue};
 pub use key_removal::remove_runtime_toml_key;
 pub(crate) use parser::{connect_entry, listen_entry, ListenValue};
@@ -64,6 +67,7 @@ pub use refusal::{
 };
 /// The values of the settings of fixed choices, which the hover of each configuration file lists.
 pub use trust_runtime_services::choices;
+pub use when_used::read_at_launch;
 
 #[cfg(unix)]
 pub const SYSTEM_IO_CONFIG_PATH: &str = "/etc/trust/io.toml";

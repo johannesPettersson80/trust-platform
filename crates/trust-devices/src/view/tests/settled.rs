@@ -62,7 +62,7 @@ fn plc(state: &str) -> TargetReport {
         TargetOrigin::Project,
         PLC,
         None,
-        status(state, "admin"),
+        keeps_control(status(state, "admin")),
         report("host:line-plc", "line-plc", &["192.168.10.31"], vec![line]),
     )
 }
@@ -315,7 +315,7 @@ fn a_connection_is_turned_off_and_on_in_the_same_place() {
         Some("It stays in the project and is not used.")
     );
     assert_eq!(drive.inspector.problem, None, "off is no fault");
-    let turn_on = action(&drive.inspector.secondary, "enable");
+    let turn_on = action(&drive.inspector.primary, "enable");
     assert_eq!(
         (turn_on.label.as_str(), turn_on.emphasis),
         ("Turn on", Emphasis::Primary)
@@ -346,13 +346,16 @@ fn saved_settings_that_are_not_used_yet_say_so_and_offer_the_restart() {
         ("Not active yet", Tone::Neutral)
     );
     let problem = drive.inspector.problem.as_ref().expect("a hint");
-    assert_eq!(problem.title, "Saved, but not in use yet");
-    assert_eq!(problem.text.as_deref(), Some("Restart Line PLC to use it."));
+    assert_eq!(problem.title, "Saved, not in use yet");
+    assert_eq!(
+        problem.text.as_deref(),
+        Some("The runtime Line PLC keeps running with its current settings until you restart it.")
+    );
     assert_eq!(problem.tone, Tone::Neutral);
     let issue = &view.issues.groups[0].issues[0];
     assert_eq!(
         (issue.text.as_str(), issue.severity),
-        ("Saved, but not in use yet", Severity::Info),
+        ("Saved, not in use yet", Severity::Info),
         "the list of what is open names it"
     );
     assert_eq!(
@@ -391,7 +394,7 @@ fn a_device_that_no_variable_uses_is_never_green() {
         ("Not used yet", Tone::Neutral, false)
     );
     let problem = drive.inspector.problem.as_ref().expect("a hint");
-    assert_eq!(problem.title, "No variable of your program uses it yet");
+    assert_eq!(problem.title, "Your program does not use it yet");
     assert_eq!(problem.tone, Tone::Neutral);
     assert_eq!((view.summary.faults, view.summary.warnings), (0, 0));
 }
@@ -419,10 +422,7 @@ fn a_runtime_that_runs_earlier_devices_offers_the_restart() {
     let problem = plc.inspector.problem.as_ref().expect("a hint");
     assert_eq!(
         (problem.title.as_str(), problem.tone),
-        (
-            "The program still uses the devices as they were",
-            Tone::Neutral
-        )
+        ("Your changes are saved, not in use yet", Tone::Neutral)
     );
     assert_eq!(problem.fix[0].id, "restart");
 
@@ -477,13 +477,9 @@ fn a_service_that_the_simulator_leaves_out_says_what_runs_it() {
     assert_eq!(
         server.inspector.about.as_deref(),
         Some(
-            "The Simulator does not run it. A runtime does: on this computer, on another one or on \
-             a device."
+            "The Simulator leaves it out. A truST runtime on a device or on this computer runs it."
         )
     );
-    assert_eq!(
-        server.inspector.primary[0].label,
-        "Add a runtime on this computer"
-    );
+    assert_eq!(server.inspector.primary[0].label, "Add runtime");
     assert!(view.issues.groups.is_empty(), "{:?}", view.issues.groups);
 }

@@ -34,6 +34,11 @@ pub struct KnownRuntime {
     pub runs_copy: bool,
     /// Whether it is the simulator.
     pub simulator: bool,
+    /// Whether it is the truST of a chip.
+    pub chip: bool,
+    /// The operating system of its computer, such as `windows`; empty while nobody knows it, and for a
+    /// chip.
+    pub system: String,
     /// The buttons that its panel offered, which the settings name as their next step.
     pub actions: Vec<Action>,
     /// The catalog its runtime serves, else the tool's own (specification 25 §5.14); `None` when
@@ -57,6 +62,8 @@ impl KnownRuntime {
             folder: runtime.folder.clone(),
             runs_copy: runtime.runs_copy,
             simulator: runtime.icon == RuntimeIcon::Simulator,
+            chip: runtime.icon == RuntimeIcon::Chip,
+            system: runtime.system.clone(),
             actions: runtime
                 .inspector
                 .primary
@@ -81,6 +88,7 @@ impl KnownRuntime {
                         .unwrap_or_default(),
                     params_known: connection.params.as_ref().is_some_and(Value::is_object),
                     disabled: connection.marks.contains(&Mark::Disabled),
+                    still_runs: connection.still_runs,
                     link: connection.link.clone(),
                 })
                 .collect(),
@@ -92,6 +100,13 @@ impl KnownRuntime {
     #[must_use]
     pub fn accepts_connections(&self) -> bool {
         self.folder.is_some() || (self.answers && self.control_endpoint.is_some())
+    }
+
+    /// Whether it can have a simulated plant: its project is on this computer, and it runs that project
+    /// and no copy of it (specification 25 §5.2).
+    #[must_use]
+    pub fn has_plants(&self) -> bool {
+        self.folder.is_some() && !self.runs_copy
     }
 
     /// The action `id` of the runtime's card, when it can be chosen now.
@@ -176,6 +191,8 @@ pub struct KnownConnection {
     pub params_known: bool,
     /// Whether it is disabled.
     pub disabled: bool,
+    /// Whether the running program uses it although it is disabled.
+    pub still_runs: bool,
     /// The link of a socket block whose runtime answers.
     pub link: Option<String>,
 }

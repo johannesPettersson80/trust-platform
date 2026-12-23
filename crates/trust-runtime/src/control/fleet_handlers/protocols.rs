@@ -200,14 +200,16 @@ pub(super) fn mesh_detail(
     peer_count: usize,
 ) -> String {
     match evidence {
-        Some(evidence) if evidence.is_ready() => {
-            format!("Mesh session is ready; {peer_count} live peer(s) reported by liveliness.")
-        }
+        Some(evidence) if evidence.is_ready() => match peer_count {
+            0 => "No other runtime is connected yet.".to_string(),
+            1 => "1 other runtime is connected.".to_string(),
+            count => format!("{count} other runtimes are connected."),
+        },
         Some(evidence) => evidence
             .degraded_reason()
-            .map(|reason| format!("Mesh session is not ready: {reason}"))
-            .unwrap_or_else(|| "Mesh session is not ready.".to_string()),
-        None => "Mesh is configured, but no live mesh service evidence is available.".to_string(),
+            .map(|reason| format!("The mesh does not run: {reason}"))
+            .unwrap_or_else(|| "The mesh does not run.".to_string()),
+        None => "It is saved. The mesh starts with the next start of the runtime.".to_string(),
     }
 }
 

@@ -2,10 +2,12 @@
 //! runtime that the canvas could show yet, so it stands there as a frame of its own until it has one.
 
 use super::chips;
+use super::computers::row;
 use super::list::{self, ComputerCells};
+use super::slots::{self, Site};
 use super::types::{
-    Action, Computer, ComputerKind, Emphasis, HostEffect, HoverCard, Inspector, ItemId, Look, Op,
-    Pill, Problem, Tone,
+    Action, Computer, ComputerKind, Emphasis, HostEffect, Inspector, ItemId, Op, Pill, Problem,
+    Runtime, Section, Tone, Vacancy,
 };
 use crate::inputs::Facts;
 use crate::panes::forms;
@@ -38,8 +40,28 @@ pub(super) fn is_on(chip: &ChipInstall, host: &topology::Host) -> bool {
         .any(|at| at == port)
 }
 
+/// Tells the only runtime of a computer what happens there: `state` with its `step` while truST is being
+/// installed, or the `problem` of an installation that failed. Nothing else can be done meanwhile.
+pub(super) fn tell(
+    card: &mut Runtime,
+    state: &Pill,
+    step: Option<&String>,
+    problem: Option<&Problem>,
+) {
+    if let Some(step) = step {
+        card.state = state.clone();
+        card.inspector.health = Some(state.clone());
+        card.inspector.about = Some(step.clone());
+        card.inspector.problem = None;
+        card.inspector.primary.clear();
+        card.next = None;
+    } else if let Some(problem) = problem {
+        card.inspector.problem = Some(problem.clone());
+    }
+}
+
 /// What the panel of an installation that failed offers.
-pub(super) fn after_failure(install: &Installation, chip: &ChipInstall) -> Vec<Action> {
+pub(super) fn after_failure(install: &Installation) -> Vec<Action> {
     let action = |id: &str, label: &str, emphasis: Emphasis, op: Op| Action {
         id: id.to_owned(),
         label: label.to_owned(),
@@ -54,11 +76,19 @@ pub(super) fn after_failure(install: &Installation, chip: &ChipInstall) -> Vec<A
             "try_again",
             texts::TRY_AGAIN,
             Emphasis::Primary,
-            forms::install_again(chip),
+            match &install.chip {
+                Some(chip) => forms::install_again(chip),
+                None => forms::install_there(&install.computer, None),
+            },
         ),
+        // The place of a chip goes with it. A computer stays, and only what was said about it goes.
         action(
             "dismiss",
-            texts::DISMISS,
+            if install.chip.is_some() {
+                texts::DISMISS
+            } else {
+                computer_texts::CLOSE
+            },
             Emphasis::Secondary,
             Op::Host {
                 effect: HostEffect::ForgetInstallation {
@@ -86,7 +116,22 @@ fn frame(install: &Installation, chip: &ChipInstall) -> Computer {
         tone,
         live: failure.is_none(),
     };
-    let caption = graph::joined(&[if heading == model { "" } else { &model }, &place]);
+    let board = if heading == model {
+        graph::KIND_CHIP.to_owned()
+    } else {
+        model.clone()
+    };
+    let problem = failure.map(|reason| Problem {
+        tone: Tone::Error,
+        title: computer_texts::INSTALL_FAILED.to_owned(),
+        text: Some(reason.to_owned()),
+        fix: after_failure(install),
+    });
+    let busy = failure.is_none().then_some(computer_texts::BEING_INSTALLED);
+    let add = Action {
+        op: forms::install_again(chip),
+        ..slots::add_runtime(&Site::Unknown, busy)
+    };
     Computer {
         list: list::computer_cells(&ComputerCells {
             chip: true,
@@ -98,27 +143,22 @@ fn frame(install: &Installation, chip: &ChipInstall) -> Computer {
             last_seen: None,
             host_name: None,
         }),
-        hover: HoverCard {
-            title: heading.clone(),
-            rows: Vec::new(),
-        },
         inspector: Inspector {
-            breadcrumb: graph::breadcrumb(graph::KIND_CHIP),
             kind: graph::KIND_CHIP.to_owned(),
             title: heading.clone(),
             health: Some(state.clone()),
             about: failure.is_none().then(|| install.step.clone()),
-            problem: failure.map(|reason| Problem {
-                tone: Tone::Error,
-                title: computer_texts::INSTALL_FAILED.to_owned(),
-                text: Some(reason.to_owned()),
-                fix: after_failure(install, chip),
-            }),
+            problem: problem.clone(),
             tiles: Vec::new(),
-            primary: Vec::new(),
+            primary: vec![add.clone()],
             secondary: Vec::new(),
-            sections: Vec::new(),
-            edit: None,
+            sections: vec![Section {
+                heading: None,
+                rows: vec![
+                    row(graph::ROW_ADDRESS, place.as_str()),
+                    row(graph::ROW_BOARD, model.as_str()),
+                ],
+            }],
             settings: false,
             activity: false,
         },
@@ -128,17 +168,18 @@ fn frame(install: &Installation, chip: &ChipInstall) -> Computer {
         ])),
         kind: ComputerKind::Chip,
         here: false,
-        short: caption.clone(),
-        caption,
+        caption: vec![computer_texts::USB_SERIAL.to_owned(), board],
+        add,
+        vacancy: Some(Vacancy {
+            state: state.clone(),
+            text: Some(failure.unwrap_or(&install.step).to_owned()).filter(|text| !text.is_empty()),
+            next: problem.and_then(|problem| problem.fix.into_iter().next()),
+        }),
         platform: Some(graph::chip_platform(&model)),
         chip: Some(model),
         heading,
         reachability: state,
-        look: Look::Normal,
-        containers: Vec::new(),
         runtimes: Vec::new(),
-        slot: None,
-        route: None,
         dimmed: false,
         hidden: false,
     }

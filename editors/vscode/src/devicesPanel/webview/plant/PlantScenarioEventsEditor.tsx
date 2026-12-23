@@ -34,11 +34,10 @@ export function PlantScenarioEventsEditor({ rows, facts, kinds, parameters, issu
     <section className="plant-section" data-plant-scenario-events>
       <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
         <h3>Scenario events</h3>
-        <button type="button" className="button small" data-plant-scenario-event-add onClick={() => void onAction({ kind: "add_event" })}>+ Add</button>
+        <button type="button" className="button small" data-plant-scenario-event-add onClick={() => void onAction({ kind: "add_event" })}>Add</button>
       </div>
-      <p className="field-help">Schedule deliberate changes and faults at simulation time. Equal-time events run in the displayed order.</p>
-      <p className="field-help">Times use seconds with 0.001 s precision. For example, 1.001 s is stored as exactly 1001 ms; finer values are not rounded.</p>
-      {rows.length === 0 && <p className="field-help">No scheduled events.</p>}
+      {rows.length > 0 && <p className="field-help">The time counts from the start of the simulation and is exact to 0.001 s. Events at the same time happen in this order.</p>}
+      {rows.length === 0 && <p className="field-help">Nothing happens by itself yet.</p>}
       <div style={{ display: "grid", gap: 8 }}>
         {rows.map((row, index) => {
           const fact = facts[index];
@@ -47,7 +46,7 @@ export function PlantScenarioEventsEditor({ rows, facts, kinds, parameters, issu
           <div key={index} data-plant-scenario-event-row={index} className="plant-card">
             <div style={{ display: "flex", alignItems: "center", gap: 6 }}>
               <strong style={{ flex: 1 }}>Event {index + 1}</strong>
-              <label className="plant-check"><input type="checkbox" checked={row.enabled} onChange={(event) => update(index, { enabled: event.target.checked })} /> Include</label>
+              <label className="plant-check"><input type="checkbox" checked={row.enabled} onChange={(event) => update(index, { enabled: event.target.checked })} /> On</label>
               <button type="button" className="button small" aria-label={`Move event ${index + 1} up`} disabled={!fact?.canMoveUp} onClick={() => void onAction({ kind: "move_event", index, delta: -1 })}>↑</button>
               <button type="button" className="button small" aria-label={`Move event ${index + 1} down`} disabled={!fact?.canMoveDown} onClick={() => void onAction({ kind: "move_event", index, delta: 1 })}>↓</button>
             </div>

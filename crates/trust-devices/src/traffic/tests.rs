@@ -42,9 +42,10 @@ fn asked(runtime: &FakeRuntime) -> Vec<(Value, Value)> {
         .collect()
 }
 
-/// Catches rows in other words than `ctl traffic` prints, a `next` or `lost` that is dropped, which
-/// would read a piece twice or hide displaced ones, and a read that does not go on after the last
-/// piece that the panel has. The runtime answers the part after piece 3, then none.
+/// Catches bytes in other words than `ctl traffic` prints, an event shown as the runtime's raw members, a
+/// `next` or `lost` that is dropped, which would read a piece twice or hide displaced ones, and a read
+/// that does not go on after the last piece that the panel has. The runtime answers the part after piece
+/// 3, then none.
 #[test]
 fn a_read_answers_what_followed_the_last_piece() {
     let runtime = FakeRuntime::start(Script::default().answer_in_turn(
@@ -54,7 +55,7 @@ fn a_read_answers_what_followed_the_last_piece() {
                 "pieces": [
                     // "AB", whose base64 is "QUI=".
                     {"seq": 4, "time_us": DECEMBER_13, "cycle": 2, "direction": "out", "data": "QUI="},
-                    {"seq": 5, "time_us": 0, "event": {"event": "closed"}}
+                    {"seq": 5, "time_us": 0, "event": {"event": "closed", "link": "tcp:Main.Scale"}}
                 ],
                 "next": 5,
                 "lost": true
@@ -79,7 +80,7 @@ fn a_read_answers_what_followed_the_last_piece() {
             "rows": [
                 {"seq": 4, "time": "2026-12-13T10:15:42.123456Z", "cycle": 2, "direction": "out",
                  "length": 2, "hex": "41 42", "text": "AB"},
-                {"seq": 5, "time": "1970-01-01T00:00:00.000000Z", "event": r#"{"event":"closed"}"#}
+                {"seq": 5, "time": "1970-01-01T00:00:00.000000Z", "event": "Closed by the program"}
             ],
             "next": 5,
             "lost": true,

@@ -255,7 +255,7 @@ fn managed_status_overrides_reported_health() {
         (
             ManagedState::Unavailable,
             "error",
-            "Status unavailable — refresh before starting.",
+            "It does not say whether it runs. It is asked again by itself.",
         ),
     ] {
         let merged = topology::merge(&TopologyInputs {
@@ -658,8 +658,8 @@ fn peer_failure_keeps_the_local_view() {
     assert_eq!(
         merged.issues,
         [
-            issue("peer-a topology: connection reset by peer"),
-            issue("peer-a connector status: connection reset by peer"),
+            issue("The devices of peer-a cannot be read: connection reset by peer"),
+            issue("peer-a does not say how its devices are: connection reset by peer"),
         ]
     );
 }

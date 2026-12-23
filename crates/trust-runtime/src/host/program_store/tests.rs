@@ -9,6 +9,9 @@ use std::path::{Path, PathBuf};
 use trust_runtime_core::deployment::{sha256, DeploymentRecord};
 use trust_runtime_services::ports::{ProgramIdentities, ProgramIdentity};
 
+#[path = "tests/client_files.rs"]
+mod client_files;
+
 use super::*;
 use crate::deployment::DEPLOYMENT_RECORD_FILE;
 use crate::harness::TestHarness;
@@ -59,7 +62,7 @@ fn scratch(name: &str) -> PathBuf {
 }
 
 /// The program image of `source` for this computer.
-fn compile(source: &str) -> Vec<u8> {
+pub(in crate::deployment) fn compile(source: &str) -> Vec<u8> {
     let toolchain = crate::native::Toolchain::find().expect("the toolchain");
     let target = crate::native::Target::this_cpu().expect("this computer's CPU");
     let work = scratch("image-build");
@@ -96,6 +99,7 @@ fn payload_of(program: &[u8]) -> Payload {
                 bytes: program.to_vec(),
             },
         ],
+        ..Payload::default()
     }
 }
 
@@ -394,6 +398,7 @@ fn a_plain_project_whose_program_does_not_admit_keeps_its_files() {
                 bytes: vec![1, 2, 3],
             },
         ],
+        ..Payload::default()
     };
     let _ = deploy(&project, &payload, None)
         .expect_err("a program that is no program image is refused");
@@ -428,7 +433,7 @@ fn program_install_commits_and_program_active_reports_it() {
     fs::write(project.join("runtime.toml"), RUNTIME_TOML).expect("a plain runtime.toml");
     fs::write(project.join(IMAGE_FILE), &first).expect("a plain program.tpi");
     let second = compile(COUNTING_PROGRAM);
-    let installed = install(&project, Vec::new(), &second).expect("the program installs");
+    let installed = install(&project, Payload::default(), &second).expect("the program installs");
     assert_eq!(installed, identity(&second, 0));
     assert_eq!(
         fs::read(project.join(IMAGE_FILE)).expect("the program"),
@@ -450,7 +455,7 @@ fn an_install_into_a_store_takes_the_next_sequence() {
     first_deployment(&root, "first", &first);
     let project = root.join(CURRENT_LINK);
     let second = compile(COUNTING_PROGRAM);
-    let installed = install(&project, Vec::new(), &second).expect("the program installs");
+    let installed = install(&project, Payload::default(), &second).expect("the program installs");
     assert_eq!(installed, identity(&second, 2));
     let active = identities(&project).expect("the store reports its programs");
     assert_eq!(active.active, Some(identity(&second, 2)));
@@ -476,16 +481,19 @@ fn an_install_writes_the_configuration_with_the_program() {
     let second = compile(COUNTING_PROGRAM);
     let runtime = RUNTIME_TOML.replace("name = \"main\"", "name = \"Line1\"");
     let io = "[io]\ndriver = \"loopback\"\n\n[io.params]\n";
-    let configuration = vec![
-        PayloadFile {
-            path: "runtime.toml".to_string(),
-            bytes: runtime.clone().into_bytes(),
-        },
-        PayloadFile {
-            path: "io.toml".to_string(),
-            bytes: io.as_bytes().to_vec(),
-        },
-    ];
+    let configuration = Payload {
+        files: vec![
+            PayloadFile {
+                path: "runtime.toml".to_string(),
+                bytes: runtime.clone().into_bytes(),
+            },
+            PayloadFile {
+                path: "io.toml".to_string(),
+                bytes: io.as_bytes().to_vec(),
+            },
+        ],
+        ..Payload::default()
+    };
 
     let installed =
         install(&project, configuration, &second).expect("the program installs with its files");
@@ -550,7 +558,8 @@ fn an_install_into_a_store_keeps_the_hmi_of_the_running_bundle() {
         fs::write(file, text).expect("write an HMI file");
     }
     let project = root.join(CURRENT_LINK);
-    install(&project, Vec::new(), &compile(COUNTING_PROGRAM)).expect("the program installs");
+    install(&project, Payload::default(), &compile(COUNTING_PROGRAM))
+        .expect("the program installs");
     assert_ne!(
         resolved(&project),
         resolved(&bundle),
@@ -715,7 +724,7 @@ fn an_install_into_a_plain_project_while_another_changes_it_is_refused_and_write
     fs::write(project.join(IMAGE_FILE), &first).expect("a plain program.tpi");
     write_record(&project, &first);
     let held = hold_change_lock(&project);
-    let refusal = install(&project, Vec::new(), &second)
+    let refusal = install(&project, Payload::default(), &second)
         .expect_err("the install is refused while another change holds the folder");
     assert_eq!(refusal.to_string(), CHANGE_IN_PROGRESS);
     assert_eq!(
@@ -723,7 +732,8 @@ fn an_install_into_a_plain_project_while_another_changes_it_is_refused_and_write
         first
     );
     drop(held);
-    install(&project, Vec::new(), &second).expect("the install writes once the lock is free");
+    install(&project, Payload::default(), &second)
+        .expect("the install writes once the lock is free");
     assert_eq!(
         fs::read(project.join(IMAGE_FILE)).expect("read program.tpi"),
         second

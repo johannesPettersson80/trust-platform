@@ -42,6 +42,7 @@ use std::time::Duration;
 
 use serde::Deserialize;
 use serde_json::{json, Value};
+use trust_devices::controller::download::{self, Devices};
 use trust_devices::controller::{
     bar, speed_request, Absent, Bar, Control, Facts, Gate, Installed, Owner, Process, Sending,
     TargetKind,
@@ -175,11 +176,14 @@ struct Observed {
     /// The connection whose `status` and `program.active` this observation belongs to.
     connection_id: Option<u64>,
     transition: Option<Process>,
+    /// What a Download does with the devices, for its question.
+    devices: Devices,
 }
 
 impl Observed {
-    /// What the bar was drawn from: the connection, the runtime, the program's state and hold,
-    /// and the installed program. A control acts only on the target it was drawn for.
+    /// What the bar was drawn from: the connection, the runtime, the program's state and hold, the
+    /// installed program, and what the question of a Download says of the devices. A control acts
+    /// only on the target it was drawn for.
     fn expected(&self) -> Value {
         let status = self.status.as_ref();
         json!({
@@ -189,6 +193,8 @@ impl Observed {
             "state": status.map_or(Value::Null, |status| status["state"].clone()),
             "held": status.is_some_and(|status| !status["debug_hold"].is_null()),
             "installed": self.installed.identity(),
+            "devicesThere": self.devices.set_up,
+            "openPasswords": self.devices.open_passwords,
         })
     }
 }
@@ -576,6 +582,7 @@ fn facts<'a>(target: &'a Target, observed: &'a Observed) -> Facts<'a> {
         saved_change: target.saved_change,
         project: target.project.trim(),
         unsaved: target.unsaved,
+        devices: observed.devices.clone(),
         gate: Gate {
             start: target
                 .gate
@@ -607,6 +614,29 @@ fn facts<'a>(target: &'a Target, observed: &'a Observed) -> Facts<'a> {
         } else {
             TargetKind::Runtime
         },
+    }
+}
+
+/// What a Download to the runtime at `endpoint`, which answered `status`, does with the devices
+/// (specification 25 §6.1). Only a program that stands still can be replaced. `topology` asks the
+/// runtime for its devices, which a chip gets with its program alone.
+fn devices(
+    target: &Target,
+    endpoint: &str,
+    status: &Value,
+    topology: impl FnOnce() -> Option<Value>,
+) -> Devices {
+    if status["state"] != "stopped" {
+        return Devices::default();
+    }
+    let platform = status["platform"].as_str().unwrap_or_default();
+    let folder = non_blank(target.folder.as_deref());
+    Devices {
+        set_up: !download::is_a_chip(platform)
+            && topology().is_some_and(|report| download::set_up_there(&report)),
+        open_passwords: folder.map_or_else(Vec::new, |folder| {
+            download::open_passwords(Path::new(&folder), endpoint, platform)
+        }),
     }
 }
 
@@ -650,6 +680,7 @@ fn observe(state: &ServerState, target: &Target) -> Result<Observed, String> {
         installed: Installed::Unknown,
         connection_id: None,
         transition: None,
+        devices: Devices::default(),
     };
     match owner {
         Owner::Session => {
@@ -714,6 +745,12 @@ fn observe(state: &ServerState, target: &Target) -> Result<Observed, String> {
                     }
                 }
                 observed.connected = true;
+                observed.devices = devices(target, &connection.endpoint, &status, || {
+                    // A program brought the devices that stand beside it.
+                    (installed == Installed::Empty)
+                        .then(|| read(endpoint.as_deref(), attempt_token, "fleet.topology"))
+                        .flatten()
+                });
                 observed.installed = installed;
                 observed.status = Some(status);
                 observed.connection_id = Some(id);

@@ -15,12 +15,16 @@ use trust_runtime_core::deployment::{configuration_identity, DeploymentRecord};
 
 use crate::error::RuntimeError;
 
+#[path = "deployment/clients.rs"]
+pub mod clients;
+
 #[path = "deployment/configuration.rs"]
 mod configuration;
 pub(crate) use configuration::from_project as project_configuration;
 
 #[path = "deployment/configuration_apply.rs"]
 pub(crate) mod configuration_apply;
+pub use configuration_apply::brought_by_a_download;
 
 #[path = "deployment/install.rs"]
 pub mod install;

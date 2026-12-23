@@ -24,8 +24,6 @@ export interface Memory {
   /** The width of the panel at the right. */
   width?: number;
   list?: boolean;
-  /** Whether the canvas shows every free place. */
-  editing?: boolean;
   /** The found things that the user put aside, until the next search. */
   dismissed?: string[];
 }

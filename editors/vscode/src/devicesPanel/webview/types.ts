@@ -6,7 +6,7 @@
 // the small test views omit are optional.
 
 import type { FieldOption } from "./formTypes";
-import type { AddDialog } from "./addTypes";
+import type { AddDialog, AddEntry } from "./addTypes";
 import type { SearchOptions, Shelf } from "./shelfTypes";
 
 /** The whole panel, as far as the shell mirrors it. */
@@ -23,6 +23,8 @@ export interface DevicesView {
   summary: Summary;
   /** A state that the user must know first. */
   banner?: Banner;
+  /** What stands in place of the plant while no project is open. */
+  no_project?: Banner;
   /** The issues of the project. */
   issues: Issues;
   /** The protocol filter. */
@@ -35,12 +37,8 @@ export interface DevicesView {
   computers: Computer[];
   /** The devices that are items of their own. */
   devices: Device[];
-  /** The proven and configured links. */
-  links: Link[];
-  /** The mesh buses. */
-  mesh: MeshBus[];
   /** The systems that several runtimes use. */
-  shared: SharedCard[];
+  shared: Shared[];
   /** The lines between two runtimes. */
   peers: PeerWire[];
   /** What stands around this computer and is not on the canvas yet. */
@@ -51,15 +49,8 @@ export interface DevicesView {
   add: AddDialog;
   /** The list view. */
   list: ListView;
-  /** What to do first, while there is nothing to show. */
-  empty?: EmptyPlant;
-}
-
-/** The first steps, while no project is open and no runtime is known. */
-export interface EmptyPlant {
-  title: string;
-  text: string;
-  choices: { title: string; text: string; symbol: ItemSymbol; action: Action }[];
+  /** What the actions under `More` do, by the id of the action. */
+  explanations: Record<string, string>;
 }
 
 /** What an item is, for its symbol. */
@@ -81,13 +72,16 @@ export interface Filter {
   lines: { text: string; tone: Tone }[];
 }
 
-/** The search that Rust applied, and how many items match. */
+/** The search that Rust applied. */
 export interface SearchEcho {
   query: string;
   placeholder: string;
-  matches: number;
   /** The answers, the best first. */
   hits: Hit[];
+  /** The heading above what can be added. */
+  add_heading: string;
+  /** What can be added and is called like that. */
+  add: AddEntry[];
 }
 
 /** An answer of the search. */
@@ -112,11 +106,12 @@ export interface Network {
 export interface Branch {
   id: string;
   protocol: string;
-  /** The word on the line's chip. */
+  /** The word on the line. */
   label: string;
   /** The connection that a click on the line shows, when the branch has one. */
   connection?: string;
-  wire: Wire;
+  /** Whether the way to every device of it is encrypted. */
+  secure: boolean;
   cards: Card[];
   /** Whether the devices are wired one after the other. */
   chain: boolean;
@@ -132,31 +127,27 @@ export interface Card {
   item: string;
   connection: string;
   protocol: string;
+  /** What the device is, for its symbol. */
+  symbol: ItemSymbol;
   name: string;
   address?: string;
   state: Pill;
   /** The reason, for a device that needs attention. */
   note?: string;
   marks: Mark[];
-  wire: Wire;
+  /** Its place on the fieldbus, counted from 0. */
+  position?: number;
+  /** Whether the way to it is encrypted. */
+  secure: boolean;
   dimmed: boolean;
   hidden: boolean;
 }
 
-/** How a line is drawn. */
-export interface Wire {
-  proven: boolean;
-  live: boolean;
-  tone: Tone;
-  arrow: ArrowAt;
-  secure: boolean;
-}
-
-/** What a runtime offers to others. */
+/** What belongs to a runtime itself: its built-in I/O, and what others reach it by. */
 export interface Service {
   item: string;
   protocol: string;
-  /** Its short name on the card. */
+  /** Its name on the card. */
   label: string;
   /** Its full name. */
   name: string;
@@ -166,10 +157,20 @@ export interface Service {
   hidden: boolean;
 }
 
-/** A system that several runtimes use, drawn once. */
-export interface SharedCard {
-  card: Card;
-  wires: { runtime: string; connection: string; protocol: string; label: string; wire: Wire }[];
+/** What the same runtimes use together, drawn once: one device, or the devices of one protocol in a frame. */
+export interface Shared {
+  branch: Branch;
+  wires: SharedWire[];
+}
+
+/** The line of one runtime to what it shares with others. */
+export interface SharedWire {
+  runtime: string;
+  /** Its connections, one to each device at the end of the line. */
+  connections: string[];
+  protocol: string;
+  label: string;
+  secure: boolean;
 }
 
 /** A line between two runtimes. */
@@ -180,27 +181,17 @@ export interface PeerWire {
   connection: string;
   protocol: string;
   label: string;
-  wire: Wire;
+  secure: boolean;
 }
 
-/** A free place of the canvas, and what can be added there. */
+/** What can be added to something: the plus on a runtime's card, the button of a found thing. */
 export interface Slot {
-  /** What the place is, for its tooltip: `Add a runtime on Filling line`. */
+  /** What it does, for its tooltip: `Add a device to the runtime Filling`. */
   label: string;
-  /** What goes there, in a word: `Runtime`. */
+  /** The same in a word or two: `Add device`. */
   word: string;
   /** One runs at a click, several open a menu. */
   actions: Action[];
-}
-
-/** The switch that shows every free place. */
-export interface EditSwitch {
-  /** `Edit`. */
-  edit: string;
-  /** `Done`, while they are shown. */
-  done: string;
-  /** What it does. */
-  help: string;
 }
 
 /** The toolbar: what it adds and finds, and the words of its switches. */
@@ -209,12 +200,8 @@ export interface Toolbar {
   add: Action;
   /** `Search for devices`. */
   discover: Action;
-  /** The free place after the last computer. */
-  slot: Slot;
-  /** The switch that shows every free place. */
-  edit: EditSwitch;
   /** The `Topology`/`List` switch's two words (specification 25 §5.11). */
-  view_switch?: ViewSwitch;
+  view_switch: ViewSwitch;
 }
 
 /** The `Topology`/`List` switch: the word of each view. */
@@ -237,7 +224,7 @@ export interface Action {
   label: string;
   /** Whether it can be chosen. */
   enabled: boolean;
-  /** Why it cannot; always present when `enabled` is false (specification 25 §5.1 and §5.4). */
+  /** Why it cannot; always present when `enabled` is false (specification 25 §5, rule 8). */
   reason?: string;
   /** How strongly it is drawn. */
   emphasis: Emphasis;
@@ -270,7 +257,7 @@ export type UiOp =
 
 /** The pane that an action opens. */
 export type PaneRequest =
-  | { kind: "add"; runtime?: string; host?: string }
+  | { kind: "add"; runtime?: string }
   | { kind: "form"; form: string }
   | { kind: "search_options" }
   | { kind: "filter" }
@@ -303,6 +290,8 @@ export interface Row {
   wide: boolean;
   /** The text that the copy button copies, when the line has one. */
   copy?: string;
+  /** The item that a click on the line shows. */
+  link?: string;
 }
 
 /** A group of rows. */
@@ -315,8 +304,6 @@ export interface Section {
 
 /** The inspector of an item: every fact and every action of it. */
 export interface Inspector {
-  /** The path, such as `Devices & Connections / Runtime`. */
-  breadcrumb: string;
   /** The word for the item's kind. */
   kind: string;
   /** The item's own name. */
@@ -335,8 +322,6 @@ export interface Inspector {
   tiles?: Tile[];
   /** All other facts. */
   sections: Section[];
-  /** The form that edits it. */
-  edit?: string;
   /** Whether its settings can be edited here. */
   settings?: boolean;
   /** Whether its traffic can be read. */
@@ -359,7 +344,16 @@ export interface Tile {
   tone?: Tone;
 }
 
-/** A computer or a chip, drawn as a frame holding its runtimes. */
+/** The place in a computer's frame that has no runtime: none is there yet, one is being installed, or that failed. */
+export interface Vacancy {
+  state: Pill;
+  /** What the user does, what the installation does now, or why it failed. */
+  text?: string;
+  /** The step that helps after a failure. */
+  next?: Action;
+}
+
+/** A computer or a chip: a frame with its name, in which every runtime of it stands. */
 export interface Computer {
   /** Its identity. */
   id: string;
@@ -370,34 +364,20 @@ export interface Computer {
   heading: string;
   /** The board, operating system and architecture, or the chip. */
   platform?: string;
-  /** What stands beside its heading: its address and its platform. */
-  caption: string;
-  /** What says where its only runtime runs, under that runtime's name. */
-  short: string;
-  /** `Reachable` or `Unreachable`. */
-  reachability: Pill;
+  /** What stands under its heading: its address, its board and its system. The last ones go where they do not fit. */
+  caption: string[];
+  /** `Add runtime`, which always stands in its head. */
+  add: Action;
   /** Every runtime on it. */
   runtimes: Runtime[];
   /** Its inspector: every fact and every action of the computer. */
   inspector: Inspector;
-  /** The free place beside its runtimes. */
-  slot?: Slot;
-  /** How this computer reaches it, when anybody was asked there. */
-  route?: Route;
+  /** What stands beside its runtimes in the place of one. */
+  vacancy?: Vacancy;
   /** Whether the search dims it. */
   dimmed?: boolean;
   /** Whether the filter hides it. */
   hidden?: boolean;
-}
-
-/** How this computer controls another one. */
-export interface Route {
-  /** What carries the control connection, such as `TLS`. */
-  label: string;
-  /** `Connected`, `Reachable`, how many runtimes answer, or why none does. */
-  word: string;
-  /** How its line is drawn. */
-  wire: Wire;
 }
 
 /** A runtime card. */
@@ -414,23 +394,19 @@ export interface Runtime {
   started: boolean;
   /** The time of its last cycle, while it runs. */
   cycle?: string;
-  /** Where it is reached. */
-  address?: string;
   /** Which file of its project has a mistake that belongs to no single device. */
   mistake?: string;
   /** Whether Run and Debug use it. */
   run_target: boolean;
-  /** What stands under its name whatever is around it. */
+  /** What stands under its name: that it is no real plant, or the container that it runs in. */
   sub?: string;
-  /** The container that it runs in, when the canvas draws no frame for it. */
-  container_chip?: string;
-  /** What to do next while it has no device. */
-  empty_hint?: { title: string; text: string };
   /** Its connections. */
   connections?: Connection[];
   /** The wiring under its card. */
   branches: Branch[];
-  /** What it offers to others. */
+  /** The I/O of its own board. */
+  built_in: Service[];
+  /** What others reach it by, while that is on. */
   services: Service[];
   /** The one step that comes next, which the card itself offers. */
   next?: Action;
@@ -438,7 +414,7 @@ export interface Runtime {
   inspector: Inspector;
   /** Its right-click menu. */
   context_menu?: Action[];
-  /** The free place under its devices. */
+  /** The plus on its card. */
   slot: Slot;
   /** Whether the search dims it. */
   dimmed?: boolean;
@@ -459,9 +435,6 @@ export interface Pill {
 /** The colour role of a status. */
 export type Tone = "ok" | "warning" | "error" | "neutral" | "muted";
 
-/** How an item is drawn: solid, dashed while not proven, or as a draft. */
-export type Look = "normal" | "pending" | "draft";
-
 /** A connection pill on its runtime. */
 export interface Connection {
   /** Its protocol. */
@@ -478,12 +451,8 @@ export interface Connection {
   dot: Tone;
   /** Whether the dot pulses. */
   live: boolean;
-  /** The role word, such as `CLIENT`. */
-  role_word: string;
   /** `draft` and `disabled`, exactly as the view gives them. */
   marks: Mark[];
-  /** How the pill is drawn. */
-  look: Look;
   /** Its inspector: every fact and every action of the connection. */
   inspector: Inspector;
   /** Whether the search dims it. */
@@ -503,8 +472,6 @@ export interface Device {
   kind: DeviceKind;
   /** Its name. */
   name: string;
-  /** What it presents, such as `MQTT broker`. */
-  presents: string;
   /** Its status. */
   status?: Pill;
   /** Its inspector: every fact and every action of the device. */
@@ -518,57 +485,6 @@ export interface Device {
 /** What a device card shows. */
 export type DeviceKind = "external" | "shared" | "sub_device";
 
-/** A link between two items. */
-export interface Link {
-  /** Its identity. */
-  id: string;
-  /** One end. */
-  from: string;
-  /** The other end. */
-  to: string;
-  /** Solid when proven, dashed otherwise. */
-  proven: boolean;
-  /** Its tone. */
-  tone: Tone;
-  /** Where the arrow points. */
-  arrow: ArrowAt;
-  /** Whether it shows a lock. */
-  secure: boolean;
-  /** Its status and detail on hover. */
-  hover_text?: string;
-  /** Whether the search dims it. */
-  dimmed?: boolean;
-  /** Whether the filter hides it. */
-  hidden?: boolean;
-}
-
-/** Where a link's arrow points. */
-export type ArrowAt = "from" | "to" | "none";
-
-/** A mesh bus. */
-export interface MeshBus {
-  /** Its identity. */
-  id: string;
-  /** Its label, present only when the view gives one. */
-  label?: string;
-  /** Whether it is a draft. */
-  draft: boolean;
-  /** Its drops. */
-  drops: MeshDrop[];
-}
-
-/** A drop of a mesh bus. */
-export interface MeshDrop {
-  /** The item it reaches. */
-  item: string;
-  /** Whether it is proven. */
-  proven: boolean;
-  /** Its tone. */
-  tone: Tone;
-  /** Its status and detail on hover. */
-  hover_text?: string;
-}
-
 /** The summary strip. */
 export interface Summary {
   /** The line, such as `1 computer · 2 runtimes · 3 connections · 2 running`. */
@@ -579,10 +495,8 @@ export interface Summary {
   running: number;
   faults: number;
   warnings: number;
-  /** `1 fault`. */
-  faults_text: string;
-  /** `2 warnings`. */
-  warnings_text: string;
+  /** `No problems`, or how many faults and warnings there are. */
+  problems: Pill;
   /** Opens the issues list. */
   open_issues: Action;
 }
@@ -724,7 +638,7 @@ export interface BrowsePart {
   empty_text?: string;
   /** What the user should know about the entries. */
   hint?: string;
-  /** The way to a controller that does not know this computer yet. */
+  /** The way to a controller that does not know the computer of the program yet. */
   route?: RouteHelp;
   error?: ErrorBox;
 }
@@ -789,10 +703,13 @@ export interface LoginField {
   secret: boolean;
 }
 
-/** The way to a `TwinCAT` controller that does not know this computer yet (panes.rs `RouteHelp`). */
+/** The way to a `TwinCAT` controller that does not know the computer of the program yet (panes.rs
+ * `RouteHelp`). */
 export interface RouteHelp {
   title: string;
   text: string;
+  /** The two ends of the route: the controller and the computer that runs the program. */
+  ends: Row[];
   /** The login of the controller's administrator. */
   fields: LoginField[];
   /** `Create route`. */
@@ -819,6 +736,8 @@ export interface SaveButton {
   action: Action;
   /** Why it cannot be pressed while nothing changed. */
   unchanged: string;
+  /** What a save does not change, where the user could take it for that. */
+  note?: string;
   /** Its text for one and for several new entries. */
   add: [string, string];
   /** Its text for one and for several entries that go. */

@@ -33,8 +33,9 @@ const CONNECTION_FILES: [&str; 9] = [
     WITHOUT_DEVICE,
 ];
 
-/// Where the clients declare their variables, unless a file of the user has that name.
-const DECLARATIONS: [&str; 3] = [
+/// Where the variables of the devices are declared, unless a file of the user has that name.
+const DECLARATIONS: [&str; 4] = [
+    trust_runtime::bundle_builder::io_variables::IO_DECLARATIONS,
     trust_runtime::opcua::CLIENT_DECLARATIONS,
     trust_runtime::s7::S7_DECLARATIONS,
     trust_runtime::enip::ENIP_DECLARATIONS,
@@ -321,7 +322,10 @@ mod tests {
         // variables that no device fills, and an old snapshot that the next choice starts from.
         let declared = trust_runtime::control::ADS_DECLARATIONS;
         let folder = project(&[(declared, "VAR_GLOBAL\nEND_VAR\n")]);
+        // The values of a Modbus device, and the channels of a bus.
+        let values = folder.join("src/generated/io_devices.st");
         let before = Texts::of_connections(&folder);
+        fs::write(&values, "VAR_GLOBAL\n  Level AT %IW4 : INT;\nEND_VAR\n").expect("write");
         fs::write(
             folder.join(declared),
             "VAR_GLOBAL\n  level : REAL;\nEND_VAR\n",
@@ -343,6 +347,7 @@ mod tests {
             "VAR_GLOBAL\nEND_VAR\n"
         );
         assert!(!folder.join("ads.toml").exists());
+        assert!(!values.exists(), "no value of a device that is gone");
         assert!(!snapshot.exists(), "the new snapshot must go again");
     }
 

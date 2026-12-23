@@ -1,31 +1,31 @@
-//! The protocol filter and the search (specification 25 §5.5 and §5.11). Both only change what
+//! The protocol filter and the search (specification 25 §5.14). Both only change what
 //! is drawn: no health, rollup, issue or count of the issues list changes with them.
 //!
-//! - The filter hides the connections of the protocols it names, the devices on their buses, the
-//!   links that reach a hidden item, the mesh bus without a shown connection, and the systems that
-//!   only hidden links or a hidden mesh bus reach. It reports what it hides: the connections,
-//!   those that need attention, and their errors and warnings.
+//! - The filter hides the connections of the protocols it names, the devices on their buses, and the
+//!   systems that only hidden connections reach, but never what the user has chosen. It reports what it
+//!   hides: the connections, those that need attention, and their errors and warnings.
 //! - The search, ignoring case, matches an item whose list cells other than its kind, whose
 //!   issues, or, for a connection or a device, whose inspector rows (its settings and signals)
 //!   contain it; a connection also matches by its protocol's identifier and by each variable
 //!   that it fills, whether its panel lists it or not. What an item holds
 //!   matches when the item matches: a runtime when its computer does, a connection when its
-//!   runtime does, a device on a bus when its connection does. A link is lit when it matches or
-//!   one of its ends matches; an item is lit when it matches or a lit link reaches it; a computer
-//!   or a runtime is lit when something it holds is. Every item that is not lit is dimmed.
+//!   runtime does, a device on a bus when its connection does. An item is lit when it matches, or
+//!   when what it is connected with or the link between them does; a computer or a runtime is lit
+//!   when something it holds is. Every item that is not lit is dimmed.
 
 use std::collections::{BTreeMap, BTreeSet};
 
+use super::branches;
 use super::connections::signals;
-use super::devices::Graph;
+use super::devices::{Graph, Link};
 use super::health;
 use super::list;
 use super::types::{
     Computer, Connection, Device, DeviceKind, FilterLine, FilterProtocol, FilterReport, Issues,
-    ItemId, ListCells, SearchEcho, Section, Severity, Tone,
+    ItemId, ListCells, Mark, SearchEcho, Section, Severity, Tone,
 };
 use crate::texts::connections::protocol_name;
-use crate::texts::graph::SEARCH_PLACEHOLDER;
+use crate::texts::graph::{CAN_BE_ADDED, SEARCH_PLACEHOLDER};
 use crate::texts::issues as texts;
 use crate::topology::Topology;
 
@@ -41,6 +41,7 @@ pub(crate) fn apply_filter(
     graph: &mut Graph,
     issues: &Issues,
     hidden_protocols: &[String],
+    chosen: Option<&str>,
 ) -> FilterReport {
     let hidden: BTreeSet<&str> = hidden_protocols
         .iter()
@@ -52,6 +53,7 @@ pub(crate) fn apply_filter(
         .flat_map(|runtime| &runtime.endpoints)
         .map(|endpoint| (endpoint.id.as_str(), endpoint.health.as_str()))
         .collect();
+    let kept = ways_to(chosen, graph);
     let mut protocols: BTreeMap<String, usize> = BTreeMap::new();
     let mut hidden_items: BTreeSet<ItemId> = BTreeSet::new();
     let mut connection_ids: BTreeSet<ItemId> = BTreeSet::new();
@@ -61,22 +63,26 @@ pub(crate) fn apply_filter(
         .flat_map(|computer| computer.runtimes.iter_mut())
         .flat_map(|runtime| runtime.connections.iter_mut())
     {
-        *protocols.entry(connection.protocol.clone()).or_default() += 1;
+        if branches::is_drawn(connection) {
+            *protocols.entry(connection.protocol.clone()).or_default() += 1;
+        }
         connection_ids.insert(connection.id.clone());
-        connection.hidden = hidden.contains(connection.protocol.as_str());
+        connection.hidden =
+            hidden.contains(connection.protocol.as_str()) && !kept.contains(connection.id.as_str());
         if connection.hidden {
             hidden_items.insert(connection.id.clone());
             let health = healths
                 .get(connection.id.as_str())
                 .copied()
                 .unwrap_or_default();
-            if health::needs_attention(health) {
+            let off = connection.marks.contains(&Mark::Disabled);
+            if !off && health::needs_attention(health) {
                 attention += 1;
             }
         }
     }
-    hide_devices_and_links(graph, &mut hidden_items, &connection_ids);
-    let (errors, warnings) = issues
+    hide_devices(graph, &mut hidden_items);
+    let problems = issues
         .groups
         .iter()
         .filter(|group| {
@@ -86,123 +92,105 @@ pub(crate) fn apply_filter(
                 .is_some_and(|item| hidden_items.contains(item))
         })
         .flat_map(|group| &group.issues)
-        .fold((0, 0), |(errors, warnings), issue| match issue.severity {
-            Severity::Error => (errors + 1, warnings),
-            Severity::Warning => (errors, warnings + 1),
-            Severity::Info => (errors, warnings),
-        });
+        .filter(|issue| issue.severity != Severity::Info)
+        .count();
     let hidden_connections = connection_ids
         .iter()
         .filter(|id| hidden_items.contains(*id))
         .count();
+    let mut offered: Vec<FilterProtocol> = protocols
+        .iter()
+        .map(|(id, count)| FilterProtocol {
+            label: protocol_name(id),
+            count: count_u32(*count),
+            hidden: hidden.contains(id.as_str()),
+            id: id.clone(),
+        })
+        .collect();
+    offered.sort_by_key(|protocol| protocol.label.to_lowercase());
     FilterReport {
         lines: filter_lines(
             &hidden,
             protocols.is_empty(),
             hidden_connections,
-            attention,
-            errors,
-            warnings,
+            problems.max(attention),
         ),
-        protocols: protocols
-            .into_iter()
-            .map(|(id, count)| FilterProtocol {
-                label: protocol_name(&id),
-                count: count_u32(count),
-                hidden: hidden.contains(id.as_str()),
-                id,
-            })
-            .collect(),
-        hidden_connections: count_u32(hidden_connections),
-        hidden_attention: count_u32(attention),
-        hidden_errors: count_u32(errors),
-        hidden_warnings: count_u32(warnings),
+        protocols: offered,
     }
 }
 
-/// Hides the devices on the buses of hidden connections, the links that reach a hidden item, the
-/// mesh bus without a shown connection, and the systems that only hidden links or a hidden mesh
-/// bus reach; adds what it hides to `hidden_items`.
-fn hide_devices_and_links(
-    graph: &mut Graph,
-    hidden_items: &mut BTreeSet<ItemId>,
-    connection_ids: &BTreeSet<ItemId>,
-) {
-    for device in &mut graph.devices {
-        if device
-            .owner
-            .as_ref()
-            .is_some_and(|owner| hidden_items.contains(owner))
-        {
-            device.hidden = true;
-            hidden_items.insert(device.id.clone());
-        }
-    }
-    for link in &mut graph.links {
-        link.hidden = hidden_items.contains(&link.from) || hidden_items.contains(&link.to);
-    }
-    let mut behind_hidden_bus: BTreeSet<ItemId> = BTreeSet::new();
-    graph.mesh.retain(|bus| {
-        let shown = bus.drops.iter().any(|member| {
-            connection_ids.contains(&member.item) && !hidden_items.contains(&member.item)
-        });
-        if !shown {
-            behind_hidden_bus.extend(bus.drops.iter().map(|member| member.item.clone()));
-        }
-        shown
+/// The item `chosen` and what leads to it: the connections of a device, and the bus of a terminal.
+fn ways_to(chosen: Option<&str>, graph: &Graph) -> BTreeSet<String> {
+    let Some(chosen) = chosen else {
+        return BTreeSet::new();
+    };
+    let links = graph.links.iter().filter_map(|link| match chosen {
+        id if id == link.from.as_str() => Some(link.to.as_str()),
+        id if id == link.to.as_str() => Some(link.from.as_str()),
+        _ => None,
     });
+    let buses = graph
+        .devices
+        .iter()
+        .filter(|device| device.kind == DeviceKind::SubDevice && device.id.as_str() == chosen);
+    let buses = buses
+        .filter_map(|device| device.owner.as_ref())
+        .map(ItemId::as_str);
+    links
+        .chain(buses)
+        .chain([chosen])
+        .map(str::to_owned)
+        .collect()
+}
+
+/// Hides the devices on the buses of hidden connections, and the systems that only hidden connections
+/// reach; adds what it hides to `hidden_items`.
+fn hide_devices(graph: &mut Graph, hidden_items: &mut BTreeSet<ItemId>) {
     for device in &mut graph.devices {
-        if device.kind == DeviceKind::SubDevice {
-            continue;
+        let owner = device.owner.as_ref();
+        if owner.is_some_and(|owner| hidden_items.contains(owner)) {
+            device.hidden = true;
+            hidden_items.insert(device.id.clone());
         }
-        let reaching: Vec<bool> = graph
-            .links
+    }
+    let links = &graph.links;
+    let outside = graph.devices.iter_mut();
+    for device in outside.filter(|device| device.kind != DeviceKind::SubDevice) {
+        let reached_by: Vec<&ItemId> = links
             .iter()
-            .filter(|link| link.from == device.id || link.to == device.id)
-            .map(|link| link.hidden)
+            .filter_map(|link| match &device.id {
+                id if *id == link.from => Some(&link.to),
+                id if *id == link.to => Some(&link.from),
+                _ => None,
+            })
             .collect();
-        let reached = !reaching.is_empty() || behind_hidden_bus.contains(&device.id);
-        if reached && reaching.iter().all(|hidden| *hidden) {
+        let all_hidden = reached_by.iter().all(|end| hidden_items.contains(*end));
+        if !reached_by.is_empty() && all_hidden {
             device.hidden = true;
             hidden_items.insert(device.id.clone());
         }
     }
 }
 
-/// The filter panel's lines (specification 25 §5.5): what is hidden and whether any of it needs
+/// The filter panel's lines (specification 25 §5.14): what is hidden and whether any of it needs
 /// attention, or that every protocol is shown.
 fn filter_lines(
     hidden: &BTreeSet<&str>,
     no_connections: bool,
     connections: usize,
-    attention: usize,
-    errors: usize,
-    warnings: usize,
+    needing: usize,
 ) -> Vec<FilterLine> {
     let line = |text: String, tone: Tone| FilterLine { text, tone };
     let mut lines = Vec::new();
     if hidden.is_empty() {
-        lines.push(line(texts::ALL_PROTOCOLS_VISIBLE.to_owned(), Tone::Neutral));
+        lines.push(line(texts::NOTHING_HIDDEN.to_owned(), Tone::Neutral));
     } else {
         lines.push(line(texts::connections_hidden(connections), Tone::Neutral));
-        let problems = errors + warnings;
-        let needing = problems.max(attention);
         lines.push(if needing > 0 {
             line(texts::hidden_need_attention(needing), Tone::Warning)
         } else {
             line(texts::NO_HIDDEN_PROBLEMS.to_owned(), Tone::Muted)
         });
-        if problems > 0 {
-            let tone = if errors > 0 {
-                Tone::Error
-            } else {
-                Tone::Warning
-            };
-            lines.push(line(
-                texts::hidden_errors_and_warnings(errors, warnings),
-                tone,
-            ));
-        }
     }
     if no_connections {
         lines.push(line(texts::NO_CONNECTIONS.to_owned(), Tone::Muted));
@@ -301,19 +289,19 @@ fn matched(needle: &Needle<'_>, computers: &[Computer], graph: &Graph) -> BTreeS
     matched
 }
 
-/// Applies the search (`apply_search`): dims every item that it does not light, and counts the
-/// lit items that the filter shows.
+/// Applies the search (`apply_search`): dims every item that it does not light.
 pub(crate) fn apply_search(
     computers: &mut [Computer],
     graph: &mut Graph,
     issues: &Issues,
     query: &str,
 ) -> SearchEcho {
-    let mut echo = SearchEcho {
+    let echo = SearchEcho {
         query: query.to_owned(),
         placeholder: SEARCH_PLACEHOLDER.to_owned(),
-        matches: 0,
         hits: Vec::new(),
+        add_heading: CAN_BE_ADDED.to_owned(),
+        add: Vec::new(),
     };
     let text = query.trim().to_lowercase();
     if text.is_empty() {
@@ -324,36 +312,22 @@ pub(crate) fn apply_search(
         issues: issue_texts(issues),
     };
     let mut lit = matched(&needle, computers, graph);
-    let lit_links: BTreeSet<ItemId> = graph
+    let reached: Vec<&Link> = graph
         .links
         .iter()
         .filter(|link| {
             lit.contains(&link.from)
                 || lit.contains(&link.to)
-                || needle.found(&link.protocol_label)
-                || link
-                    .hover_text
-                    .as_deref()
-                    .is_some_and(|text| needle.found(text))
+                || needle.found(&link.protocol)
+                || needle.found(&link.detail)
         })
-        .map(|link| link.id.clone())
         .collect();
-    for link in graph
-        .links
-        .iter()
-        .filter(|link| lit_links.contains(&link.id))
-    {
+    for link in reached {
         lit.insert(link.from.clone());
         lit.insert(link.to.clone());
     }
-    let mut count = 0;
-    for link in &mut graph.links {
-        link.dimmed = !lit_links.contains(&link.id);
-        count += usize::from(!link.dimmed && !link.hidden);
-    }
     for device in &mut graph.devices {
         device.dimmed = !lit.contains(&device.id);
-        count += usize::from(!device.dimmed && !device.hidden);
     }
     for computer in computers.iter_mut() {
         let mut computer_lit = lit.contains(&computer.id);
@@ -366,16 +340,12 @@ pub(crate) fn apply_search(
                         .iter()
                         .any(|device| lit.contains(device));
                 connection.dimmed = !connection_lit;
-                count += usize::from(connection_lit && !connection.hidden);
                 runtime_lit |= connection_lit;
             }
             runtime.dimmed = !runtime_lit;
-            count += usize::from(runtime_lit);
             computer_lit |= runtime_lit;
         }
         computer.dimmed = !computer_lit;
-        count += usize::from(computer_lit);
     }
-    echo.matches = count_u32(count);
     echo
 }

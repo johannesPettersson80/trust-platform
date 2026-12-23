@@ -459,7 +459,7 @@ fn a_simulator_start_whose_session_ended() {
             "ok": true,
             "failure": {
                 "kind": "failed_spawn",
-                "message": "Simulator stopped during startup. Check the runtime port or target settings."
+                "message": "The Simulator ended while it started. Its log says why."
             }
         }))
     );

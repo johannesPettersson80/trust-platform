@@ -3,12 +3,13 @@
 //! `crates/trust-devices/tests/fixtures/devices_browse/`; every other run compares them byte for
 //! byte.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::path::PathBuf;
 
 use serde_json::{json, Map, Value};
 
+use crate::browse::tests::bench::channels_of;
 use crate::browse::{Browsed, Resolved};
 use crate::panes::browse::{self, Browse};
 use crate::request::BrowseRequest;
@@ -32,12 +33,26 @@ fn object(value: &Value) -> Map<String, Value> {
     value.as_object().cloned().expect("an object")
 }
 
+/// What the program calls the channels of the bus: one that truST declared, and one that the program has itself.
+fn names_of(protocol: &str) -> BTreeMap<String, String> {
+    let names = [
+        ("ethercat.slot1.channel0", "EL2008_1_Channel_1"),
+        ("ethercat.slot1.channel1", "Lamp"),
+    ];
+    let names = names.map(|(path, name)| (path.to_owned(), name.to_owned()));
+    names
+        .into_iter()
+        .filter(|_| protocol == "ethercat")
+        .collect()
+}
+
 /// The device `name` that the runtime `line` reaches with `params`, which its project has when
 /// `saved`.
 fn device(protocol: &str, name: &str, params: &Value, saved: bool) -> Resolved {
     let capability = browse::capability(protocol).expect("a protocol with a choice");
     Resolved {
         runtime: Some(ItemId("runtime:line".to_owned())),
+        runtime_name: "Line".to_owned(),
         connections: saved
             .then(|| KnownConnection {
                 id: ItemId(format!("endpoint:line:{protocol}")),
@@ -47,6 +62,7 @@ fn device(protocol: &str, name: &str, params: &Value, saved: bool) -> Resolved {
                 params: object(params),
                 params_known: true,
                 disabled: false,
+                still_runs: false,
                 link: None,
             })
             .into_iter()
@@ -55,6 +71,7 @@ fn device(protocol: &str, name: &str, params: &Value, saved: bool) -> Resolved {
         kind: capability.kind,
         name: name.to_owned(),
         params: object(params),
+        names: names_of(protocol),
         port: if capability.kind == BrowseKind::AdsTags {
             851
         } else {
@@ -144,18 +161,13 @@ fn failed(code: &str, saved: bool) -> Value {
 }
 
 fn channels() -> Value {
-    let params = json!({ "selected_channels": ["ethercat.slot1.channel1"] });
-    let channel = |number: usize| {
-        let path = format!("ethercat.slot1.channel{number}");
-        json!({ "id": path, "name": format!("Channel {number}"), "path": path, "type": "BOOL" })
-    };
-    let answer = json!({ "tree": [{
-        "id": "slot1", "name": "EL2008", "path": "ethercat.slot1",
-        "children": (1..=8).map(channel).collect::<Vec<_>>(),
-    }] });
+    let params = json!({
+        "modules": [{ "model": "EK1100" }, { "model": "EL2008", "channels": 8 }],
+        "selected_channels": ["ethercat.slot1.channel0"],
+    });
     pane(
         &device("ethercat", "EtherCAT bus", &params, true),
-        &[(0, Some(answer))],
+        &[(0, Some(channels_of(&[("EL2008", 8)])))],
     )
 }
 
@@ -189,6 +201,11 @@ fn controller() -> Value {
 }
 
 fn no_route() -> Value {
+    no_route_to("Line")
+}
+
+/// The pane of a controller that has no route to the computer of `runtime`.
+fn no_route_to(runtime: &str) -> Value {
     let answer = json!({
         "tree": [],
         "route": { "status": "missing", "route_plan": {
@@ -201,10 +218,53 @@ fn no_route() -> Value {
             ],
         } },
     });
-    pane(
-        &device("ads", "Press", &press(), false),
-        &[(851, Some(answer))],
-    )
+    let mut device = device("ads", "Press", &press(), false);
+    device.runtime_name = runtime.to_owned();
+    pane(&device, &[(851, Some(answer))])
+}
+
+/// Specification 25 §5.4: the route leads to the computer that runs the program, which is this computer
+/// only for the Simulator, and the window names both ends. Catches a user who creates the route to their
+/// own computer for a PLC in the cabinet.
+#[test]
+fn a_missing_route_names_the_computer_that_runs_the_program() {
+    let route = |runtime: &str| no_route_to(runtime)["parts"][0]["route"].clone();
+    let plc = route("Filling");
+    assert_eq!(
+        plc["title"],
+        "The controller does not know the computer of the runtime Filling yet"
+    );
+    let ends = |route: &Value| -> Vec<(String, String)> {
+        let text = |row: &Value, key: &str| row[key].as_str().expect("a text").to_owned();
+        let rows = route["ends"].as_array().expect("both ends");
+        rows.iter()
+            .map(|row| (text(row, "label"), text(row, "value")))
+            .collect()
+    };
+    let controller = (
+        "The controller".to_owned(),
+        "192.168.10.9 · 5.23.91.12.1.1".to_owned(),
+    );
+    let address = "192.168.10.20 · 192.168.10.20.1.1".to_owned();
+    assert_eq!(
+        ends(&plc),
+        [
+            controller.clone(),
+            (
+                "The computer of the runtime Filling".to_owned(),
+                address.clone()
+            )
+        ]
+    );
+    let simulator = route("Simulator");
+    assert_eq!(
+        simulator["title"],
+        "The controller does not know this computer yet"
+    );
+    assert_eq!(
+        ends(&simulator),
+        [controller, ("This computer".to_owned(), address)]
+    );
 }
 
 fn reading() -> Value {

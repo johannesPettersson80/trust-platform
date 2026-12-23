@@ -1,4 +1,5 @@
-// The issues of the project (specification 25 §5.14): what is wrong, where, and what helps.
+// The issues of the project (specification 25 §5.14): what is wrong, where, and what helps. The name of
+// an item is the heading of what is wrong with it; `Show` leads there.
 
 import React from "react";
 import { CircleCheck, X } from "lucide-react";
@@ -9,12 +10,10 @@ import type { Action, Issues } from "./types";
 
 export function IssuesPanel({
   issues,
-  onShow,
   onAction,
   onClose,
 }: {
   issues: Issues;
-  onShow: (item: string) => void;
   onAction: (action: Action) => void;
   onClose: () => void;
 }) {
@@ -38,17 +37,7 @@ export function IssuesPanel({
         )}
         {issues.groups.map((group) => (
           <section key={group.item ?? group.item_name} className="issue-group">
-            {group.item === undefined ? (
-              <h3>{group.item_name}</h3>
-            ) : (
-              <button
-                type="button"
-                className="link"
-                onClick={() => group.item !== undefined && onShow(group.item)}
-              >
-                {group.item_name}
-              </button>
-            )}
+            <h3>{group.item_name}</h3>
             {group.issues.map((issue) => (
               <article key={issue.id} className="issue">
                 <span className="card-state" data-tone={issue.severity_tone}>

@@ -327,6 +327,19 @@ fn each_program_control_needs_the_role_the_registry_names() {
     assert_eq!(stop.emphasis, Emphasis::Quiet);
     assert_eq!(stop.confirm, None, "a disabled Stop asks nothing");
 
+    // The card has the button too, grey, with the same reason (specification 25 §5.5).
+    let shown = remote(
+        keeps_control(status("running", "engineer")),
+        host(RunMode::Online, ""),
+    );
+    let on_the_card = runtime_named(&shown, "cell").next.as_ref();
+    let on_the_card =
+        on_the_card.map(|next| (next.label.as_str(), next.enabled, next.reason.as_deref()));
+    assert_eq!(
+        on_the_card,
+        Some((stop.label.as_str(), false, stop.reason.as_deref()))
+    );
+
     let stopped = program_actions(status("stopped", "viewer"));
     let start = action(&stopped, "program_start");
     assert!(!start.enabled, "restart needs Operator (specification 11)");
@@ -385,9 +398,7 @@ fn a_program_that_a_device_stopped_leads_to_the_device() {
     assert_eq!(problem.title, "The device closed the connection");
     let text = problem.text.as_deref().expect("what to check");
     assert!(
-        text.ends_with(
-            "The program stops when this device fails. On error, under Settings, changes that."
-        ),
+        text.ends_with("The program stops when this device fails. Its settings can change that."),
         "{text}"
     );
 
@@ -402,13 +413,10 @@ fn a_program_that_a_device_stopped_leads_to_the_device() {
     assert_eq!(problem.title, "The program stopped on a fault");
     assert_eq!(
         problem.text.as_deref(),
-        Some(
-            "Modbus meter failed: The device closed the connection. The program is set to stop when \
-             that happens."
-        )
+        Some("Modbus meter closed the connection. The program is set to stop when that happens.")
     );
     assert!(
-        problem.fix.iter().any(|fix| fix.label == "Show it"),
+        problem.fix.iter().any(|fix| fix.label == "Show"),
         "{:?}",
         problem.fix
     );

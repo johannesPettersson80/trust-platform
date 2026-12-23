@@ -4,7 +4,7 @@
 use serde_json::{json, Value};
 
 use super::fixtures::{answered, runtime};
-use super::merge::{one_runtime, RESTART_TO_APPLY};
+use super::merge::{configuration, one_runtime, simulator_round, RESTART_TO_APPLY};
 use crate::topology::{self, identity, RuntimeReport, TopologyInputs};
 
 /// The client endpoint `id` of the runtime `mixer`, as a report gives it.
@@ -169,4 +169,96 @@ fn a_server_stays_itself_when_its_file_moves_it() {
             .collect();
         assert_eq!(drawn, expected, "{files}");
     }
+}
+
+/// Specification 25 §5.6: a connection carries what the files say and what the program runs with. The project
+/// on this computer counts before the files of the runtime, which hold a copy of it. Catches a panel that
+/// shows, and a choice of variables that starts from, what the program ran with before the last save; and a
+/// device that somebody turned off and that is still on.
+#[test]
+fn a_connection_carries_what_its_files_say_beside_what_runs() {
+    let server = |health: &str, name: &str| {
+        let endpoint_url = "opc.tcp://192.0.2.9:4840";
+        let connection = json!({"name": name, "endpoint_url": endpoint_url});
+        let mut server = client(
+            "opcua_client",
+            "opcua_client",
+            "OPC UA client",
+            endpoint_url,
+            health,
+            json!({"connections": [connection]}),
+        );
+        server["id"] = json!("endpoint:RESOURCE:opcua_client");
+        server
+    };
+    let named =
+        |settings: Option<&Value>| settings.and_then(|s| s["name"].as_str().map(str::to_owned));
+    let running = |saved: Value| {
+        one_runtime(
+            4,
+            json!({
+                "runtime_id": "RESOURCE", "name": "RESOURCE", "mode": "simulate", "cycle_ms": 10,
+                "health": "simulate", "detail": "", "source": "self",
+                "endpoints": [server("connected", "Boiler")], "saved": saved,
+            }),
+        )
+    };
+    let merged = |live: Value, project: Value| {
+        let inputs = simulator_round(live, configuration("RESOURCE", project));
+        runtime(&topology::merge(&inputs), "RESOURCE")
+            .endpoints
+            .clone()
+    };
+
+    // Its own files were changed and turn it off; the project here has another name for it and has it on.
+    let live = running(json!([server("disabled", "Boiler 2")]));
+    let both = merged(
+        live.clone(),
+        json!([server("configured_policy", "Boiler 3")]),
+    );
+    let [boiler] = &both[..] else {
+        panic!("one server: {both:?}");
+    };
+    assert_eq!(boiler.health, "connected", "what the program says of it");
+    assert_eq!(named(boiler.params.as_ref()).as_deref(), Some("Boiler"));
+    assert_eq!(
+        named(boiler.stored_params.as_ref()).as_deref(),
+        Some("Boiler 2")
+    );
+    assert_eq!(
+        named(boiler.settings()).as_deref(),
+        Some("Boiler 3"),
+        "the project here counts"
+    );
+    assert_eq!(
+        (boiler.stored_off, boiler.project_off),
+        (Some(true), Some(false))
+    );
+    assert!(boiler.differs_there() && boiler.runs_with_others());
+    assert!(
+        !boiler.as_switched(true).is_off(),
+        "the project here has it on"
+    );
+    assert!(
+        boiler.as_switched(false).is_off(),
+        "the files there have it off"
+    );
+
+    // The same without a project here.
+    let alone = merged(live, json!([]));
+    assert_eq!(named(alone[0].settings()).as_deref(), Some("Boiler 2"));
+    assert_eq!(
+        (alone[0].stored_off, alone[0].project_off),
+        (Some(true), None)
+    );
+    assert!(!alone[0].differs_there() && alone[0].runs_with_others());
+    assert!(alone[0].as_switched(true).is_off());
+
+    // Nothing waits.
+    let same = merged(
+        running(json!([])),
+        json!([server("configured_policy", "Boiler")]),
+    );
+    assert_eq!(named(same[0].settings()).as_deref(), Some("Boiler"));
+    assert!(!same[0].differs_there() && !same[0].runs_with_others());
 }

@@ -279,6 +279,9 @@ export function useSettings(
             // The file changed meanwhile: the changes stand on its new text from now on.
             setUndone({ text: changed.text, ok: false });
             void ask("preview");
+          } else if (reply.asks !== undefined && !confirmed) {
+            // Saved before the answer to the last change was there: the question comes now.
+            setAsking(true);
           }
         }
       });
@@ -335,7 +338,8 @@ export function findSettings(
   const found: { section: SettingsSection; setting: Setting; within: string[] }[] = [];
   const look = (section: SettingsSection, settings: Setting[], within: string[]) => {
     for (const setting of settings) {
-      const text = [section.title, ...within, setting.label, setting.key, setting.help ?? ""]
+      const { label, key, help, details } = setting;
+      const text = [section.title, ...within, label, key, help ?? "", details ?? ""]
         .join(" ")
         .toLowerCase();
       const holds = (setting.nodes ?? []).length > 0 || setting.kind === "group";

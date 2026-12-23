@@ -1,9 +1,7 @@
 {
   "id": "ads_server@runtime:local",
   "protocol": "ads_server",
-  "title": "Add ADS server",
-  "breadcrumb": "Devices & Connections / Add device or connection",
-  "owner_line": "on Simulator",
+  "title": "TwinCAT PLC",
   "purpose": "Let a TwinCAT PLC or another ADS client read variables of this runtime.",
   "runtime": {
     "id": "runtime:local",
@@ -30,19 +28,20 @@
       }
     }
   ],
+  "warning": "The Simulator leaves it out. A truST runtime on a device or on this computer runs it.",
   "sections": [
     {
       "collapsed": false,
       "fields": [
         {
           "id": "listen",
-          "label": "This computer's address",
+          "label": "Listens at",
           "required": true,
           "required_mark": " *",
           "kind": "text",
           "value": "",
           "options": [],
-          "help": "The IP address of the runtime's computer in the network of the TwinCAT PLC.",
+          "help": "The IP address that the runtime's computer has in the network of the TwinCAT PLC.",
           "placeholder": "192.168.0.5",
           "forget_after_post": false
         },
@@ -55,9 +54,9 @@
           "options": [],
           "help": "Each TwinCAT PLC with its AMS Net ID and its IP address. Nobody else gets an answer.",
           "list": {
-            "item_noun": "allowed client",
             "item_title": "Allowed client",
-            "add_label": "Add allowed client",
+            "first_number": 1,
+            "add_label": "Add",
             "empty_text": "No allowed client yet.",
             "can_add": true,
             "item_kind": "object",
@@ -69,6 +68,7 @@
               {
                 "key": "ams_net_id",
                 "label": "AMS Net ID",
+                "help": "Six numbers that TwinCAT shows for the PLC, such as 192.168.0.20.1.1.",
                 "kind": "text",
                 "required": true,
                 "options": [],
@@ -78,6 +78,7 @@
               {
                 "key": "source_ip",
                 "label": "IP address",
+                "help": "The address that this PLC must come from.",
                 "kind": "text",
                 "required": false,
                 "options": [],
@@ -89,6 +90,7 @@
               {
                 "key": "source_cidr",
                 "label": "Network",
+                "help": "The network that this PLC must come from, such as 192.168.0.0/24.",
                 "kind": "text",
                 "required": false,
                 "options": [],
@@ -103,7 +105,7 @@
         },
         {
           "id": "expose",
-          "label": "Published globals",
+          "label": "Variables",
           "required": false,
           "kind": "list",
           "value": [
@@ -112,10 +114,10 @@
           "options": [],
           "help": "The global variables that a client can read, or a pattern such as global.*.",
           "list": {
-            "item_noun": "global",
-            "item_title": "Global",
-            "add_label": "Add global",
-            "empty_text": "Nothing is published yet. Choose variables of your program, or type a pattern such as global.*.",
+            "item_title": "Variable",
+            "first_number": 1,
+            "add_label": "Add",
+            "empty_text": "Nobody can read a variable yet. Name those of your program, or a pattern such as global.*.",
             "can_add": true,
             "item_kind": "text",
             "item_template": "global.*",
@@ -130,22 +132,22 @@
           "kind": "boolean",
           "value": false,
           "options": [],
-          "help": "Clients may then change the variables that you list as writable.",
+          "help": "Clients may then change the variables that you name next.",
           "forget_after_post": false
         },
         {
           "id": "writable",
-          "label": "Writable globals",
+          "label": "Variables that may be written",
           "required": false,
           "kind": "list",
           "value": [],
           "options": [],
-          "help": "Those of the published variables that a client may change.",
+          "help": "Those of the variables above that a client may change.",
           "list": {
-            "item_noun": "writable global",
-            "item_title": "Writable global",
-            "add_label": "Add writable global",
-            "empty_text": "No writable global yet.",
+            "item_title": "Variable",
+            "first_number": 1,
+            "add_label": "Add",
+            "empty_text": "No variable yet.",
             "can_add": true,
             "item_kind": "text",
             "item_template": "",
@@ -183,7 +185,6 @@
           "id": "ads_port",
           "label": "ADS port",
           "required": true,
-          "required_mark": " *",
           "kind": "number",
           "value": 851,
           "options": [],
@@ -192,12 +193,12 @@
         },
         {
           "id": "insecure_transport",
-          "label": "ADS is not encrypted",
+          "label": "Allow it without encryption",
           "required": false,
           "kind": "boolean",
           "value": true,
           "options": [],
-          "help": "ADS sends everything readable. The server starts only when you accept that.",
+          "help": "ADS cannot be encrypted, so everybody in the network can read along. The server starts only when this is on.",
           "forget_after_post": false
         },
         {
@@ -214,7 +215,6 @@
           "id": "max_symbols",
           "label": "Most variables",
           "required": true,
-          "required_mark": " *",
           "kind": "number",
           "value": 4096,
           "options": [],
@@ -225,7 +225,6 @@
           "id": "max_clients",
           "label": "Most clients",
           "required": true,
-          "required_mark": " *",
           "kind": "number",
           "value": 32,
           "options": [],
@@ -236,7 +235,6 @@
           "id": "max_subscriptions_per_client",
           "label": "Most subscriptions of a client",
           "required": true,
-          "required_mark": " *",
           "kind": "number",
           "value": 1024,
           "options": [],
@@ -247,7 +245,6 @@
           "id": "max_total_subscriptions",
           "label": "Most subscriptions",
           "required": true,
-          "required_mark": " *",
           "kind": "number",
           "value": 8192,
           "options": [],
@@ -258,7 +255,6 @@
           "id": "max_frame_bytes",
           "label": "Largest message (bytes)",
           "required": true,
-          "required_mark": " *",
           "kind": "number",
           "value": 1048576,
           "options": [],
@@ -269,7 +265,6 @@
           "id": "max_sumup_items",
           "label": "Most values in one request",
           "required": true,
-          "required_mark": " *",
           "kind": "number",
           "value": 256,
           "options": [],
@@ -280,7 +275,6 @@
           "id": "max_write_bytes",
           "label": "Largest write (bytes)",
           "required": true,
-          "required_mark": " *",
           "kind": "number",
           "value": 262144,
           "options": [],
@@ -293,7 +287,7 @@
   "buttons": [
     {
       "id": "save",
-      "label": "Add to the Simulator",
+      "label": "Add",
       "enabled": true,
       "emphasis": "primary",
       "op": {
@@ -317,7 +311,19 @@
           "kind": "close_inspector"
         }
       }
+    },
+    {
+      "id": "add_runtime",
+      "label": "Add runtime",
+      "enabled": true,
+      "emphasis": "secondary",
+      "op": {
+        "kind": "rust",
+        "action": "form.open",
+        "payload": {
+          "setup": "runtime"
+        }
+      }
     }
-  ],
-  "note": "It is saved in your project. The Simulator does not run it. A runtime does: on this computer, on another one or on a device."
+  ]
 }

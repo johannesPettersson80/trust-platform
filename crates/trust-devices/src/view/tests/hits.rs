@@ -4,6 +4,7 @@ use serde_json::json;
 
 use super::branches::plant_with_search;
 use super::fixtures::endpoint;
+use super::wiring::{modbus, runs, searched_canvas};
 use crate::view::types::Hit;
 
 fn answers(query: &str) -> Vec<Hit> {
@@ -39,12 +40,36 @@ fn an_answer_says_what_matched_when_its_name_does_not() {
         by_address[0].because.as_deref(),
         Some("Address: /dev/ttyUSB0")
     );
-    assert_eq!(by_address[0].place, "Modbus RTU on Line controller");
+    assert_eq!(
+        by_address[0].place,
+        "Modbus RTU on the runtime Line controller"
+    );
     assert_eq!(answers("energy")[0].because, None);
     assert_eq!(
         answers("unit 3")[0].because.as_deref(),
-        Some("Last error: No answer from unit 3")
+        Some("Error message: No answer from unit 3")
     );
+}
+
+/// "First those that have it in their name, then those whose own address has it, then the rest" (§5.14). Two
+/// devices that read all inputs of the program name each other, with the address, in the row `Same inputs`.
+/// Catches the device that only mentions the address as the first answer, which Enter then opens.
+#[test]
+fn the_device_at_an_address_answers_before_one_that_mentions_it() {
+    let devices = [modbus("192.168.1.50:502", 1), modbus("192.168.1.51:502", 1)];
+    let because = |query: &str| {
+        let line = runs("Filling", "192.168.10.20", 9901, &devices);
+        let hits = searched_canvas(vec![line], query).search.hits;
+        hits.into_iter()
+            .filter_map(|hit| hit.because)
+            .collect::<Vec<_>>()
+    };
+    for (query, own) in [("1.51", "192.168.1.51:502"), ("1.50", "192.168.1.50:502")] {
+        let found = because(query);
+        assert_eq!(found.len(), 2, "both hold it: {found:?}");
+        assert_eq!(found[0], format!("Address: {own}"));
+        assert!(found[1].starts_with("Same inputs: "), "{found:?}");
+    }
 }
 
 /// The runtime answers to its own name. Its devices are lit with it, but they are no answers.

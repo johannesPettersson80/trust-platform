@@ -41,7 +41,7 @@ fn computer(answers: Vec<Output>) -> Recorded {
 }
 
 const REFUSED: &str =
-    "sudo on bbb.local refused debian; sign in as a user who may use sudo, or as root";
+    "debian may not install software on bbb.local. Sign in as a user who may use sudo, or as root.";
 
 #[test]
 fn root_runs_as_itself_and_sudo_without_a_password_is_used_as_it_is() {
@@ -139,7 +139,7 @@ fn a_user_whom_sudo_refuses_and_a_computer_without_sudo_are_refused() {
     assert_eq!(
         find_root(&mut remote, false, None, &mut nobody, "debian", "bbb.local"),
         Err(String::from(
-            "no password was given for debian on bbb.local"
+            "No password was given for debian on bbb.local. Nothing was changed there."
         ))
     );
 }
@@ -180,7 +180,13 @@ fn a_failed_command_names_itself_its_status_the_computer_and_its_error_output() 
     assert_eq!(
         succeeded(output, "install-software", "bbb.local"),
         Err(String::from(
-            "install-software ended with status 2 on bbb.local: tar: unexpected end of file"
+            "A step failed on bbb.local (install-software): tar: unexpected end of file"
+        ))
+    );
+    assert_eq!(
+        succeeded(status(2), "install-software", "bbb.local"),
+        Err(String::from(
+            "A step failed on bbb.local (install-software): it ended with status 2"
         ))
     );
     assert!(succeeded(status(0), "install-software", "bbb.local").is_ok());

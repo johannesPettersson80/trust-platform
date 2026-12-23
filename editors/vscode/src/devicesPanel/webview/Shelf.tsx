@@ -3,10 +3,10 @@
 // what its button does, and when the shelf opens.
 
 import React from "react";
-import { Check, Ellipsis, Plus, Radar, X } from "lucide-react";
+import { Check, Download, Ellipsis, Plus, Radar, X } from "lucide-react";
 
 import { Actions } from "./ActionButton";
-import { Badge, symbolLook } from "./look";
+import { Badge, Name, symbolLook } from "./look";
 import type { MenuAt } from "./Menu";
 import type { FoundCard, Shelf as ShelfView } from "./shelfTypes";
 import type { Action } from "./types";
@@ -80,28 +80,32 @@ export function Shelf({
         </p>
       )}
       {shelf.empty_text !== undefined && <p className="shelf-text">{shelf.empty_text}</p>}
-      {cards.length > 0 && (
-        <ul className="shelf-cards">
-          {cards.map((card) => (
-            <Found
-              key={card.id}
-              card={card}
-              putAside={shelf.put_aside}
-              onAction={onAction}
-              onMenu={onMenu}
-              onPutAside={() => onPutAside([card.id])}
-            />
-          ))}
-        </ul>
-      )}
-      {known.length > 0 && (
-        <div className="shelf-known">
-          <span id="shelf-known-heading">{shelf.known_heading}</span>
-          <ul aria-labelledby="shelf-known-heading">
-            {known.map((card) => (
-              <Known key={card.id} card={card} onAction={onAction} onMenu={onMenu} />
-            ))}
-          </ul>
+      {shelf.cards.length > 0 && (
+        <div className="shelf-body">
+          {cards.length > 0 && (
+            <ul className="shelf-cards">
+              {cards.map((card) => (
+                <Found
+                  key={card.id}
+                  card={card}
+                  putAside={shelf.put_aside}
+                  onAction={onAction}
+                  onMenu={onMenu}
+                  onPutAside={() => onPutAside([card.id])}
+                />
+              ))}
+            </ul>
+          )}
+          {known.length > 0 && (
+            <div className="shelf-known">
+              <span id="shelf-known-heading">{shelf.known_heading}</span>
+              <ul aria-labelledby="shelf-known-heading">
+                {known.map((card) => (
+                  <Known key={card.id} card={card} onAction={onAction} onMenu={onMenu} />
+                ))}
+              </ul>
+            </div>
+          )}
         </div>
       )}
     </section>
@@ -139,7 +143,7 @@ function Known({ card, onAction, onMenu }: Does & { card: FoundCard }) {
   );
 }
 
-/** One found thing: temporary and dashed until it is on the canvas. */
+/** One found thing, which is not on the canvas yet. */
 export function Found({
   card,
   putAside,
@@ -152,6 +156,7 @@ export function Found({
   onPutAside?: () => void;
 }) {
   const { add, known, more } = card;
+  const Icon = add?.actions[0]?.id === "install" ? Download : Plus;
   const menuAt = (event: React.MouseEvent, title: string, actions: Action[]) => {
     const { left, bottom } = event.currentTarget.getBoundingClientRect();
     onMenu({ x: left, y: bottom + 4, title, actions });
@@ -164,12 +169,36 @@ export function Found({
     >
       <Badge look={symbolLook(card.symbol)} size="m" />
       <div className="card-text">
-        <strong className="found-name">{card.title}</strong>
+        <strong className="found-name" title={card.title}>
+          <Name text={card.title} />
+        </strong>
         {card.what !== undefined && <span className="found-what">{card.what}</span>}
-        <span className="found-place">
-          {card.via}
-          {card.place !== undefined && <span className="card-address">{card.place}</span>}
-        </span>
+        <div className="found-line">
+          <span className="found-place">
+            {card.via}
+            {card.place !== undefined && <span className="card-address">{card.place}</span>}
+          </span>
+          {add !== undefined && (
+            <button
+              type="button"
+              className="button small found-add"
+              aria-haspopup={add.actions.length > 1 ? "menu" : undefined}
+              aria-label={add.label}
+              title={add.label}
+              onClick={(event) => {
+                const [only, ...others] = add.actions;
+                if (others.length > 0) {
+                  menuAt(event, add.label, add.actions);
+                } else if (only !== undefined) {
+                  onAction(only);
+                }
+              }}
+            >
+              <Icon size={15} strokeWidth={2.4} aria-hidden="true" />
+              {add.word}
+            </button>
+          )}
+        </div>
         {[card.note, card.reason].map(
           (text) =>
             text !== undefined && (
@@ -213,26 +242,6 @@ export function Found({
           </button>
         )}
       </div>
-      {add !== undefined && (
-        <button
-          type="button"
-          className="button small found-add"
-          aria-haspopup={add.actions.length > 1 ? "menu" : undefined}
-          aria-label={add.label}
-          title={add.label}
-          onClick={(event) => {
-            const [only, ...others] = add.actions;
-            if (others.length > 0) {
-              menuAt(event, add.label, add.actions);
-            } else if (only !== undefined) {
-              onAction(only);
-            }
-          }}
-        >
-          <Plus size={15} strokeWidth={2.4} aria-hidden="true" />
-          {add.word}
-        </button>
-      )}
     </li>
   );
 }

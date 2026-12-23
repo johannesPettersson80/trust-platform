@@ -166,7 +166,6 @@ fn a_file_with_a_mistake_is_on_the_card_and_in_the_count() {
         let problem = simulator.inspector.problem.clone().expect("the mistake");
         let short = simulator.mistake.clone().expect("on the card");
         assert!(problem.title.starts_with(&short), "{short}");
-        assert!(simulator.empty_hint.is_none());
         let faults: Vec<_> = view
             .issues
             .groups
@@ -195,9 +194,9 @@ fn a_file_with_a_mistake_is_on_the_card_and_in_the_count() {
         })),
         (
             "io.toml has a mistake in line 52".to_owned(),
-            "Key with no value, expected \"=\". The Simulator does not start until this is corrected."
+            "Key with no value, expected \"=\". The Simulator cannot start until this is corrected."
                 .to_owned(),
-            "Open io.toml".to_owned(),
+            "Open file".to_owned(),
             None,
         )
     );
@@ -208,11 +207,11 @@ fn a_file_with_a_mistake_is_on_the_card_and_in_the_count() {
         })),
         (
             "runtime.toml has a mistake".to_owned(),
-            "Cycle time must be a whole number, not \"fast\". The Simulator does not start until this \
+            "Cycle time must be a whole number, not \"fast\". The Simulator cannot start until this \
              is corrected."
                 .to_owned(),
             "Settings".to_owned(),
-            Some("Cycle time".to_owned()),
+            Some("resource.cycle_interval_ms".to_owned()),
         )
     );
 }

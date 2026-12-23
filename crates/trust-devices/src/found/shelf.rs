@@ -6,6 +6,7 @@
 use std::collections::BTreeSet;
 
 use serde_json::{json, Value};
+use trust_runtime::io::ethercat_module_kind;
 use trust_runtime::search::{joined, FoundDevice, Identity, ProtocolFind, SourceId, UsbRole};
 
 use super::known::{Index, Shown};
@@ -16,7 +17,9 @@ use super::{usb, Around, Canvas, Origin};
 use crate::request::ViewOptions;
 use crate::texts::found as texts;
 use crate::texts::search as search_texts;
-use crate::view::types::{Action, Confirm, Emphasis, FoundCard, Known, Op, Pane, Row, Shelf, UiOp};
+use crate::view::types::{
+    Action, Confirm, Emphasis, FoundCard, Known, Op, Pane, Row, Shelf, Tone, UiOp,
+};
 
 /// One found device and where it comes from.
 struct Seen {
@@ -75,7 +78,7 @@ pub(crate) fn shelf(canvas: Canvas<'_>, around: &Around, view: &ViewOptions) -> 
             if looks_for_some_only(around) {
                 texts::NOTHING_OF_THE_CHOSEN.to_owned()
             } else {
-                texts::NOTHING.to_owned()
+                texts::nothing(searcher(canvas, around))
             }
         }),
         error_text,
@@ -264,7 +267,7 @@ fn note(thing: &Thing<'_>, ignored: bool) -> Option<String> {
     {
         return Some(texts::SILENT_CONTROLLER.to_owned());
     }
-    thing.usb.and_then(usb::note).map(str::to_owned)
+    thing.usb.and_then(usb::note)
 }
 
 /// The terminals of an `EtherCAT` bus, each at its place.
@@ -289,12 +292,20 @@ fn details(thing: &Thing<'_>) -> Vec<Row> {
     }
     terminals
         .into_iter()
-        .map(|(place, model)| Row {
-            label: texts::terminal_at(place),
-            value: model,
-            tone: None,
-            wide: false,
-            copy: None,
+        .map(|(place, model)| {
+            let known = ethercat_module_kind(&model).is_some();
+            Row {
+                label: texts::terminal_at(place),
+                tone: (!known).then_some(Tone::Warning),
+                wide: !known,
+                value: if known {
+                    model
+                } else {
+                    texts::unknown_module(&model)
+                },
+                copy: None,
+                link: None,
+            }
         })
         .collect()
 }
@@ -332,18 +343,20 @@ fn ignore(device: &str, ignored: bool) -> Action {
 }
 
 fn title(canvas: Canvas<'_>, around: &Around) -> String {
-    let Some(Origin::Runtime(id)) = around.asked.as_ref().map(|asked| &asked.origin) else {
-        return texts::AROUND_THIS_COMPUTER.to_owned();
+    searcher(canvas, around).map_or_else(|| texts::AROUND_THIS_COMPUTER.to_owned(), texts::found_by)
+}
+
+/// The runtime that searched, unless this computer did.
+fn searcher<'a>(canvas: Canvas<'a>, around: &Around) -> Option<&'a str> {
+    let Origin::Runtime(id) = &around.asked.as_ref()?.origin else {
+        return None;
     };
-    canvas
+    let mut runtimes = canvas
         .computers
         .iter()
-        .flat_map(|computer| &computer.runtimes)
-        .find(|runtime| runtime.id.as_str() == id)
-        .map_or_else(
-            || texts::AROUND_THIS_COMPUTER.to_owned(),
-            |runtime| texts::found_by(&runtime.name),
-        )
+        .flat_map(|computer| &computer.runtimes);
+    let runtime = runtimes.find(|runtime| runtime.id.as_str() == id)?;
+    Some(runtime.name.as_str())
 }
 
 /// `Cancel` while a search runs and `Search again` after one, and the options of the search. The first

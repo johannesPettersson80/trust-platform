@@ -1,5 +1,5 @@
 /* The window that adds something, the list and the tag browser of Devices & Connections
-   (specification 25 §5.4, §5.12 and §5.13). */
+   (specification 25 §5.14). */
 
 /* The window that adds something --------------------------------------------------------------- */
 
@@ -34,13 +34,14 @@
   border-bottom: 1px solid var(--line);
 }
 
+/* A runtime's name can be long: it goes on in a second line. */
 .window-head h2 {
+  flex: 1;
+  min-width: 0;
   color: var(--strong);
   font-size: 17px;
-}
-
-.window-head .card-sub {
-  white-space: normal;
+  line-height: 1.3;
+  overflow-wrap: anywhere;
 }
 
 .window-head .find-box {
@@ -115,6 +116,14 @@
   flex: 1;
 }
 
+.found header .card-sub {
+  min-width: 0;
+}
+
+.found header .link {
+  flex: none;
+}
+
 .count {
   padding: 0 7px;
   border-radius: 999px;
@@ -126,6 +135,7 @@
 .known {
   display: flex;
   gap: 8px;
+  max-width: 520px;
 }
 
 .kinds {
@@ -153,7 +163,7 @@
   cursor: pointer;
 }
 
-.kind:hover:not(:disabled) {
+.kind:hover:not(:disabled, [aria-pressed="true"]) {
   border-color: var(--line-strong);
   background: var(--raised);
 }
@@ -199,11 +209,6 @@
   white-space: nowrap;
 }
 
-/* What an item says about itself is a sentence, which is read to its end. */
-.table td:last-child {
-  white-space: normal;
-}
-
 /* In a window that is too narrow for all columns the names stay while the rest scrolls. */
 .table tbody th {
   position: sticky;
@@ -217,7 +222,9 @@
   left: 0;
 }
 
+/* The head of the table and its first column stay in sight, so a row comes into view below that head. */
 .table tbody tr {
+  scroll-margin-top: 36px;
   background: var(--bg);
   cursor: pointer;
 }
@@ -403,6 +410,19 @@
   gap: 6px;
 }
 
+.input + .suggestions {
+  margin-top: 8px;
+}
+
+.suggestions .button {
+  font-weight: 500;
+}
+
+.suggestions .button[aria-pressed="true"] {
+  border-color: var(--focus);
+  background: color-mix(in srgb, var(--focus) 14%, var(--bg));
+}
+
 @media (max-width: 860px) {
   .shade {
     padding: 12px;
@@ -433,10 +453,5 @@
 
   .short-form > .back {
     display: inline-flex;
-  }
-
-  /* The list scrolls sideways here, so its sentences need not stand in a narrow column. */
-  .table td:last-child {
-    min-width: 260px;
   }
 }

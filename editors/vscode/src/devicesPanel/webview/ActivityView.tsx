@@ -148,7 +148,7 @@ export function ActivityView({ bridge, item }: { bridge: Bridge; item: string })
       )}
       {saved !== undefined && (
         <p className="hint" role="status">
-          Saved in {saved}
+          {saved}
         </p>
       )}
       {gap && <p className="hint">Older pieces are gone: the runtime keeps only the newest.</p>}

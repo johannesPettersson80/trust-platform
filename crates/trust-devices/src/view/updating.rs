@@ -12,6 +12,9 @@ use crate::panes::forms;
 use crate::texts::computers as texts;
 use crate::texts::forms::CANCEL;
 
+/// The identity of the action.
+pub(crate) const UPDATE: &str = "update";
+
 /// The action for the runtime `name` with `status` at `place`, when `advice` is to update it and that
 /// can be done from here. A container's truST comes with its image, and this computer's with VS Code.
 pub(super) fn offered(
@@ -56,7 +59,7 @@ pub(super) fn offered(
         _ => return None,
     };
     Some(Action {
-        id: "update".to_owned(),
+        id: UPDATE.to_owned(),
         label: texts::UPDATE_TRUST.to_owned(),
         enabled: true,
         reason: None,

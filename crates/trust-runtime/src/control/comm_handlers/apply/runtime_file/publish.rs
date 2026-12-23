@@ -1,7 +1,8 @@
 //! The files of one communication apply, published as one change (specification 11 §6.8.1a,
 //! "Communication apply mutation and security"): `runtime.toml` and its owned ADS or OPC UA client
 //! sidecar are staged beside their targets and synced before any of them is published, and a
-//! failure at any step leaves every file as it was before the operation.
+//! failure at any step leaves every file as it was before the operation. A deployment into a project
+//! folder without a store replaces its files in the same way (specification 34 §11.2).
 
 use std::collections::BTreeSet;
 use std::fs::{self, OpenOptions, Permissions};
@@ -12,8 +13,11 @@ use crate::deployment::program_store::scratch_path;
 
 /// One file of an apply's output set, and what becomes of it.
 pub(super) enum Change<'a> {
-    /// The file at `path` takes `text`; a missing file is created, with its missing folders.
+    /// The file at `path` takes `text`; a missing file is created, with its missing folders. A
+    /// `.toml` file keeps the layout of what the change leaves as it is.
     Write { path: &'a Path, text: &'a str },
+    /// The file at `path` takes exactly `bytes`; a missing file is created, with its missing folders.
+    Put { path: &'a Path, bytes: &'a [u8] },
     /// The file at `path` is removed; a missing file counts as removed.
     Remove { path: &'a Path },
 }
@@ -21,7 +25,16 @@ pub(super) enum Change<'a> {
 impl Change<'_> {
     fn path(&self) -> &Path {
         match self {
-            Self::Write { path, .. } | Self::Remove { path } => path,
+            Self::Write { path, .. } | Self::Put { path, .. } | Self::Remove { path } => path,
+        }
+    }
+
+    /// What the file holds after the change; none for one that goes.
+    fn bytes(&self) -> Option<&[u8]> {
+        match self {
+            Self::Write { text, .. } => Some(text.as_bytes()),
+            Self::Put { bytes, .. } => Some(bytes),
+            Self::Remove { .. } => None,
         }
     }
 }
@@ -89,6 +102,24 @@ pub fn write_project_files(files: &[(PathBuf, Option<String>)]) -> Result<(), St
     publish(&changes).map_err(|failure| failure.message)
 }
 
+/// Replaces files of a project as one change: each file takes exactly its bytes, or is removed where
+/// there are none. A file keeps its permissions, and when one step fails every file is as it was
+/// before.
+///
+/// # Errors
+///
+/// The step that failed, with its file.
+pub(crate) fn replace_files(files: &[(PathBuf, Option<&[u8]>)]) -> Result<(), String> {
+    let changes: Vec<Change<'_>> = files
+        .iter()
+        .map(|(path, bytes)| match bytes {
+            Some(bytes) => Change::Put { path, bytes },
+            None => Change::Remove { path },
+        })
+        .collect();
+    publish(&changes).map_err(|failure| failure.message)
+}
+
 /// [`publish`], with `rename` putting a staged file in place and `sync_folder` syncing a folder,
 /// so that a test can fail either step.
 fn publish_with(
@@ -124,28 +155,30 @@ fn publish_with(
                 path,
                 text: patch.as_deref().unwrap_or(text),
             },
+            Change::Put { path, bytes } => Change::Put { path, bytes },
             Change::Remove { path } => Change::Remove { path },
         })
         .collect();
-    if changes.iter().zip(&earlier).all(|(change, old)| matches!(change,
-        Change::Write { text, .. } if old.as_ref().is_some_and(|file| file.bytes == text.as_bytes()))) {
+    let unchanged = |(change, old): (&Change<'_>, &Option<Earlier>)| {
+        change.bytes().is_some()
+            && change.bytes() == old.as_ref().map(|earlier| earlier.bytes.as_slice())
+    };
+    if changes.iter().zip(&earlier).all(unchanged) {
         return Ok(());
     }
     let mut created = Vec::new();
     let mut steps = Vec::with_capacity(changes.len());
     for (change, earlier) in changes.iter().zip(&earlier) {
-        let step = match change {
-            Change::Write { path, text } => {
+        let target = change.path();
+        let step = match change.bytes() {
+            Some(bytes) => {
                 let permissions = earlier.as_ref().map(|earlier| &earlier.permissions);
-                match stage(path, text, permissions, &mut created) {
-                    Ok(staged) => Step::Put {
-                        staged,
-                        target: path,
-                    },
+                match stage(target, bytes, permissions, &mut created) {
+                    Ok(staged) => Step::Put { staged, target },
                     Err(failure) => return Err(undo(&[], &[], &steps, &created, failure)),
                 }
             }
-            Change::Remove { path } => Step::Remove { target: path },
+            None => Step::Remove { target },
         };
         steps.push(step);
     }
@@ -160,7 +193,7 @@ fn publish_with(
     let folders: BTreeSet<&Path> = changes
         .iter()
         .zip(&earlier)
-        .filter(|(change, earlier)| matches!(change, Change::Write { .. }) || earlier.is_some())
+        .filter(|(change, earlier)| change.bytes().is_some() || earlier.is_some())
         .map(|(change, _)| folder_of(change.path()))
         .collect();
     for folder in folders {
@@ -188,11 +221,11 @@ fn read_earlier(path: &Path) -> Result<Option<Earlier>, PublishFailure> {
     Ok(Some(Earlier { bytes, permissions }))
 }
 
-/// Writes `text` to a new file beside `path`, after creating the missing folders of `path`, which
+/// Writes `bytes` to a new file beside `path`, after creating the missing folders of `path`, which
 /// `created` records.
 fn stage(
     path: &Path,
-    text: &str,
+    bytes: &[u8],
     permissions: Option<&Permissions>,
     created: &mut Vec<PathBuf>,
 ) -> Result<PathBuf, PublishFailure> {
@@ -210,7 +243,7 @@ fn stage(
         )
     })?;
     let staged = scratch_path(path, "apply");
-    if let Err(error) = write_staged(&staged, text.as_bytes(), permissions) {
+    if let Err(error) = write_staged(&staged, bytes, permissions) {
         let _ = fs::remove_file(&staged);
         return Err(failure_at(
             path,

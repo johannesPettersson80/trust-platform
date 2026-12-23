@@ -15,6 +15,10 @@ function isObject(value: unknown): value is Record<string, unknown> {
 /** Whether an item shows `property`: what it holds, and what a new item would ask for. */
 function shows(property: ListProperty, item: Record<string, unknown>, fresh: unknown): boolean {
   const set = (key: string) => key in item;
+  const rule = property.visible_when;
+  if (rule !== undefined && !rule.equals.includes(String(item[rule.field] ?? ""))) {
+    return false;
+  }
   return (
     set(property.key) ||
     (isObject(fresh) && property.key in fresh && !property.alternatives.some(set))
@@ -26,63 +30,74 @@ export function ListEditor({
   editor,
   value,
   disabled = false,
+  refusalOf = () => undefined,
   onChange,
 }: {
   id: string;
   editor: ListForm;
   value: unknown;
   disabled?: boolean;
+  /** Why a property of an item was refused, such as that of `[0].address`. */
+  refusalOf?: (key: string) => string | undefined;
   onChange: (value: unknown) => void;
 }) {
   const items: unknown[] = Array.isArray(value) ? value : [];
+  const without = (value === null ? editor.absent_text : undefined) ?? editor.empty_text;
   const replace = (index: number, item: unknown) =>
     onChange(items.map((current, at) => (at === index ? item : current)));
   return (
     <div className="items" id={id} role="group">
-      {items.length === 0 && <p className="field-help">{editor.empty_text}</p>}
+      {items.length === 0 && <p className="field-help">{without}</p>}
       {items.map((item, index) => {
-        const title = `${editor.item_title} ${index + 1}`;
-        return (
+        const title = `${editor.item_title} ${index + editor.first_number}`;
+        const remove = (
+          <button
+            type="button"
+            className="quiet-icon item-remove"
+            aria-label={`Remove ${title}`}
+            title="Remove"
+            disabled={disabled}
+            onClick={() => onChange(items.filter((_, at) => at !== index))}
+          >
+            <X size={14} aria-hidden="true" />
+          </button>
+        );
+        // One value is a line of its own; several that belong together have a frame.
+        return isObject(item) ? (
           <fieldset key={index} className="item">
             <legend>{title}</legend>
-            <button
-              type="button"
-              className="quiet-icon item-remove"
-              aria-label={`Remove ${title}`}
-              title="Remove"
-              disabled={disabled}
-              onClick={() => onChange(items.filter((_, at) => at !== index))}
-            >
-              <X size={14} aria-hidden="true" />
-            </button>
-            {isObject(item) ? (
-              <div className="item-grid">
-                {editor.properties
-                  .filter((property) => shows(property, item, editor.item_template))
-                  .map((property) => (
-                    <Property
-                      key={property.key}
-                      id={`${id}-${index}-${property.key}`}
-                      property={property}
-                      item={item}
-                      all={editor.properties}
-                      disabled={disabled}
-                      onChange={(next) => replace(index, next)}
-                    />
-                  ))}
-              </div>
-            ) : (
-              <ValueInput
-                id={`${id}-${index}`}
-                kind={editor.item_kind}
-                name={title}
-                value={item}
-                options={[]}
-                disabled={disabled}
-                onChange={(next) => replace(index, next)}
-              />
-            )}
+            {remove}
+            <div className="item-grid">
+              {editor.properties
+                .filter((property) => shows(property, item, editor.item_template))
+                .map((property) => (
+                  <Property
+                    key={property.key}
+                    id={`${id}-${index}-${property.key}`}
+                    property={property}
+                    item={item}
+                    all={editor.properties}
+                    helped={index === 0}
+                    refused={refusalOf(`[${index}].${property.key}`)}
+                    disabled={disabled}
+                    onChange={(next) => replace(index, next)}
+                  />
+                ))}
+            </div>
           </fieldset>
+        ) : (
+          <div key={index} className="item-line">
+            <ValueInput
+              id={`${id}-${index}`}
+              kind={editor.item_kind}
+              name={title}
+              value={item}
+              options={[]}
+              disabled={disabled}
+              onChange={(next) => replace(index, next)}
+            />
+            {remove}
+          </div>
         );
       })}
       <button
@@ -104,6 +119,8 @@ function Property({
   property,
   item,
   all,
+  helped,
+  refused,
   disabled,
   onChange,
 }: {
@@ -111,18 +128,23 @@ function Property({
   property: ListProperty;
   item: Record<string, unknown>;
   all: ListProperty[];
+  /** The first item says what each property is; the others are the same. */
+  helped: boolean;
+  refused?: string;
   disabled: boolean;
   onChange: (item: Record<string, unknown>) => void;
 }) {
   const choices = [property.key, ...property.alternatives]
     .map((key) => all.find((candidate) => candidate.key === key))
     .filter((candidate): candidate is ListProperty => candidate !== undefined);
+  const helps = helped && property.help !== "";
+  const described = helps || refused !== undefined ? `${id}-help` : undefined;
   const swap = (chosen: string) => {
     const { [property.key]: _, ...rest } = item;
     onChange({ ...rest, [chosen]: "" });
   };
   return (
-    <div className="property" data-wide={property.kind === "list" || property.kind === "object"}>
+    <div className="property">
       {choices.length > 1 ? (
         <select
           className="input small"
@@ -146,13 +168,27 @@ function Property({
       <ValueInput
         id={id}
         kind={property.kind}
+        narrow
         name={choices.length > 1 ? property.label : undefined}
         value={item[property.key]}
         options={property.options}
         placeholder={property.placeholder}
         disabled={disabled}
+        described={described}
+        invalid={refused !== undefined}
         onChange={(next) => onChange({ ...item, [property.key]: next })}
       />
+      {refused !== undefined ? (
+        <p className="field-error" id={described} role="alert">
+          {refused}
+        </p>
+      ) : (
+        helps && (
+          <p className="field-help" id={described}>
+            {property.help}
+          </p>
+        )
+      )}
     </div>
   );
 }

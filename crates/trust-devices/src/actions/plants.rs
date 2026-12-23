@@ -1,10 +1,10 @@
 //! A simulated plant is saved into its project, and taken out of it (specification 47 §13 and §16).
 
 use super::{effects, error, notice, notice_line, pane, payload_text, reply};
+use crate::in_use::{Change, InUse};
 use crate::plants::{self, Refused};
 use crate::request::ActRequest;
 use crate::session::{KnownRuntime, Session};
-use crate::settings::in_use;
 use crate::texts::plants as texts;
 use crate::view::types::{ActReply, Action, Emphasis, ItemId, Op, Pane, Refresh, Tone, UiOp};
 
@@ -36,7 +36,7 @@ pub(super) fn save(session: &Session, request: &ActRequest) -> ActReply {
     let id = plant["id"].as_str().unwrap_or_default();
     let name = plant["name"].as_str().unwrap_or(id);
     let item = plants::item(&runtime.id, id);
-    let (effect, next) = in_use(runtime, None);
+    let (effect, next) = InUse::of(runtime).says(&Change::of_a_device(), false);
     let mut saved = notice_line(
         Tone::Ok,
         &format!("inspector:{}", item.as_str()),
@@ -68,7 +68,7 @@ pub(super) fn remove(session: &Session, request: &ActRequest) -> ActReply {
     });
     match removed {
         Ok((runtime, name)) => {
-            let (effect, next) = in_use(runtime, None);
+            let (effect, next) = InUse::of(runtime).says(&Change::of_a_device(), false);
             let mut removed = notice_line(
                 Tone::Ok,
                 &format!("inspector:{}", runtime.id.as_str()),

@@ -57,18 +57,6 @@ pub enum Tone {
     Muted,
 }
 
-/// How an item is drawn: solid, dashed while not proven, or as a draft.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
-#[serde(rename_all = "snake_case")]
-pub enum Look {
-    /// Solid.
-    Normal,
-    /// Dashed and never green: not proven yet (specification 25 §5.3 and §5.5).
-    Pending,
-    /// Marked `DRAFT`.
-    Draft,
-}
-
 /// A status word with its tone; `live` draws a pulsing dot.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct Pill {
@@ -80,7 +68,7 @@ pub struct Pill {
     pub live: bool,
 }
 
-/// One line of an inspector section or a hover card.
+/// One line of an inspector section.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct Row {
     /// What the line is about.
@@ -95,6 +83,9 @@ pub struct Row {
     /// The text that a copy button copies, when the line has one.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub copy: Option<String>,
+    /// The item that a click on the value shows, such as the runtime that a device hangs on.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub link: Option<ItemId>,
 }
 
 /// A group of rows.
@@ -107,15 +98,6 @@ pub struct Section {
     pub rows: Vec<Row>,
 }
 
-/// What shows while the pointer rests on an item.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
-pub struct HoverCard {
-    /// The item's name.
-    pub title: String,
-    /// Its facts.
-    pub rows: Vec<Row>,
-}
-
 /// An action that an item offers.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct Action {
@@ -125,7 +107,7 @@ pub struct Action {
     pub label: String,
     /// Whether it can be chosen.
     pub enabled: bool,
-    /// Why it cannot; always present when `enabled` is false (specification 25 §5.1 and §5.4).
+    /// Why it cannot; always present when `enabled` is false (specification 25 §5, rule 8).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub reason: Option<String>,
     /// How strongly it is drawn.
@@ -336,8 +318,15 @@ pub enum HostEffect {
     },
     /// Creates a project.
     NewProject,
+    /// Asks for a folder and opens it.
+    OpenFolder,
     /// Opens the gallery of example projects.
     OpenExample,
+    /// Opens a page of the guide in the browser.
+    OpenGuide {
+        /// The page, such as `operate/install-on-target/`.
+        page: String,
+    },
     /// Selects the run target.
     SetRunTarget {
         /// The runtime.
@@ -613,21 +602,19 @@ pub struct OperationDone {
 }
 
 pub use graph::{
-    ArrowAt, Banner, Column, Computer, ComputerKind, Connection, Container, Device, DeviceKind,
-    DevicesView, EditSwitch, EmptyHint, FilterLine, FilterProtocol, FilterReport, Hit, Inspector,
-    Issue, IssueGroup, Issues, IssuesButton, Link, ListCells, ListRow, ListView, Mark, MeshBus,
-    MeshDrop, Network, Problem, ProjectBar, ProjectChoice, Route, Runtime, RuntimeIcon, SearchEcho,
-    Slot, Summary, Symbol, Tile, Toolbar, ViewSwitch,
+    Banner, Column, Computer, ComputerKind, Connection, Device, DeviceKind, DevicesView,
+    FilterLine, FilterProtocol, FilterReport, Hit, Inspector, Issue, IssueGroup, Issues,
+    IssuesButton, ListCells, ListRow, ListView, Mark, Network, Problem, ProjectBar, ProjectChoice,
+    Runtime, RuntimeIcon, SearchEcho, Slot, Summary, Symbol, Tile, Toolbar, Vacancy, ViewSwitch,
 };
-pub use panes::ListProperty;
 pub use panes::{
-    AddDialog, AddEntry, AddGroup, AdvancedToggle, BrowseKind, BrowsePart, BrowseView, ErrorBox,
-    FieldKind, FieldOption, Form, FormField, FormSection, ListEditor, LoginField, PortInput,
-    QuickStart, RouteHelp, RuntimeChoice, RuntimeRef, SaveButton, SearchBox, Toggle, TreeNode,
-    VisibleWhen,
+    AddDialog, AddEntry, AddGroup, BrowseKind, BrowsePart, BrowseView, ErrorBox, FieldKind,
+    FieldOption, Form, FormField, FormSection, ListEditor, LoginField, PortInput, RouteHelp,
+    RuntimeChoice, RuntimeRef, SaveButton, SearchBox, Toggle, TreeNode, VisibleWhen,
 };
+pub use panes::{ItemRule, ListProperty};
 pub use shelf::{
     CompareList, CompareView, FoundCard, KindChoice, KindGroup, Known, OriginChoice, SearchOptions,
     Shelf, ShowIgnored, SourceRow, TargetsInput,
 };
-pub use wiring::{Branch, Card, PeerWire, Service, SharedCard, SharedWire, Wire};
+pub use wiring::{Branch, Card, PeerWire, Service, Shared, SharedWire};

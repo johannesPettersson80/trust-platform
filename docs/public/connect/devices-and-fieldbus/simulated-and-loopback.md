@@ -43,9 +43,9 @@ Use a runtime that runs the project’s I/O drivers for this exercise. In a
 WebAssembly host, the host supplies the inputs and receives the outputs.
 It replaces the simulated driver and rejects an enabled loopback driver.
 
-Open the simulated connection in **Devices & Connections** and choose
-**All settings**. Set **Mode** to `counter`, set **Input count** to 8 and
-set **Scan period** to 1000 ms. Save and restart the test program. An
+In **Devices & Connections**, click **Simulated I/O** inside the runtime's card
+and open its **Settings**. Set **The inputs** to **Count up**, **Inputs** to 8
+and **Every (ms)** to 1000. Save and restart the test program. An
 input byte at `%IB0` counts from 0 to 255, advancing once per second of
 PLC time. Pausing the PLC freezes the count. A scan that skips periods
 shows the value for the current period.

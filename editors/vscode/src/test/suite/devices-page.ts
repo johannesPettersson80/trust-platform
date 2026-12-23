@@ -70,9 +70,11 @@ export class DevicesPage {
     let last: unknown;
     try {
       return await until(`the runtime at ${address} on the canvas`, async () => {
-        const all = (await this.view()).computers.flatMap((computer) => computer.runtimes);
-        last = all.map(({ name, address: at, state }) => [name, at, state.word]);
-        return all.find((runtime) => runtime.address === address && ready(runtime));
+        const { computers, list } = await this.view();
+        const all = computers.flatMap((computer) => computer.runtimes);
+        const at = new Map(list.rows.map(({ item, cells }) => [item, cells.address]));
+        last = all.map(({ id, name, state }) => [name, at.get(id), state.word]);
+        return all.find((runtime) => at.get(runtime.id) === address && ready(runtime));
       });
     } catch (error) {
       throw new Error(`${error instanceof Error ? error.message : String(error)} It shows ${JSON.stringify(last)}.`);

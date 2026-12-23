@@ -51,7 +51,11 @@ pub(crate) fn add(session: &Session, request: &ActRequest) -> ActReply {
     match answer {
         Ok(_) => actions::reply(
             true,
-            Some(actions::notice(Tone::Ok, &pane, texts::ROUTE_CREATED)),
+            Some(actions::notice(
+                Tone::Ok,
+                &pane,
+                texts::route_created(&target.runtime.name),
+            )),
             Vec::new(),
             false,
             Refresh::None,

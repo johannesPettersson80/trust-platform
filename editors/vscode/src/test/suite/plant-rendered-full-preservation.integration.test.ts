@@ -158,10 +158,12 @@ async function assertProjectedCandidate(session: RenderedPlantSession, name: str
     10_000,
   );
   const summaries = JSON.parse(await inner("var text=(id)=>(d.querySelector('[data-plant-optional-summary=\"'+id+'\"]')?.textContent||'').trim();return JSON.stringify({actuator:text('actuator'),signals:text('signals'),realism:text('realism'),scenarios:text('scenarios')});"));
-  assert.match(summaries.actuator, /Range 0–10.*7 configured settings/);
-  assert.match(summaries.signals, /4 scaling or offset values changed.*1 nonzero initial command.*20 ms plant step/);
-  assert.match(summaries.realism, /1 configured effect.*1 enabled effect.*Process 1/);
-  assert.match(summaries.scenarios, /1 configured event.*1 included event.*first at 0\.1 s/);
+  assert.deepStrictEqual(summaries, {
+    actuator: "Range 0–10, 7 settings",
+    signals: "4 scale or offset values, 1 command before the start, a step every 20 ms",
+    realism: "1 effect, on",
+    scenarios: "1 event, on, the first after 0.1 s",
+  });
 
   await inner("d.querySelector('[data-plant-optional-open=actuator]')?.click();return 'OPEN';");
   const actuator = JSON.parse(await inner("var value=(key)=>d.querySelector('[data-plant-actuator-field=\"'+key+'\"]')?.value??'';return JSON.stringify(Object.fromEntries(['minimum','maximum','rate_up_per_s','rate_down_per_s','deadband','lag_s','initial_applied'].map((key)=>[key,value(key)])));"));

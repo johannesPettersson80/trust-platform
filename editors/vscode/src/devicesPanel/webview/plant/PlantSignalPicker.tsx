@@ -35,13 +35,12 @@ export function PlantSignalPicker({
   }
   return (
     <div style={{ display: "grid", gap: 9, marginTop: 7 }}>
-      <div className="field-help">%Q command → plant → %I feedback</div>
       {labels.commands.map((label, index) => <SignalSelect
         key={`command-${index}`}
         name={`plant-command-source${index === 0 ? "" : `-${index}`}`}
         label={label}
         portIndex={index}
-        direction="%Q → plant"
+        direction="from your program"
         signalDirection="command"
         candidates={catalog.commands}
         value={commandSources[index]}
@@ -52,7 +51,7 @@ export function PlantSignalPicker({
         name={`plant-feedback-target${index === 0 ? "" : `-${index}`}`}
         label={label}
         portIndex={index}
-        direction="plant → %I"
+        direction="to your program"
         signalDirection="feedback"
         candidates={catalog.feedbacks}
         value={feedbackTargets[index]}
@@ -122,7 +121,7 @@ function SignalSelect({
         onChange={(event) => applyPickerAddress(event.target.value)}
         className="input"
       >
-        <option value="">Select a signal…</option>
+        <option value="">Choose…</option>
         {candidates.map((candidate) => (
           <option key={candidate.address} value={candidate.address}>
             {candidate.symbol} · {candidate.address} · {candidate.dataType}
@@ -149,7 +148,7 @@ function SignalSelect({
         }}
         style={{ justifySelf: "start" }}
       >
-        {manualOpen ? "Hide manual entry" : "Enter address manually…"}
+        {manualOpen ? "Hide the address" : "Type an address"}
       </button>
       {manualOpen && (
         <div style={{ display: "grid", gap: 4 }}>

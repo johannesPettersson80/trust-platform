@@ -7,13 +7,13 @@ use std::time::Instant;
 
 use serde_json::{json, Map, Value};
 
+use crate::actions::runtimes::no_runtime;
 use crate::actions::{act_with, Fleet};
 use crate::fake_runtime::{FakeRuntime, Reply, Script};
+use crate::panes::forms::DeviceAt;
 use crate::request::{ActOp, ActRequest, HostFacts};
 use crate::session::Sessions;
-use crate::view::types::{
-    FieldError, HostEffect, ItemId, ManagedAction, Op, Refresh, SettingTarget,
-};
+use crate::view::types::{ActReply, FieldError, HostEffect, ItemId, Op, Refresh, SettingTarget};
 
 /// The `trust-runtime` executable that the requests name.
 const TRUST_RUNTIME: &str = "/opt/trust-runtime/trust-runtime";
@@ -60,7 +60,7 @@ fn request(action: &str, payload: Value) -> ActRequest {
 
 /// The payload that adds a runtime without asking it, for addresses that no test may ask.
 fn anyway() -> Value {
-    json!({ "form": "runtime.connect", "anyway": true })
+    json!({ "form": "runtime.add", "anyway": true })
 }
 
 #[test]
@@ -101,7 +101,7 @@ fn add_host_completes_a_typed_address_to_a_control_endpoint() {
     for (typed, expected) in cases {
         let mut panel = Sessions::default();
         let session = panel.session("dc-test", Instant::now());
-        let mut act_request = request("runtime.add_host", anyway());
+        let mut act_request = request("runtime.add", anyway());
         act_request
             .values
             .insert("endpoint".to_owned(), json!(typed));
@@ -133,7 +133,7 @@ fn add_host_completes_a_typed_address_to_a_control_endpoint() {
                     .map(|notice| notice.field_errors.clone()),
                 Some(vec![FieldError {
                     field: "endpoint".to_owned(),
-                    message: "Type a name or an IP address, for example 192.168.0.20 or 192.168.0.20:9901."
+                    message: "Enter a name or an IP address, for example 192.168.0.20 or 192.168.0.20:9901."
                         .to_owned(),
                 }]),
                 "{typed}"
@@ -142,14 +142,14 @@ fn add_host_completes_a_typed_address_to_a_control_endpoint() {
     }
 }
 
-/// Specifications 25 §5.2 and 11 §6.8.0b require a host and port and keep the typed endpoint.
-/// Catches writing an incomplete address to the fleet or losing TLS or the IPv6 brackets.
+/// Specifications 25 §5.2 and 11 §6.8.0b: an address with a scheme names its port, and is kept as it was
+/// typed. Catches writing an incomplete address to the fleet or losing TLS or the IPv6 brackets.
 #[test]
-fn a_tls_fleet_entry_needs_a_host_and_a_port() {
+fn an_address_with_a_scheme_needs_a_host_and_a_port() {
     let mut panel = Sessions::default();
     let session = panel.session("dc-test", Instant::now());
     let mut add = |typed: &str| {
-        let mut input = request("runtime.add_host", anyway());
+        let mut input = request("runtime.add", anyway());
         input.values.insert("endpoint".to_owned(), json!(typed));
         act_with(session, &input, &FakeFleet::default())
     };
@@ -182,8 +182,8 @@ fn add_host_stores_the_label_and_selects_the_runtime() {
     let mut panel = Sessions::default();
     let session = panel.session("dc-test", Instant::now());
     let mut act_request = request(
-        "runtime.add_host",
-        json!({ "form": "runtime.connect", "label": "Line 2", "anyway": true }),
+        "runtime.add",
+        json!({ "form": "runtime.add", "label": "Line 2", "endpoint": "10.0.0.5:9901", "anyway": true }),
     );
     act_request
         .values
@@ -220,7 +220,7 @@ fn add_host_stores_the_label_and_selects_the_runtime() {
 fn an_address_that_is_shown_already_is_shown_again() {
     let mut panel = Sessions::default();
     let session = panel.session("dc-test", Instant::now());
-    let mut act_request = request("runtime.add_host", json!({ "form": "runtime.connect" }));
+    let mut act_request = request("runtime.add", json!({ "form": "runtime.add" }));
     act_request
         .values
         .insert("endpoint".to_owned(), json!("10.0.0.5:9901"));
@@ -232,7 +232,7 @@ fn an_address_that_is_shown_already_is_shown_again() {
     assert_eq!(reply.refresh, Refresh::Now);
     assert_eq!(
         reply.notice.as_ref().map(|notice| notice.text.as_str()),
-        Some("10.0.0.5:9901 is on the canvas already.")
+        Some("The runtime at 10.0.0.5:9901 is on the canvas already.")
     );
     assert!(matches!(
         reply.effects.as_slice(),
@@ -242,7 +242,7 @@ fn an_address_that_is_shown_already_is_shown_again() {
 
 /// The form's request for the runtime at `endpoint`, with the token `token`.
 fn connect_request(endpoint: &str, token: Option<&str>) -> ActRequest {
-    let mut input = request("runtime.add_host", json!({ "form": "runtime.connect" }));
+    let mut input = request("runtime.add", json!({ "form": "runtime.add" }));
     input.values.insert("endpoint".to_owned(), json!(endpoint));
     if let Some(token) = token {
         input.values.insert("token".to_owned(), json!(token));
@@ -267,8 +267,11 @@ fn a_runtime_that_wants_its_token_says_so_in_the_form() {
     let mut panel = Sessions::default();
     let session = panel.session("dc-test", Instant::now());
     for (token, reason) in [
-        (None, "This runtime answers, and asks for its token."),
-        (Some("wrong"), "The runtime does not accept this token."),
+        (None, "This runtime asks for its access token."),
+        (
+            Some("wrong"),
+            "The runtime does not accept this access token.",
+        ),
     ] {
         let reply = act_with(
             session,
@@ -304,6 +307,33 @@ fn a_runtime_that_wants_its_token_says_so_in_the_form() {
     assert!(!sent.contains("s3cr3t"), "{sent}");
 }
 
+/// Specification 25 §5.1, "Names": a runtime that is added without a name keeps the one that it reports
+/// then, and a typed name goes before it. Catches a card that changes its name to the project's
+/// resource, `MainRes`, once a Download has given the runtime one.
+#[test]
+fn a_runtime_that_is_added_without_a_name_keeps_the_one_that_it_reports() {
+    let runtime = FakeRuntime::start(Script::running().answer(
+        "status",
+        Reply::Result(json!({ "state": "running", "resource": "Boiler" })),
+    ));
+    for (typed, name) in [("", "Boiler"), ("Boiler house", "Boiler house")] {
+        let mut panel = Sessions::default();
+        let session = panel.session("dc-test", Instant::now());
+        let mut input = connect_request(&runtime.endpoint, None);
+        input.values.insert("label".to_owned(), json!(typed));
+        let reply = act_with(session, &input, &FakeFleet::default());
+        assert!(reply.ok, "{typed}");
+        assert_eq!(
+            reply.effects[0],
+            HostEffect::StoreLabel {
+                endpoint: runtime.endpoint.clone(),
+                label: name.to_owned(),
+            },
+            "{typed}"
+        );
+    }
+}
+
 /// Specification 25 §5.2: where nothing answers, the form stays open, says what to check and offers
 /// to add the runtime anyway, as the machine may be off now; the offer then adds it. Catches a
 /// typing error that becomes a dead card, and a machine that cannot be added before it is on.
@@ -318,14 +348,14 @@ fn an_address_where_nothing_answers_can_be_added_anyway() {
     assert!(!reply.ok && !reply.close_pane);
     assert_eq!(reply.effects, Vec::<HostEffect>::new());
     let notice = reply.notice.expect("the reason");
-    assert_eq!(notice.pane, "form:runtime.connect");
+    assert_eq!(notice.pane, "form:runtime.add");
     let shown = closed.trim_start_matches("tcp://");
     assert_eq!(notice.text, format!("Nothing answers at {shown}."));
     assert_eq!(
         notice.detail.as_deref(),
-        Some("Is the machine on and in the same network? Is the port right?")
+        Some("Is the device switched on, is its runtime started, and is the port right?")
     );
-    assert_eq!(notice.actions[0].label, "Add it anyway");
+    assert_eq!(notice.actions[0].label, "Add anyway");
     let Op::Rust { action, payload } = notice.actions[0].op.clone() else {
         panic!(
             "the offer is the same action again: {:?}",
@@ -351,7 +381,8 @@ fn an_address_where_nothing_answers_can_be_added_anyway() {
 fn a_created_runtime_is_shown_and_offers_its_start() {
     let mut panel = Sessions::default();
     let session = panel.session("dc-test", Instant::now());
-    let mut create = request("runtime.add_local", json!({ "form": "runtime.local" }));
+    let mut create = request("runtime.add", json!({ "form": "runtime.add" }));
+    create.values.insert("where".to_owned(), json!("here"));
     create.values.insert("name".to_owned(), json!("cell"));
     create.project = Some(PathBuf::from("/line"));
     create.host.runtime_executable = Some(PathBuf::from(TRUST_RUNTIME));
@@ -374,17 +405,9 @@ fn a_created_runtime_is_shown_and_offers_its_start() {
     assert_eq!(notice.pane, format!("inspector:{item}"));
     assert_eq!(
         notice.text,
-        "Created cell. Start it to run your program on it."
+        "The runtime cell is ready. Start it to run your program on it."
     );
-    assert_eq!(
-        notice.actions[0].op,
-        Op::Host {
-            effect: HostEffect::Managed {
-                name: "cell".to_owned(),
-                action: ManagedAction::Start,
-            },
-        }
-    );
+    assert!(notice.actions.is_empty(), "its card offers the start");
 
     let refused = act_with(
         session,
@@ -398,7 +421,7 @@ fn a_created_runtime_is_shown_and_offers_its_start() {
     assert_eq!(
         (notice.text.as_str(), notice.detail.as_deref()),
         (
-            "cell was not created.",
+            "The runtime cell was not created.",
             Some("the folder runtimes/cell exists already")
         )
     );
@@ -410,7 +433,8 @@ fn add_local_refuses_a_name_the_fleet_refuses() {
     // folder name.
     let mut panel = Sessions::default();
     let session = panel.session("dc-test", Instant::now());
-    let mut act_request = request("runtime.add_local", json!({ "form": "runtime.local" }));
+    let mut act_request = request("runtime.add", json!({ "form": "runtime.add" }));
+    act_request.values.insert("where".to_owned(), json!("here"));
     act_request
         .values
         .insert("name".to_owned(), json!("cell one"));
@@ -427,7 +451,7 @@ fn add_local_refuses_a_name_the_fleet_refuses() {
             .map(|notice| notice.field_errors.clone()),
         Some(vec![FieldError {
             field: "name".to_owned(),
-            message: "runtime name may only contain ASCII letters, digits, '-' and '_'".to_owned(),
+            message: "Enter a name with letters, digits, - and _, for example cell_one.".to_owned(),
         }])
     );
 }
@@ -463,7 +487,8 @@ fn add_local_refuses_a_name_that_a_runtime_of_the_panel_has() {
     let mut panel = Sessions::default();
     let session = panel.session("dc-test", Instant::now());
     session.remember(&gathered, &view);
-    let mut act_request = request("runtime.add_local", json!({ "form": "runtime.local" }));
+    let mut act_request = request("runtime.add", json!({ "form": "runtime.add" }));
+    act_request.values.insert("where".to_owned(), json!("here"));
     act_request
         .values
         .insert("name".to_owned(), json!("LINE_3"));
@@ -480,9 +505,211 @@ fn add_local_refuses_a_name_that_a_runtime_of_the_panel_has() {
             .map(|notice| notice.field_errors.clone()),
         Some(vec![FieldError {
             field: "name".to_owned(),
-            message: "A runtime named \"LINE_3\" is already in Devices & Connections. Choose \
-                      another name."
-                .to_owned(),
+            message: "There is a runtime LINE_3 already. Enter another name.".to_owned(),
+        }])
+    );
+}
+
+/// What truST answers for the device at the typed `address` where no runtime runs, when its SSH server
+/// says `identification`, and the address that it asked.
+fn without_a_runtime(address: &str, identification: Option<&str>) -> (ActReply, Option<String>) {
+    let mut panel = Sessions::default();
+    let session = panel.session("dc-test", Instant::now());
+    let mut input = request("runtime.add", json!({ "form": "runtime.add" }));
+    input.project = Some(PathBuf::from("/line"));
+    let at = DeviceAt {
+        endpoint: address.to_owned(),
+        ..DeviceAt::default()
+    };
+    let asked = std::cell::RefCell::new(None);
+    let identify = |place: &str| {
+        *asked.borrow_mut() = Some(place.to_owned());
+        identification.map(str::to_owned)
+    };
+    let endpoint = format!("tcp://{address}");
+    let reply = no_runtime(session, &input, &at, &endpoint, &identify);
+    (reply, asked.take())
+}
+
+/// Specification 25 §5.2: a device that answers SSH gets the form that installs truST on it, also where
+/// its SSH server has a port of its own. Catches a user who is told that nothing answers at a computer
+/// that truST could set up.
+#[test]
+fn a_computer_without_a_runtime_gets_the_form_that_installs_one() {
+    for (typed, computer) in [
+        ("10.0.0.7", "10.0.0.7"),
+        ("10.0.0.7:2222", "10.0.0.7:2222"),
+        ("plant-pc.local", "plant-pc.local"),
+    ] {
+        let (reply, asked) = without_a_runtime(typed, Some("SSH-2.0-OpenSSH_9.2p1 Debian-2"));
+        assert!(reply.ok, "{typed}");
+        assert_eq!(asked.as_deref(), Some(typed));
+        let form = reply.form.expect("the form that installs truST");
+        assert_eq!(form.id, format!("computer.install@{computer}"), "{typed}");
+        // The page takes the sign of the form from this name (§5.5): a computer, whichever it is.
+        assert_eq!(form.protocol, "computer.install", "{typed}");
+        let Op::Rust { action, payload } = &form.buttons[0].op else {
+            panic!("the button of {typed} asks for no action");
+        };
+        assert_eq!(action, "computer.install");
+        assert_eq!(payload["computer"], computer);
+        let notice = reply.notice.expect("what truST found");
+        assert_eq!(
+            notice.text,
+            format!("No truST runtime runs at {typed} yet.")
+        );
+        assert_eq!(
+            notice.detail.as_deref(),
+            Some("truST can install itself there.")
+        );
+    }
+}
+
+/// Specification 25 §5.2, "What cannot work says so": truST installs itself over SSH on Linux only
+/// (specification 34 TARGET-11). Catches a password that is asked for in vain, and an answer without a
+/// next step.
+#[test]
+fn a_windows_computer_says_how_trust_gets_there() {
+    let (reply, _) = without_a_runtime("10.0.0.8", Some("SSH-2.0-OpenSSH_for_Windows_9.5"));
+    assert!(!reply.ok && reply.form.is_none());
+    let notice = reply.notice.expect("what is wrong");
+    assert_eq!(notice.text, "No truST runtime runs at 10.0.0.8 yet.");
+    assert_eq!(
+        notice.detail.as_deref(),
+        Some(
+            "This is a Windows computer, and truST can install itself from here only on Linux. \
+             Install truST on that computer itself and start your runtime there. Then add it here by \
+             its address."
+        )
+    );
+    let labels: Vec<&str> = notice
+        .actions
+        .iter()
+        .map(|way| way.label.as_str())
+        .collect();
+    assert_eq!(labels, ["Open the guide"]);
+}
+
+/// Specification 25 §5.2: `Add runtime` on a computer whose runtime is on the canvas opens the form that installs
+/// one more, and on Windows or macOS it says how the next one gets there. Catches a form that asks for a password
+/// of a computer that truST cannot install itself on.
+#[test]
+fn one_more_runtime_is_installed_only_where_trust_can_do_it() {
+    let one_more = |system: Option<&str>| {
+        let mut panel = Sessions::default();
+        let session = panel.session("dc-test", Instant::now());
+        let mut asked = json!({ "endpoint": "10.0.0.5", "computer": "10.0.0.5" });
+        if let Some(system) = system {
+            asked["system"] = json!(system);
+        }
+        let mut input = request("runtime.add", asked);
+        input.project = Some(PathBuf::from("/line"));
+        input.host.settings.additional_endpoints = vec!["tls://10.0.0.5:9901".to_owned()];
+        act_with(session, &input, &FakeFleet::default())
+    };
+    for system in [Some("linux"), None] {
+        let reply = one_more(system);
+        assert!(reply.ok, "{system:?}");
+        let form = reply.form.expect("the form that installs truST");
+        assert_eq!(form.id, "computer.install@10.0.0.5");
+        assert_eq!(reply.notice, None, "nothing is wrong");
+    }
+    for (system, called) in [("windows", "a Windows computer"), ("macos", "a Mac")] {
+        let reply = one_more(Some(system));
+        assert!(!reply.ok, "{system}");
+        let notice = reply.notice.expect("why not");
+        assert_eq!(notice.text, "This computer gets no other runtime from here");
+        let how = notice.detail.expect("how it gets one");
+        assert!(how.contains(called), "{how}");
+        assert_eq!(notice.actions[0].label, "Open the guide");
+    }
+}
+
+/// Specification 25 §5.2: where nothing answers, the form says what to check for what was typed, and
+/// lets the user go on. This computer itself is the other answer of the question before.
+#[test]
+fn an_address_without_an_answer_says_what_to_check() {
+    for (typed, check) in [
+        (
+            "10.0.0.9",
+            "Is the device switched on, and in the same network as this computer?",
+        ),
+        (
+            "10.0.0.9:9950",
+            "Is the device switched on, is its runtime started, and is the port right?",
+        ),
+        (
+            "127.0.0.1:9950",
+            "Is the device switched on, is its runtime started, and is the port right?",
+        ),
+    ] {
+        let (reply, _) = without_a_runtime(typed, None);
+        assert!(!reply.ok, "{typed}");
+        let notice = reply.notice.expect("what to check");
+        assert!(
+            notice
+                .detail
+                .as_deref()
+                .is_some_and(|detail| detail.starts_with(check)),
+            "{typed}: {:?}",
+            notice.detail
+        );
+        assert_eq!(notice.actions[0].label, "Add anyway");
+    }
+    let (reply, asked) = without_a_runtime("localhost", None);
+    assert_eq!(asked, None, "this computer is not asked over SSH");
+    assert_eq!(
+        reply.notice.map(|notice| notice.field_errors),
+        Some(vec![FieldError {
+            field: "endpoint".to_owned(),
+            message: "That is this computer. Choose This computer above.".to_owned(),
+        }])
+    );
+}
+
+/// Specification 25 §5.1: the user may give a runtime on another device a name, which no runtime of the
+/// canvas has. Catches a name that is typed and thrown away, and one that two runtimes then share.
+#[test]
+fn a_runtime_on_another_device_gets_the_name_that_the_user_gives() {
+    use crate::request::RunMode;
+    use crate::view::tests::fixtures as fx;
+
+    let gathered = fx::gathered(fx::open_project(), Vec::new());
+    let view = crate::view::project(
+        &gathered,
+        &fx::request(fx::host(RunMode::Simulate, "")),
+        None,
+        fx::NOW_MS,
+    );
+    let mut panel = Sessions::default();
+    let session = panel.session("dc-test", Instant::now());
+    session.remember(&gathered, &view);
+    let mut called = |name: &str| {
+        let mut input = request(
+            "runtime.add",
+            json!({ "form": "runtime.add", "label": "raspberrypi", "endpoint": "10.0.0.5:9901", "anyway": true }),
+        );
+        input.values.insert("label".to_owned(), json!(name));
+        act_with(session, &input, &FakeFleet::default())
+    };
+
+    let kept = |reply: &ActReply| {
+        reply.effects.iter().find_map(|effect| match effect {
+            HostEffect::StoreLabel { label, .. } => Some(label.clone()),
+            _ => None,
+        })
+    };
+    assert_eq!(kept(&called("Oven")).as_deref(), Some("Oven"));
+    // An emptied field leaves the name that the runtime was found under.
+    assert_eq!(kept(&called("")).as_deref(), Some("raspberrypi"));
+
+    let refused = called("simulator");
+    assert!(!refused.ok);
+    assert_eq!(
+        refused.notice.map(|notice| notice.field_errors),
+        Some(vec![FieldError {
+            field: "label".to_owned(),
+            message: "There is a runtime simulator already. Enter another name.".to_owned(),
         }])
     );
 }
@@ -494,13 +721,13 @@ fn results_are_addressed_to_the_pane_that_started_them() {
     let mut panel = Sessions::default();
     let session = panel.session("dc-test", Instant::now());
 
-    let mut form = request("runtime.add_host", json!({ "form": "runtime.connect" }));
+    let mut form = request("runtime.add", json!({ "form": "runtime.add" }));
     form.values
         .insert("endpoint".to_owned(), json!("/not/an/address"));
     let from_form = act_with(session, &form, &FakeFleet::default());
     assert_eq!(
         from_form.notice.as_ref().map(|notice| notice.pane.as_str()),
-        Some("form:runtime.connect")
+        Some("form:runtime.add")
     );
 
     let from_runtime = act_with(

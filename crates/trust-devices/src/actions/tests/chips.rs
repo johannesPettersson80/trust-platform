@@ -8,17 +8,23 @@ use trust_test_support::fake_chip::{ChipState, FakeChip};
 
 use super::config::request;
 use crate::actions::act;
-use crate::request::{ActRequest, ChipInstall, RunMode};
+use crate::request::{ActRequest, ChipInstall, HostFacts, RunMode};
 use crate::session::Sessions;
 use crate::settings::{self, SettingsOwner};
 use crate::targets::TargetOrigin;
 use crate::view::tests::fixtures as fx;
-use crate::view::types::{ActReply, Action, DevicesView, HostEffect, Op, UiOp};
+use crate::view::types::{ActReply, DevicesView, HostEffect, ItemId, Op, Runtime, UiOp};
 
 const SESSION: &str = "dc-test";
 
-/// A panel that shows a chip whose runtime answers at `endpoint`.
+/// A panel that shows a chip whose runtime answers at `endpoint`, and whose project is elsewhere.
 fn panel(endpoint: &str) -> (Sessions, DevicesView) {
+    let host = fx::host(RunMode::Simulate, "");
+    panel_with(endpoint, TargetOrigin::Configured, host)
+}
+
+/// The same with the origin of the target and what the extension says of its own in `host`.
+fn panel_with(endpoint: &str, origin: TargetOrigin, host: HostFacts) -> (Sessions, DevicesView) {
     let mut status = fx::status("running", "admin");
     status["platform"] = json!("esp32c6");
     let report = fx::report(
@@ -27,14 +33,10 @@ fn panel(endpoint: &str) -> (Sessions, DevicesView) {
         &["192.168.1.40"],
         vec![fx::runtime("chip", "Controller", "connected", Vec::new())],
     );
-    let target = fx::answered(TargetOrigin::Configured, endpoint, None, status, report);
+    let target = fx::answered(origin, endpoint, None, status, report);
     let gathered = fx::gathered(fx::open_project(), vec![target]);
-    let mut view = crate::view::project(
-        &gathered,
-        &fx::request(fx::host(RunMode::Simulate, "")),
-        Some("host:desk"),
-        fx::NOW_MS,
-    );
+    let mut view =
+        crate::view::project(&gathered, &fx::request(host), Some("host:desk"), fx::NOW_MS);
     let mut panel = Sessions::default();
     let session = panel.session(SESSION, Instant::now());
     session.remember(&gathered, &view);
@@ -172,42 +174,60 @@ fn an_update_writes_only_its_own_chip() {
 }
 
 /// Specification 25 §5.9 and specification 34 TARGET-02: a chip keeps settings of its own, which no
-/// file of the project holds. They open from the chip's frame and from the card of its runtime.
-/// Catches settings that only a command reaches, and the runtime's settings shown as the chip's.
+/// file of the project holds. A chip is one card with one `Settings`: the chip's own while its project is
+/// elsewhere, else the project's, with the chip's own beside them. Catches settings that only a command
+/// reaches, and two entries `Settings` of which nobody knows which is which.
 #[test]
 fn a_chip_has_settings_of_its_own() {
     let endpoint = "tcp://192.168.1.40:9901";
-    let (mut panel, view) = panel(endpoint);
-    let frame = view
-        .computers
-        .iter()
-        .find(|computer| computer.chip.is_some())
-        .expect("the chip");
-    let opens = |action: &Action| matches!(&action.op, Op::Ui { ui: UiOp::Settings { item, .. } } if *item == frame.id);
-    assert!(frame.inspector.settings);
-    let first = &frame.inspector.primary[0];
-    assert_eq!((first.label.as_str(), opens(first)), ("Settings", true));
-    let card = &frame.runtimes[0];
-    let on_card = &card.inspector.secondary[0];
-    assert_eq!(
-        (on_card.label.as_str(), opens(on_card)),
-        ("Chip settings", true)
-    );
-    assert!(card.context_menu.iter().any(opens));
+    let own = SettingsOwner::Chip {
+        endpoint: endpoint.to_owned(),
+        model: "ESP32-C6".to_owned(),
+        runtime: "Controller".to_owned(),
+    };
+    let owner = |panel: &mut Sessions, item: &ItemId| {
+        let session = panel.session(SESSION, Instant::now());
+        let scope = settings::scope(session, Some(item.as_str())).expect("its settings");
+        let (effect, _) = scope.in_use.says(&scope.a_change(), false);
+        (scope.owner, effect)
+    };
+    let card = |view: &DevicesView| {
+        let mut chips = view.computers.iter().filter(|chip| chip.chip.is_some());
+        chips.next().expect("the chip").runtimes[0].clone()
+    };
+    let beside = |card: &Runtime| {
+        let actions = &card.inspector.secondary;
+        actions
+            .iter()
+            .find(|action| action.id == "chip_settings")
+            .cloned()
+    };
 
-    let session = panel.session(SESSION, Instant::now());
-    let scope = settings::scope(session, Some(frame.id.as_str())).expect("its settings");
+    let (mut elsewhere, view) = panel(endpoint);
+    let alone = card(&view);
+    assert!(alone.inspector.settings && beside(&alone).is_none());
     assert_eq!(
-        scope.owner,
-        SettingsOwner::Chip {
-            endpoint: endpoint.to_owned(),
-            model: "ESP32-C6".to_owned(),
-        }
+        owner(&mut elsewhere, &alone.id),
+        (
+            own.clone(),
+            "The chip uses a saved change after it restarts.".to_owned()
+        )
     );
-    assert_eq!(
-        scope.effect,
-        "The chip uses a saved change after it restarts."
-    );
+
+    let host = fx::host(RunMode::Online, endpoint);
+    let (mut here, view) = panel_with(endpoint, TargetOrigin::Project, host);
+    let project = card(&view);
+    assert!(project.inspector.settings);
+    assert_eq!(owner(&mut here, &project.id).0, SettingsOwner::Runtime);
+    let beside = beside(&project).expect("the chip's own settings");
+    assert_eq!(beside.label, "Network and name");
+    let Op::Ui {
+        ui: UiOp::Settings { item, .. },
+    } = &beside.op
+    else {
+        panic!("it opens settings: {:?}", beside.op);
+    };
+    assert_eq!(owner(&mut here, item).0, own);
 }
 
 /// A chip whose program is stopped uses stored settings after a restart, which starts the program: the
@@ -222,9 +242,8 @@ fn a_chip_restarts_when_the_user_says_so() {
         .find(|computer| computer.chip.is_some());
     let frame = frame.expect("the chip").id.clone();
     let session = panel.session(SESSION, Instant::now());
-    let offered = settings::scope(session, Some(frame.as_str()))
-        .expect("its settings")
-        .next;
+    let scope = settings::scope(session, Some(frame.as_str())).expect("its settings");
+    let (_, offered) = scope.in_use.says(&scope.a_change(), false);
     let offered = offered.expect("the restart");
     assert_eq!(
         offered.confirm.expect("a question").text,

@@ -16,7 +16,12 @@ use super::tree::Node;
 
 // Populate one item at each repeated level. Missing scalar properties must
 // have controls too. The schema walker deliberately knows no canvas types.
-fn sample(root: &Value, schema: &Value, path: &str, paths: &mut BTreeSet<String>) -> Value {
+pub(super) fn sample(
+    root: &Value,
+    schema: &Value,
+    path: &str,
+    paths: &mut BTreeSet<String>,
+) -> Value {
     let schema = describe::resolved(root, schema);
     if let Some(props) = schema.get("properties").and_then(Value::as_object) {
         let mut table = json!({});
@@ -217,16 +222,20 @@ fn every_reader_property_and_every_driver_has_an_editor() {
     }
 }
 
-/// The IDs of `nodes` and of everything in them.
+/// The IDs of `nodes` and of everything in them. Two spellings that a reader takes for one value are one
+/// choice: a setting that offers the same name twice leaves the user to guess the difference.
 fn shown(nodes: &[Node], ids: &mut Vec<String>) {
     for node in nodes {
+        let names: BTreeSet<_> = node.choices.iter().map(|choice| &choice.label).collect();
+        let offered = node.choices.len();
+        assert_eq!(names.len(), offered, "{} offers {names:?} twice", node.key);
         ids.push(node.id.clone());
         shown(&node.nodes, ids);
     }
 }
 
 /// A file of `name` with one entry in every list, as its reader's schema describes it.
-fn full(name: &str) -> String {
+pub(super) fn full(name: &str) -> String {
     fn filled(value: &Value) -> Value {
         match value {
             Value::Null => Value::from(""),

@@ -41,6 +41,7 @@ use crate::live_values::var_requests::VariableQueuePort;
 use crate::live_values::RequestQueueFull;
 use crate::loading::deployment_hold::DeploymentHold;
 use crate::loading::install::Checked;
+use crate::loading::project_clients::{ProjectClient, ProjectClients};
 use crate::loading::reload;
 use crate::method_call::{MethodCall, MethodCallRefusal};
 use crate::metrics::RuntimeMetricsSnapshot;
@@ -748,9 +749,15 @@ impl<P: RunnerPlatform, C: MonotonicClock> RecordsPort for RunnerHost<'_, P, C> 
     }
 
     /// Begins the stepped commit of the checked container; the loop writes the `installed` reply
-    /// when the last step is done (specification 34 §11.2, PORT-05).
-    fn commit_program(&self, container: Vec<u8>) -> Result<ProgramIdentity, String> {
-        self.install.begin(container)
+    /// when the last step is done (specification 34 §11.2, PORT-05). A chip has no client of other
+    /// controllers and servers, so it takes none of the project's.
+    fn commit_program(
+        &self,
+        container: Vec<u8>,
+        _project: &ProjectClients,
+    ) -> Result<(ProgramIdentity, Vec<ProjectClient>), String> {
+        let identity = self.install.begin(container)?;
+        Ok((identity, Vec::new()))
     }
 
     /// The deployment hold of this boot, measured on the platform's clock, which a restart of the

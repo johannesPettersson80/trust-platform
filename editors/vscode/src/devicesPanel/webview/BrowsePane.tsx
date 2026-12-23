@@ -7,9 +7,9 @@ import React from "react";
 import { ArrowRight, ChevronDown, ChevronRight, RefreshCw, Search, X } from "lucide-react";
 
 import { ActionButton, Actions } from "./ActionButton";
-import { ValueInput } from "./Field";
+import { Suggestions, ValueInput } from "./Field";
 import type { Notice } from "./formTypes";
-import { NoticeBox } from "./ItemPanel";
+import { Facts, NoticeBox } from "./ItemPanel";
 import type {
   Action,
   BrowsePart,
@@ -41,8 +41,8 @@ function matches(nodes: TreeNode[], query: string): TreeNode[] {
   );
 }
 
-/** What the button says for `add` new entries and `remove` that go. */
-export function saveLabel(save: SaveButton, add: number, remove: number): string {
+/** What stands beside the button for `add` new entries and `remove` that go. */
+export function changesText(save: SaveButton, add: number, remove: number): string {
   const counted = ([one, many]: [string, string], count: number) =>
     count === 1 ? one : many.replace("{count}", String(count));
   if (add > 0 && remove > 0) {
@@ -52,7 +52,7 @@ export function saveLabel(save: SaveButton, add: number, remove: number): string
     ? counted(save.remove, remove)
     : add > 0
       ? counted(save.add, add)
-      : save.action.label;
+      : save.unchanged;
 }
 
 export function BrowsePane({
@@ -96,6 +96,9 @@ export function BrowsePane({
     onOpenGroup,
   };
   const { save, search } = browse;
+  /** A question about the choice is answered first: its button saves it, and `Save` would only ask again. */
+  const asks = notice?.actions.some((action) => action.emphasis === "primary") === true;
+  const chosen = { add, remove, writable };
   return (
     <>
       <header className="side-head">
@@ -145,7 +148,11 @@ export function BrowsePane({
         {(save !== undefined || notice !== undefined) && (
           <div className="form-foot">
             {notice !== undefined && (
-              <NoticeBox notice={notice} onAction={onAction} onDismiss={() => onDismiss(notice)} />
+              <NoticeBox
+                notice={notice}
+                onAction={(action) => onAction(action, chosen)}
+                onDismiss={() => onDismiss(notice)}
+              />
             )}
             {browse.write !== undefined && add.length > 0 && (
               <div className="field" data-switch="true">
@@ -166,21 +173,21 @@ export function BrowsePane({
                 </p>
               </div>
             )}
+            {save?.note !== undefined && <p className="field-help">{save.note}</p>}
             {save !== undefined && (
-              <Actions
-                actions={[
-                  {
-                    ...save.action,
-                    label: saveLabel(save, add.length, remove.length),
-                    enabled: save.action.enabled && touched.length > 0,
-                    reason:
-                      save.action.reason ?? (touched.length > 0 ? undefined : save.unchanged),
-                  },
-                ]}
-                className="actions grid"
-                busy={busy}
-                onAction={(action) => onAction(action, { add, remove, writable })}
-              />
+              <div className="form-buttons">
+                <span className="counted" role="status">
+                  {save.action.reason ?? changesText(save, add.length, remove.length)}
+                </span>
+                <span className="spacer" />
+                {!asks && (
+                  <ActionButton
+                    action={{ ...save.action, enabled: save.action.enabled && touched.length > 0 }}
+                    busy={busy}
+                    onAction={(action) => onAction(action, chosen)}
+                  />
+                )}
+              </div>
             )}
           </div>
         )}
@@ -282,7 +289,7 @@ function Entry({
       <span className="card-text">
         <strong>{node.name}</strong>
         {path && node.path !== node.name && <span className="card-address">{node.path}</span>}
-        {node.variable !== undefined && ticked && (
+        {node.variable !== undefined && (ticked || !node.used) && (
           <span className="tag-variable">
             <ArrowRight size={12} aria-hidden="true" />
             {node.variable}
@@ -412,6 +419,7 @@ function Route({
       <div>
         <strong>{route.title}</strong>
         <p>{route.text}</p>
+        <Facts rows={route.ends} />
         {route.create !== undefined && (
           <Login fields={route.fields} actions={[route.create]} {...login} />
         )}
@@ -542,19 +550,7 @@ function PortField({
             {refused ?? port.help}
           </p>
         </div>
-        <div className="suggestions">
-          {port.suggestions.map((usual) => (
-            <button
-              key={String(usual.value)}
-              type="button"
-              className="button"
-              disabled={busy !== undefined}
-              onClick={() => read(String(usual.value))}
-            >
-              {usual.label}
-            </button>
-          ))}
-        </div>
+        <Suggestions options={port.suggestions} disabled={busy !== undefined} onChoose={read} />
       </form>
     </details>
   );

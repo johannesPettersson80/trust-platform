@@ -11,8 +11,8 @@ use trust_runtime::fleet_topology::{
 };
 
 use super::{
-    clients, ConnectorStatus, Container, Endpoint, Host, HostOrigin, Runtime, RuntimeOrigin,
-    Topology, REFUSED,
+    announced, clients, ConnectorStatus, Container, Endpoint, Host, HostOrigin, Runtime,
+    RuntimeOrigin, Topology, DISABLED, REFUSED,
 };
 use crate::texts::graph as texts;
 
@@ -24,13 +24,15 @@ pub(super) fn topology(
 ) -> Result<Topology, TopologyDecodeError> {
     let mut report = FleetTopology::decode(value)?;
     clients::split(&mut report);
+    let mut hosts: Vec<Host> = report
+        .hosts
+        .into_iter()
+        .map(|reported| host(reported, origin))
+        .collect();
     Ok(Topology {
         schema_version: report.schema_version,
-        hosts: report
-            .hosts
-            .into_iter()
-            .map(|reported| host(reported, origin))
-            .collect(),
+        heard: announced::take_heard(&mut hosts),
+        hosts,
         links: report.links,
         shared: report.shared,
         external: report.external,
@@ -43,7 +45,7 @@ fn host(host: FleetHost, origin: RuntimeOrigin) -> Host {
     Host {
         id: host.host_id,
         hostname: host.hostname,
-        board: host.board,
+        board: host.board.filter(|board| names_a_board(board)),
         arch: host.arch,
         os: host.os,
         ips: host.ips,
@@ -124,12 +126,18 @@ fn runtime(runtime: FleetRuntime, origin: RuntimeOrigin) -> Runtime {
 /// The endpoint that `endpoint` reports, of a runtime of `origin`: the project's own files configure
 /// the endpoints of its configured runtime, which keep their parameters as the project's.
 fn endpoint(endpoint: FleetEndpoint, origin: RuntimeOrigin) -> Endpoint {
-    let project_params = if matches!(origin, RuntimeOrigin::Configured | RuntimeOrigin::Managed) {
-        endpoint.params.clone()
-    } else {
-        None
-    };
+    let of_project = matches!(origin, RuntimeOrigin::Configured | RuntimeOrigin::Managed);
+    let project_params = endpoint.params.clone().filter(|_| of_project);
+    let is_off = endpoint.health == DISABLED;
+    let still_runs = is_off
+        && endpoint
+            .live
+            .as_ref()
+            .is_some_and(|live| live["in_use"] == true);
     Endpoint {
+        project_off: of_project.then_some(is_off),
+        stored_off: None,
+        still_runs,
         refusal: (endpoint.health == REFUSED).then(|| endpoint.detail.clone()),
         id: endpoint.id,
         kind: endpoint.kind,
@@ -139,9 +147,11 @@ fn endpoint(endpoint: FleetEndpoint, origin: RuntimeOrigin) -> Endpoint {
         role: endpoint.role,
         health: endpoint.health,
         detail: endpoint.detail,
-        live: endpoint.live,
+        live: endpoint.live.filter(|_| !still_runs),
         params: endpoint.params,
         project_params,
+        stored_params: None,
+        not_there: false,
         children: endpoint.children,
         owned: endpoint.owned,
         supports_test: endpoint.supports_test,
@@ -238,4 +248,23 @@ fn text<'a>(report: &'a Map<String, Value>, key: &str) -> Option<&'a str> {
         .as_str()
         .map(str::trim)
         .filter(|text| !text.is_empty())
+}
+
+/// Whether `board` says what the computer is. A virtual machine names its hypervisor there, and a
+/// computer whose maker filled in nothing keeps a placeholder of its firmware.
+pub(crate) fn names_a_board(board: &str) -> bool {
+    const SAY_NOTHING: [&str; 10] = [
+        "vserver",
+        "virtual",
+        "kvm",
+        "qemu",
+        "standard pc",
+        "bochs",
+        "hvm domu",
+        "to be filled",
+        "system product name",
+        "default string",
+    ];
+    let board = board.trim().to_ascii_lowercase();
+    !board.is_empty() && !SAY_NOTHING.iter().any(|said| board.contains(said))
 }

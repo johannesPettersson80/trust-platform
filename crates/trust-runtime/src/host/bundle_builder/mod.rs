@@ -9,6 +9,7 @@ use std::path::{Path, PathBuf};
 use crate::harness::SourceFile;
 
 pub mod device_variables;
+pub mod io_variables;
 
 include!("contracts.rs");
 include!("build.rs");

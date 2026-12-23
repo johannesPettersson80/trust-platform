@@ -1,5 +1,4 @@
-//! The computers that the user put on the canvas, and the free places where something can be added
-//! (specification 25 §5.2).
+//! The computers that the user put on the canvas, and what can be added to them (specification 25 §5.2).
 
 use serde_json::{json, Value};
 use trust_runtime::search::project_choices::Computer as KeptComputer;
@@ -13,7 +12,7 @@ use crate::gather::{ProjectInputs, TargetReport};
 use crate::request::{HostFacts, Installation, RunMode};
 use crate::targets::TargetOrigin;
 use crate::view::project;
-use crate::view::types::{Action, Computer, DevicesView, Op, Pane, Slot, Tone, UiOp};
+use crate::view::types::{Action, DevicesView, Emphasis, Op, Pane, Tone, UiOp};
 
 const FILLING: &str = "tls://192.168.1.30:9901";
 
@@ -70,10 +69,6 @@ fn labels(actions: &[Action]) -> Vec<&str> {
     actions.iter().map(|action| action.label.as_str()).collect()
 }
 
-fn slot(computer: &Computer) -> &Slot {
-    computer.slot.as_ref().expect("a free place")
-}
-
 fn payload(action: &Action) -> (&str, &Value) {
     match &action.op {
         Op::Rust { action, payload } => (action, payload),
@@ -82,8 +77,9 @@ fn payload(action: &Action) -> (&str, &Value) {
 }
 
 /// Specification 25 §5.2: a computer goes on the canvas before anything runs there, under the name
-/// that the user gave it, with the two ways to get a runtime. Catches a computer that claims to be
-/// reachable although nobody asked it, and one that leaves the user without a next step.
+/// that the user gave it, with one step to a runtime, which looks what is there. Catches a computer that
+/// claims to be reachable although nobody asked it, one that leaves the user without a next step, and the
+/// question whether truST runs there already, which truST answers itself.
 #[test]
 fn a_new_computer_says_what_it_needs() {
     let view = view_of(
@@ -103,27 +99,27 @@ fn a_new_computer_says_what_it_needs() {
         ),
         ("No runtime yet", Tone::Neutral, false)
     );
-    assert_eq!(slot(line).label, "Add a runtime on Filling line");
-    let both = ["Install truST", "It runs truST already"];
-    assert_eq!(labels(&slot(line).actions), both);
-    assert_eq!(labels(&line.inspector.primary), both);
+    let vacancy = line.vacancy.as_ref().expect("a free place in its frame");
     assert_eq!(
-        payload(&slot(line).actions[0]),
-        (
-            "form.open",
-            &json!({ "setup": "install", "computer": "192.168.1.30" })
-        )
+        (vacancy.state.word.as_str(), vacancy.text.as_deref()),
+        ("No runtime yet", Some("Add one to run a program here."))
     );
+    assert_eq!(vacancy.next, None, "the button is in the head of the frame");
+    let next = &line.add;
     assert_eq!(
-        payload(&slot(line).actions[1]),
-        (
-            "form.open",
-            &json!({ "setup": "connect", "computer": "192.168.1.30" })
-        )
+        (next.label.as_str(), next.enabled, next.emphasis),
+        ("Add runtime", true, Emphasis::Primary)
     );
+    let (action, asked) = payload(next);
+    assert_eq!(action, "runtime.add");
+    assert_eq!(
+        (&asked["endpoint"], &asked["computer"]),
+        (&json!("192.168.1.30"), &json!("192.168.1.30"))
+    );
+    assert_eq!(labels(&line.inspector.primary), ["Add runtime"]);
     assert_eq!(
         labels(&line.inspector.secondary)[..2],
-        ["Edit", "Remove"],
+        ["Settings", "Remove from the canvas"],
         "what the user added, the user can change and remove"
     );
     assert_eq!(
@@ -135,7 +131,7 @@ fn a_new_computer_says_what_it_needs() {
         .about
         .as_deref()
         .unwrap_or_default()
-        .contains("Install truST"));
+        .contains("truST installs itself there"));
 
     // Without a name it is called by its address, and the port of its SSH server is no part of that.
     let builder = computer_headed(&view, "Computer builder.example");
@@ -143,10 +139,10 @@ fn a_new_computer_says_what_it_needs() {
         builder.inspector.sections[0].rows[0].value,
         "builder.example:2222"
     );
-    // The computers of one network stand in one frame, with or without a runtime.
-    assert_eq!(view.networks.len(), 1);
-    assert_eq!(view.networks[0].label, "Network · 192.168.1.0/24");
-    assert_eq!(view.networks[0].computers, std::slice::from_ref(&line.id));
+    assert!(
+        view.networks.is_empty(),
+        "one computer alone needs no area around it"
+    );
 }
 
 /// Specification 25 §5.12: the panel of a computer names what runs on it. Catches a list of counts that
@@ -184,14 +180,14 @@ fn a_computer_stays_itself_when_its_runtime_answers() {
     assert_eq!(line.reachability.word, "Reachable");
     assert_eq!(line.runtimes[0].name, "Filling");
     assert_eq!(line.inspector.about, None);
-    assert_eq!(labels(&line.inspector.primary), Vec::<&str>::new());
+    assert_eq!(line.vacancy, None, "it has its runtime");
     assert_eq!(
-        labels(&slot(line).actions).len(),
-        2,
+        labels(&line.inspector.primary),
+        ["Add runtime"],
         "one more runtime fits there"
     );
     let remove = &line.inspector.secondary[1];
-    assert_eq!(remove.label, "Remove");
+    assert_eq!(remove.label, "Remove from the canvas");
     assert_eq!(payload(remove).1["endpoints"], json!([FILLING]));
     assert_eq!(
         remove.confirm.as_ref().map(|confirm| confirm.text.as_str()),
@@ -206,11 +202,11 @@ fn a_computer_stays_itself_when_its_runtime_answers() {
     assert_eq!(lost.runtimes[0].state.word, "No answer");
 }
 
-/// Specification 25 §5.2: a computer that shows only because of its runtime has the same place,
-/// which names the address that the user reaches it at. Catches an installation that would sign in at
+/// Specification 25 §5.2: a computer that shows only because of its runtime gets one more runtime in the
+/// same way, at the address that the user reaches it at. Catches an installation that would sign in at
 /// an address of a network inside the other computer.
 #[test]
-fn a_computer_that_nobody_kept_has_a_place_too() {
+fn a_computer_that_nobody_kept_gets_one_more_runtime_too() {
     let view = view_of(Vec::new(), vec![filling()], with_added(plain(), FILLING));
     let computer = view
         .computers
@@ -223,34 +219,32 @@ fn a_computer_that_nobody_kept_has_a_place_too() {
         })
         .expect("the computer of the filling line");
     assert_eq!(
-        payload(&slot(computer).actions[0]).1["computer"],
+        payload(&computer.inspector.primary[0]).1["computer"],
         "192.168.1.30"
     );
-    assert_eq!(labels(&computer.inspector.secondary)[0], "Remove");
+    assert_eq!(
+        labels(&computer.inspector.secondary)[0],
+        "Remove from the canvas"
+    );
 }
 
-/// This computer's place creates a runtime here and nothing else; the place under a runtime's
-/// devices opens the devices for that runtime; the place after the last computer offers computers,
-/// chips and runtimes that exist, but not one more on this computer. Catches a plus whose menu offers
-/// what does not go there.
+/// Specification 25 §5.2: every runtime has one button that opens the devices for that runtime. Catches one
+/// that is there only in a mode of its own, and one that adds to another runtime.
 #[test]
-fn every_place_offers_only_what_goes_there() {
+fn every_runtime_has_a_plus_for_its_devices() {
     let view = view_of(
         vec![kept("192.168.1.30", "")],
         vec![filling()],
         with_added(plain(), FILLING),
     );
     let here = computer_headed(&view, "This computer");
-    assert_eq!(slot(here).label, "Add a runtime on this computer");
-    assert_eq!(labels(&slot(here).actions), ["Runtime on this computer"]);
-    assert_eq!(
-        payload(&slot(here).actions[0]),
-        ("form.open", &json!({ "setup": "local" }))
-    );
     assert!(!labels(&here.inspector.secondary).contains(&"Remove"));
 
     let filling = runtime_named(&view, "Filling");
-    assert_eq!(filling.slot.label, "Connect a device to Filling");
+    assert_eq!(
+        (filling.slot.word.as_str(), filling.slot.label.as_str()),
+        ("Add device", "Add a device to the runtime Filling")
+    );
     assert_eq!(
         filling.slot.actions[0].op,
         Op::Ui {
@@ -262,19 +256,12 @@ fn every_place_offers_only_what_goes_there() {
         }
     );
     let simulator = runtime_named(&view, "Simulator");
-    assert_eq!(simulator.slot.label, "Connect a device to the Simulator");
-
-    let after = labels(&view.toolbar.slot.actions);
-    assert_eq!(after.first(), Some(&"Raspberry Pi or Linux computer"));
-    assert!(after.contains(&"ESP32-C6") && after.contains(&"Runtime you already have"));
-    assert!(!after.contains(&"Runtime on this computer"));
-    let edit = &view.toolbar.edit;
-    assert_eq!((edit.edit.as_str(), edit.done.as_str()), ("Edit", "Done"));
+    assert_eq!(simulator.slot.label, "Add a device to the Simulator");
 }
 
-/// While truST is installed on a computer its card says so with the step, and offers nothing that
-/// would start a second installation; a failure stands there with its reason until the next try.
-/// Catches a minute of silence after a click, and a reason that only flashed by.
+/// Specification 25 §5.12: while truST is installed on a computer its frame says so with the step, and starts
+/// no second installation; a failure stands there with its reason until the next try. Catches a minute of
+/// silence after a click, and a reason that only flashed by.
 #[test]
 fn an_installation_shows_on_its_computer() {
     let installing = |step: &str, failure: Option<&str>| HostFacts {
@@ -303,8 +290,19 @@ fn an_installation_shows_on_its_computer() {
         ("Installing truST", true)
     );
     assert_eq!(line.inspector.about.as_deref(), Some("Sending the package"));
-    assert_eq!(line.slot, None);
-    assert_eq!(line.inspector.primary.len(), 0);
+    let vacancy = line.vacancy.as_ref().expect("the place of the new runtime");
+    assert_eq!(
+        (vacancy.state.word.as_str(), vacancy.text.as_deref()),
+        ("Installing truST", Some("Sending the package"))
+    );
+    assert!(vacancy.state.live && vacancy.next.is_none());
+    assert_eq!(
+        (line.add.enabled, line.add.reason.as_deref()),
+        (
+            false,
+            Some("truST is being installed here. Wait until that is done.")
+        )
+    );
     let other = computer_headed(&view, "Capping");
     assert_eq!(other.reachability.word, "No runtime yet");
 
@@ -320,11 +318,19 @@ fn an_installation_shows_on_its_computer() {
         (problem.title.as_str(), problem.text.as_deref()),
         ("truST was not installed", Some(why))
     );
+    let vacancy = line.vacancy.as_ref().expect("the place of the new runtime");
     assert_eq!(
-        labels(&line.inspector.primary)[0],
-        "Install truST",
-        "try again"
+        (vacancy.state.word.as_str(), vacancy.text.as_deref()),
+        ("Not installed", Some(why))
     );
+    let again = vacancy.next.as_ref().expect("the step that helps");
+    assert_eq!(again.label, "Try again");
+    assert_eq!(
+        labels(&problem.fix),
+        ["Try again", "Close"],
+        "the computer stays when the message goes"
+    );
+    assert!(line.add.enabled && line.add.emphasis == Emphasis::Secondary);
 }
 
 /// Specification 25 §5.2: a list of computers with a mistake hides nothing else. Catches an empty

@@ -45,6 +45,7 @@ pub use request::{
     CancelRequest, CompareRequest, FieldbusBus, FieldbusTarget, SearchError, SearchRequest,
     SearchTargets, StatusRequest, DEFAULT_DEADLINE_MS, MAX_DEADLINE_MS, MAX_HOSTS,
 };
+pub use sources::computer::ssh_identification;
 pub use sources::usb::connected as connected_usb;
 pub use sources::{RuntimeFacts, SearchHost};
 

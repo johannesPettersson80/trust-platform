@@ -96,6 +96,18 @@
             }
           }
         },
+        "ends": [
+          {
+            "label": "The controller",
+            "value": "192.168.10.9 · 5.23.91.12.1.1",
+            "wide": true
+          },
+          {
+            "label": "The computer of the runtime Line",
+            "value": "192.168.10.20 · 192.168.10.20.1.1",
+            "wide": true
+          }
+        ],
         "fields": [
           {
             "id": "username",
@@ -113,7 +125,7 @@
             "emphasis": "secondary",
             "enabled": true,
             "id": "copy_powershell",
-            "label": "Copy the PowerShell script",
+            "label": "Copy the script",
             "op": {
               "effect": {
                 "kind": "copy",
@@ -124,7 +136,7 @@
           }
         ],
         "text": "A TwinCAT controller answers only computers that it has a route to. Sign in as its administrator once, and truST creates the route.",
-        "title": "The controller does not know this computer yet"
+        "title": "The controller does not know the computer of the runtime Line yet"
       },
       "title": "PLC 1 (port 851)"
     }

@@ -1,10 +1,8 @@
 {
   "id": "opcua_client@runtime:local",
   "protocol": "opcua_client",
-  "title": "Add OPC UA client",
-  "breadcrumb": "Devices & Connections / Add device or connection",
-  "owner_line": "on Simulator",
-  "purpose": "Read and write values of another OPC UA server.",
+  "title": "OPC UA server",
+  "purpose": "Read and write the values of an OPC UA server.",
   "runtime": {
     "id": "runtime:local",
     "name": "Simulator"

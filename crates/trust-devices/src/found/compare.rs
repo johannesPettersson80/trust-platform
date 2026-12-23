@@ -116,6 +116,7 @@ fn row(label: String, value: String) -> Row {
         tone: None,
         wide: false,
         copy: None,
+        link: None,
     }
 }
 

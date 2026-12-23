@@ -20,9 +20,9 @@ pub(crate) fn reason(refusal: &str, schema: Option<&CatalogProtocol>) -> String 
         .find_map(|field| {
             let key = format!("io.params.{}", field.id);
             words::naming(&said, &key)?;
-            let label = field.label.split(" (").next().unwrap_or(&field.label);
-            Some(words::with_name(&said, &key, label))
+            Some(words::with_name(&said, &key, &field.label))
         })
+        .or_else(|| words::of_entry(&said, |path| Some(schema?.label(path)?.to_owned())))
         .unwrap_or(said)
 }
 
@@ -64,12 +64,13 @@ pub(crate) fn file(
     running: bool,
     folder: Option<&Path>,
 ) -> Problem {
-    let (said, setting) = said(message);
+    let missing = is_missing(message);
+    let (said, setting) = said(file, message);
     // The settings of a text that cannot be read cannot be shown either.
     let mut fix = if line.is_some() {
         folder.map(|folder| Action {
             id: "open_file".to_owned(),
-            label: texts::open_file(file),
+            label: texts::OPEN_FILE.to_owned(),
             op: Op::Host {
                 effect: HostEffect::OpenDocument {
                     path: folder.join(file).display().to_string(),
@@ -86,31 +87,34 @@ pub(crate) fn file(
     }
     Problem {
         tone: Tone::Error,
-        title: texts::mistake_in(file, *line),
-        text: Some(format!(
-            "{said} {}",
+        title: texts::mistake_in(file, *line, missing),
+        text: Some(if missing {
             texts::would_not_start(runtime, running)
-        )),
+        } else {
+            format!("{said} {}", texts::would_not_start(runtime, running))
+        }),
         fix: fix.into_iter().collect(),
     }
 }
 
-/// The reader's reason, and the name that the settings give to the one that it names first, as
-/// `resource.cycle_interval_ms`.
-fn said(message: &str) -> (String, Option<String>) {
+/// The reader's reason, and the setting of `file` that it names first as `resource.cycle_interval_ms`,
+/// which is how the settings know it.
+fn said(file: &str, message: &str) -> (String, Option<String>) {
     let said = words::reason(message);
-    let path = said.split(' ').next().unwrap_or_default();
+    let path = said.split(' ').next().unwrap_or_default().to_owned();
     match path.rsplit_once('.') {
         Some((table, key)) if !table.is_empty() && !key.is_empty() => {
-            let (name, _) = words::label(key);
-            (words::with_name(&said, path, &name), Some(name))
+            let keys: Vec<&str> = path.split('.').collect();
+            let name = words::settings::find(file, &keys)
+                .map_or_else(|| words::label(key).0, |(_, row)| row.label.to_owned());
+            (words::with_name(&said, &path, &name), Some(path))
         }
         _ => (said, None),
     }
 }
 
-/// The way to the settings of `item`, to those that `find` finds.
-fn settings(item: &ItemId, find: Option<&str>) -> Action {
+/// The way to the settings of `item`: to the one with the key `find` of its file, else to all of them.
+pub(crate) fn settings(item: &ItemId, find: Option<&str>) -> Action {
     Action {
         id: "settings".to_owned(),
         label: connections::SETTINGS.to_owned(),
@@ -125,4 +129,9 @@ fn settings(item: &ItemId, find: Option<&str>) -> Action {
             },
         },
     }
+}
+
+/// Whether the runtime's report says that a file of its project is not there at all.
+pub(crate) fn is_missing(message: &str) -> bool {
+    message.trim() == "the file is missing"
 }

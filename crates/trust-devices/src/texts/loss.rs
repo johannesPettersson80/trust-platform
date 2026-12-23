@@ -175,10 +175,28 @@ impl Loss {
             }
             .to_owned(),
             Self::BrokenOff => {
-                "The device ended it without a word, or something between the two did.".to_owned()
+                "Check the cable, the switches in between, and that the device stays on.".to_owned()
             }
         }
     }
+}
+
+/// The title of a lost device with its `name` in place of what it is: `Filling pump does not answer`.
+/// None for any other sentence.
+#[must_use]
+pub fn of_device(title: &str, name: &str) -> Option<String> {
+    const SUBJECTS: [&str; 6] = [
+        "The PLC",
+        "The controller",
+        "The server",
+        "The broker",
+        "The other side",
+        "The device",
+    ];
+    let said = SUBJECTS
+        .iter()
+        .find_map(|subject| title.strip_prefix(subject))?;
+    Some(format!("{name}{said}"))
 }
 
 /// The port at the end of `address`, which can be a URL with a path behind it.

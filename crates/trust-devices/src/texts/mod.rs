@@ -2,6 +2,7 @@
 //! applies; only these modules hold the words.
 
 pub mod browse;
+pub mod buttons;
 pub mod cards;
 pub mod chips;
 pub mod computers;
@@ -18,33 +19,42 @@ pub mod search;
 pub mod settings;
 pub mod states;
 pub mod story;
+pub mod traffic;
 
-/// A runtime's name inside a sentence. Every runtime has a name of its own; the Simulator is a
-/// thing: "connects when the Simulator starts".
+/// The most names that a sentence holds; of more it says how many are left.
+const NAMES: usize = 6;
+
+/// Names in a sentence: `Oven, Press line and Mixer`, `Oven, Press, Mixer, Dryer, Packer and 4 more`.
+#[must_use]
+pub fn listed(names: &[&str]) -> String {
+    match names {
+        [] => String::new(),
+        [name] => (*name).to_owned(),
+        [first @ .., last] if names.len() <= NAMES => format!("{} and {last}", first.join(", ")),
+        names => {
+            let (named, left) = names.split_at(NAMES - 1);
+            format!("{} and {} more", named.join(", "), left.len())
+        }
+    }
+}
+
+/// A runtime inside a sentence: `the Simulator`, `the runtime Filling`.
 #[must_use]
 pub fn spoken(runtime: &str) -> String {
     if runtime == graph::SIMULATOR {
         format!("the {runtime}")
     } else {
-        runtime.to_owned()
+        format!("the runtime {runtime}")
     }
 }
 
-/// `text` with a capital as its first letter.
+/// A runtime as the subject of a sentence: `The Simulator`, `The runtime Filling`. Its bare name could
+/// mean anything, as `Filling` does.
 #[must_use]
-pub fn capital(text: &str) -> String {
-    let mut letters = text.chars();
-    letters.next().map_or_else(String::new, |first| {
-        first.to_uppercase().chain(letters).collect()
-    })
-}
-
-/// [`spoken`] as the first words of a sentence.
-#[must_use]
-pub fn spoken_first(runtime: &str) -> String {
+pub fn subject(runtime: &str) -> String {
     if runtime == graph::SIMULATOR {
         format!("The {runtime}")
     } else {
-        runtime.to_owned()
+        format!("The runtime {runtime}")
     }
 }

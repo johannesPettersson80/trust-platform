@@ -1,10 +1,8 @@
 {
   "id": "enip@runtime:local",
   "protocol": "enip",
-  "title": "Add EtherNet/IP",
-  "breadcrumb": "Devices & Connections / Add device or connection",
-  "owner_line": "on Simulator",
-  "purpose": "Read and write tags of a CompactLogix or ControlLogix controller.",
+  "title": "Rockwell Logix",
+  "purpose": "Read and write the tags of a CompactLogix or ControlLogix, over EtherNet/IP.",
   "runtime": {
     "id": "runtime:local",
     "name": "Simulator"
@@ -65,11 +63,11 @@
           "kind": "list",
           "value": [],
           "options": [],
-          "help": "Each one links a variable of your program to a tag of the controller. Add at least one.",
+          "help": "Each one links a variable of your program to a tag of the controller.",
           "list": {
-            "item_noun": "variable",
             "item_title": "Variable",
-            "add_label": "Add variable",
+            "first_number": 1,
+            "add_label": "Add",
             "empty_text": "No variable yet. Add one for each value that your program needs.",
             "can_add": true,
             "item_kind": "object",
@@ -83,6 +81,7 @@
               {
                 "key": "var",
                 "label": "Variable",
+                "help": "The global variable of your program.",
                 "kind": "text",
                 "required": true,
                 "options": [],
@@ -92,6 +91,7 @@
               {
                 "key": "tag",
                 "label": "Tag in the controller",
+                "help": "Such as Boiler.Temperature or Program:Main.Speed.",
                 "kind": "text",
                 "required": true,
                 "options": [],
@@ -101,6 +101,7 @@
               {
                 "key": "type",
                 "label": "Type",
+                "help": "How the controller declares it.",
                 "kind": "choice",
                 "required": true,
                 "options": [
@@ -173,21 +174,22 @@
               },
               {
                 "key": "access",
-                "label": "Access",
+                "label": "Direction",
+                "help": "Whether the program gets the value or sets it.",
                 "kind": "choice",
-                "required": true,
+                "required": false,
                 "options": [
                   {
                     "value": "read",
-                    "label": "Read"
+                    "label": "From the PLC"
                   },
                   {
                     "value": "write",
-                    "label": "Write"
+                    "label": "To the PLC"
                   },
                   {
                     "value": "read_write",
-                    "label": "Read and write"
+                    "label": "Both ways"
                   }
                 ],
                 "alternatives": []
@@ -206,7 +208,6 @@
           "id": "slot",
           "label": "Slot",
           "required": true,
-          "required_mark": " *",
           "kind": "number",
           "value": 0,
           "options": [],
@@ -217,7 +218,6 @@
           "id": "port",
           "label": "Port",
           "required": true,
-          "required_mark": " *",
           "kind": "number",
           "value": 44818,
           "options": [],
@@ -228,7 +228,6 @@
           "id": "cycle_ms",
           "label": "Reads every (ms)",
           "required": true,
-          "required_mark": " *",
           "kind": "number",
           "value": 100,
           "options": [],
@@ -239,7 +238,6 @@
           "id": "timeout_ms",
           "label": "Timeout (ms)",
           "required": true,
-          "required_mark": " *",
           "kind": "number",
           "value": 1000,
           "options": [],
@@ -250,7 +248,6 @@
           "id": "retry_ms",
           "label": "Tries again after (ms)",
           "required": true,
-          "required_mark": " *",
           "kind": "number",
           "value": 5000,
           "options": [],
@@ -263,7 +260,7 @@
   "buttons": [
     {
       "id": "save",
-      "label": "Add to the Simulator",
+      "label": "Add",
       "enabled": true,
       "emphasis": "primary",
       "op": {
@@ -289,5 +286,5 @@
       }
     }
   ],
-  "note": "It is saved in your project and connects when the Simulator starts."
+  "note": "The Simulator uses a saved change the next time it starts. You can test this PLC once the runtime uses it."
 }

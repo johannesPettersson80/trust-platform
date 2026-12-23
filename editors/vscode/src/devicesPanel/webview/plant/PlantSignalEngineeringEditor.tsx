@@ -38,19 +38,19 @@ export function PlantSignalEngineeringEditor({
   };
   return (
     <section className="plant-section">
-      <h3>Signal engineering</h3>
+      <h3>Signal conversions</h3>
       <p className="field-help">
         Convert ordinary PLC values to and from model engineering values. Defaults are explicit and stored with the plant.
       </p>
       <label className="field">
-        <span className="plant-label">Plant step override (ms, optional)</span>
+        <span className="plant-label">Step of the simulation (ms)</span>
         <input
           data-plant-engineering-field="step_ms"
           type="number"
           min={1}
           step={1}
           value={draft.stepMs ?? ""}
-          placeholder="Use runtime default"
+          placeholder="As the project sets it"
           aria-invalid={Boolean(issue("step_ms"))}
           aria-describedby={issue("step_ms") ? "plant-engineering-error-step_ms" : undefined}
           onChange={(event) => onChange({

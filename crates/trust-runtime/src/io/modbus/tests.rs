@@ -269,8 +269,6 @@ fn byte_and_word_orders_take_their_aliases() {
 /// write one register or one bit over each other.
 #[test]
 fn points_that_overlap_are_refused() {
-    let address_rule = "duplicate or overlapping Modbus address ranges are refused";
-    let image_rule = "overlapping process-image ranges are refused";
     assert_eq!(
         read(concat!(
             "address = \"127.0.0.1:502\"\n",
@@ -279,9 +277,7 @@ fn points_that_overlap_are_refused() {
         )),
         refused(
             "input_points[1].address",
-            &format!(
-                "input register 10 overlaps input register 10 of input_points[0]; {address_rule}"
-            )
+            "input register 10 overlaps input register 10 of input_points[0]"
         )
     );
     assert_eq!(
@@ -292,7 +288,7 @@ fn points_that_overlap_are_refused() {
         )),
         refused(
             "output_points[1].image_offset",
-            &format!("%QW2 overlaps %QD0 of output_points[0]; {image_rule}")
+            "%QW2 overlaps %QD0 of output_points[0]"
         )
     );
     assert_eq!(
@@ -303,7 +299,7 @@ fn points_that_overlap_are_refused() {
         )),
         refused(
             "input_points[1].image_offset",
-            &format!("%IX0.2 overlaps %IX0.2 of input_points[0]; {image_rule}")
+            "%IX0.2 overlaps %IX0.2 of input_points[0]"
         )
     );
     assert_eq!(
@@ -314,7 +310,7 @@ fn points_that_overlap_are_refused() {
         )),
         refused(
             "output_points[1].address",
-            &format!("coil 7 overlaps coil 7 of output_points[0]; {address_rule}")
+            "coil 7 overlaps coil 7 of output_points[0]"
         )
     );
 }
@@ -340,7 +336,7 @@ fn root_keys_follow_the_shared_rules() {
         refused(
             "input_points[0].length",
             "unknown key; a point takes address, byte_order, data_type, function, image_bit, \
-             image_offset, offset, scale and word_order"
+             image_offset, name, offset, scale and word_order"
         )
     );
     let ipv4 = r#"an IPv4 address with a port from 1 to 65535, such as "192.168.1.10:502""#;

@@ -4,6 +4,7 @@ use serde_json::{json, Value};
 use toml_edit::{value, DocumentMut, InlineTable, Item};
 
 use super::{field_error, same_params, CommFieldError, LoadedIoConfig};
+use crate::bundle_builder::io_variables::Placed;
 use crate::config::{self, IoDriverConfig};
 
 pub(super) fn edited_io(
@@ -88,7 +89,8 @@ fn append_driver(
     config::add_io_driver(source, &driver.name, &fields)
 }
 
-pub(super) fn save_io(loaded: &LoadedIoConfig, text: &str) -> Result<(), String> {
+/// Writes the file and the declarations that follow it as one change.
+pub(super) fn save_io(loaded: &LoadedIoConfig, new: &Placed) -> Result<(), String> {
     let current = match std::fs::read_to_string(&loaded.path) {
         Ok(source) => Some(source),
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => None,
@@ -97,10 +99,11 @@ pub(super) fn save_io(loaded: &LoadedIoConfig, text: &str) -> Result<(), String>
     if current != loaded.source {
         return Err("io.toml changed. Reopen this connection and try again.".to_string());
     }
-    if current.as_deref() != Some(text) {
-        super::runtime_file::save_text(&loaded.path, text)?;
+    let mut files = new.declared.clone();
+    if current.as_deref() != Some(&new.text) {
+        files.push((loaded.path.clone(), Some(new.text.clone())));
     }
-    Ok(())
+    super::write_project_files(&files)
 }
 #[cfg(test)]
 mod tests {

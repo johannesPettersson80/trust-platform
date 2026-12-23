@@ -3,12 +3,15 @@
 //! from where the program will reach the device, and returns typed facts. The labels and the
 //! decisions are in `panes::browse`.
 
+use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use serde::Deserialize;
 use serde_json::{json, Map, Value};
+use trust_runtime::bundle_builder::io_variables::channels_in_the_program;
 use trust_runtime::control::offline_comm_browse_symbols_project_json;
+use trust_runtime::io::params_toml;
 
 use super::{server, twincat};
 use crate::actions::write::{self, Asker};
@@ -16,6 +19,7 @@ use crate::panes::browse::{self, Capability};
 use crate::request::{BrowseRequest, Token};
 use crate::session::{KnownConnection, KnownRuntime, Session};
 use crate::texts::browse as texts;
+use crate::texts::settings::project_elsewhere;
 use crate::view::types::{BrowseKind, ErrorBox, ItemId};
 
 /// How long a runtime may take to read a whole server for the panel.
@@ -233,6 +237,8 @@ fn error_of(value: &Value) -> Option<BrowsedError> {
 pub(crate) struct Resolved {
     /// The runtime whose program uses them.
     pub(crate) runtime: Option<ItemId>,
+    /// That runtime's name.
+    pub(crate) runtime_name: String,
     /// The connections that its project already has to this device: one, or one for each port of a
     /// `TwinCAT` controller.
     pub(crate) connections: Vec<KnownConnection>,
@@ -244,6 +250,8 @@ pub(crate) struct Resolved {
     pub(crate) name: String,
     /// How the device is reached: the connection's settings, or what the search found.
     pub(crate) params: Map<String, Value>,
+    /// What the program calls the channels of a bus that it has a variable for, by their paths.
+    pub(crate) names: BTreeMap<String, String>,
     /// The ADS port that this browse reads; `0` for a device without ports.
     pub(crate) port: u16,
     /// The device in the session's cache.
@@ -325,7 +333,7 @@ pub(crate) fn resolve(
             Some(id) => Some(
                 session
                     .runtime(id)
-                    .ok_or_else(|| refuse(crate::texts::forms::runtime_not_shown(id)))?,
+                    .ok_or_else(|| refuse(crate::texts::forms::RUNTIME_NOT_SHOWN.to_owned()))?,
             ),
             None => session
                 .runtimes()
@@ -362,12 +370,13 @@ pub(crate) fn resolve(
     let of_program = matches!(capability.kind, BrowseKind::Nodes | BrowseKind::AdsTags);
     let refusal = runtime
         .filter(|runtime| of_program && runtime.folder.is_none())
-        .map(|runtime| texts::project_elsewhere(&runtime.name));
+        .map(|runtime| project_elsewhere(&runtime.name));
     let signed_in = capability.kind == BrowseKind::Nodes
         && named.is_none()
         && server::signed_in(session, &mut params);
     let resolved = Resolved {
         runtime: runtime.map(|runtime| runtime.id.clone()),
+        runtime_name: runtime.map_or_else(String::new, |runtime| runtime.name.clone()),
         connections,
         name: named
             .map(|connection| connection.name.as_str())
@@ -375,6 +384,12 @@ pub(crate) fn resolve(
             .unwrap_or_default()
             .to_owned(),
         params: without_login(params.clone()),
+        names: runtime
+            .and_then(|runtime| runtime.folder.as_deref())
+            .filter(|_| capability.kind == BrowseKind::Channels)
+            .zip(params_toml(&Value::Object(params.clone())))
+            .map(|(folder, bus)| channels_in_the_program(folder, &bus))
+            .unwrap_or_default(),
         kind: capability.kind,
         protocol,
         port,

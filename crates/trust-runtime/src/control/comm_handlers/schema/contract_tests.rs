@@ -633,6 +633,9 @@ fn visibility_predicates_reference_valid_controlling_fields_and_values() {
     }
 }
 
+/// Three fields depend on a choice: the chip of a GPIO driver and the folder of an old Linux on the
+/// way to its pins, and the made-up inputs of an EtherCAT bus on its running without hardware. Catches a
+/// form that asks for the made-up inputs of a real bus.
 #[test]
 fn gpio_visibility_predicates_are_the_exact_registered_set() {
     let protocols = protocols();
@@ -645,12 +648,16 @@ fn gpio_visibility_predicates_are_the_exact_registered_set() {
         field_by_id(gpio, "sysfs_base").visible_when,
         Some(json!({ "field": "backend", "equals": "sysfs" }))
     );
+    assert_eq!(
+        field_by_id(protocol(&protocols, "ethercat"), "mock_inputs").visible_when,
+        Some(json!({ "field": "adapter", "equals": "mock" }))
+    );
     let visible_count = protocols
         .iter()
         .flat_map(|protocol| &protocol.fields)
         .filter(|field| field.visible_when.is_some())
         .count();
-    assert_eq!(visible_count, 2);
+    assert_eq!(visible_count, 3);
 }
 
 #[test]
@@ -724,10 +731,11 @@ fn multi_instance_metadata_matches_configuration_shape() {
     }
 }
 
-/// The runtime accepts every default as it is, with one exception: an OPC UA server answers nobody
-/// without a login until the user allows it, so its form needs a login or that permission first
-/// (specification 11, communication schema). Wrong behaviour caught: a default that the runtime
-/// refuses, and an OPC UA server that everybody may read because its form proposed so.
+/// The runtime accepts every default as it is, with two exceptions (specification 11, communication
+/// schema): an OPC UA server answers nobody without a login until the user allows it, so its form needs
+/// a login or that permission first; and a new Modbus device needs a value that the program reads or
+/// writes. Wrong behaviour caught: a default that the runtime refuses, an OPC UA server that everybody
+/// may read because its form proposed so, and a new Modbus device that does nothing.
 #[test]
 fn directly_applicable_schema_defaults_pass_the_owning_validator() {
     for protocol in protocols().iter().filter(|protocol| {
@@ -740,6 +748,18 @@ fn directly_applicable_schema_defaults_pass_the_owning_validator() {
             assert!(errors_contain_field(&refused, "allow_anonymous"));
             params.insert("username".to_owned(), "operator".into());
             params.insert("password".to_owned(), "a password".into());
+        }
+        if protocol.id == "modbus_tcp" {
+            let refused = validate_defaults(protocol, &params);
+            assert_eq!(refused.len(), 1, "{refused:?}");
+            assert!(errors_contain_field(&refused, "input_points"));
+            let level = toml::toml! {
+                name = "Level"
+                function = "read_holding_registers"
+                address = 0
+                data_type = "i16"
+            };
+            params.insert("input_points".to_owned(), vec![level].into());
         }
         let errors = validate_defaults(protocol, &params);
         assert!(

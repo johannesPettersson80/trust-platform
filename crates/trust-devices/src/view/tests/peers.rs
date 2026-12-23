@@ -1,4 +1,4 @@
-//! The views of the tests of the connections, devices, links, search and issues: runtimes on other
+//! The views of the tests of the connections, devices, search and issues: runtimes on other
 //! computers that answer with their topology and connector status, the catalog that
 //! `trust-runtime comm schema` answers, and lookups into a view.
 
@@ -10,7 +10,7 @@ use crate::gather::{ProjectInputs, TargetReport};
 use crate::request::{HostFacts, RunMode, ViewOptions};
 use crate::targets::TargetOrigin;
 use crate::view::project as project_view;
-use crate::view::types::{Connection, Device, DevicesView, Link, Section};
+use crate::view::types::{Connection, Device, DevicesView, Section};
 
 /// The control endpoint of the runtime on another computer.
 pub(super) const PEER: &str = "tcp://192.168.77.10:5680";
@@ -187,26 +187,6 @@ pub(super) fn device<'a>(view: &'a DevicesView, name: &str) -> &'a Device {
         .iter()
         .find(|device| device.name == name)
         .unwrap_or_else(|| panic!("a device named {name}"))
-}
-
-/// The link whose status reads `word`.
-pub(super) fn link_with<'a>(view: &'a DevicesView, word: &str) -> &'a Link {
-    view.links
-        .iter()
-        .find(|link| {
-            link.status
-                .as_ref()
-                .is_some_and(|status| status.word == word)
-        })
-        .unwrap_or_else(|| panic!("a link whose status reads {word}"))
-}
-
-/// The link of the protocol called `label`.
-pub(super) fn link_of_protocol<'a>(view: &'a DevicesView, label: &str) -> &'a Link {
-    view.links
-        .iter()
-        .find(|link| link.protocol_label == label)
-        .unwrap_or_else(|| panic!("a link of {label}"))
 }
 
 /// The labels and values of a section's rows.

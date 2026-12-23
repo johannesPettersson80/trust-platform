@@ -1,6 +1,13 @@
 //! The words of the shelf: what was found around this computer and is not on the canvas yet
 //! (specification 25 §5.2).
 
+pub use super::buttons::{
+    ADD, CANCEL, CLOSE, INSTALL_TRUST as INSTALL_ON_IT, NOT_NOW as PUT_ASIDE, OPTIONS,
+    SEARCH_AGAIN, SEARCH_FOR_DEVICES as SEARCH, SHOW,
+};
+
+use trust_runtime::io::ETHERCAT_MODULES;
+
 /// Its title.
 pub const AROUND_THIS_COMPUTER: &str = "Found around this computer";
 
@@ -27,31 +34,21 @@ pub fn summary(new: usize, known: usize, running: bool) -> String {
 }
 
 /// What shows after a search that found nothing.
-pub const NOTHING: &str = "Nothing answered. Is the device switched on, and in the same network as this computer? If you know its address, type it under Options.";
+/// `by` is the runtime that searched, unless this computer did.
+#[must_use]
+pub fn nothing(by: Option<&str>) -> String {
+    let place = by.map_or_else(|| "this computer".to_owned(), super::spoken);
+    format!(
+        "Nothing answered. Is the device switched on, and in the same network as {place}? If you know its \
+         address, type it under Options."
+    )
+}
 
 /// The same when the project looks for some kinds of things only.
 pub const NOTHING_OF_THE_CHOSEN: &str =
     "Nothing answered. This project looks only for some kinds of things; Options shows for which.";
 
-/// Ends the search.
-pub const CANCEL: &str = super::forms::CANCEL;
-/// Starts the first search.
-pub const SEARCH: &str = "Search for devices";
-/// Repeats the last search.
-pub const SEARCH_AGAIN: &str = "Search again";
-/// Opens what can be chosen about searching.
-pub const OPTIONS: &str = "Options";
-/// Closes the shelf.
-pub const CLOSE: &str = "Close";
-/// Takes one card off the shelf until the next search.
-pub const PUT_ASIDE: &str = "Not now";
-
 // ---- a card ----
-
-/// Puts it on the canvas.
-pub const ADD: &str = "Add";
-/// Moves the canvas to it.
-pub const SHOW: &str = "Show";
 
 /// What `Add` does, for whoever does not see where the card is.
 #[must_use]
@@ -63,6 +60,12 @@ pub fn add_to(thing: &str, runtime: &str) -> String {
 #[must_use]
 pub fn add_to_canvas(thing: &str) -> String {
     format!("Add {thing} to the canvas")
+}
+
+/// The same for a computer or a chip that gets truST.
+#[must_use]
+pub fn install_on(thing: &str) -> String {
+    format!("Install truST on {thing}")
 }
 
 /// The heading of what the canvas shows already.
@@ -86,30 +89,26 @@ pub fn on_the_computer_of(runtime: &str) -> String {
     )
 }
 /// Why a device cannot be added.
-pub const ADD_A_RUNTIME_FIRST: &str = "Add a runtime first. Its program is what uses the device.";
+pub const ADD_A_RUNTIME_FIRST: &str = super::forms::ADD_A_RUNTIME_FIRST;
 /// Why a computer cannot be added.
 pub const OPEN_A_PROJECT: &str = super::computers::NO_PROJECT;
-/// The chip on this port has truST already.
-pub const IT_RUNS_TRUST: &str = "It runs truST already";
-/// The chip on this port gets truST.
-pub const INSTALL_ON_IT: &str = "Install truST on it";
 
-/// How the program uses it, in the menu of a thing that offers several ways.
+/// What the program can use of a thing that offers several ways, as its menu lists them.
 #[must_use]
-pub fn use_it(protocol: &str, unit: Option<u8>) -> String {
+pub fn way(protocol: &str, unit: Option<u8>) -> String {
     let way = match protocol {
-        "opcua_client" => "Use its OPC UA server",
-        "mqtt" => "Use its MQTT broker",
-        "ads" => "Use its TwinCAT variables",
-        "ethercat" => "Use its EtherCAT bus",
-        "gpio" => "Use its pins",
+        "opcua_client" => "OPC UA server",
+        "mqtt" => "MQTT broker",
+        "ads" => "TwinCAT variables",
+        "ethercat" => "EtherCAT bus",
+        "gpio" => "Pins",
         "modbus_tcp" => {
             return unit.map_or_else(
-                || "Use it over Modbus".to_owned(),
-                |unit| format!("Use unit {unit} over Modbus"),
+                || "Modbus TCP".to_owned(),
+                |unit| format!("Modbus TCP, unit {unit}"),
             )
         }
-        other => return format!("Use it over {}", super::cards::chip(other)),
+        other => return super::connections::protocol_name(other),
     };
     way.to_owned()
 }
@@ -147,8 +146,7 @@ pub fn with_runtimes(computer: &str, count: usize) -> String {
 pub fn runs(names: &[&str]) -> String {
     match names {
         [] => String::new(),
-        [name] => format!("Runs {name}"),
-        [first @ .., last] => format!("Runs {} and {last}", first.join(", ")),
+        names => format!("Runs {}", super::listed(names)),
     }
 }
 
@@ -193,12 +191,21 @@ pub const BOARD_PINS: &str = "Board";
 pub const SIMULATED: &str = "Simulated, not real hardware";
 /// The project leaves it out of its searches.
 pub const IGNORED: &str = "This project ignores it";
-/// truST has no firmware for the chip that can be installed from here.
-pub const NO_FIRMWARE_FOR_IT: &str = "truST cannot be installed on this chip from here yet.";
+/// truST has no firmware for the chip; the `models` are those that it has one for.
+#[must_use]
+pub fn no_firmware_for_it(models: &[&str]) -> String {
+    if models.is_empty() {
+        return "truST cannot be installed on this chip yet.".to_owned();
+    }
+    let models = super::listed(models);
+    format!("truST cannot be installed on this chip yet. It installs itself on {models}.")
+}
 /// A `TwinCAT` controller of which no port answered.
-pub const SILENT_CONTROLLER: &str = "None of its ports answers yet. Add it to see why.";
+pub const SILENT_CONTROLLER: &str = "It does not answer yet. Add it to see why.";
 /// What a debug probe is for.
-pub const PROBE_NOTE: &str = "It programs the chip behind it. truST cannot use it yet.";
+pub const PROBE_NOTE: &str =
+    "A tool that programs chips, and no chip itself. Connect the USB port of the chip to this \
+     computer.";
 
 /// How many terminals a bus has.
 #[must_use]
@@ -208,6 +215,12 @@ pub fn terminals(count: usize) -> String {
     } else {
         format!("{count} terminals")
     }
+}
+
+/// A module of a bus that truST cannot use, by its `model`, and which ones it can.
+#[must_use]
+pub fn unknown_module(model: &str) -> String {
+    format!("{model}. {ETHERCAT_MODULES}")
 }
 
 /// The place of a terminal on its bus.

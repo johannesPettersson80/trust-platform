@@ -12,8 +12,8 @@
 import type { Action, PaneRequest, Row, Tone } from "./types";
 
 /**
- * A form, which `form.open` returns (panes.rs `Form`). Rust chooses the title, the breadcrumb, the
- * owner line, the sections and their fields, and the buttons.
+ * A form, which `form.open` returns (panes.rs `Form`). Rust chooses the title, the sections and their
+ * fields, and the buttons.
  */
 export interface Form {
   /** Its identity, from protocol, runtime and prefill. */
@@ -22,19 +22,19 @@ export interface Form {
   protocol: string;
   /** Its title. */
   title: string;
-  /** Its breadcrumb. */
-  breadcrumb: string;
-  /** The runtime it writes to, in words. */
-  owner_line: string;
   /** The protocol's purpose. */
   purpose?: string;
   /** The runtime that `Save` writes to; absent for a form that adds a runtime. */
   runtime?: RuntimeRef;
+  /** Whether it can go to that runtime only, which found the device in its own network. */
+  runtime_fixed?: boolean;
   /**
    * The runtimes a new connection can be saved to; each carries what choosing it does, which
    * reopens the form on it with the values typed so far (specification 25 §5.14).
    */
   runtime_choices: RuntimeChoice[];
+  /** Why the chosen runtime cannot use it, and what helps. */
+  warning?: string;
   /** Its sections: the first without a heading, then `Advanced`. */
   sections: FormSection[];
   /** Its buttons. */
@@ -67,7 +67,7 @@ export interface FormField {
   kind: FieldKind;
   /** Its value: the current one, the default or the prefill, chosen by Rust. */
   value: unknown;
-  /** Its choices. */
+  /** Its choices; for a text, what it offers beside anything else that the user types. */
   options: FieldOption[];
   /** Its help. */
   help: string;
@@ -111,14 +111,16 @@ export interface VisibleWhen {
 
 /** The editor of a list field (panes.rs `ListEditor`). */
 export interface ListEditor {
-  /** What one item is called. */
-  item_noun: string;
   /** The heading of an item, before its number, such as `Peer address` in `Peer address 1`. */
   item_title: string;
+  /** The number of the first item: 0 where it is the item's place. */
+  first_number: number;
   /** The button that adds one. */
   add_label: string;
   /** What shows without items. */
   empty_text: string;
+  /** What shows while the connection has no such list at all, where that means something else. */
+  absent_text?: string;
   /** Whether items can be added. */
   can_add: boolean;
   /** What an item holds. */
@@ -135,10 +137,14 @@ export interface ListProperty {
   key: string;
   /** Its label. */
   label: string;
+  /** What it does, in one sentence. */
+  help: string;
   /** What it holds. */
   kind: FieldKind;
   /** Whether an item needs it. */
   required: boolean;
+  /** An item has it only while its property `field` has one of these values. */
+  visible_when?: { field: string; equals: string[] };
   /** Its choices. */
   options: FieldOption[];
   /** An example of what it takes, shown while it is empty. */

@@ -9,6 +9,8 @@ use std::sync::Arc;
 
 use serde_json::{json, Value};
 
+mod devices_tests;
+
 use super::super::super::run_targets::fake_runtime::FakeRuntime;
 use super::super::{answer, connect};
 use super::{build_failure, built_file, transfer, DeployArgs};
@@ -27,8 +29,8 @@ const CANNOT_VERIFY: &str =
     "Cannot verify the installed program. Check the connection and try again.";
 /// The transfer that the runtime opens.
 const TRANSFER: &str = "0000000100000001";
-/// The project's folder that the extension names.
-const FOLDER: &str = "/projects/bottling";
+/// The project's folder that the extension names: an example that reaches no other controller.
+const FOLDER: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../examples/retain_counter");
 
 /// What the stand-in build was asked for: the folder, the target's triple and whether the program
 /// is for an Online Change.
@@ -217,10 +219,7 @@ fn download_installs_the_build_for_the_targets_platform_and_checks_it() {
         asked.take(),
         Some((PathBuf::from(FOLDER), "x86_64-unknown-linux-gnu", false))
     );
-    assert_eq!(
-        reply["message"],
-        "Downloaded: installed program #4 (2a6cc7a8b387). Start runs it."
-    );
+    assert_eq!(reply["message"], "Downloaded. Start runs it.");
     let sent = sent(&runtime);
     assert_eq!(
         sent.len(),
@@ -234,7 +233,16 @@ fn download_installs_the_build_for_the_targets_platform_and_checks_it() {
     );
     assert_eq!(sent[1]["params"]["data"], PROGRAM_BASE64);
     assert_eq!(sent[2]["type"], "program.install");
-    assert_eq!(sent[2]["params"], json!({ "transfer": TRANSFER }));
+    // The project reaches no other controller and allows no address, and the computer takes both as
+    // they are (specification 34 §11.2, "A computer takes the project's clients").
+    assert_eq!(
+        sent[2]["params"],
+        json!({
+            "transfer": TRANSFER,
+            "clients": {},
+            "sockets": { "connect": [], "listen": [] },
+        })
+    );
     let after: Vec<Value> = runtime
         .requests()
         .into_iter()
@@ -270,8 +278,7 @@ fn online_change_sends_the_image_with_bytecode_reload_and_never_installs() {
     );
     assert_eq!(
         reply["message"],
-        "Online Change applied. The changed program runs until the program stops; Start then \
-         runs the installed program."
+        "The changed program runs. After a Stop, Start runs the program from before the change."
     );
     let sent = sent(&runtime);
     let kinds: Vec<&Value> = sent.iter().map(|request| &request["type"]).collect();
@@ -310,7 +317,7 @@ fn an_online_change_says_whether_it_became_the_installed_program() {
     .expect("changed");
     assert_eq!(
         reply["message"],
-        "Online Change applied: installed program #5 (2a6cc7a8b387). A Start after a Stop runs it."
+        "The changed program runs, and stays after a restart."
     );
 
     let state = ServerState::new();
@@ -329,9 +336,8 @@ fn an_online_change_says_whether_it_became_the_installed_program() {
     .expect("changed");
     assert_eq!(
         reply["message"],
-        "Online Change applied, but the runtime could not install it: write program.image: disk \
-         full. The changed program runs until the program stops; Start then runs the program \
-         installed before."
+        "The changed program runs, but the runtime could not keep it: write program.image: disk \
+         full. After a Stop, Start runs the program from before the change."
     );
 }
 

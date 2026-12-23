@@ -30,12 +30,16 @@ pub(super) struct Reached {
 /// (specification 34, PORT-06 and TARGET-11).
 const PORT: u16 = 9901;
 
-/// `typed` with the usual port when it is only a machine's name or IPv4 address.
+/// Whether `typed` is only a machine's name or IPv4 address, without a port.
+pub(super) fn only_a_host(typed: &str) -> bool {
+    let typed = typed.trim();
+    !typed.is_empty() && !typed.contains(|ch: char| ch == ':' || ch == '/' || ch.is_whitespace())
+}
+
+/// `typed` with the usual port when it is [`only_a_host`].
 fn with_port(typed: &str) -> String {
     let typed = typed.trim();
-    let only_a_host = !typed.is_empty()
-        && !typed.contains(|ch: char| ch == ':' || ch == '/' || ch.is_whitespace());
-    if only_a_host {
+    if only_a_host(typed) {
         format!("{typed}:{PORT}")
     } else {
         typed.to_owned()

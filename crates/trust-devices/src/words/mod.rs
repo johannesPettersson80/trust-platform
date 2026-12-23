@@ -2,6 +2,8 @@
 //! the user reads is made from it here, with its unit beside the value: `keep_alive_s` is `Keep
 //! alive` in `s`. The key itself stays searchable.
 
+pub mod settings;
+
 /// What a key's ending says about the unit of its value, the longest ending first.
 const UNITS: [(&str, &str); 25] = [
     ("_rad_per_s", "rad/s"),
@@ -95,54 +97,8 @@ const SPELLED: [(&str, &str); 60] = [
     ("zenohd", "Zenoh"),
 ];
 
-/// Names that say more than the key's own words.
-const NAMED: [(&str, &str); 40] = [
-    ("enabled", "Turned on"),
-    ("cycle_interval_ms", "Cycle time"),
-    ("cycle_ms", "Cycle time"),
-    ("auth_token", "Access token"),
-    ("token", "Access token"),
-    ("username", "User name"),
-    ("ssid", "Wi-Fi network"),
-    ("host", "Address"),
-    ("listen", "Listens on"),
-    ("connect", "Connects to"),
-    ("dns", "DNS servers"),
-    ("on_error", "When it fails"),
-    ("hang_action", "When a cycle hangs"),
-    ("max_statements_per_scan", "Statements per cycle, at most"),
-    ("start_paused", "Starts paused"),
-    ("debug_enabled", "Allows debugging"),
-    ("require_signed", "Accepts only signed programs"),
-    ("require_preempt_rt_kernel", "Requires a real-time kernel"),
-    ("require_remote", "Required from other computers"),
-    ("lock_memory", "Locks its memory"),
-    ("strict", "Refuses to start on a warning"),
-    ("safe_state", "Safe outputs"),
-    ("input_points", "Inputs"),
-    ("output_points", "Outputs"),
-    ("start_page", "First page"),
-    ("ignored", "Hidden devices"),
-    ("cpu_affinity", "Processor cores"),
-    ("var", "Variable"),
-    ("ty", "Type"),
-    ("expose", "Published variables"),
-    ("writable", "Writable variables"),
-    ("allow_anonymous", "Allows clients without a login"),
-    ("allow_insecure_remote", "Allows an unencrypted broker"),
-    ("insecure_transport", "Allows unencrypted ADS"),
-    ("allow_unpinned_clients", "Allows any client address"),
-    (
-        "trust_server_certificate",
-        "Trusts the server's certificate",
-    ),
-    ("auto_add_route", "Adds the route by itself"),
-    ("single", "Starts on variable"),
-    ("advertise", "Shows itself on the network"),
-    ("params", "Settings"),
-];
-
-/// The label of the setting `key`, and the unit of its value.
+/// The name that the key itself gives a setting that has no words of its own, and the unit of its
+/// value.
 #[must_use]
 pub fn label(key: &str) -> (String, Option<&'static str>) {
     let (stem, unit) = UNITS
@@ -150,9 +106,6 @@ pub fn label(key: &str) -> (String, Option<&'static str>) {
         .find_map(|(ending, unit)| Some((key.strip_suffix(ending)?, Some(*unit))))
         .filter(|(stem, _)| !stem.is_empty())
         .unwrap_or((key, None));
-    if let Some((_, name)) = NAMED.iter().find(|(known, _)| *known == key) {
-        return ((*name).to_owned(), unit);
-    }
     (sentence(stem), unit)
 }
 
@@ -169,11 +122,7 @@ pub fn sentence(key: &str) -> String {
                 .map_or_else(|| word.to_owned(), |(_, spelled)| (*spelled).to_owned())
         })
         .collect();
-    let mut text = words.join(" ");
-    if let Some(first) = text.get(..1).map(str::to_uppercase) {
-        text.replace_range(..1, &first);
-    }
-    text
+    sentence_case(&words.join(" "))
 }
 
 /// What one entry of the list `key` is called: `Add input`, `Input 2`.
@@ -186,6 +135,7 @@ pub fn noun(key: &str) -> String {
         "write" => "writable variable".into(),
         "points" | "expose" | "writable" | "include" | "publish" => "variable".into(),
         "connect" | "listen" => "address".into(),
+        "modules" => "terminal".into(),
         "subscribe" => "subscription".into(),
         "cpu_affinity" => "core".into(),
         "dns" => "server".into(),
@@ -240,32 +190,86 @@ pub fn choice(value: &str) -> String {
 /// and an entry as `points[0].address`. A name in the middle of another path is not a match.
 #[must_use]
 pub fn naming<'a>(message: &'a str, key: &str) -> Option<&'a str> {
+    place(message, key).map(|(_, word)| word)
+}
+
+/// Where `message` names the setting `key`, with the word that does.
+fn place<'a>(message: &'a str, key: &str) -> Option<(usize, &'a str)> {
+    let mut start = 0;
     message
-        .split(|c: char| !c.is_alphanumeric() && !matches!(c, '_' | '.' | '[' | ']'))
-        .map(|word| word.trim_end_matches('.'))
-        .filter(|word| !word.is_empty())
-        .find(|word| {
+        .split_inclusive(|c: char| !c.is_alphanumeric() && !matches!(c, '_' | '.' | '[' | ']'))
+        .map(|part| {
+            let at = start;
+            start += part.len();
+            let end = |c: char| !c.is_alphanumeric() && !matches!(c, '_' | ']');
+            (at, part.trim_end_matches(end))
+        })
+        .filter(|(_, word)| !word.is_empty())
+        .find(|(at, word)| {
             // A sentence can start with it.
             let path = word.replace('[', ".").replace(']', "").to_lowercase();
             key.strip_suffix(&path)
                 .is_some_and(|prefix| prefix.is_empty() || prefix.ends_with('.'))
+                && is_meant(message, *at, word)
         })
 }
 
-/// `message` with the label of the setting `key` in place of its path in the file.
+/// What follows a setting in a rule about it: `address must be …`, `the name is 1 to 40 letters`.
+const VERBS: [&str; 8] = [
+    "must", "is", "are", "may", "cannot", "has", "needs", "requires",
+];
+
+/// Whether the word at `at` stands for a setting. The key of one can be an ordinary word too, and
+/// `Enter another name.` speaks of none.
+fn is_meant(message: &str, at: usize, word: &str) -> bool {
+    let (before, after) = (&message[..at], &message[at + word.len()..]);
+    let begins = before.trim_end();
+    let in_quotes = ['"', '\'', '`']
+        .iter()
+        .any(|quote| before.ends_with(*quote) && after.starts_with(*quote));
+    let next = after.split_whitespace().next().unwrap_or_default();
+    word.contains(['_', '.', '['])
+        || begins.is_empty()
+        || begins.ends_with(':')
+        || in_quotes
+        || (after.starts_with(' ') && VERBS.contains(&next))
+}
+
+/// `message` with the label of the setting `key` in place of its path in the file. A label that reads as a
+/// part of the sentence stands in quotes, and none keeps its unit there.
 #[must_use]
 pub fn with_name(message: &str, key: &str, label: &str) -> String {
-    let label = if label.is_empty() { "The value" } else { label };
-    match naming(message, key) {
-        Some(word) => message
-            .replacen(&format!("\"{word}\""), word, 1)
-            .replacen(word, label, 1),
-        None => message.to_owned(),
+    let label = match label.split(" (").next().unwrap_or_default() {
+        "" => "The value".to_owned(),
+        short if short.split(' ').count() < 3 => short.to_owned(),
+        long => format!("\"{long}\""),
+    };
+    let Some((at, word)) = place(message, key) else {
+        return message.to_owned();
+    };
+    let (before, after) = (&message[..at], &message[at + word.len()..]);
+    let (before, after) = match (before.strip_suffix('"'), after.strip_prefix('"')) {
+        (Some(before), Some(after)) => (before, after),
+        _ => (before, after),
+    };
+    format!("{before}{label}{after}")
+}
+
+/// A reader's reason `message` as it is said beside the setting `key` itself, which the user knows as
+/// `label`: `address: this PLC has it already` needs no name there.
+#[must_use]
+pub fn reason_at(message: &str, key: &str, label: &str) -> String {
+    let said = with_name(&reason(message), key, label);
+    let start = format!("{}: ", with_name(key, key, label));
+    match said.strip_prefix(&start) {
+        Some(rest) => reason(rest),
+        None => said,
     }
 }
 
 /// How the readers write a limit, and how it is said.
-const LIMITS: [(&str, &str); 4] = [
+const LIMITS: [(&str, &str); 5] = [
+    ("must be an integer", "must be a whole number"),
     ("must be >= ", "must be at least "),
     ("must be <= ", "must be at most "),
     ("must be > ", "must be more than "),
@@ -322,9 +326,28 @@ fn of_kind(message: &str) -> Option<String> {
     Some(format!("must be {}, not {number}", said(expected)?))
 }
 
+/// A reader's `invalid runtime.control.mode 'x'` as a rule about the setting: `runtime.control.mode cannot be "x"`.
+fn refused_value(message: &str) -> Option<String> {
+    let (named, rest) = message.strip_prefix("invalid ")?.split_once(" '")?;
+    let (value, rest) = rest.split_once('\'')?;
+    // Another word before the value, such as an address, is what the sentence is about.
+    let key = named
+        .rsplit(' ')
+        .next()
+        .filter(|key| key.contains(['_', '.']))?;
+    match rest.strip_prefix(": expected ") {
+        Some(choices) => Some(format!("{key} must be {choices}, not \"{value}\"")),
+        None if rest.is_empty() => Some(format!("{key} cannot be \"{value}\"")),
+        None => None,
+    }
+}
+
 /// `message` as a rule about the setting that it names. A driver writes `modbus-tcp: address: must
 /// be …`: which driver it is, the user sees on the card.
 fn rule(message: &str) -> String {
+    if let Some(said) = refused_value(message) {
+        return said;
+    }
     let key = |word: &str| {
         !word.is_empty()
             && word
@@ -344,6 +367,58 @@ fn rule(message: &str) -> String {
     }
 }
 
+/// An entry of a list as the user knows it, from its path: `input_points[0]` is `input 1`. The terminals of a
+/// bus go by their places, which count from 0, as on their cards.
+fn entry(path: &str) -> Option<String> {
+    let (list, at) = path.strip_suffix(']')?.rsplit_once('[')?;
+    let list = list.rsplit('.').next()?;
+    let at = at.parse::<usize>().ok()?;
+    Some(match list {
+        "modules" => format!("the terminal at place {at}"),
+        _ => format!("{} {}", noun(list), at + 1),
+    })
+}
+
+/// The reason `message` of [`reason`] that starts with the path of a setting of an entry, in words:
+/// `input_points[0].address must be …` is `Input 1: Register must be …`, with the label that `called` knows
+/// for the path. A sentence behind the path that says itself what it is about stands alone. `None` when
+/// `message` does not start so.
+#[must_use]
+pub fn of_entry(message: &str, called: impl Fn(&str) -> Option<String>) -> Option<String> {
+    let path = message.split([' ', ':']).next()?;
+    let (list, key) = path.rsplit_once("].")?;
+    let entry = sentence_case(&entry(&format!("{list}]"))?);
+    let rest = &message[path.len()..];
+    if let Some(alone) = rest.strip_prefix(": ") {
+        return Some(reason(alone));
+    }
+    let label = called(path).unwrap_or_else(|| label(key).0);
+    Some(format!("{entry}: {label}{rest}"))
+}
+
+/// `text` with a capital at its start.
+fn sentence_case(text: &str) -> String {
+    let mut text = text.to_owned();
+    if let Some(first) = text.get(..1).map(str::to_uppercase) {
+        text.replace_range(..1, &first);
+    }
+    text
+}
+
+/// Which setting truST does not know, and in which entry of a list it is, from
+/// `input_points[0].register: unknown key; a point takes …` or `unknown key 'register', expected one of …`.
+fn unknown_key(message: &str) -> Option<String> {
+    if let Some((_, rest)) = message.split_once("unknown key '") {
+        let key = rest.split('\'').next()?;
+        return Some(format!("There is no setting \"{key}\" here."));
+    }
+    let (path, _) = message.split_once(": unknown key; ")?;
+    let path = path.rsplit(": ").next()?;
+    let (list, key) = path.rsplit_once('.').unwrap_or(("", path));
+    let place = entry(list).map_or_else(|| "here".to_owned(), |entry| format!("in {entry}"));
+    Some(format!("There is no setting \"{key}\" {place}."))
+}
+
 /// A reader's reason in words for someone who does not know the reader.
 #[must_use]
 pub fn reason(message: &str) -> String {
@@ -353,7 +428,11 @@ pub fn reason(message: &str) -> String {
         .strip_prefix("invalid config '")
         .and_then(|rest| rest.strip_suffix('\''))
         .unwrap_or(message);
-    let message = &rule(message);
+    // The path of a driver's setting starts where its settings do.
+    let message = &rule(&message.replace("io.params.", ""));
+    if let Some(said) = unknown_key(message) {
+        return said;
+    }
     let named = |start: &str| {
         let rest = message.strip_prefix(start)?;
         rest.split('`').next().map(str::to_owned)
@@ -371,11 +450,11 @@ pub fn reason(message: &str) -> String {
     if let Some(first) = text.chars().next().filter(char::is_ascii_lowercase) {
         // A sentence that starts with a setting's key keeps the key as it is.
         let word: String = text.chars().take_while(|c| !c.is_whitespace()).collect();
-        if !word.contains(['_', '.', '[', '=']) {
+        if !word.contains(['_', '.', '[', '=']) && word != "truST" {
             text.replace_range(..1, &first.to_ascii_uppercase().to_string());
         }
     }
-    if text.ends_with(['.', '!', '?']) {
+    if text.ends_with(['.', '!', '?', '…']) {
         text
     } else {
         text + "."
@@ -425,13 +504,12 @@ mod tests {
         let cases = [
             ("keep_alive_s", "Keep alive", Some("s")),
             ("timeout_ms", "Timeout", Some("ms")),
-            ("cycle_interval_ms", "Cycle time", Some("ms")),
+            ("cycle_interval_ms", "Cycle interval", Some("ms")),
             ("max_frame_bytes", "Max frame", Some("bytes")),
             ("unit_id", "Unit ID", None),
             ("tls_ca_path", "TLS CA path", None),
             ("ams_net_id", "AMS net ID", None),
             ("velocity_rad_per_s", "Velocity", Some("rad/s")),
-            ("enabled", "Turned on", None),
             ("rack", "Rack", None),
         ];
         for (key, words, unit) in cases {
@@ -451,7 +529,39 @@ mod tests {
                 "unknown field `adress`, expected one of `address`, `port`",
                 "There is no setting \"adress\" here.",
             ),
+            (
+                "modbus-tcp: io.params.input_points[0].register: unknown key; a point takes address and name",
+                "There is no setting \"register\" in input 1.",
+            ),
+            (
+                "io.params.modules[1].channel: unknown key; an ethercat module takes channels, model and slot",
+                "There is no setting \"channel\" in the terminal at place 1.",
+            ),
+            (
+                "ethercat: io.params.adress: unknown key; an ethercat driver takes adapter and modules",
+                "There is no setting \"adress\" here.",
+            ),
+            (
+                "connection 'Oven': unknown key 'adress', expected one of name, address, points",
+                "There is no setting \"adress\" here.",
+            ),
             ("invalid config 'the port is in use'", "The port is in use."),
+            (
+                "invalid config 'invalid runtime.control.mode 'fast''",
+                "runtime.control.mode cannot be \"fast\".",
+            ),
+            (
+                "invalid runtime.openot.persistence.sqlserver.tls 'verify': expected \"require\" or \"strict\"",
+                "runtime.openot.persistence.sqlserver.tls must be \"require\" or \"strict\", not \"verify\".",
+            ),
+            (
+                "invalid OPC UA client security_policy 'basic'",
+                "security_policy cannot be \"basic\".",
+            ),
+            (
+                "invalid target IP '10.0.0'",
+                "Invalid target IP '10.0.0'.",
+            ),
             (
                 "input_points[0].address must be <= 65535",
                 "input_points[0].address must be at most 65535.",
@@ -488,6 +598,35 @@ mod tests {
     }
 
     #[test]
+    fn a_reason_about_an_entry_names_it_in_words() {
+        // Specification 25 §5.10: a mistake is told in plain words. A path such as "input_points[0].address"
+        // is the file's, and "terminal 2" is not what its card says, which counts the places from 0.
+        let called =
+            |path: &str| (path == "input_points[0].address").then(|| "Register".to_owned());
+        for (said, read) in [
+            (
+                "modbus-tcp: io.params.input_points[0].address: must be <= 65535",
+                Some("Input 1: Register must be at most 65535."),
+            ),
+            (
+                "io.params.outputs[1].line 'GPIO5' is not a PWM channel such as pwmchip0/pwm1",
+                Some("Output 2: Line 'GPIO5' is not a PWM channel such as pwmchip0/pwm1."),
+            ),
+            (
+                "io.params.modules[1].model: EL3064 at place 1: truST knows the coupler EK1100",
+                Some("EL3064 at place 1: truST knows the coupler EK1100."),
+            ),
+            (
+                "io.params.modules[2].model must not be empty",
+                Some("The terminal at place 2: Model must not be empty."),
+            ),
+            ("io.params.address: must be an IPv4 address", None),
+        ] {
+            assert_eq!(of_entry(&reason(said), called).as_deref(), read, "{said}");
+        }
+    }
+
+    #[test]
     fn a_reason_calls_the_setting_by_its_label() {
         // Specification 25 §5.9. "resource.cycle_interval_ms must be at least 1" beside a field that
         // is called "Cycle time" speaks of something that the user has not seen.
@@ -516,6 +655,25 @@ mod tests {
                 "io.params.address",
                 "Host",
                 "Host must be an IPv4 address.",
+            ),
+            (
+                "The name is 1 to 40 letters.",
+                "connections.0.name",
+                "Name",
+                "The Name is 1 to 40 letters.",
+            ),
+            // An ordinary word is no setting.
+            (
+                "while is a word of the language. Enter another name.",
+                "io.drivers.0.params.input_points.0.name",
+                "Name",
+                "while is a word of the language. Enter another name.",
+            ),
+            (
+                "Host '10.0.1' is no IPv4 address: write four numbers.",
+                "connections.0.points.0.address",
+                "Address in the PLC",
+                "Host '10.0.1' is no IPv4 address: write four numbers.",
             ),
             // Another setting whose path only contains the name is not the one that is meant.
             (

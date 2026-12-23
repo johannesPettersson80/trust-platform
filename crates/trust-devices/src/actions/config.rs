@@ -17,24 +17,32 @@
 //! Every notice names the pane that started the action (specification 25 §5.13).
 
 use serde_json::{json, Map, Value};
+use trust_runtime::computer_install::target::DEFAULT_RUNTIME;
 use trust_runtime::control::{comm_apply_keeps_stored_secrets, offline_comm_test_json};
 use trust_runtime::security::SECRET_MARKER;
 
 use super::computers;
 use super::effects;
+use super::refusal;
+use super::together;
 use super::write::{self, Asker, Target, Writes, Written};
+use crate::exchange;
 use crate::found::usb;
+use crate::in_use::{Change, InUse};
 use crate::panes::forms::{
-    self, coerce_submission, visible, Catalog, CatalogProtocol, EditedConnection, FormInputs,
-    FormRequest, Site,
+    self, visible, At, Catalog, CatalogProtocol, EditedConnection, FormInputs, FormRequest,
+    RuntimeSetup, Site, ETHERCAT,
 };
+use crate::plants;
 use crate::request::ActRequest;
 use crate::session::{self, KnownRuntime, Session};
-use crate::settings;
-use crate::texts::connections as connection_texts;
+use crate::texts::connections::{self as connection_texts, protocol_name};
 use crate::texts::forms as texts;
+use crate::texts::loss::Loss;
+use crate::texts::settings::project_elsewhere;
 use crate::topology;
 use crate::view::types::{ActReply, FieldError, Form, ItemId, Notice, Refresh, RuntimeRef, Tone};
+use crate::view::updating::UPDATE;
 
 /// The action's payload did not name the protocol.
 const NO_PROTOCOL: &str = "The action did not name the protocol.";
@@ -58,21 +66,8 @@ pub(crate) fn open(session: &Session, request: &ActRequest) -> ActReply {
             return super::error(&pane, &format!("The form request did not decode: {error}"));
         }
     };
-    if let Some(setup) = form_request.setup {
-        let site = Site {
-            computer: form_request
-                .computer
-                .as_deref()
-                .map(|address| computers::known(request.project.as_deref(), address)),
-            user: request.host.ssh_user.as_deref(),
-            ports: form_request
-                .prefill
-                .as_ref()
-                .and_then(|prefill| prefill.get("chip")?.as_str())
-                .map(usb::ports_of)
-                .unwrap_or_default(),
-        };
-        return form_reply(forms::setup_form(setup, &form_request, &site));
+    if form_request.setup.is_some() {
+        return form_reply(setup_form(session, request, &form_request));
     }
     let target = match write::target(session, request) {
         Ok(target) => target,
@@ -87,7 +82,7 @@ pub(crate) fn open(session: &Session, request: &ActRequest) -> ActReply {
         .and_then(|id| target.runtime.connection(id))
         .map(|connection| EditedConnection {
             id: connection.id.clone(),
-            protocol_name: connection_texts::protocol_name(&connection.protocol),
+            protocol_name: protocol_name(&connection.protocol),
             params: connection.params.clone(),
             params_known: connection.params_known,
             disabled: connection.disabled,
@@ -96,14 +91,54 @@ pub(crate) fn open(session: &Session, request: &ActRequest) -> ActReply {
     // to `form.open`, and a payload's own prefill wins over them (specification 25 §5.14).
     let posted = (!request.values.is_empty()).then_some(&request.values);
     let prefill = form_request.prefill.as_ref().or(posted);
-    match form_of(session, &target, &protocol, prefill, edited.as_ref()) {
+    let only_there = form_request.only_there;
+    match form_of(
+        session,
+        &target,
+        &protocol,
+        (prefill, only_there),
+        edited.as_ref(),
+    ) {
         Ok(form) => form_reply(form),
         Err(message) => super::error(&pane, &message),
     }
 }
 
+/// The form that `form` opens with its setup, with what the project, the canvas and the USB ports of
+/// this computer say.
+pub(super) fn setup_form(session: &Session, request: &ActRequest, form: &FormRequest) -> Form {
+    let site = Site {
+        computer: form
+            .computer
+            .as_deref()
+            .map(|address| computers::known(request.project.as_deref(), address)),
+        user: request.host.ssh_user.as_deref(),
+        ports: form
+            .prefill
+            .as_ref()
+            .and_then(|prefill| prefill.get("chip")?.as_str())
+            .map(usb::ports_of)
+            .unwrap_or_default(),
+        free_name: Some(free_name(session)),
+    };
+    forms::setup_form(form.setup.unwrap_or(RuntimeSetup::Runtime), form, &site)
+}
+
+/// The name that a runtime on another computer starts with: `plc`, or `plc2` when the canvas has one.
+fn free_name(session: &Session) -> String {
+    let taken = |name: &String| {
+        let mut known = session.runtimes().iter();
+        known.any(|known| known.base_name.eq_ignore_ascii_case(name))
+    };
+    std::iter::once(DEFAULT_RUNTIME.to_owned())
+        .chain((2_u32..).map(|number| format!("{DEFAULT_RUNTIME}{number}")))
+        .find(|name| !taken(name))
+        .unwrap_or_default()
+}
+
 /// The form of `protocol` for `target`'s runtime: the form of `edited`, or the add form with
-/// `prefill` (specification 25 §5.3, §5.4 and §5.14).
+/// `prefill`, for that runtime `only_there` or for another one that the user chooses (specification 25
+/// §5.2 and §5.14).
 ///
 /// # Errors
 ///
@@ -112,21 +147,53 @@ fn form_of(
     session: &Session,
     target: &Target<'_>,
     protocol: &str,
-    prefill: Option<&Map<String, Value>>,
+    (prefill, only_there): (Option<&Map<String, Value>>, bool),
     edited: Option<&EditedConnection>,
 ) -> Result<Form, String> {
+    let runtime = runtime_ref(target.runtime);
+    if protocol == plants::PROTOCOL {
+        let with_plants = session.runtimes().iter().filter(|other| other.has_plants());
+        let others: Vec<RuntimeRef> = with_plants.map(runtime_ref).collect();
+        return Ok(forms::plant_elsewhere(&runtime, &others));
+    }
     let catalog = catalog_of(target.runtime)?;
-    if catalog.protocol(protocol).is_none() {
+    if catalog.offered(protocol).is_none() {
         return Err(no_schema(protocol));
     }
-    let runtime = runtime_ref(target.runtime);
-    let choices = choices(session, target);
+    let buses = target.runtime.connections.iter();
+    let at = At {
+        name: &runtime.name,
+        simulator: target.runtime.simulator,
+        chip: target.runtime.chip,
+        system: &target.runtime.system,
+        drives_a_bus: buses
+            .filter(|connection| !connection.disabled)
+            .any(|connection| connection.protocol == ETHERCAT),
+        elsewhere: target.runtime.folder.is_none(),
+    };
+    let choices = if only_there {
+        vec![runtime.clone()]
+    } else {
+        // What does not work here can work at the other runtime of this project.
+        let every = forms::limit(catalog, protocol, at).is_some();
+        choices(session, target, every)
+    };
+    let used = InUse::of(target.runtime);
+    let adds = Change::of(protocol).with_variables(topology::declares_variables(protocol));
+    let (used, _) = used.says(&adds, used.stores(&adds));
     let inputs = FormInputs {
         catalog,
         runtime: &runtime,
         runtime_choices: &choices,
-        simulator: target.runtime.simulator,
+        only_there,
+        at,
+        update: target
+            .runtime
+            .actions
+            .iter()
+            .find(|action| action.id == UPDATE),
         asks: write::asker(target.runtime).is_some(),
+        used: &used,
         prefill,
         connection: edited,
     };
@@ -135,8 +202,8 @@ fn form_of(
 
 /// The runtimes that a new connection can be saved to. Two runtimes of one project, as the
 /// simulator and the project's run target are, take the same files: one of them is offered, the
-/// form's own when it is one of them, else the run target.
-fn choices(session: &Session, target: &Target<'_>) -> Vec<RuntimeRef> {
+/// form's own when it is one of them, else the run target. `every` offers both.
+fn choices(session: &Session, target: &Target<'_>, every: bool) -> Vec<RuntimeRef> {
     let offered: Vec<&KnownRuntime> = session
         .runtimes()
         .iter()
@@ -149,7 +216,8 @@ fn choices(session: &Session, target: &Target<'_>) -> Vec<RuntimeRef> {
         .iter()
         .enumerate()
         .filter(|(index, runtime)| {
-            runtime.folder.is_none()
+            every
+                || runtime.folder.is_none()
                 || !offered.iter().enumerate().any(|(other_index, other)| {
                     other.folder == runtime.folder
                         && rank((other_index, other)) < rank((*index, runtime))
@@ -175,15 +243,15 @@ fn reopened(
     let target = write::target(session, request).ok()?;
     let edited = EditedConnection {
         id: ItemId(connection),
-        protocol_name: connection_texts::protocol_name(&protocol),
+        protocol_name: protocol_name(&protocol),
         params,
         params_known: true,
         disabled,
     };
-    form_of(session, &target, &protocol, None, Some(&edited)).ok()
+    form_of(session, &target, &protocol, (None, false), Some(&edited)).ok()
 }
 
-/// `form.validate`: converts the values with [`coerce_submission`] and has the target check them
+/// `form.validate`: converts the values with [`refusal::submitted`] and has the target check them
 /// with `comm.apply` `validate`, which writes nothing. The refused fields
 /// are the notice's own.
 #[must_use]
@@ -200,9 +268,9 @@ pub(crate) fn validate(session: &Session, request: &ActRequest) -> ActReply {
         Ok(schema) => schema,
         Err(message) => return super::error(&pane, &message),
     };
-    let params = match coerce_submission(&schema, &request.values) {
+    let params = match refusal::submitted(&schema, request) {
         Ok(params) => params,
-        Err(errors) => return field_errors(&pane, errors),
+        Err(errors) => return refusal::of_fields(&pane, errors),
     };
     let instance_id = instance_id(target.runtime, request);
     match send(
@@ -221,7 +289,7 @@ pub(crate) fn validate(session: &Session, request: &ActRequest) -> ActReply {
             false,
             Refresh::None,
         ),
-        Sent::Fields(errors) => field_errors(&pane, errors),
+        Sent::Fields(errors) => refusal::by_the_runtime(request, &pane, Some(&schema), errors),
         Sent::Refused(message) => failure(&pane, message),
     }
 }
@@ -242,9 +310,9 @@ pub(crate) fn save(session: &Session, request: &ActRequest) -> ActReply {
         Ok(schema) => schema,
         Err(message) => return super::error(&pane, &message),
     };
-    let mut params = match coerce_submission(&schema, &request.values) {
+    let mut params = match refusal::submitted(&schema, request) {
         Ok(params) => params,
-        Err(errors) => return field_errors(&pane, errors),
+        Err(errors) => return refusal::of_fields(&pane, errors),
     };
     let edited = super::payload_text(&request.op.payload, "connection");
     let action = if edited.is_some() {
@@ -252,11 +320,35 @@ pub(crate) fn save(session: &Session, request: &ActRequest) -> ActReply {
     } else {
         schema.add_form_action()
     };
+    let shown = shown_params(target.runtime, request);
+    let gains = exchange::gains(
+        &protocol,
+        shown.as_ref().filter(|_| edited.is_some()),
+        &Value::Object(params.clone()),
+    );
+    // The variables of new values are declared in the project, which the runtime itself does not have.
+    if gains.contains(&true) && matches!(target.writes, Writes::Endpoint(_)) {
+        let reason = project_elsewhere(&target.runtime.name);
+        return super::error(&pane, &reason);
+    }
+    let chosen = params.get("expose").and_then(Value::as_array);
+    let asked =
+        together::publishes_everything(request, &pane, &protocol, chosen.map_or(0, Vec::len));
+    let asked = asked.or_else(|| {
+        let adds = edited.is_none();
+        adds.then(|| together::turns_on_others(request, &pane, target.runtime, &protocol, &[]))?
+    });
+    let asked = asked.or_else(|| {
+        let own = edited.as_deref();
+        together::goes_to_others_too(request, &pane, target.runtime, own, gains)
+    });
+    if let Some(question) = asked {
+        return question;
+    }
     let instance_id = instance_id(target.runtime, request);
     if action == "edit" && instance_id.is_none() {
         return super::error(&pane, NO_INSTANCE);
     }
-    let shown = shown_params(target.runtime, request);
     if let Some(shown) = shown.as_ref().filter(|_| action == "edit") {
         keep_secrets(&schema, &request.values, shown, &mut params);
     }
@@ -280,13 +372,19 @@ pub(crate) fn save(session: &Session, request: &ActRequest) -> ActReply {
             );
             super::reply(
                 true,
-                Some(notice_of(&shown_in, texts::SAVED, &target, &written)),
+                Some(notice_of(
+                    &shown_in,
+                    texts::SAVED,
+                    &target,
+                    &protocol,
+                    &written,
+                )),
                 item.map(effects::select).into_iter().collect(),
                 true,
                 Refresh::Now,
             )
         }
-        Sent::Fields(errors) => field_errors(&pane, errors),
+        Sent::Fields(errors) => refusal::by_the_runtime(request, &pane, Some(&schema), errors),
         Sent::Refused(message) => failure(&pane, message),
     }
 }
@@ -343,7 +441,7 @@ pub(crate) fn test(session: &Session, request: &ActRequest) -> ActReply {
     };
     let params = match tested(runtime, request, &protocol) {
         Ok(params) => params,
-        Err(Tested::Fields(errors)) => return field_errors(&pane, errors),
+        Err(Tested::Fields(errors)) => return refusal::of_fields(&pane, errors),
         Err(Tested::Unknown(message)) => return super::error(&pane, &message),
     };
     let sent = match &tester {
@@ -355,7 +453,7 @@ pub(crate) fn test(session: &Session, request: &ActRequest) -> ActReply {
         ),
         Asker::Here(folder) => classify(Written {
             answer: offline_comm_test_json(folder, &protocol, Value::Object(params)),
-            copy: None,
+            stored: false,
         }),
     };
     match sent {
@@ -370,7 +468,10 @@ pub(crate) fn test(session: &Session, request: &ActRequest) -> ActReply {
                 Refresh::None,
             )
         }
-        Sent::Fields(errors) => field_errors(&pane, errors),
+        Sent::Fields(errors) => {
+            let schema = schema_of(runtime, &protocol).ok();
+            refusal::by_the_runtime(request, &pane, schema.as_ref(), errors)
+        }
         Sent::Refused(message) => failure(&pane, message),
     }
 }
@@ -384,7 +485,7 @@ fn tester<'a>(
         return Err(texts::NO_RUNTIME.to_owned());
     };
     let Some(runtime) = session.runtime(&id) else {
-        return Err(texts::runtime_not_shown(&id));
+        return Err(texts::RUNTIME_NOT_SHOWN.to_owned());
     };
     let tester =
         write::asker(runtime).ok_or_else(|| connection_texts::TEST_NEEDS_RUNTIME.to_owned())?;
@@ -405,7 +506,7 @@ fn tested(
 ) -> Result<Map<String, Value>, Tested> {
     if !request.values.is_empty() {
         let schema = schema_of(runtime, protocol).map_err(Tested::Unknown)?;
-        return coerce_submission(&schema, &request.values).map_err(Tested::Fields);
+        return refusal::submitted(&schema, request).map_err(Tested::Fields);
     }
     let id = super::payload_text(&request.op.payload, "connection")
         .ok_or_else(|| Tested::Unknown(NO_CONNECTION.to_owned()))?;
@@ -415,12 +516,26 @@ fn tested(
     Ok(connection.params.clone())
 }
 
-/// The text one `comm.test` answer gives, as the extension's `commTestMessage` does
-/// (specification 25 §5.10): the answer's own `detail`, except a failed OPC UA client test, whose
-/// error code names the server's recovery text; an unknown code keeps the answer's detail.
+/// The text one `comm.test` answer gives (specification 25 §5.10 and §5.14): what the test proved, or
+/// how the device got lost, with what to check. A failed OPC UA client test names the server's recovery
+/// text by its error code. Everything else keeps the answer's own `detail`.
 pub(crate) fn test_message(protocol: &str, answer: &Value) -> String {
     let detail = super::payload_text(answer, "detail").unwrap_or_default();
-    if protocol != "opcua_client" || answer.get("ok").and_then(Value::as_bool) == Some(true) {
+    let ok = answer.get("ok").and_then(Value::as_bool) == Some(true);
+    if matches!(protocol, "modbus_tcp" | "mqtt") {
+        if ok {
+            return texts::PORT_ANSWERS.to_owned();
+        }
+        let reached = answer.pointer("/evidence/target").and_then(Value::as_str);
+        return Loss::of_words(&detail).map_or(detail, |lost| {
+            format!(
+                "{}. {}",
+                lost.title(protocol),
+                lost.what_helps(protocol, reached)
+            )
+        });
+    }
+    if protocol != "opcua_client" || ok {
         return detail;
     }
     let code = answer
@@ -496,9 +611,9 @@ fn change(session: &Session, request: &ActRequest, action: &str, with_values: bo
             let Ok(schema) = schema_of(target.runtime, &protocol) else {
                 return super::error(&pane, &no_schema(&protocol));
             };
-            match coerce_submission(&schema, &request.values) {
+            match refusal::submitted(&schema, request) {
                 Ok(params) => params,
-                Err(errors) => return field_errors(&pane, errors),
+                Err(errors) => return refusal::of_fields(&pane, errors),
             }
         }
     };
@@ -525,9 +640,14 @@ fn change(session: &Session, request: &ActRequest, action: &str, with_values: bo
             } else {
                 pane.clone()
             };
+            let mut told = notice_of(&shown_in, done, &target, &protocol, &written);
+            if with_values && request.values.is_empty() && still_runs(target.runtime, request) {
+                // The program never stopped using it, so nothing waits.
+                told = super::notice_line(Tone::Ok, &shown_in, told.text, None);
+            }
             let mut reply = super::reply(
                 true,
-                Some(notice_of(&shown_in, done, &target, &written)),
+                Some(told),
                 (action == "remove")
                     .then(|| effects::select(target.runtime.id.clone()))
                     .into_iter()
@@ -541,26 +661,31 @@ fn change(session: &Session, request: &ActRequest, action: &str, with_values: bo
             }
             reply
         }
-        Sent::Fields(errors) => field_errors(&pane, errors),
+        Sent::Fields(errors) => {
+            let schema = schema_of(target.runtime, &protocol).ok();
+            refusal::by_the_runtime(request, &pane, schema.as_ref(), errors)
+        }
         Sent::Refused(message) => failure(&pane, message),
     }
 }
 
-/// The notice of a change that was written: what was done, when it is used, and the button that
-/// puts it into use now.
-fn notice_of(pane: &str, done: &str, target: &Target<'_>, written: &Written) -> Notice {
+/// The notice of a change of `protocol` that was written: what was done, when it is used, and the button
+/// that puts it into use now.
+fn notice_of(
+    pane: &str,
+    done: &str,
+    target: &Target<'_>,
+    protocol: &str,
+    written: &Written,
+) -> Notice {
     let name = target.runtime.name.as_str();
     let text = match &target.writes {
         Writes::Project { .. } => texts::done(done, None),
         Writes::Endpoint(_) => texts::done(done, Some(name)),
     };
-    let (effect, next) = settings::in_use(target.runtime, written.copy.as_ref());
-    let tone = if matches!(written.copy, Some(Err(_))) {
-        Tone::Warning
-    } else {
-        Tone::Ok
-    };
-    let mut notice = super::notice_line(tone, pane, text, Some(effect));
+    let change = Change::of(protocol).with_variables(written.changes_the_program());
+    let (effect, next) = InUse::of(target.runtime).says(&change, written.stored);
+    let mut notice = super::notice_line(Tone::Ok, pane, text, Some(effect));
     notice.actions.extend(next);
     notice.until_start = Some(target.runtime.id.clone());
     notice
@@ -588,7 +713,10 @@ fn send(request: &ActRequest, target: &Target<'_>, params: &Value) -> Sent {
 /// answer, as `send` reads one `comm.apply`.
 fn send_entry(request: &ActRequest, endpoint: &str, entry: &str, params: &Value) -> Sent {
     match write::send_control(request, endpoint, entry, params) {
-        Ok(answer) => classify(Written { answer, copy: None }),
+        Ok(answer) => classify(Written {
+            answer,
+            stored: false,
+        }),
         Err(message) => Sent::Refused(message),
     }
 }
@@ -661,7 +789,7 @@ fn catalog_of(runtime: &KnownRuntime) -> Result<&Catalog, String> {
     runtime
         .catalog
         .as_ref()
-        .ok_or_else(|| texts::DEVICE_CATALOG_UNAVAILABLE.to_owned())
+        .ok_or_else(|| texts::CATALOG_UNAVAILABLE.to_owned())
 }
 
 /// The catalog's protocol `protocol`, or why the catalog does not hold it.
@@ -674,7 +802,7 @@ fn schema_of(runtime: &KnownRuntime, protocol: &str) -> Result<CatalogProtocol, 
 
 /// Why no form or coercion exists for `protocol`.
 fn no_schema(protocol: &str) -> String {
-    format!("The catalog does not hold the protocol '{protocol}'.")
+    format!("This runtime does not know {protocol}. Update truST there, then try again.")
 }
 
 /// The payload's protocol, if it named one.
@@ -691,6 +819,13 @@ fn is_another(runtime: &KnownRuntime, request: &ActRequest) -> bool {
         .is_some_and(|(shown, known)| {
             known.params_known && session::fingerprint(&known.params) != shown
         })
+}
+
+/// Whether the running program still uses the connection that the payload names, though it is turned off.
+fn still_runs(runtime: &KnownRuntime, request: &ActRequest) -> bool {
+    super::payload_text(&request.op.payload, "connection")
+        .and_then(|connection| runtime.connection(&connection))
+        .is_some_and(|known| known.still_runs)
 }
 
 /// The `instance_id` of the connection the payload names: the session's own entry for that
@@ -737,16 +872,6 @@ fn form_reply(form: Form) -> ActReply {
         form: Some(form),
         open: None,
     }
-}
-
-/// A reply whose fields were refused, shown beside those fields, with nothing applied.
-fn field_errors(pane: &str, errors: Vec<FieldError>) -> ActReply {
-    let text = errors
-        .first()
-        .map_or_else(String::new, |error| error.message.clone());
-    let mut notice = super::notice(Tone::Error, pane, text);
-    notice.field_errors = errors;
-    super::reply(false, Some(notice), Vec::new(), false, Refresh::None)
 }
 
 /// A reply that failed for a reason that is not a field error.

@@ -19,22 +19,22 @@ const DESTINATIONS: ReadonlyArray<{
   {
     id: "actuator",
     title: "Actuator & command",
-    description: "Limits and response between the PLC command and the plant.",
+    description: "How far and how fast the valve or the drive follows the command.",
   },
   {
     id: "signals",
     title: "Signal conversions",
-    description: "Scale, offset, initial command, and simulation step settings.",
+    description: "Turns the numbers of your program into the units of the plant.",
   },
   {
     id: "realism",
     title: "Realism",
-    description: "Optional process and sensor imperfections, applied in their displayed order.",
+    description: "Noise, delays and the other flaws of a real process.",
   },
   {
     id: "scenarios",
     title: "Scenarios",
-    description: "Scheduled changes and faults in simulation time.",
+    description: "Faults and changes at the times that you set.",
   },
 ];
 
@@ -42,9 +42,6 @@ export function PlantOptionalSettings({ summaries, active, onActiveChange }: Pla
   return (
     <section className="plant-section" data-plant-optional-settings>
       <h3>Optional settings</h3>
-      <p className="field-help">
-        Open only the task you need. Configured settings stay summarized here when the editor is closed.
-      </p>
       <div className="plant-tiles">
         {DESTINATIONS.map((destination) => {
           const open = active === destination.id;

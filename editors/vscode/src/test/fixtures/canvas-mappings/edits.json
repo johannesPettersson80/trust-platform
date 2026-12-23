@@ -1433,6 +1433,7 @@
       "io.toml",
       "[io]\n[[io.drivers]]\nname = \"modbus-tcp\"\nenabled = true # keep enabled\n[io.drivers.params]\naddress = \"127.0.0.1:15021\"\ninput_points = [{address = 10, image_offset = 0, data_type = \"u16\"}]\noutput_points = [{address = 20, image_offset = 0, data_type = \"u16\"}]\n",
       {
+        "io.drivers.0.params.input_points.0.name": "Level",
         "io.drivers.0.params.input_points.0.address": "14",
         "io.drivers.0.params.input_points.0.image_offset": "4",
         "io.drivers.0.params.input_points.0.data_type": "i32",
@@ -1441,6 +1442,7 @@
         "io.drivers.0.params.input_points.0.offset": "-10",
         "io.drivers.0.params.input_points.0.byte_order": "little",
         "io.drivers.0.params.input_points.0.word_order": "little",
+        "io.drivers.0.params.output_points.0.name": "Valve",
         "io.drivers.0.params.output_points.0.address": "26",
         "io.drivers.0.params.output_points.0.image_offset": "4",
         "io.drivers.0.params.output_points.0.data_type": "i32",

@@ -4,8 +4,9 @@
 //! - The project on this computer is what the user edits, so a runtime whose project is here is
 //!   written into that project's files, in process with
 //!   [`offline_comm_apply_json`](trust_runtime::control::offline_comm_apply_json), whether it runs
-//!   or not. A run target that runs a copy of the project stores the same change, so that a
-//!   restart is enough to use it; when it does not take the change, a Download brings it.
+//!   or not. A run target that runs a copy of the project stores the same change when it leaves the
+//!   program as it is, so that a restart is enough to use it. When the run target does not take the
+//!   change, a Download brings it.
 //! - A runtime whose project is not here is written over its control endpoint while it answers.
 //!   One that answers nowhere is a refusal, and nothing is written.
 //!
@@ -20,9 +21,11 @@ use trust_runtime::control::offline_comm_apply_json;
 use trust_runtime_client::{ControlClient, ControlEndpoint, ControlError, RESPONSE_LINE_LIMIT};
 
 use crate::address;
-use crate::request::{ActRequest, Token};
+use crate::in_use::runs_from;
+use crate::request::{ActRequest, HostFacts, Token};
 use crate::session::{KnownRuntime, Session};
 use crate::texts::forms as texts;
+use crate::texts::settings::project_elsewhere;
 use crate::topology;
 
 /// The wait for one `comm.apply` on a runtime.
@@ -35,7 +38,8 @@ pub(crate) enum Writes {
     Project {
         /// The project's folder.
         folder: PathBuf,
-        /// The control endpoint of the run target that runs a copy of the project and answers.
+        /// The control endpoint of a run target that runs a copy of the project, answers, and can store a
+        /// change in it.
         copy: Option<String>,
     },
     /// The control endpoint of a runtime whose project is not on this computer.
@@ -99,10 +103,17 @@ pub(crate) fn writes(runtime: &KnownRuntime) -> Option<Writes> {
     match &runtime.folder {
         Some(folder) => Some(Writes::Project {
             folder: folder.clone(),
-            copy: live.filter(|_| runtime.runs_copy),
+            copy: copy_of(runtime, folder).map(str::to_owned),
         }),
         None => live.map(Writes::Endpoint),
     }
+}
+
+/// Where the run target `runtime` answers, when it has a copy of the project in `folder` and can store a
+/// change in it, which a chip cannot.
+pub(crate) fn copy_of<'a>(runtime: &'a KnownRuntime, folder: &Path) -> Option<&'a str> {
+    live(runtime)
+        .filter(|endpoint| runtime.runs_copy && !runtime.chip && !runs_from(folder, Some(endpoint)))
 }
 
 /// What one `comm.apply` did.
@@ -110,8 +121,15 @@ pub(crate) fn writes(runtime: &KnownRuntime) -> Option<Writes> {
 pub(crate) struct Written {
     /// The answer of the project's files, or of the runtime that has no project here.
     pub(crate) answer: Value,
-    /// Whether the run target that runs a copy of the project took the change too, or why not.
-    pub(crate) copy: Option<Result<(), String>>,
+    /// Whether the run target that runs a copy of the project stored the change too.
+    pub(crate) stored: bool,
+}
+
+impl Written {
+    /// Whether the program has other variables since the change, so that it has to be built again.
+    pub(crate) fn changes_the_program(&self) -> bool {
+        self.answer["program_changed"] == true
+    }
 }
 
 /// The runtime that an action writes to, resolved from what the session last showed, and how it is
@@ -135,7 +153,7 @@ pub(crate) fn target<'a>(session: &'a Session, request: &ActRequest) -> Result<T
         return Err(texts::NO_RUNTIME.to_owned());
     };
     let Some(runtime) = session.runtime(&id) else {
-        return Err(texts::runtime_not_shown(&id));
+        return Err(texts::RUNTIME_NOT_SHOWN.to_owned());
     };
     let Some(writes) = writes(runtime) else {
         return Err(texts::runtime_did_not_answer(&runtime.name));
@@ -144,8 +162,7 @@ pub(crate) fn target<'a>(session: &'a Session, request: &ActRequest) -> Result<T
 }
 
 /// The target of a change of the connection's `protocol`. The variables of a client belong to the
-/// program, so both change in the project together, and a run target gets them with the next
-/// Download.
+/// program, which only the project has.
 ///
 /// # Errors
 ///
@@ -155,16 +172,9 @@ pub(crate) fn target_of<'a>(
     request: &ActRequest,
     protocol: &str,
 ) -> Result<Target<'a>, String> {
-    let mut target = target(session, request)?;
-    if topology::is_client(protocol) {
-        match &mut target.writes {
-            Writes::Project { copy, .. } => *copy = None,
-            Writes::Endpoint(_) => {
-                return Err(crate::texts::browse::project_elsewhere(
-                    &target.runtime.name,
-                ))
-            }
-        }
+    let target = target(session, request)?;
+    if topology::is_client(protocol) && matches!(target.writes, Writes::Endpoint(_)) {
+        return Err(project_elsewhere(&target.runtime.name));
     }
     Ok(target)
 }
@@ -182,60 +192,31 @@ pub(crate) fn apply(
     match writes {
         Writes::Endpoint(endpoint) => Ok(Written {
             answer: send_control(request, endpoint, "comm.apply", params)?,
-            copy: None,
+            stored: false,
         }),
         Writes::Project { folder, copy } => {
-            let answer = offline_comm_apply_json(folder, params.clone())?;
-            if copy.is_some() {
+            let mut written = Written {
+                answer: offline_comm_apply_json(folder, params.clone())?,
+                stored: false,
+            };
+            // A program that does not declare the new variables yet could not run with the change.
+            if let Some(endpoint) = copy
+                && written.answer["applied"] == true
+                && !written.changes_the_program()
+            {
                 crate::undo::written(folder);
+                written.stored = store(&request.host, endpoint, params);
             }
-            let copy = copy
-                .as_deref()
-                .filter(|_| answer["applied"] == true)
-                .and_then(|endpoint| store_copy(request, endpoint, params, &answer));
-            Ok(Written { answer, copy })
+            Ok(written)
         }
     }
 }
 
-/// Stores the change of the project's files `written` in the run target at `endpoint` too, which
-/// runs a copy of the project. `None` when it runs from those files themselves. The change names
-/// the settings that the user saw, so a run target that has others keeps them and says so.
-fn store_copy(
-    request: &ActRequest,
-    endpoint: &str,
-    params: &Value,
-    written: &Value,
-) -> Option<Result<(), String>> {
-    if address::on_this_computer(endpoint) {
-        let mut question = params.clone();
-        question["dry_run"] = Value::Bool(true);
-        let same_file = send_control(request, endpoint, "comm.apply", &question)
-            .is_ok_and(|answer| same_path(&answer["config_path"], &written["config_path"]));
-        if same_file {
-            return None;
-        }
-    }
-    Some(
-        send_control(request, endpoint, "comm.apply", params).and_then(|answer| {
-            if answer["applied"] == true {
-                return Ok(());
-            }
-            let refused = answer["field_errors"][0]["message"]
-                .as_str()
-                .or_else(|| answer["message"].as_str());
-            Err(refused.unwrap_or_default().to_owned())
-        }),
-    )
-}
-
-/// Whether two answers name one file.
-fn same_path(one: &Value, other: &Value) -> bool {
-    let read = |value: &Value| {
-        let path = Path::new(value.as_str()?).to_path_buf();
-        Some(path.canonicalize().unwrap_or(path))
-    };
-    read(one).is_some_and(|one| read(other) == Some(one))
+/// Stores the change `params` of the project's files in the run target at `endpoint` too, which has a
+/// copy of them, and says whether it took it. The change names the settings that the user saw, so a run
+/// target that has others keeps them.
+pub(crate) fn store(host: &HostFacts, endpoint: &str, params: &Value) -> bool {
+    send_as(host, endpoint, "comm.apply", params).is_ok_and(|answer| answer["applied"] == true)
 }
 
 /// Sends one control request `entry` (`comm.apply` or `comm.test`) to `endpoint`, with the token the
@@ -254,12 +235,16 @@ pub(crate) fn send_control(
     entry: &str,
     params: &Value,
 ) -> Result<Value, String> {
+    send_as(&request.host, endpoint, entry, params)
+}
+
+fn send_as(host: &HostFacts, endpoint: &str, entry: &str, params: &Value) -> Result<Value, String> {
     if matches!(entry, "comm.apply" | "comm.test")
         && let Some(field) = secret_refusal(endpoint, entry, params)
     {
         return Ok(secret_blocked_answer(params, &field));
     }
-    let token = request.host.token(endpoint).map(Token::secret);
+    let token = host.token(endpoint).map(Token::secret);
     send_with_token(endpoint, token, entry, params, REQUEST_TIMEOUT)
 }
 
@@ -341,6 +326,11 @@ pub(crate) fn travels_open(endpoint: &str) -> bool {
     let endpoint = endpoint.trim();
     endpoint.starts_with("tcp://")
         && address::endpoint_host(endpoint).is_some_and(|host| !address::is_loopback(&host))
+}
+
+/// Whether `params` hold a secret text that is not blank, or the marker of one.
+pub(crate) fn has_secret(params: &Value) -> bool {
+    secret_field(params, false).is_some()
 }
 
 /// The first key that holds a secret text that is not blank, at any depth of `params`; the marker

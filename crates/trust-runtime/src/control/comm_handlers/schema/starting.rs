@@ -6,10 +6,14 @@ use serde_json::{Map, Value};
 
 use super::{io_protocol_schemas, CommFieldSchema};
 
+/// The lists of values by name, which the add leaves out: Hardware's canvas binds by addresses, and a
+/// Modbus device without its lists exchanges the whole image.
+const BY_NAME: [&str; 3] = ["input_points", "output_points", "selected_channels"];
+
 /// The parameters of a new driver `driver`, a canonical name of the driver registry, in the order of
 /// the form's fields: the default of each field of its protocol that the schema shows while the
-/// fields hold their defaults, such as a GPIO driver's `chip` and not its `sysfs_base`. `None` where
-/// no I/O protocol of the schema has that driver.
+/// fields hold their defaults, such as a GPIO driver's `chip` and not its `sysfs_base`, without the
+/// lists of values by name. `None` where no I/O protocol of the schema has that driver.
 pub(crate) fn starting_params(driver: &str) -> Option<Vec<(String, Value)>> {
     let protocols = io_protocol_schemas(&[]);
     let protocol = protocols
@@ -24,6 +28,7 @@ pub(crate) fn starting_params(driver: &str) -> Option<Vec<(String, Value)>> {
         protocol
             .fields
             .iter()
+            .filter(|field| !BY_NAME.contains(&field.id))
             .filter(|field| !field.default.is_null() && shown(field, &defaults))
             .map(|field| (field.id.to_owned(), field.default.clone()))
             .collect(),
@@ -78,10 +83,12 @@ mod tests {
 
     /// Specification 11, I/O configuration routes: a Modbus/TCP driver starts with the schema's
     /// address on this computer, unit 1, the first registers, a timeout of 500 ms, the fault policy
-    /// and the empty expected identity, which a save leaves out; a driver that the schema has no
-    /// I/O protocol for, such as the OPC UA server, which `runtime.toml` sets, has none. Catches a
-    /// lookup by protocol ID instead of driver name, which misses `modbus-tcp`, one that drops the
-    /// advanced fields, and one that answers for a runtime protocol.
+    /// and the empty expected identity, which a save leaves out, and without the lists of values by
+    /// name, so that it exchanges the whole image; a driver that the schema has no I/O protocol for,
+    /// such as the OPC UA server, which `runtime.toml` sets, has none. Catches a lookup by protocol
+    /// ID instead of driver name, which misses `modbus-tcp`, one that drops the advanced fields, two
+    /// empty lists, with which the driver exchanges nothing and is refused, and one that answers for
+    /// a runtime protocol.
     #[test]
     fn a_new_modbus_driver_takes_the_schema_defaults_and_an_opcua_server_none() {
         let params = starting_params("modbus-tcp").expect("the schema's Modbus/TCP protocol");

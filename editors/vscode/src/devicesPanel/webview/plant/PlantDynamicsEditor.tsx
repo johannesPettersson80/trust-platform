@@ -1,3 +1,4 @@
+import { Info } from "lucide-react";
 import React, { useEffect, useRef, useState } from "react";
 
 import type { PlantDraft } from "./editorModel";
@@ -108,7 +109,7 @@ export function PlantDynamicsEditor({
   return (
     <section className="plant-section">
       {!temperatureView && <h3>Dynamics</h3>}
-      {!temperatureView && <p data-plant-model-name className="field-help">
+      {view.stateSpace && <p data-plant-model-size className="field-help">
         {count(view.model.states, "state")} · {count(view.model.inputs, "input")} · {count(view.model.outputs, "output")}
       </p>}
       {view.piecewise ? (
@@ -152,8 +153,10 @@ export function PlantDynamicsEditor({
                     setSummaryHelpKey(undefined);
                     setActiveHelpKey((current) => current === field.key ? undefined : field.key);
                   }}
-                  className="plant-help-button"
-                >?</button>
+                  className="quiet-icon plant-help-button"
+                >
+                  <Info size={14} aria-hidden="true" />
+                </button>
               </span>
               {field.help && <span className="field-help">{field.help}</span>}
               {summaryHelpKey === field.key && activeHelpKey !== field.key && (

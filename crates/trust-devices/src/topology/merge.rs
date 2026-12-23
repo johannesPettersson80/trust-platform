@@ -8,9 +8,10 @@ use serde_json::Value;
 
 use super::wire::{self, ConnectorReport};
 use super::{
-    clients, identity, Container, Endpoint, Host, HostOrigin, Runtime, RuntimeOrigin,
+    clients, identity, nearby, Container, Endpoint, Host, HostOrigin, Runtime, RuntimeOrigin,
     RuntimeReport, Topology, TopologyIssue,
 };
+use crate::address;
 use crate::texts::graph as texts;
 
 /// Protocols of which a runtime has at most one endpoint: a configured endpoint of one of them is
@@ -78,8 +79,9 @@ pub(super) fn merge_snapshots(snapshots: &[Topology]) -> Topology {
             }
         }
         merged.issues.extend(snapshot.issues);
+        merged.heard.extend(snapshot.heard);
     }
-    identity::normalize(&merged)
+    nearby::tell_apart(identity::normalize(&merged))
 }
 
 /// Places each runtime of the project's configuration `configured` that describes the runtime that
@@ -179,7 +181,11 @@ pub(super) fn answered_snapshot(
             ..Topology::default()
         };
         join_live_runtime(&mut files, &snapshot);
-        merge_snapshots(&[snapshot, files])
+        let mut merged = merge_snapshots(&[snapshot, files]);
+        if let Some(own) = merged.own_runtime_mut() {
+            own.settle_saved();
+        }
+        merged
     });
     let own = snapshot
         .as_mut()
@@ -209,12 +215,12 @@ pub(super) fn answered_snapshot(
     snapshot
 }
 
-/// Attaches connector reports to endpoints of the same protocol, each report to at most one
-/// endpoint. Every endpoint first takes the report that names its connection, then the one whose
-/// target matches its address, then the first one left of its protocol, so a weaker match never
-/// takes a report that a stronger one claims. A disabled endpoint runs no connection and takes
-/// none. An invalid report claims its endpoint but attaches nothing. Returns the endpoint that
-/// each report claimed.
+/// Attaches connector reports to the endpoints that they name (specification 25 §5.6): the one with the
+/// name of the report, else the one at exactly its address, else, for a report that says neither, the
+/// one that is left of its protocol. A report that fits none or more than one is nobody's, so that no
+/// connection shows the state of another. A disabled endpoint runs no connection and takes none. An
+/// invalid report claims its endpoint but attaches nothing. Returns the endpoint that each report
+/// claimed.
 fn attach_connectors(snapshot: &mut Topology, reports: &[ConnectorReport]) -> Vec<Option<String>> {
     let mut endpoints: Vec<&mut Endpoint> = snapshot
         .runtimes_mut()
@@ -226,17 +232,21 @@ fn attach_connectors(snapshot: &mut Topology, reports: &[ConnectorReport]) -> Ve
         .map(|endpoint| endpoint.health == "disabled")
         .collect();
     let rules: [fn(&Endpoint, &ConnectorReport) -> bool; 3] =
-        [names_match, targets_match, |_, _| true];
+        [names_match, targets_match, names_nothing];
     for rule in rules {
-        for (index, endpoint) in endpoints.iter().enumerate() {
-            if claimed[index] {
+        for (report, claim) in reports.iter().zip(&mut claims) {
+            if claim.is_some() {
                 continue;
             }
-            let found = reports.iter().zip(&claims).position(|(report, claim)| {
-                claim.is_none() && report.protocol == endpoint.protocol && rule(endpoint, report)
-            });
-            if let Some(report) = found {
-                claims[report] = Some(index);
+            let mut fitting = endpoints
+                .iter()
+                .enumerate()
+                .filter(|(index, _)| !claimed[*index])
+                .filter(|(_, endpoint)| endpoint.protocol == report.protocol)
+                .filter(|(_, endpoint)| rule(endpoint, report))
+                .map(|(index, _)| index);
+            if let (Some(index), None) = (fitting.next(), fitting.next()) {
+                *claim = Some(index);
                 claimed[index] = true;
             }
         }
@@ -259,8 +269,14 @@ fn names_match(endpoint: &Endpoint, report: &ConnectorReport) -> bool {
         .is_some_and(|name| name == endpoint.name.trim())
 }
 
-/// Whether the report's target equals, contains or is contained in the endpoint's address or
-/// its `endpoint_url`, `broker`, `host`, `listen` or `interface` parameter.
+/// Whether the report says neither the connection nor the address that it is about. The one server of a
+/// protocol says only where it listens.
+fn names_nothing(_: &Endpoint, report: &ConnectorReport) -> bool {
+    report.target.is_none() || SINGLETON_PROTOCOLS.contains(&report.protocol.as_str())
+}
+
+/// Whether the report's target is the endpoint's address or its `endpoint_url`, `broker`, `host`,
+/// `listen` or `interface` parameter, whether or not a scheme stands before either of them.
 fn targets_match(endpoint: &Endpoint, report: &ConnectorReport) -> bool {
     let Some(target) = report.target.as_deref() else {
         return false;
@@ -276,9 +292,9 @@ fn targets_match(endpoint: &Endpoint, report: &ConnectorReport) -> bool {
     std::iter::once(endpoint.address.as_deref())
         .chain(parameters)
         .flatten()
-        .map(str::trim)
+        .map(address::without_scheme)
         .filter(|candidate| !candidate.is_empty())
-        .any(|candidate| target.contains(candidate) || candidate.contains(target))
+        .any(|candidate| candidate.eq_ignore_ascii_case(address::without_scheme(target)))
 }
 
 /// The new identities of connections that the files of a project know by another name or place than
@@ -406,8 +422,11 @@ fn merge_endpoints(runtime: &mut Runtime, extra: Runtime, moved: &mut Moved) {
             fill(known, endpoint);
             continue;
         }
-        if waiting && endpoint.health == "configured_policy" {
-            texts::RESTART_TO_APPLY.clone_into(&mut endpoint.detail);
+        if waiting {
+            endpoint.not_there = true;
+            if endpoint.health == "configured_policy" {
+                texts::RESTART_TO_APPLY.clone_into(&mut endpoint.detail);
+            }
         }
         runtime.endpoints.push(endpoint);
     }
@@ -532,6 +551,11 @@ fn fill(known: &mut Endpoint, other: Endpoint) {
     if known.project_params.is_none() {
         known.project_params = other.project_params;
     }
+    if known.stored_params.is_none() {
+        known.stored_params = other.stored_params;
+    }
+    known.project_off = known.project_off.or(other.project_off);
+    known.stored_off = known.stored_off.or(other.stored_off);
     if known.connector.is_none() {
         known.connector = other.connector;
     }

@@ -75,6 +75,8 @@ pub(super) fn protocol_field_ids(protocol_id: &str) -> &'static [&'static str] {
         "modbus_tcp" => &[
             "address",
             "unit_id",
+            "input_points",
+            "output_points",
             "input_start",
             "output_start",
             "timeout_ms",
@@ -103,10 +105,10 @@ pub(super) fn protocol_field_ids(protocol_id: &str) -> &'static [&'static str] {
         ],
         "ethercat" => &[
             "adapter",
+            "modules",
             "timeout_ms",
             "cycle_warn_ms",
             "on_error",
-            "modules",
             "mock_inputs",
             "selected_channels",
         ],

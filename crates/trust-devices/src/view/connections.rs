@@ -9,6 +9,7 @@
 //! - `servers`: where a server listens, its clients, what proves it and what it exposes.
 //! - `clients`: a device whose variables the program reads: the way there and the variables.
 //! - `live`: the connector rows, the live values, the last time seen and the response time.
+//! - `same_inputs`: that another device fills some of the inputs too, and whose values count.
 //! - `sockets`: a socket block's link name and latest error.
 //!
 //! `Test` needs the connection's runtime to answer; otherwise it stays visible but disabled with
@@ -17,6 +18,7 @@
 mod clients;
 mod fields;
 mod live;
+mod same_inputs;
 mod servers;
 mod sockets;
 
@@ -35,10 +37,11 @@ use super::runtimes;
 use super::states::{self, Reported};
 use super::story::{self, Evidence};
 use super::types::{
-    Action, Computer, Confirm, Connection, Emphasis, HoverCard, Inspector, ItemId, Look, Op, Pill,
-    Problem, Row, Section, Tone, UiOp,
+    Action, Computer, Confirm, Connection, Emphasis, Inspector, ItemId, Op, Pill, Row, RuntimeIcon,
+    Section, Tone, UiOp,
 };
 use crate::address::without_scheme;
+use crate::in_use::{Change, InUse};
 use crate::inputs::Facts;
 use crate::panes::browse as browse_pane;
 use crate::panes::forms::{self, Catalog, CatalogProtocol, FormRequest, RuntimeSetup};
@@ -46,18 +49,16 @@ use crate::request::IoValue;
 use crate::session;
 use crate::texts::browse as browse_texts;
 use crate::texts::cards;
-use crate::texts::connections as texts;
+use crate::texts::connections::{self as texts, protocol_name};
 use crate::texts::forms as form_texts;
 use crate::texts::graph;
 use crate::texts::loss::Loss;
+use crate::texts::settings::project_elsewhere;
 use crate::texts::story as story_texts;
 use crate::topology::{self, Endpoint, Topology};
 use live::Live;
 
 pub(crate) use live::{last_seen, response_time};
-
-/// The protocols of local I/O: no wire leaves them.
-const LOCAL_IO: [&str; 3] = ["gpio", "simulated", "loopback"];
 
 /// The protocols whose values are the simulator's process image.
 const PROCESS_IMAGE: [&str; 2] = ["simulated", "loopback"];
@@ -107,16 +108,22 @@ pub(crate) struct Owning {
     answers: bool,
     /// Whether its program runs, when its state is proven (`runtimes::runs_known`).
     runs: Option<bool>,
+    /// Whether the runtime itself says nothing here (`runtimes::says_nothing`).
+    silent: bool,
     /// Whether its program stopped on a fault.
     faulted: bool,
     /// Whether the simulator owns it, so that the simulator's I/O values are its own.
     simulator: bool,
     /// Whether its project is on this computer.
     here: bool,
-    /// How many servers each client of its program has.
-    servers: BTreeMap<String, usize>,
-    /// The runtime's own restart, which puts saved settings into use.
-    restart: Option<Action>,
+    /// Whether it is the truST of a chip, which gets its devices with its program.
+    chip: bool,
+    /// The devices of each client of its program, by their names.
+    servers: BTreeMap<String, Vec<String>>,
+    /// What a device says whose inputs another one fills too, by the device's ID.
+    same_inputs: BTreeMap<String, String>,
+    /// How it puts saved settings to use.
+    used: InUse,
     /// The runtime's own start, which connects its devices.
     start: Option<Action>,
 }
@@ -145,25 +152,20 @@ pub(crate) fn fill(
             asks: crate::actions::write::can_ask(card),
             answers: card.answers && card.control_endpoint.is_some(),
             runs: runtimes::runs_known(runtime, context.facts),
+            silent: runtimes::says_nothing(runtime, context.facts),
             faulted: card.started && card.state.tone == Tone::Error,
             simulator: runtimes::owner(runtime, context.facts) == Owner::Simulator,
             here: card.folder.is_some(),
+            chip: card.icon == RuntimeIcon::Chip,
             servers: servers_of(runtime),
-            restart: card
-                .inspector
-                .secondary
-                .iter()
-                .find(|action| action.id == "restart")
-                .cloned(),
+            same_inputs: same_inputs::of(runtime),
+            used: InUse::of_card(card),
             start: card
                 .inspector
                 .primary
                 .iter()
                 .find(|action| action.enabled && STARTS.contains(&action.id.as_str()))
-                .map(|start| Action {
-                    label: texts::start_runtime(&card.name),
-                    ..start.clone()
-                }),
+                .cloned(),
         };
         let catalog = catalog_for(runtime);
         card.connections = runtime
@@ -174,13 +176,15 @@ pub(crate) fn fill(
     }
 }
 
-/// How many servers each client of `runtime` has.
-fn servers_of(runtime: &topology::Runtime) -> BTreeMap<String, usize> {
-    let mut servers = BTreeMap::new();
+/// The devices of each client of `runtime`, by the names of their cards.
+fn servers_of(runtime: &topology::Runtime) -> BTreeMap<String, Vec<String>> {
+    let mut servers: BTreeMap<String, Vec<String>> = BTreeMap::new();
     for endpoint in &runtime.endpoints {
         let protocol = endpoint.protocol.trim();
         if topology::is_client(protocol) {
-            *servers.entry(protocol.to_owned()).or_default() += 1;
+            let address = endpoint.address.as_deref();
+            let name = cards::card_name(&display_name(endpoint), protocol, address);
+            servers.entry(protocol.to_owned()).or_default().push(name);
         }
     }
     servers
@@ -191,7 +195,7 @@ fn servers_of(runtime: &topology::Runtime) -> BTreeMap<String, usize> {
 pub(crate) fn display_name(endpoint: &Endpoint) -> String {
     let protocol = endpoint.protocol.trim().to_ascii_lowercase();
     if PROCESS_IMAGE.contains(&protocol.as_str()) {
-        return texts::protocol_name(&protocol);
+        return protocol_name(&protocol);
     }
     if let Some(name) = sockets::name(endpoint) {
         return name;
@@ -204,46 +208,7 @@ pub(crate) fn display_name(endpoint: &Endpoint) -> String {
     }
 }
 
-/// The role word of a connection's band (specification 25 §5.13): `DRAFT` for a draft of the add
-/// flow, else the word of its protocol and role, and the role itself in capitals for a protocol
-/// without one.
-pub(crate) fn role_word(protocol: &str, role: &str) -> String {
-    if role == "draft" {
-        return texts::DRAFT.to_owned();
-    }
-    let word = match protocol {
-        "ethercat" => texts::ROLE_MASTER,
-        "opcua" => {
-            if role == "client" {
-                texts::ROLE_CLIENT
-            } else {
-                texts::ROLE_SERVER
-            }
-        }
-        "ads" => {
-            if role == "server" {
-                texts::ROLE_SERVER
-            } else {
-                texts::ROLE_CLIENT
-            }
-        }
-        "modbus_tcp" | "modbus" | "service" => texts::ROLE_CLIENT,
-        "ads_server" | "web" => texts::ROLE_SERVER,
-        "mqtt" => texts::ROLE_PUB_SUB,
-        "mesh" => texts::ROLE_PEER,
-        "discovery" => texts::ROLE_ADVERTISE,
-        "realtime" | "realtime_t0" => texts::ROLE_SAME_HOST,
-        "runtime_cloud" | "federation" => texts::ROLE_POLICY,
-        "gpio" | "simulated" | "loopback" => texts::ROLE_IO,
-        _ if role == "owned_driver" && trust_runtime::io::link_protocol(protocol).is_some() => {
-            texts::ROLE_IO
-        }
-        _ => return role.to_uppercase(),
-    };
-    word.to_owned()
-}
-
-/// A row without a tone, a copy button or the whole width.
+/// A row without a tone, a copy button, a link or the whole width.
 pub(crate) fn row(label: &str, value: impl Into<String>) -> Row {
     Row {
         label: label.to_owned(),
@@ -251,6 +216,7 @@ pub(crate) fn row(label: &str, value: impl Into<String>) -> Row {
         tone: None,
         wide: false,
         copy: None,
+        link: None,
     }
 }
 
@@ -262,8 +228,6 @@ struct Shown {
     name: String,
     /// Its protocol's product name.
     protocol_name: String,
-    /// Its role word.
-    role_word: String,
     /// The product word of its health.
     state_word: String,
     /// Its dot's tone.
@@ -272,23 +236,28 @@ struct Shown {
     live: bool,
 }
 
-/// The pill of `endpoint` on the runtime `owning`, whose catalog is `catalog`.
+/// The pill of the connection that a runtime `used` last, on the runtime `owning`, whose catalog is
+/// `catalog`.
 fn connection(
-    endpoint: &Endpoint,
+    used: &Endpoint,
     owning: &Owning,
     catalog: Option<&Catalog>,
     context: &Context<'_>,
 ) -> Connection {
-    let protocol = endpoint.protocol.trim();
+    let protocol = used.protocol.trim();
+    // What belongs to the computer of a run target may be off here and on there for good.
+    let follows = topology::is_device(protocol) || !owning.used.has_a_copy();
+    let switched = used.as_switched(follows);
+    let endpoint = &*switched;
     let role = endpoint.role.as_deref().unwrap_or_default().trim();
     let health = endpoint.health.trim();
-    let draft = health::draft_like(protocol, role, health);
     let lost = loss(endpoint);
     let reported = Reported {
         protocol,
         role,
         health,
         runs: owning.runs,
+        silent: owning.silent,
         simulator: owning.simulator,
         lost: lost.is_some(),
     };
@@ -309,8 +278,15 @@ fn connection(
             &[]
         };
     let live = Live::of(endpoint, io_values, context.now_ms);
-    let connector = live::connector_rows(endpoint.connector.as_ref());
-    let detail = said(endpoint, reported, lost, &owning.name, schema);
+    let waits = waits(used, reported, owning);
+    let detail = said(
+        endpoint,
+        reported,
+        lost,
+        &owning.name,
+        schema,
+        waits.as_ref().map(|(text, _)| text.as_str()),
+    );
     let values = live.values_cell();
     Connection {
         list: list::cells(
@@ -328,25 +304,23 @@ fn connection(
                 (list::RESPONSE_TIME, live.response_time.as_deref()),
             ],
         ),
-        hover: HoverCard {
-            title: shown.name.clone(),
-            rows: hover_rows(&shown, &connector, &detail),
-        },
-        inspector: inspector(endpoint, owning, schema, &shown, (reported, lost), &live),
+        inspector: inspector(
+            endpoint,
+            owning,
+            schema,
+            &shown,
+            (reported, lost, waits),
+            &live,
+        ),
         protocol: protocol.to_owned(),
-        params: endpoint.params.clone(),
+        params: endpoint.settings().cloned(),
         link: sockets::link(endpoint).filter(|_| owning.answers),
         live: shown.live,
         address: place(endpoint).map(str::to_owned),
         state,
         detail: Some(detail).filter(|detail| !detail.is_empty()),
         marks: health::connection_marks(protocol, role, health),
-        look: if draft {
-            Look::Draft
-        } else {
-            health::look_of(health)
-        },
-        wire_port: !LOCAL_IO.contains(&protocol),
+        still_runs: endpoint.still_runs,
         subdevices: endpoint
             .children
             .iter()
@@ -358,7 +332,6 @@ fn connection(
         id: shown.id,
         name: shown.name,
         protocol_name: shown.protocol_name,
-        role_word: shown.role_word,
     }
 }
 
@@ -391,7 +364,7 @@ fn own_words(endpoint: &Endpoint) -> String {
     sockets::reason(endpoint).unwrap_or_else(|| endpoint.detail.clone())
 }
 
-/// What a connection has to say beside its state, in one sentence: what it waits for, how its device
+/// What a connection has to say beside its state, in one sentence: what it `waits` for, how its device
 /// got `lost`, else what its runtime reported, unless that only repeats that all is well.
 fn said(
     endpoint: &Endpoint,
@@ -399,9 +372,13 @@ fn said(
     lost: Option<Loss>,
     runtime: &str,
     schema: Option<&CatalogProtocol>,
+    waits: Option<&str>,
 ) -> String {
     if let (Some(refusal), "refused") = (&endpoint.refusal, reported.health) {
         return refused::reason(refusal, schema);
+    }
+    if let Some(waits) = waits.filter(|_| states::waits_for_restart(reported)) {
+        return waits.to_owned();
     }
     if let Some(about) = story::connection_about(reported, runtime) {
         return about;
@@ -425,34 +402,18 @@ fn is_connected(health: &str) -> bool {
     health.trim().eq_ignore_ascii_case("connected")
 }
 
-/// What `endpoint` shows: its name, its protocol's product name, its role word, the product word
-/// of its health, and its dot, which pulses only while it is connected and no draft.
+/// What `endpoint` shows: its name, its protocol's product name, the product word of its health, and
+/// its dot, which pulses only while it is connected and no draft.
 fn shown(endpoint: &Endpoint, state: &Pill) -> Shown {
     let protocol = endpoint.protocol.trim();
-    let role = endpoint.role.as_deref().unwrap_or_default().trim();
     Shown {
         id: ItemId(endpoint.id.clone()),
         name: display_name(endpoint),
-        protocol_name: texts::protocol_name(protocol),
-        role_word: role_word(protocol, role),
+        protocol_name: protocol_name(protocol),
         state_word: state.word.clone(),
         dot: state.tone,
         live: state.live,
     }
-}
-
-/// The facts on hover: the protocol, role and state, the connector rows and the detail.
-fn hover_rows(shown: &Shown, connector: &[Row], detail: &str) -> Vec<Row> {
-    let mut rows = vec![row(texts::ROW_PROTOCOL, shown.protocol_name.as_str())];
-    if !shown.role_word.is_empty() {
-        rows.push(row(texts::ROW_ROLE, shown.role_word.as_str()));
-    }
-    rows.push(row(graph::ROW_STATE, shown.state_word.as_str()));
-    rows.extend(connector.iter().cloned());
-    if !detail.is_empty() {
-        rows.push(row(graph::ROW_DETAIL, detail));
-    }
-    rows
 }
 
 /// The connection's inspector: what its state means here, what is wrong and what helps, its
@@ -466,26 +427,21 @@ fn inspector(
     owning: &Owning,
     schema: Option<&CatalogProtocol>,
     shown: &Shown,
-    (reported, lost): (Reported<'_>, Option<Loss>),
+    (reported, lost, waits): (Reported<'_>, Option<Loss>, Option<Waits>),
     live: &Live,
 ) -> Inspector {
     let protocol = endpoint.protocol.trim();
-    // The variables of a client belong to the program: only its project changes them.
-    let editable = owning.here || !topology::is_client(protocol);
-    let form = schema.filter(|_| editable).map(|_| FormRequest {
+    // The variables of a client belong to the program, and so does everything that a chip has: only the
+    // project changes them.
+    let elsewhere = (!owning.here && (owning.chip || topology::is_client(protocol)))
+        .then(|| project_elsewhere(&owning.name));
+    let editable = elsewhere.is_none();
+    let form = schema.map(|_| FormRequest {
         protocol: Some(protocol.to_owned()),
         runtime: Some(owning.id.as_str().to_owned()),
         connection: Some(shown.id.as_str().to_owned()),
         ..FormRequest::default()
     });
-    let mut sections = Vec::new();
-    let live_rows = live.value_rows();
-    if !live_rows.is_empty() && !clients::reads_variables(endpoint) {
-        sections.push(Section {
-            heading: Some(texts::SECTION_LIVE_VALUES.to_owned()),
-            rows: live_rows,
-        });
-    }
     let facts = match schema {
         _ if clients::reads_variables(endpoint) => clients::sections(endpoint, live),
         Some(schema) => vec![
@@ -495,12 +451,15 @@ fn inspector(
             },
             Section {
                 heading: Some(texts::SETTINGS.to_owned()),
-                rows: fields::summary_rows(protocol, schema, endpoint.params.as_ref()),
+                rows: fields::summary_rows(protocol, schema, endpoint.settings()),
             },
         ],
         None => vec![Section {
             heading: None,
-            rows: sockets::rows(endpoint),
+            rows: sockets::rows(endpoint, live.now_ms)
+                .into_iter()
+                .chain(heartbeat(endpoint))
+                .collect(),
         }],
     };
     let address = endpoint
@@ -508,13 +467,22 @@ fn inspector(
         .as_deref()
         .map(str::trim)
         .filter(|address| !address.is_empty());
-    let mut facts = with_address(facts, address, states::is_service(protocol));
-    if let (Some(first), Some(words)) =
-        (facts.first_mut(), lost.and_then(|_| exact_words(endpoint)))
-    {
-        first.rows.push(words);
-    }
-    sections.extend(facts.into_iter().filter(|section| !section.rows.is_empty()));
+    let facts = with_address(facts, address, states::is_service(protocol));
+    let same_inputs = owning.same_inputs.get(&endpoint.id).map(|text| Row {
+        wide: true,
+        ..row(texts::ROW_SAME_INPUTS, text.as_str())
+    });
+    let exact = lost
+        .and_then(|_| exact_words(endpoint))
+        .into_iter()
+        .chain(same_inputs)
+        .collect();
+    let values = if clients::reads_variables(endpoint) {
+        Vec::new()
+    } else {
+        live.value_rows()
+    };
+    let sections = in_order(facts, owning, exact, values);
     let state = Pill {
         word: shown.state_word.clone(),
         tone: shown.dot,
@@ -528,17 +496,23 @@ fn inspector(
         &shown.name,
         form.as_ref(),
     );
-    let helps: Vec<Action> = primary
-        .iter()
-        .chain(owning.restart.as_ref())
-        .cloned()
-        .collect();
-    let evidence = match (clients::does_not_know_trust(endpoint), lost) {
-        // The choice of the variables shows the certificate and saves it as a file.
+    if let (Some(reason), Some(settings)) = (&elsewhere, primary.first_mut())
+        && form.is_some()
+    {
+        *settings = grey(settings.clone(), reason);
+    }
+    let down = states::is_service(protocol)
+        .then(|| story_texts::does_not_run(&endpoint.detail))
+        .flatten();
+    let unknown = clients::does_not_know_trust(endpoint)
+        .map(|(reason, check)| (reason.to_owned(), check.to_owned()));
+    let evidence = match (unknown.or(down), lost) {
+        // The choice of the variables shows the certificate and saves it as a file; a server of the
+        // runtime has its port in its settings.
         (Some((reason, check)), _) => Evidence {
-            reason: reason.to_owned(),
-            check: Some(check.to_owned()),
-            fix: &["browse"],
+            reason,
+            check: Some(check),
+            fix: &["browse", "settings"],
         },
         (None, Some(lost)) => Evidence {
             reason: lost.title(protocol),
@@ -548,19 +522,22 @@ fn inspector(
         (None, None) => Evidence {
             reason: sockets::reason(endpoint)
                 .unwrap_or_else(|| runtimes::clean_detail(&endpoint.detail)),
-            check: sockets::check(endpoint),
+            check: sockets::check(endpoint).or_else(|| {
+                story_texts::reported_by_the_device(protocol, &endpoint.detail)
+                    .then(|| story_texts::ASK_ITS_MANUAL.to_owned())
+            }),
             fix: &["diagnose", "test"],
         },
     };
-    let problem =
-        story::connection_problem(reported, &state, evidence, address, &owning.name, &helps);
-    let problem = problem.map(|problem| Problem {
-        text: if owning.faulted && fields::stops_the_program(endpoint, schema) {
-            Some(story_texts::and_stops_the_program(problem.text.as_deref()))
-        } else {
-            problem.text
-        },
-        ..problem
+    let problem = story::connection_problem(reported, &state, evidence, address, waits, &primary);
+    let problem = problem.map(|mut problem| {
+        if owning.faulted && fields::stops_the_program(endpoint, schema) {
+            problem.text = Some(story_texts::and_stops_the_program(problem.text.as_deref()));
+            problem
+                .fix
+                .extend(editable.then(|| refused::settings(&shown.id, Some("on_error"))));
+        }
+        problem
     });
     let problem = sockets::missing_entry(endpoint)
         .map(|(list, entry)| story::not_allowed(list, &entry, &shown.id, &owning.id, owning.here))
@@ -578,11 +555,36 @@ fn inspector(
     let problem = problem
         .filter(|_| shown.state_word != texts::NOBODY_MAY_CONNECT)
         .or_else(|| barred.then(|| refused::nobody_in(&shown.id)));
+    let unchosen = lost.is_none() && editable && clients::none_chosen(endpoint);
+    let problem = if unchosen && !is_disabled(reported.health) {
+        let choose = primary.iter().find(|action| action.id == "browse");
+        Some(story::none_chosen(
+            endpoint.refusal.is_some(),
+            &owning.name,
+            owning.runs,
+            // Where the device lists none, they are typed in its settings.
+            choose
+                .cloned()
+                .unwrap_or_else(|| refused::settings(&shown.id, Some("points"))),
+        ))
+    } else {
+        problem
+    };
     // What the problem offers is not offered a second time below it.
     if let Some(problem) = &problem {
         primary.retain(|action| !problem.fix.iter().any(|fix| fix.id == action.id));
     }
     let about = story::connection_about(reported, &owning.name);
+    let made_up = states::is_made_up(protocol, endpoint.params.as_ref());
+    let more = more(owning, schema, &shown.id, &shown.name, endpoint, reported);
+    let more = more.into_iter().map(|action| match &elsewhere {
+        Some(reason) => grey(action, reason),
+        None => action,
+    });
+    // What is turned off is turned on first.
+    let (switch, secondary): (Vec<_>, Vec<_>) =
+        more.partition(|action| action.id == "enable" && action.enabled);
+    primary.splice(0..0, switch);
     // A device that waits for its runtime offers the start of it: nothing else connects it.
     if about.is_some() && !is_disabled(reported.health) {
         if states::left_out(reported) {
@@ -592,7 +594,7 @@ fn inspector(
                     "add_runtime",
                     story_texts::ADD_A_RUNTIME,
                     Emphasis::Secondary,
-                    forms::setup(RuntimeSetup::Local),
+                    forms::setup(RuntimeSetup::Runtime),
                 ),
             );
         } else if owning.runs == Some(false) {
@@ -600,11 +602,14 @@ fn inspector(
         }
     }
     Inspector {
-        breadcrumb: graph::breadcrumb(&shown.protocol_name),
-        kind: cards::at(&cards::what(protocol), &owning.name),
+        kind: cards::what(protocol),
         title: cards::card_name(&shown.name, protocol, address),
         health: Some(state),
-        about,
+        about: if made_up {
+            Some(texts::made_up(about.as_deref()))
+        } else {
+            about
+        },
         problem,
         tiles: story::connection_tiles(
             // One that works is seen all the time.
@@ -613,19 +618,72 @@ fn inspector(
             endpoint.connector.as_ref(),
         ),
         primary,
-        secondary: more(
-            owning,
-            schema.filter(|_| editable),
-            &shown.id,
-            &shown.name,
-            endpoint,
-            reported,
-        ),
+        secondary,
         sections,
-        edit: form.as_ref().map(forms::form_id),
         settings: false,
         activity: owning.answers && sockets::link(endpoint).is_some(),
     }
+}
+
+/// What saved settings wait for, with the button that puts them to use.
+type Waits = (String, Option<Action>);
+
+/// What the saved settings of `endpoint` still wait for, while its program has none of them or earlier
+/// ones (specification 25 §5.6).
+fn waits(endpoint: &Endpoint, reported: Reported<'_>, owning: &Owning) -> Option<Waits> {
+    let protocol = endpoint.protocol.trim();
+    let new = states::waits_for_restart(reported);
+    let not_stored = endpoint.differs_there();
+    if states::left_out(reported) || !(new || not_stored || endpoint.runs_with_others()) {
+        return None;
+    }
+    // One that is new gives the program the variables that it is declared with.
+    let variables = new && not_stored && topology::declares_variables(protocol);
+    let change = Change::of(protocol).with_variables(variables);
+    owning
+        .used
+        .still_waits(&change, !not_stored, owning.runs != Some(false))
+}
+
+/// How long ago a Rust service gave its last heartbeat, as its runtime tells it (specification 11
+/// §6.8.1a).
+fn heartbeat(endpoint: &Endpoint) -> Option<Row> {
+    let told = endpoint.detail.trim().strip_prefix("last heartbeat ")?;
+    Some(row(texts::ROW_HEARTBEAT, told))
+}
+
+/// The panel's sections in the order in which they are read: the runtime that uses the connection
+/// and where the connection leads, what is `said` of it, the live `values`, then the rest.
+fn in_order(
+    mut facts: Vec<Section>,
+    owning: &Owning,
+    said: Vec<Row>,
+    values: Vec<Row>,
+) -> Vec<Section> {
+    if facts.first().is_none_or(|first| first.heading.is_some()) {
+        facts.insert(
+            0,
+            Section {
+                heading: None,
+                rows: Vec::new(),
+            },
+        );
+    }
+    let runtime = Row {
+        link: Some(owning.id.clone()),
+        ..row(cards::RUNTIME, owning.name.as_str())
+    };
+    facts[0].rows.insert(0, runtime);
+    facts[0].rows.extend(said);
+    facts.insert(
+        1,
+        Section {
+            heading: Some(texts::SECTION_LIVE_VALUES.to_owned()),
+            rows: values,
+        },
+    );
+    facts.retain(|section| !section.rows.is_empty());
+    facts
 }
 
 /// What to check about a device that is `lost`, and that nobody has to connect it again. A program
@@ -636,7 +694,7 @@ fn what_helps(lost: Loss, endpoint: &Endpoint, address: Option<&str>, owning: &O
     if owning.faulted || sockets::name(endpoint).is_some() {
         check
     } else {
-        format!("{check} {}", story_texts::tries_again(&owning.name))
+        format!("{check} {}", story_texts::TRIES_AGAIN)
     }
 }
 
@@ -657,6 +715,9 @@ fn exact_words(endpoint: &Endpoint) -> Option<Row> {
 /// Where the connection is: its address, or the interface of the computer that it is on, such as
 /// `can0`.
 fn place(endpoint: &Endpoint) -> Option<&str> {
+    if states::is_made_up(&endpoint.protocol, endpoint.params.as_ref()) {
+        return Some(texts::WITHOUT_HARDWARE);
+    }
     let interface = |key: &str| endpoint.params.as_ref()?.get(key)?.as_str();
     endpoint
         .address
@@ -709,7 +770,7 @@ fn facts_tell(first: Option<&Section>, address: &str, service: bool) -> bool {
     })
 }
 
-/// What is not done every day with a connection: turning it off, and removing it. Both are offered
+/// What is not done every day with a connection: turning it off or on again, and removing it. Both are offered
 /// where the catalog of its runtime allows them.
 fn more(
     owning: &Owning,
@@ -728,35 +789,50 @@ fn more(
         "connection": id.as_str(),
         "protocol": protocol,
     });
-    if let Some(Value::Object(params)) = &endpoint.params {
+    if let Some(Value::Object(params)) = endpoint.settings() {
         payload["shown"] = Value::String(session::fingerprint(params));
     }
-    // The servers of a client are on or off together.
-    let (turn_on, turn_off) = match owning.servers.get(protocol) {
-        Some(2..) => texts::turn_all(protocol),
-        _ => (texts::TURN_ON.to_owned(), texts::TURN_OFF.to_owned()),
-    };
+    // The devices of a client are on or off together, so the question names them.
+    let together = owning
+        .servers
+        .get(protocol)
+        .map(Vec::as_slice)
+        .unwrap_or_default();
     let mut actions = Vec::new();
     if is_disabled(reported.health) {
-        actions.push(action(
-            "enable",
-            &turn_on,
-            Emphasis::Primary,
-            rust("connection.enable", payload.clone()),
+        actions.push(switch(
+            action(
+                "enable",
+                texts::TURN_ON,
+                Emphasis::Primary,
+                rust("connection.enable", payload.clone()),
+            ),
+            texts::TURN_ON_ALL,
+            together,
+            |names| texts::turns_on_all(&protocol_name(protocol), &owning.name, names),
         ));
     } else if schema.allows("disable") {
-        actions.push(action(
-            "disable",
-            &turn_off,
-            Emphasis::Secondary,
-            rust("connection.disable", payload.clone()),
+        actions.push(switch(
+            action(
+                "disable",
+                texts::TURN_OFF,
+                Emphasis::Secondary,
+                rust("connection.disable", payload.clone()),
+            ),
+            texts::TURN_OFF_ALL,
+            together,
+            |names| texts::turns_off_all(&protocol_name(protocol), &owning.name, names),
         ));
     }
     if schema.allows("remove") {
         actions.push(Action {
             confirm: Some(Confirm {
-                text: texts::confirm_remove(name),
-                confirm: texts::REMOVE.to_owned(),
+                text: texts::confirm_remove(&cards::card_name(
+                    name,
+                    protocol,
+                    endpoint.address.as_deref(),
+                )),
+                confirm: texts::REMOVE_CONNECTION.to_owned(),
                 cancel: form_texts::CANCEL.to_owned(),
             }),
             ..action(
@@ -768,6 +844,29 @@ fn more(
         });
     }
     actions
+}
+
+/// The switch `one` of a device; for one of several devices of a client the switch of `all` of them, whose
+/// `question` names them (specification 25 §5.3).
+fn switch(
+    one: Action,
+    all: &str,
+    devices: &[String],
+    question: impl Fn(&[&str]) -> String,
+) -> Action {
+    if devices.len() < 2 {
+        return one;
+    }
+    let names: Vec<&str> = devices.iter().map(String::as_str).collect();
+    Action {
+        label: all.to_owned(),
+        confirm: Some(Confirm {
+            text: question(&names),
+            confirm: all.to_owned(),
+            cancel: form_texts::CANCEL.to_owned(),
+        }),
+        ..one
+    }
 }
 
 fn action(id: &str, label: &str, emphasis: Emphasis, op: Op) -> Action {
@@ -785,14 +884,22 @@ fn action(id: &str, label: &str, emphasis: Emphasis, op: Op) -> Action {
 /// An action that its runtime must answer for: disabled, neutral and with `reason` while it does
 /// not.
 fn needs_runtime(id: &str, label: &str, reason: &str, answers: bool, op: Op) -> Action {
+    let action = action(id, label, Emphasis::Secondary, op);
     if answers {
-        action(id, label, Emphasis::Secondary, op)
+        action
     } else {
-        Action {
-            enabled: false,
-            reason: Some(reason.to_owned()),
-            ..action(id, label, Emphasis::Quiet, op)
-        }
+        grey(action, reason)
+    }
+}
+
+/// `action`, which cannot be chosen now, with the `reason`.
+fn grey(action: Action, reason: &str) -> Action {
+    Action {
+        enabled: false,
+        reason: Some(reason.to_owned()),
+        emphasis: Emphasis::Quiet,
+        confirm: None,
+        ..action
     }
 }
 
@@ -859,24 +966,27 @@ fn actions(
 }
 
 /// The choice of what the program uses of the device. A device is asked by the runtime that reaches
-/// it; the program's own variables are always there to choose from. The variables of a client are
+/// it; the program's own variables are always there to choose from. What truST declares for the program is
 /// chosen where its project is.
 fn choose(endpoint: &Endpoint, owning: &Owning, id: &ItemId, name: &str) -> Option<Action> {
     let protocol = endpoint.protocol.trim();
-    if topology::is_client(protocol) && !owning.here {
-        return None;
-    }
     let capability = browse_pane::capability(protocol)?;
     let op = Op::Ui {
         ui: UiOp::Open {
             pane: browse_pane::of_connection(id, name, capability),
         },
     };
+    let elsewhere = topology::declares_variables(protocol) && !owning.here;
+    let reason = if elsewhere {
+        project_elsewhere(&owning.name)
+    } else {
+        browse_texts::NOT_BROWSED.to_owned()
+    };
     Some(needs_runtime(
         "browse",
         browse_texts::title(capability.kind),
-        browse_texts::NOT_BROWSED,
-        capability.local || owning.asks,
+        &reason,
+        !elsewhere && (capability.local || owning.asks),
         op,
     ))
 }

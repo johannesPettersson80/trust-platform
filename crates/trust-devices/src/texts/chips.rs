@@ -1,6 +1,12 @@
 //! The words of a chip: truST installed on it (specification 34 TARGET-04), and the settings that it
 //! keeps of its own (TARGET-02).
 
+use crate::address::host_and_port;
+
+pub use super::buttons::{
+    NETWORK_AND_NAME, REMOVE_FROM_CANVAS as DISMISS, RESTART, SAVE_AND_RESTART, TRY_AGAIN,
+};
+
 /// The title of the form.
 #[must_use]
 pub fn install_on(chip: &str) -> String {
@@ -76,17 +82,13 @@ pub const WIFI_PASSWORD_WRONG: &str = "A Wi-Fi password has 8 to 63 characters."
 pub const RESET: &str = "Forget what the chip has stored";
 /// Its help.
 pub const RESET_HELP: &str =
-    "Its settings, its access token and its pairings. Use it when the token \
-    is lost. The program stays.";
+    "Its name, its networks, its access token, its paired devices and the keys for signed programs. It \
+    then takes a program without a signature. The program on it stays, and starts again.";
 /// A firmware of one's own.
 pub const FOLDER: &str = "Firmware folder";
 /// Its help.
 pub const FOLDER_HELP: &str = "Leave it empty for the firmware that came with truST.";
 
-/// What an installation that failed offers.
-pub const TRY_AGAIN: &str = "Try again";
-/// Takes it off the canvas.
-pub const DISMISS: &str = "Remove";
 /// What a chip is that gets truST.
 #[must_use]
 pub fn at_port(port: &str) -> String {
@@ -97,26 +99,24 @@ pub const ON_USB: &str = "USB";
 
 // ---- the chip's own settings ----
 
-/// The button on the chip's runtime.
-pub const CHIP_SETTINGS: &str = "Chip settings";
 /// When the chip uses a change.
 pub const EFFECT: &str = "The chip uses a saved change after it restarts.";
-/// The question before a chip with a running program gets new settings.
+/// A chip that restarts for the save has it a moment later.
+pub const RESTARTS_NOW: &str = "The chip restarts now and uses your changes in a few seconds.";
+/// The question before the `chip` at `endpoint`, whose program runs in `runtime`, gets new settings.
 #[must_use]
-pub fn restart_question(chip: &str) -> String {
+pub fn restart_question(chip: &str, endpoint: &str, runtime: &str) -> String {
+    let address = host_and_port(endpoint).unwrap_or_else(|| endpoint.to_owned());
     format!(
-        "The {chip} restarts to use the new settings. Its program stops for about 5 seconds and \
-         then starts again."
+        "The {chip} at {address} restarts to use the new settings. The program of {} stops for about 5 \
+         seconds and then starts again.",
+        super::spoken(runtime)
     )
 }
 /// What to know before the network that carries the connection changes.
 pub const NETWORK_WARNING: &str =
     "You reach the chip over this network. If the new network settings \
     are wrong, only the USB cable reaches it.";
-/// The button that says yes to it.
-pub const SAVE_AND_RESTART: &str = "Save and restart";
-/// The button that restarts a chip whose program is stopped.
-pub const RESTART: &str = "Restart the chip";
 /// The question before it.
 #[must_use]
 pub fn restart_starts(chip: &str) -> String {

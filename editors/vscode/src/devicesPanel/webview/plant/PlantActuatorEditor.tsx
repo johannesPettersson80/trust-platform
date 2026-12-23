@@ -20,9 +20,9 @@ export function PlantActuatorEditor({
   const helpButtons = useRef(new Map<string, HTMLButtonElement>());
   return (
     <section className="plant-section">
-      <h3>Actuator</h3>
+      <h3>Actuator & command</h3>
       <p className="field-help">
-        Optional limits and dynamics between the PLC command and the process. Empty rates are unbounded; zero prevents movement in that direction.
+        An empty rate has no limit. A rate of 0 stops the movement in that direction.
       </p>
       <div style={{ display: "grid", gridTemplateColumns: "repeat(2, minmax(0, 1fr))", gap: 8 }}>
         {fields.map((field) => {

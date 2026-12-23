@@ -1,15 +1,26 @@
 //! The sentences of an item's panel (specification 25 §5.12): what its state means, what is
 //! wrong, why, and what to check.
 
+pub use super::buttons::{
+    ADD_RUNTIME as ADD_A_RUNTIME, ALLOW as ALLOW_IT, OPEN_FILE, SHOW, SHOW_ALL, USE_FREE_PORT,
+};
+
 use std::time::Duration;
 
 use trust_runtime_client::UnknownCertificate;
 
 use crate::view::story::Trouble;
-use crate::view::types::RuntimeIcon;
 
-/// What the simulator is, while it is stopped.
-pub const SIMULATOR: &str = "Runs your program on this computer. No hardware needed.";
+/// What the simulator is (specification 25 §5.2), with a project that has real devices or without.
+#[must_use]
+pub const fn simulator(reaches_devices: bool) -> &'static str {
+    if reaches_devices {
+        "For trying out your program on this computer. It really reads the devices of the project and \
+         writes to them, and ends when VS Code closes."
+    } else {
+        "For trying out your program on this computer. It needs no hardware, and ends when VS Code closes."
+    }
+}
 /// The simulator while it runs another project of the workspace.
 pub const SIMULATES_ANOTHER: &str = "It runs another project now. Start runs this one instead.";
 /// A start that waits for the compiler.
@@ -36,29 +47,38 @@ pub const NO_PROGRAM: &str =
 pub const TOKEN_MISSING: &str = "This runtime asks for its access token";
 /// A runtime that refused the token.
 pub const TOKEN_REJECTED: &str = "The saved access token does not fit this runtime";
-/// Where the token is.
-pub const TOKEN_WHERE: &str = "It is the auth_token under [runtime.control] in the runtime's own \
-    runtime.toml, or under [device.control] in a chip's device.toml. VS Code keeps what you enter in \
-    its secret storage.";
+/// What the token is and where it stands.
+pub const TOKEN_WHERE: &str =
+    "An access token is the password of a runtime. It stands on the device that the runtime runs on: \
+    in runtime.toml, as auth_token. VS Code keeps it safe on this computer.";
+/// The same for a chip, and what to do when it is lost.
+pub const TOKEN_OF_A_CHIP: &str =
+    "An access token is the password of a runtime. It stands on the chip, in its device.toml. VS Code \
+    keeps it safe on this computer. When it is lost, connect the chip with a USB cable and install truST \
+    again, with Forget what the chip has stored under More settings.";
 /// A runtime that did not answer in time.
 pub const NO_ANSWER: &str = "It did not answer in time";
 /// That it is asked again.
 pub const ASKED_AGAIN: &str = "It is asked again by itself.";
 /// A program that stopped on a fault.
 pub const PROGRAM_FAULT: &str = "The program stopped on a fault";
-/// The device that stopped the program, and why it failed.
+/// The device that stopped the program, and why it failed: `Filling pump does not answer.` for one that
+/// got lost, else the words of its problem.
 #[must_use]
 pub fn stopped_the_program(device: &str, why: Option<&str>) -> String {
-    why.map_or_else(
-        || format!("{device} failed. The program is set to stop when that happens."),
-        |why| format!("{device} failed: {why}. The program is set to stop when that happens."),
-    )
+    const STOPS: &str = "The program is set to stop when that happens.";
+    match why {
+        Some(why) => match super::loss::of_device(why, device) {
+            Some(lost) => format!("{lost}. {STOPS}"),
+            None => format!("{device} failed: {why}. {STOPS}"),
+        },
+        None => format!("{device} failed. {STOPS}"),
+    }
 }
-/// What to `check` about a device that stopped the program, and where that is chosen.
+/// What to `check` about a device that stopped the program, and that this can be chosen.
 #[must_use]
 pub fn and_stops_the_program(check: Option<&str>) -> String {
-    const STOPS: &str = "The program stops when this device fails. On error, under Settings, \
-        changes that.";
+    const STOPS: &str = "The program stops when this device fails. Its settings can change that.";
     check.map_or_else(|| STOPS.to_owned(), |check| format!("{check} {STOPS}"))
 }
 /// What to do without the fault's text.
@@ -71,17 +91,13 @@ pub fn port_in_use(port: u16) -> String {
     format!("Port {port} is in use")
 }
 /// Who may hold it.
-pub const PORT_IN_USE_BY: &str = "Another program on this computer uses it, perhaps a runtime of \
-    another project. Stop that one, or give this one a free port.";
-/// The button that gives the runtime a free port and starts it.
-#[must_use]
-pub fn use_port(port: u16) -> String {
-    format!("Use port {port}")
-}
-/// The runtime has a free port.
+pub const PORT_IN_USE_BY: &str =
+    "Another program on this computer uses it, perhaps a runtime of another project. Stop that \
+    one, or let this one take a free port.";
+/// The port that a runtime takes from now on.
 #[must_use]
 pub fn uses_port(runtime: &str, port: u16) -> String {
-    format!("{runtime} uses port {port} now.")
+    format!("{} uses port {port} now.", super::subject(runtime))
 }
 /// Where its web page is, when that port changed too.
 #[must_use]
@@ -108,24 +124,27 @@ pub const SWITCHED_OFF: &str = "The program has switched it off.";
 /// A socket that a CODESYS program closed after it worked.
 pub const CLOSED: &str = "The program has closed it.";
 /// Settings that the runtime has not taken over.
-pub const SAVED_NOT_USED: &str = "Saved, but not in use yet";
+pub const SAVED_NOT_USED: &str = "Saved, not in use yet";
 /// A device that the program reads nothing from and writes nothing to.
-pub const NO_VARIABLES: &str = "No variable of your program uses it yet";
+pub const NO_VARIABLES: &str = "Your program does not use it yet";
 /// What to do about it.
-pub const ADD_VARIABLES: &str = "The runtime contacts it once a variable has an address, such as \
-    %IW0 to read or %QW0 to write. Test tries the connection now.";
+pub const ADD_VARIABLES: &str =
+    "It is contacted as soon as a variable has one of its addresses: %IW0 to read, %QW0 to write. \
+    Test tries the connection now.";
+/// A device whose variables have names, and none of them is used yet.
+pub const NONE_CHOSEN: &str = "No variables chosen yet";
+/// What to do about it.
+pub const CHOOSE_THEM: &str = "Choose the ones that your program uses.";
+/// That nobody has to connect a lost device again.
+pub const TRIES_AGAIN: &str = "truST tries again by itself.";
 /// A device of the runtime's own hardware without inputs and outputs.
 pub const NO_CHANNELS: &str = "It has no inputs or outputs yet";
 /// What to do about it.
 pub const ADD_CHANNELS: &str = "Add them under Settings.";
 /// A program that runs devices as they were before the last change.
-pub const EARLIER_DEVICES: &str = "The program still uses the devices as they were";
+pub const EARLIER_DEVICES: &str = "Your changes are saved, not in use yet";
 /// A failure without a reason.
-pub const NO_REASON: &str = "It does not work, and its runtime gives no reason";
-/// The button that shows the device.
-pub const SHOW: &str = "Show it";
-/// The button that shows every device in trouble.
-pub const SHOW_ALL: &str = "Show them";
+pub const NO_REASON: &str = "It does not work, and it gives no reason";
 
 /// What to check while nothing answers, and when something last did.
 #[must_use]
@@ -216,61 +235,53 @@ pub fn limited_access(role: &str, write: bool) -> String {
 /// A tile whose value comes in a moment.
 pub const NO_VALUE: &str = "–";
 
-/// How a device of a stopped runtime gets connected.
+/// What a device of the stopped `runtime` waits for.
 #[must_use]
 pub fn start_it(runtime: &str) -> String {
-    format!("Start {} to connect it.", super::spoken(runtime))
+    format!(
+        "{} is stopped. It connects when the runtime starts.",
+        super::subject(runtime)
+    )
+}
+
+/// The same for the built-in I/O of the stopped `runtime`, which connects to nothing.
+#[must_use]
+pub fn works_while_it_runs(runtime: &str) -> String {
+    format!(
+        "{} is stopped. Its inputs and outputs work while it runs.",
+        super::subject(runtime)
+    )
 }
 
 /// Why a service stays off in the simulator, and what runs it.
-pub const NOT_IN_THE_SIMULATOR: &str = "The Simulator does not run it. A runtime does: on this \
-computer, on another one or on a device.";
-/// The button that adds one here.
-pub const ADD_A_RUNTIME: &str = "Add a runtime on this computer";
+pub const NOT_IN_THE_SIMULATOR: &str =
+    "The Simulator leaves it out. A truST runtime on a device or on this computer runs it.";
 
-/// How saved settings come into use.
-#[must_use]
-pub fn restart_it(runtime: &str) -> String {
-    format!("Restart {} to use it.", super::spoken(runtime))
-}
-
-/// What follows from settings that the runtime refuses, for the program that is `running` or not.
+/// What follows from a setting that the runtime refuses.
 #[must_use]
 pub fn would_not_start(runtime: &str, running: bool) -> String {
-    let runtime = super::spoken(runtime);
+    let runtime = super::subject(runtime);
     if running {
-        format!("The running program keeps working, but {runtime} would not start again.")
+        format!("{runtime} runs on with the earlier settings. It cannot start again until this is corrected.")
     } else {
-        let mut sentence = format!("{runtime} does not start until this is corrected.");
-        if let Some(first) = sentence.get(..1).map(str::to_uppercase) {
-            sentence.replace_range(..1, &first);
-        }
-        sentence
+        format!("{runtime} cannot start until this is corrected.")
     }
 }
 
 /// Where a mistake is that belongs to no single device.
 #[must_use]
-pub fn mistake_in(file: &str, line: Option<usize>) -> String {
-    line.map_or_else(
-        || format!("{file} has a mistake"),
-        |line| format!("{file} has a mistake in line {line}"),
-    )
+pub fn mistake_in(file: &str, line: Option<usize>, missing: bool) -> String {
+    match line {
+        _ if missing => format!("{file} is missing"),
+        Some(line) => format!("{file} has a mistake in line {line}"),
+        None => format!("{file} has a mistake"),
+    }
 }
 
-/// The button that opens a file of the project.
-#[must_use]
-pub fn open_file(file: &str) -> String {
-    format!("Open {file}")
-}
-
-/// How the changed devices come into use.
+/// What puts the saved devices of `runtime` into use.
 #[must_use]
 pub fn restart_for_them(runtime: &str) -> String {
-    format!(
-        "They were changed since it started. Restart {} to use them as they are now.",
-        super::spoken(runtime)
-    )
+    format!("{} uses them after a restart.", super::subject(runtime))
 }
 
 /// One device that needs attention.
@@ -279,21 +290,35 @@ pub fn needs_attention(name: &str) -> String {
     format!("{name} needs attention")
 }
 
-/// Several devices that need attention.
+/// Several things that need attention.
 #[must_use]
 pub fn need_attention(count: usize) -> String {
-    format!("{count} devices need attention")
+    format!("{count} things need attention")
 }
 
-/// The first names of several, and how many more.
+/// The first ones of several, each on a line with its reason, and how many more.
 #[must_use]
-pub fn first_names(names: &[&str]) -> String {
-    const SHOWN: usize = 3;
-    let first = names[..names.len().min(SHOWN)].join(", ");
-    match names.len().saturating_sub(SHOWN) {
-        0 => first,
-        more => format!("{first} and {more} more"),
+pub fn each_with_reason(troubled: &[(String, Option<&str>)]) -> String {
+    const SHOWN: usize = 4;
+    // The line that would count one more has room for that one itself.
+    let shown = if troubled.len() == SHOWN + 1 {
+        SHOWN + 1
+    } else {
+        SHOWN
+    };
+    let mut lines: Vec<String> = troubled
+        .iter()
+        .take(shown)
+        .map(|(name, reason)| match reason {
+            Some(reason) => format!("{name}: {reason}"),
+            None => name.clone(),
+        })
+        .collect();
+    let more = troubled.len().saturating_sub(shown);
+    if more > 0 {
+        lines.push(format!("and {more} more"));
     }
+    lines.join("\n")
 }
 
 /// The reason that a runtime reported, without the words that repeat the state and without the
@@ -342,6 +367,33 @@ pub fn driver_step(detail: &str) -> Option<&'static str> {
     })
 }
 
+/// Where to go on with a problem that a device itself reports.
+pub const ASK_ITS_MANUAL: &str = "The device reports this itself. Its manual says what to do.";
+
+/// Whether `detail`, what a runtime says about a device of `protocol`, is the device's own answer: a
+/// Modbus device names what it refuses by an exception.
+#[must_use]
+pub fn reported_by_the_device(protocol: &str, detail: &str) -> bool {
+    matches!(protocol, "modbus_tcp" | "modbus" | "modbus_rtu") && detail.contains(", exception ")
+}
+
+/// What a server of the runtime, or its mesh, that could not start says (specification 25 §5.8): that it
+/// does not run, and then why with what helps. `None` when `detail` does not say so.
+#[must_use]
+pub fn does_not_run(detail: &str) -> Option<(String, String)> {
+    const DOES_NOT_RUN: &str = " does not run";
+    let (what, why) = detail.trim().split_once(DOES_NOT_RUN)?;
+    let why = why.trim_matches([':', '.', ' ']);
+    let helps = if why.to_ascii_lowercase().contains("in use") {
+        "Another program uses its port. Choose another one in Settings, then restart the runtime."
+            .to_owned()
+    } else {
+        let settings = "Check its settings, then restart the runtime.";
+        sentence(why).map_or_else(|| settings.to_owned(), |why| format!("{why}. {settings}"))
+    };
+    Some((format!("{what}{DOES_NOT_RUN}"), helps))
+}
+
 /// What to check when a connection of `protocol` does not work.
 #[must_use]
 pub fn check(protocol: &str, address: Option<&str>) -> Option<String> {
@@ -379,19 +431,9 @@ pub fn check(protocol: &str, address: Option<&str>) -> Option<String> {
         "gpio" | "analog" | "pwm" | "counter" => "Check that this computer has the chip that is \
             set, and that the runtime may use it."
             .to_owned(),
-        "mesh" => "Check that the other runtime is on and uses the same mesh token.".to_owned(),
+        "mesh" => "Check that the other runtime is on and uses the same shared secret.".to_owned(),
         _ => return None,
     })
-}
-
-/// What a runtime is and where it runs, under its name.
-#[must_use]
-pub fn runtime_kind(icon: RuntimeIcon, place: &str) -> String {
-    let what = match icon {
-        RuntimeIcon::Simulator => "Simulator",
-        RuntimeIcon::Computer | RuntimeIcon::Chip => "truST runtime",
-    };
-    format!("{what} on {}", super::graph::spoken_computer(place))
 }
 
 /// A problem in one line, for the list and the hover card: what happened, and for a failure of the
@@ -404,14 +446,10 @@ pub(crate) fn whole(title: &str, text: Option<&str>, trouble: Option<Trouble>) -
     }
 }
 
-/// How many of a connection's signals are good.
+/// How many of the device's variables have a good value.
 #[must_use]
 pub fn good_signals(good: usize, bad: usize) -> String {
-    if bad == 0 {
-        format!("{good} good")
-    } else {
-        format!("{good} of {} good", good.saturating_add(bad))
-    }
+    format!("{good} of {} received", good.saturating_add(bad))
 }
 
 /// What the runtime names to check after a failure.
@@ -419,9 +457,6 @@ pub fn good_signals(good: usize, bad: usize) -> String {
 pub fn what_to_check(check: &str) -> String {
     format!("What to check: {}.", check.trim_end_matches('.'))
 }
-
-/// The button that adds the address or port to what the project allows.
-pub const ALLOW_IT: &str = "Allow it";
 
 /// The address or port `entry` that the project does not allow yet.
 #[must_use]
@@ -454,11 +489,10 @@ pub const ALLOWED: &str = "Allowed.";
 /// The running program uses it by itself.
 #[must_use]
 pub fn tries_again(runtime: &str) -> String {
-    let mut sentence = format!("{} tries it again by itself.", super::spoken(runtime));
-    if let Some(first) = sentence.get(..1).map(str::to_uppercase) {
-        sentence.replace_range(..1, &first);
-    }
-    sentence
+    format!(
+        "{} connects by itself with its next try.",
+        super::subject(runtime)
+    )
 }
 
 #[cfg(test)]

@@ -163,10 +163,9 @@ fn fleet_link_contract_driver_adapter_rejects_empty_or_non_string() {
 
 #[test]
 fn fleet_link_contract_external_ids_retain_exact_target_identity() {
-    assert_eq!(
-        modbus_external_id("192.0.2.10:502"),
-        "external:modbus:192.0.2.10:502"
-    );
+    let modbus = |text: &str| modbus_external_id("192.0.2.10:502", &params(text));
+    assert_eq!(modbus(""), "external:modbus:192.0.2.10:502");
+    assert_eq!(modbus("unit_id = 1"), "external:modbus:192.0.2.10:502");
     assert_eq!(ethercat_external_id("enp2s0"), "external:ethercat:enp2s0");
 }
 
@@ -425,6 +424,37 @@ fn fleet_link_contract_driver_target_externals_preserve_supported_order() {
     assert_eq!(external[1].id, "external:ethercat:eth0");
     assert_eq!(external[1].kind, "fieldbus");
     assert_eq!(external[1].via_protocol, ["ethercat"]);
+}
+
+/// A gateway has several devices behind one address, told apart by their unit ID, and a link leads to the
+/// device that its driver names. Catches the devices behind a gateway drawn as one.
+#[test]
+fn fleet_link_contract_devices_behind_a_gateway_are_told_apart() {
+    let device = |unit: u8| {
+        let text = format!("address = \"192.0.2.10:502\"\nunit_id = {unit}");
+        driver_config("modbus-tcp", true, params(&text))
+    };
+    let drivers = [device(1), device(2)];
+    let ids = [
+        "external:modbus:192.0.2.10:502",
+        "external:modbus:192.0.2.10:502#2",
+    ];
+    let external = driver_target_externals(&drivers);
+    assert_eq!(
+        external
+            .iter()
+            .map(|external| external.id.as_str())
+            .collect::<Vec<_>>(),
+        ids
+    );
+    let links = driver_target_links("runtime", &drivers, &[]);
+    assert_eq!(
+        links
+            .iter()
+            .map(|link| link.to.as_str())
+            .collect::<Vec<_>>(),
+        ids
+    );
 }
 
 #[test]

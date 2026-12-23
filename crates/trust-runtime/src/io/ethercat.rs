@@ -23,6 +23,7 @@ use tokio::runtime::Runtime as TokioRuntime;
 
 use crate::error::RuntimeError;
 use crate::io::{health_severity, IoDriver, IoDriverErrorPolicy, IoDriverHealth};
+use crate::memory::IoArea;
 
 include!("ethercat/models.rs");
 include!("ethercat/mock_bus.rs");
@@ -78,6 +79,43 @@ pub fn configured_ethercat_modules(
 ) -> Result<Vec<EthercatModuleInfo>, RuntimeError> {
     let config = EthercatConfig::from_params(params)?;
     Ok(config.modules.iter().map(module_info).collect())
+}
+
+/// A terminal of the configured chain with the bytes of the process image that it takes (specification
+/// 11 §6.5): channel *n* of it, from 0, is bit *n* from its first byte on.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct EthercatTerminal {
+    pub(crate) model: String,
+    pub(crate) slot: u16,
+    pub(crate) channels: u16,
+    pub(crate) area: IoArea,
+    pub(crate) bytes: std::ops::Range<u32>,
+}
+
+/// The input and output terminals of the chain that `params` configures, in chain order.
+pub(crate) fn ethercat_terminals(
+    params: &toml::Value,
+) -> Result<Vec<EthercatTerminal>, RuntimeError> {
+    let config = EthercatConfig::from_params(params)?;
+    let mut next = (0u32, 0u32);
+    let terminal = |module: &EthercatModuleConfig| {
+        let bits = module_io_bits(module);
+        let (area, first, bits) = match bits {
+            (0, 0) => return None,
+            (inputs, 0) => (IoArea::Input, &mut next.0, inputs),
+            (_, outputs) => (IoArea::Output, &mut next.1, outputs),
+        };
+        let start = *first;
+        *first = start.saturating_add(u32::try_from(bits.div_ceil(8)).unwrap_or(u32::MAX));
+        Some(EthercatTerminal {
+            model: module.model.to_string(),
+            slot: module.slot,
+            channels: module.channels,
+            area,
+            bytes: start..*first,
+        })
+    };
+    Ok(config.modules.iter().filter_map(terminal).collect())
 }
 
 /// Discover EtherCAT modules from the runtime host.

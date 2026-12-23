@@ -102,17 +102,17 @@ kind of canvas object and no life cycle of its own.
 
 A plant's card shows its name, that it is simulated, and its state in words. The
 panel shows the rest: its state with what it means, the values of its command and
-its measurement while it runs, its model, where it takes its command from, where
-it writes its measurement to, its ID, and its saved and running settings when they
-differ.
+its measurement while it runs, its model, where it takes its command from, and where
+it writes its measurement to. When the running plant is older than the saved one, the
+panel says so with the step that helps; it shows no revision numbers.
 
 An ID containing hyphens or underscores may be humanised for the name on the
-card. The exact ID stands in the panel. Humanisation shall not change identity or
-configuration.
+card. The exact ID stands in the plant's settings. Humanisation shall not change
+identity or configuration.
 
 Selecting a saved plant shows its panel, never the plant window at once. The panel
-offers `Configure plant`, which opens the window (§6.1), and `Open in Control Studio`
-(§14.1).
+offers `Settings`, as every item does, which opens the window (§6.1), and `Open in
+Control Studio` (§14.1).
 
 ### 5.2 Plant states
 
@@ -162,14 +162,14 @@ or decorative activity.
 
 ### 6.1 Shared editor behavior
 
-Adding a plant or choosing `Configure plant` opens a window over the canvas that is as
+Adding a plant or choosing its `Settings` opens a window over the canvas that is as
 large as the page allows, not a narrow settings panel. Reuse
 the shared section, field, input, button, message, and focus roles and VS Code
 theme tokens. Wide layouts may place model controls beside connection and
 starting-condition controls; narrow layouts shall stack them without page-level
 horizontal scrolling. This is direct model setup, not a mandatory wizard.
 
-Its heading is `Add a simulated plant`, or the plant's name, and says on which
+Its heading is `Add a simulated plant`, or `Configure plant` for a saved one, and says on which
 runtime it runs.
 
 The editor shall preserve unsaved field values across identical status,
@@ -203,12 +203,18 @@ Labels, help, defaults and choices come from the editor tables of
 
 The initial setup shall expose these named tasks in reading order:
 
-1. **Model & behavior**: model dropdown, one explanation, model diagram and
+1. **Plant model**: name, model dropdown, one explanation, model diagram and
    only the selected model's response parameters;
 2. **Connections**: named PLC output/input selectors with direction explained;
-3. **Starting conditions**: initial model state and effective step summary;
-4. **Optional realism and advanced settings**: actuator, conversion,
-   imperfections and scenario controls behind progressive disclosure.
+3. **Starting conditions**: initial model state;
+4. **Optional settings**: actuator, conversion, imperfections and scenario
+   controls behind progressive disclosure.
+
+The lessons of the control course name these parts, the heading of the window and
+its fields, so they keep their names. Every other word is for whoever sets up a
+machine, not for whoever wrote the model: only the State space model, whose size
+the user chooses, shows its counts of states, inputs and outputs, and no sentence
+tells how the editor stores or calculates something.
 
 Optional settings shall not expand as one combined engineering form. They shall
 provide separate, plainly named task destinations for **Actuator & command**,
@@ -476,9 +482,8 @@ silently reassigns or removes the conflicting owner.
 
 ## 9. Dynamics
 
-The Dynamics section shall show the selected model's product name, short
-purpose, state count, input count, and output count. It shall show only fields
-owned by that model.
+The first section (§6.2) shows the selected model's product name and its short
+purpose. It shall show only fields owned by that model.
 
 The model-specific fields are:
 

@@ -47,6 +47,8 @@ export class DevicesDrawn {
   readonly told: Body[] = [];
   /** The results of slow actions that the next look at the view brings. */
   readonly done: Body[] = [];
+  /** What the page brought into view, the last one last. */
+  readonly shown: any[] = [];
   /** What a browser would have written to its console as an error. */
   readonly errors: string[] = [];
   private readonly window: any;
@@ -54,6 +56,7 @@ export class DevicesDrawn {
   private constructor(
     private view: DevicesView,
     private readonly answer: (asked: Asked) => unknown,
+    size: typeof WINDOW,
   ) {
     const dom = new JSDOM('<!doctype html><html lang="en"><body class="vscode-dark"><div id="root"></div></body></html>', {
       runScripts: "outside-only",
@@ -66,22 +69,27 @@ export class DevicesDrawn {
     window.ResizeObserver = class {
       constructor(private readonly seen: (entries: object[], observer: unknown) => void) {}
       observe(target: unknown): void {
-        setTimeout(() => this.seen([{ target, contentRect: { width: WINDOW.Width, height: WINDOW.Height } }], this), 0);
+        setTimeout(() => this.seen([{ target, contentRect: { width: size.Width, height: size.Height } }], this), 0);
       }
       unobserve(): void {}
       disconnect(): void {}
     };
-    for (const [name, size] of Object.entries(WINDOW)) {
+    for (const [name, length] of Object.entries(size)) {
       for (const side of [`client${name}`, `offset${name}`]) {
-        Object.defineProperty(window.HTMLElement.prototype, side, { configurable: true, get: () => size });
+        Object.defineProperty(window.HTMLElement.prototype, side, { configurable: true, get: () => length });
       }
     }
+    window.structuredClone = (value: unknown) => JSON.parse(JSON.stringify(value));
+    window.CSS = { escape: (text: string) => text.replace(/[^\w-]/g, "\\$&") };
     window.DOMMatrixReadOnly = class {
       readonly m22 = 1;
     };
     window.matchMedia = () => ({ matches: true, addEventListener() {}, removeEventListener() {} });
     window.Element.prototype.scrollTo = () => undefined;
-    window.Element.prototype.scrollIntoView = () => undefined;
+    const { shown } = this;
+    window.Element.prototype.scrollIntoView = function (this: unknown) {
+      shown.push(this);
+    };
     window.console.error = (...words: unknown[]) => this.errors.push(words.map((word: any) => word?.stack ?? String(word)).join(" "));
     window.addEventListener("error", (event: { message: string; error?: Error }) =>
       this.errors.push(event.error?.stack ?? event.message),
@@ -96,11 +104,12 @@ export class DevicesDrawn {
   static async open(
     view: DevicesView,
     answer: (asked: Asked) => unknown = () => ({ ok: true, effects: [], refresh: "none" }),
+    size = WINDOW,
   ): Promise<DevicesDrawn> {
-    const page = new DevicesDrawn(view, answer);
+    const page = new DevicesDrawn(view, answer, size);
     page.window.eval(fs.readFileSync(path.join(ROOT, "media", "devicesPanelWebview.js"), "utf8"));
     await page.until("the canvas", () =>
-      page.one("header.toolbar") && (view.empty !== undefined || page.all(".card.plc").length > 0));
+      page.one("header.toolbar") && page.all(".card.plc").length > 0);
     return page;
   }
 
@@ -133,6 +142,11 @@ export class DevicesDrawn {
     return [...this.window.document.querySelectorAll(selector)];
   }
 
+  /** The element that has the focus. */
+  focused(): any {
+    return this.window.document.activeElement;
+  }
+
   /** The words of an element, with one space between them. */
   words(selector: string): string {
     return wordsOf(this.one(selector));
@@ -148,6 +162,20 @@ export class DevicesDrawn {
   click(element: any): void {
     assert.ok(element, "there is something to click");
     element.dispatchEvent(new this.window.MouseEvent("click", { bubbles: true, cancelable: true }));
+  }
+
+  /** Moves what `at` belongs to as a hand does: it presses there, moves by `[x, y]` pixels and lets go. */
+  drag(at: any, [x, y]: readonly [number, number]): void {
+    const tell = (to: any, type: string, part: number) =>
+      to.dispatchEvent(
+        new this.window.MouseEvent(type, {
+          bubbles: true, cancelable: true, view: this.window, clientX: x * part, clientY: y * part,
+        }),
+      );
+    tell(at, "mousedown", 0);
+    tell(this.window, "mousemove", 0.5);
+    tell(this.window, "mousemove", 1);
+    tell(this.window, "mouseup", 1);
   }
 
   type(input: any, value: string): void {

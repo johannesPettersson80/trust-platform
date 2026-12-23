@@ -35,16 +35,15 @@ The install checks all of this before it writes anything, and says what is missi
 ## Install From VS Code
 
 1. Open [Devices & Connections](../connect/communication-panel.md) and choose **Search for devices**.
-   Choose **Add** on the computer. If it is missing, choose **Edit**, then the plus **Computer or
-   chip**, and type its address, with `:<port>` for a nonstandard SSH port.
-2. The computer now stands beside **This computer** and says **No runtime yet**. Adding it neither
-   signs in nor installs anything. Choose **Install truST** on it.
-3. Type the user name on that computer, such as `pi` or `debian`, and a name for the runtime. An
+   Choose **Install truST** on the computer. If it is missing, choose **Add**, then **truST runtime** and
+   **Another device**, and type its address, with `:<port>` for a nonstandard SSH port. truST finds that
+   no runtime is there yet and goes on.
+2. Type the user name on that computer, such as `pi` or `debian`, and a name for the runtime. An
    empty name gives `plc`.
-4. At the first connection VS Code shows the computer's host-key fingerprint. Compare it with the
+3. At the first connection VS Code shows the computer's host-key fingerprint. Compare it with the
    computer's own, which `ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub` prints on it, and choose
    **Trust and sign in**.
-5. Type the user's password when VS Code asks for it. truST uses it to sign in and for `sudo` during
+4. Type the user's password when VS Code asks for it. truST uses it to sign in and for `sudo` during
    this install only, and keeps it nowhere. It then adds its own key to that user, so that an
    update and a removal sign in without the password. Where that user's `sudo` asks for a
    password, they still ask for it, for `sudo` only.
@@ -57,8 +56,8 @@ changed. If it fails, the computer says why and offers **Try again**.
 Then the runtime stands in its computer. VS Code keeps its control token in its secret storage and
 trusts its certificate, so **Connect** has nothing more to ask.
 
-A computer can have several runtimes. Choose **Edit** and the plus in the computer to install another
-one under a different name, or to connect one that already runs there.
+A computer can have several runtimes, each with a program of its own. Choose **Add runtime** in the head of
+the computer to install another one under a different name.
 
 To run your program there, choose the runtime as the target in the truST side panel, connect, and
 press **Download**. VS Code builds the project for the computer's CPU and installs it. Press

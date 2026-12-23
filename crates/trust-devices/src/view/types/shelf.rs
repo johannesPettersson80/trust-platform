@@ -106,6 +106,8 @@ pub struct SearchOptions {
     pub search: Action,
     /// Opens the setting with the ports that `TwinCAT` controllers are asked on.
     pub ports: Action,
+    /// The text beside it.
+    pub ports_text: String,
     /// Whether the finds that the project ignores are shown.
     pub show_ignored: ShowIgnored,
     /// The heading of the results by kind.

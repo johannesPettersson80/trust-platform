@@ -216,7 +216,7 @@ export function PlantDraftPanel({
       <header className="window-head" data-plant-dirty={String(editor.dirty)}>
         <Badge look={protocolLook("plant")} size="l" />
         <div className="card-text">
-          <h2>{editor.persisted ? editor.displayName || editor.plantId : "Add a simulated plant"}</h2>
+          <h2>{editor.persisted ? "Configure plant" : "Add a simulated plant"}</h2>
           <span className="card-sub">
             Your program controls it as it would the real one. It runs on {editor.runtimeName}.
           </span>
@@ -249,7 +249,7 @@ export function PlantDraftPanel({
                 )}
               </label>
               <label className="field">
-                <span className="plant-label">What it is</span>
+                <span className="plant-label">Plant model</span>
                 <select
                   name="plant-model"
                   data-plant-model-select
@@ -347,7 +347,7 @@ export function PlantDraftPanel({
           </div>
           <div className="plant-column">
             <section className="plant-section" data-plant-setup-section="connections">
-              <h3>What it is connected to</h3>
+              <h3>Connections</h3>
               <p className="field-help">
                 The plant takes its command from an output or a memory of your program, and writes what
                 it measures to an input.
@@ -385,7 +385,7 @@ export function PlantDraftPanel({
               )}
             </section>
             <section className="plant-section" data-plant-setup-section="starting-conditions">
-              <h3>Where it starts</h3>
+              <h3>Starting conditions</h3>
               {view.startingState.kind === "scalar" ? (
                 <PlantStartingConditionsEditor
                   key={`${editor.model}:${editor.startingPoint}:${modelRevision}`}
@@ -440,7 +440,6 @@ export function PlantDraftPanel({
                 </p>
               )}
               {view.temperature && <p className="field-help">{view.temperature.heaterRange}</p>}
-              <p className="field-help">{view.stepText}</p>
             </section>
             <PlantOptionalSettings
               summaries={view.summaries}

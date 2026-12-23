@@ -8,7 +8,7 @@ use std::path::Path;
 use std::time::Duration;
 
 use super::events::{Event, Step};
-use super::facts::{Facts, Platform, FACTS_COMMAND};
+use super::facts::{other_system, Facts, Platform, FACTS_COMMAND};
 use super::files::{authorized_keys_line, every_address, io_toml, runtime_toml, UNIT};
 use super::interaction::Interaction;
 use super::known_hosts::{self, HostKey, Trust};
@@ -219,10 +219,7 @@ fn install_on<R: Remote>(
     let (facts, platform, root, inventory) = step(io, Step::Check, |io| {
         let (facts, platform, root, inventory) = check(remote, io, target, password.as_deref())?;
         if inventory.has_runtime(runtime) {
-            return Err(format!(
-                "a runtime named {runtime} is installed on {computer}; choose another name, or \
-                 update truST there"
-            ));
+            return Err(taken(computer, runtime));
         }
         if let Some(current) = inventory
             .current
@@ -230,8 +227,8 @@ fn install_on<R: Remote>(
             .filter(|current| **current != version)
         {
             return Err(format!(
-                "{computer} runs truST {current}, and these tools install {version}; update truST \
-                 on {computer} first"
+                "{computer} has truST {current}, and this is truST {version}. Update truST there \
+                 first."
             ));
         }
         Ok((facts, platform, root, inventory))
@@ -272,10 +269,7 @@ fn install_on<R: Remote>(
         )?;
         let output = root.run(remote, &create_project_script(runtime, &stage))?;
         if output.status == Some(EXISTS_STATUS) {
-            return Err(format!(
-                "a runtime named {runtime} is installed on {computer}; choose another name, or \
-                 update truST there"
-            ));
+            return Err(taken(computer, runtime));
         }
         succeeded(output, "create-project", computer)?;
         let addresses: Vec<_> = target.address().into_iter().collect();
@@ -290,9 +284,7 @@ fn install_on<R: Remote>(
             .map(str::trim)
             .rfind(|line| is_sha256(line))
             .map(str::to_string)
-            .ok_or_else(|| {
-                format!("trust-runtime tls generate on {computer} printed no certificate sum")
-            })?;
+            .ok_or_else(|| format!("{computer} made no certificate for the runtime. Try again."))?;
         Ok((token, cert_sha256))
     })?;
     step(io, Step::Service, |_| {
@@ -312,12 +304,14 @@ fn install_on<R: Remote>(
         }
         if root.run(remote, &local_status_command(runtime))?.success() {
             return Err(format!(
-                "{computer} does not answer on port {port}; a firewall on it may block the port"
+                "truST runs on {computer}, but port {port} does not answer. A firewall there may \
+                 block it: open the port, then add the runtime by its address."
             ));
         }
-        Err(format!(
-            "the runtime {runtime} did not start on {computer}; its journal ends:\n{}",
-            journal(remote, &root, runtime)?
+        Err(did_not_start(
+            computer,
+            runtime,
+            &journal(remote, &root, runtime)?,
         ))
     })?;
     tools.trust_runtime(&endpoint, &cert_sha256);
@@ -328,6 +322,22 @@ fn install_on<R: Remote>(
         token,
         version,
     })
+}
+
+/// Why a runtime cannot be installed under a name that `computer` has already.
+fn taken(computer: &str, runtime: &str) -> String {
+    format!(
+        "{computer} has a runtime called {runtime} already. Choose another name, or add that one by \
+         its address."
+    )
+}
+
+/// A runtime that does not run although it is installed, with the end of its log.
+fn did_not_start(computer: &str, runtime: &str, journal: &str) -> String {
+    format!(
+        "truST is installed on {computer}, but the runtime {runtime} did not start. Its log \
+         ends:\n{journal}"
+    )
 }
 
 fn update_on<R: Remote>(
@@ -379,9 +389,12 @@ fn update_on<R: Remote>(
             .run(remote, &switch_script(previous, &inventory.active))
             .and_then(|output| succeeded(output, "switch", computer))
         {
-            Ok(_) => Err(format!("{error}; {computer} runs truST {previous} again")),
+            Ok(_) => Err(format!(
+                "{error}\nThe update did not work, so {computer} runs truST {previous} again."
+            )),
             Err(back) => Err(format!(
-                "{error}; going back to truST {previous} failed too: {back}"
+                "{error}\nThe update did not work, and neither did going back to truST {previous}: \
+                 {back}"
             )),
         }
     })?;
@@ -395,10 +408,8 @@ fn update_on<R: Remote>(
                 continue;
             }
             let Some(previous) = &inventory.current else {
-                return Err(format!(
-                    "the runtime {runtime} did not start on {computer}; its journal ends:\n{}",
-                    journal(remote, &root, runtime)?
-                ));
+                let journal = journal(remote, &root, runtime)?;
+                return Err(did_not_start(computer, runtime, &journal));
             };
             let journal = journal(remote, &root, runtime)?;
             succeeded(
@@ -407,8 +418,8 @@ fn update_on<R: Remote>(
                 computer,
             )?;
             return Err(format!(
-                "the runtime {runtime} did not answer on truST {version}, so {computer} runs \
-                 truST {previous} again; its journal ends:\n{journal}"
+                "The runtime {runtime} did not start with truST {version}, so {computer} runs truST \
+                 {previous} again. The log of {runtime} ends:\n{journal}"
             ));
         }
         let mut keep = vec![version.as_str()];
@@ -470,7 +481,7 @@ fn connect<C: Connector>(
         Trust::Unknown => {
             if !io.confirm_host_key(&target.computer, &presented.fingerprint()) {
                 return Err(format!(
-                    "the host key of {} was not confirmed, so truST did not sign in",
+                    "truST did not sign in, because the key of {} was not confirmed.",
                     target.computer
                 ));
             }
@@ -503,14 +514,14 @@ fn sign_in<C: Connector>(
     }
     let password = io.password(&target.user, &target.computer).ok_or_else(|| {
         format!(
-            "no password was given for {} on {}",
+            "No password was given for {} on {}. Nothing was changed there.",
             target.user, target.computer
         )
     })?;
     match connector.sign_in(target, host_key, &[Credential::Password(password.clone())]) {
         Ok(remote) => Ok((remote, Some(password))),
         Err(SignInError::Refused) => Err(format!(
-            "{} refused the password of {}",
+            "{} did not take the password of {}. Check the user name and the password.",
             target.computer, target.user
         )),
         Err(SignInError::HostKeyChanged(presented)) => Err(changed(presented)),
@@ -541,8 +552,8 @@ fn check<R: Remote>(
     let inventory = read_inventory(remote, &root, computer)?;
     if inventory.installed_otherwise {
         return Err(format!(
-            "{computer} has a trust-runtime that these tools did not install ({LINK}); stop its \
-             service and remove it, then try again"
+            "{computer} has a truST that was installed by hand ({LINK}). Stop its service and \
+             remove it, then try again."
         ));
     }
     Ok((facts, platform, root, inventory))
@@ -632,7 +643,7 @@ fn install_software(
     )?;
     if output.status == Some(VERSION_STATUS) {
         return Err(format!(
-            "{} holds {}, not trust-runtime {version}",
+            "The package {} holds {}, not truST {version}.",
             package.name,
             output.stderr_text()
         ));
@@ -675,9 +686,22 @@ fn put(
 }
 
 fn read_facts(remote: &mut dyn Remote, computer: &str) -> Result<Facts, String> {
-    let output = succeeded(remote.run(&posix(FACTS_COMMAND), b"")?, "uname", computer)?;
+    let output = remote.run(&posix(FACTS_COMMAND), b"")?;
+    // Windows has no `sh`; its own shell says what it is.
+    if !output.success()
+        && remote
+            .run(WINDOWS_VERSION, b"")?
+            .stdout_text()
+            .contains("Windows")
+    {
+        return Err(other_system("Windows"));
+    }
+    let output = succeeded(output, "uname", computer)?;
     Facts::parse(&output.stdout_text())
 }
+
+/// The command that a Windows computer answers with its version, whatever shell its SSH server gives.
+const WINDOWS_VERSION: &str = "cmd /c ver";
 
 fn read_inventory(
     remote: &mut dyn Remote,

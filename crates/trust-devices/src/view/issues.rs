@@ -14,7 +14,8 @@ use std::collections::BTreeMap;
 use super::story as story_of;
 use super::types::{
     Action, Banner, Computer, Device, DeviceKind, Emphasis, HostEffect, Issue, IssueGroup, Issues,
-    IssuesButton, ItemId, Op, Pane, Problem, Runtime, RuntimeIcon, Severity, Summary, Tone, UiOp,
+    IssuesButton, ItemId, Op, Pane, Pill, Problem, Runtime, RuntimeIcon, Severity, Summary, Tone,
+    UiOp,
 };
 use crate::inputs::Facts;
 use crate::texts::graph;
@@ -167,9 +168,11 @@ pub(crate) fn issues(
             raised_issues.extend(
                 devices
                     .iter()
+                    // What is wrong with the bus is no problem of each terminal.
                     .filter(|device| {
                         device.kind == DeviceKind::SubDevice
                             && connection.subdevices.contains(&device.id)
+                            && device.inspector.problem != connection.inspector.problem
                     })
                     .filter_map(device_issue),
             );
@@ -320,8 +323,8 @@ fn count_u32(count: usize) -> u32 {
     u32::try_from(count).unwrap_or(u32::MAX)
 }
 
-/// The summary strip (specification 25 §5.11): how many runtimes run, and the faults and warnings
-/// of the issues list.
+/// The summary strip (specification 25 §5.11): how many runtimes run or start, and the faults and
+/// warnings of the issues list.
 pub(crate) fn summary(computers: &[Computer], running: usize, issues: &Issues) -> Summary {
     let runtimes: Vec<&Runtime> = computers
         .iter()
@@ -332,18 +335,40 @@ pub(crate) fn summary(computers: &[Computer], running: usize, issues: &Issues) -
         .flat_map(|runtime| &runtime.connections)
         .filter(|connection| !connection.hidden)
         .count();
+    let starts = |runtime: &&&Runtime| {
+        [
+            graph::STARTING,
+            graph::RESTARTING,
+            graph::PREPARING_COMPILER,
+        ]
+        .contains(&runtime.state.word.as_str())
+    };
+    let starting = runtimes.iter().filter(starts).count();
     let faults = issues.button.faults;
     let warnings = issues.button.warnings;
+    let counted = [
+        (faults > 0).then(|| texts::faults(faults)),
+        (warnings > 0).then(|| texts::warnings(warnings)),
+    ];
+    let counted: Vec<&str> = counted.iter().flatten().map(String::as_str).collect();
+    let problems = if counted.is_empty() {
+        texts::NO_ISSUES.to_owned()
+    } else {
+        graph::joined(&counted)
+    };
     Summary {
-        text: texts::summary(runtimes.len(), running),
+        text: texts::summary(runtimes.len(), running, starting),
         computers: count_u32(computers.len()),
         runtimes: count_u32(runtimes.len()),
         connections: count_u32(connections),
         running: count_u32(running),
         faults,
         warnings,
-        faults_text: texts::faults(faults),
-        warnings_text: texts::warnings(warnings),
+        problems: Pill {
+            word: problems,
+            tone: issues.button.tone,
+            live: false,
+        },
         open_issues: action(
             "open_issues",
             graph::OPEN_ISSUES,

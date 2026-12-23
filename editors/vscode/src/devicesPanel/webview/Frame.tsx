@@ -1,8 +1,9 @@
-// What stands around the canvas (specification 25 §5.4 and §5.11): the panel at the right with
-// its edge, the results of actions whose pane is closed, and the strip under the canvas.
+// What stands around the canvas (specification 25 §5.10 and §5.11): the panel at the right with
+// its edge, and the bar at the bottom with the state of the plant and the results of actions whose
+// pane is closed.
 
 import React from "react";
-import { LoaderCircle } from "lucide-react";
+import { Check, LoaderCircle, X } from "lucide-react";
 
 import type { Notice } from "./formTypes";
 import { NoticeBox } from "./ItemPanel";
@@ -72,37 +73,8 @@ function passes(notice: Notice): boolean {
   return notice.tone === "ok" || notice.tone === "neutral";
 }
 
-/** The results of actions whose pane is closed: every failure, and the newest of the others. */
-export function Toasts({
-  notices,
-  onAction,
-  onDismiss,
-}: {
-  notices: Notice[];
-  onAction: (action: Action) => void;
-  onDismiss: (notice: Notice) => void;
-}) {
-  const newest = notices.filter(passes).at(-1);
-  React.useEffect(() => {
-    // One that was only hidden would come back when the newest has gone.
-    for (const notice of notices) {
-      if (passes(notice) && notice !== newest) {
-        onDismiss(notice);
-      }
-    }
-  }, [newest, notices, onDismiss]);
-  const shown = notices.filter((notice) => !passes(notice) || notice === newest);
-  return shown.length === 0 ? null : (
-    <div className="toasts">
-      {shown.map((notice) => (
-        <Toast key={notice.pane} notice={notice} onAction={onAction} onDismiss={onDismiss} />
-      ))}
-    </div>
-  );
-}
-
-/** One result. One that passes goes after a while, unless the user reads it. */
-function Toast({
+/** A good result, in a word or two; it goes after a while, unless the user reads it. */
+function Said({
   notice,
   onAction,
   onDismiss,
@@ -112,68 +84,119 @@ function Toast({
   onDismiss: (notice: Notice) => void;
 }) {
   const [held, setHeld] = React.useState(false);
-  const goes = passes(notice) && !held;
   React.useEffect(() => {
-    if (!goes) {
+    if (held) {
       return undefined;
     }
     const timer = window.setTimeout(() => onDismiss(notice), SHOWN_MS);
     return () => window.clearTimeout(timer);
-  }, [goes, notice, onDismiss]);
+  }, [held, notice, onDismiss]);
   return (
     <div
+      className="said"
+      role="status"
+      title={notice.detail ?? notice.text}
       onPointerEnter={() => setHeld(true)}
       onPointerLeave={() => setHeld(false)}
       onFocus={() => setHeld(true)}
       onBlur={() => setHeld(false)}
     >
-      <NoticeBox notice={notice} onAction={onAction} onDismiss={() => onDismiss(notice)} />
+      <Check size={14} aria-hidden="true" />
+      <span>{notice.text}</span>
+      {notice.actions.map((action) => (
+        <button
+          key={action.id}
+          type="button"
+          className="link"
+          disabled={!action.enabled}
+          title={action.reason}
+          onClick={() => onAction(action)}
+        >
+          {action.label}
+        </button>
+      ))}
+      <button
+        type="button"
+        className="quiet-icon"
+        aria-label="Close this message"
+        onClick={() => onDismiss(notice)}
+      >
+        <X size={13} aria-hidden="true" />
+      </button>
     </div>
   );
 }
 
-/** The strip under the canvas: how the plant is, at a glance. */
-export function Strip({
+/** The bar at the bottom: how the plant is, at a glance, and what has just happened. A failure stands above
+ *  it until the user closes it, and takes its room from the canvas instead of covering it. */
+export function BottomBar({
   view,
+  notices,
   trouble,
   onAction,
+  onDismiss,
 }: {
   view: DevicesView;
+  /** The results of actions whose pane is closed. */
+  notices: Notice[];
   trouble?: string;
   onAction: (action: Action) => void;
+  onDismiss: (notice: Notice) => void;
 }) {
   const { summary } = view;
+  const { problems } = summary;
+  const newest = notices.filter(passes).at(-1);
+  React.useEffect(() => {
+    // One that was only hidden would come back when the newest has gone.
+    for (const notice of notices) {
+      if (passes(notice) && notice !== newest) {
+        onDismiss(notice);
+      }
+    }
+  }, [newest, notices, onDismiss]);
+  const failures = notices.filter((notice) => !passes(notice));
   return (
-    <footer className="strip">
-      <span>
-        <Dot tone={summary.running > 0 ? "ok" : "neutral"} live={summary.running > 0} />
-        {summary.text}
-      </span>
-      {(
-        [
-          [summary.faults, summary.faults_text, "error"],
-          [summary.warnings, summary.warnings_text, "warning"],
-        ] as const
-      ).map(([number, text, tone]) =>
-        number === 0 ? (
-          <span key={tone}>{text}</span>
+    <footer className="bottom">
+      {failures.length > 0 && (
+        <div className="failures">
+          {failures.map((notice) => (
+            <NoticeBox
+              key={notice.pane}
+              notice={notice}
+              onAction={onAction}
+              onDismiss={() => onDismiss(notice)}
+            />
+          ))}
+        </div>
+      )}
+      <div className="strip">
+        <span className="strip-state">
+          <Dot tone={summary.running > 0 ? "ok" : "neutral"} live={summary.running > 0} />
+          {summary.text}
+        </span>
+        {summary.faults + summary.warnings === 0 ? (
+          <span>{problems.word}</span>
         ) : (
           <button
-            key={tone}
             type="button"
-            data-tone={tone}
+            className="problems"
+            data-tone={problems.tone}
             onClick={() => onAction(summary.open_issues)}
           >
-            {text}
+            <Dot tone={problems.tone} />
+            {problems.word}
           </button>
-        ),
-      )}
-      {trouble !== undefined && (
-        <span className="end" data-tone="warning" title={trouble}>
-          <Dot tone="warning" />
-          {trouble}
-        </span>
-      )}
+        )}
+        {newest !== undefined && (
+          <Said key={newest.text} notice={newest} onAction={onAction} onDismiss={onDismiss} />
+        )}
+        {trouble !== undefined && (
+          <span className="end" data-tone="warning" title={trouble}>
+            <Dot tone="warning" />
+            {trouble}
+          </span>
+        )}
+      </div>
     </footer>
   );
 }

@@ -30,9 +30,9 @@ use russh::keys::{
 #[cfg(unix)]
 use russh::AgentAuthError;
 use russh::{ChannelMsg, ChannelReadHalf, ChannelWriteHalf};
-use tokio::net::TcpStream;
 #[cfg(unix)]
 use tokio::net::UnixStream;
+use tokio::net::{lookup_host, TcpStream};
 use tokio::runtime::Runtime;
 
 use super::known_hosts::{create_private_folder, HostKey};
@@ -111,7 +111,7 @@ impl SshConnector {
                 runtime: Arc::new(runtime),
                 connect_within: CONNECT_WITHIN,
             })
-            .map_err(|error| format!("cannot start the SSH client: {error}"))
+            .map_err(|error| format!("truST's SSH client did not start: {error}"))
     }
 }
 
@@ -133,7 +133,7 @@ impl Connector for SshConnector {
             Some(key) => Ok(key),
             None => Err(connected
                 .err()
-                .unwrap_or_else(|| format!("{} presented no host key", target.computer))),
+                .unwrap_or_else(|| nameless(&target.computer))),
         }
     }
 
@@ -165,10 +165,7 @@ impl Connector for SshConnector {
                 Some(key) if key == *expected => {}
                 Some(key) => return Err(SignInError::HostKeyChanged(key)),
                 None => {
-                    return Err(SignInError::Failed(format!(
-                        "{} presented no host key",
-                        target.computer
-                    )));
+                    return Err(SignInError::Failed(nameless(&target.computer)));
                 }
             }
             authenticate(&mut handle, target, credentials).await?;
@@ -192,16 +189,24 @@ async fn connect(
 ) -> Result<Handle<Judge>, String> {
     let silent = || {
         format!(
-            "{} does not answer on port {}",
+            "{} does not answer on port {}. Is it switched on, in this network, and is SSH turned \
+             on there?",
             target.computer, target.port
         )
     };
     let attempt = async {
-        let stream = TcpStream::connect((target.computer.as_str(), target.port))
+        let addresses: Vec<_> = lookup_host((target.computer.as_str(), target.port))
+            .await
+            .map_err(|_| unknown(&target.computer))?
+            .collect();
+        let stream = TcpStream::connect(addresses.as_slice())
             .await
             .map_err(|error| match error.kind() {
-                ErrorKind::ConnectionRefused | ErrorKind::TimedOut => silent(),
-                _ => format!("{}: {error}", target.computer),
+                ErrorKind::ConnectionRefused
+                | ErrorKind::TimedOut
+                | ErrorKind::HostUnreachable
+                | ErrorKind::NetworkUnreachable => silent(),
+                _ => failed(&target.computer, &error),
             })?;
         // The messages of a command and its answer are small: they are not held back to fill a
         // packet.
@@ -328,12 +333,41 @@ async fn with_agent(_: &mut Handle<Judge>, _: &SshTarget) -> Result<bool, SignIn
 fn describe(computer: &str, error: &russh::Error) -> String {
     match error {
         russh::Error::SendError | russh::Error::HUP | russh::Error::Disconnect => lost(computer),
-        other => format!("{computer}: {other}"),
+        russh::Error::IO(error) if hung_up(error.kind()) => lost(computer),
+        other => failed(computer, other),
     }
 }
 
+/// Whether an error of this kind means that the other side is gone.
+fn hung_up(kind: ErrorKind) -> bool {
+    matches!(
+        kind,
+        ErrorKind::UnexpectedEof
+            | ErrorKind::ConnectionReset
+            | ErrorKind::ConnectionAborted
+            | ErrorKind::BrokenPipe
+    )
+}
+
+fn failed(computer: &str, error: &dyn std::fmt::Display) -> String {
+    format!("The connection to {computer} failed: {error}")
+}
+
 fn lost(computer: &str) -> String {
-    format!("the connection to {computer} was lost")
+    format!("The connection to {computer} was lost. Try again.")
+}
+
+/// What a computer is told in that sends no key to know it by.
+fn nameless(computer: &str) -> String {
+    format!("{computer} did not identify itself, so truST did not sign in.")
+}
+
+/// What a name is told in that this computer cannot turn into an address.
+fn unknown(computer: &str) -> String {
+    format!(
+        "No computer called {computer} is known in this network. Check the name, or enter its IP \
+         address."
+    )
 }
 
 /// A connection to a computer, signed in.
@@ -439,7 +473,7 @@ async fn feed(
             Ok(0) => break,
             Ok(read) => read,
             Err(error) if error.kind() == ErrorKind::Interrupted => continue,
-            Err(error) => return Err(format!("cannot read what is to be sent: {error}")),
+            Err(error) => return Err(format!("The package could not be read: {error}")),
         };
         match writer.data_bytes(piece[..read].to_vec()).await {
             Ok(()) => {}
@@ -471,7 +505,10 @@ async fn collect(
             }
             Some(ChannelMsg::ExitStatus { exit_status }) => output.status = Some(exit_status),
             Some(ChannelMsg::Failure) => {
-                return Err(format!("{computer} refused to run {}", first_word(command)));
+                return Err(format!(
+                    "{computer} did not allow a step ({}).",
+                    first_word(command)
+                ));
             }
             Some(ChannelMsg::Close) => return Ok(output),
             Some(_) => {}
@@ -483,9 +520,9 @@ async fn collect(
 /// What a command that did not finish in `within` on `computer` is told in.
 fn not_finished(computer: &str, command: &str, within: Duration) -> String {
     format!(
-        "{computer} did not finish {} within {} minutes",
-        first_word(command),
-        within.as_secs() / 60
+        "A step on {computer} did not finish within {} minutes ({}). Try again.",
+        within.as_secs() / 60,
+        first_word(command)
     )
 }
 

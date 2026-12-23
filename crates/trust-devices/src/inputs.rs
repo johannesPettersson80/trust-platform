@@ -22,7 +22,7 @@ use trust_runtime::config::fleet_manifest::{runtime_project_path, FleetStartFail
 use trust_runtime_client::TargetProbe;
 
 use crate::controller::Installed;
-use crate::found::Around;
+use crate::found::{Around, ThisComputer};
 use crate::gather::{Gathered, LiveData, Reach, TargetReport};
 use crate::request::{
     DebugFailure, DebugSessionKind, HostFacts, HostTransition, Installation, RunMode,
@@ -70,8 +70,6 @@ pub(crate) struct Facts {
     pub(crate) statuses: BTreeMap<String, RuntimeStatus>,
     /// The control endpoints of the runtimes that the user added by their address.
     pub(crate) added_endpoints: Vec<String>,
-    /// The control endpoint of the runtime that VS Code is connected to.
-    pub(crate) connected: Option<String>,
     /// The computers that get truST at this moment.
     pub(crate) installs: Vec<Installation>,
     /// The control endpoints whose first answer has not arrived in time, so nothing is known of them.
@@ -80,6 +78,8 @@ pub(crate) struct Facts {
     pub(crate) silent_for: BTreeMap<String, Duration>,
     /// The names that the user gave, by control endpoint.
     pub(crate) labels: BTreeMap<String, String>,
+    /// What this computer is, as the tools read it themselves.
+    pub(crate) this_computer: ThisComputer,
     /// The open project's folder.
     pub(crate) project_folder: Option<PathBuf>,
     /// The project folder of each managed runtime, by its name.
@@ -94,6 +94,8 @@ pub(crate) struct Facts {
     /// Why the last start of a runtime of the project failed, by the name of the managed runtime, or
     /// by none for the simulator.
     pub(crate) failed_starts: BTreeMap<Option<String>, FleetStartFailure>,
+    /// The place of each runtime among all of them, by its identity.
+    pub(crate) places: BTreeMap<String, usize>,
 }
 
 /// The truST version of these tools. The tests pin it to their fixtures' release, so that their
@@ -246,7 +248,6 @@ pub(crate) fn read(
         statuses,
         added_endpoints: host.settings.additional_endpoints.clone(),
         installs: host.installs.clone(),
-        connected: host.connected_endpoint().map(str::to_owned),
         late: gathered
             .targets
             .iter()
@@ -275,6 +276,7 @@ pub(crate) fn read(
                 ))
             })
             .collect(),
+        this_computer: around.this_computer.clone(),
         project_folder: gathered.project.chosen.clone(),
         managed_folders: gathered
             .targets
@@ -288,6 +290,7 @@ pub(crate) fn read(
             })
             .collect(),
         tool_version: TOOL_VERSION,
+        places: BTreeMap::new(),
     };
     Inputs {
         topology,

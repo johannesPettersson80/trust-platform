@@ -13,8 +13,8 @@ use serde_json::{json, Map, Value};
 
 use super::add::library;
 use crate::panes::forms::{
-    connection_form, setup_form, Catalog, EditedConnection, FormInputs, FormRequest, RuntimeSetup,
-    Site,
+    connection_form, setup_form, At, Catalog, EditedConnection, FormInputs, FormRequest,
+    RuntimeSetup, Site,
 };
 use crate::view::types::{Form, ItemId, RuntimeRef};
 
@@ -47,6 +47,9 @@ fn simulator() -> RuntimeRef {
     }
 }
 
+/// When the simulator uses what a form adds, as the panel's session says it.
+const USED: &str = "The Simulator uses a saved change the next time it starts.";
+
 /// The form of a new `protocol` connection on the simulator, which answers when `reachable`.
 fn new_form(protocol: &str, asks: bool) -> Form {
     let catalog = catalog();
@@ -55,8 +58,15 @@ fn new_form(protocol: &str, asks: bool) -> Form {
         catalog: &catalog,
         runtime: &runtime,
         runtime_choices: std::slice::from_ref(&runtime),
-        simulator: true,
+        only_there: false,
+        at: At {
+            simulator: true,
+            system: "linux",
+            ..At::default()
+        },
+        update: None,
         asks,
+        used: USED,
         prefill: None,
         connection: None,
     };
@@ -84,10 +94,22 @@ fn all() -> Vec<(&'static str, Form)> {
         ("modbus_tcp_edit", modbus_tcp_edit()),
         ("modbus_tcp_prefilled", modbus_tcp_prefilled()),
         ("opcua_unreachable", new_form("opcua_client", false)),
-        ("runtime_connect", setup(RuntimeSetup::Connect)),
+        ("runtime_add", setup(RuntimeSetup::Runtime)),
         ("computer_new", setup(RuntimeSetup::Computer)),
         ("chip_install", chip_install()),
     ]
+}
+
+/// Specification 25 §5.14: the variables of a Siemens or Rockwell PLC can be asked for once a program
+/// uses it, and its form says so before `Add`. Catches a form that offers no `Test` and does not say why,
+/// and the sentence at a device that has a `Test` of its own.
+#[test]
+fn the_form_of_a_plc_says_when_it_can_be_tested() {
+    let note = |protocol: &str| new_form(protocol, true).note.expect("when it is used");
+    let later = format!("{USED} You can test this PLC once the runtime uses it.");
+    assert_eq!(note("s7"), later);
+    assert_eq!(note("enip"), later);
+    assert_eq!(note("modbus_tcp"), USED);
 }
 
 /// truST for the chip that the user chose among the found devices.
@@ -133,8 +155,15 @@ fn modbus_tcp_edit() -> Form {
         catalog: &catalog,
         runtime: &runtime,
         runtime_choices: std::slice::from_ref(&runtime),
-        simulator: false,
+        only_there: false,
+        at: At {
+            simulator: false,
+            system: "linux",
+            ..At::default()
+        },
+        update: None,
         asks: true,
+        used: USED,
         prefill: None,
         connection: Some(&edited),
     };
@@ -150,8 +179,15 @@ fn modbus_tcp_prefilled() -> Form {
         catalog: &catalog,
         runtime: &runtime,
         runtime_choices: std::slice::from_ref(&runtime),
-        simulator: false,
+        only_there: false,
+        at: At {
+            simulator: false,
+            system: "linux",
+            ..At::default()
+        },
+        update: None,
         asks: true,
+        used: USED,
         prefill: Some(&prefill),
         connection: None,
     };

@@ -1,10 +1,8 @@
 {
   "id": "mesh@runtime:local",
   "protocol": "mesh",
-  "title": "Add Mesh",
-  "breadcrumb": "Devices & Connections / Add device or connection",
-  "owner_line": "on Simulator",
-  "purpose": "Share variables with other truST runtimes, directly or through a Zenoh router.",
+  "title": "Other truST runtimes",
+  "purpose": "Share variables with them, directly or through a Zenoh router.",
   "runtime": {
     "id": "runtime:local",
     "name": "Simulator"
@@ -30,6 +28,7 @@
       }
     }
   ],
+  "warning": "The Simulator leaves it out. A truST runtime on a device or on this computer runs it.",
   "sections": [
     {
       "collapsed": false,
@@ -43,10 +42,10 @@
           "options": [],
           "help": "The addresses of the other runtimes, such as 192.168.0.21:5200.",
           "list": {
-            "item_noun": "peer address",
-            "item_title": "Peer address",
-            "add_label": "Add peer address",
-            "empty_text": "No peer address yet.",
+            "item_title": "Address",
+            "first_number": 1,
+            "add_label": "Add",
+            "empty_text": "No address yet.",
             "can_add": true,
             "item_kind": "text",
             "item_template": "",
@@ -61,22 +60,22 @@
           "kind": "secret",
           "value": null,
           "options": [],
-          "help": "Give every runtime the same one, and only they can join. Without it, everybody who reaches this computer can.",
+          "help": "Give every runtime the same one. Without it, everybody who reaches this computer can join.",
           "forget_after_post": false
         },
         {
           "id": "publish",
-          "label": "Published variables",
+          "label": "Gives to the others",
           "required": false,
           "kind": "list",
           "value": [],
           "options": [],
-          "help": "The values this runtime publishes to its peers, as program variable paths such as P1.LampOut, or a member or array element such as Main.Tank.Level or Main.Levels[2].",
+          "help": "Variables of this program that the other runtimes can use, such as P1.LampOut.",
           "list": {
-            "item_noun": "published variable",
-            "item_title": "Published variable",
-            "add_label": "Add published variable",
-            "empty_text": "No published variable yet.",
+            "item_title": "Variable",
+            "first_number": 1,
+            "add_label": "Add",
+            "empty_text": "No variable yet.",
             "can_add": true,
             "item_kind": "text",
             "item_template": "",
@@ -86,12 +85,46 @@
         },
         {
           "id": "subscribe",
-          "label": "Subscriptions",
+          "label": "Takes from the others",
           "required": false,
-          "kind": "object",
-          "value": {},
+          "kind": "list",
+          "value": [],
           "options": [],
-          "help": "The values this runtime takes from peers: each entry maps \"<peer>:<path>\" to a local variable path, such as \"PlcB:P1.LampOut\" = \"P1.RemoteLamp\". A peer is its resource name, or <site>/<resource> in another site.",
+          "help": "Their variable, such as PlcB:P1.LampOut, and the variable of this program that gets its value.",
+          "list": {
+            "item_title": "Variable",
+            "first_number": 1,
+            "add_label": "Add",
+            "empty_text": "No variable yet.",
+            "can_add": true,
+            "item_kind": "object",
+            "item_template": {
+              "from": "",
+              "to": ""
+            },
+            "properties": [
+              {
+                "key": "from",
+                "label": "Their variable",
+                "help": "The name of their runtime, a colon, and the variable there.",
+                "kind": "text",
+                "required": true,
+                "options": [],
+                "placeholder": "PlcB:P1.LampOut",
+                "alternatives": []
+              },
+              {
+                "key": "to",
+                "label": "Variable here",
+                "help": "The variable of this program that gets its value.",
+                "kind": "text",
+                "required": true,
+                "options": [],
+                "placeholder": "P1.RemoteLamp",
+                "alternatives": []
+              }
+            ]
+          },
           "forget_after_post": false
         }
       ]
@@ -114,21 +147,20 @@
           "id": "role",
           "label": "Role",
           "required": true,
-          "required_mark": " *",
           "kind": "choice",
           "value": "peer",
           "options": [
             {
               "value": "peer",
-              "label": "peer"
+              "label": "Peer"
             },
             {
               "value": "client",
-              "label": "client"
+              "label": "Client"
             },
             {
               "value": "router",
-              "label": "router"
+              "label": "Router"
             }
           ],
           "help": "A peer takes connections and makes its own, a client only makes its own, and a router also passes on what others send.",
@@ -138,7 +170,6 @@
           "id": "listen",
           "label": "Listens at",
           "required": true,
-          "required_mark": " *",
           "kind": "text",
           "value": "0.0.0.0:5200",
           "options": [],
@@ -159,7 +190,6 @@
           "id": "zenohd_version",
           "label": "Zenohd version",
           "required": true,
-          "required_mark": " *",
           "kind": "text",
           "value": "1.7.2",
           "options": [],
@@ -170,10 +200,44 @@
           "id": "plugin_versions",
           "label": "Plugin versions",
           "required": false,
-          "kind": "object",
-          "value": {},
+          "kind": "list",
+          "value": [],
           "options": [],
           "help": "The Zenoh plugins that you deploy with a router, each with its version. A router needs at least one.",
+          "list": {
+            "item_title": "Plugin",
+            "first_number": 1,
+            "add_label": "Add",
+            "empty_text": "No plugin yet.",
+            "can_add": true,
+            "item_kind": "object",
+            "item_template": {
+              "plugin": "",
+              "version": ""
+            },
+            "properties": [
+              {
+                "key": "plugin",
+                "label": "Plugin",
+                "help": "Its name, as Zenoh calls it.",
+                "kind": "text",
+                "required": true,
+                "options": [],
+                "placeholder": "storage_manager",
+                "alternatives": []
+              },
+              {
+                "key": "version",
+                "label": "Version",
+                "help": "The version that you deploy.",
+                "kind": "text",
+                "required": true,
+                "options": [],
+                "placeholder": "1.7.2",
+                "alternatives": []
+              }
+            ]
+          },
           "forget_after_post": false
         }
       ]
@@ -182,7 +246,7 @@
   "buttons": [
     {
       "id": "save",
-      "label": "Add to the Simulator",
+      "label": "Add",
       "enabled": true,
       "emphasis": "primary",
       "op": {
@@ -206,7 +270,19 @@
           "kind": "close_inspector"
         }
       }
+    },
+    {
+      "id": "add_runtime",
+      "label": "Add runtime",
+      "enabled": true,
+      "emphasis": "secondary",
+      "op": {
+        "kind": "rust",
+        "action": "form.open",
+        "payload": {
+          "setup": "runtime"
+        }
+      }
     }
-  ],
-  "note": "It is saved in your project. The Simulator does not run it. A runtime does: on this computer, on another one or on a device."
+  ]
 }

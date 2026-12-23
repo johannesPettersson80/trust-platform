@@ -24,6 +24,7 @@ pub fn s7_declarations(project: &Path, client: Option<&S7Config>) -> Vec<FileCha
                 .iter()
                 .map(|point| Variable {
                     name: &point.var,
+                    place: None,
                     data_type: point.ty.to_string(),
                     source: &point.address_text,
                 })
@@ -32,7 +33,7 @@ pub fn s7_declarations(project: &Path, client: Option<&S7Config>) -> Vec<FileCha
         .collect();
     let file = ClientFile {
         path: S7_DECLARATIONS,
-        client: "S7 client",
+        client: "S7 client fills",
     };
     declare(project, file, &devices)
 }

@@ -1,4 +1,4 @@
-// The Devices & Connections panel (specification 25 §5.4 and §5.11): the toolbar, the canvas or
+// The Devices & Connections panel (specification 25 §5.11): the toolbar, the canvas or
 // the list, the panel of the chosen item, and the window that adds something. It keeps what the
 // user looks at and typed; everything that is shown or done comes from Rust.
 
@@ -14,7 +14,7 @@ import { type Looking, type Shell, useEngine } from "./engine";
 import { type Equipment, equipmentAfter, equipmentName, EquipmentPanel } from "./EquipmentPanel";
 import { type Drafts, FormView } from "./FormView";
 import type { Form } from "./formTypes";
-import { SidePanel, Strip, Toasts, Waiting, WIDTH } from "./Frame";
+import { BottomBar, SidePanel, Waiting, WIDTH } from "./Frame";
 import { IssuesPanel } from "./IssuesPanel";
 import { chosenItem, ItemPanel, type Tab } from "./ItemPanel";
 import { ListView } from "./ListView";
@@ -28,7 +28,6 @@ import { Shelf } from "./Shelf";
 import type { TypedTargets } from "./shelfTypes";
 import { Toolbar } from "./Toolbar";
 import type { Action, PaneRequest } from "./types";
-import { Welcome } from "./Welcome";
 
 /** What the right side shows. */
 type Side =
@@ -255,7 +254,7 @@ export function App({ bridge }: { bridge: Bridge }) {
   if (view === undefined) {
     return (
       <main className="dc">
-        <Waiting trouble={engine.trouble} />
+        <Waiting trouble={engine.trouble} onAgain={engine.refresh} />
       </main>
     );
   }
@@ -288,11 +287,9 @@ export function App({ bridge }: { bridge: Bridge }) {
         view={view}
         query={query}
         list={memory.list === true}
-        editing={memory.editing === true}
         onQuery={setQuery}
         onHidden={(protocols) => remember({ hidden: protocols })}
         onList={(list) => remember({ list })}
-        onEditing={(editing) => remember({ editing })}
         onProject={(root) => {
           settingsDrafts.clear();
           setSide(undefined);
@@ -311,8 +308,11 @@ export function App({ bridge }: { bridge: Bridge }) {
       <div className="body">
         <div className="stage">
           <div className="scene">
-            {view.empty !== undefined ? (
-              <Welcome empty={view.empty} onAction={engine.run} />
+            {view.no_project !== undefined ? (
+              <div className="waiting">
+                <strong>{view.no_project.text}</strong>
+                <Actions actions={view.no_project.actions} className="row" onAction={engine.run} />
+              </div>
             ) : memory.list === true ? (
               <ListView view={view} selected={selected} onSelect={select} />
             ) : (
@@ -320,29 +320,34 @@ export function App({ bridge }: { bridge: Bridge }) {
                 key={view.project.root}
                 view={view}
                 memory={memory.canvas ?? NO_MEMORY}
-                editing={memory.editing === true}
                 selected={selected}
                 reveal={reveal}
+                busy={(item) => runningIn(`inspector:${item}`)}
                 onMemory={(canvas) => remember({ canvas })}
                 onSelect={select}
-                onAction={(action, item) => runOn(item)(action)}
+                onAction={(action, item, at) => {
+                  if (action.enabled && action.confirm === undefined) {
+                    runOn(item)(action);
+                  } else {
+                    setMenu({ ...at, item, title: action.label, actions: [action] });
+                  }
+                }}
                 onMenu={(item, at) => {
                   const asked = chosenItem(view, item);
                   if (asked !== undefined && asked.menu.length > 0) {
                     setMenu({ ...at, item, title: asked.inspector.title, actions: asked.menu });
                   }
                 }}
-                onSlot={(slot, owner, at) => {
+                onAdd={(slot, item, at) => {
                   const [only, ...others] = slot.actions;
                   if (others.length > 0) {
-                    setMenu({ ...at, item: owner, title: slot.label, actions: slot.actions });
+                    setMenu({ ...at, item, title: slot.label, actions: slot.actions });
                   } else if (only !== undefined) {
-                    runOn(owner)(only);
+                    runOn(item)(only);
                   }
                 }}
               />
             )}
-            <Toasts notices={elsewhere} onAction={engine.run} onDismiss={engine.dismiss} />
             {equipment !== undefined && side?.kind !== "equipment" && (
               <button
                 type="button"
@@ -399,9 +404,11 @@ export function App({ bridge }: { bridge: Bridge }) {
                     <ActivityView key={side.id} bridge={bridge} item={side.id} />
                   ) : undefined
                 }
+                explanations={view.explanations}
                 notice={noticeOf(pane)}
                 pending={pendingOf(pane)}
                 onTab={(tab) => setSide({ ...side, tab })}
+                onShow={(item) => show(item)}
                 onAction={runIn(pane)}
                 onDismiss={engine.dismiss}
                 onClose={() => setSide(undefined)}
@@ -433,7 +440,6 @@ export function App({ bridge }: { bridge: Bridge }) {
             {side.kind === "issues" && (
               <IssuesPanel
                 issues={view.issues}
-                onShow={(item) => show(item)}
                 onAction={runIn(pane)}
                 onClose={() => setSide(undefined)}
               />
@@ -457,6 +463,7 @@ export function App({ bridge }: { bridge: Bridge }) {
                 pending={pendingOf(pane)}
                 drafts={drafts}
                 onAction={runIn(pane)}
+                onDismiss={engine.dismiss}
                 onClose={close}
               />
             )}
@@ -478,7 +485,13 @@ export function App({ bridge }: { bridge: Bridge }) {
           </SidePanel>
         )}
       </div>
-      <Strip view={view} trouble={engine.trouble} onAction={engine.run} />
+      <BottomBar
+        view={view}
+        notices={elsewhere}
+        trouble={engine.trouble}
+        onAction={engine.run}
+        onDismiss={engine.dismiss}
+      />
       {adding !== undefined && (
         <AddWindow
           view={view}

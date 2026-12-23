@@ -1,5 +1,6 @@
-// The menu of an item (specification 25 §5.4): the same actions as its panel, at the pointer; and
-// the menu of a free place, with what fits there. A refused action stays in the menu with its reason, and one that cannot be undone asks first.
+// The menu of an item (specification 25 §5.11): the same actions as its panel, at the pointer; what can be
+// added to it, at its plus; and the question of a card's button, at that button, or why it cannot do anything
+// now. A refused action stays in the menu with its reason, and one that cannot be undone asks first.
 
 import React from "react";
 
@@ -9,7 +10,7 @@ import type { Action } from "./types";
 export interface MenuAt {
   x: number;
   y: number;
-  /** What the actions belong to; the place after the last computer belongs to nothing. */
+  /** What the actions belong to. */
   item?: string;
   /** What the menu is called. */
   title: string;
@@ -28,7 +29,13 @@ export function ItemMenu({
   onAction: (action: Action) => void;
   onClose: () => void;
 }) {
-  const [asking, setAsking] = React.useState<Action | undefined>(undefined);
+  const [first, ...others] = menu.actions;
+  const only = others.length === 0 ? first : undefined;
+  /** Why the one button that was pressed is grey. */
+  const refused = only?.enabled === false ? only.reason : undefined;
+  const [asking, setAsking] = React.useState<Action | undefined>(
+    only?.enabled === true && only.confirm !== undefined ? only : undefined,
+  );
   const [at, setAt] = React.useState({ x: menu.x, y: menu.y });
   const box = React.useRef<HTMLDivElement>(null);
   React.useLayoutEffect(() => {
@@ -65,13 +72,22 @@ export function ItemMenu({
       <div
         ref={box}
         className="menu"
-        role={asking === undefined ? "menu" : "alertdialog"}
+        role={asking === undefined && refused === undefined ? "menu" : "alertdialog"}
         aria-label={menu.title}
         style={{ left: at.x, top: at.y }}
         onPointerDown={(event) => event.stopPropagation()}
         onKeyDown={onKeyDown}
       >
-        {asking?.confirm === undefined ? (
+        {refused !== undefined ? (
+          <div className="menu-question">
+            <p>{refused}</p>
+            <div className="row">
+              <button type="button" className="button" onClick={onClose}>
+                Close
+              </button>
+            </div>
+          </div>
+        ) : asking?.confirm === undefined ? (
           menu.actions.map((action) => (
             <button
               key={action.id}

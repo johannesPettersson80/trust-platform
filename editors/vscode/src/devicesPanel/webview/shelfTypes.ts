@@ -77,6 +77,7 @@ export interface SearchOptions {
   search: Action;
   /** Opens the setting with the ports of TwinCAT controllers. */
   ports: Action;
+  ports_text: string;
   show_ignored: { label: string; checked: boolean; action: Action };
   heading_results: string;
   results: { label: string; word: string; tone: Tone; reason?: string }[];

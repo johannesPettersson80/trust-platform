@@ -18,8 +18,11 @@ pub mod controller;
 /// The engine that the `trust-lsp.devices*` commands answer through: the sessions
 /// behind a lock, the background threads, and the pending results of slow actions.
 pub mod engine;
+/// What the I/O devices of a runtime exchange with its program (specification 25 §5.14).
+pub mod exchange;
 mod found;
 pub mod gather;
+pub mod in_use;
 mod inputs;
 /// The panes of the panel: the add dialog and the forms.
 pub mod panes;

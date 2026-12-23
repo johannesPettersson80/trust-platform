@@ -33,6 +33,7 @@ use crate::live_values::queues::{
 use crate::live_values::var_requests::VariableQueuePort;
 use crate::live_values::RequestQueueFull;
 use crate::loading::deployment_hold::DeploymentHold;
+use crate::loading::project_clients::{ProjectClient, ProjectClients};
 use crate::metrics::RuntimeMetricsSnapshot;
 use crate::ports::{
     AccessPort, AuditRecord, AuditSink, BrokenBinding, EventSink, ExtensionDispatch,
@@ -188,6 +189,10 @@ pub(crate) struct FakeHost {
     pub(crate) binding_checks: RefCell<Vec<Vec<u8>>>,
     /// The containers the commit was asked to store, in order.
     pub(crate) commits: RefCell<Vec<Vec<u8>>>,
+    /// What each commit was given of the project beside the program.
+    pub(crate) committed_projects: RefCell<Vec<ProjectClients>>,
+    /// Whether the platform takes the project's clients, as a computer does and a chip does not.
+    pub(crate) takes_clients: bool,
     /// The identity a commit gives the program; `None` refuses every commit.
     pub(crate) commit_identity: Option<ProgramIdentity>,
     /// The steps the platform was asked to run, in order.
@@ -286,6 +291,8 @@ impl FakeHost {
             hmi_bindings: Ok(Vec::new()),
             binding_checks: RefCell::new(Vec::new()),
             commits: RefCell::new(Vec::new()),
+            committed_projects: RefCell::new(Vec::new()),
+            takes_clients: false,
             commit_identity: None,
             steps: RefCell::new(Vec::new()),
             heartbeats: RefCell::new(Vec::new()),
@@ -652,13 +659,23 @@ impl RecordsPort for FakeHost {
         self.hmi_bindings.clone().map_err(String::from)
     }
 
-    fn commit_program(&self, container: Vec<u8>) -> Result<ProgramIdentity, String> {
+    fn commit_program(
+        &self,
+        container: Vec<u8>,
+        project: &ProjectClients,
+    ) -> Result<(ProgramIdentity, Vec<ProjectClient>), String> {
         if self.ask_hold_at_commit {
             let answer = crate::loading::deployment_hold::hold(9, self);
             self.holds_asked_at_commit.borrow_mut().push(answer);
         }
         self.commits.borrow_mut().push(container);
+        self.committed_projects.borrow_mut().push(project.clone());
+        let given = project.files.iter().flatten();
+        let taken = given
+            .map(|(client, _)| *client)
+            .filter(|_| self.takes_clients);
         self.commit_identity
+            .map(|identity| (identity, taken.collect()))
             .ok_or_else(|| String::from("the fake store refuses the commit"))
     }
 }

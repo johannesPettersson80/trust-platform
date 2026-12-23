@@ -55,6 +55,13 @@ reporting through the normal driver status surface.
 
 --8<-- "examples/communication/mqtt/README.md:3"
 
+## A broker without encryption
+
+Many brokers in a plant are not encrypted. When such a broker is on another computer, truST asks before it
+saves the connection, because others on the network can read its values and its password. Choose **Continue
+without encryption**, or turn on **Encrypt** when the broker offers it. In `io.toml` the answer is
+`allow_insecure_remote = true`.
+
 ## Common MQTT gotchas
 
 - using the same topic for `topic_in` and `topic_out`

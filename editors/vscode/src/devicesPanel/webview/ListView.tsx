@@ -17,6 +17,9 @@ export function ListView({
   onSelect: (id: string) => void;
 }) {
   const [order, setOrder] = React.useState<{ column: string; down: boolean } | undefined>(undefined);
+  // What is chosen in the search or the issues is seen in the list too.
+  const chosen = React.useRef<HTMLTableRowElement>(null);
+  React.useEffect(() => chosen.current?.scrollIntoView({ block: "nearest" }), [selected]);
   const rows = [...view.list.rows];
   const columns = [...view.list.columns]
     .sort((a, b) => Number(b.id === "name") - Number(a.id === "name"))
@@ -72,6 +75,7 @@ export function ListView({
           {rows.map((row) => (
             <tr
               key={row.item}
+              ref={row.item === selected ? chosen : undefined}
               data-selected={row.item === selected}
               data-dimmed={row.dimmed}
               onClick={() => onSelect(row.item)}
@@ -81,7 +85,7 @@ export function ListView({
                 if (column.id === "name") {
                   return (
                     <th key={column.id} scope="row">
-                      <button type="button" className="row-name" aria-pressed={row.item === selected}>
+                      <button type="button" className="row-name" title={text} aria-pressed={row.item === selected}>
                         <Badge look={symbolLook(row.symbol)} size="s" />
                         {text}
                       </button>

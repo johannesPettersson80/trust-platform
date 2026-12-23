@@ -135,7 +135,7 @@ fn a_server_that_is_another_than_the_shown_one_stays() {
         assert_eq!(answer["applied"], false, "{answer}");
         assert_eq!(
             answer["field_errors"][0]["message"],
-            "This connection changed since it was shown; open it again."
+            "It changed since you opened it. Open it again."
         );
     }
     assert_eq!(project.text("opcua_client.toml"), file);

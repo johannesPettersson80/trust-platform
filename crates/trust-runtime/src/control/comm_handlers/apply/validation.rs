@@ -7,6 +7,7 @@ use trust_runtime_services::io_drivers::pwm::PwmParams;
 use trust_runtime_services::io_drivers::ParamsError;
 
 use super::{field_error, CommFieldError};
+use crate::bundle_builder::io_variables::{has_no_value, ADD_A_VALUE};
 
 pub(super) fn validate_schema_fields(protocol: &str, params: &toml::Value) -> Vec<CommFieldError> {
     let mut errors = Vec::new();
@@ -59,6 +60,28 @@ pub(super) fn validate_schema_fields(protocol: &str, params: &toml::Value) -> Ve
         _ => errors.push(field_error("protocol", "Unsupported protocol.")),
     }
     errors
+}
+
+/// Why the driver `protocol` with `params` is refused although each of its values is right: one of the
+/// board's own drivers without an input or an output does nothing, and neither does a Modbus device whose
+/// two lists of values are empty.
+pub(super) fn does_nothing(protocol: &str, params: &toml::Value) -> Option<CommFieldError> {
+    let (field, message) = match protocol {
+        "modbus_tcp" => {
+            return has_no_value(params).then(|| field_error("input_points", ADD_A_VALUE));
+        }
+        "gpio" | "analog" => ("inputs", "Add at least one input or output."),
+        "counter" => ("inputs", "Add at least one input."),
+        "pwm" => ("outputs", "Add at least one output."),
+        _ => return None,
+    };
+    // A list of another form has a refusal of its own.
+    let listed = |key: &str| {
+        params
+            .get(key)
+            .is_some_and(|list| list.as_array().is_none_or(|entries| !entries.is_empty()))
+    };
+    (!listed("inputs") && !listed("outputs")).then(|| field_error(field, message))
 }
 
 pub(super) fn validate_runtime_file_fields(
@@ -222,8 +245,8 @@ fn driver_rules(
 }
 
 /// The refusals of `params` by the shared rules `refusals`, every one at once, each a field error
-/// on the first key of the path it names, in the words that the runtime refuses the driver with
-/// (`<key>: <reason>`).
+/// on the path it names, such as `input_points[0].address`, in the words that the runtime refuses the
+/// driver with (`<key>: <reason>`).
 fn shared_refusals(
     params: &toml::Value,
     refusals: fn(&str) -> Vec<ParamsError>,
@@ -232,8 +255,8 @@ fn shared_refusals(
         Ok(text) => refusals(&text)
             .into_iter()
             .map(|refusal| {
-                let field = refusal.key.split(['[', '.']).next().unwrap_or_default();
-                field_error(field, refusal.to_string())
+                let message = refusal.to_string();
+                field_error(field_of(&refusal.key), message)
             })
             .collect(),
         Err(reason) => vec![field_error("params", reason)],
@@ -241,17 +264,18 @@ fn shared_refusals(
 }
 
 /// The form's field of a refusal by a driver's validator (specification 11 §6.5): the parameter
-/// that the refusal names first below `io.params`, such as `inputs` for an input's unknown key
-/// (`io.params.inputs[0].debounce: unknown key; …`), or else the first of the form's fields that
+/// that the refusal names first below `io.params`, such as `inputs[0].debounce` for an input's unknown
+/// key (`io.params.inputs[0].debounce: unknown key; …`), or else the first of the form's fields that
 /// the refusal names, or `_`.
 pub(super) fn field_from_error(message: &str) -> &str {
     if let Some((_, path)) = message.split_once("io.params.") {
         let key = path
-            .split(['[', '.', ':', ' ', '\''])
+            .split([':', ' ', '\''])
             .next()
-            .unwrap_or_default();
+            .unwrap_or_default()
+            .trim_end_matches('.');
         if !key.is_empty() {
-            return key;
+            return field_of(key);
         }
     }
     for field in [
@@ -279,6 +303,14 @@ pub(super) fn field_from_error(message: &str) -> &str {
         }
     }
     "_"
+}
+
+/// The field of a form that a refusal of `path` belongs to: the path itself, such as `inputs[0].line`,
+/// and the list of an entry without properties, `tls_alpn` for `tls_alpn[1]`.
+fn field_of(path: &str) -> &str {
+    path.strip_suffix(']')
+        .and_then(|path| path.rsplit_once('['))
+        .map_or(path, |(list, _)| list)
 }
 
 fn validate_required_endpoint(
@@ -435,7 +467,7 @@ fn validate_enum_field(
 
 #[cfg(test)]
 mod tests {
-    use super::validate_schema_fields;
+    use super::{does_nothing, validate_schema_fields};
 
     #[test]
     fn sampled_io_form_reports_each_refusal_and_accepts_the_drivers_limits() {
@@ -723,6 +755,31 @@ mod tests {
             ],
             "{errors:?}"
         );
+    }
+
+    /// The runtime's own lines do nothing until one of them is named (specification 11, "A driver
+    /// without a line"). Catches an `Add` that makes a device of nothing, and a refusal that names a
+    /// list which the driver does not have.
+    #[test]
+    fn a_driver_of_the_boards_own_lines_needs_one_of_them() {
+        let nothing = toml::Value::Table(toml::Table::new());
+        let refused = |protocol: &str, params: &toml::Value| {
+            does_nothing(protocol, params).map(|error| (error.field, error.message))
+        };
+        for (protocol, field, message) in [
+            ("gpio", "inputs", "Add at least one input or output."),
+            ("analog", "inputs", "Add at least one input or output."),
+            ("counter", "inputs", "Add at least one input."),
+            ("pwm", "outputs", "Add at least one output."),
+        ] {
+            assert_eq!(refused(protocol, &nothing), Some(on(field, message)));
+        }
+        let lamp = toml::toml! {
+            inputs = []
+            outputs = [{ address = "%QX0.0", line = 27 }]
+        };
+        assert_eq!(refused("gpio", &lamp.into()), None, "one output is enough");
+        assert_eq!(refused("modbus_tcp", &nothing), None);
     }
 
     #[test]

@@ -142,7 +142,7 @@ fn a_running_plant_is_a_card_of_its_runtime() {
     assert_eq!(branch.label, "Simulated plant");
     // What needs attention comes first.
     let names: Vec<&str> = branch.cards.iter().map(|card| card.name.as_str()).collect();
-    assert_eq!(names, ["Pump", "Oven", "Buffer tank", "Mixer"]);
+    assert_eq!(names, ["Pump", "Buffer tank", "Oven", "Mixer"]);
 
     let tank = shown(simulator, "Buffer tank");
     assert_eq!(tank.state.word, "Running");
@@ -152,12 +152,10 @@ fn a_running_plant_is_a_card_of_its_runtime() {
     assert_eq!(
         rows(tank),
         [
+            ("Runtime", "Simulator"),
             ("Model", "Gravity-drained tank"),
             ("Takes its command from", "%QD0 = 0.5"),
             ("Writes its measurement to", "%ID0 = 1.25"),
-            ("ID", "tank"),
-            ("Saved settings", "0123456789ab"),
-            ("Running settings", "0123456789ab"),
         ]
     );
     assert_eq!(tank.inspector.problem, None);
@@ -170,17 +168,19 @@ fn a_plant_in_trouble_says_what_helps() {
     let simulator = runtime_named(&view, "Simulator");
     let oven = shown(simulator, "Oven");
     let problem = oven.inspector.problem.as_ref().expect("a problem");
-    assert_eq!(problem.tone, Tone::Warning);
-    assert_eq!(problem.title, "The saved settings are not in use yet");
+    assert_eq!(problem.tone, Tone::Neutral);
+    assert_eq!(problem.title, "Saved, not in use yet");
     assert_eq!(
         problem.text.as_deref(),
-        Some("Restart the Simulator to use them.")
+        Some("The Simulator keeps running with its current settings until you restart it.")
     );
     assert_eq!(problem.fix[0].id, "restart");
-    assert!(rows(oven).contains(&("Also", "Running")));
+    // It still runs, with the settings of before.
+    assert_eq!(oven.state.word, "Running");
 
     let pump = shown(simulator, "Pump");
     let problem = pump.inspector.problem.as_ref().expect("a problem");
+    assert_eq!(pump.state.word, "Failed");
     assert_eq!(problem.tone, Tone::Error);
     assert_eq!(problem.title, "The plant's calculation failed");
     let fixes: Vec<&str> = problem.fix.iter().map(|fix| fix.id.as_str()).collect();
@@ -189,6 +189,7 @@ fn a_plant_in_trouble_says_what_helps() {
 
     let mixer = shown(simulator, "Mixer");
     assert_eq!(mixer.marks, [Mark::Disabled]);
+    assert_eq!(mixer.state.word, "Turned off");
     assert_eq!(mixer.state.tone, Tone::Neutral);
 }
 
@@ -253,10 +254,10 @@ fn a_stopped_project_shows_what_it_has_saved() {
         NOW_MS,
     );
     let tank = shown(runtime_named(&view, "Simulator"), "Buffer tank");
-    assert_eq!(tank.state.word, "Configured");
+    assert_eq!(tank.state.word, "Stopped");
     assert_eq!(
         tank.inspector.about.as_deref(),
-        Some("It runs as soon as the Simulator runs the program.")
+        Some("The Simulator is stopped. The plant runs with it.")
     );
 
     stopped.plants.saved = [(PathBuf::from(PROJECT), Err("line 3".to_owned()))].into();

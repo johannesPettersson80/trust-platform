@@ -102,6 +102,8 @@ fn connect_reads_status_and_changes_nothing() {
                 "program_sha256":
                     "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
             },
+            "devicesThere": false,
+            "openPasswords": [],
         })
     );
     // Devices & Connections' Disconnect of another runtime leaves this connection as it was.

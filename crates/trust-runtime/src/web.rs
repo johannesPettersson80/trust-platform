@@ -89,7 +89,7 @@ pub mod pairing {
 }
 mod io_config_edit;
 mod io_form_save;
-pub use io_form_save::check_text as check_io_settings;
+pub use io_form_save::check_text_to_place as check_io_settings;
 mod io_secrets;
 pub use io_secrets::{redact as masked_io_settings, restore as restore_io_settings};
 mod runtime_cloud_dispatch;

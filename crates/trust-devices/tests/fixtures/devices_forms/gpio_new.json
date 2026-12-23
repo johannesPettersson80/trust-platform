@@ -1,9 +1,7 @@
 {
   "id": "gpio@runtime:local",
   "protocol": "gpio",
-  "title": "Add GPIO",
-  "breadcrumb": "Devices & Connections / Add device or connection",
-  "owner_line": "on Simulator",
+  "title": "Pins",
   "purpose": "Use the pins of the runtime's own board as inputs and outputs.",
   "runtime": {
     "id": "runtime:local",
@@ -39,44 +37,65 @@
           "label": "Inputs",
           "required": false,
           "kind": "list",
-          "value": [
-            {
-              "address": "%IX0.0",
-              "line": 17
-            }
-          ],
+          "value": [],
           "options": [],
-          "help": "Which pin each input reads. Line 17 is GPIO17 on a Raspberry Pi.",
+          "help": "Which pin each input reads. 17 is GPIO17 on a Raspberry Pi.",
           "list": {
-            "item_noun": "input",
             "item_title": "Input",
-            "add_label": "Add input",
+            "first_number": 1,
+            "add_label": "Add",
             "empty_text": "No input yet.",
             "can_add": true,
             "item_kind": "object",
             "item_template": {
-              "address": "%IX0.0",
-              "line": 17
+              "address": "",
+              "debounce_ms": "",
+              "invert": "",
+              "line": ""
             },
             "properties": [
               {
                 "key": "address",
-                "label": "Address",
+                "label": "Input",
+                "help": "The input of your program that the pin sets, such as %IX0.0.",
                 "kind": "text",
-                "required": false,
+                "required": true,
                 "options": [],
+                "placeholder": "%IX0.0",
                 "alternatives": []
               },
               {
                 "key": "line",
-                "label": "Line",
+                "label": "Pin",
+                "help": "Its number: 17 is GPIO17 on a Raspberry Pi.",
                 "kind": "number",
+                "required": true,
+                "options": [],
+                "placeholder": "17",
+                "alternatives": []
+              },
+              {
+                "key": "debounce_ms",
+                "label": "Ignores bouncing for (ms)",
+                "help": "A switch bounces when it closes. 20 ms is enough for most of them.",
+                "kind": "number",
+                "required": false,
+                "options": [],
+                "placeholder": "20",
+                "alternatives": []
+              },
+              {
+                "key": "invert",
+                "label": "Inverted",
+                "help": "The input is on while the pin has no voltage.",
+                "kind": "boolean",
                 "required": false,
                 "options": [],
                 "alternatives": []
               }
             ]
           },
+          "placeholder": "17",
           "forget_after_post": false
         },
         {
@@ -84,44 +103,64 @@
           "label": "Outputs",
           "required": false,
           "kind": "list",
-          "value": [
-            {
-              "address": "%QX0.0",
-              "line": 27
-            }
-          ],
+          "value": [],
           "options": [],
-          "help": "Which pin each output switches. Line 27 is GPIO27 on a Raspberry Pi.",
+          "help": "Which pin each output switches. 27 is GPIO27 on a Raspberry Pi.",
           "list": {
-            "item_noun": "output",
             "item_title": "Output",
-            "add_label": "Add output",
+            "first_number": 1,
+            "add_label": "Add",
             "empty_text": "No output yet.",
             "can_add": true,
             "item_kind": "object",
             "item_template": {
-              "address": "%QX0.0",
-              "line": 27
+              "address": "",
+              "initial": "",
+              "invert": "",
+              "line": ""
             },
             "properties": [
               {
                 "key": "address",
-                "label": "Address",
+                "label": "Output",
+                "help": "The output of your program that switches the pin, such as %QX0.0.",
                 "kind": "text",
+                "required": true,
+                "options": [],
+                "placeholder": "%QX0.0",
+                "alternatives": []
+              },
+              {
+                "key": "line",
+                "label": "Pin",
+                "help": "Its number: 17 is GPIO17 on a Raspberry Pi.",
+                "kind": "number",
+                "required": true,
+                "options": [],
+                "placeholder": "27",
+                "alternatives": []
+              },
+              {
+                "key": "initial",
+                "label": "On before the program runs",
+                "help": "From the start until the first cycle is over.",
+                "kind": "boolean",
                 "required": false,
                 "options": [],
                 "alternatives": []
               },
               {
-                "key": "line",
-                "label": "Line",
-                "kind": "number",
+                "key": "invert",
+                "label": "Inverted",
+                "help": "The pin has voltage while the output is off.",
+                "kind": "boolean",
                 "required": false,
                 "options": [],
                 "alternatives": []
               }
             ]
           },
+          "placeholder": "27",
           "forget_after_post": false
         }
       ]
@@ -132,22 +171,21 @@
       "fields": [
         {
           "id": "backend",
-          "label": "Backend",
+          "label": "Linux interface",
           "required": true,
-          "required_mark": " *",
           "kind": "choice",
           "value": "libgpiod",
           "options": [
             {
               "value": "libgpiod",
-              "label": "libgpiod"
+              "label": "The usual one"
             },
             {
               "value": "sysfs",
-              "label": "sysfs"
+              "label": "The one of an old Linux"
             }
           ],
-          "help": "How the runtime reaches the pins. Only an old Linux needs sysfs.",
+          "help": "How truST reaches the pins. Only an old Linux needs sysfs.",
           "forget_after_post": false
         },
         {
@@ -184,7 +222,7 @@
   "buttons": [
     {
       "id": "save",
-      "label": "Add to the Simulator",
+      "label": "Add",
       "enabled": true,
       "emphasis": "primary",
       "op": {
@@ -210,5 +248,5 @@
       }
     }
   ],
-  "note": "It is saved in your project and connects when the Simulator starts."
+  "note": "The Simulator uses a saved change the next time it starts."
 }

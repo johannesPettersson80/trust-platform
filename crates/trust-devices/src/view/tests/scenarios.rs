@@ -53,7 +53,15 @@ pub(super) fn all() -> Vec<(&'static str, DevicesView)> {
             "computers_of_the_user",
             super::plant_scenario::computers_of_the_user(),
         ),
+        (
+            "computers_in_every_state",
+            super::frames::computers_in_every_state(),
+        ),
         ("simulated_plants", super::plants::simulated_plants()),
+        (
+            "runtimes_that_share_and_talk",
+            super::shared::runtimes_that_share_and_talk(),
+        ),
         ("shelf_by_itself", super::shelf_scenario::by_itself()),
         (
             "shelf_while_searching",
@@ -279,17 +287,24 @@ fn ads_server() -> DevicesView {
     peer_with(runtime("plc", "ADS gateway", "connected", vec![server]))
 }
 
-/// A runtime with an `EtherCAT` bus of two devices.
+/// A runtime with an `EtherCAT` bus of a coupler and two terminals, as a runtime reports it.
 fn ethercat() -> DevicesView {
-    let mut bus = endpoint("io", "ethercat", "EtherCAT bus", "connected");
+    let mut bus = endpoint("io", "ethercat", "EtherCAT", "connected");
     bus["role"] = json!("master");
+    let module = |slot: u16, model: &str, channels: u16| {
+        json!({
+            "id": format!("ethercat:slot:{slot}"), "kind": "field_slave",
+            "name": format!("{model} (slot {slot})"), "slot": slot, "model": model,
+            "channels": channels, "health": "configured_policy",
+            "detail": "Configured in io.toml; live EtherCAT discovery may enrich this row.",
+        })
+    };
     bus["children"] = json!([
-        { "id": "slave:1", "kind": "field_slave", "name": "EK1100", "slot": 1, "model": "EK1100",
-          "health": "connected", "detail": "Operational." },
-        { "id": "slave:2", "kind": "field_slave", "name": "Servo drive", "slot": 2,
-          "model": "A6-EC400", "channels": 8, "health": "degraded", "detail": "Following error." },
+        module(0, "EK1100", 1),
+        module(1, "EL1008", 8),
+        module(2, "EL2008", 8),
     ]);
-    peer_with(runtime("io", "Servo cell", "connected", vec![bus]))
+    peer_with(runtime("io", "Gluing", "connected", vec![bus]))
 }
 
 /// A configured runtime where nothing answers.

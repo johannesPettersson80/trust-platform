@@ -6,16 +6,13 @@ import React from "react";
 import {
   Activity,
   Bug,
-  Crosshair,
   Download,
   FileText,
-  FolderSearch,
   GitCompareArrows,
   KeyRound,
   ListChecks,
   LoaderCircle,
   type LucideIcon,
-  Maximize,
   Pencil,
   Play,
   Plug,
@@ -28,7 +25,7 @@ import {
   ScrollText,
   SlidersHorizontal,
   Square,
-  Stethoscope,
+  Target,
   Trash2,
   Unplug,
   Upload,
@@ -51,23 +48,22 @@ const ICONS: Record<string, LucideIcon> = {
   connect: Plug,
   disconnect: Unplug,
   enter_address: Pencil,
-  edit: Pencil,
   install: Download,
   update: Download,
-  connect_runtime: Plug,
+  connect_runtime: Plus,
   add_runtime: Plus,
-  focus: Maximize,
+  add_connection: Plus,
   choose_variables: ListChecks,
   set_auth_token: KeyRound,
-  set_run_target: Crosshair,
+  set_run_target: Target,
   identify: Radio,
   logs: ScrollText,
   open_file: FileText,
   settings: SlidersHorizontal,
   chip_settings: SlidersHorizontal,
   test: Zap,
-  diagnose: Stethoscope,
-  browse: FolderSearch,
+  diagnose: Zap,
+  browse: ListChecks,
   enable: Power,
   disable: PowerOff,
   remove: Trash2,
@@ -77,9 +73,21 @@ const ICONS: Record<string, LucideIcon> = {
   compare: GitCompareArrows,
 };
 
-/** The icon of an action, when it has one. */
-export function actionIcon(id: string): LucideIcon | undefined {
-  return ICONS[id];
+/** Start and Stop are solid, as on every player. */
+const SOLID = new Set<LucideIcon>([Play, Square]);
+
+/** The icon of an action, when it has one; it turns while the action runs. */
+export function ActionIcon({ id, runs, size }: { id: string; runs: boolean; size: number }) {
+  const Icon = runs ? LoaderCircle : ICONS[id];
+  return Icon === undefined ? null : (
+    <Icon
+      className={runs ? "spin" : undefined}
+      size={size}
+      strokeWidth={2.1}
+      fill={SOLID.has(Icon) ? "currentColor" : "none"}
+      aria-hidden="true"
+    />
+  );
 }
 
 /** The class that draws an action's emphasis. */
@@ -114,7 +122,6 @@ export function ActionButton({
   const [asking, setAsking] = React.useState(false);
   const { confirm } = action;
   const runs = busy === action.id;
-  const Icon = runs ? LoaderCircle : icon ? ICONS[action.id] : undefined;
   const off = !action.enabled || busy !== undefined;
   if (asking && confirm !== undefined) {
     return (
@@ -160,7 +167,7 @@ export function ActionButton({
         }
       }}
     >
-      {Icon !== undefined && <Icon size={15} strokeWidth={2} aria-hidden="true" />}
+      {(icon || runs) && <ActionIcon id={action.id} runs={runs} size={15} />}
       {action.label}
     </button>
   );

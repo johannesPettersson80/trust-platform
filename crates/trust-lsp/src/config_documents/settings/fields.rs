@@ -57,8 +57,6 @@ pub(super) struct Field {
     pub(super) placeholder: String,
     /// What applies while the file does not say it.
     pub(super) default: Option<String>,
-    /// Whether it is one of the few that most users set.
-    pub(super) essential: bool,
     /// Whether the reader needs it.
     pub(super) required: bool,
     /// Whether it can be taken out.
@@ -71,11 +69,36 @@ pub(super) struct Field {
     element: Option<Kind>,
 }
 
-/// One of the values of a setting of fixed choices, with what it means.
+/// One of the values of a setting of fixed choices.
 #[derive(Clone)]
 pub(super) struct Choice {
     pub(super) value: String,
-    pub(super) help: String,
+    /// Its other spellings, which the reader takes too.
+    also: Vec<String>,
+}
+
+impl Choice {
+    /// Whether the file can write it as `text`.
+    pub(super) fn is(&self, text: &str) -> bool {
+        self.value == text
+            || self
+                .also
+                .iter()
+                .any(|other| other.eq_ignore_ascii_case(text))
+    }
+}
+
+/// The other spellings of a value, from the end of its meaning, such as `Also written a, b or c.`
+fn spellings(meaning: &str) -> Vec<String> {
+    let meaning = words::plain(meaning);
+    let Some(told) = meaning.split("Also written ").nth(1) else {
+        return Vec::new();
+    };
+    told.trim_end_matches('.')
+        .split(", ")
+        .flat_map(|part| part.split(" or "))
+        .map(str::to_owned)
+        .collect()
 }
 
 fn text(value: &Value) -> String {
@@ -84,6 +107,32 @@ fn text(value: &Value) -> String {
         Value::Bool(_) | Value::Number(_) => value.to_string(),
         _ => String::new(),
     }
+}
+
+/// What applies while the file does not say it, from the end of the reader's documentation, such as
+/// `Absent: 5000.` A sentence there, such as `Absent: no limit.`, is no value.
+fn absent(help: &str, kind: &str, choices: &[Choice]) -> Option<String> {
+    let help = words::plain(help);
+    let told = help.split("Absent: ").nth(1)?.split_whitespace().next()?;
+    let value = told.strip_suffix(['.', ',', ';', ':'])?;
+    match kind {
+        "boolean" => matches!(value, "true" | "false").then(|| value.to_owned()),
+        "number" => value.parse::<f64>().ok().map(|number| number.to_string()),
+        "choice" => choices
+            .iter()
+            .any(|choice| choice.value == value)
+            .then(|| value.to_owned()),
+        "text" => (!matches!(value, "none" | "empty")).then(|| value.to_owned()),
+        _ => None,
+    }
+}
+
+/// The choice that `written` is one of the spellings of.
+fn chosen(choices: &[Choice], written: &str) -> Option<String> {
+    choices
+        .iter()
+        .find(|choice| choice.is(written))
+        .map(|choice| choice.value.clone())
 }
 
 fn secret(name: &str) -> bool {
@@ -132,6 +181,14 @@ fn empty(ty: Option<&Kind>) -> Value {
     }
 }
 
+/// A whole number as a person types it, also as `0x181`.
+fn whole_number(text: &str) -> Option<i64> {
+    match text.strip_prefix("0x").or_else(|| text.strip_prefix("0X")) {
+        Some(digits) => i64::from_str_radix(digits, 16).ok(),
+        None => text.parse().ok(),
+    }
+}
+
 fn converted(ty: Option<&Kind>, input: &str) -> Result<Value, String> {
     match ty {
         Some(Kind::Boolean) => match input {
@@ -139,11 +196,9 @@ fn converted(ty: Option<&Kind>, input: &str) -> Result<Value, String> {
             "false" => Ok(false.into()),
             _ => Err("Choose Yes or No.".into()),
         },
-        Some(Kind::WholeNumber) => input
-            .trim()
-            .parse::<i64>()
+        Some(Kind::WholeNumber) => whole_number(input.trim())
             .map(Value::from)
-            .map_err(|_| "Enter a whole number.".into()),
+            .ok_or_else(|| "Enter a whole number.".into()),
         Some(Kind::Number) => input
             .trim()
             .parse::<f64>()
@@ -171,6 +226,11 @@ impl Field {
                 && (self.key.ends_with(".name") || self.key.ends_with(".driver")))
     }
 
+    /// Whether it is the password of someone who uses the operator display.
+    pub(super) fn is_display_password(&self) -> bool {
+        self.key.starts_with("runtime.web.hmi.user.") && self.key.ends_with(".password")
+    }
+
     /// Readers may report a relative path such as input_points[0].address.
     /// A property name in the middle of a different path is not a match.
     pub(super) fn named_in(&self, message: &str) -> bool {
@@ -181,20 +241,25 @@ impl Field {
         let path: Vec<String> =
             serde_json::from_str(&self.id).map_err(|_| "Select the setting again.")?;
         let (key, parents) = path.split_last().ok_or("Select a setting.")?;
-        let mut parent = root;
+        let mut parent = &mut *root;
         for name in parents {
             parent = member(parent, name)?;
         }
         match op {
-            "remove" if self.removable => match parent {
-                Value::Object(table) => {
-                    table.remove(key);
+            "remove" if self.removable => {
+                match parent {
+                    Value::Object(table) => {
+                        table.remove(key);
+                    }
+                    Value::Array(items) => {
+                        items.remove(index(items, key)?);
+                    }
+                    _ => return Err("Select the item again.".into()),
                 }
-                Value::Array(items) => {
-                    items.remove(index(items, key)?);
+                if parent.as_array().is_some_and(Vec::is_empty) {
+                    drop_emptied(root, parents)?;
                 }
-                _ => return Err("Select the item again.".into()),
-            },
+            }
             "add" if self.kind == "list" => {
                 let item = member(parent, key)?;
                 if item.is_null() {
@@ -238,6 +303,26 @@ impl Field {
         }
         Ok(())
     }
+}
+
+/// Takes the list at `path`, whose last entry the user removed, out of the file where an empty one says
+/// something else than none: an MQTT driver with an empty list of `mappings` leaves its two topics
+/// unused as well (specification 32 §4).
+fn drop_emptied(root: &mut Value, path: &[String]) -> Result<(), String> {
+    let Some((list, tables)) = path.split_last() else {
+        return Ok(());
+    };
+    if list != "mappings" || tables.first().is_none_or(|file| file != "io") {
+        return Ok(());
+    }
+    let mut table = root;
+    for name in tables {
+        table = member(table, name)?;
+    }
+    if let Value::Object(table) = table {
+        table.remove(list);
+    }
+    Ok(())
 }
 
 fn member<'a>(parent: &'a mut Value, key: &str) -> Result<&'a mut Value, String> {
@@ -325,10 +410,10 @@ fn walk(
             .into_iter()
             .map(|choice| Choice {
                 value: choice.text.unwrap_or(choice.value),
-                help: choice.meaning.unwrap_or_default(),
+                also: spellings(&choice.meaning.unwrap_or_default()),
             })
             .collect();
-        let is_secret = path.iter().any(|name| secret(name)) || name == "username";
+        let is_secret = path.iter().any(|name| secret(name));
         let kind = if list.is_some() || current.is_array() {
             "list"
         } else if map.is_some() {
@@ -351,10 +436,6 @@ fn walk(
         // A key that the user chose, such as a signal's name, is shown as it is written.
         let named = if entry && name.parse::<usize>().is_err() {
             name.to_owned()
-        } else if driver && matches!(name, "driver" | "name") {
-            "Driver".to_owned()
-        } else if path.len() == 2 && path[0] == "size" {
-            if name == "0" { "Width" } else { "Height" }.to_owned()
         } else {
             String::new()
         };
@@ -380,59 +461,27 @@ fn walk(
                 .or_else(|| schema.get("default"))
                 .map(text)
                 .filter(|value| !value.is_empty())
+                .or_else(|| absent(help, kind, &choices))
         };
-        let essential = matches!(
-            name,
-            "name"
-                | "address"
-                | "enabled"
-                | "cycle_interval_ms"
-                | "endpoint"
-                | "listen"
-                | "host"
-                | "port"
-                | "driver"
-                | "equipment"
-                | "block"
-                | "signals"
-                | "settings"
-                | "dependencies"
-                | "drivers"
-                | "connections"
-                | "input_points"
-                | "output_points"
-                | "unit_id"
-                | "start_page"
-                | "theme"
-                | "visibility"
-                | "auth_token"
-                | "ignored"
-                | "protocols"
-                | "size"
-                | "timeout_ms"
-                | "broker"
-                | "path"
-                | "type"
-        );
         out.push(Field {
             id: Value::from(path.clone()).to_string(),
             path: path.clone(),
             key: path.join("."),
             named,
             kind,
-            choices,
             help: help.to_owned(),
             placeholder,
             default,
-            essential,
             required,
             removable: present && (entry || !required),
             present,
             value: if is_secret {
                 String::new()
             } else {
-                text(current)
+                let written = text(current);
+                chosen(&choices, &written).unwrap_or(written)
             },
+            choices,
             ty,
             element: list.or(map).and_then(|s| Kind::of(root, s)),
         });

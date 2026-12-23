@@ -22,7 +22,7 @@ use crate::view::tests::fixtures::{
     answered, endpoint, gathered, host, no_project, open_project, report, request,
     runtime as reported, runtime_named, status, NOW_MS,
 };
-use crate::view::types::{Action, DevicesView, FoundCard, Op, Pane, RuntimeIcon, Symbol, UiOp};
+use crate::view::types::{Action, DevicesView, FoundCard, Op, RuntimeIcon, Symbol, Tone, UiOp};
 
 /// The press line's runtime, on another computer.
 const PRESS: &str = "tls://192.168.50.21:9901";
@@ -130,18 +130,6 @@ fn asks(action: &Action) -> (&str, &Value) {
     match &action.op {
         Op::Rust { action, payload } => (action, payload),
         other => panic!("not for Rust: {other:?}"),
-    }
-}
-
-/// The choice of variables that `action` opens.
-fn chooses(action: &Action) -> &Value {
-    match &action.op {
-        Op::Ui {
-            ui: UiOp::Open {
-                pane: Pane::Browse { request },
-            },
-        } => request,
-        other => panic!("not the choice of variables: {other:?}"),
     }
 }
 
@@ -325,11 +313,11 @@ fn a_card_says_what_it_is_and_how_it_is_connected() {
     );
 }
 
-/// Specification 25 §5.2: `Add` on a runtime opens its form with its address and its name, and connects to
-/// nothing before the user confirms. One that announces no control address is reached at the address where it
-/// was found. Catches the button that opened a session at once and ended in "authentication failed".
+/// Specification 25 §5.2: `Add` puts a runtime that was found on the canvas, with its address and its name;
+/// a form opens only when the runtime asks for more. One that announces no control address is reached at the
+/// address where it was found. Catches a form with nothing in it to fill in.
 #[test]
-fn add_on_a_runtime_opens_its_form() {
+fn add_on_a_runtime_adds_it() {
     let view = Scene::with(vec![
         device(
             "dev:ip:192.168.50.21",
@@ -348,19 +336,18 @@ fn add_on_a_runtime_opens_its_form() {
         (add.word.as_str(), add.label.as_str()),
         ("Add", "Add Press line to the canvas")
     );
-    let form = |title: &str| asks(&offers(card(&view, title))[0]).1.clone();
-    assert_eq!(asks(&add.actions[0]).0, "form.open");
+    let at = |title: &str| {
+        let (action, asked) = asks(&offers(card(&view, title))[0]);
+        assert_eq!(action, "runtime.add");
+        (asked["endpoint"].clone(), asked["label"].clone())
+    };
     assert_eq!(
-        form("Press line"),
-        json!({
-            "setup": "connect",
-            "prefill": { "endpoint": "192.168.50.21:9901", "label": "Press line" },
-        })
+        at("Press line"),
+        (json!("192.168.50.21:9901"), json!("Press line"))
     );
-    assert_eq!(
-        form("Packer")["prefill"],
-        json!({ "endpoint": "192.168.50.22", "label": "Packer" })
-    );
+    // It does not say at which port it is reached, and another runtime of that computer can answer at the
+    // usual one: that one is not called Packer.
+    assert_eq!(at("Packer"), (json!("192.168.50.22"), Value::Null));
 }
 
 /// Specification 25 §5.2: what the canvas shows is not offered a second time: without a search it is no news,
@@ -410,11 +397,11 @@ fn what_the_canvas_shows_is_not_offered_again() {
     );
 }
 
-/// Specification 25 §5.2: `Add` keeps a computer at once, with its name and its SSH address, and installs
-/// nothing. The project keeps it, so it needs one. Catches a second form that asks for the address again, and
-/// a computer that would be forgotten.
+/// Specification 25 §5.2: a computer without a runtime gets truST. The form knows its name and its SSH
+/// address, and nothing happens before the user confirms it. The project keeps the computer, so it needs one.
+/// Catches a form that asks for the address again, and a computer that would be forgotten.
 #[test]
-fn add_keeps_a_computer_at_once() {
+fn a_computer_gets_trust() {
     let raspberry = || {
         device(
             "dev:ip:192.168.50.30",
@@ -428,8 +415,12 @@ fn add_keeps_a_computer_at_once() {
     assert_eq!(
         asks(&offers(card(&view, "raspberrypi"))[0]),
         (
-            "computer.save",
-            &json!({ "address": "192.168.50.30:22", "name": "raspberrypi" })
+            "form.open",
+            &json!({
+                "setup": "install",
+                "computer": "192.168.50.30",
+                "prefill": { "label": "raspberrypi" },
+            })
         )
     );
 
@@ -454,12 +445,12 @@ fn add_keeps_a_computer_at_once() {
     assert_eq!(known.text, "On the canvas as Labeller");
 }
 
-/// Specification 25 §5.2 and §11.2: a server and a controller go straight to the choice of their variables,
-/// each once, however many ways lead into it, and through the safest of them. A controller of which no port
+/// Specification 25 §5.2: a server is one card, however many ways lead into it, and `Add` opens its short
+/// form with the address filled in, from which its variables are chosen. A controller of which no port
 /// answered is offered too: `Add` leads to the route that it needs. Catches the `TwinCAT` controller of a first
 /// visit, which knows nobody yet and which a search used to hide.
 #[test]
-fn add_on_a_server_opens_the_choice_of_its_variables() {
+fn add_on_a_server_leads_to_the_choice_of_its_variables() {
     let url = "opc.tcp://192.168.50.23:4840";
     let view = Scene::with(Vec::new())
         .searched(
@@ -485,28 +476,31 @@ fn add_on_a_server_opens_the_choice_of_its_variables() {
     let boiler = card(&view, "Boiler house");
     assert_eq!(boiler.what.as_deref(), Some("OPC UA server"));
     assert_eq!(boiler.note, None);
-    assert_eq!(labels(offers(boiler)), ["Use its OPC UA server"]);
+    assert_eq!(labels(offers(boiler)), ["Add"]);
     assert_eq!(
         boiler.add.as_ref().map(|add| add.label.as_str()),
         Some("Add Boiler house to the Simulator")
     );
-    let choice = chooses(&offers(boiler)[0]);
     assert_eq!(
-        choice["source"]["target"]["security_mode"],
-        "sign_and_encrypt"
+        asks(&offers(boiler)[0]),
+        (
+            "form.open",
+            &json!({
+                "protocol": "opcua_client", "runtime": simulator.as_str(),
+                "prefill": { "address": "192.168.50.23:4840" },
+            })
+        )
     );
-    assert_eq!(choice["source"]["runtime"], json!(simulator.as_str()));
 
     let twincat = card(&view, "CX-23A");
     assert_eq!(
         twincat.note.as_deref(),
-        Some("None of its ports answers yet. Add it to see why.")
+        Some("It does not answer yet. Add it to see why.")
     );
-    assert_eq!(labels(offers(twincat)), ["Use its TwinCAT variables"]);
-    assert_eq!(
-        chooses(&offers(twincat)[0])["source"]["target"]["ams_net_id"],
-        "5.23.91.12.1.1"
-    );
+    assert_eq!(labels(offers(twincat)), ["Add"]);
+    let (action, form) = asks(&offers(twincat)[0]);
+    assert_eq!((action, &form["protocol"]), ("form.open", &json!("ads")));
+    assert_eq!(form["prefill"], json!({ "address": "192.168.50.24" }));
 }
 
 /// Specification 25 §5.2: each unit behind a Modbus gateway is a device of its own, and one that the program
@@ -528,10 +522,7 @@ fn every_unit_behind_a_gateway_can_be_added() {
         .searched(Origin::Here, vec![gateway()])
         .drawn();
     let wago = card(&view, "Wago 750-362");
-    assert_eq!(
-        labels(offers(wago)),
-        ["Use it over Modbus", "Use unit 5 over Modbus"]
-    );
+    assert_eq!(labels(offers(wago)), ["Modbus TCP", "Modbus TCP, unit 5"]);
     let (action, payload) = asks(&offers(wago)[1]);
     assert_eq!(action, "form.open");
     assert_eq!(payload["protocol"], "modbus_tcp");
@@ -560,7 +551,7 @@ fn every_unit_behind_a_gateway_can_be_added() {
             wago.known.as_ref().map(|known| known.text.as_str()),
             Some(text)
         );
-        assert_eq!(labels(offers(wago)), ["Use unit 5 over Modbus"]);
+        assert_eq!(labels(offers(wago)), ["Add"]);
     }
 }
 
@@ -581,7 +572,7 @@ fn a_find_goes_to_the_runtime_that_reaches_it() {
         .beside_the_press(Vec::new())
         .searched(origin, vec![broker()])
         .drawn();
-    assert_eq!(inside.shelf.title, "Found by Press line");
+    assert_eq!(inside.shelf.title, "Found by the runtime Press line");
     assert_eq!(runtime_of(&inside), json!(press.as_str()));
 
     let mut here = Scene::with(Vec::new())
@@ -622,8 +613,8 @@ fn a_port_of_another_computer_is_not_opened_here() {
     assert_eq!(
         theirs.reason.as_deref(),
         Some(
-            "It is plugged into the computer of Press line. Connect its cable to this computer to use \
-             it from here."
+            "It is plugged into the computer of the runtime Press line. Connect its cable to this \
+             computer to use it from here."
         )
     );
 
@@ -639,31 +630,64 @@ fn a_port_of_another_computer_is_not_opened_here() {
         .searched(Origin::Here, Vec::new())
         .drawn();
     let (_, payload) = asks(&offers(card(&ours, "FT232R USB UART"))[0]);
-    assert_eq!(payload["prefill"]["endpoint"], "serial:///dev/ttyUSB0");
+    assert_eq!(payload["endpoint"], "serial:///dev/ttyUSB0");
 }
 
-/// Specification 25 §5.2: a chip on a USB cable shows the same numbers with and without truST, so the user
-/// says which it is; what cannot get truST from here says so. Catches a card that offers an installation
-/// which ends in a refusal.
+/// Specification 25 §5.2: a chip on a USB cable shows the same numbers with and without truST, so its card
+/// installs truST and has a quiet way for one that runs it already; what cannot get truST from here says so.
+/// Catches a card that offers an installation which ends in a refusal.
 #[test]
 fn a_chip_is_connected_or_gets_trust() {
     let view = Scene::with(everything())
         .searched(Origin::Here, Vec::new())
         .drawn();
     let chip = card(&view, "ESP32-C6");
+    assert_eq!(labels(offers(chip)), ["Install truST"]);
+    assert_eq!(labels(&chip.more), ["Add", "Ignore in this project"]);
+    let (action, asked) = asks(&chip.more[0]);
+    assert_eq!(action, "runtime.add");
     assert_eq!(
-        labels(offers(chip)),
-        ["It runs truST already", "Install truST on it"]
-    );
-    assert_eq!(
-        asks(&offers(chip)[0]).1["prefill"],
-        json!({ "endpoint": "serial:///dev/ttyACM0", "label": "ESP32-C6" })
+        (&asked["endpoint"], &asked["label"]),
+        (&json!("serial:///dev/ttyACM0"), &json!("ESP32-C6"))
     );
     let boot_loader = card(&view, "STM32 boot loader (DFU)");
     assert_eq!(boot_loader.add, None);
     assert_eq!(
         boot_loader.note.as_deref(),
-        Some("truST cannot be installed on this chip from here yet.")
+        Some("truST cannot be installed on this chip yet. It installs itself on ESP32-C6.")
+    );
+}
+
+/// Specification 25 §5.2: a module that truST does not know is shown by its name and its place, with the
+/// ones that it knows. Catches an analog terminal that the user adds with the bus and that stops the
+/// runtime, without a word before.
+#[test]
+fn a_module_that_trust_does_not_know_says_so_before_the_bus_is_added() {
+    let canvas = Scene::with(Vec::new()).beside_the_press(Vec::new()).drawn();
+    let press = runtime_named(&canvas, "Press line").id.as_str().to_owned();
+    let found = vec![
+        device("dev:eth1:1", &[], &[terminal("eth1", 1, "EL1008")]),
+        device("dev:eth1:2", &[], &[terminal("eth1", 2, "EL3064")]),
+    ];
+    let view = Scene::with(Vec::new())
+        .beside_the_press(Vec::new())
+        .searched(Origin::Runtime(press), found)
+        .drawn();
+    let rows = &view.shelf.cards[0].details;
+    let said: Vec<_> = rows
+        .iter()
+        .map(|row| (row.label.as_str(), row.value.as_str(), row.tone))
+        .collect();
+    assert_eq!(
+        said,
+        [
+            ("Terminal 1", "EL1008", None),
+            (
+                "Terminal 2",
+                "EL3064. truST knows the coupler EK1100 and the digital terminals EL1… and EL2…",
+                Some(Tone::Warning)
+            ),
+        ]
     );
 }
 
@@ -703,7 +727,14 @@ fn a_bus_and_the_pins_are_one_card_each() {
     assert_eq!(rows, [("Terminal 1", "EL1008"), ("Terminal 2", "EL2008")]);
     assert_eq!(
         asks(&offers(bus)[0]).1["prefill"],
-        json!({ "adapter": "eth1" })
+        json!({
+            "adapter": "eth1",
+            "modules": [
+                { "model": "EL1008", "channels": 8 },
+                { "model": "EL2008", "channels": 8 },
+            ],
+        }),
+        "its own terminals, in their order on the cable"
     );
     assert_eq!(
         asks(&offers(&view.shelf.cards[1])[0]).1["prefill"],
@@ -748,7 +779,7 @@ fn a_device_needs_a_runtime_first() {
     assert_eq!(broker.add.is_some(), has_runtime);
     assert_eq!(
         broker.reason.as_deref(),
-        (!has_runtime).then_some("Add a runtime first. Its program is what uses the device.")
+        (!has_runtime).then_some("Add a runtime first. Its program is what uses the devices.")
     );
 }
 

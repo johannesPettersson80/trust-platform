@@ -6,16 +6,17 @@ use serde_json::json;
 
 use super::connections::row;
 use super::list;
+use super::story;
 use super::types::{
-    Action, Computer, Confirm, Connection, Emphasis, HostEffect, HoverCard, Inspector, ItemId,
-    Look, Mark, Op, Pane, Pill, Problem, Row, Runtime, Section, Tone, UiOp,
+    Action, Computer, Confirm, Connection, Emphasis, HostEffect, Inspector, ItemId, Mark, Op, Pane,
+    Pill, Problem, Row, Runtime, Section, Tone, UiOp,
 };
 use crate::gather::Plants;
+use crate::in_use::{Change, InUse};
 use crate::plants::{self, Plant, ProjectPlants};
 use crate::texts::forms as form_texts;
-use crate::texts::graph;
 use crate::texts::plants as texts;
-use crate::texts::{connections as connection_texts, spoken};
+use crate::texts::{cards, connections as connection_texts};
 
 /// Gives every runtime card of `computers` its plants.
 pub(super) fn fill(computers: &mut [Computer], plants: &Plants) {
@@ -50,13 +51,17 @@ fn shown<'a>(card: &Runtime, plants: &'a Plants) -> Option<&'a ProjectPlants> {
 fn connection(card: &Runtime, project: &ProjectPlants, plant: &Plant) -> Connection {
     let id = plants::item(&card.id, &plant.id);
     let state = state(plant);
+    let reported = plant
+        .states
+        .first()
+        .map_or(texts::UNAVAILABLE, String::as_str);
     let model = plants::model_name(&plant.model);
     let problem = problem(card, plant, &id);
     let detail = problem
         .as_ref()
         .map(|problem| problem.title.clone())
-        .or_else(|| texts::about(&state.word, &spoken(&card.name)));
-    let facts = rows(plant, &model);
+        .or_else(|| texts::about(reported, &card.name));
+    let facts = rows(card, plant, &model);
     let values = values(plant);
     let running = state.live;
     Connection {
@@ -75,16 +80,11 @@ fn connection(card: &Runtime, project: &ProjectPlants, plant: &Plant) -> Connect
                 (list::RESPONSE_TIME, None),
             ],
         ),
-        hover: HoverCard {
-            title: plant.display_name.clone(),
-            rows: facts.clone(),
-        },
         inspector: Inspector {
-            breadcrumb: graph::breadcrumb(texts::PLANT),
             kind: texts::PLANT.to_owned(),
             title: plant.display_name.clone(),
             health: Some(state.clone()),
-            about: texts::about(&state.word, &spoken(&card.name)),
+            about: texts::about(reported, &card.name),
             problem,
             tiles: Vec::new(),
             primary: vec![settings(card, plant, &id)],
@@ -96,7 +96,6 @@ fn connection(card: &Runtime, project: &ProjectPlants, plant: &Plant) -> Connect
                 heading: None,
                 rows: facts,
             }],
-            edit: None,
             settings: false,
             activity: false,
         },
@@ -109,14 +108,12 @@ fn connection(card: &Runtime, project: &ProjectPlants, plant: &Plant) -> Connect
         detail,
         dot: state.tone,
         live: running,
-        role_word: connection_texts::role_simulation(),
+        still_runs: false,
         marks: if plant.enabled {
             Vec::new()
         } else {
             vec![Mark::Disabled]
         },
-        look: Look::Normal,
-        wire_port: true,
         subdevices: Vec::new(),
         dimmed: false,
         hidden: false,
@@ -127,15 +124,17 @@ fn connection(card: &Runtime, project: &ProjectPlants, plant: &Plant) -> Connect
 
 /// How the plant is, by the state that matters most.
 fn state(plant: &Plant) -> Pill {
-    let word = plant
+    let reported = plant
         .states
         .first()
         .map_or(texts::UNAVAILABLE, String::as_str);
-    let tone = match word {
-        texts::RUNNING => Tone::Ok,
-        texts::RESTART_REQUIRED => Tone::Warning,
-        texts::FAULTED => Tone::Error,
-        _ => Tone::Neutral,
+    // One that runs with its earlier settings runs; its problem says that a change waits.
+    let runs = plant.states.iter().any(|state| state == texts::RUNNING);
+    let (word, tone) = match reported {
+        texts::RUNNING => (texts::RUNNING, Tone::Ok),
+        texts::RESTART_REQUIRED if runs => (texts::RUNNING, Tone::Ok),
+        texts::FAULTED => (texts::FAILED, Tone::Error),
+        other => (texts::word(other), Tone::Neutral),
     };
     Pill {
         word: word.to_owned(),
@@ -146,37 +145,23 @@ fn state(plant: &Plant) -> Pill {
 
 /// What is wrong with the plant, and what helps.
 fn problem(card: &Runtime, plant: &Plant, id: &ItemId) -> Option<Problem> {
-    let restart = card
-        .inspector
-        .secondary
-        .iter()
-        .find(|action| action.id == "restart" && action.enabled)
-        .cloned();
-    let (tone, title, text, fix) = match plant.states.first()?.as_str() {
-        texts::FAULTED => (
-            Tone::Error,
-            texts::FAULT,
-            texts::FAULT_CHECK.to_owned(),
-            [Some(settings(card, plant, id)), restart],
-        ),
-        texts::RESTART_REQUIRED => (
-            Tone::Warning,
-            texts::OLD_SETTINGS,
-            texts::restart(&spoken(&card.name)),
-            [restart, None],
-        ),
-        _ => return None,
-    };
-    Some(Problem {
-        tone,
-        title: title.to_owned(),
-        text: Some(text),
-        fix: fix.into_iter().flatten().collect(),
-    })
+    let (text, restart) = InUse::of_card(card).says(&Change::of_a_device(), false);
+    match plant.states.first()?.as_str() {
+        texts::FAULTED => Some(Problem {
+            tone: Tone::Error,
+            title: texts::FAULT.to_owned(),
+            text: Some(texts::FAULT_CHECK.to_owned()),
+            fix: std::iter::once(settings(card, plant, id))
+                .chain(restart)
+                .collect(),
+        }),
+        texts::RESTART_REQUIRED => Some(story::not_in_use_yet(text, restart)),
+        _ => None,
+    }
 }
 
-/// The facts of a plant: its model, what it takes and gives now, and which settings run.
-fn rows(plant: &Plant, model: &str) -> Vec<Row> {
+/// The facts of a plant: the runtime that it runs with, its model, and what it takes and gives now.
+fn rows(card: &Runtime, plant: &Plant, model: &str) -> Vec<Row> {
     let live = plant.live_sample.as_ref();
     let values = |addresses: &[String], values: Option<&Vec<f64>>| {
         let lines: Vec<String> = addresses
@@ -192,7 +177,11 @@ fn rows(plant: &Plant, model: &str) -> Vec<Row> {
             lines.join("\n")
         }
     };
-    let mut rows = vec![
+    vec![
+        Row {
+            link: Some(card.id.clone()),
+            ..row(cards::RUNTIME, card.name.as_str())
+        },
         row(texts::ROW_MODEL, model),
         row(
             texts::ROW_COMMAND,
@@ -202,31 +191,7 @@ fn rows(plant: &Plant, model: &str) -> Vec<Row> {
             texts::ROW_FEEDBACK,
             values(&plant.feedback_targets, live.map(|live| &live.feedback)),
         ),
-    ];
-    if plant.states.len() > 1 {
-        rows.push(row(texts::ROW_ALSO, plant.states[1..].join(", ")));
-    }
-    rows.push(row(texts::ROW_ID, plant.id.as_str()));
-    let settings = |revision: &Option<String>| {
-        revision
-            .as_deref()
-            .map_or_else(|| texts::NONE_REPORTED.to_owned(), short)
-    };
-    rows.push(row(
-        texts::ROW_SAVED,
-        settings(&plant.saved_configuration_revision),
-    ));
-    rows.push(row(
-        texts::ROW_RUNNING,
-        settings(&plant.active_configuration_revision),
-    ));
-    rows
-}
-
-/// A state of the file as a person compares it: the first twelve digits of its sum.
-fn short(revision: &str) -> String {
-    let sum = revision.rsplit(':').next().unwrap_or(revision);
-    sum.chars().take(12).collect()
+    ]
 }
 
 /// What a running plant takes and gives, for its row of the list.
@@ -308,7 +273,7 @@ fn remove(card: &Runtime, plant: &Plant, id: &ItemId) -> Action {
     Action {
         confirm: Some(Confirm {
             text: texts::confirm_remove(&plant.display_name),
-            confirm: connection_texts::REMOVE.to_owned(),
+            confirm: connection_texts::REMOVE_CONNECTION.to_owned(),
             cancel: form_texts::CANCEL.to_owned(),
         }),
         ..action(

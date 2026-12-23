@@ -5,14 +5,12 @@ use serde_json::{json, Value};
 
 use super::peers::{connection, endpoint_of, filtered, pairs, peer_view, plain, topology_of};
 use crate::texts::connections::protocol_name;
-use crate::view::types::{Connection, DevicesView, Look, Mark, Tone};
+use crate::view::types::{Connection, DevicesView, Mark, Tone};
 
 /// When bytes last went in and out in the example of specification 11 §6.8.1a, in microseconds
-/// since 1970, and as ISO 8601 in UTC with microseconds.
+/// since 1970.
 const LAST_IN_US: u64 = 1_797_156_942_123_456;
-const LAST_IN: &str = "2026-12-13T10:15:42.123456Z";
 const LAST_OUT_US: u64 = 1_797_156_941_987_654;
-const LAST_OUT: &str = "2026-12-13T10:15:41.987654Z";
 
 /// The issue that a refused link raises (specification 25 §5.5, a lost device).
 const ISSUE: &str = "The other side refuses the connection";
@@ -144,57 +142,41 @@ fn issues(view: &DevicesView) -> Vec<(String, String)> {
 
 #[test]
 fn a_socket_block_is_a_tcp_connection_in_its_links_state() {
-    // Specification 25 §5.13: a socket block is a connection of the type `TCP client` or
-    // `TCP server`, named after its instance path, with the role word CLIENT or SERVER; its state
-    // is its link's, its detail the link's Detail; its inspector shows Protocol, Role and State
-    // (the word and the detail joined by ` · `, §5.2), then Link and, while the block has one,
-    // Last error, Cause and What to check, as the runtime gives them (specification 49 §7), then
-    // the link's counters (§8 item 7): Connections, Failures, Bytes in the units of the Detail
-    // (§9: 1,200,512 bytes are 12 tenths of a MB, below 10, so `1.2 MB`; 380,226 are 380 kB,
-    // rounded down), and Last in and Last out in UTC with microseconds, once bytes went that way,
-    // each time on the whole width so that it is not broken. A failed link is `Error`, a fault of
-    // the issues list reading `<name>: <detail>` (§5.11), the only issue of the four blocks: a
-    // stopped block raises none. A server that waits for a client is `Connecting`, which the
-    // runtime observes, so it is drawn solid in the neutral tone. It is no draft, has no settings
-    // and offers no Test. Catches the raw words `tcp` and `tcp server`, a missing link name,
-    // error, cause or what to check, counters left out, bytes in other units, raw times, a time
-    // shown before bytes went that way or in the narrow column of values, a waiting server drawn
-    // dashed as if nothing proved it, a stopped block raised as an issue, and a Test or form on a
-    // block.
-    assert_eq!(protocol_name("tcp"), "TCP client");
+    // Specification 25 §5.5 and §5.13: a socket block is a connection of the kind `TCP` or
+    // `TCP server`, named after its instance path; its state is its link's. Its panel shows the runtime, then the link's counters (specification 49 §8
+    // item 7) in the units of §9 (1,200,512 bytes are 12 tenths of a MB, below 10, so `1.2 MB`;
+    // 380,226 are 380 kB, rounded down), how long ago bytes went each way, once some did, the
+    // attempts that failed, once one did, and last the name by which `Comm.Link` finds it. A failed
+    // link is the only issue of the four blocks: a stopped block raises none. A server that waits
+    // for a client is `Connecting`, in the neutral tone. It is no draft, has no settings and offers no Test. Catches the raw words `tcp` and
+    // `tcp server`, a missing link name, counters left out, bytes in other units, a clock time that
+    // nobody can compare, a time before bytes went that way, a stopped block raised as an issue, and a Test or form on a block.
+    assert_eq!(protocol_name("tcp"), "TCP");
     assert_eq!(protocol_name("tcp_server"), "TCP server");
     let view = peer_view(blocks(), None, plain());
 
     let client = connection(&view, "Main.Logix.Client");
     assert_eq!(
-        (
-            client.protocol_name.as_str(),
-            client.role_word.as_str(),
-            client.dot,
-            client.look
-        ),
-        ("TCP client", "CLIENT", Tone::Error, Look::Normal)
+        (client.protocol_name.as_str(), client.dot),
+        ("TCP", Tone::Error)
     );
     assert_eq!(
         rows(client),
         [
-            ("Link", "tcp:Main.Logix.Client"),
-            ("Last error", LAST_ERROR),
-            ("Cause", "Refused"),
-            ("What to check", REFUSED_CHECK),
-            ("Connections", "0"),
-            ("Failures", "37"),
-            ("Bytes", "0 B in, 0 B out"),
+            ("Runtime", "Line runtime"),
+            ("Received", "0 B"),
+            ("Sent", "0 B"),
+            ("Failed attempts", "37"),
+            ("Name for Comm.Link", "tcp:Main.Logix.Client"),
         ]
     );
     assert_eq!(client.marks, Vec::new(), "a block is no draft");
     assert!(
-        client.inspector.edit.is_none()
-            && client
-                .inspector
-                .primary
-                .iter()
-                .all(|action| !action.label.starts_with("Test")),
+        client
+            .inspector
+            .primary
+            .iter()
+            .all(|action| !action.label.starts_with("Test")),
         "a block has no settings and no Test: {:?}",
         client.inspector.primary
     );
@@ -206,54 +188,53 @@ fn a_socket_block_is_a_tcp_connection_in_its_links_state() {
 
     let server = connection(&view, "Main.Hmi.Server");
     assert_eq!(
-        (
-            server.protocol_name.as_str(),
-            server.role_word.as_str(),
-            server.dot,
-            server.look
-        ),
-        ("TCP server", "SERVER", Tone::Neutral, Look::Normal),
-        "a server that waits for a client is Connecting, which the runtime observes: solid, neutral"
+        (server.protocol_name.as_str(), server.dot),
+        ("TCP server", Tone::Neutral),
+        "a server that waits for a client is no fault"
     );
     assert_eq!(
         rows(server),
         [
-            ("Link", "tcp_server:Main.Hmi.Server"),
-            ("Connections", "3"),
-            ("Failures", "0"),
-            ("Bytes", "1.2 MB in, 380 kB out"),
-            ("Last in", LAST_IN),
-            ("Last out", LAST_OUT),
+            ("Runtime", "Line runtime"),
+            ("Received", "1.2 MB"),
+            ("Last received", "0 s ago"),
+            ("Sent", "380 kB"),
+            ("Last sent", "0 s ago"),
+            ("Name for Comm.Link", "tcp_server:Main.Hmi.Server"),
         ],
-        "no Last error without one"
-    );
-    let wide: Vec<&str> = server.inspector.sections[0]
-        .rows
-        .iter()
-        .filter(|row| row.wide)
-        .map(|row| row.label.as_str())
-        .collect();
-    assert_eq!(
-        wide,
-        ["Last in", "Last out"],
-        "only the times take the whole width"
+        "no failed attempts without one"
     );
 
     let switched_off = connection(&view, "Main.Scale.Client");
-    assert_eq!(
-        (switched_off.marks.as_slice(), switched_off.look),
-        (&[Mark::Disabled][..], Look::Pending)
-    );
+    assert_eq!(switched_off.marks, [Mark::Disabled]);
     assert_eq!(switched_off.state.word, "Turned off");
+}
+
+/// What went wrong before is no fact of a link that works; its events keep it. Catches a connection
+/// that reads as in trouble because it failed an hour ago.
+#[test]
+fn a_link_that_works_does_not_count_its_earlier_failures() {
+    let after = |health: &str| {
+        let counters = json!({ "connections": 1, "failures": 3, "bytes_in": 10, "bytes_out": 20 });
+        let scale = block("tcp", "Main.Scale", health, "", counters, None);
+        let view = peer_view(
+            topology_of(vec![scale], Vec::new(), Vec::new()),
+            None,
+            plain(),
+        );
+        let shown = rows(connection(&view, "Main.Scale"));
+        shown.iter().any(|(label, _)| *label == "Failed attempts")
+    };
+    assert!(!after("connected"));
+    assert!(after("error"));
 }
 
 #[test]
 fn a_udp_socket_is_a_peer_that_shows_the_datagrams_it_dropped() {
-    // Specification 25 §5.13: a UDP socket is a connection of the type `UDP socket` with the role
-    // word PEER, whose inspector shows its link's counters (specification 49 §8 item 7) with
-    // `Dropped`, the datagrams it dropped, between `Bytes` and the times. Catches the raw word
-    // `udp`, a role other than PEER, and the dropped datagrams left out or counted as failures.
-    assert_eq!(protocol_name("udp"), "UDP socket");
+    // Specification 25 §5.5 and §5.13: a UDP socket is a connection of the kind `UDP`, whose panel shows
+    // its link's counters (specification 49 §8 item 7) with the messages it dropped. Catches the raw
+    // word `udp`, and the dropped messages left out or counted as failures.
+    assert_eq!(protocol_name("udp"), "UDP");
     let view = peer_view(
         topology_of(
             vec![block(
@@ -279,20 +260,17 @@ fn a_udp_socket_is_a_peer_that_shows_the_datagrams_it_dropped() {
         plain(),
     );
     let socket = connection(&view, "Main.Tank.Asker");
-    assert_eq!(
-        (socket.protocol_name.as_str(), socket.role_word.as_str()),
-        ("UDP socket", "PEER")
-    );
+    assert_eq!(socket.protocol_name, "UDP");
     assert_eq!(
         rows(socket),
         [
-            ("Link", "udp:Main.Tank.Asker"),
-            ("Connections", "1"),
-            ("Failures", "0"),
-            ("Bytes", "120 B in, 40 B out"),
-            ("Dropped", "3"),
-            ("Last in", LAST_IN),
-            ("Last out", LAST_OUT),
+            ("Runtime", "Line runtime"),
+            ("Received", "120 B"),
+            ("Last received", "0 s ago"),
+            ("Sent", "40 B"),
+            ("Last sent", "0 s ago"),
+            ("Dropped messages", "3"),
+            ("Name for Comm.Link", "udp:Main.Tank.Asker"),
         ]
     );
 }
@@ -300,25 +278,23 @@ fn a_udp_socket_is_a_peer_that_shows_the_datagrams_it_dropped() {
 #[test]
 fn a_stopped_programs_block_keeps_its_error_and_counters() {
     // Specification 25 §5.13: once the program stops, a block reads `Stopped` with the detail
-    // `the program stopped`, drawn solid in the neutral tone, and keeps its rows: its latest error
+    // `the program stopped`, in the neutral tone, and keeps its rows: its latest error
     // as the program's last scan left it, and its counters as the stop left them (specification
     // 11 §6.8.1a). Catches a stopped block's error or counters hidden, and a stopped block drawn
-    // as a fault or as pending.
+    // as a fault.
     let view = peer_view(blocks(), None, plain());
     let stopped = connection(&view, "Main.Printer.Client");
-    assert_eq!((stopped.dot, stopped.look), (Tone::Neutral, Look::Normal));
+    assert_eq!(stopped.dot, Tone::Neutral);
     assert_eq!(
         rows(stopped),
         [
-            ("Link", "tcp:Main.Printer.Client"),
-            ("Last error", STOPPED_ERROR),
-            ("Cause", "ClosedByPeer"),
-            ("What to check", CLOSED_CHECK),
-            ("Connections", "1"),
-            ("Failures", "1"),
-            ("Bytes", "512 B in, 64 B out"),
-            ("Last in", LAST_IN),
-            ("Last out", LAST_OUT),
+            ("Runtime", "Line runtime"),
+            ("Received", "512 B"),
+            ("Last received", "0 s ago"),
+            ("Sent", "64 B"),
+            ("Last sent", "0 s ago"),
+            ("Failed attempts", "1"),
+            ("Name for Comm.Link", "tcp:Main.Printer.Client"),
         ]
     );
 }
@@ -330,15 +306,12 @@ fn a_server_that_waits_for_a_client_needs_no_attention() {
     // waits for a client is Connecting, and a block switched off or of a stopped program is no
     // problem. Catches Connecting counted as a problem, which would report every listening server.
     let view = peer_view(blocks(), None, filtered(&["tcp", "tcp_server"]));
-    let filter = &view.filter;
+    let lines: Vec<_> = (view.filter.lines.iter())
+        .map(|line| line.text.as_str())
+        .collect();
     assert_eq!(
-        (
-            filter.hidden_connections,
-            filter.hidden_attention,
-            filter.hidden_errors,
-            filter.hidden_warnings
-        ),
-        (4, 1, 1, 0)
+        lines,
+        ["4 connections hidden.", "1 hidden item needs attention."]
     );
 }
 

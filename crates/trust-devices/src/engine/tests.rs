@@ -130,14 +130,16 @@ impl Fleet for SlowFleet {
 
 /// The request that adds the runtime `cell` on this computer.
 fn add_request() -> ActRequest {
-    let mut values = Map::new();
-    values.insert("name".to_owned(), json!("cell"));
+    let values = Map::from_iter([
+        ("where".to_owned(), json!("here")),
+        ("name".to_owned(), json!("cell")),
+    ]);
     ActRequest {
         wait: false,
         session: "dc-test".to_owned(),
         op: ActOp {
-            action: "runtime.add_local".to_owned(),
-            payload: json!({ "form": "runtime.local" }),
+            action: "runtime.add".to_owned(),
+            payload: json!({ "form": "runtime.add" }),
         },
         values,
         project: Some(PathBuf::from("/line")),
@@ -238,7 +240,7 @@ fn pending_operation_result_arrives_once_in_a_later_view() {
         .clone()
         .expect("an action that is still running answers with a pending operation");
     assert_eq!(reply.refresh, Refresh::Soon);
-    assert_eq!(pending.pane, "form:runtime.local");
+    assert_eq!(pending.pane, "form:runtime.add");
     assert_eq!(reply.effects, Vec::<HostEffect>::new());
 
     let mut seq = 0_u64;
@@ -255,7 +257,7 @@ fn pending_operation_result_arrives_once_in_a_later_view() {
     );
     assert_eq!(
         done.notice.as_ref().map(|notice| notice.text.as_str()),
-        Some("Created cell. Start it to run your program on it.")
+        Some("The runtime cell is ready. Start it to run your program on it.")
     );
     assert!(
         matches!(done.effects.as_slice(), [HostEffect::Select { .. }]),
@@ -528,16 +530,9 @@ fn a_late_save_closes_its_form() {
         );
         thread::sleep(Duration::from_millis(5));
     }
-    // The runtime is first asked which file it would write, then writes it.
-    let writes: Vec<bool> = runtime
-        .requests()
-        .iter()
-        .filter(|request| request["type"] == "comm.apply")
-        .map(|request| request["params"]["dry_run"] != json!(true))
-        .collect();
     assert_eq!(
-        writes,
-        [false, true],
-        "the save wrote to the runtime once, after a question that writes nothing"
+        runtime.count("comm.apply"),
+        1,
+        "the save wrote to the runtime once"
     );
 }

@@ -9,7 +9,6 @@ use trust_runtime::bundle_builder::device_variables::{own_file, ProjectNames};
 use trust_runtime::opcua::CLIENT_DECLARATIONS;
 
 use super::{Choice, Refused, Saved};
-use crate::actions::write::Writes;
 use crate::browse::run::BrowsedNode;
 use crate::browse::{twincat, used};
 use crate::session::Session;
@@ -18,10 +17,6 @@ use crate::view::types::ItemId;
 
 pub(super) fn save(session: &Session, choice: &Choice<'_>) -> Result<Saved, Refused> {
     let folder = choice.program()?;
-    let writes = Writes::Project {
-        folder: folder.to_owned(),
-        copy: None,
-    };
     let before = used::of(&choice.resolved);
     let mut taken: BTreeSet<String> = choice
         .runtime
@@ -59,7 +54,7 @@ pub(super) fn save(session: &Session, choice: &Choice<'_>) -> Result<Saved, Refu
         .filter(|used| choice.remove.contains(&used.key))
         .map(|used| used.variable.unwrap_or(used.source))
         .collect();
-    let item = if let Some(connection) = choice.known() {
+    let (item, written) = if let Some(connection) = choice.known() {
         let mut points: Vec<Value> = connection
             .params
             .get("points")
@@ -76,13 +71,17 @@ pub(super) fn save(session: &Session, choice: &Choice<'_>) -> Result<Saved, Refu
         if points.is_empty() {
             return Err(Refused::Last);
         }
-        choice.edit(&writes, connection, |params| {
+        let written = choice.edit(&choice.writes, connection, |params| {
             params.insert("points".to_owned(), Value::Array(points));
+            if connection.disabled {
+                // Who chooses its variables uses it, as with a TwinCAT controller.
+                params.insert("enabled".to_owned(), json!(true));
+            }
         })?;
-        Some(connection.id.clone())
+        (Some(connection.id.clone()), written)
     } else {
-        choice.apply(
-            &writes,
+        let written = choice.apply(
+            &choice.writes,
             &json!({
                 "protocol": choice.resolved.protocol,
                 "action": "add",
@@ -98,18 +97,19 @@ pub(super) fn save(session: &Session, choice: &Choice<'_>) -> Result<Saved, Refu
             .iter()
             .filter(|connection| connection.protocol == choice.resolved.protocol)
             .count();
-        topology::connection_id(
+        let item = topology::connection_id(
             choice.runtime.id.as_str(),
             &format!("{}:{place}", choice.resolved.protocol),
-        )
-        .map(ItemId)
+        );
+        (item.map(ItemId), written)
     };
     Ok(Saved {
         item,
         added,
         removed,
         declared: Some(declared),
-        copy: None,
+        program: written.changes_the_program(),
+        stored: written.stored,
     })
 }
 

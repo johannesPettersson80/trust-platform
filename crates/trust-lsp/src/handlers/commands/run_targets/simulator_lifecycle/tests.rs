@@ -83,7 +83,7 @@ fn a_simulator_runs_from_its_first_answer_on_and_is_watched() {
     assert_eq!(running["watchMs"], 2_500);
     let gone = step(&mut state, json!({"kind":"ended","sessionId":"first"}));
     let failure = json!({
-        "kind":"failed_spawn","message":"Simulator stopped during startup. Check the runtime port or target settings."
+        "kind":"failed_spawn","message":"The Simulator ended while it started. Its log says why."
     });
     assert_eq!(gone["result"], json!({"ok":false,"failure":failure}));
     assert_eq!(state["failure"], failure);
@@ -223,7 +223,7 @@ fn losing_a_session_during_start_differs_from_a_transient_io_failure() {
     assert_eq!(
         lost["result"]["failure"],
         json!({
-            "kind":"failed_spawn","message":"Simulator stopped during startup. Check the runtime port or target settings."
+            "kind":"failed_spawn","message":"The Simulator ended while it started. Its log says why."
         })
     );
     start(&mut state, "b");

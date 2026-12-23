@@ -27,8 +27,8 @@ This is the ADS client path. truST imports TwinCAT symbols and turns them into
 reviewed ST globals.
 
 1. Open [Devices & Connections](../communication-panel.md) and choose **Search for devices**. When
-   the controller answers, choose **Add** on it. Otherwise choose **Edit**, then the plus at the
-   runtime that will run the connection, then **TwinCAT controller**, and type its address.
+   the controller answers, choose **Add** on it. Otherwise choose **Add device** on the
+   runtime that will run the connection, then **Beckhoff TwinCAT**, and type its address.
 2. When the controller does not know your computer yet, sign in once as its administrator, and truST
    creates the route. **Create it on the controller instead** shows the steps by hand.
 3. Open **Choose variables** and pick the **ADS port**. Port `851` is the first PLC runtime, `852` the

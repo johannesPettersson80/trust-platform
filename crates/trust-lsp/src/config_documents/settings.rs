@@ -18,20 +18,29 @@ mod tree;
 #[cfg(test)]
 mod coverage;
 #[cfg(test)]
+mod effect_tests;
+#[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod value_tests;
+#[cfg(test)]
+mod wording;
 
 use std::path::PathBuf;
 
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use trust_devices::engine::{DevicesEngine, SCHEMA_VERSION};
+use trust_devices::in_use;
+use trust_devices::panes::forms::CatalogProtocol;
 use trust_devices::request::HostFacts;
 use trust_devices::settings::{SettingsOwner, SettingsScope};
 use trust_devices::undo::{self, Texts};
 use trust_devices::view::types::{Action, Confirm};
+use trust_runtime::bundle_builder::device_variables::change_variables;
 use trust_runtime::control::{with_declarations, write_project_files};
 
-use documents::Document;
+use documents::{Document, IO};
 use places::Section;
 use revision::{Moved, Revision};
 use tree::Node;
@@ -163,8 +172,8 @@ struct Answer {
     /// Whether the user can choose the folder of the package registry.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     choose_registry: bool,
-    /// The question before a save that stops a program. Such a save writes nothing unless it is
-    /// `confirmed`.
+    /// The question before a save that stops a program or does more than the user sees. Such a save writes
+    /// nothing unless it is `confirmed`.
     #[serde(skip_serializing_if = "Option::is_none")]
     asks: Option<Confirm>,
     /// The setting whose new value is the access token of a chip from now on, and the chip's address.
@@ -214,9 +223,7 @@ pub(crate) fn answer(devices: &DevicesEngine, request: &SettingsRequest) -> Valu
     let answered = devices
         .settings_scope(&request.session, request.item.as_deref())
         .and_then(|scope| match &scope.owner {
-            SettingsOwner::Chip { endpoint, model } => {
-                chip::perform(request, &scope, endpoint, model)
-            }
+            SettingsOwner::Chip { .. } => chip::perform(request, &scope),
             _ => perform(devices, request, &scope),
         });
     match answered {
@@ -250,6 +257,9 @@ fn perform(
     let mut saved = false;
     let mut undo = None;
     let mut renamed = None;
+    let mut asks = None;
+    let change = scope.a_change();
+    let mut used = scope.in_use.says(&change, scope.stores(&change));
     if request.mode != Mode::Open {
         let seen = Revision::named(request.revision.as_deref());
         let moved = seen.moved(&read, &request.changes);
@@ -282,16 +292,27 @@ fn perform(
         let edited = if request.changes.iter().any(waits) {
             Err(Vec::new())
         } else {
-            edit(&mut documents, &request.changes)
+            edit(&mut documents, &request.changes, request.mode == Mode::Save)
         };
+        if let Ok(files) = &edited {
+            asks = question(&documents, files).filter(|_| !request.confirmed);
+        }
+        // The program declares the variables that a device's values and a client's points name.
+        let edited = edited.map(|files| with_declarations(&project, files));
+        let change = change_of(
+            scope,
+            &documents,
+            request,
+            edited.as_deref().unwrap_or_default(),
+        );
+        let secret = request.changes.iter().any(|change| change.secret.is_some());
+        let mut stored = scope.stores(&change) && !secret;
         match edited {
             Err(refused) => problems.extend(refused),
-            Ok(files) if request.mode == Mode::Save => {
+            Ok(files) if request.mode == Mode::Save && asks.is_none() => {
                 if !documents.iter().all(Document::is_current) {
                     return Err(CHANGED_MEANWHILE.to_owned());
                 }
-                // The program declares the variables that a client's points name.
-                let files = with_declarations(&project, files);
                 let before = Texts::read(files.iter().map(|(path, _)| path.clone()));
                 write_project_files(&files)
                     .map_err(|reason| format!("The settings were not saved. {reason}"))?;
@@ -306,16 +327,32 @@ fn perform(
                     .and_then(|(item, place)| places::renamed(scope, item, place, &after));
                 (documents, problems) = (after, found);
                 saved = true;
+                stored = stored
+                    && request.item.as_deref().is_some_and(|item| {
+                        let saved_as = renamed
+                            .as_ref()
+                            .map_or(item, |(_, renamed)| renamed.as_str());
+                        devices.store_in_copy(&request.session, item, saved_as, &request.host)
+                    });
             }
             Ok(_) => {}
         }
+        used = scope.in_use.says(&change, stored);
     }
+    let (effect, next) = used;
     let revision = if saved { revision(&documents) } else { read };
     let (scope, item) = match &renamed {
         Some((scope, item)) => (scope, Some(item.clone())),
         None => (scope, None),
     };
     let shown = show(scope, &documents, &revision);
+    // A saved change is on disk now, and nothing waits any more.
+    let waiting = if saved {
+        &[]
+    } else {
+        request.changes.as_slice()
+    };
+    tell_mistakes(&mut problems, &documents, &shown.sections, waiting);
     for problem in &mut problems {
         problem.name_it(&shown.sections);
     }
@@ -324,13 +361,48 @@ fn perform(
         saved,
         item,
         undo,
-        next: if saved {
-            scope.next.iter().cloned().collect()
-        } else {
-            Vec::new()
-        },
+        effect,
+        next: next.filter(|_| saved).into_iter().collect(),
+        asks,
         ..shown
     })
+}
+
+/// What the user's changes are, as far as it decides when they are used (specification 25 §5.9). `files` are
+/// what the save writes, with the declarations of the program.
+fn change_of(
+    scope: &SettingsScope,
+    documents: &[Document],
+    request: &SettingsRequest,
+    files: &[(PathBuf, Option<String>)],
+) -> in_use::Change {
+    let mut change = scope.a_change();
+    if scope.owner == SettingsOwner::Runtime && !request.changes.is_empty() {
+        change = in_use::Change::default();
+        let sections = places::sections(scope, documents);
+        for one in &request.changes {
+            if one.document != places::RUNTIME {
+                change.add_device();
+                continue;
+            }
+            let path: Vec<String> = serde_json::from_str(&one.id).unwrap_or_default();
+            let path: Vec<&str> = path.iter().map(String::as_str).collect();
+            let mut own = sections
+                .iter()
+                .filter(|section| section.document == one.document);
+            let section = own.find(|section| Node::find(&section.nodes, &one.id).is_some());
+            change.add_setting(&path, section.map_or("", |section| section.title.as_str()));
+        }
+    }
+    change.with_variables(change_variables(files))
+}
+
+/// The question before `files`, the new texts of `documents`, are saved: a new value of a device can go to
+/// other devices too (specification 25 §5.14).
+fn question(documents: &[Document], files: &[(PathBuf, Option<String>)]) -> Option<Confirm> {
+    let io = documents.iter().find(|document| document.name == IO)?;
+    let (_, text) = files.iter().find(|(path, _)| *path == io.path)?;
+    trust_devices::exchange::question(io.stored(), text.as_deref()?)
 }
 
 /// The file was written by someone else between two requests.
@@ -348,7 +420,7 @@ fn show(scope: &SettingsScope, documents: &[Document], revision: &Revision) -> A
             SettingsOwner::Chip { .. } => "chip",
             SettingsOwner::Connection { .. } => "connection",
         },
-        effect: scope.effect.clone(),
+        effect: scope.in_use.says(&scope.a_change(), false).0,
         revision: revision.text(),
         sections: places::sections(scope, documents),
         problems: Vec::new(),
@@ -361,6 +433,14 @@ fn show(scope: &SettingsScope, documents: &[Document], revision: &Revision) -> A
         asks: None,
         new_token: None,
     }
+}
+
+/// The form that adds such a connection as `scope` is of.
+fn own_form(scope: &SettingsScope) -> Option<&CatalogProtocol> {
+    let SettingsOwner::Connection { protocol, .. } = &scope.owner else {
+        return None;
+    };
+    scope.catalog.as_ref()?.protocol(protocol)
 }
 
 /// The files of `scope`. One that cannot be read is a problem of its own and hides no other.
@@ -377,7 +457,7 @@ fn open(
             continue;
         }
         match Document::open(project, name, registry) {
-            Ok(document) => documents.push(document),
+            Ok(document) => documents.push(document.starting_as(own_form(scope))),
             Err(text) => problems.push(Problem {
                 document: name.to_owned(),
                 id: None,
@@ -386,6 +466,41 @@ fn open(
         }
     }
     (documents, problems)
+}
+
+/// Tells the mistake of a file as it stands at its setting in `sections` (specification 25 §5.10). The changes that
+/// wait to be saved have made it right when their file has no problem, and a change that is refused itself comes
+/// first.
+fn tell_mistakes(
+    problems: &mut Vec<Problem>,
+    documents: &[Document],
+    sections: &[Section],
+    waiting: &[Change],
+) {
+    let waiting: Vec<&Change> = waiting.iter().collect();
+    for document in documents {
+        let own = |problem: &Problem| problem.document == document.name;
+        let changed = waiting
+            .iter()
+            .any(|change| change.document == document.name);
+        let told = problems
+            .iter()
+            .any(|problem| own(problem) && problem.id.is_some());
+        if told || (changed && !problems.iter().any(own)) {
+            continue;
+        }
+        let shown = |mistake: &Problem| {
+            let mut of_file = sections
+                .iter()
+                .filter(|section| section.document == document.name);
+            let id = mistake.id.as_deref().unwrap_or_default();
+            of_file.any(|section| Node::find(&section.nodes, id).is_some())
+        };
+        if let Some(mistake) = document.mistake(&waiting).filter(shown) {
+            problems.retain(|problem| !own(problem));
+            problems.push(mistake);
+        }
+    }
 }
 
 /// Identifies the texts that a user's changes were made on.
@@ -397,11 +512,12 @@ fn revision(documents: &[Document]) -> Revision {
     revision
 }
 
-/// Makes `changes` in the documents and answers the files with their new texts. Every file is
-/// checked, so that one save shows every refusal at once.
+/// Makes `changes` in the documents, to save them (`saving`) or only to show them, and answers the
+/// files with their new texts. Every file is checked, so that one save shows every refusal at once.
 fn edit(
     documents: &mut [Document],
     changes: &[Change],
+    saving: bool,
 ) -> Result<Vec<(PathBuf, Option<String>)>, Vec<Problem>> {
     let mut files = Vec::new();
     let mut problems = Vec::new();
@@ -424,7 +540,9 @@ fn edit(
         if own.is_empty() {
             continue;
         }
-        let edited = document.apply(&own).and_then(|()| document.edited(&own));
+        let edited = document
+            .apply(&own, saving)
+            .and_then(|()| document.edited(&own));
         match edited {
             Ok(Some(text)) => files.push((document.path.clone(), Some(text))),
             Ok(None) => {}

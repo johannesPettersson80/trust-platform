@@ -1,37 +1,48 @@
-//! The runtime actions that the panel's `act` performs (specification 25 §5.14): Identify, Remove,
-//! `Runtime you already have`, `Runtime on this computer` and Adopt. Each one decodes its payload, applies the
+//! The runtime actions that the panel's `act` performs (specification 25 §5.14): Identify, Remove, Trust
+//! and Add, on this computer or on another device. Each one decodes its payload, applies the
 //! rules of specification 25 and answers the notice, the host effects and what to refresh next.
 //! Connect and the lifecycle of a managed runtime are the extension's own, by the way that the side
 //! panel has too.
 
 use serde_json::{json, Value};
+use trust_runtime::computer_install::facts::other_system;
 use trust_runtime::config::fleet_manifest::validate_runtime_name;
+use trust_runtime::search::project_choices::Computer;
+use trust_runtime::search::ssh_identification;
 use trust_runtime_client::{known_runtimes, AuthFailure, TargetProbe, UnknownCertificate};
 
 use super::computers;
+use super::config;
 use super::effects;
 use super::fleet::Fleet;
 use super::reach::{self, reach, Reached};
 use super::write;
 use crate::address;
+use crate::panes::forms::{
+    DeviceAt, FormRequest, RuntimeSetup, ADDRESS, HERE, LABEL, NAME, TOKEN, WHERE,
+};
 use crate::request::ActRequest;
 use crate::session::Session;
+use crate::texts::buttons::{ADD_ANYWAY, OPEN_GUIDE, TRUST_RUNTIME};
+use crate::texts::computers as computer_texts;
 use crate::texts::forms as form_texts;
 use crate::texts::graph as texts;
 use crate::texts::story;
 use crate::topology;
-use crate::view::lifecycle::{start_managed, IDENTIFY_SECONDS};
+use crate::view::lifecycle::IDENTIFY_SECONDS;
 use crate::view::runtimes;
-use crate::view::types::{ActReply, Action, Emphasis, ItemId, Notice, Op, Refresh, Tone};
+use crate::view::types::{
+    ActReply, Action, Emphasis, HostEffect, ItemId, Notice, Op, Refresh, Tone,
+};
 
 /// The reached state that makes a managed Start a success (specification 25:292-294).
 const RUNNING: &str = "running";
 /// The reached state that makes a managed Stop a success (specification 25:292-294).
 const STOPPED: &str = "stopped";
-/// The extension sent no path of `trust-runtime` (`host.runtime_executable`).
-const NO_TOOLS: &str = "The trust-runtime executable was not found; set trust.runtime.cli.path.";
-/// `Add a runtime` without an open workspace folder.
-const ADD_LOCAL_NO_WORKSPACE: &str = "Open a workspace folder to add a runtime.";
+/// What a new runtime of this computer starts with: inputs and outputs without hardware.
+const TEMPLATE: &str = "simulate";
+/// The page of the guide that says how truST gets onto a computer by its own installer.
+const INSTALLATION_GUIDE: &str = "start/installation/#another-windows-computer-or-mac";
 
 /// `runtime.remove`: takes a runtime that the user added by its address off the canvas. Nothing
 /// is sent to it.
@@ -81,7 +92,7 @@ pub(crate) fn identify(session: &Session, request: &ActRequest) -> ActReply {
         return super::error(&pane, form_texts::NO_RUNTIME);
     };
     let Some(runtime) = session.runtime(&id) else {
-        return super::error(&pane, &form_texts::runtime_not_shown(&id));
+        return super::error(&pane, form_texts::RUNTIME_NOT_SHOWN);
     };
     let endpoint = runtime
         .control_endpoint
@@ -114,102 +125,270 @@ pub(crate) fn identify(session: &Session, request: &ActRequest) -> ActReply {
     }
 }
 
-/// `runtime.add_host`: asks the runtime at the typed address and shows it on the canvas
-/// (specification 25 §5.2). A form that takes an address and says nothing is no help when it holds
-/// a typing error, so the answer decides: a runtime that wants its token gets the reason beside
-/// that field, and where nothing answers the form stays open and offers `Add it anyway`, as a
-/// machine may be switched off now.
+/// `runtime.add`: one more runtime on the canvas (specification 25 §5.2). On this computer it is
+/// created. On another device truST finds out what is there: a runtime goes on the canvas, a computer
+/// without one gets the form that installs truST on it, and of anything else the answer says what is
+/// wrong and what to do.
 #[must_use]
-pub(crate) fn add_host(request: &ActRequest) -> ActReply {
-    let pane = super::pane(request);
-    let typed = request
-        .values
-        .get("endpoint")
-        .and_then(Value::as_str)
-        .unwrap_or_default();
-    let known = &request.host.settings.additional_endpoints;
-    if let Some(endpoint) = reach::shown_already(typed, known) {
-        if let Err(reason) = computers::keep_runtime(request, endpoint) {
-            return super::error(&pane, &reason);
-        }
-        let item = ItemId(topology::settled_id(&runtimes::endpoint_key(endpoint)));
-        let notice = super::notice(
-            Tone::Neutral,
-            &format!("inspector:{}", item.as_str()),
-            texts::runtime_already_shown(&shown(endpoint)),
-        );
-        return super::reply(
-            true,
-            Some(notice),
-            vec![effects::select(item)],
-            true,
-            Refresh::Now,
-        );
+pub(crate) fn add(session: &Session, request: &ActRequest, fleet: &dyn Fleet) -> ActReply {
+    if super::typed(request, WHERE).as_deref() == Some(HERE) {
+        return create(session, request, fleet);
     }
-    let anyway = request.op.payload.get("anyway") == Some(&Value::Bool(true));
-    let trusted = trusted(&request.op.payload);
+    let payload = &request.op.payload;
+    let found = super::payload_text(payload, ADDRESS);
+    let typed = super::typed(request, ADDRESS);
+    let at = DeviceAt {
+        // The name that it was found under belongs to the address that it was found at.
+        label: named(request).or_else(|| {
+            super::payload_text(payload, LABEL)
+                .filter(|_| typed.is_none() || typed == found || found.is_none())
+        }),
+        computer: super::payload_text(payload, "computer"),
+        system: super::payload_text(payload, "system"),
+        endpoint: typed.or(found).unwrap_or_default(),
+    };
+    let mut reply = join(session, request, &at);
+    // A card adds without a form; the form opens when the user has to say or decide more.
+    if !reply.ok && request.values.is_empty() && reply.form.is_none() {
+        reply.form = Some(config::setup_form(session, request, &at.form()));
+    }
+    reply
+}
+
+/// The name that the user gives the runtime, unlike the one that it was found under.
+fn named(request: &ActRequest) -> Option<String> {
+    let found = super::payload_text(&request.op.payload, LABEL);
+    super::typed(request, LABEL).filter(|name| found.as_ref() != Some(name))
+}
+
+/// Adds the runtime of the device `at`, or answers what is there instead.
+fn join(session: &Session, request: &ActRequest, at: &DeviceAt) -> ActReply {
+    let pane = super::pane(request);
+    let payload = &request.op.payload;
+    if let Some(endpoint) =
+        reach::shown_already(&at.endpoint, &request.host.settings.additional_endpoints)
+    {
+        // A computer whose runtime is on the canvas gets one more, where truST can install itself.
+        return match (&at.computer, at.system.as_deref()) {
+            (None, _) => on_the_canvas_already(endpoint),
+            (Some(_), Some(system)) if !system.eq_ignore_ascii_case("linux") => elsewhere_only(
+                &pane,
+                computer_texts::NO_SECOND_FROM_HERE.to_owned(),
+                system,
+            ),
+            (Some(_), _) => installs(session, request, &pane, at, false),
+        };
+    }
+    let anyway = payload.get("anyway") == Some(&Value::Bool(true));
+    let trusted = trusted(payload);
     if let Some((endpoint, certificate)) = &trusted
         && let Err(reason) = record_certificate(endpoint, certificate)
     {
         return super::error(&pane, &reason);
     }
-    let token = super::typed(request, TOKEN_FIELD);
+    let token = super::typed(request, TOKEN);
     let reached = match &trusted {
         Some((endpoint, _)) => reach(endpoint, token.as_deref()),
-        None if anyway => reach::expected(typed).map(|endpoint| Reached {
+        None if anyway => reach::expected(&at.endpoint).map(|endpoint| Reached {
             endpoint,
             probe: TargetProbe::MissingEndpoint,
         }),
-        None => reach(typed, token.as_deref()),
+        None => reach(&at.endpoint, token.as_deref()),
     };
     let Some(Reached { endpoint, probe }) = reached else {
-        return super::field_error(&pane, "endpoint", form_texts::RUNTIME_ADDRESS_WRONG);
+        return super::field_error(&pane, ADDRESS, form_texts::RUNTIME_ADDRESS_WRONG);
     };
-    let item = ItemId(topology::settled_id(&runtimes::endpoint_key(&endpoint)));
-    if !anyway {
-        match probe {
-            TargetProbe::Reachable(_) => {}
-            TargetProbe::UnknownCertificate(certificate) => {
-                return asks_for_trust(request, &pane, &endpoint, certificate);
-            }
-            TargetProbe::AuthFailed(failure) => {
-                let reason = match failure {
-                    AuthFailure::Missing => form_texts::RUNTIME_WANTS_TOKEN,
-                    AuthFailure::Rejected => form_texts::RUNTIME_REFUSES_TOKEN,
-                };
-                return super::field_error(&pane, TOKEN_FIELD, reason);
-            }
-            TargetProbe::Unreachable | TargetProbe::MissingEndpoint => {
-                return nothing_answers(request, &pane, &endpoint);
-            }
+    let reported = match probe {
+        _ if anyway => None,
+        TargetProbe::Reachable(status) => super::payload_text(&status, "resource"),
+        TargetProbe::UnknownCertificate(certificate) => {
+            return asks_for_trust(request, &pane, &endpoint, certificate);
         }
+        TargetProbe::AuthFailed(failure) => {
+            let reason = match failure {
+                AuthFailure::Missing => form_texts::RUNTIME_WANTS_TOKEN,
+                AuthFailure::Rejected => form_texts::RUNTIME_REFUSES_TOKEN,
+            };
+            return super::field_error(&pane, TOKEN, reason);
+        }
+        TargetProbe::Unreachable | TargetProbe::MissingEndpoint => {
+            return no_runtime(session, request, at, &endpoint, &ssh_identification);
+        }
+    };
+    let at = DeviceAt {
+        label: at.label.clone().or(reported),
+        ..at.clone()
+    };
+    show(session, request, &pane, &at, endpoint, token.is_some())
+}
+
+/// The runtime at `endpoint` goes on the canvas, with the name that it was found under, or that it
+/// reports now: a Download can change what it reports. `token` says that the user typed one, which VS
+/// Code keeps.
+fn show(
+    session: &Session,
+    request: &ActRequest,
+    pane: &str,
+    at: &DeviceAt,
+    endpoint: String,
+    token: bool,
+) -> ActReply {
+    // Two runtimes may report one name; the user gives none twice (specification 25 §5.1).
+    if let Some(name) = named(request)
+        && session.runtimes().iter().any(|known| {
+            known.control_endpoint.as_deref() != Some(endpoint.as_str())
+                && known.base_name.eq_ignore_ascii_case(&name)
+        })
+    {
+        return super::field_error(pane, LABEL, &texts::runtime_name_taken(&name));
     }
     if let Err(reason) = computers::keep_runtime(request, &endpoint) {
-        return super::error(&pane, &reason);
+        return super::error(pane, &reason);
     }
+    let item = ItemId(topology::settled_id(&runtimes::endpoint_key(&endpoint)));
     let mut effects = Vec::new();
-    if token.is_some() {
-        effects.push(effects::store_secret(&endpoint, TOKEN_FIELD));
+    if token {
+        effects.push(effects::store_secret(&endpoint, TOKEN));
     }
-    if let Some(label) = &super::payload_text(&request.op.payload, "label") {
+    if let Some(label) = &at.label {
         effects.push(effects::store_label(&endpoint, label));
     }
+    let known = &request.host.settings.additional_endpoints;
     let endpoints: Vec<String> = known.iter().cloned().chain([endpoint]).collect();
     effects.push(effects::write_fleet_endpoints(&endpoints));
     effects.push(effects::select(item));
     super::reply(true, None, effects, true, Refresh::Now)
 }
 
-/// The form's field that takes a runtime's token.
-const TOKEN_FIELD: &str = "token";
+fn on_the_canvas_already(endpoint: &str) -> ActReply {
+    let item = ItemId(topology::settled_id(&runtimes::endpoint_key(endpoint)));
+    let notice = super::notice(
+        Tone::Neutral,
+        &format!("inspector:{}", item.as_str()),
+        texts::runtime_already_shown(&shown(endpoint)),
+    );
+    let effects = vec![effects::select(item)];
+    super::reply(true, Some(notice), effects, true, Refresh::Now)
+}
+
+/// No runtime answers at `endpoint`. truST looks whether it can sign in on the device and install
+/// itself: `identify` gives what the SSH server at an address says of itself. A port that the user
+/// typed may be the one of that server.
+pub(crate) fn no_runtime(
+    session: &Session,
+    request: &ActRequest,
+    at: &DeviceAt,
+    endpoint: &str,
+    identify: &dyn Fn(&str) -> Option<String>,
+) -> ActReply {
+    let pane = &super::pane(request);
+    if let Some(port) = endpoint.strip_prefix("serial://") {
+        return refused(
+            pane,
+            form_texts::no_runtime_on_port(port),
+            form_texts::NO_RUNTIME_ON_PORT_HELP,
+        );
+    }
+    let named_no_port = reach::only_a_host(&at.endpoint);
+    let help = if named_no_port {
+        form_texts::NOTHING_ANSWERS_HELP
+    } else {
+        form_texts::PORT_ANSWERS_NOT_HELP
+    };
+    let place = at.computer.as_ref().unwrap_or(&at.endpoint);
+    if Computer::at(place).is_ok_and(|computer| computers::is_this_computer(&computer)) {
+        return if named_no_port {
+            super::field_error(pane, ADDRESS, form_texts::ADDRESS_IS_THIS_COMPUTER)
+        } else {
+            nothing_answers(request, pane, endpoint, help)
+        };
+    }
+    match identify(&address::for_ssh(place)) {
+        // Its SSH server names the system: `SSH-2.0-OpenSSH_for_Windows_9.5`.
+        Some(line) if line.to_ascii_lowercase().contains("windows") => {
+            elsewhere_only(pane, form_texts::no_runtime_yet(&at.endpoint), "Windows")
+        }
+        Some(_) => installs(session, request, pane, at, true),
+        None => nothing_answers(request, pane, endpoint, help),
+    }
+}
+
+/// The form that installs truST on the computer `at`; `first` says that no runtime is there yet.
+fn installs(
+    session: &Session,
+    request: &ActRequest,
+    pane: &str,
+    at: &DeviceAt,
+    first: bool,
+) -> ActReply {
+    if request.project.is_none() {
+        return super::error(pane, computer_texts::NO_PROJECT);
+    }
+    let computer = match Computer::at(at.computer.as_ref().unwrap_or(&at.endpoint)) {
+        Ok(computer) => computer.address,
+        Err(reason) => return super::field_error(pane, ADDRESS, &reason),
+    };
+    let form = FormRequest {
+        setup: Some(RuntimeSetup::Install),
+        computer: Some(computer),
+        ..FormRequest::default()
+    };
+    let form = config::setup_form(session, request, &form);
+    let notice = first.then(|| {
+        super::notice_line(
+            Tone::Neutral,
+            &format!("form:{}", form.id),
+            form_texts::no_runtime_yet(&at.endpoint),
+            Some(form_texts::INSTALLS_ITSELF.to_owned()),
+        )
+    });
+    ActReply {
+        form: Some(form),
+        ..super::reply(true, notice, Vec::new(), false, Refresh::None)
+    }
+}
+
+/// Nothing is added: `what` is wrong, and `help` says what the user does about it.
+fn refused(pane: &str, what: String, help: &str) -> ActReply {
+    let notice = super::notice_line(Tone::Error, pane, what, Some(help.to_owned()));
+    super::reply(false, Some(notice), Vec::new(), false, Refresh::None)
+}
+
+/// A computer with this `system` gets its runtimes only from truST's own installer there: `what` cannot be
+/// done from here, and the guide shows how it is done.
+fn elsewhere_only(pane: &str, what: String, system: &str) -> ActReply {
+    let mut reply = refused(pane, what, &other_system(system));
+    if let Some(notice) = &mut reply.notice {
+        notice.actions = vec![guide()];
+    }
+    reply
+}
+
+/// Opens the guide where it says how truST is installed on a computer itself.
+pub(crate) fn guide() -> Action {
+    Action {
+        id: "open_guide".to_owned(),
+        label: OPEN_GUIDE.to_owned(),
+        enabled: true,
+        reason: None,
+        emphasis: Emphasis::Secondary,
+        confirm: None,
+        op: Op::Host {
+            effect: HostEffect::OpenGuide {
+                page: INSTALLATION_GUIDE.to_owned(),
+            },
+        },
+    }
+}
 
 /// An endpoint as the user types it: without the scheme, which the panel finds out.
 fn shown(endpoint: &str) -> String {
     address::host_and_port(endpoint).unwrap_or_else(|| endpoint.to_owned())
 }
 
-/// Nothing answered at the address: the form stays open, with the reason and the way on.
-fn nothing_answers(request: &ActRequest, pane: &str, endpoint: &str) -> ActReply {
+/// Nothing answered at the address: the form stays open, with the reason and the way on, as a device
+/// may be switched off now.
+fn nothing_answers(request: &ActRequest, pane: &str, endpoint: &str, help: &str) -> ActReply {
     let mut payload = request.op.payload.clone();
     payload["anyway"] = Value::Bool(true);
     way_on(
@@ -217,9 +396,9 @@ fn nothing_answers(request: &ActRequest, pane: &str, endpoint: &str) -> ActReply
             Tone::Warning,
             pane,
             texts::nothing_answers(&shown(endpoint)),
-            Some(form_texts::NOTHING_ANSWERS_HELP.to_owned()),
+            Some(help.to_owned()),
         ),
-        ("add_anyway", form_texts::ADD_ANYWAY, Emphasis::Secondary),
+        ("add_anyway", ADD_ANYWAY, Emphasis::Secondary),
         payload,
     )
 }
@@ -241,7 +420,7 @@ fn asks_for_trust(
             story::unknown_certificate(certificate.changed).to_owned(),
             Some(story::certificate_check(certificate)),
         ),
-        ("trust_certificate", texts::TRUST_RUNTIME, Emphasis::Primary),
+        ("trust_certificate", TRUST_RUNTIME, Emphasis::Primary),
         payload,
     )
 }
@@ -260,7 +439,7 @@ fn way_on(
         emphasis,
         confirm: None,
         op: Op::Rust {
-            action: "runtime.add_host".to_owned(),
+            action: "runtime.add".to_owned(),
             payload,
         },
     }];
@@ -301,69 +480,43 @@ pub(crate) fn trust(request: &ActRequest) -> ActReply {
     }
 }
 
-/// `runtime.add_local`: checks the name with the fleet's own rule and scaffolds the runtime.
-#[must_use]
-pub(crate) fn add_local(session: &Session, request: &ActRequest, fleet: &dyn Fleet) -> ActReply {
+/// Creates a runtime on this computer: its name is checked with the fleet's own rule, and its folder
+/// goes into the project.
+fn create(session: &Session, request: &ActRequest, fleet: &dyn Fleet) -> ActReply {
     let pane = super::pane(request);
-    let name = request
-        .values
-        .get("name")
-        .and_then(Value::as_str)
-        .unwrap_or_default()
-        .trim();
-    if let Err(error) = validate_runtime_name(name) {
-        return super::field_error(&pane, "name", &error.to_string());
+    let name = super::typed(request, NAME).unwrap_or_default();
+    if validate_runtime_name(&name).is_err() {
+        return super::field_error(&pane, NAME, &form_texts::runtime_name_wrong(&name));
     }
     // Names are unique in Devices & Connections (specification 25 §5.1): no runtime that the panel
     // shows may have the new runtime's name, whatever the case of its letters.
     if session
         .runtimes()
         .iter()
-        .any(|known| known.base_name.eq_ignore_ascii_case(name))
+        .any(|known| known.base_name.eq_ignore_ascii_case(&name))
     {
-        return super::field_error(&pane, "name", &texts::runtime_name_taken(name));
+        return super::field_error(&pane, NAME, &texts::runtime_name_taken(&name));
     }
-    let template = if super::typed(request, "template").as_deref() == Some("empty") {
-        "empty"
-    } else {
-        "simulate"
-    };
     let Some(fleet_root) = request.project.as_deref() else {
-        return super::error(&pane, ADD_LOCAL_NO_WORKSPACE);
+        return super::error(&pane, form_texts::RUNTIME_NEEDS_PROJECT);
     };
     let Some(executable) = request.host.runtime_executable.as_deref() else {
-        return super::error(&pane, NO_TOOLS);
+        return super::error(&pane, form_texts::NO_TOOLS);
     };
-    match fleet.add(executable, fleet_root, name, template) {
+    match fleet.add(executable, fleet_root, &name, TEMPLATE) {
         Ok(answer) => {
-            let created = super::payload_text(&answer, "name").unwrap_or_else(|| name.to_owned());
+            let created = super::payload_text(&answer, "name").unwrap_or(name);
             let item = ItemId(topology::settled_id(&runtimes::managed_key(&created)));
-            let mut notice = super::notice(
+            // Its card offers the start.
+            let notice = super::notice(
                 Tone::Ok,
                 &format!("inspector:{}", item.as_str()),
                 texts::runtime_created(&created),
             );
-            notice.actions = vec![start_managed(&created)];
-            super::reply(
-                true,
-                Some(notice),
-                vec![effects::select(item)],
-                true,
-                Refresh::Now,
-            )
+            let effects = vec![effects::select(item)];
+            super::reply(true, Some(notice), effects, true, Refresh::Now)
         }
-        Err(message) => super::reply(
-            false,
-            Some(super::notice_line(
-                Tone::Error,
-                &pane,
-                texts::runtime_not_created(name),
-                Some(message),
-            )),
-            Vec::new(),
-            false,
-            Refresh::None,
-        ),
+        Err(message) => refused(&pane, texts::runtime_not_created(&name), &message),
     }
 }
 

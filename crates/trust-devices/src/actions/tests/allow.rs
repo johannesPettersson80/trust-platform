@@ -62,7 +62,7 @@ fn the_project_keeps_the_address_and_the_program_gets_it_at_once() {
     assert_eq!(notice.text, "Allowed.");
     assert_eq!(
         notice.detail.as_deref(),
-        Some("Line tries it again by itself.")
+        Some("The runtime line connects by itself with its next try.")
     );
     assert!(notice.actions.iter().any(|action| action.id == "undo"));
     let kept = std::fs::read_to_string(project.join("runtime.toml")).expect("runtime.toml");

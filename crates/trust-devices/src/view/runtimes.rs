@@ -23,11 +23,11 @@ use super::lifecycle::{self, Contact, Owner, Subject};
 use super::list;
 use super::refused;
 use super::slots;
+use super::states;
 use super::status::{ProgramState, RuntimeStatus};
 use super::story::{self, Trouble};
 use super::types::{
-    Action, Emphasis, EmptyHint, HoverCard, Inspector, ItemId, Look, Pill, Problem, Row, Runtime,
-    RuntimeIcon, Section, Tone,
+    Action, Emphasis, Inspector, ItemId, Pill, Problem, Row, Runtime, RuntimeIcon, Section, Tone,
 };
 use super::updating;
 use crate::address;
@@ -35,6 +35,7 @@ use crate::controller::{names, Transition};
 use crate::gather::Reach;
 use crate::inputs::Facts;
 use crate::request::RunMode;
+use crate::texts::cards;
 use crate::texts::graph as texts;
 use crate::texts::states as words;
 use crate::texts::story as sentences;
@@ -45,14 +46,19 @@ use crate::topology::{self, ManagedState, RuntimeOrigin, SimulatorState, Topolog
 pub(crate) struct Place<'a> {
     /// The heading of its computer.
     pub(crate) computer: &'a str,
-    /// What the computer is, such as `Raspberry Pi 5` or `ESP32-C6`.
-    pub(crate) hardware: Option<&'a str>,
+    /// The identity of its computer.
+    pub(crate) item: &'a ItemId,
+    /// Whether its computer is a chip.
+    pub(crate) chip: bool,
     /// The container it runs in.
     pub(crate) container: Option<&'a str>,
-    /// Whether that container is drawn as a frame; otherwise it is a chip on the card.
-    pub(crate) container_framed: bool,
     /// The address of its computer, unless that is this one.
     pub(crate) site: Option<&'a str>,
+    /// Whether it runs on the computer that the user sits at.
+    pub(crate) here: bool,
+    /// The operating system of its computer, such as `windows`; empty while nobody knows it, and for a
+    /// chip.
+    pub(crate) system: &'a str,
     /// The names that another runtime of the panel has too.
     pub(crate) shared: &'a SharedNames,
 }
@@ -70,7 +76,7 @@ impl SharedNames {
         let mut seen: Vec<String> = Vec::new();
         let mut shared: Vec<String> = Vec::new();
         for runtime in topology.hosts.iter().flat_map(topology::Host::all_runtimes) {
-            let name = display_name(runtime, owner(runtime, facts)).to_lowercase();
+            let name = name(runtime, facts).to_lowercase();
             if !seen.contains(&name) {
                 seen.push(name);
             } else if !shared.contains(&name) {
@@ -132,14 +138,7 @@ pub(crate) fn card_for(
 ) -> Runtime {
     let id = ItemId(runtime.id.clone());
     let (contact, endpoint) = contact(runtime, owner, facts);
-    // The project's configuration that stands for the run target has the name the user gave it.
-    let label = endpoint
-        .as_deref()
-        .filter(|_| runtime.origin == RuntimeOrigin::Configured && owner == Owner::Session)
-        .and_then(|endpoint| facts.labels.get(endpoint))
-        .map(|label| label.trim())
-        .filter(|label| !label.is_empty());
-    let base_name = label.map_or_else(|| display_name(runtime, owner), str::to_owned);
+    let base_name = called(runtime, owner, endpoint.as_deref(), facts);
     let name = place.shared.shown(&base_name, owner, endpoint.as_deref());
     let answered = matches!(contact, Contact::Answered(_));
     let folder = folder(runtime, facts, endpoint.as_deref());
@@ -156,7 +155,11 @@ pub(crate) fn card_for(
             facts,
         )
     };
-    let state = state(&subject);
+    let mut state = state(&subject);
+    if owner == Owner::Simulator && state.trouble.is_none() {
+        let what_it_is = sentences::simulator(subject.reaches_devices);
+        state.about.get_or_insert(what_it_is);
+    }
     let status = match contact {
         Contact::Answered(status) => Some(status),
         _ => None,
@@ -201,6 +204,7 @@ pub(crate) fn card_for(
             trouble,
             reason.as_deref(),
             address.as_deref(),
+            place.chip,
             silent_for.copied(),
             &actions,
         )
@@ -223,11 +227,7 @@ pub(crate) fn card_for(
             action.emphasis = Emphasis::Secondary;
         }
     }
-    // What stopped a program on a fault is read first, in the panel.
-    let next = match state.trouble {
-        Some(Trouble::Faulted) => None,
-        _ => next_step(&primary, problem.as_ref()),
-    };
+    let next = next_step(state.trouble, &primary, problem.as_ref());
     // What the problem offers is not offered a second time below it.
     if let Some(problem) = &problem {
         let offered = |action: &Action| problem.fix.iter().any(|fix| fix.id == action.id);
@@ -245,30 +245,21 @@ pub(crate) fn card_for(
         live: state.live,
     };
     let update = advice.as_ref().map(texts::update_advice);
+    // On this computer an address says nothing that the user needs.
+    let address = address.filter(|_| !place.here);
+    let elsewhere = endpoint.as_deref().filter(|_| !place.here);
     Runtime {
         list: list::runtime_cells(&list::RuntimeCells {
             name: &name,
             state: &state.word,
             address: address.as_deref(),
-            kind: kind_word(icon),
             computer: place.computer,
             detail: &detail,
             version: status.and_then(|status| status.version.as_deref()),
             platform: status.and_then(|status| status.platform.as_deref()),
         }),
-        hover: HoverCard {
-            title: name.clone(),
-            rows: hover_rows(runtime, &state, speed, address.as_deref(), place, &detail),
-        },
         inspector: Inspector {
-            breadcrumb: texts::breadcrumb(texts::KIND_RUNTIME),
-            kind: sentences::runtime_kind(
-                icon,
-                place
-                    .hardware
-                    .filter(|_| icon == RuntimeIcon::Chip)
-                    .unwrap_or(place.computer),
-            ),
+            kind: texts::RUNTIME_KIND.to_owned(),
             title: name.clone(),
             health: Some(pill.clone()),
             about: state.about.map(str::to_owned),
@@ -283,19 +274,14 @@ pub(crate) fn card_for(
             secondary,
             sections: vec![Section {
                 heading: None,
-                rows: inspector_rows(speed, endpoint.as_deref(), place, icon, status),
+                rows: inspector_rows(speed, elsewhere, place, status),
             }],
-            edit: None,
             settings: false,
             activity: false,
         },
         context_menu: lifecycle::context_menu(&subject, runtime.run_target),
         slot: slots::of_runtime(&id, &name),
-        empty_hint: empty_hint(runtime, owner, state.running, facts),
-        sub: (owner == Owner::Simulator).then(|| texts::NO_HARDWARE_NEEDED.to_owned()),
-        container_chip: named_container(place)
-            .filter(|_| !place.container_framed)
-            .map(str::to_owned),
+        sub: sub(owner, place, subject.reaches_devices),
         cycle: status
             .and_then(|status| status.cycle_last_ms)
             .filter(|_| state.live)
@@ -310,13 +296,16 @@ pub(crate) fn card_for(
         control_endpoint: endpoint,
         answers: answered,
         runs_copy: folder.is_some() && owner == Owner::Session,
-        mistake: mistake.map(|mistake| sentences::mistake_in(&mistake.file, None)),
+        mistake: mistake.map(|mistake| {
+            sentences::mistake_in(&mistake.file, None, refused::is_missing(&mistake.message))
+        }),
         restart_to_apply: runtime.restart_to_apply,
         folder,
+        system: place.system.to_ascii_lowercase(),
         run_target: runtime.run_target,
-        look: state.look,
         connections: Vec::new(),
         branches: Vec::new(),
+        built_in: Vec::new(),
         services: Vec::new(),
         next,
         dimmed: false,
@@ -324,10 +313,30 @@ pub(crate) fn card_for(
     }
 }
 
-/// The one step that comes next, out of everything that the panel of a runtime offers. A step that
-/// asks or tells something first, such as the certificate to compare, is taken in the panel.
-fn next_step(primary: &[Action], problem: Option<&Problem>) -> Option<Action> {
-    const STEPS: [&str; 10] = [
+/// What stands under the name: what the simulator is for, or that it `reaches_devices` of the
+/// project, and the container of a runtime in one. The frame around the card says where it runs.
+fn sub(owner: Owner<'_>, place: Place<'_>, reaches_devices: bool) -> Option<String> {
+    if owner == Owner::Simulator {
+        let hardware = if reaches_devices {
+            texts::REACHES_REAL_DEVICES
+        } else {
+            texts::TRY_YOUR_PROGRAM
+        };
+        return Some(hardware.to_owned());
+    }
+    named_container(place).map(texts::in_container)
+}
+
+/// The button of the state on the card, out of everything that the panel of a runtime offers: what
+/// helps, the start of its program, or the stop of one that runs (specification 25 §5.5). Where it
+/// cannot be used now it is there too, grey, and says why. A certificate is compared in the panel, and
+/// a runtime that does not answer is asked again by itself.
+fn next_step(
+    trouble: Option<Trouble>,
+    primary: &[Action],
+    problem: Option<&Problem>,
+) -> Option<Action> {
+    const FIRST: [&str; 10] = [
         "set_auth_token",
         "use_port",
         "open_file",
@@ -339,21 +348,32 @@ fn next_step(primary: &[Action], problem: Option<&Problem>) -> Option<Action> {
         "add",
         "enter_address",
     ];
-    let offered = || {
-        primary
-            .iter()
-            .chain(problem.into_iter().flat_map(|problem| &problem.fix))
+    const AFTER_A_FAULT: [&str; 3] = ["restart", "program_start", "start"];
+    const WHILE_IT_RUNS: [&str; 2] = ["stop", "program_stop"];
+    const GREY: [&str; 7] = [
+        "start",
+        "stop",
+        "restart",
+        "program_start",
+        "program_stop",
+        "program_resume",
+        "transfer",
+    ];
+    let all = || {
+        let fixes = problem.into_iter().flat_map(|problem| &problem.fix);
+        primary.iter().chain(fixes)
     };
-    STEPS
-        .iter()
-        .find_map(|step| {
-            offered().find(|action| {
-                action.id == *step
-                    && action.enabled
-                    && action.emphasis == Emphasis::Primary
-                    && action.confirm.is_none()
-            })
-        })
+    let offered = |id: &&str| all().find(|action| action.id == **id && action.enabled);
+    let next = if trouble == Some(Trouble::Faulted) {
+        AFTER_A_FAULT.iter().find_map(offered)
+    } else {
+        let mut first = FIRST.iter().filter_map(offered);
+        first
+            .find(|action| action.emphasis == Emphasis::Primary)
+            .or_else(|| WHILE_IT_RUNS.iter().find_map(offered))
+    };
+    let has_button = matches!(trouble, None | Some(Trouble::Faulted | Trouble::NotStarted));
+    next.or_else(|| all().find(|action| has_button && GREY.contains(&action.id.as_str())))
         .cloned()
 }
 
@@ -390,6 +410,10 @@ fn subject_of<'a>(
             Owner::Session => None,
         },
         announced: runtime.origin == RuntimeOrigin::Discovered && runtime.announced.is_some(),
+        reaches_devices: runtime.endpoints.iter().any(|endpoint| {
+            (endpoint.still_runs || !endpoint.is_off())
+                && states::is_real(&endpoint.protocol, endpoint.params.as_ref())
+        }),
         site: None,
     }
 }
@@ -406,8 +430,8 @@ fn named_container(place: Place<'_>) -> Option<&str> {
 fn own_state(runtime: &topology::Runtime, facts: &Facts) -> State {
     let id = ItemId(runtime.id.clone());
     let owner = owner(runtime, facts);
-    let name = display_name(runtime, owner);
     let (contact, endpoint) = contact(runtime, owner, facts);
+    let name = called(runtime, owner, endpoint.as_deref(), facts);
     state(&subject_of(
         runtime,
         &id,
@@ -429,7 +453,41 @@ pub(crate) fn runs(runtime: &topology::Runtime, facts: &Facts) -> bool {
 /// claim neither (specification 25 §5.5).
 pub(crate) fn runs_known(runtime: &topology::Runtime, facts: &Facts) -> Option<bool> {
     let state = own_state(runtime, facts);
-    (state.look != Look::Pending).then_some(state.running)
+    state.proven.then_some(state.running)
+}
+
+/// Whether the runtime itself says nothing here: nothing answers, it asks for its token or shows a
+/// certificate that nobody trusts yet, or nobody has asked it. What is known of its devices then comes
+/// from another runtime or from an earlier answer.
+pub(crate) fn says_nothing(runtime: &topology::Runtime, facts: &Facts) -> bool {
+    let state = own_state(runtime, facts);
+    state.word == words::NOT_ASKED
+        || matches!(
+            state.trouble,
+            Some(
+                Trouble::Unreachable
+                    | Trouble::Unanswered
+                    | Trouble::TokenMissing
+                    | Trouble::TokenRejected
+                    | Trouble::UnknownCertificate(_)
+            )
+        )
+}
+
+/// Shows on the canvas which runtime is the run target, once there are two to tell apart
+/// (specification 25 §5.7).
+pub(crate) fn sign_run_target(computers: &mut [super::types::Computer]) {
+    let several = computers
+        .iter()
+        .map(|computer| computer.runtimes.len())
+        .sum::<usize>()
+        > 1;
+    for runtime in computers
+        .iter_mut()
+        .flat_map(|computer| &mut computer.runtimes)
+    {
+        runtime.run_target &= several;
+    }
 }
 
 /// The kind icon: the simulator, the truST firmware of a chip when the runtime reports a chip as
@@ -443,33 +501,6 @@ fn icon(owner: Owner<'_>, status: Option<&RuntimeStatus>) -> RuntimeIcon {
         (_, Some(_)) => RuntimeIcon::Chip,
         _ => RuntimeIcon::Computer,
     }
-}
-
-fn kind_word(icon: RuntimeIcon) -> &'static str {
-    match icon {
-        RuntimeIcon::Simulator => texts::RUNTIME_KIND_SIMULATOR,
-        RuntimeIcon::Computer => texts::RUNTIME_KIND_COMPUTER,
-        RuntimeIcon::Chip => texts::RUNTIME_KIND_CHIP,
-    }
-}
-
-/// `No devices yet` on a runtime without connections, said only where it is certain: on the
-/// simulator, and on a runtime whose state says that its program runs (`running`). A stopped
-/// runtime, and one whose state nothing proves, may have connections that show once it runs
-/// (specification 25 §5.12), and a file with a mistake may hold some that cannot be read.
-fn empty_hint(
-    runtime: &topology::Runtime,
-    owner: Owner<'_>,
-    running: bool,
-    facts: &Facts,
-) -> Option<EmptyHint> {
-    // Beside a run target the Simulator is only the way back to it.
-    let simulates = owner == Owner::Simulator && facts.mode == RunMode::Simulate;
-    let known = runtime.endpoints.is_empty() && runtime.problems.is_empty();
-    (known && (simulates || running)).then(|| EmptyHint {
-        title: texts::NO_DEVICES_YET.to_owned(),
-        text: texts::NO_DEVICES_HINT.to_owned(),
-    })
 }
 
 /// Who owns the runtime's process. The project's configured runtime is the simulator's while the
@@ -488,9 +519,33 @@ pub(crate) fn owner<'a>(runtime: &'a topology::Runtime, facts: &Facts) -> Owner<
     }
 }
 
-/// The name a runtime is shown with: `Simulator` for the simulator, whatever its Structured Text
+/// The name of `runtime` everywhere on the page (specification 25 §5.1).
+pub(crate) fn name(runtime: &topology::Runtime, facts: &Facts) -> String {
+    let owner = owner(runtime, facts);
+    let (_, endpoint) = contact(runtime, owner, facts);
+    called(runtime, owner, endpoint.as_deref(), facts)
+}
+
+/// What the runtime of `owner` at `endpoint` is called: by the name that the user gave it or that it had
+/// when it was added, which is kept by its address, else by its own. What a program calls its resource
+/// changes with every download, and the name of a card does not.
+fn called(
+    runtime: &topology::Runtime,
+    owner: Owner<'_>,
+    endpoint: Option<&str>,
+    facts: &Facts,
+) -> String {
+    let kept = endpoint
+        .filter(|_| owner == Owner::Session)
+        .and_then(|endpoint| facts.labels.get(endpoint))
+        .map(|label| label.trim())
+        .filter(|label| !label.is_empty());
+    kept.map_or_else(|| display_name(runtime, owner), str::to_owned)
+}
+
+/// The name that a runtime has itself: `Simulator` for the simulator, whatever its Structured Text
 /// resource is called (specification 25 §5.6), and `Runtime` for one without a name.
-pub(crate) fn display_name(runtime: &topology::Runtime, owner: Owner<'_>) -> String {
+fn display_name(runtime: &topology::Runtime, owner: Owner<'_>) -> String {
     if owner == Owner::Simulator {
         return texts::SIMULATOR.to_owned();
     }
@@ -654,8 +709,8 @@ pub(crate) struct State {
     pub(crate) tone: Tone,
     /// Whether its dot pulses: only while the runtime runs.
     pub(crate) live: bool,
-    /// Dashed while the state is not proven.
-    pub(crate) look: Look,
+    /// Whether the runtime itself says so.
+    pub(crate) proven: bool,
     /// Whether the program runs.
     pub(crate) running: bool,
     /// Whether the program was started: it runs, is held, or stopped on a fault.
@@ -672,7 +727,7 @@ impl State {
             word: word.to_owned(),
             tone,
             live: false,
-            look: Look::Normal,
+            proven: true,
             running: false,
             started: false,
             trouble: None,
@@ -680,10 +735,10 @@ impl State {
         }
     }
 
-    /// A state that nothing proves yet: dashed and never green.
+    /// A state that nothing proves yet: never green.
     fn pending(word: &str) -> Self {
         Self {
-            look: Look::Pending,
+            proven: false,
             ..Self::fixed(word, Tone::Neutral)
         }
     }
@@ -777,14 +832,14 @@ pub(crate) fn state(subject: &Subject<'_>) -> State {
                 SimulatorState::NotStarted if subject.failed_start.is_some() => {
                     State::fault(words::DID_NOT_START, Trouble::NotStarted)
                 }
-                SimulatorState::NotStarted => State {
-                    about: Some(if subject.simulates_another {
-                        sentences::SIMULATES_ANOTHER
-                    } else {
-                        sentences::SIMULATOR
-                    }),
-                    ..State::stopped()
-                },
+                SimulatorState::NotStarted => {
+                    let another = subject.simulates_another;
+                    let about = another.then_some(sentences::SIMULATES_ANOTHER);
+                    State {
+                        about,
+                        ..State::stopped()
+                    }
+                }
             };
         }
         Owner::Simulator | Owner::Session => {}
@@ -895,32 +950,35 @@ fn row(label: &str, value: impl Into<String>) -> Row {
         tone: None,
         wide: false,
         copy: None,
+        link: None,
     }
 }
 
-/// The address that reaches the runtime from elsewhere. A local control socket reaches it from
-/// this computer only, and is nothing that the user types or needs.
-fn address_row(endpoint: Option<&str>) -> Option<Row> {
-    let address = address::host_and_port(endpoint?)?;
+/// The address that reaches the runtime from elsewhere. What reaches it from this computer only is
+/// nothing that the user types or needs: a local control socket, and the loopback address of a
+/// runtime that runs `here`.
+fn address_row(endpoint: Option<&str>, here: bool) -> Option<Row> {
+    let endpoint = endpoint.filter(|endpoint| !(here && address::on_this_computer(endpoint)))?;
+    let address = address::host_and_port(endpoint)?;
     Some(Row {
         copy: Some(address.clone()),
         ..row(texts::ROW_ADDRESS, address)
     })
 }
 
-/// The facts below the tiles: where the runtime is reached, what its computer is, how fast it
-/// simulates, and what the user may do with it. The line under its name says where it runs.
+/// The facts below the tiles: where the runtime runs and is reached, how fast it simulates, and what
+/// the user may do with it.
 fn inspector_rows(
     speed: Option<&str>,
     endpoint: Option<&str>,
     place: Place<'_>,
-    icon: RuntimeIcon,
     status: Option<&RuntimeStatus>,
 ) -> Vec<Row> {
-    let mut rows: Vec<Row> = address_row(endpoint).into_iter().collect();
-    if let Some(hardware) = place.hardware.filter(|_| icon == RuntimeIcon::Computer) {
-        rows.push(row(texts::ROW_HARDWARE, hardware));
-    }
+    let mut rows = vec![Row {
+        link: Some(place.item.clone()),
+        ..row(cards::RUNS_ON, place.computer)
+    }];
+    rows.extend(address_row(endpoint, place.here));
     if let Some(speed) = speed {
         rows.push(row(texts::ROW_SPEED, speed));
     }
@@ -936,34 +994,6 @@ fn inspector_rows(
             texts::ROW_ACCESS,
             sentences::limited_access(role.as_str(), status.may_write),
         ));
-    }
-    rows
-}
-
-fn hover_rows(
-    runtime: &topology::Runtime,
-    state: &State,
-    speed: Option<&str>,
-    address: Option<&str>,
-    place: Place<'_>,
-    detail: &str,
-) -> Vec<Row> {
-    let mut rows = vec![row(texts::ROW_STATE, state.word.clone())];
-    if let Some(speed) = speed {
-        rows.push(row(texts::ROW_SPEED, speed));
-    }
-    if let Some(address) = address {
-        rows.push(row(texts::ROW_ADDRESS, address));
-    }
-    rows.push(row(
-        texts::ROW_CONNECTIONS,
-        runtime.endpoints.len().to_string(),
-    ));
-    if let Some(container) = named_container(place) {
-        rows.push(row(texts::ROW_CONTAINER, container));
-    }
-    if !detail.is_empty() {
-        rows.push(row(texts::ROW_DETAIL, detail));
     }
     rows
 }

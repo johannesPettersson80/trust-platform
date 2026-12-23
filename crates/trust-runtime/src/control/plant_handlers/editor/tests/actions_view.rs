@@ -739,24 +739,20 @@ fn the_view_groups_fields_and_summarizes_the_optional_settings() {
     );
     assert_eq!(view["startingState"]["kind"], json!("scalar"));
     assert_eq!(
-        view["stepText"],
-        json!("Plant step: 5 ms. Saving does not start or restart simulation.")
-    );
-    assert_eq!(
         view["summaries"]["actuator"],
-        json!("Range 0–100 · 3 configured settings")
+        json!("Range 0–100, 3 settings")
     );
     assert_eq!(
         view["summaries"]["signals"],
-        json!("1 scaling or offset value changed · 1 nonzero initial command · 5 ms plant step")
+        json!("1 scale or offset value, 1 command before the start, a step every 5 ms")
     );
     assert_eq!(
         view["summaries"]["realism"],
-        json!("3 configured effects · 2 enabled effects · Actuator 1 · Process 1 · Sensor 1")
+        json!("3 effects, 2 of them on")
     );
     assert_eq!(
         view["summaries"]["scenarios"],
-        json!("3 configured events · 2 included events · first at 1.5 s")
+        json!("3 events, 2 of them on, the first after 1.5 s")
     );
     assert_eq!(
         view["parameters"],
@@ -766,7 +762,39 @@ fn the_view_groups_fields_and_summarizes_the_optional_settings() {
     value["scenarioEvents"][0]["atMs"] = json!(-1);
     assert_eq!(
         run(&value, None).view["summaries"]["scenarios"],
-        json!("3 configured events · 2 included events · Correct event time in Scenarios")
+        json!("3 events, 2 of them on, one with a wrong time")
+    );
+}
+
+/// Specification 47 §6.2: a closed destination says that nothing is set instead of nothing, and a plant
+/// without a state says so instead of showing an empty list. Catches a default told in the makers' words.
+#[test]
+fn a_plant_without_optional_settings_says_so_in_plain_words() {
+    let mut value = saved_fopdt();
+    value["actuator"] = json!({});
+    value["uncertainties"] = json!([{"enabled": true, "target": "command"}]);
+    value["scenarioEvents"] = json!([]);
+    let summaries = run(&value, None).view["summaries"].clone();
+    assert_eq!(
+        summaries,
+        json!({
+            "actuator": "No limits: the plant gets the command as it is",
+            "signals": "The numbers of your program are used as they are",
+            "realism": "1 effect, on",
+            "scenarios": "Nothing happens by itself",
+        })
+    );
+    value["uncertainties"] = json!([]);
+    assert_eq!(
+        run(&value, None).view["summaries"]["realism"],
+        json!("Ideal: no noise and no faults")
+    );
+    value["model"] = json!("static_gain");
+    value["parameters"] = json!({"gain": 1});
+    value["initialState"] = json!([]);
+    assert_eq!(
+        run(&value, None).view["startingState"]["text"],
+        json!("Its output follows its input at once, so it has no starting value.")
     );
 }
 

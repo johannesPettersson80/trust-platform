@@ -147,20 +147,20 @@
       }
     },
     "add": [
-      "Add 1 variable",
-      "Add {count} variables"
+      "Adds 1 variable.",
+      "Adds {count} variables."
     ],
-    "both": "Add {add}, remove {remove}",
+    "both": "Adds {add}, removes {remove}.",
     "remove": [
-      "Remove 1 variable",
-      "Remove {count} variables"
+      "Removes 1 variable.",
+      "Removes {count} variables."
     ],
     "unchanged": "Tick something to use it, or untick it to stop using it."
   },
   "subtitle": "Boiler house",
   "title": "Choose variables",
   "write": {
-    "help": "For the variables that you tick now.",
-    "label": "The program may change them"
+    "help": "Without it, the program only reads the variables that you tick from now on.",
+    "label": "The program may also write them"
   }
 }

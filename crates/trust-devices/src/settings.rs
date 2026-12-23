@@ -6,10 +6,13 @@
 
 use std::path::PathBuf;
 
-use serde_json::json;
+use serde_json::{json, Value};
 use trust_runtime::io::link_protocol;
 
+use crate::actions::write;
+use crate::in_use::{Change, InUse};
 use crate::panes::forms::Catalog;
+use crate::request::HostFacts;
 use crate::session::{KnownChip, KnownConnection, KnownRuntime, Session};
 use crate::texts::chips as chip_texts;
 use crate::texts::forms::CANCEL;
@@ -30,11 +33,26 @@ pub struct SettingsScope {
     pub catalog: Option<Catalog>,
     /// Whether the simulator uses them.
     pub simulator: bool,
-    /// What uses the settings, and when.
-    pub effect: String,
-    /// What puts a saved change into use: `Restart` of a running program, or the `Download` to a
-    /// run target that runs a copy of the project.
-    pub next: Option<Action>,
+    /// Who puts a saved change to use, and how.
+    pub in_use: InUse,
+}
+
+impl SettingsScope {
+    /// What a change of these settings is while the user has not made one yet.
+    #[must_use]
+    pub fn a_change(&self) -> Change {
+        match &self.owner {
+            SettingsOwner::Connection { protocol, .. } => Change::of(protocol),
+            _ => Change::of_a_device(),
+        }
+    }
+
+    /// Whether a runtime that has a copy of the project takes `change` as soon as it is saved: that of one
+    /// connection. What else a runtime has goes to it with a download.
+    #[must_use]
+    pub fn stores(&self, change: &Change) -> bool {
+        matches!(self.owner, SettingsOwner::Connection { .. }) && self.in_use.stores(change)
+    }
 }
 
 /// What a scope belongs to.
@@ -51,6 +69,8 @@ pub enum SettingsOwner {
         endpoint: String,
         /// What it is, such as `ESP32-C6`.
         model: String,
+        /// The name of that runtime.
+        runtime: String,
     },
     /// One connection of a runtime: its own table and nothing else.
     Connection {
@@ -78,26 +98,18 @@ pub(crate) fn scope(session: &Session, item: Option<&str>) -> Result<SettingsSco
             folder: folder.to_owned(),
             catalog: None,
             simulator: false,
-            effect: texts::PROJECT_EFFECT.to_owned(),
-            next: None,
+            in_use: InUse::Always(texts::PROJECT_EFFECT.to_owned(), None),
         });
     };
     if let Some(runtime) = session.runtime(item) {
-        return of(runtime, runtime.name.clone(), SettingsOwner::Runtime);
+        // A chip whose project is elsewhere still tells its own settings.
+        return match session.chip_of(item) {
+            Some(chip) if runtime.folder.is_none() => Ok(of_chip(session, chip)),
+            _ => of(runtime, runtime.name.clone(), SettingsOwner::Runtime),
+        };
     }
     if let Some(chip) = session.chip(item) {
-        return Ok(SettingsScope {
-            owner: SettingsOwner::Chip {
-                endpoint: chip.endpoint.clone(),
-                model: chip.model.clone(),
-            },
-            title: chip.title.clone(),
-            folder: PathBuf::new(),
-            catalog: None,
-            simulator: false,
-            effect: chip_texts::EFFECT.to_owned(),
-            next: Some(restart(chip)),
-        });
+        return Ok(of_chip(session, chip));
     }
     let (runtime, connection) = session
         .runtimes()
@@ -113,6 +125,66 @@ pub(crate) fn scope(session: &Session, item: Option<&str>) -> Result<SettingsSco
     of(runtime, connection.name.clone(), owner)
 }
 
+fn of_chip(session: &Session, chip: &KnownChip) -> SettingsScope {
+    let runtime = session.runtime(chip.runtime.as_str());
+    SettingsScope {
+        owner: SettingsOwner::Chip {
+            endpoint: chip.endpoint.clone(),
+            model: chip.model.clone(),
+            runtime: runtime.map_or_else(|| chip.title.clone(), |runtime| runtime.name.clone()),
+        },
+        title: chip.title.clone(),
+        folder: PathBuf::new(),
+        catalog: None,
+        simulator: false,
+        in_use: InUse::Always(chip_texts::EFFECT.to_owned(), Some(restart(chip))),
+    }
+}
+
+/// The change that brings one saved connection into the run target that has a copy of the project too.
+pub(crate) struct IntoCopy {
+    folder: PathBuf,
+    endpoint: String,
+    protocol: String,
+    /// The connection in its file before the save, as the panel showed it.
+    instance_id: String,
+    shown: Value,
+}
+
+impl IntoCopy {
+    /// The change of the connection `item`; `None` where no run target has a copy that takes one.
+    pub(crate) fn of(session: &Session, item: &str) -> Option<Self> {
+        let mut runtimes = session.runtimes().iter();
+        let (runtime, connection) =
+            runtimes.find_map(|runtime| Some((runtime, runtime.connection(item)?)))?;
+        let folder = runtime.folder.clone()?;
+        let endpoint = write::copy_of(runtime, &folder)?.to_owned();
+        Some(Self {
+            folder,
+            endpoint,
+            protocol: connection.protocol.clone(),
+            instance_id: connection.instance_id.clone()?,
+            shown: Value::Object(connection.params_known.then(|| connection.params.clone())?),
+        })
+    }
+
+    /// Stores what the project's files hold now for the connection, which is `saved_as` from now on, and
+    /// says whether the run target took it: one that has other settings for it keeps them.
+    pub(crate) fn store(&self, saved_as: &str, host: &HostFacts) -> bool {
+        let Some(params) = topology::saved_settings(&self.folder, saved_as) else {
+            return false;
+        };
+        let change = json!({
+            "protocol": self.protocol,
+            "action": "edit",
+            "instance_id": self.instance_id,
+            "expected_params": self.shown,
+            "params": params,
+        });
+        write::store(host, &self.endpoint, &change)
+    }
+}
+
 /// Marks the items of `view` whose settings can be edited here, and leads each `Settings` to them.
 /// The settings of an item whose project is elsewhere stay in the form that asks its runtime.
 pub(crate) fn offer(session: &Session, view: &mut DevicesView) {
@@ -122,20 +194,20 @@ pub(crate) fn offer(session: &Session, view: &mut DevicesView) {
             continue;
         };
         computer.inspector.settings = true;
-        computer.inspector.primary.insert(0, open(&chip.id));
-        // Most people click the runtime's card, not the frame around it.
-        let on_card = Action {
-            id: "chip_settings".to_owned(),
-            label: chip_texts::CHIP_SETTINGS.to_owned(),
-            ..open(&chip.id)
-        };
+        // A chip has one card. Its `Settings` are those of the project that it runs; what the chip keeps
+        // itself stands beside them, or in their place when the project is elsewhere.
         let card = computer
             .runtimes
             .iter_mut()
-            .find(|runtime| runtime.id == chip.runtime);
+            .find(|runtime| runtime.id == chip.runtime && runtime.folder.is_some());
         if let Some(card) = card {
-            card.inspector.secondary.insert(0, on_card.clone());
-            card.context_menu.push(on_card);
+            let own = Action {
+                id: "chip_settings".to_owned(),
+                label: chip_texts::NETWORK_AND_NAME.to_owned(),
+                ..open(&chip.id)
+            };
+            card.inspector.secondary.insert(0, own.clone());
+            card.context_menu.push(own);
         }
     }
     for runtime in view
@@ -143,10 +215,9 @@ pub(crate) fn offer(session: &Session, view: &mut DevicesView) {
         .iter_mut()
         .flat_map(|computer| &mut computer.runtimes)
     {
-        if editable(&runtime.id) {
-            runtime.inspector.settings = true;
-            runtime.context_menu.push(open(&runtime.id));
-        }
+        // Without its project, the settings say where they are changed.
+        runtime.inspector.settings = true;
+        runtime.context_menu.push(open(&runtime.id));
         for connection in &mut runtime.connections {
             if editable(&connection.id) {
                 lead(&mut connection.inspector, &connection.id);
@@ -164,7 +235,15 @@ fn lead(inspector: &mut Inspector, item: &ItemId) {
     let mut led = false;
     for action in inspector.primary.iter_mut().chain(fixes) {
         if action.id == OPEN {
-            action.op = open(item).op;
+            // One that names the setting to correct opens at it.
+            if !matches!(
+                action.op,
+                Op::Ui {
+                    ui: UiOp::Settings { .. }
+                }
+            ) {
+                action.op = open(item).op;
+            }
             led = true;
         }
     }
@@ -175,10 +254,6 @@ fn lead(inspector: &mut Inspector, item: &ItemId) {
             .primary
             .insert(usize::from(first == Some(Emphasis::Primary)), open(item));
     }
-    // The settings have their own view, so the overview does not repeat them.
-    inspector
-        .sections
-        .retain(|section| section.heading.as_deref() != Some(texts::SETTINGS));
 }
 
 /// What puts the settings of a chip whose program is stopped into use.
@@ -232,39 +307,14 @@ fn of(
         .folder
         .clone()
         .ok_or_else(|| texts::project_elsewhere(&runtime.name))?;
-    let (effect, next) = in_use(runtime, None);
     Ok(SettingsScope {
         owner,
         title,
         folder,
         catalog: runtime.catalog.clone(),
         simulator: runtime.simulator,
-        effect,
-        next,
+        in_use: InUse::of(runtime),
     })
-}
-
-/// When `runtime` uses a change that was saved, and the button that makes it do so now. A run target
-/// that runs a copy of the project may have stored the change too, or say in `copy` why it did not.
-#[must_use]
-pub(crate) fn in_use(
-    runtime: &KnownRuntime,
-    copy: Option<&Result<(), String>>,
-) -> (String, Option<Action>) {
-    if let Some(Err(reason)) = copy {
-        let refused = crate::texts::forms::copy_refused(&runtime.name, reason);
-        return (refused, runtime.step("transfer"));
-    }
-    if runtime.runs_copy && copy.is_none() {
-        return (
-            texts::after_download(&runtime.name),
-            runtime.step("transfer"),
-        );
-    }
-    match runtime.step("restart") {
-        Some(restart) => (texts::after_restart(&runtime.name), Some(restart)),
-        None => (texts::at_start(&runtime.name), None),
-    }
 }
 
 /// Whether the entries of the client `protocol` are found by their name instead of their place.

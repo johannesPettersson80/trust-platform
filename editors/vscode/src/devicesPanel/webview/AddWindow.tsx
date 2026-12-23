@@ -1,6 +1,6 @@
-// The window that adds something to the plant (specification 25 §5.12): what was found around this
-// computer at the top, the kinds of runtimes, devices and systems below, and the short form of the
-// chosen one at the right.
+// The window that adds something to the plant (specification 25 §5.12 and §5.14): the runtime, the devices
+// and systems that a runtime uses, and what was found around this computer; the short form of the chosen one
+// stands at the right.
 
 import React from "react";
 import { ArrowLeft, LoaderCircle, MousePointerClick, Radar, Search, X } from "lucide-react";
@@ -9,17 +9,11 @@ import type { AddEntry } from "./addTypes";
 import { type Drafts, FormBody, type FormValues } from "./FormView";
 import type { Form, Notice, PendingAction } from "./formTypes";
 import { NoticeBox } from "./ItemPanel";
-import { Badge, computerLook, protocolLook, runtimeLook } from "./look";
+import { Badge, entryLook } from "./look";
 import type { MenuAt } from "./Menu";
 import { Found } from "./Shelf";
+import type { FoundCard } from "./shelfTypes";
 import type { Action, DevicesView } from "./types";
-
-function lookOf(entry: string): ReturnType<typeof protocolLook> {
-  if (entry.startsWith("chip.")) {
-    return computerLook(true);
-  }
-  return entry.startsWith("runtime.") ? runtimeLook("computer") : protocolLook(entry);
-}
 
 export function AddWindow({
   view,
@@ -71,7 +65,24 @@ export function AddWindow({
       ),
     }))
     .filter((group) => group.entries.length > 0);
+  // What cannot be added says why, and what helps.
+  const finds = view.shelf.cards.filter(
+    (card) =>
+      card.known === undefined &&
+      (card.add !== undefined || card.reason !== undefined) &&
+      (place === undefined || card.symbol.kind === "protocol") &&
+      `${card.title} ${card.what ?? ""} ${card.place ?? ""}`.toLowerCase().includes(needle),
+  );
+  // What was found stands first. While nothing is, the kinds do, and nothing changes its place under the
+  // user's hand when a search ends.
+  const [foundFirst] = React.useState(finds.length > 0);
   const choose = (entry: AddEntry) => {
+    if (entry.action.op.kind === "host") {
+      // VS Code goes on with it, so there is nothing to wait for here.
+      onAction(entry.action);
+      onClose();
+      return;
+    }
     setChosen(entry.protocol);
     onForm(undefined);
     onAction(forRuntime(entry.action, runtime));
@@ -88,6 +99,16 @@ export function AddWindow({
       onDismiss(notice);
     }
   };
+  const around = (
+    <Around
+      view={view}
+      heading={add.found_heading}
+      summary={place === undefined ? view.shelf.summary : undefined}
+      finds={finds}
+      onAction={onAction}
+      onMenu={onMenu}
+    />
+  );
   return (
     <div className="shade" onMouseDown={(event) => event.target === event.currentTarget && onClose()}>
       <div
@@ -99,36 +120,30 @@ export function AddWindow({
         onKeyDown={keepFocus}
       >
         <header className="window-head">
-          <div className="card-text">
-            <h2 id="add-title">{place?.label ?? add.title}</h2>
-            <span className="card-sub">
-              The list comes with truST, so it works offline and before anything runs.
-            </span>
-          </div>
+          <h2 id="add-title">{place?.label ?? add.title}</h2>
           <div className="find-box">
             <Search size={15} aria-hidden="true" />
             <input
               type="text"
-              aria-label="Search runtimes, devices and protocols"
-              placeholder="Search runtimes, devices, protocols"
+              aria-label="Find what to add"
+              placeholder="Find, such as Modbus or Siemens"
               value={query}
               onChange={(event) => setQuery(event.target.value)}
             />
           </div>
-          <button type="button" className="quiet-icon" aria-label="Close" onClick={onClose}>
+          <button
+            type="button"
+            className="quiet-icon"
+            aria-label={add.close_label}
+            title={add.close_label}
+            onClick={onClose}
+          >
             <X size={17} aria-hidden="true" />
           </button>
         </header>
         <div className="window-body" data-step={answers ? "form" : "list"}>
           <div className="catalog">
-            <Around
-              view={view}
-              heading={add.found_heading}
-              needle={needle}
-              devices={place !== undefined}
-              onAction={onAction}
-              onMenu={onMenu}
-            />
+            {foundFirst && around}
             {groups.map((group) => (
               <section key={group.label} className="kinds">
                 <h3>{group.label}</h3>
@@ -143,7 +158,7 @@ export function AddWindow({
                       title={kind.action.reason}
                       onClick={() => choose(kind)}
                     >
-                      <Badge look={lookOf(kind.protocol)} size="s" />
+                      <Badge look={entryLook(kind.protocol)} size="s" />
                       <span className="card-text">
                         <strong>{kind.title}</strong>
                         <span>{kind.action.enabled ? kind.purpose : kind.action.reason}</span>
@@ -153,10 +168,11 @@ export function AddWindow({
                 </div>
               </section>
             ))}
-            {groups.length === 0 && (
+            {groups.length === 0 && needle !== "" && (
               <p className="empty">Nothing in the list is called “{query.trim()}”.</p>
             )}
             {add.catalog_state !== undefined && <p className="empty">{add.catalog_state}</p>}
+            {!foundFirst && around}
           </div>
           <div className="short-form">
             <button type="button" className="button back" onClick={back}>
@@ -168,7 +184,7 @@ export function AddWindow({
             )}
             {form === undefined ? (
               <div className="choose">
-                {pending === undefined && entry === undefined ? (
+                {pending === undefined && (entry === undefined || notice !== undefined) ? (
                   <>
                     <MousePointerClick size={26} strokeWidth={1.5} aria-hidden="true" />
                     <p>Choose what you want to add. Its few settings appear here.</p>
@@ -183,10 +199,9 @@ export function AddWindow({
             ) : (
               <>
                 <header className="side-head">
-                  <Badge look={lookOf(form.protocol)} size="l" />
+                  <Badge look={entryLook(form.protocol)} size="l" />
                   <div className="card-text">
                     <h2>{form.title}</h2>
-                    <span className="card-sub">{form.owner_line}</span>
                   </div>
                 </header>
                 {form.purpose !== undefined && <p className="purpose">{form.purpose}</p>}
@@ -197,6 +212,7 @@ export function AddWindow({
                   pending={pending}
                   drafts={drafts}
                   onAction={onAction}
+                  onDismiss={onDismiss}
                 />
               </>
             )}
@@ -242,21 +258,21 @@ function keepFocus(event: React.KeyboardEvent<HTMLDivElement>): void {
 /** So many finds show at once, so that the kinds stay in sight. */
 const FIRST_FINDS = 4;
 
-/** What stands around this computer, the button that looks again, and the known address: the same
- *  finds as on the shelf under the canvas. */
+/** What stands around this computer, the button that looks again, and a field for an address that the user
+ *  knows: the same finds as on the shelf under the canvas. */
 function Around({
   view,
   heading,
-  needle,
-  devices,
+  summary,
+  finds,
   onAction,
   onMenu,
 }: {
   view: DevicesView;
   heading: string;
-  needle: string;
-  /** Whether only what a program uses fits here. */
-  devices: boolean;
+  /** How much was found, and how much of it the canvas shows already. */
+  summary?: string;
+  finds: FoundCard[];
   onAction: (action: Action, values?: FormValues) => void;
   onMenu: (menu: MenuAt) => void;
 }) {
@@ -265,21 +281,24 @@ function Around({
   const { shelf } = view;
   const { discover } = view.toolbar;
   const running = shelf.progress !== undefined;
-  const cards = shelf.cards.filter(
-    (card) =>
-      card.known === undefined &&
-      card.add !== undefined &&
-      (!devices || card.symbol.kind === "protocol") &&
-      `${card.title} ${card.what ?? ""} ${card.place ?? ""}`.toLowerCase().includes(needle),
-  );
   const look = shelf.actions.find(({ id }) => id === "again" || id === "cancel") ?? discover;
   return (
     <section className="found">
       <header>
         <h3>{heading}</h3>
-        {cards.length > 0 && <span className="count">{cards.length}</span>}
+        {summary !== undefined && (
+          <span className="card-sub" role="status">
+            {summary}
+          </span>
+        )}
         <span className="spacer" />
-        <button type="button" className="link" onClick={() => onAction(look)}>
+        <button
+          type="button"
+          className="link"
+          disabled={!look.enabled}
+          title={look.reason}
+          onClick={() => onAction(look)}
+        >
           {running ? (
             <LoaderCircle className="spin" size={14} aria-hidden="true" />
           ) : (
@@ -288,9 +307,9 @@ function Around({
           {look.label}
         </button>
       </header>
-      {cards.length > 0 && (
+      {finds.length > 0 && (
         <ul className="shelf-cards">
-          {(all ? cards : cards.slice(0, FIRST_FINDS)).map((card) => (
+          {(all ? finds : finds.slice(0, FIRST_FINDS)).map((card) => (
             <Found
               key={card.id}
               card={{ ...card, more: [] }}
@@ -300,9 +319,9 @@ function Around({
           ))}
         </ul>
       )}
-      {!all && cards.length > FIRST_FINDS && (
+      {!all && finds.length > FIRST_FINDS && (
         <button type="button" className="link" onClick={() => setAll(true)}>
-          Show all {cards.length}
+          Show all {finds.length}
         </button>
       )}
       {shelf.error_text !== undefined && <p className="field-error">{shelf.error_text}</p>}
@@ -318,12 +337,12 @@ function Around({
           className="input"
           type="text"
           aria-label="Address of a device"
-          placeholder="Know its address? Type it, such as 192.168.10.60"
+          placeholder="Or type an address, such as 192.168.10.60"
           value={hosts}
           onChange={(event) => setHosts(event.target.value)}
         />
         <button type="submit" className="button" disabled={hosts.trim() === ""}>
-          Ask it
+          Search
         </button>
       </form>
     </section>

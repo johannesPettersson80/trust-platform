@@ -2,6 +2,7 @@ use serde_json::{json, Value as JsonValue};
 use smol_str::SmolStr;
 
 use super::*;
+use crate::bundle_builder::io_variables::DevicePlaces;
 use crate::io::IoAddress;
 
 fn params(source: &str) -> toml::Value {
@@ -510,6 +511,41 @@ fn a_changed_moved_or_removed_device_never_takes_the_health_of_another() {
     assert!(!runs_an_unsaved_driver(&runs, &added));
 }
 
+/// Specification 11, fleet topology: a device that the file turned off says while its program still runs it,
+/// with exactly its settings. Catches a pump that seems to be off while its outputs are still switched, and
+/// one that was off already at the start and waits for a restart that changes nothing for it.
+#[test]
+fn a_device_that_was_turned_off_says_whether_its_program_still_runs_it() {
+    let at = |address: &str, enabled: bool| {
+        driver_config(
+            "modbus-tcp",
+            enabled,
+            params(&format!("address = \"{address}:502\"")),
+        )
+    };
+    let (pump, fan) = (at("192.168.1.10", true), at("192.168.1.11", true));
+    let runs = [
+        running(&pump, IoDriverHealth::Ok),
+        running(&fan, IoDriverHealth::Ok),
+    ];
+    let in_use = |saved: &[IoDriverConfig]| -> Vec<bool> {
+        let endpoints = io_endpoints("line", &runs, saved, None, 0);
+        let live = endpoints.into_iter().map(|endpoint| endpoint.live);
+        live.map(|live| live == Some(json!({ "in_use": true })))
+            .collect()
+    };
+    // The pump is turned off, and so is a mixer that the program has never run.
+    let files = [
+        at("192.168.1.10", false),
+        fan.clone(),
+        at("192.168.1.12", false),
+    ];
+    assert_eq!(in_use(&files), [true, false, false]);
+    // Two entries of one device: the one that is on has the running driver, so the other one has none.
+    let twice = [at("192.168.1.10", false), pump, fan];
+    assert_eq!(in_use(&twice), [false, false, false]);
+}
+
 /// The order of the settings in the file does not matter to what runs. Catches a restart asked for
 /// after a mere edit of the layout.
 #[test]
@@ -767,27 +803,48 @@ fn fleet_io_contract_health_only_order_is_preserved_without_config() {
     );
 }
 
+/// The places of a driver that exchanges the raw image, and those of a Modbus device with one word at %IW2.
+fn places(driver: &str) -> DevicePlaces {
+    let word = "address = 'meter:502'\noutput_points = []\ninput_points = [{ function = 'read_holding_registers', \
+        address = 0, data_type = 'u16', image_offset = 2 }]";
+    let settings = if driver == "modbus-tcp" { word } else { "" };
+    DevicePlaces::of(driver, &params(settings))
+}
+
 #[test]
 fn fleet_io_contract_snapshot_without_timestamp_has_no_live_evidence() {
-    assert_eq!(io_snapshot_live(Some(&IoSnapshot::default()), 0), None);
+    let snapshot = IoSnapshot::default();
+    assert_eq!(
+        io_snapshot_live(Some(&snapshot), 0, &places("simulated")),
+        None
+    );
 }
 
 #[test]
 fn fleet_io_contract_timestamp_without_snapshot_has_no_live_evidence() {
-    assert_eq!(io_snapshot_live(None, 42), None);
+    assert_eq!(io_snapshot_live(None, 42, &places("simulated")), None);
 }
 
+/// Specification 11 §6.8.1a: a driver reports the inputs and outputs that it exchanges itself, with the time at which
+/// they were taken, and no marker. Catches a Modbus device that reports the input of the bus beside it.
 #[test]
-fn fleet_io_contract_snapshot_live_reports_counts_timestamp_and_sample() {
+fn fleet_io_contract_snapshot_live_reports_the_values_of_its_own_driver() {
     let snapshot = IoSnapshot {
         safe_state: false,
         scan: Some(7),
         forced: Vec::new(),
-        inputs: vec![snapshot_entry(
-            Some("Input0"),
-            "%IX0.0",
-            crate::io::IoSnapshotValue::Value(crate::value::Value::Bool(true)),
-        )],
+        inputs: vec![
+            snapshot_entry(
+                Some("Input0"),
+                "%IX0.0",
+                crate::io::IoSnapshotValue::Value(crate::value::Value::Bool(true)),
+            ),
+            snapshot_entry(
+                Some("Level"),
+                "%IW2",
+                crate::io::IoSnapshotValue::Value(crate::value::Value::UInt(1650)),
+            ),
+        ],
         outputs: vec![snapshot_entry(
             Some("Output0"),
             "%QW2",
@@ -799,74 +856,49 @@ fn fleet_io_contract_snapshot_live_reports_counts_timestamp_and_sample() {
             crate::io::IoSnapshotValue::Error("unavailable".to_string()),
         )],
     };
+    let level = json!({
+        "direction": "input", "name": "Level", "address": "%IW2", "value": "1650",
+    });
+    let all = json!([
+        { "direction": "input", "name": "Input0", "address": "%IX0.0", "value": "TRUE" },
+        level,
+        { "direction": "output", "name": "Output0", "address": "%QW2", "value": "unresolved" },
+    ]);
     assert_eq!(
-        io_snapshot_live(Some(&snapshot), 123),
+        io_snapshot_live(Some(&snapshot), 123, &places("simulated")),
         Some(json!({
-            "value": {
-                "inputs": 1,
-                "outputs": 1,
-                "memory": 1,
-                "sample": [
-                    {
-                        "direction": "input",
-                        "name": "Input0",
-                        "address": "%IX0.0",
-                        "value": "TRUE",
-                    },
-                    {
-                        "direction": "output",
-                        "name": "Output0",
-                        "address": "%QW2",
-                        "value": "unresolved",
-                    },
-                    {
-                        "direction": "memory",
-                        "name": null,
-                        "address": "%MD4",
-                        "value": {"error": "unavailable"},
-                    },
-                ],
-            },
+            "value": { "inputs": 2, "outputs": 1, "sample": all },
+            "last_seen_ms": 123,
+        }))
+    );
+    assert_eq!(
+        io_snapshot_live(Some(&snapshot), 123, &places("modbus-tcp")),
+        Some(json!({
+            "value": { "inputs": 1, "outputs": 0, "sample": [level] },
             "last_seen_ms": 123,
         }))
     );
 }
 
 #[test]
-fn fleet_io_contract_snapshot_sample_is_capped_at_eight_in_direction_order() {
-    let snapshot = IoSnapshot {
-        safe_state: false,
-        scan: None,
-        forced: Vec::new(),
-        inputs: (0..5)
-            .map(|index| {
-                snapshot_entry(
-                    Some(format!("I{index}").as_str()),
-                    format!("%IB{index}").as_str(),
-                    crate::io::IoSnapshotValue::Unresolved,
-                )
-            })
-            .collect(),
-        outputs: (0..5)
-            .map(|index| {
-                snapshot_entry(
-                    Some(format!("Q{index}").as_str()),
-                    format!("%QB{index}").as_str(),
-                    crate::io::IoSnapshotValue::Unresolved,
-                )
-            })
-            .collect(),
-        memory: vec![snapshot_entry(
-            Some("M0"),
-            "%MB0",
-            crate::io::IoSnapshotValue::Unresolved,
-        )],
+fn fleet_io_contract_snapshot_sample_is_capped_at_64_with_the_inputs_first() {
+    let entries = |area: &str| -> Vec<_> {
+        let entry = |index| {
+            snapshot_entry(
+                Some(format!("{area}{index}").as_str()),
+                format!("%{area}B{index}").as_str(),
+                crate::io::IoSnapshotValue::Unresolved,
+            )
+        };
+        (0..40).map(entry).collect()
     };
-    let sample = io_snapshot_sample(&snapshot);
-    assert_eq!(sample.len(), 8);
-    assert!(sample[..5].iter().all(|item| item["direction"] == "input"));
-    assert!(sample[5..].iter().all(|item| item["direction"] == "output"));
-    assert_eq!(sample[7]["name"], "Q2");
+    let sample = io_snapshot_sample(&entries("I"), &entries("Q"));
+    assert_eq!(sample.len(), 64);
+    assert!(sample[..40].iter().all(|item| item["direction"] == "input"));
+    assert!(sample[40..]
+        .iter()
+        .all(|item| item["direction"] == "output"));
+    assert_eq!(sample[63]["name"], "Q23");
 }
 
 /// The fleet reply names each sampled address as the parser reads it (specification 10 §9.2): an
@@ -874,23 +906,9 @@ fn fleet_io_contract_snapshot_sample_is_capped_at_eight_in_direction_order() {
 /// sized wildcard `%IX*`, which the parser refuses, and the flat text `%QW3` for `%QW3.4.5`.
 #[test]
 fn fleet_io_contract_names_each_address_as_the_parser_reads_it() {
-    let snapshot = IoSnapshot {
-        safe_state: false,
-        scan: None,
-        forced: Vec::new(),
-        inputs: vec![snapshot_entry(
-            None,
-            "%I*",
-            crate::io::IoSnapshotValue::Unresolved,
-        )],
-        outputs: vec![snapshot_entry(
-            Some("Q"),
-            "%QW3.4.5",
-            crate::io::IoSnapshotValue::Unresolved,
-        )],
-        memory: Vec::new(),
-    };
-    let sample = io_snapshot_sample(&snapshot);
+    let entry =
+        |name, address| snapshot_entry(name, address, crate::io::IoSnapshotValue::Unresolved);
+    let sample = io_snapshot_sample(&[entry(None, "%I*")], &[entry(Some("Q"), "%QW3.4.5")]);
     assert_eq!(sample[0]["address"], "%I*");
     assert_eq!(sample[1]["address"], "%QW3.4.5");
 }

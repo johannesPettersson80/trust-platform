@@ -233,8 +233,8 @@ fn nothing_is_written_before_the_check_passes() {
         Failure {
             step: Step::Check,
             error: String::from(
-                "this computer's CPU has 16 double-precision registers; truST's ARMv7 runtime \
-                 needs the 32 of VFPv3-D32"
+                "This computer's processor has 16 double-precision registers, and truST needs 32 \
+                 (VFPv3-D32). Use a computer with a newer processor."
             ),
         }
     );
@@ -276,7 +276,7 @@ fn a_host_key_that_is_not_confirmed_ends_the_operation_and_is_not_kept() {
         Failure {
             step: Step::Connect,
             error: String::from(
-                "the host key of 192.168.7.2 was not confirmed, so truST did not sign in"
+                "truST did not sign in, because the key of 192.168.7.2 was not confirmed."
             ),
         }
     );
@@ -322,7 +322,10 @@ fn a_password_that_is_refused_or_not_given_ends_the_sign_in() {
         failure,
         Failure {
             step: Step::SignIn,
-            error: String::from("192.168.7.2 refused the password of debian"),
+            error: String::from(
+                "192.168.7.2 did not take the password of debian. Check the user name and the \
+                 password."
+            ),
         }
     );
     let mut person = Person {
@@ -332,7 +335,7 @@ fn a_password_that_is_refused_or_not_given_ends_the_sign_in() {
     let failure = install(&mut connector, &mut tools, &mut person, &target(), "plc").unwrap_err();
     assert_eq!(
         failure.error,
-        "no password was given for debian on 192.168.7.2"
+        "No password was given for debian on 192.168.7.2. Nothing was changed there."
     );
 }
 
@@ -350,7 +353,32 @@ fn a_user_whom_sudo_refuses_is_refused_at_the_check() {
         Failure {
             step: Step::Check,
             error: String::from(
-                "sudo on 192.168.7.2 refused debian; sign in as a user who may use sudo, or as root"
+                "debian may not install software on 192.168.7.2. Sign in as a user who may use \
+                 sudo, or as root."
+            ),
+        }
+    );
+    assert!(!connector.computer.borrow().wrote_anything());
+}
+
+#[test]
+fn a_windows_computer_is_refused_with_what_to_do_instead() {
+    // TARGET-11: a Windows computer whose SSH server knows no `uname` says so by `cmd /c ver`.
+    // Catches the shell's complaint about `sh` as the reason, which helps nobody.
+    let mut computer = Computer::beaglebone();
+    computer.windows = true;
+    let mut connector = connector(computer);
+    let mut tools = FakeTools::new();
+    let mut person = person();
+    let failure = install(&mut connector, &mut tools, &mut person, &target(), "plc").unwrap_err();
+    assert_eq!(
+        failure,
+        Failure {
+            step: Step::Check,
+            error: String::from(
+                "This is a Windows computer, and truST can install itself from here only on \
+                 Linux. Install truST on that computer itself and start your runtime there. Then \
+                 add it here by its address."
             ),
         }
     );
@@ -371,8 +399,8 @@ fn a_taken_name_and_another_release_are_refused_before_anything_is_written() {
     let failure = install(&mut connector, &mut tools, &mut person(), &target(), "plc").unwrap_err();
     assert_eq!(
         failure.error,
-        "a runtime named plc is installed on 192.168.7.2; choose another name, or update truST \
-         there"
+        "192.168.7.2 has a runtime called plc already. Choose another name, or add that one by its \
+         address."
     );
     connector.computer.borrow_mut().inventory = String::from(
         "@releases\n0.45.0\n@link\n/opt/trust/releases/0.45.0/trust-runtime\n@runtimes\n\
@@ -391,8 +419,7 @@ fn a_taken_name_and_another_release_are_refused_before_anything_is_written() {
         Failure {
             step: Step::Check,
             error: String::from(
-                "192.168.7.2 runs truST 0.45.0, and these tools install 0.46.0; update truST on \
-                 192.168.7.2 first"
+                "192.168.7.2 has truST 0.45.0, and this is truST 0.46.0. Update truST there first."
             ),
         }
     );
@@ -414,8 +441,8 @@ fn a_trust_runtime_installed_by_hand_is_refused_before_anything_is_written() {
     let refusal = Failure {
         step: Step::Check,
         error: String::from(
-            "192.168.7.2 has a trust-runtime that these tools did not install \
-             (/usr/local/bin/trust-runtime); stop its service and remove it, then try again",
+            "192.168.7.2 has a truST that was installed by hand (/usr/local/bin/trust-runtime). \
+             Stop its service and remove it, then try again.",
         ),
     };
     let mut connector = connector(computer);
@@ -491,9 +518,10 @@ fn a_package_that_arrives_changed_is_never_unpacked() {
         Failure {
             step: Step::Send,
             error: String::from(
-                "trust-runtime-linux-armhf.tar.gz has the SHA-256 \
-                 1613ba692e199cf9e584794e56943f5857f7d95d346848bfe68ace0701a34fcf; the release \
-                 lists 50773f0fb5e4c5f11f194f14aad2dacac2c577343adc094e3f7d1939332c4a96"
+                "The package trust-runtime-linux-armhf.tar.gz is not the one of the release: its \
+                 SHA-256 is 1613ba692e199cf9e584794e56943f5857f7d95d346848bfe68ace0701a34fcf, and \
+                 the release lists \
+                 50773f0fb5e4c5f11f194f14aad2dacac2c577343adc094e3f7d1939332c4a96. Try again."
             ),
         }
     );
@@ -517,8 +545,8 @@ fn a_package_of_another_version_is_not_put_in_place() {
         Failure {
             step: Step::Install,
             error: String::from(
-                "trust-runtime-linux-armhf.tar.gz holds trust-runtime 0.45.0, not trust-runtime \
-                 0.46.0"
+                "The package trust-runtime-linux-armhf.tar.gz holds trust-runtime 0.45.0, not \
+                 truST 0.46.0."
             ),
         }
     );
@@ -540,8 +568,8 @@ fn a_runtime_that_does_not_start_is_reported_with_its_journal_after_30_seconds()
         Failure {
             step: Step::Ready,
             error: String::from(
-                "the runtime plc did not start on 192.168.7.2; its journal ends:\nfirst line\nlast \
-                 line"
+                "truST is installed on 192.168.7.2, but the runtime plc did not start. Its log \
+                 ends:\nfirst line\nlast line"
             ),
         }
     );
@@ -561,7 +589,8 @@ fn a_runtime_that_answers_only_on_its_computer_is_reported_as_blocked() {
         Failure {
             step: Step::Ready,
             error: String::from(
-                "192.168.7.2 does not answer on port 9901; a firewall on it may block the port"
+                "truST runs on 192.168.7.2, but port 9901 does not answer. A firewall there may \
+                 block it: open the port, then add the runtime by its address."
             ),
         }
     );
@@ -644,8 +673,8 @@ fn an_update_whose_runtime_does_not_answer_goes_back_to_the_previous_release() {
         Failure {
             step: Step::Ready,
             error: String::from(
-                "the runtime plc did not answer on truST 0.46.0, so 192.168.7.2 runs truST 0.45.0 \
-                 again; its journal ends:\nfirst line\nlast line"
+                "The runtime plc did not start with truST 0.46.0, so 192.168.7.2 runs truST 0.45.0 \
+                 again. The log of plc ends:\nfirst line\nlast line"
             ),
         }
     );
@@ -682,8 +711,8 @@ fn an_update_whose_switch_fails_goes_back_to_the_previous_release() {
         Failure {
             step: Step::Service,
             error: String::from(
-                "switch ended with status 1 on 192.168.7.2: Job for trust-runtime@plc.service \
-                 failed.; 192.168.7.2 runs truST 0.45.0 again"
+                "A step failed on 192.168.7.2 (switch): Job for trust-runtime@plc.service failed.\n\
+                 The update did not work, so 192.168.7.2 runs truST 0.45.0 again."
             ),
         }
     );
@@ -763,7 +792,7 @@ fn a_runtime_name_is_checked_before_connecting() {
     )
     .unwrap_err();
     assert_eq!(failure.step, Step::Check);
-    assert!(failure.error.ends_with("not `line-2`"));
+    assert!(failure.error.ends_with("`line-2` does not fit."));
     assert!(connector.computer.borrow().commands.is_empty());
     let _ = ok("");
 }

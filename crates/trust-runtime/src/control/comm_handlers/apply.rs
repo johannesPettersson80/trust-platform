@@ -4,6 +4,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::json;
 use smol_str::SmolStr;
 
+use crate::bundle_builder::device_variables::change_variables;
 use crate::config::IoDriverConfig;
 use crate::control::fleet_handlers::redacted_toml_params;
 use crate::error::RuntimeError;
@@ -17,7 +18,9 @@ use super::schema::{
 use super::{ControlResponse, ControlState};
 
 mod io_file;
+mod io_values;
 mod runtime_file;
+pub(crate) use runtime_file::replace_files;
 pub(super) use runtime_file::with_stored_login;
 pub use runtime_file::{
     allow_address, restore_project_client_logins, with_declarations, write_project_files,
@@ -28,14 +31,19 @@ mod validation;
 pub(super) mod ads_runtime;
 
 use trust_runtime_services::access::channel_permits_secrets;
-use validation::{field_from_error, validate_schema_fields};
+use validation::{does_nothing, field_from_error, validate_schema_fields};
 
 #[cfg(test)]
 pub(super) fn validate_schema_fields_for_contract(
     protocol: &str,
     params: &toml::Value,
 ) -> Vec<CommFieldError> {
-    validation::validate_schema_fields(protocol, params)
+    let driver = IoDriverConfig {
+        name: SmolStr::new(protocol.replace('_', "-")),
+        params: params.clone(),
+        enabled: true,
+    };
+    validation::validate_schema_fields(protocol, &io_values::to_check(&driver).params)
 }
 
 #[cfg(test)]
@@ -99,10 +107,25 @@ pub(super) struct CommApplyResponse {
     /// (specification 11, communication apply mutation).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub(super) params: Option<serde_json::Value>,
+    /// Whether the request changed the declarations of the program's variables, so that a runtime can use
+    /// the change only with a program that is built again.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub(super) program_changed: bool,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub(super) field_errors: Vec<CommFieldError>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub(super) snippet: Option<String>,
+}
+
+impl CommApplyResponse {
+    /// The answer of a request that gave the program other variables, or none of them where `changed` is
+    /// false (`change_variables`, asked before the files are written).
+    pub(super) fn declaring(self, changed: bool) -> Self {
+        Self {
+            program_changed: changed,
+            ..self
+        }
+    }
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -292,29 +315,28 @@ fn apply_request_with_project_root(
     }
 
     let removed = parse_instance_id(request.instance_id.as_deref()).map(|(_, index)| index);
-    let io_text = match io_file::edited_io(&loaded, &original, removed) {
-        Ok(text) => text,
-        Err(error) => {
+    let new = io_file::edited_io(&loaded, &original, removed)
+        .map_err(|error| vec![error])
+        .and_then(|text| io_values::placed(project_root, &loaded, &text, written_index))
+        .and_then(
+            |new| match crate::config::validate_io_toml_text(&new.text) {
+                Ok(()) => Ok(new),
+                Err(error) => Err(vec![field_error("_", error.to_string())]),
+            },
+        );
+    let new = match new {
+        Ok(new) => new,
+        Err(errors) => {
             return blocked_response(
                 protocol,
                 driver.to_string(),
                 request.action,
-                vec![error],
+                errors,
                 Some(loaded.path.display().to_string()),
                 request.instance_id,
             )
         }
     };
-    if let Err(error) = crate::config::validate_io_toml_text(&io_text) {
-        return blocked_response(
-            protocol,
-            driver.to_string(),
-            request.action,
-            vec![field_error("_", error.to_string())],
-            Some(loaded.path.display().to_string()),
-            request.instance_id,
-        );
-    }
 
     if request.dry_run || request.action == CommApplyAction::Validate {
         return CommApplyResponse {
@@ -328,12 +350,14 @@ fn apply_request_with_project_root(
             config_path: Some(loaded.path.display().to_string()),
             instance_id: request.instance_id,
             params: None,
+            program_changed: false,
             field_errors: Vec::new(),
             snippet: None,
         };
     }
 
-    if let Err(error) = io_file::save_io(&loaded, &io_text) {
+    let declares = change_variables(&new.declared);
+    if let Err(error) = io_file::save_io(&loaded, &new) {
         return blocked_response(
             protocol,
             driver.to_string(),
@@ -344,7 +368,11 @@ fn apply_request_with_project_root(
         );
     }
 
-    applied_response(request, protocol, driver, &loaded, written_index)
+    // The answer gives the places that the values got.
+    if let Ok(stored) = load_io_config(project_root) {
+        loaded = stored;
+    }
+    applied_response(request, protocol, driver, &loaded, written_index).declaring(declares)
 }
 
 /// The answer of `request`, an add, edit, upsert, remove or disable that `loaded` holds as written,
@@ -389,6 +417,7 @@ fn applied_response(
         config_path: Some(loaded.path.display().to_string()),
         instance_id,
         params,
+        program_changed: false,
         field_errors: Vec::new(),
         snippet: None,
     }
@@ -587,7 +616,7 @@ fn write_driver(
         }
     };
     let replaced = slot.and_then(|index| drivers.get(index));
-    let (driver_config, requested) =
+    let (mut driver_config, requested) =
         match build_driver_config(driver, &request.params, replaced, request.action) {
             Ok(built) => built,
             Err(errors) => {
@@ -595,7 +624,20 @@ fn write_driver(
                 return None;
             }
         };
-    field_errors.extend(validate_driver_config(protocol, &driver_config));
+    if request.action == CommApplyAction::Add {
+        io_values::choose_every_channel(&mut driver_config);
+    }
+    let to_check = io_values::to_check(&driver_config);
+    let mut refused = validate_driver_config(protocol, &to_check);
+    // A board's own driver can lose its last line and stay; a Modbus device without a value cannot run.
+    if (replaced.is_none() || protocol == "modbus_tcp")
+        && let Some(nothing) = does_nothing(protocol, &driver_config.params)
+    {
+        // What to add stands in place of what the driver says about an empty list.
+        refused.retain(|error| error.field != nothing.field);
+        refused.push(nothing);
+    }
+    field_errors.extend(refused);
     // The destination of a kept secret is checked once the parameters pass their rules, so that a
     // refused parameter is answered for itself.
     if field_errors.is_empty()
@@ -828,7 +870,7 @@ fn shown_instance(
 }
 
 /// A request about an instance that changed since its caller showed it.
-const CONNECTION_CHANGED: &str = "This connection changed since it was shown; open it again.";
+const CONNECTION_CHANGED: &str = "It changed since you opened it. Open it again.";
 
 fn same_driver(left: &str, right: &str) -> bool {
     driver_to_protocol(left) == driver_to_protocol(right)
@@ -854,6 +896,7 @@ pub(super) fn blocked_response(
         config_path,
         instance_id,
         params: None,
+        program_changed: false,
         field_errors,
         snippet: None,
     }

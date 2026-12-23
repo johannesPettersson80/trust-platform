@@ -336,6 +336,7 @@ export function run(): Promise<void> {
   require("./mocha-selection.test");
   require("./devices-replies.test");
   require("./devices-panel-render.test");
+  require("./devices-canvas-lines.test");
   require("./refresh-coordinator.test");
   require("./rust-declarations-readonly.test");
   require("./rust-declarations-on-save.test");

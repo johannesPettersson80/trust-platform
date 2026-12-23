@@ -1,4 +1,4 @@
-// The canvas (specification 25 §5.4): the plant, drawn as its wiring. This module owns the view
+// The canvas (specification 25 §5.11): the plant, drawn as its wiring. This module owns the view
 // geometry only: panning, zooming, what the user moved or unfolded, and moving the focus with
 // the arrow keys. What is drawn comes from the view, and where it is drawn from `plan`.
 
@@ -13,31 +13,34 @@ import {
   type ReactFlowInstance,
   ReactFlowProvider,
   useStore,
-  type Viewport,
   ViewportPortal,
 } from "@xyflow/react";
 import { Maximize, Minus, Plus, RotateCcw } from "lucide-react";
 
 import type { Action, DevicesView, Slot } from "../types";
-import { ComputerBox, DeviceCard, FoldedCard, GroupFrame, PlcCard, SlotCell } from "./cards";
-import { type Box, type Plan, planCanvas, type Point } from "./plan";
+import { ComputerBox, DeviceCard, FoldedCard, GroupFrame, PlcCard, VacantPlace } from "./cards";
+import { type Box, type PlcPlace, type Plan, planCanvas, type Point } from "./plan";
 import { Wires } from "./wires";
 
 /** Below this zoom a card shows its name and state only. */
 const FAR = 0.62;
 /** The canvas never opens smaller than this: every name must be readable. */
 const READABLE = 0.66;
-/** While the user edits, the free places of a large plant are shown down to this zoom, with names as drawn from afar. */
-const PLACES = 0.4;
-/** At this zoom a whole plant shows an item as well as the item alone would. */
-const EASY = 0.8;
 /** Nor larger than this: a plant of one PLC is no poster. */
 const LARGEST = 1.12;
 /** The free space around what the canvas goes to, on screen. */
 const MARGIN = 28;
-/** The heading of a computer's frame above its runtimes, on the plan. */
-const HEADING = 60;
+/** An item that is nearer to the edge than this is brought to the middle. */
+const EDGE = 48;
+/** What stays free on both sides beside the plan's own margin, so that nothing lies under the zoom buttons. */
+const TOOLS = 32;
+/** How far the canvas moves under a hand that only clicks. */
+const STIR = 4;
 const ZOOM = { min: 0.2, max: 1.8, step: 1.25 };
+
+/** The largest zoom at which the whole plan is in a window of this size. */
+const fitting = (window: { w: number; h: number }, area: Box) =>
+  Math.min((window.w - 2 * TOOLS) / area.w, window.h / area.h);
 
 /** What the user did to the picture, kept with the project. */
 export interface CanvasMemory {
@@ -92,10 +95,21 @@ function placeOf(plan: Plan, item: string): Box | undefined {
     plan.cards.find((card) => card.folded === undefined && card.card.item === item)?.box ??
     plan.cards.find((card) => card.folded?.cards.some((hidden) => hidden.item === item))?.box ??
     plan.computers.find((place) => place.computer.id === item)?.box ??
-    plan.plcs.find((plc) => plc.computer.id === item)?.box ??
-    plan.plcs.find((plc) => plc.runtime.services?.some((service) => service.item === item))?.box ??
-    plan.cards.find((card) => card.card.connection === item)?.box
+    plan.plcs.find(({ runtime }) =>
+      [...runtime.built_in, ...runtime.services].some((service) => service.item === item),
+    )?.box ??
+    plan.cards.find((card) => card.card.connection === item)?.box ??
+    plan.shared.find(({ wires }) => wires.some(({ connections }) => connections.includes(item)))?.box
   );
+}
+
+/** The upper edge of the frame that a runtime's card stands in. */
+function headOf(plan: Plan, { box }: PlcPlace): number {
+  const frames = [...plan.computers, ...plan.frames].filter(
+    ({ box: frame }) =>
+      frame.x <= box.x && frame.y <= box.y && frame.x + frame.w >= box.x + box.w && frame.y + frame.h >= box.y,
+  );
+  return Math.min(box.y, ...frames.map(({ box: frame }) => frame.y));
 }
 
 /** The card that an arrow key reaches from `from`: the nearest one in that direction. */
@@ -136,18 +150,18 @@ export function neighbour(
 interface CanvasProps {
   view: DevicesView;
   memory: CanvasMemory;
-  /** Whether every free place is shown. */
-  editing: boolean;
   selected?: string;
   reveal?: Reveal;
+  /** The action that runs on an item now. */
+  busy: (item: string) => string | undefined;
   onMemory: (memory: CanvasMemory) => void;
   onSelect: (id: string | undefined) => void;
-  /** Runs the button of a card; `item` is what the card shows. */
-  onAction: (action: Action, item?: string) => void;
+  /** Runs the button on the card of `item`; `at` is the place for its question. */
+  onAction: (action: Action, item: string, at: Point) => void;
   /** Asks for the menu of an item, at a place in the window. */
   onMenu: (item: string, at: Point) => void;
-  /** Adds something to `owner`, or beside the computers; `at` is the place for a menu. */
-  onSlot: (slot: Slot, owner: string | undefined, at: Point) => void;
+  /** Adds something to the runtime `item`; `at` is the place for a menu. */
+  onAdd: (slot: Slot, item: string, at: Point) => void;
 }
 
 /** The canvas with its zoom controls. */
@@ -162,14 +176,14 @@ export function Canvas(props: CanvasProps) {
 function Plant({
   view,
   memory,
-  editing,
   selected,
   reveal,
+  busy,
   onMemory,
   onSelect,
   onAction,
   onMenu,
-  onSlot,
+  onAdd,
 }: CanvasProps) {
   const [drag, setDrag] = React.useState<{ id: string; by: Point } | undefined>(undefined);
   const [flow, setFlow] = React.useState<ReactFlowInstance<Node<CardData>> | undefined>(undefined);
@@ -180,8 +194,8 @@ function Plant({
     [memory.moved, drag],
   );
   const plan = React.useMemo(
-    () => planCanvas(view, { toggled, moved, editing }),
-    [view, toggled, moved, editing],
+    () => planCanvas(view, { toggled, moved }),
+    [view, toggled, moved],
   );
   const planRef = React.useRef(plan);
   planRef.current = plan;
@@ -217,25 +231,30 @@ function Plant({
   const open = React.useCallback(
     (least: number, duration: number) => {
       const { w, h } = size();
-      const { width, height } = planRef.current;
+      const { area, plcs, vacancies } = planRef.current;
       if (flow === undefined || w === 0 || h === 0) {
         return;
       }
-      const zoom = Math.min(LARGEST, Math.max(least, Math.min(w / width, h / height)));
-      const x = Math.max(0, (w - width * zoom) / 2);
-      const y = Math.max(0, (h - height * zoom) * 0.42);
+      const zoom = Math.min(LARGEST, Math.max(least, fitting({ w, h }, area)));
+      // A plant that is wider than the window is shown with its first runtime in the middle, as far as there
+      // is something beside it.
+      const first = (plcs[0] ?? vacancies[0])?.box ?? area;
+      const spare = w - area.w * zoom;
+      const left = w / 2 - (first.x + first.w / 2 - area.x) * zoom;
+      const x = (spare > 0 ? spare / 2 : Math.min(0, Math.max(spare, left))) - area.x * zoom;
+      const y = Math.max(0, (h - area.h * zoom) * 0.42) - area.y * zoom;
       void flow.setViewport({ x, y, zoom }, { duration: unhurried(duration) });
     },
     [flow],
   );
   /** What the picture shows: the whole plant, the item that was asked for, or what the user chose. */
   const shown = React.useRef<"plant" | "item" | "choice">("plant");
+  /** Where the canvas was when the user took hold of it. */
+  const held = React.useRef({ x: 0, y: 0, zoom: 1 });
   /** Shows the whole plant when every card stays easy to read, and says whether it did. */
   const whole = React.useCallback(
     (least: number): boolean => {
-      const { w, h } = size();
-      const { width, height } = planRef.current;
-      if (Math.min(w / width, h / height) < least) {
+      if (fitting(size(), planRef.current.area) < least) {
         return false;
       }
       shown.current = "plant";
@@ -246,7 +265,7 @@ function Plant({
   );
   const opened = React.useRef(false);
   React.useEffect(() => {
-    if (flow !== undefined && !opened.current && plan.plcs.length + plan.computers.length > 0) {
+    if (flow !== undefined && !opened.current && plan.computers.length > 0) {
       opened.current = true;
       open(READABLE, 0);
     }
@@ -265,7 +284,23 @@ function Plant({
     }
     waiting.current = reveal.item;
   }, [reveal, flow]);
-  // It is brought into view once it is drawn: what was just added comes with a later view.
+  /** Whether the whole box is in view, large enough to read, and `margin` away from the edge. */
+  const sees = React.useCallback(
+    (box: Box, margin: number): boolean => {
+      const { w, h } = size();
+      const { x, y, zoom } = flow?.getViewport() ?? { x: 0, y: 0, zoom: 0 };
+      const [left, top] = [box.x * zoom + x - margin, box.y * zoom + y - margin];
+      const [right, bottom] = [
+        left + box.w * zoom + 2 * margin,
+        top + box.h * zoom + 2 * margin,
+      ];
+      return zoom >= READABLE && left >= 0 && top >= 0 && right <= w && bottom <= h;
+    },
+    [flow],
+  );
+  // It is brought into view once it is drawn: what was just added comes with a later view. While the whole
+  // plant is in view, or the item is well inside it, nothing moves. Else the whole plant is shown as long as it
+  // can be read, and otherwise the item in the middle.
   const waiting = React.useRef<string | undefined>(undefined);
   React.useEffect(() => {
     const box = waiting.current === undefined ? undefined : placeOf(plan, waiting.current);
@@ -273,34 +308,20 @@ function Plant({
       return;
     }
     waiting.current = undefined;
-    if (!whole(EASY)) {
+    if (sees(planRef.current.area, 0) || sees(box, EDGE)) {
+      return;
+    }
+    if (shown.current === "choice" || !whole(READABLE)) {
       shown.current = "item";
       show(box, Math.max(0.95, Math.min(1.2, flow.getZoom())), 380);
     }
-  }, [reveal, flow, plan, show, whole]);
-  // Edit adds free places, and shows every one of them; Done goes back to what the user looked at.
-  const least = editing ? PLACES : READABLE;
-  const edited = React.useRef(editing);
-  const before = React.useRef<Viewport | undefined>(undefined);
-  React.useEffect(() => {
-    if (edited.current === editing || flow === undefined) {
-      return;
-    }
-    edited.current = editing;
-    if (editing) {
-      before.current = shown.current === "plant" ? undefined : flow.getViewport();
-    }
-    if (!whole(least) && !editing && before.current !== undefined) {
-      shown.current = "choice";
-      void flow.setViewport(before.current, { duration: unhurried(320) });
-    }
-  }, [editing, flow, least, whole]);
+  }, [reveal, flow, plan, sees, show, whole]);
   // So is what a later view adds, until the user moves the canvas.
   React.useEffect(() => {
     if (opened.current && shown.current !== "choice" && waiting.current === undefined) {
-      whole(least);
+      whole(READABLE);
     }
-  }, [plan.width, plan.height, least, whole]);
+  }, [plan.area.w, plan.area.h, whole]);
   // A branch that is too large for that is shown from its runtime down, as wide as it can be read;
   // one that the user folded stays where they can open it again.
   React.useEffect(() => {
@@ -314,7 +335,7 @@ function Plant({
       return;
     }
     pressed.current = undefined;
-    if (whole(least)) {
+    if (whole(READABLE)) {
       return;
     }
     shown.current = "item";
@@ -324,18 +345,18 @@ function Plant({
     }
     const runtime = plan.plcs.find((place) =>
       place.runtime.branches.some((candidate) => candidate.id === branch),
-    )?.box;
+    );
     const { w } = size();
-    const zoom = Math.max(least, Math.min(1, (w - 2 * MARGIN) / group.w));
+    const zoom = Math.max(READABLE, Math.min(1, (w - 2 * MARGIN) / group.w));
     void flow.setViewport(
       {
         x: w / 2 - (group.x + group.w / 2) * zoom,
-        y: MARGIN - ((runtime ?? group).y - HEADING) * zoom,
+        y: MARGIN - (runtime === undefined ? group.y : headOf(plan, runtime)) * zoom,
         zoom,
       },
       { duration: unhurried(320) },
     );
-  }, [plan, flow, least, whole]);
+  }, [plan, flow, whole]);
   // The shelf and the panel at the right take their place from the canvas, and give it back. Until
   // the user moves it, it goes on showing the whole plant, and does not stir when nothing of that
   // is covered. When the plant is too large for that, the card that the panel is about stays visible.
@@ -358,37 +379,55 @@ function Plant({
   }, []);
 
   const nodes: Node<CardData>[] = [
-    ...plan.computers.map((place) =>
-      node(
+    ...plan.computers.map((place) => ({
+      ...node(
         `computer:${place.id}`,
         place.box,
-        false,
+        true,
         0,
         () => (
           <ComputerBox
             place={place}
             selected={place.computer.id === selected}
+            busy={busy(place.computer.id)}
             onSelect={onSelect}
+            onAction={(action, at) => onAction(action, place.computer.id, at)}
           />
         ),
         true,
       ),
-    ),
+      dragHandle: ".computer-head",
+    })),
     ...plan.plcs.map((place) =>
       node(place.id, place.box, true, 2, () => (
         <PlcCard
           runtime={place.runtime}
-          computer={place.framed ? undefined : place.computer}
           selected={place.id === selected}
           selectedItem={selected}
+          busy={busy(place.id)}
           onSelect={onSelect}
-          onAction={(action) => onAction(action, place.id)}
+          onAction={(action, at) => onAction(action, place.id, at)}
+          onAdd={(slot, at) => onAdd(slot, place.id, at)}
+        />
+      )),
+    ),
+    ...plan.vacancies.map((place) =>
+      node(place.id, place.box, false, 2, () => (
+        <VacantPlace
+          place={place}
+          busy={busy(place.computer.id)}
+          onSelect={onSelect}
+          onAction={(action, at) => onAction(action, place.computer.id, at)}
         />
       )),
     ),
     ...plan.groups.map((place) =>
       node(place.id, place.box, true, 1, () => (
-        <GroupFrame branch={place.branch} onToggle={() => press(place.branch.id)} />
+        <GroupFrame
+          branch={place.branch}
+          selected={selected !== undefined && place.branch.connection === selected}
+          onToggle={() => press(place.branch.id)}
+        />
       )),
     ),
     ...plan.cards.map((place) => {
@@ -402,7 +441,6 @@ function Plant({
           ? () => (
               <DeviceCard
                 card={place.card}
-                position={place.position}
                 selected={place.card.item === selected}
                 onSelect={onSelect}
               />
@@ -410,39 +448,39 @@ function Plant({
           : () => <FoldedCard branch={folded} onToggle={() => press(folded.id)} />,
       );
     }),
-    ...plan.slots.map((place) =>
-      node(place.id, place.box, false, 2, () => (
-        <SlotCell
-          place={place}
-          onAdd={({ slot, owner }, at) => slot !== undefined && onSlot(slot, owner, at)}
-        />
-      )),
-    ),
   ];
 
-  const offset = (id: string, position: Point): Point => {
-    const box = [...plan.plcs, ...plan.groups].find((place) => place.id === id)?.box;
+  /** What a drag to `position` moves, and how far it is then from its place. All frames of a computer move as one. */
+  const dragTo = (node: string, position: Point): { id: string; by: Point } | undefined => {
+    const frame = plan.computers.find((place) => `computer:${place.id}` === node);
+    const place = frame ?? [...plan.plcs, ...plan.groups].find(({ id }) => id === node);
+    if (place === undefined) {
+      return undefined;
+    }
+    const id = frame?.computer.id ?? place.id;
     const before = moved[id] ?? { x: 0, y: 0 };
-    return box === undefined
-      ? before
-      : {
-          x: Math.round(before.x + position.x - box.x),
-          y: Math.round(before.y + position.y - box.y),
-        };
+    return {
+      id,
+      by: {
+        x: Math.round(before.x + position.x - place.box.x),
+        y: Math.round(before.y + position.y - place.box.y),
+      },
+    };
   };
 
   const onKeyDown = (event: React.KeyboardEvent) => {
-    const item = (event.target as HTMLElement).dataset?.item;
+    const target = event.target as HTMLElement;
+    // A button on a card leads on from the card, and one in the head of a computer from there.
+    const item = target.closest(".card, .computer-head")?.querySelector<HTMLElement>(".cover")?.dataset.item ?? target.dataset.item;
     if (item === undefined || !event.key.startsWith("Arrow")) {
       return;
     }
     const boxes = [
-      ...plan.computers.map(({ computer, box }) => ({
+      ...plan.computers.map(({ computer, head, box }) => ({
         id: computer.id,
-        box: { ...box, w: Math.min(box.w, 220), h: 34 },
+        box: { ...box, w: Math.min(box.w, 348), h: head },
       })),
-      ...plan.plcs.map((place) => ({ id: place.id, box: place.box })),
-      ...plan.slots.map((place) => ({ id: place.id, box: place.box })),
+      ...plan.plcs.map(({ id, box }) => ({ id, box })),
       ...plan.cards
         .filter((place) => place.folded === undefined)
         .map((place) => ({ id: place.card.item, box: place.box })),
@@ -483,11 +521,13 @@ function Plant({
     }
     const { x, y, zoom } = flow.getViewport();
     const { w, h } = size();
-    return x >= 0 && y >= 0 && x + plan.width * zoom <= w && y + plan.height * zoom <= h;
+    const { area } = plan;
+    const [left, top] = [x + area.x * zoom, y + area.y * zoom];
+    return left >= 0 && top >= 0 && left + area.w * zoom <= w && top + area.h * zoom <= h;
   };
   resized.current = (less) => {
     const settled = shown.current === "choice" || (less && shown.current === "plant" && inView());
-    if (!settled && whole(least)) {
+    if (!settled && whole(READABLE)) {
       return;
     }
     if (less && selected !== undefined) {
@@ -539,16 +579,23 @@ function Plant({
         deleteKeyCode={null}
         proOptions={{ hideAttribution: true }}
         onPaneClick={() => onSelect(undefined)}
-        onMoveStart={(event) => {
-          // Without an event the canvas moves itself.
-          if (event !== null) {
+        onMoveStart={(event, viewport) => {
+          held.current = viewport;
+          if (event?.type === "wheel") {
+            shown.current = "choice";
+          }
+        }}
+        onMove={(event, { x, y, zoom: now }) => {
+          // Without an event the canvas moves itself, and a click on a card takes hold of it without moving it.
+          const from = held.current;
+          if (event !== null && (now !== from.zoom || Math.hypot(x - from.x, y - from.y) > STIR)) {
             shown.current = "choice";
           }
         }}
         onNodeDragStart={() => {
           shown.current = "choice";
         }}
-        onNodeDrag={(_, dragged) => setDrag({ id: dragged.id, by: offset(dragged.id, dragged.position) })}
+        onNodeDrag={(_, dragged) => setDrag(dragTo(dragged.id, dragged.position))}
         onNodeDragStop={() => {
           if (drag !== undefined) {
             onMemory({ ...memory, moved: { ...memory.moved, [drag.id]: drag.by } });

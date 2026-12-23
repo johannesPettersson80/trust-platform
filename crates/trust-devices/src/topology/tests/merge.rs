@@ -21,8 +21,7 @@ use crate::topology::{
 const SIMULATOR: &str = "unix:///tmp/trust-local-sim.sock";
 /// The control endpoint of the runtime of `fleet_topology()`.
 const LINE: &str = "tcp://192.168.77.10:5680";
-pub(super) const RESTART_TO_APPLY: &str =
-    "Configured in project files; restart the runtime to apply this change.";
+pub(super) const RESTART_TO_APPLY: &str = "Saved. Restart the runtime to use it.";
 
 /// A report of one runtime on this computer.
 pub(super) fn one_runtime(schema: u64, runtime: Value) -> Value {
@@ -313,15 +312,10 @@ fn configured_overlay_on_running_simulator_says_restart_required() {
     );
     assert_eq!(simulator.mode, "simulate");
     let ads = endpoint(simulator, "ads");
-    assert!(
-        ads.detail
-            .to_lowercase()
-            .contains("restart the runtime to apply"),
-        "the configured endpoint should tell the user to restart/apply, not claim the runtime is \
-         not running: {}",
-        ads.detail
+    assert_eq!(
+        ads.detail, RESTART_TO_APPLY,
+        "it says what helps, and does not claim that the runtime is not running"
     );
-    assert_eq!(ads.detail, RESTART_TO_APPLY);
     assert_eq!(ads.health, "configured_policy");
 }
 
@@ -728,7 +722,7 @@ fn peer_keeps_its_topology() {
         [TopologyIssue {
             item: Some(mqtt.id.clone()),
             project: false,
-            text: "peer-a connector status: unknown connector confidence: certainly_healthy"
+            text: "peer-a does not say how its devices are: unknown connector confidence: certainly_healthy"
                 .to_owned(),
         }]
     );
@@ -770,7 +764,9 @@ fn project_runtime_keeps_its_topology() {
         [TopologyIssue {
             item: Some(endpoint(line, "mqtt").id.clone()),
             project: true,
-            text: format!("{LINE} connector status: unknown connector state: exploded"),
+            text: format!(
+                "{LINE} does not say how its devices are: unknown connector state: exploded"
+            ),
         }]
     );
 
@@ -787,7 +783,7 @@ fn project_runtime_keeps_its_topology() {
         [TopologyIssue {
             item: Some(runtime(&merged, "Line runtime").id.clone()),
             project: true,
-            text: format!("{LINE} connector status: connection reset by peer"),
+            text: format!("{LINE} does not say how its devices are: connection reset by peer"),
         }]
     );
 }

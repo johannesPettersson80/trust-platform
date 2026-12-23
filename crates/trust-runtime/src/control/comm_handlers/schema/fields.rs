@@ -26,12 +26,14 @@ fn field(
         field_type,
         required,
         advanced: false,
+        kept: false,
         secret: false,
         help,
         default,
         example: None,
         validation: None,
         options: None,
+        suggestions: Vec::new(),
         option_labels: None,
         visible_when: None,
         list: None,
@@ -94,7 +96,7 @@ fn enum_field(
 fn on_error_field(help: &'static str) -> CommFieldSchema {
     enum_field(
         "on_error",
-        "On error",
+        "When it fails",
         "fault",
         vec!["fault", "warn", "ignore"],
         help,
@@ -110,7 +112,8 @@ fn boolean_field(
     field(id, label, "boolean", json!(default), false, help)
 }
 
-/// A field that only the user can fill, with an example of what it takes.
+/// A field that only the user can fill, with an example of what it takes. A new list of this kind
+/// starts empty.
 fn asked(mut field: CommFieldSchema, example: &'static str) -> CommFieldSchema {
     field.example = Some(example);
     field
@@ -127,6 +130,13 @@ fn with_port(mut field: CommFieldSchema, port: u16) -> CommFieldSchema {
 fn advanced(mut field: CommFieldSchema) -> CommFieldSchema {
     field.advanced = true;
     field
+}
+
+/// A setting that counts only for a connection as older projects have it, so that the form of a new one
+/// does not ask for it.
+fn kept(mut field: CommFieldSchema) -> CommFieldSchema {
+    field.kept = true;
+    advanced(field)
 }
 
 fn secret(mut field: CommFieldSchema) -> CommFieldSchema {
@@ -187,9 +197,25 @@ pub(super) fn modbus_fields() -> Vec<CommFieldSchema> {
             1,
             0,
             255,
-            "The device's Modbus number. Most devices use 1.",
+            "The device's own number, from its communication settings. Mostly 1.",
         ),
-        advanced(number_field(
+        field(
+            "input_points",
+            "The program reads",
+            "json_array",
+            json!([]),
+            false,
+            "The values that the program gets from the device.",
+        ),
+        field(
+            "output_points",
+            "The program writes",
+            "json_array",
+            json!([]),
+            false,
+            "The values that the program sets in the device.",
+        ),
+        kept(number_field(
             "input_start",
             "First input register",
             0,
@@ -197,7 +223,7 @@ pub(super) fn modbus_fields() -> Vec<CommFieldSchema> {
             65535,
             "Where the registers start that the runtime reads into its inputs.",
         )),
-        advanced(number_field(
+        kept(number_field(
             "output_start",
             "First output register",
             0,
@@ -230,10 +256,21 @@ pub(super) fn ethercat_fields() -> Vec<CommFieldSchema> {
                 "string",
                 json!("mock"),
                 true,
-                "The port of the runtime's computer that the EtherCAT cable is in. Type mock to try \
-                 it without hardware.",
+                "The port that the EtherCAT cable goes into.",
             ),
             "eth0",
+        ),
+        field(
+            "modules",
+            "Terminals",
+            "json_array",
+            json!([
+                { "model": "EK1100" },
+                { "model": "EL1008", "channels": 8 },
+                { "model": "EL2008", "channels": 8 }
+            ]),
+            false,
+            "In their order on the cable, the coupler first.",
         ),
         advanced(number_field(
             "timeout_ms",
@@ -254,31 +291,24 @@ pub(super) fn ethercat_fields() -> Vec<CommFieldSchema> {
         advanced(on_error_field(
             "What the program does when EtherCAT reports an error.",
         )),
-        advanced(field(
-            "modules",
-            "Modules",
-            "json_array",
-            json!([
-                { "model": "EK1100", "slot": 0 },
-                { "model": "EL1008", "slot": 1, "channels": 8 },
-                { "model": "EL2008", "slot": 2, "channels": 8 }
-            ]),
-            false,
-            "The terminals on the bus, in their order.",
-        )),
-        advanced(field(
-            "mock_inputs",
-            "Practice inputs",
-            "json_array",
-            json!([]),
-            false,
-            "Input frames, in hexadecimal, for the port mock.",
-        )),
-        advanced(string_array_field(
+        visible_when_eq(
+            advanced(field(
+                "mock_inputs",
+                "Practice inputs",
+                "json_array",
+                json!([]),
+                false,
+                "What the inputs read without hardware, cycle by cycle, such as 01 or 0A FF.",
+            )),
+            "adapter",
+            "mock",
+        ),
+        // A new bus has a variable for every channel.
+        kept(string_array_field(
             "selected_channels",
-            "Selected channels",
+            "Channels of the program",
             json!([]),
-            "The channels that you chose with Browse channels.",
+            "The channels that are variables of the program.",
         )),
     ]
 }
@@ -287,10 +317,10 @@ pub(super) fn gpio_fields() -> Vec<CommFieldSchema> {
     vec![
         advanced(enum_field(
             "backend",
-            "Backend",
+            "Linux interface",
             "libgpiod",
             vec!["libgpiod", "sysfs"],
-            "How the runtime reaches the pins. Only an old Linux needs sysfs.",
+            "How truST reaches the pins. Only an old Linux needs sysfs.",
         )),
         advanced(visible_when_eq(
             field(
@@ -316,21 +346,27 @@ pub(super) fn gpio_fields() -> Vec<CommFieldSchema> {
             "backend",
             "sysfs",
         )),
-        field(
-            "inputs",
-            "Inputs",
-            "json_array",
-            json!([{ "address": "%IX0.0", "line": 17 }]),
-            false,
-            "Which pin each input reads. Line 17 is GPIO17 on a Raspberry Pi.",
+        asked(
+            field(
+                "inputs",
+                "Inputs",
+                "json_array",
+                json!([{ "address": "%IX0.0", "line": 17 }]),
+                false,
+                "Which pin each input reads. 17 is GPIO17 on a Raspberry Pi.",
+            ),
+            "17",
         ),
-        field(
-            "outputs",
-            "Outputs",
-            "json_array",
-            json!([{ "address": "%QX0.0", "line": 27 }]),
-            false,
-            "Which pin each output switches. Line 27 is GPIO27 on a Raspberry Pi.",
+        asked(
+            field(
+                "outputs",
+                "Outputs",
+                "json_array",
+                json!([{ "address": "%QX0.0", "line": 27 }]),
+                false,
+                "Which pin each output switches. 27 is GPIO27 on a Raspberry Pi.",
+            ),
+            "27",
         ),
     ]
 }
@@ -349,17 +385,17 @@ fn sampled_fields(loopback: bool) -> Vec<CommFieldSchema> {
     let options = modes(loopback);
     let [inputs, outputs, period, mode] = if loopback {
         [
-            "How many inputs are copied to, from %IX0.0 on, at most as many as there are outputs.",
-            "How many outputs are copied, from %QX0.0 on, at most as many as there are inputs.",
-            "The time between two copies with Hold last. Mirror copies in every cycle.",
-            "How the outputs come back as inputs.",
+            "How many inputs get a copy, from %IX0.0 on.",
+            "How many outputs are copied, from %QX0.0 on.",
+            "How often the outputs are copied, when that is not done in every cycle.",
+            "When the outputs are copied to the inputs.",
         ]
     } else {
         [
             "How many inputs there are, from %IX0.0 on.",
             "How many outputs there are, from %QX0.0 on.",
-            "The time between two values of Counter or Random. A paused program holds the value.",
-            "Where the values of the inputs come from. With Static you set them yourself.",
+            "How often the inputs change.",
+            "What the inputs do. You can set them by hand in Live Values.",
         ]
     };
     vec![
@@ -367,13 +403,19 @@ fn sampled_fields(loopback: bool) -> Vec<CommFieldSchema> {
         number_field("output_count", "Outputs", 8, 0, MAX_BITS, outputs),
         advanced(number_field(
             "scan_period_ms",
-            "Period (ms)",
+            "Every (ms)",
             DEFAULT_PERIOD_MS,
             1,
             MAX_PERIOD_MS,
             period,
         )),
-        enum_field("mode", "Values", options[0], options, mode),
+        enum_field(
+            "mode",
+            if loopback { "Copies" } else { "The inputs" },
+            options[0],
+            options,
+            mode,
+        ),
     ]
 }
 
@@ -399,14 +441,14 @@ pub(super) fn opcua_fields() -> Vec<CommFieldSchema> {
             "allow_anonymous",
             "Allow clients without a login",
             false,
-            "Everybody who reaches this computer can then read the published variables.",
+            "Everybody who reaches this runtime can then read its variables.",
         ),
         string_array_field(
             "expose",
-            "Published variables",
+            "Variables",
             json!([]),
             "Names such as TankLevel or Main.Speed, or a pattern such as Main.*. With none, every \
-             variable is published.",
+             variable can be read.",
         ),
         advanced(boolean_field(
             "enabled",
@@ -485,7 +527,7 @@ pub(super) fn opcua_client_fields() -> Vec<CommFieldSchema> {
             "enabled",
             "On",
             true,
-            "Whether the runtime connects to the servers.",
+            "Connects to all OPC UA servers that are set up here, or to none.",
         )),
         advanced(optional(field(
             "config_path",
@@ -524,7 +566,7 @@ pub(super) fn openot_fields() -> Vec<CommFieldSchema> {
         )),
         field(
             "path",
-            "Evidence file",
+            "File for the collector",
             "path",
             json!("openot.shm"),
             true,
@@ -532,7 +574,7 @@ pub(super) fn openot_fields() -> Vec<CommFieldSchema> {
         ),
         number_field(
             "capacity",
-            "Ring size (bytes)",
+            "Size of the file (bytes)",
             4096,
             1,
             OPENOT_RING_MAX_BYTES,
@@ -541,27 +583,27 @@ pub(super) fn openot_fields() -> Vec<CommFieldSchema> {
         ),
         enum_field(
             "fence_mode",
-            "Safety mode",
+            "Safety",
             "fenced",
             vec!["fenced", "unfenced"],
             "Keep fenced unless an OpenOT test explicitly requires unfenced mode.",
         ),
         boolean_field(
             "allow_unfenced_for_proof",
-            "Allow unfenced mode",
+            "Allow the test",
             false,
             "Only enable when an OpenOT test requires unfenced mode.",
         ),
         enum_field(
             "source",
-            "Telemetry source",
+            "Records",
             "heartbeat",
             vec!["heartbeat", "st-fb"],
             "Heartbeat publishes runtime status; ST producer publishes values from selected ST blocks.",
         ),
         string_array_field(
             "producer_instances",
-            "ST producer blocks",
+            "Blocks",
             json!([]),
             "ST block paths such as Main.Producer when the telemetry source is ST producer.",
         ),
@@ -592,13 +634,13 @@ pub(super) fn discovery_fields() -> Vec<CommFieldSchema> {
         ),
         string_array_field(
             "interfaces",
-            "Interfaces",
+            "Network ports",
             json!([]),
             "Optional network interface names. Empty lets the runtime choose.",
         ),
         optional(field(
             "host_group",
-            "Host group",
+            "Group",
             "string",
             json!(""),
             false,
@@ -621,25 +663,23 @@ pub(super) fn mesh_fields() -> Vec<CommFieldSchema> {
             "secret",
             serde_json::Value::Null,
             false,
-            "Give every runtime the same one, and only they can join. Without it, everybody who \
-             reaches this computer can.",
+            "Give every runtime the same one. Without it, everybody who reaches this computer can \
+             join.",
         ))),
         // What the names name, as `runtime.toml`'s settings describe them (specification 25 §12.6):
         // variables of the program, not topics.
         string_array_field(
             "publish",
-            "Published variables",
+            "Gives to the others",
             json!([]),
-            "The values this runtime publishes to its peers, as program variable paths such as \
-             P1.LampOut, or a member or array element such as Main.Tank.Level or Main.Levels[2].",
+            "Variables of this program that the other runtimes can use, such as P1.LampOut.",
         ),
         json_object_field(
             "subscribe",
-            "Subscriptions",
+            "Takes from the others",
             json!({}),
-            "The values this runtime takes from peers: each entry maps \"<peer>:<path>\" to a local \
-             variable path, such as \"PlcB:P1.LampOut\" = \"P1.RemoteLamp\". A peer is its resource \
-             name, or <site>/<resource> in another site.",
+            "Their variable, such as PlcB:P1.LampOut, and the variable of this program that gets \
+             its value.",
         ),
         advanced(boolean_field(
             "enabled",
@@ -693,32 +733,32 @@ pub(super) fn realtime_fields() -> Vec<CommFieldSchema> {
     vec![
         boolean_field(
             "enabled",
-            "Enable host checks",
+            "On",
             true,
             "Check whether the selected host can meet the realtime requirements below.",
         ),
         boolean_field(
             "require_preempt_rt_kernel",
-            "Require real-time kernel",
+            "Needs a real-time kernel",
             false,
             "Require a Linux kernel with PREEMPT_RT enabled before realtime startup.",
         ),
         boolean_field(
             "lock_memory",
-            "Lock memory",
+            "Keep it in memory",
             false,
             "Ask the runtime to lock memory at startup to avoid paging delays.",
         ),
         enum_field(
             "scheduler",
-            "Scheduler policy",
+            "Processor time",
             "fifo",
             vec!["fifo", "rr", "other"],
             "Linux scheduler policy requested for realtime operation.",
         ),
         number_field(
             "priority",
-            "Scheduler priority",
+            "Priority",
             70,
             0,
             99,
@@ -726,13 +766,13 @@ pub(super) fn realtime_fields() -> Vec<CommFieldSchema> {
         ),
         string_array_field(
             "cpu_affinity",
-            "CPU affinity",
+            "Processor cores",
             json!([]),
             "CPU indexes to reserve for realtime work.",
         ),
         boolean_field(
             "strict",
-            "Fail startup on warning",
+            "Stop on a warning",
             false,
             "Treat warnings as startup failures.",
         ),
@@ -743,7 +783,7 @@ pub(super) fn runtime_cloud_fields() -> Vec<CommFieldSchema> {
     vec![
         enum_field(
             "profile",
-            "Profile",
+            "Rules for",
             "dev",
             vec!["dev", "plant", "wan"],
             "Federation policy profile for this runtime.",
@@ -769,7 +809,7 @@ pub(super) fn ads_fields() -> Vec<CommFieldSchema> {
             "enabled",
             "On",
             true,
-            "Whether the runtime connects to the PLCs.",
+            "Connects to all TwinCAT controllers that are set up here, or to none.",
         )),
         advanced(optional(field(
             "config_path",
@@ -804,11 +844,11 @@ pub(super) fn ads_server_fields() -> Vec<CommFieldSchema> {
         asked(
             field(
                 "listen",
-                "This computer's address",
+                "Listens at",
                 "string",
                 json!("127.0.0.1"),
                 true,
-                "The IP address of the runtime's computer in the network of the TwinCAT PLC.",
+                "The IP address that the runtime's computer has in the network of the TwinCAT PLC.",
             ),
             "192.168.0.5",
         ),
@@ -822,7 +862,7 @@ pub(super) fn ads_server_fields() -> Vec<CommFieldSchema> {
         ),
         string_array_field(
             "expose",
-            "Published globals",
+            "Variables",
             json!(["global.*"]),
             "The global variables that a client can read, or a pattern such as global.*.",
         ),
@@ -830,13 +870,13 @@ pub(super) fn ads_server_fields() -> Vec<CommFieldSchema> {
             "writes_enabled",
             "Allow writes",
             false,
-            "Clients may then change the variables that you list as writable.",
+            "Clients may then change the variables that you name next.",
         ),
         string_array_field(
             "writable",
-            "Writable globals",
+            "Variables that may be written",
             json!([]),
-            "Those of the published variables that a client may change.",
+            "Those of the variables above that a client may change.",
         ),
         advanced(boolean_field(
             "enabled",
@@ -862,9 +902,10 @@ pub(super) fn ads_server_fields() -> Vec<CommFieldSchema> {
         )),
         advanced(boolean_field(
             "insecure_transport",
-            "ADS is not encrypted",
+            "Allow it without encryption",
             true,
-            "ADS sends everything readable. The server starts only when you accept that.",
+            "ADS cannot be encrypted, so everybody in the network can read along. The server starts \
+             only when this is on.",
         )),
         advanced(boolean_field(
             "allow_unpinned_clients",

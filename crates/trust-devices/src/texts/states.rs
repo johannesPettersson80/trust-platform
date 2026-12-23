@@ -8,8 +8,6 @@ pub const ON: &str = "On";
 pub const OFF: &str = "Off";
 /// A device whose runtime does not run.
 pub const NOT_CONNECTED: &str = "Not connected";
-/// Signals in or at a runtime that does not run.
-pub const NOT_RUNNING: &str = "Not running";
 /// A client that has not reached its device yet.
 pub const CONNECTING: &str = "Connecting";
 /// A server that waits for its first client.
@@ -38,9 +36,7 @@ pub const LOGIN_REQUIRED: &str = "Login required";
 pub const TURNED_OFF: &str = "Turned off";
 /// A connection that the program closed itself.
 pub const CLOSED: &str = "Closed";
-/// A connection that the user has not finished.
-pub const NOT_FINISHED: &str = "Not finished";
-/// A service without settings.
+/// A connection or a service whose settings are missing.
 pub const NOT_SET_UP: &str = "Not set up";
 /// A protocol that the runtime was built without.
 pub const NOT_IN_BUILD: &str = "Not in this runtime's build";

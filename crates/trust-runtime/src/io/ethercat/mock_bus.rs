@@ -46,15 +46,11 @@ impl EthercatBus for MockEthercatBus {
                 }
             })
             .collect();
-        let (input_bits, output_bits) =
-            self.modules.iter().fold((0usize, 0usize), |acc, module| {
-                let (input, output) = module_io_bits(module);
-                (acc.0.saturating_add(input), acc.1.saturating_add(output))
-            });
+        let (input_bytes, output_bytes) = expected_image_sizes(&self.modules);
         Ok(EthercatDiscovery {
             subdevices,
-            input_bytes: input_bits.div_ceil(8),
-            output_bytes: output_bits.div_ceil(8),
+            input_bytes,
+            output_bytes,
         })
     }
 

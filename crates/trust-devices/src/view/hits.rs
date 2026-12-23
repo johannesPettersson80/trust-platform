@@ -1,11 +1,12 @@
-//! The answers of the search field (specification 25 §5.5): the items that hold the search, the
+//! The answers of the search field (specification 25 §5.14): the items that hold the search, the
 //! best first, each with where it is and with what matched when that is not its name. An item
 //! that is only lit because its runtime matches is no answer.
 
 use super::branches::Between;
 use super::connections::signals;
 use super::types::{
-    Card, Computer, ComputerKind, Connection, Device, Hit, ItemId, Section, Symbol,
+    AddDialog, AddEntry, Card, Computer, ComputerKind, Connection, Device, Hit, ItemId, Section,
+    Symbol,
 };
 use crate::texts::cards as texts;
 use crate::texts::graph::ROW_RUNTIMES;
@@ -13,11 +14,13 @@ use crate::texts::graph::ROW_RUNTIMES;
 /// The most answers that the field lists.
 const LIMIT: usize = 12;
 
-/// How well an item answers: by its name's beginning, by its name, or by something in it.
+/// How well an item answers: by its name's beginning, by its name, by its own address, or by something
+/// else in it, which can also be the address of another item.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 enum Rank {
     NameStarts,
     Name,
+    Address,
     Content,
 }
 
@@ -49,10 +52,16 @@ impl Needle {
                 sections
                     .into_iter()
                     .flat_map(|section| &section.rows)
+                    // What it leads to answers for itself.
+                    .filter(|row| row.link.is_none())
                     .map(|row| (row.label.as_str(), row.value.as_str())),
             )
             .find(|(label, value)| self.held_by(value) || self.held_by(label))?;
-        Some((Rank::Content, Some(texts::fact(shown.0, shown.1))))
+        let rank = match shown.0 {
+            texts::ADDRESS => Rank::Address,
+            _ => Rank::Content,
+        };
+        Some((rank, Some(texts::fact(shown.0, shown.1))))
     }
 }
 
@@ -66,6 +75,25 @@ fn facts(connection: &Connection) -> Vec<(&str, Option<&str>)> {
     ];
     facts.extend(signals(connection.params.as_ref()));
     facts
+}
+
+/// The most entries of the add window that the field offers.
+const OFFERED: usize = 4;
+
+/// What can be added that `query` names, those with the name first.
+pub(crate) fn offered(add: &AddDialog, query: &str) -> Vec<AddEntry> {
+    let needle = Needle(query.trim().to_lowercase());
+    if needle.0.is_empty() {
+        return Vec::new();
+    }
+    let mut entries: Vec<&AddEntry> = std::iter::once(&add.runtimes)
+        .chain(&add.groups)
+        .flat_map(|group| &group.entries)
+        .filter(|entry| entry.action.enabled)
+        .filter(|entry| needle.held_by(&entry.title) || needle.held_by(&entry.purpose))
+        .collect();
+    entries.sort_by_key(|entry| !needle.held_by(&entry.title));
+    entries.into_iter().take(OFFERED).cloned().collect()
 }
 
 /// The items that answer `query`.
@@ -87,7 +115,7 @@ pub(crate) fn find(
     };
     for computer in computers {
         for runtime in &computer.runtimes {
-            let place = computer.platform.as_deref().unwrap_or(&computer.heading);
+            let place = computer.heading.as_str();
             add(
                 needle.rank(
                     &runtime.name,
@@ -107,14 +135,16 @@ pub(crate) fn find(
             );
             for connection in runtime.connections.iter().filter(|item| !item.hidden) {
                 let name = card(&runtime.branches, &connection.id)
-                    .map_or(connection.name.as_str(), |card| card.name.as_str());
+                    .map_or(connection.inspector.title.as_str(), |card| {
+                        card.name.as_str()
+                    });
                 let facts = facts(connection);
                 add(
                     needle.rank(name, &facts, &connection.inspector.sections),
                     hit(
                         &connection.id,
                         name,
-                        &texts::at(&connection.protocol_name, &runtime.name),
+                        &texts::at(&texts::what(&connection.protocol), &runtime.name),
                         protocol(&connection.protocol),
                     ),
                 );
@@ -146,7 +176,12 @@ pub(crate) fn find(
         .flat_map(|computer| &computer.runtimes)
         .flat_map(|runtime| &runtime.branches)
         .flat_map(|branch| &branch.cards)
-        .chain(between.shared.iter().map(|shared| &shared.card));
+        .chain(
+            between
+                .shared
+                .iter()
+                .flat_map(|shared| &shared.branch.cards),
+        );
     for card in cards.filter(|card| card.item != card.connection && !card.hidden) {
         let Some(device) = devices.iter().find(|device| device.id == card.item) else {
             continue;
@@ -165,7 +200,7 @@ pub(crate) fn find(
                 &card.item,
                 &card.name,
                 &texts::chip(&card.protocol),
-                protocol(&card.protocol),
+                card.symbol.clone(),
             ),
         );
     }

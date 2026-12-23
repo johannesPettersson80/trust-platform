@@ -83,7 +83,7 @@ pub struct EntryBytes {
 /// The bytes that the entries of the driver `name` with the parameters `params` take: a word for
 /// each analog input and output and each PWM output, a double word for each counter, its `length`
 /// bytes for each CAN frame, and for `modbus-tcp` and `mqtt` each point's bytes, or the whole
-/// image of a direction that has no points (its raw image), none for a direction an `mqtt` driver
+/// image of a direction that it exchanges whole (its raw image), none for a direction that it
 /// does not exchange; `None` for any other driver.
 ///
 /// # Errors
@@ -138,10 +138,10 @@ pub fn entry_bytes(name: &str, params: &str) -> Option<Result<Vec<EntryBytes>, P
                 bytes: offset..offset.saturating_add(kind.image_bytes()),
             };
             let mut entries = Vec::new();
-            if driver.input_points.is_empty() {
+            if driver.whole_input {
                 entries.push(whole(IoArea::Input));
             }
-            if driver.output_points.is_empty() {
+            if driver.whole_output {
                 entries.push(whole(IoArea::Output));
             }
             entries.extend(

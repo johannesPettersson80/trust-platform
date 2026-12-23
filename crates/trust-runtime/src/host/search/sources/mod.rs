@@ -9,7 +9,7 @@ pub(crate) mod ads;
 pub(crate) mod ads_ports;
 mod catalog;
 mod cloud_presence;
-mod computer;
+pub(super) mod computer;
 pub(crate) mod ethercat;
 mod find;
 pub(crate) mod gpio;

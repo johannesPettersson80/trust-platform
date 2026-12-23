@@ -77,6 +77,8 @@ pub(super) fn last_picture(report: &RuntimeReport) -> Option<Topology> {
     for host in &mut snapshot.hosts {
         host.silent = true;
     }
+    // What it heard then says nothing about now.
+    snapshot.heard.clear();
     let own = snapshot.own_runtime_mut()?;
     own.origin = origin;
     own.control_endpoint = Some(report.endpoint.clone());
@@ -102,7 +104,7 @@ fn hide_states(snapshot: &mut Topology) {
     let owned: BTreeSet<String> = own
         .endpoints
         .iter_mut()
-        .filter(|endpoint| endpoint.health != "disabled")
+        .filter(|endpoint| !endpoint.is_off())
         .map(|endpoint| {
             RUNTIME_UNREACHABLE.clone_into(&mut endpoint.health);
             endpoint.detail.clear();
@@ -381,6 +383,11 @@ fn local_connection(device: &ConfiguredDevice, simulator: &Simulator) -> Option<
         live: None,
         params: None,
         project_params: None,
+        project_off: None,
+        stored_off: None,
+        still_runs: false,
+        stored_params: None,
+        not_there: false,
         refusal: None,
         children: Vec::new(),
         owned: true,

@@ -13,9 +13,10 @@ use trust_runtime::config::fleet_manifest::{FleetStartFailure, PortClash};
 use super::states::{self, Reported};
 use super::status::RuntimeStatus;
 use super::types::{
-    Action, Computer, Emphasis, HostEffect, ItemId, Op, Pane, Pill, Problem, Runtime, Tile, Tone,
-    UiOp,
+    Action, Computer, Device, Emphasis, HostEffect, Inspector, ItemId, Op, Pane, Pill, Problem,
+    Runtime, Tile, Tone, UiOp,
 };
+use crate::texts::cards;
 use crate::texts::connections;
 use crate::texts::graph;
 use crate::texts::story as texts;
@@ -42,26 +43,33 @@ pub(crate) enum Trouble {
 }
 
 /// The problem of a runtime. `reason` is what the runtime or its start reported, `address` where
-/// it is, `silent_for` how long ago it last answered, and `actions` what its panel offers.
+/// it is, `on_a_chip` whether that is a chip, `silent_for` how long ago it last answered, and `actions`
+/// what its panel offers.
 pub(crate) fn runtime_problem(
     trouble: Trouble,
     reason: Option<&str>,
     address: Option<&str>,
+    on_a_chip: bool,
     silent_for: Option<Duration>,
     actions: &[Action],
 ) -> Problem {
+    let token = if on_a_chip {
+        texts::TOKEN_OF_A_CHIP
+    } else {
+        texts::TOKEN_WHERE
+    };
     let reason = reason.map(str::trim).filter(|reason| !reason.is_empty());
     let (tone, title, text, fixes): (_, _, _, &[&str]) = match trouble {
         Trouble::TokenMissing => (
             Tone::Warning,
             texts::TOKEN_MISSING.to_owned(),
-            Some(texts::TOKEN_WHERE.to_owned()),
+            Some(token.to_owned()),
             &["set_auth_token"],
         ),
         Trouble::TokenRejected => (
             Tone::Warning,
             texts::TOKEN_REJECTED.to_owned(),
-            Some(texts::TOKEN_WHERE.to_owned()),
+            Some(token.to_owned()),
             &["set_auth_token"],
         ),
         Trouble::UnknownCertificate(certificate) => (
@@ -122,7 +130,7 @@ pub(crate) fn not_started(
     if let (Some(managed), Some(port)) = (managed, clash) {
         let use_port = Action {
             id: "use_port".to_owned(),
-            label: texts::use_port(port.free),
+            label: texts::USE_FREE_PORT.to_owned(),
             enabled: true,
             reason: None,
             emphasis: Emphasis::Primary,
@@ -148,6 +156,7 @@ pub(crate) fn not_started(
             Trouble::NotStarted,
             Some(&failure.reason),
             None,
+            false,
             None,
             actions,
         );
@@ -159,7 +168,7 @@ pub(crate) fn not_started(
     let path = folder.map_or_else(|| file.to_owned(), |folder| folder.join(file));
     let open = Action {
         id: "open_file".to_owned(),
-        label: texts::SHOW.to_owned(),
+        label: texts::OPEN_FILE.to_owned(),
         enabled: true,
         reason: None,
         emphasis: Emphasis::Primary,
@@ -311,7 +320,13 @@ pub(crate) fn connection_about(reported: Reported<'_>, runtime: &str) -> Option<
         health.as_str(),
         "configured_policy" | "configured" | "stopped" | "pending" | "unknown" | ""
     );
-    (idle && reported.runs == Some(false)).then(|| texts::start_it(runtime))
+    (idle && reported.runs == Some(false)).then(|| {
+        if states::is_built_in(reported.protocol) {
+            texts::works_while_it_runs(runtime)
+        } else {
+            texts::start_it(runtime)
+        }
+    })
 }
 
 /// What the runtime knows about a failure beside its reason.
@@ -325,23 +340,19 @@ pub(crate) struct Evidence {
     pub(crate) fix: &'static [&'static str],
 }
 
-/// The problem of a connection: the reason that its runtime reported, and what to check. A
-/// connection whose runtime has not taken over its settings offers the restart.
+/// The problem of a connection: the reason that its runtime reported, and what to check. One whose saved
+/// settings are not in use yet says what it `waits` for, with the button that brings it about.
 pub(crate) fn connection_problem(
     reported: Reported<'_>,
     state: &Pill,
     evidence: Evidence,
     address: Option<&str>,
-    runtime: &str,
+    waits: Option<(String, Option<Action>)>,
     actions: &[Action],
 ) -> Option<Problem> {
-    if states::waits_for_restart(reported) {
-        return Some(Problem {
-            tone: Tone::Neutral,
-            title: texts::SAVED_NOT_USED.to_owned(),
-            text: Some(texts::restart_it(runtime)),
-            fix: chosen(actions, &["restart"]),
-        });
+    let troubled = matches!(state.tone, Tone::Error | Tone::Warning);
+    if let (Some((text, next)), false) = (&waits, troubled) {
+        return Some(not_in_use_yet(text.clone(), next.clone()));
     }
     if states::is_unused(reported) {
         let channels = states::has_channels(reported.protocol);
@@ -361,13 +372,20 @@ pub(crate) fn connection_problem(
                 }
                 .to_owned(),
             ),
-            fix: chosen(actions, if channels { &["settings"] } else { &["test"] }),
+            fix: chosen(
+                actions,
+                if channels {
+                    &["settings"]
+                } else {
+                    &["browse", "test"]
+                },
+            ),
         });
     }
-    if !matches!(state.tone, Tone::Error | Tone::Warning) {
+    if !troubled {
         return None;
     }
-    Some(Problem {
+    let mut problem = Problem {
         tone: state.tone,
         title: texts::sentence(without_address(&evidence.reason, address))
             .unwrap_or_else(|| texts::NO_REASON.to_owned()),
@@ -375,7 +393,23 @@ pub(crate) fn connection_problem(
             .check
             .or_else(|| texts::check(reported.protocol, address)),
         fix: chosen(actions, evidence.fix),
-    })
+    };
+    // The user may have corrected it already: then this is what is left to do.
+    if let Some((text, next)) = waits {
+        problem.text = Some(format!("{}. {text}", texts::SAVED_NOT_USED));
+        problem.fix.splice(0..0, next);
+    }
+    Some(problem)
+}
+
+/// That saved settings are not in use yet: the sentence that says when they are, and the button for it.
+pub(crate) fn not_in_use_yet(text: String, next: Option<Action>) -> Problem {
+    Problem {
+        tone: Tone::Neutral,
+        title: texts::SAVED_NOT_USED.to_owned(),
+        text: Some(text),
+        fix: next.into_iter().collect(),
+    }
 }
 
 /// `reason` without what stands before the device's own `address`, which the panel shows anyway:
@@ -509,34 +543,153 @@ fn earlier_devices(runtime: &Runtime) -> Option<Problem> {
     })
 }
 
-/// The devices of a runtime that need attention: the one with its reason, or how many.
+/// One thing of a runtime that needs attention.
+#[derive(Clone, Copy)]
+struct Troubled<'a> {
+    item: &'a ItemId,
+    name: &'a str,
+    protocol: &'a str,
+    address: Option<&'a str>,
+    tone: Tone,
+    reason: Option<&'a str>,
+}
+
+/// What of a runtime needs attention: the one thing with its reason, or each with its own.
 fn attention(runtime: &Runtime) -> Option<Problem> {
-    let mut cards: Vec<_> = runtime
-        .branches
-        .iter()
-        .flat_map(|branch| &branch.cards)
-        .filter(|card| matches!(card.state.tone, Tone::Error | Tone::Warning))
+    let devices = runtime.branches.iter().flat_map(|branch| &branch.cards);
+    let devices = devices.map(|card| Troubled {
+        item: &card.item,
+        name: &card.name,
+        protocol: &card.protocol,
+        address: card.address.as_deref(),
+        tone: card.state.tone,
+        reason: card.note.as_deref(),
+    });
+    let drawn = |item: &ItemId| {
+        let mut cards = runtime.branches.iter().flat_map(|branch| &branch.cards);
+        cards.any(|card| card.connection == *item)
+    };
+    let own = runtime.built_in.iter().chain(&runtime.services);
+    // One that others share with it has a card of its own, which says it.
+    let own = own.filter(|own| !drawn(&own.item));
+    let own = own.map(|own| {
+        let mut connections = runtime.connections.iter();
+        let connection = connections.find(|connection| connection.id == own.item);
+        let problem = connection.and_then(|connection| connection.inspector.problem.as_ref());
+        Troubled {
+            item: &own.item,
+            name: &own.name,
+            protocol: connection.map_or("", |connection| &connection.protocol),
+            address: connection.and_then(|connection| connection.address.as_deref()),
+            tone: own.state.tone,
+            reason: problem.map(|problem| problem.title.as_str()),
+        }
+    });
+    let mut troubled: Vec<Troubled<'_>> = devices
+        .chain(own)
+        .filter(|one| matches!(one.tone, Tone::Error | Tone::Warning))
         .collect();
-    cards.sort_by_key(|card| card.state.tone != Tone::Error);
-    let worst = cards.first()?;
-    let (title, text, fix) = if cards.len() == 1 {
+    troubled.sort_by_key(|one| one.tone != Tone::Error);
+    let Troubled {
+        item,
+        name,
+        tone,
+        reason,
+        ..
+    } = *troubled.first()?;
+    let (title, text, fix) = if troubled.len() == 1 {
         (
-            texts::needs_attention(&worst.name),
-            worst.note.clone(),
-            show_device(&worst.item),
+            texts::needs_attention(name),
+            reason.map(str::to_owned),
+            show_device(item),
         )
     } else {
-        let names: Vec<&str> = cards.iter().map(|card| card.name.as_str()).collect();
+        // Two devices without a name are told apart by where they are.
+        let named = |one: &Troubled<'_>| {
+            let alike = troubled.iter().filter(|other| other.name == one.name);
+            if alike.count() > 1 {
+                cards::named_elsewhere(one.name, one.protocol, one.address)
+            } else {
+                one.name.to_owned()
+            }
+        };
+        let each: Vec<(String, Option<&str>)> = troubled
+            .iter()
+            .map(|one| (named(one), one.reason))
+            .collect();
         (
-            texts::need_attention(cards.len()),
-            Some(texts::first_names(&names)),
+            texts::need_attention(troubled.len()),
+            Some(texts::each_with_reason(&each)),
             show(texts::SHOW_ALL, UiOp::Open { pane: Pane::Issues }),
         )
     };
     Some(Problem {
-        tone: worst.state.tone,
+        tone,
         title,
         text,
         fix: vec![fix],
     })
+}
+
+/// Leaves one main button in every panel: what helps with its problem, else the first step that it
+/// offers. Two of them would not say what to do.
+pub(crate) fn one_main_button(computers: &mut [Computer], devices: &mut [Device]) {
+    for computer in computers {
+        settle_emphasis(&mut computer.inspector);
+        for runtime in &mut computer.runtimes {
+            settle_emphasis(&mut runtime.inspector);
+            for connection in &mut runtime.connections {
+                settle_emphasis(&mut connection.inspector);
+            }
+        }
+    }
+    for device in devices {
+        settle_emphasis(&mut device.inspector);
+    }
+}
+
+fn settle_emphasis(inspector: &mut Inspector) {
+    let fixes = inspector
+        .problem
+        .iter_mut()
+        .flat_map(|problem| &mut problem.fix);
+    let mut taken = false;
+    for (at, action) in fixes.enumerate() {
+        match (at, action.emphasis) {
+            (0, Emphasis::Secondary) => action.emphasis = Emphasis::Primary,
+            (1.., Emphasis::Primary) => action.emphasis = Emphasis::Secondary,
+            _ => {}
+        }
+        taken = true;
+    }
+    for action in &mut inspector.primary {
+        if action.emphasis == Emphasis::Primary {
+            if taken {
+                action.emphasis = Emphasis::Secondary;
+            }
+            taken = true;
+        }
+    }
+}
+
+/// The problem of a device of which the program uses no variable yet, with the way to `choose` them.
+/// A runtime does not start with such a device while it is `refused`.
+pub(crate) fn none_chosen(
+    refused: bool,
+    runtime: &str,
+    runs: Option<bool>,
+    choose: Action,
+) -> Problem {
+    let (tone, text) = if refused {
+        let follows = texts::would_not_start(runtime, runs == Some(true));
+        (Tone::Error, format!("{} {follows}", texts::CHOOSE_THEM))
+    } else {
+        (Tone::Neutral, texts::CHOOSE_THEM.to_owned())
+    };
+    Problem {
+        tone,
+        title: texts::NONE_CHOSEN.to_owned(),
+        text: Some(text),
+        fix: vec![choose],
+    }
 }

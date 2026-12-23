@@ -62,7 +62,9 @@ export type HostEffect =
   | { kind: "update_computer"; ssh: string }
   | { kind: "install_chip"; computer: string; chip: ChipInstall }
   | { kind: "forget_installation"; computer: string }
-  | { kind: "new_project" | "open_example" }
+  | { kind: "new_project" | "open_folder" | "open_example" }
+  /** Opens a page of the user's guide. */
+  | { kind: "open_guide"; page: string }
   | { kind: "prompt_token"; endpoint: string }
   | { kind: "store_secret"; endpoint: string; field: string }
   | { kind: "store_label"; endpoint: string; label: string }
@@ -95,6 +97,8 @@ export interface Outcome {
 }
 
 const DONE: Outcome = {};
+/** The user's guide. */
+const GUIDE = "https://johannespettersson80.github.io/trust-platform";
 const MANAGED = {
   start: { run: startManagedRuntime, step: "starting" },
   stop: { run: stopManagedRuntime, step: "stopping" },
@@ -172,8 +176,14 @@ export class Effects {
       case "new_project":
         await vscode.commands.executeCommand("trust-lsp.newProject");
         return DONE;
+      case "open_folder":
+        await vscode.commands.executeCommand("vscode.openFolder");
+        return DONE;
       case "open_example":
         await vscode.commands.executeCommand("trust.examples.start");
+        return DONE;
+      case "open_guide":
+        await vscode.env.openExternal(vscode.Uri.parse(`${GUIDE}/${effect.page}`));
         return DONE;
       case "prompt_token":
         await vscode.commands.executeCommand("trust-lsp.runtime.setAuthToken", {

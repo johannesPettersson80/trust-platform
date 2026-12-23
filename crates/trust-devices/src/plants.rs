@@ -16,9 +16,9 @@ use trust_runtime::control::{
 use crate::engine::ReplyError;
 use crate::request::{HostFacts, IoValue};
 use crate::session::{KnownRuntime, Session};
-use crate::texts::plants as texts;
+use crate::texts::{plants as texts, spoken};
 use crate::topology;
-use crate::view::types::{Action, Emphasis, ItemId, Op};
+use crate::view::types::{Action, Emphasis, ItemId, Op, Pane, UiOp};
 
 const CONTRACT: &str = "trust.plant";
 const SCHEMA_VERSION: u64 = 1;
@@ -28,6 +28,18 @@ pub(crate) const FILE: &str = "simulation.toml";
 pub(crate) const PROTOCOL: &str = "plant";
 /// The setup window, by which a result is addressed to it.
 pub(crate) const PANE: &str = "plant";
+
+/// Opens the setup window for a new plant at `runtime`.
+pub(crate) fn new_plant(runtime: &ItemId) -> Op {
+    Op::Ui {
+        ui: UiOp::Open {
+            pane: Pane::Plant {
+                runtime: runtime.clone(),
+                plant: None,
+            },
+        },
+    }
+}
 
 /// The plants of one project, as its files or the runtime that runs it say.
 #[derive(Debug, Clone, PartialEq, Deserialize)]
@@ -397,7 +409,7 @@ fn draft(site: &Site) -> Result<Value, ReplyError> {
             "displayName": "",
             "description": "",
             "runtimeId": site.id,
-            "runtimeName": site.name,
+            "runtimeName": spoken(&site.name),
             "enabled": true,
             "startingPoint": "",
             "model": "",
@@ -429,7 +441,7 @@ fn draft(site: &Site) -> Result<Value, ReplyError> {
         ("plantId", json!(id)),
         ("displayName", json!(plant.display_name)),
         ("runtimeId", json!(site.id)),
-        ("runtimeName", json!(site.name)),
+        ("runtimeName", json!(spoken(&site.name))),
         ("enabled", json!(plant.enabled)),
         ("startingPoint", json!("")),
         ("model", json!(plant.model)),

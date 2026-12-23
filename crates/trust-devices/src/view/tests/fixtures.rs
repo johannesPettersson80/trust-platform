@@ -303,9 +303,14 @@ pub(crate) fn runtime(id: &str, name: &str, health: &str, endpoints: Vec<Value>)
 
 /// An endpoint of runtime `runtime` of a `fleet.topology` answer.
 pub(crate) fn endpoint(runtime: &str, protocol: &str, name: &str, health: &str) -> Value {
+    let detail = if health == "degraded" {
+        "Driver is degraded: its last cycle took too long."
+    } else {
+        "Driver is healthy."
+    };
     json!({
         "id": format!("endpoint:{runtime}:{protocol}"), "kind": "field", "protocol": protocol,
-        "name": name, "role": "owned_driver", "health": health, "detail": "Driver is healthy.",
+        "name": name, "role": "owned_driver", "health": health, "detail": detail,
         "owned": true, "supports_test": true,
     })
 }
@@ -316,7 +321,14 @@ pub(crate) fn runtime_named<'a>(view: &'a DevicesView, name: &str) -> &'a Runtim
         .iter()
         .flat_map(|computer| &computer.runtimes)
         .find(|runtime| runtime.name == name)
-        .unwrap_or_else(|| panic!("a runtime named {name}"))
+        .unwrap_or_else(|| {
+            let runtimes = view
+                .computers
+                .iter()
+                .flat_map(|computer| &computer.runtimes);
+            let names: Vec<&str> = runtimes.map(|runtime| runtime.name.as_str()).collect();
+            panic!("a runtime named {name} among {names:?}")
+        })
 }
 
 /// The computer headed `heading`.

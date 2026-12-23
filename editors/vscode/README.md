@@ -24,7 +24,7 @@ to install.
   The truST pane's **…** menu offers **Warm Restart** to keep retained values and **Cold Restart**
   to reset them. Both ask for confirmation.
 - **Install on a computer or a chip.** In **Devices & Connections**, choose **Search for devices**,
-  then **Add** on what it finds, then **Install truST**. The canvas shows each step, and the runtime
+  then **Install truST** on what it finds. The canvas shows each step, and the runtime
   stands there when it is done. This works for Linux computers over SSH and for the ESP32-C6 on USB.
   You can update or remove truST from VS Code too.
 - **Connect to a controller.** Use the plug beside **Target** or choose **Connect** in

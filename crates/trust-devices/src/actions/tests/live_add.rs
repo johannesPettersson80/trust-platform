@@ -16,16 +16,16 @@ use crate::session::Session;
 use crate::topology;
 use crate::view::types::{Form, HostEffect, ItemId, Op};
 
-/// The second Modbus TCP connection, `modbus_tcp:1`, of the project's runtime `line` on
+/// The second connection of `protocol`, such as `mqtt:1`, of the project's runtime `line` on
 /// `host:line-pc` that answered at its control endpoint `endpoint`:
-/// `["endpoint","panel",null,"at:<endpoint>","endpoint:at:<endpoint>:modbus_tcp:1"]`.
-fn second_coupler(endpoint: &str) -> ItemId {
+/// `["endpoint","panel",null,"at:<endpoint>","endpoint:at:<endpoint>:mqtt:1"]`.
+fn second_of(endpoint: &str, protocol: &str) -> ItemId {
     ItemId(topology::encode(&[
         Some("endpoint"),
         Some("panel"),
         None,
         Some(&format!("at:{endpoint}")),
-        Some(&format!("endpoint:at:{endpoint}:modbus_tcp:1")),
+        Some(&format!("endpoint:at:{endpoint}:{protocol}:1")),
     ]))
 }
 
@@ -76,15 +76,15 @@ fn running(answer: Value) -> FakeRuntime {
 fn the_add_forms_save_adds_a_second_device_and_selects_it() {
     // Specification 25 §5.9: the add form's Save applies `add` to a protocol that holds several
     // instances and can be added to; §5.14: a successful Save of the add form closes it and selects
-    // the connection that it added. The running runtime `line` holds one Modbus TCP connection; the add
-    // form saves a second device at 10.0.0.9:502, unit 9, and the runtime answers that it added
-    // `modbus_tcp:1`. A wrong implementation sends `upsert` without an instance, which the runtime
-    // applies to its first Modbus TCP connection, or leaves the add form open, so that a second
-    // Save adds the device again.
+    // the connection that it added. The runtime `line`, whose project is not here, has one MQTT broker;
+    // the form adds a second one at 10.0.0.9:1883, and the runtime answers that it added `mqtt:1`. A
+    // wrong implementation sends `upsert` without an instance, which the runtime applies to its first
+    // broker, or leaves the add form open, so that a second Save adds the broker again.
+    let broker = json!({ "broker": "10.0.0.9:1883", "topic_in": "line/in" });
     let runtime = running(json!({
-        "schema_version": 1, "protocol": "modbus_tcp", "driver": "modbus-tcp", "action": "add",
+        "schema_version": 1, "protocol": "mqtt", "driver": "mqtt", "action": "add",
         "applied": true, "lifecycle_effect": "restart_required", "message": SAVED,
-        "instance_id": "modbus_tcp:1", "params": { "address": "10.0.0.9:502", "unit_id": 9 },
+        "instance_id": "mqtt:1", "params": broker,
     }));
     let (mut panel, view) = seen(
         Some(configured_topology(false)),
@@ -92,27 +92,16 @@ fn the_add_forms_save_adds_a_second_device_and_selects_it() {
     );
     let session = panel.session("dc-test", Instant::now());
     let line = named(&view, "line").id.as_str().to_owned();
-    let form = add_form(session, &line, "modbus_tcp");
+    let form = add_form(session, &line, "mqtt");
 
-    let reply = act(
-        session,
-        save(
-            &form,
-            &json!({ "address": "10.0.0.9:502", "unit_id": 9 }),
-            &runtime,
-        ),
-    );
+    let reply = act(session, save(&form, &broker, &runtime));
 
     assert!(reply.ok, "{reply:?}");
     let sent = applied(&runtime);
     assert_eq!(sent.len(), 1, "{sent:?}");
     assert_eq!(
         sent[0]["params"],
-        json!({
-            "protocol": "modbus_tcp",
-            "action": "add",
-            "params": { "address": "10.0.0.9:502", "unit_id": 9 },
-        })
+        json!({ "protocol": "mqtt", "action": "add", "params": broker })
     );
     assert_eq!(
         reply.notice.as_ref().map(|notice| notice.text.as_str()),
@@ -122,7 +111,7 @@ fn the_add_forms_save_adds_a_second_device_and_selects_it() {
     assert_eq!(
         reply.effects,
         vec![HostEffect::Select {
-            item: second_coupler(&runtime.endpoint),
+            item: second_of(&runtime.endpoint, "mqtt"),
         }]
     );
 }
@@ -133,6 +122,7 @@ fn the_add_form_of_a_server_writes_its_section() {
     // one section of runtime.toml configures, is applied with `upsert`, and its add form closes.
     // A wrong implementation sends `add`, an action that the runtime's catalog does not offer for
     // that protocol, so the request no longer says what the specification and the catalog say.
+    // §5.4: with nothing chosen it asks first, because the server then gives out every variable.
     let runtime = running(json!({
         "schema_version": 1, "protocol": "opcua", "action": "upsert", "applied": true,
         "lifecycle_effect": "restart_required", "message": "OPC UA server saved.",
@@ -145,10 +135,22 @@ fn the_add_form_of_a_server_writes_its_section() {
     let line = named(&view, "line").id.as_str().to_owned();
     let form = add_form(session, &line, "opcua");
 
-    let reply = act(
-        session,
-        save(&form, &json!({ "listen": "0.0.0.0:4840" }), &runtime),
+    let mut pressed = save(&form, &json!({ "listen": "0.0.0.0:4840" }), &runtime);
+    let asked = act(session, pressed.clone());
+    let question = asked.notice.expect("a question");
+    assert_eq!(
+        question.text,
+        "Nothing is chosen, so whoever may connect reads every variable of the program."
     );
+    assert!(
+        applied(&runtime).is_empty(),
+        "nothing is written before the answer"
+    );
+    let Op::Rust { payload, .. } = &question.actions[0].op else {
+        panic!("the answer saves");
+    };
+    pressed.op.payload = payload.clone();
+    let reply = act(session, pressed);
 
     assert!(reply.ok, "{reply:?}");
     let sent = applied(&runtime);
@@ -157,4 +159,56 @@ fn the_add_form_of_a_server_writes_its_section() {
     assert_eq!(sent[0]["params"].get("instance_id"), None);
     assert!(reply.close_pane, "the add form closes");
     assert!(reply.effects.is_empty(), "{:?}", reply.effects);
+}
+
+/// The runtime `line` has a Modbus device, and its project is on another computer. Specification 25 §5.2 and §5.9: truST declares the variables of a device in
+/// the project, so a new value needs it; another address leaves the program's variables as they are and is
+/// saved there. Catches a new value that arrives at the runtime and that no program can use, and a runtime
+/// whose devices cannot be corrected without its project.
+#[test]
+fn a_runtime_without_its_project_takes_another_address_and_no_new_value() {
+    let runtime = running(json!({
+        "schema_version": 1, "protocol": "modbus_tcp", "driver": "modbus-tcp", "action": "edit",
+        "applied": true, "lifecycle_effect": "restart_required", "message": SAVED,
+        "instance_id": "modbus_tcp:0",
+    }));
+    let (mut panel, view) = seen(
+        Some(configured_topology(false)),
+        vec![project_target(&runtime)],
+    );
+    let session = panel.session("dc-test", Instant::now());
+    let line = named(&view, "line");
+    let connection = super::config::modbus(line).id.as_str().to_owned();
+    let opened = act(
+        session,
+        request(
+            "form.open",
+            json!({ "protocol": "modbus_tcp", "runtime": line.id, "connection": connection }),
+        ),
+    );
+    let form = opened.form.expect("the form of the device");
+
+    let level = json!([
+        { "name": "Level", "function": "read_input_registers", "address": 0, "data_type": "i16" }
+    ]);
+    let named = json!({ "address": "10.0.0.5:502", "unit_id": 2, "input_points": level });
+    let refused = act(session, save(&form, &named, &runtime));
+
+    assert!(!refused.ok && !refused.close_pane, "{refused:?}");
+    assert_eq!(
+        refused.notice.expect("the reason").text,
+        "The project of the runtime line is not on this computer. Open its project to change its settings."
+    );
+    assert!(applied(&runtime).is_empty(), "nothing is written");
+
+    let moved = json!({ "address": "10.0.0.6:502", "unit_id": 2 });
+    let reply = act(session, save(&form, &moved, &runtime));
+
+    assert!(reply.ok, "{reply:?}");
+    let sent = applied(&runtime);
+    assert_eq!(sent.len(), 1, "{sent:?}");
+    assert_eq!(
+        sent[0]["params"]["params"]["address"],
+        json!("10.0.0.6:502")
+    );
 }

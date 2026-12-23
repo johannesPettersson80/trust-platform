@@ -4,7 +4,7 @@
   "toolbar": {
     "add": {
       "id": "add",
-      "label": "+ Add",
+      "label": "Add",
       "enabled": true,
       "emphasis": "primary",
       "op": {
@@ -30,59 +30,6 @@
         }
       }
     },
-    "slot": {
-      "label": "Add a computer or a chip",
-      "word": "Computer or chip",
-      "actions": [
-        {
-          "id": "computer",
-          "label": "Raspberry Pi or Linux computer",
-          "enabled": true,
-          "emphasis": "secondary",
-          "op": {
-            "kind": "rust",
-            "action": "form.open",
-            "payload": {
-              "setup": "computer"
-            }
-          }
-        },
-        {
-          "id": "chip.esp32c6",
-          "label": "ESP32-C6",
-          "enabled": true,
-          "emphasis": "secondary",
-          "op": {
-            "kind": "rust",
-            "action": "form.open",
-            "payload": {
-              "prefill": {
-                "chip": "esp32c6"
-              },
-              "setup": "chip"
-            }
-          }
-        },
-        {
-          "id": "runtime.connect",
-          "label": "Runtime you already have",
-          "enabled": true,
-          "emphasis": "secondary",
-          "op": {
-            "kind": "rust",
-            "action": "form.open",
-            "payload": {
-              "setup": "connect"
-            }
-          }
-        }
-      ]
-    },
-    "edit": {
-      "edit": "Edit",
-      "done": "Done",
-      "help": "Show where you can add something"
-    },
     "view_switch": {
       "topology": "Topology",
       "list": "List"
@@ -107,11 +54,14 @@
     "running": 0,
     "faults": 0,
     "warnings": 1,
-    "faults_text": "0 faults",
-    "warnings_text": "1 warning",
+    "problems": {
+      "word": "1 warning",
+      "tone": "warning",
+      "live": false
+    },
     "open_issues": {
       "id": "open_issues",
-      "label": "Issues",
+      "label": "Show problems",
       "enabled": true,
       "emphasis": "quiet",
       "op": {
@@ -127,7 +77,7 @@
   },
   "issues": {
     "button": {
-      "text": "1 issue",
+      "text": "1 problem",
       "tone": "warning",
       "faults": 0,
       "warnings": 1
@@ -178,49 +128,43 @@
     "protocols": [],
     "lines": [
       {
-        "text": "All protocols are visible.",
+        "text": "Nothing is hidden.",
         "tone": "neutral"
       },
       {
-        "text": "No connections.",
+        "text": "There is no device or connection yet.",
         "tone": "muted"
       }
-    ],
-    "hidden_connections": 0,
-    "hidden_attention": 0,
-    "hidden_errors": 0,
-    "hidden_warnings": 0
+    ]
   },
   "search": {
     "query": "",
     "placeholder": "Find a device, connection, signal or issue",
-    "matches": 0,
-    "hits": []
+    "hits": [],
+    "add_heading": "You can add",
+    "add": []
   },
-  "networks": [
-    {
-      "id": "network:10.0.0.0/24",
-      "label": "Network · 10.0.0.0/24",
-      "computers": [
-        "trust-fleet-v1:WyJob3N0IiwiZmxlZXQ6MTAuMC4wLjk6NTUxMCJd"
-      ]
-    }
-  ],
+  "networks": [],
   "computers": [
     {
       "id": "trust-fleet-v1:WyJob3N0IiwiaG9zdDp0aGlzLWNvbXB1dGVyIl0",
       "kind": "computer",
       "here": true,
       "heading": "This computer",
-      "caption": "",
-      "short": "This computer",
-      "reachability": {
-        "word": "Reachable",
-        "tone": "ok",
-        "live": true
+      "caption": [],
+      "add": {
+        "id": "add_runtime",
+        "label": "Add runtime",
+        "enabled": true,
+        "emphasis": "secondary",
+        "op": {
+          "kind": "rust",
+          "action": "form.open",
+          "payload": {
+            "setup": "runtime"
+          }
+        }
       },
-      "look": "normal",
-      "containers": [],
       "runtimes": [
         {
           "id": "trust-fleet-v1:WyJydW50aW1lIiwicGFuZWwiLG51bGwsInNpbXVsYXRvciJd",
@@ -233,14 +177,10 @@
           },
           "started": false,
           "run_target": true,
-          "look": "normal",
-          "sub": "No hardware needed",
-          "empty_hint": {
-            "title": "No devices yet",
-            "text": "Use + Add to add one, or Search for devices."
-          },
+          "sub": "Try your program here",
           "connections": [],
           "branches": [],
+          "built_in": [],
           "services": [],
           "next": {
             "id": "start",
@@ -254,36 +194,15 @@
               }
             }
           },
-          "hover": {
-            "title": "Simulator",
-            "rows": [
-              {
-                "label": "State",
-                "value": "Stopped",
-                "wide": false
-              },
-              {
-                "label": "Connections",
-                "value": "0",
-                "wide": false
-              },
-              {
-                "label": "Detail",
-                "value": "Runs your program on this computer. No hardware needed.",
-                "wide": false
-              }
-            ]
-          },
           "inspector": {
-            "breadcrumb": "Devices & Connections / Runtime",
-            "kind": "Simulator on this computer",
+            "kind": "truST runtime",
             "title": "Simulator",
             "health": {
               "word": "Stopped",
               "tone": "neutral",
               "live": false
             },
-            "about": "Runs your program on this computer. No hardware needed.",
+            "about": "For trying out your program on this computer. It needs no hardware, and ends when VS Code closes.",
             "tiles": [],
             "primary": [
               {
@@ -302,7 +221,7 @@
                 "id": "live_values",
                 "label": "Live Values",
                 "enabled": false,
-                "reason": "Start the simulator to see its live values.",
+                "reason": "Start the Simulator to see its live values.",
                 "emphasis": "quiet",
                 "op": {
                   "kind": "host",
@@ -315,7 +234,7 @@
             "secondary": [
               {
                 "id": "logs",
-                "label": "Logs",
+                "label": "Show log",
                 "enabled": true,
                 "emphasis": "secondary",
                 "op": {
@@ -328,14 +247,21 @@
             ],
             "sections": [
               {
-                "rows": []
+                "rows": [
+                  {
+                    "label": "Runs on",
+                    "value": "This computer",
+                    "wide": false,
+                    "link": "trust-fleet-v1:WyJob3N0IiwiaG9zdDp0aGlzLWNvbXB1dGVyIl0"
+                  }
+                ]
               }
             ]
           },
           "context_menu": [
             {
               "id": "add",
-              "label": "Add device or connection…",
+              "label": "Add device",
               "enabled": true,
               "emphasis": "secondary",
               "op": {
@@ -365,7 +291,7 @@
               "id": "live_values",
               "label": "Live Values",
               "enabled": false,
-              "reason": "Start the simulator to see its live values.",
+              "reason": "Start the Simulator to see its live values.",
               "emphasis": "quiet",
               "op": {
                 "kind": "host",
@@ -376,12 +302,12 @@
             }
           ],
           "slot": {
-            "label": "Connect a device to the Simulator",
-            "word": "Device",
+            "label": "Add a device to the Simulator",
+            "word": "Add device",
             "actions": [
               {
                 "id": "add_connection",
-                "label": "Connect a device to the Simulator",
+                "label": "Add device",
                 "enabled": true,
                 "emphasis": "secondary",
                 "op": {
@@ -403,32 +329,16 @@
             "kind": "runtime",
             "cells": {
               "belongs_to": "This computer",
-              "detail": "Runs your program on this computer. No hardware needed.",
+              "detail": "For trying out your program on this computer. It needs no hardware, and ends when VS Code closes.",
               "kind": "Runtime",
               "name": "Simulator",
               "state": "Stopped",
-              "type": "Simulator"
+              "type": "truST runtime"
             }
           }
         }
       ],
-      "hover": {
-        "title": "This computer",
-        "rows": [
-          {
-            "label": "State",
-            "value": "Reachable",
-            "wide": false
-          },
-          {
-            "label": "Runtimes",
-            "value": "1",
-            "wide": false
-          }
-        ]
-      },
       "inspector": {
-        "breadcrumb": "Devices & Connections / Computer",
         "kind": "Computer",
         "title": "This computer",
         "health": {
@@ -437,22 +347,22 @@
           "live": true
         },
         "tiles": [],
-        "primary": [],
-        "secondary": [
+        "primary": [
           {
-            "id": "focus",
-            "label": "Focus",
+            "id": "add_runtime",
+            "label": "Add runtime",
             "enabled": true,
             "emphasis": "secondary",
             "op": {
-              "kind": "ui",
-              "ui": {
-                "kind": "focus",
-                "item": "trust-fleet-v1:WyJob3N0IiwiaG9zdDp0aGlzLWNvbXB1dGVyIl0"
+              "kind": "rust",
+              "action": "form.open",
+              "payload": {
+                "setup": "runtime"
               }
             }
           }
         ],
+        "secondary": [],
         "sections": [
           {
             "heading": "Runtimes",
@@ -461,28 +371,10 @@
                 "label": "Simulator",
                 "value": "Stopped",
                 "tone": "neutral",
-                "wide": false
+                "wide": false,
+                "link": "trust-fleet-v1:WyJydW50aW1lIiwicGFuZWwiLG51bGwsInNpbXVsYXRvciJd"
               }
             ]
-          }
-        ]
-      },
-      "slot": {
-        "label": "Add a runtime on this computer",
-        "word": "Runtime",
-        "actions": [
-          {
-            "id": "add_runtime",
-            "label": "Runtime on this computer",
-            "enabled": true,
-            "emphasis": "secondary",
-            "op": {
-              "kind": "rust",
-              "action": "form.open",
-              "payload": {
-                "setup": "local"
-              }
-            }
           }
         ]
       },
@@ -493,7 +385,8 @@
         "cells": {
           "kind": "Computer",
           "name": "This computer",
-          "state": "Reachable"
+          "state": "Reachable",
+          "type": "Computer"
         }
       }
     },
@@ -502,15 +395,22 @@
       "kind": "computer",
       "here": false,
       "heading": "Computer 10.0.0.9",
-      "caption": "",
-      "short": "Computer 10.0.0.9",
-      "reachability": {
-        "word": "Not reachable",
-        "tone": "warning",
-        "live": false
+      "caption": [],
+      "add": {
+        "id": "add_runtime",
+        "label": "Add runtime",
+        "enabled": true,
+        "emphasis": "secondary",
+        "op": {
+          "kind": "rust",
+          "action": "runtime.add",
+          "payload": {
+            "computer": "10.0.0.9",
+            "endpoint": "10.0.0.9",
+            "form": "runtime.add@10.0.0.9~d67671aee7509855"
+          }
+        }
       },
-      "look": "normal",
-      "containers": [],
       "runtimes": [
         {
           "id": "trust-fleet-v1:WyJydW50aW1lIiwicGFuZWwiLG51bGwsImF0OjEwLjAuMC45OjU1MTAiXQ",
@@ -522,40 +422,13 @@
             "live": false
           },
           "started": false,
-          "address": "10.0.0.9:5510",
           "run_target": false,
-          "look": "pending",
           "connections": [],
           "branches": [],
+          "built_in": [],
           "services": [],
-          "hover": {
-            "title": "cell1",
-            "rows": [
-              {
-                "label": "State",
-                "value": "Not reachable",
-                "wide": false
-              },
-              {
-                "label": "Address",
-                "value": "10.0.0.9:5510",
-                "wide": false
-              },
-              {
-                "label": "Connections",
-                "value": "0",
-                "wide": false
-              },
-              {
-                "label": "Detail",
-                "value": "Nothing answers at 10.0.0.9:5510",
-                "wide": false
-              }
-            ]
-          },
           "inspector": {
-            "breadcrumb": "Devices & Connections / Runtime",
-            "kind": "truST runtime on 10.0.0.9",
+            "kind": "truST runtime",
             "title": "cell1",
             "health": {
               "word": "Not reachable",
@@ -571,7 +444,7 @@
                   "id": "try_again",
                   "label": "Try again",
                   "enabled": true,
-                  "emphasis": "secondary",
+                  "emphasis": "primary",
                   "op": {
                     "kind": "ui",
                     "ui": {
@@ -606,6 +479,12 @@
               {
                 "rows": [
                   {
+                    "label": "Runs on",
+                    "value": "Computer 10.0.0.9",
+                    "wide": false,
+                    "link": "trust-fleet-v1:WyJob3N0IiwiZmxlZXQ6MTAuMC4wLjk6NTUxMCJd"
+                  },
+                  {
                     "label": "Address",
                     "value": "10.0.0.9:5510",
                     "wide": false,
@@ -618,7 +497,7 @@
           "context_menu": [
             {
               "id": "add",
-              "label": "Add device or connection…",
+              "label": "Add device",
               "enabled": true,
               "emphasis": "secondary",
               "op": {
@@ -663,12 +542,12 @@
             }
           ],
           "slot": {
-            "label": "Connect a device to cell1",
-            "word": "Device",
+            "label": "Add a device to the runtime cell1",
+            "word": "Add device",
             "actions": [
               {
                 "id": "add_connection",
-                "label": "Connect a device to cell1",
+                "label": "Add device",
                 "enabled": true,
                 "emphasis": "secondary",
                 "op": {
@@ -695,28 +574,12 @@
               "kind": "Runtime",
               "name": "cell1",
               "state": "Not reachable",
-              "type": "Runtime on a computer"
+              "type": "truST runtime"
             }
           }
         }
       ],
-      "hover": {
-        "title": "Computer 10.0.0.9",
-        "rows": [
-          {
-            "label": "State",
-            "value": "Not reachable",
-            "wide": false
-          },
-          {
-            "label": "Runtimes",
-            "value": "1",
-            "wide": false
-          }
-        ]
-      },
       "inspector": {
-        "breadcrumb": "Devices & Connections / Computer",
         "kind": "Computer",
         "title": "Computer 10.0.0.9",
         "health": {
@@ -725,22 +588,24 @@
           "live": false
         },
         "tiles": [],
-        "primary": [],
-        "secondary": [
+        "primary": [
           {
-            "id": "focus",
-            "label": "Focus",
+            "id": "add_runtime",
+            "label": "Add runtime",
             "enabled": true,
             "emphasis": "secondary",
             "op": {
-              "kind": "ui",
-              "ui": {
-                "kind": "focus",
-                "item": "trust-fleet-v1:WyJob3N0IiwiZmxlZXQ6MTAuMC4wLjk6NTUxMCJd"
+              "kind": "rust",
+              "action": "runtime.add",
+              "payload": {
+                "computer": "10.0.0.9",
+                "endpoint": "10.0.0.9",
+                "form": "runtime.add@10.0.0.9~d67671aee7509855"
               }
             }
           }
         ],
+        "secondary": [],
         "sections": [
           {
             "heading": "Runtimes",
@@ -749,7 +614,8 @@
                 "label": "cell1",
                 "value": "Not reachable",
                 "tone": "warning",
-                "wide": false
+                "wide": false,
+                "link": "trust-fleet-v1:WyJydW50aW1lIiwicGFuZWwiLG51bGwsImF0OjEwLjAuMC45OjU1MTAiXQ"
               }
             ]
           },
@@ -764,40 +630,6 @@
           }
         ]
       },
-      "slot": {
-        "label": "Add a runtime on 10.0.0.9",
-        "word": "Runtime",
-        "actions": [
-          {
-            "id": "install",
-            "label": "Install truST",
-            "enabled": true,
-            "emphasis": "secondary",
-            "op": {
-              "kind": "rust",
-              "action": "form.open",
-              "payload": {
-                "computer": "10.0.0.9",
-                "setup": "install"
-              }
-            }
-          },
-          {
-            "id": "connect_runtime",
-            "label": "It runs truST already",
-            "enabled": true,
-            "emphasis": "secondary",
-            "op": {
-              "kind": "rust",
-              "action": "form.open",
-              "payload": {
-                "computer": "10.0.0.9",
-                "setup": "connect"
-              }
-            }
-          }
-        ]
-      },
       "dimmed": false,
       "hidden": false,
       "list": {
@@ -807,14 +639,13 @@
           "belongs_to": "Network · 10.0.0.0/24",
           "kind": "Computer",
           "name": "Computer 10.0.0.9",
-          "state": "Not reachable"
+          "state": "Not reachable",
+          "type": "Computer"
         }
       }
     }
   ],
   "devices": [],
-  "links": [],
-  "mesh": [],
   "shared": [],
   "peers": [],
   "shelf": {
@@ -854,139 +685,34 @@
     "put_aside": "Not now"
   },
   "add": {
-    "title": "Add to line1",
-    "target": {
-      "id": "trust-fleet-v1:WyJydW50aW1lIiwicGFuZWwiLG51bGwsInNpbXVsYXRvciJd",
-      "name": "Simulator"
-    },
-    "runtime_choices": [
-      {
-        "id": "trust-fleet-v1:WyJydW50aW1lIiwicGFuZWwiLG51bGwsInNpbXVsYXRvciJd",
-        "name": "Simulator"
-      },
-      {
-        "id": "trust-fleet-v1:WyJydW50aW1lIiwicGFuZWwiLG51bGwsImF0OjEwLjAuMC45OjU1MTAiXQ",
-        "name": "cell1"
-      }
-    ],
+    "title": "Add",
     "found_heading": "Found around this computer",
     "runtimes": {
-      "label": "Runtimes",
-      "advanced": false,
+      "label": "Controller",
       "entries": [
         {
-          "protocol": "computer",
-          "title": "Raspberry Pi or Linux computer",
-          "badge": "Computer",
-          "purpose": "truST is installed there from here, over SSH.",
+          "protocol": "runtime.add",
+          "title": "truST runtime",
+          "badge": "PLC",
+          "purpose": "It runs your program.",
           "action": {
-            "id": "computer",
-            "label": "Raspberry Pi or Linux computer",
+            "id": "runtime.add",
+            "label": "Add",
             "enabled": true,
             "emphasis": "secondary",
             "op": {
               "kind": "rust",
               "action": "form.open",
               "payload": {
-                "setup": "computer"
-              }
-            }
-          }
-        },
-        {
-          "protocol": "chip.esp32c6",
-          "title": "ESP32-C6",
-          "badge": "Chip",
-          "purpose": "truST firmware · Wi-Fi, Bluetooth, USB",
-          "action": {
-            "id": "chip.esp32c6",
-            "label": "ESP32-C6",
-            "enabled": true,
-            "emphasis": "secondary",
-            "op": {
-              "kind": "rust",
-              "action": "form.open",
-              "payload": {
-                "prefill": {
-                  "chip": "esp32c6"
-                },
-                "setup": "chip"
-              }
-            }
-          }
-        },
-        {
-          "protocol": "runtime.local",
-          "title": "Runtime on this computer",
-          "badge": "Computer",
-          "purpose": "Runs your program here, without extra hardware.",
-          "action": {
-            "id": "runtime.local",
-            "label": "Runtime on this computer",
-            "enabled": true,
-            "emphasis": "secondary",
-            "op": {
-              "kind": "rust",
-              "action": "form.open",
-              "payload": {
-                "setup": "local"
-              }
-            }
-          }
-        },
-        {
-          "protocol": "runtime.connect",
-          "title": "Runtime you already have",
-          "badge": "Computer",
-          "purpose": "Shows it here by its address.",
-          "action": {
-            "id": "runtime.connect",
-            "label": "Runtime you already have",
-            "enabled": true,
-            "emphasis": "secondary",
-            "op": {
-              "kind": "rust",
-              "action": "form.open",
-              "payload": {
-                "setup": "connect"
+                "setup": "runtime"
               }
             }
           }
         }
       ]
     },
-    "groups": [
-      {
-        "label": "Simulation",
-        "advanced": false,
-        "entries": [
-          {
-            "protocol": "plant",
-            "title": "Simulated plant",
-            "badge": "PLANT",
-            "purpose": "A tank, a heater or a drive that your program controls without any hardware.",
-            "action": {
-              "id": "plant",
-              "label": "Simulated plant",
-              "enabled": true,
-              "emphasis": "secondary",
-              "op": {
-                "kind": "ui",
-                "ui": {
-                  "kind": "open",
-                  "pane": {
-                    "kind": "plant",
-                    "runtime": "trust-fleet-v1:WyJydW50aW1lIiwicGFuZWwiLG51bGwsInNpbXVsYXRvciJd"
-                  }
-                }
-              }
-            }
-          }
-        ]
-      }
-    ],
-    "quick_starts": [],
-    "catalog_state": "No device or connection types are available.",
+    "groups": [],
+    "catalog_state": "truST cannot tell which devices this runtime can use. Update truST, then try again.",
     "close_label": "Close"
   },
   "list": {
@@ -1046,11 +772,11 @@
         },
         "cells": {
           "belongs_to": "This computer",
-          "detail": "Runs your program on this computer. No hardware needed.",
+          "detail": "For trying out your program on this computer. It needs no hardware, and ends when VS Code closes.",
           "kind": "Runtime",
           "name": "Simulator",
           "state": "Stopped",
-          "type": "Simulator"
+          "type": "truST runtime"
         },
         "dimmed": false
       },
@@ -1072,11 +798,28 @@
           "kind": "Runtime",
           "name": "cell1",
           "state": "Not reachable",
-          "type": "Runtime on a computer"
+          "type": "truST runtime"
         },
         "dimmed": false
       }
     ]
+  },
+  "explanations": {
+    "Turn off all": "They stay in the project, and the program runs without them.",
+    "Turn on all": "The program uses them again.",
+    "add_runtime": "Puts one more runtime on this computer.",
+    "chip_settings": "What the chip keeps itself: its name, its Wi-Fi and its access token.",
+    "connect": "Connects VS Code to it, for live values and debugging.",
+    "control_studio": "Shows its values as curves and tunes its controller.",
+    "disable": "It stays in the project, and the program runs without it.",
+    "disconnect": "VS Code lets go of it. The program runs on.",
+    "enable": "The program uses it again.",
+    "identify": "Its light blinks for 10 seconds, so that you can find it.",
+    "logs": "Opens what the runtime wrote about itself.",
+    "restart": "Stops the program and starts it again with the saved settings.",
+    "set_run_target": "Run and Debug in the side panel then work on this runtime.",
+    "settings": "Changes its name or its address.",
+    "update": "Brings its truST to the version of this VS Code."
   },
   "notices": []
 }

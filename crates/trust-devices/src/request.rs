@@ -253,7 +253,7 @@ pub struct HostSettings {
     pub control_endpoint: String,
     /// `trust.runtime.controlEndpointEnabled`.
     pub use_control_endpoint: bool,
-    /// `trust.runtime.fleetEndpoints`: the runtimes added with `Connect existing runtime`.
+    /// `trust.runtime.fleetEndpoints`: the runtimes that the user added by their address.
     pub additional_endpoints: Vec<String>,
     /// `trust.ads.discoveryPorts`.
     pub ads_discovery_ports: Vec<u16>,

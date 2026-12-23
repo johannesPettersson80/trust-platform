@@ -1,6 +1,7 @@
-//! The declarations of the program's variables that follow the file of a client (specification 11,
-//! "Communication apply mutation and security"): each point of a client binds a global variable, so
-//! whoever changes the file of a client writes them in the same change.
+//! The declarations of the program's variables that follow the file of a client or `io.toml`
+//! (specification 11, "Communication apply mutation and security"): each point of a client binds a global
+//! variable, and a value of an I/O device can be one, so whoever changes such a file writes them in the
+//! same change.
 
 use std::path::Path;
 
@@ -8,7 +9,7 @@ use toml::Table;
 
 use super::publish::Change;
 use super::{path_policy, reach, CommApplyAction};
-use crate::bundle_builder::device_variables::FileChange;
+use crate::bundle_builder::{device_variables::FileChange, io_variables};
 use crate::control::ads_handlers::ads_declarations;
 use crate::enip::{enip_declarations, parse_enip_toml};
 use crate::opcua::{client_declarations, parse_opcua_client_toml};
@@ -72,10 +73,36 @@ pub(super) fn of_request(
 }
 
 /// `files`, the configuration files that one change of the project at `project_root` writes, with
-/// what follows the file of a client among them: before them the declarations, and in
-/// `runtime.toml` the addresses that the client reaches. One change is about one client.
+/// what follows `io.toml` and the file of a client among them: before them the declarations, in
+/// `io.toml` the places of the values, and in `runtime.toml` the addresses that the client reaches. One
+/// change is about one client.
 #[must_use]
-pub fn with_declarations(project_root: &Path, mut files: Vec<FileChange>) -> Vec<FileChange> {
+pub fn with_declarations(project_root: &Path, files: Vec<FileChange>) -> Vec<FileChange> {
+    with_client(project_root, with_io_values(project_root, files))
+}
+
+/// `files` with what follows `io.toml` among them. A text with a name that the program cannot have stays
+/// as it is: its writer refuses it before ([`io_variables::refusals`]).
+fn with_io_values(project_root: &Path, mut files: Vec<FileChange>) -> Vec<FileChange> {
+    let path = project_root.join("io.toml");
+    let Some((_, new)) = files.iter_mut().find(|(file, _)| *file == path) else {
+        return files;
+    };
+    let stored = std::fs::read_to_string(&path).ok();
+    let text = new.as_deref().unwrap_or_default();
+    let Ok(placed) = io_variables::place(project_root, stored.as_deref(), text) else {
+        return files;
+    };
+    if new.is_some() {
+        *new = Some(placed.text);
+    }
+    let mut declared = placed.declared;
+    declared.append(&mut files);
+    declared
+}
+
+/// `files` with what follows the file of a client among them.
+fn with_client(project_root: &Path, mut files: Vec<FileChange>) -> Vec<FileChange> {
     let runtime_path = project_root.join("runtime.toml");
     let runtime = files
         .iter()

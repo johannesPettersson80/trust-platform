@@ -13,6 +13,7 @@ use trust_runtime_client::{ControlEndpoint, ControlError};
 use crate::texts::{controller as texts, graph};
 use crate::view::status::{ProgramControl, ProgramState, RuntimeStatus};
 
+pub mod download;
 pub mod names;
 mod panel;
 mod sending;
@@ -169,6 +170,8 @@ pub struct Facts<'a> {
     pub project: &'a str,
     /// How many of the project's files have unsaved changes, which the saved project leaves out.
     pub unsaved: usize,
+    /// What a Download does with the devices of the target and of the project.
+    pub devices: download::Devices,
     /// The compile gate's reasons, for the controls that run the saved project here.
     pub gate: Gate<'a>,
     /// Why a runtime that the extension does not launch cannot be connected now, when the
@@ -854,9 +857,14 @@ fn download(facts: &Facts<'_>, phase: Phase, status: Option<&RuntimeStatus>) -> 
         }
         Phase::NoProgram | Phase::Stopped => {
             let download = download.sends("program.install", None);
-            let replaces = phase == Phase::Stopped;
-            let question =
-                texts::confirm_download(facts.name, facts.project, replaces, facts.unsaved);
+            let program = phase == Phase::Stopped;
+            let question = texts::confirm_download(
+                facts.name,
+                facts.project,
+                program,
+                &facts.devices,
+                facts.unsaved,
+            );
             match question {
                 Some(question) => download.asks(question),
                 None => download,

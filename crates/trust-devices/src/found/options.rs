@@ -127,8 +127,9 @@ pub(crate) fn options(canvas: Canvas<'_>, around: &Around, ads_ports: &[u16]) ->
                     query: texts::ADS_PORTS_SETTING.to_owned(),
                 },
             },
-            ..action("ads_ports", texts::ADS_PORTS, Emphasis::Quiet, Value::Null)
+            ..action("ads_ports", texts::SETTINGS, Emphasis::Quiet, Value::Null)
         },
+        ports_text: texts::ADS_PORTS.to_owned(),
         groups,
         show_ignored: ShowIgnored {
             label: texts::SHOW_IGNORED.to_owned(),

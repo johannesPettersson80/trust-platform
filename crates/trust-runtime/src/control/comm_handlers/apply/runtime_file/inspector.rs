@@ -98,6 +98,14 @@ pub(super) fn untouched_connections(request: &CommApplyRequest) -> bool {
         })
 }
 
+/// The text of `runtime.toml` with the service `protocol` turned on; `None` when it is not there, or on
+/// already.
+pub(super) fn turned_on(runtime: &str, protocol: &str) -> Option<String> {
+    let mut doc: DocumentMut = runtime.parse().ok()?;
+    let text = turn_on(&mut doc, protocol).then(|| doc.to_string())?;
+    (text != runtime).then_some(text)
+}
+
 /// Turns on the service `protocol` that `runtime.toml` holds already, and leaves its other settings as
 /// they are written. Answers whether it holds it.
 fn turn_on(doc: &mut DocumentMut, protocol: &str) -> bool {

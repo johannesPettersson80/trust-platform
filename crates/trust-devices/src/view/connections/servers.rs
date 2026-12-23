@@ -1,6 +1,6 @@
 //! What a server's summary says (specification 25 §5.4 and §5.8): where it listens, how many
-//! clients are connected to it and whether only the self-test or an independent client proved
-//! it, the globals it exposes, and the clients it allows, as the runtime humanized them.
+//! clients are connected to it, the globals it exposes, and the clients it allows, as the runtime
+//! humanized them.
 
 use serde_json::Value;
 
@@ -12,8 +12,8 @@ use crate::view::types::Row;
 /// The scheme of an OPC UA endpoint.
 const OPC_TCP: &str = "opc.tcp://";
 
-/// The server rows of a connection: the endpoint of an OPC UA server, and the endpoint,
-/// connected clients and verification of an ADS server.
+/// The server rows of a connection: where an OPC UA or an ADS server is reached, and how many clients
+/// are connected to an ADS server.
 pub(super) fn rows(protocol: &str, params: Option<&Value>, live: Option<&Value>) -> Vec<Row> {
     match protocol {
         "opcua" => opcua_server_endpoint(params)
@@ -23,10 +23,7 @@ pub(super) fn rows(protocol: &str, params: Option<&Value>, live: Option<&Value>)
         "ads_server" => ads_server_endpoint(params)
             .map(|endpoint| row(texts::ROW_SERVER_ENDPOINT, endpoint))
             .into_iter()
-            .chain([
-                row(texts::ROW_CONNECTED_CLIENTS, connected_clients(live)),
-                row(texts::ROW_VERIFICATION, ads_server_verification(live)),
-            ])
+            .chain(connected_clients(live).map(|clients| row(texts::ROW_CLIENTS, clients)))
             .collect(),
         _ => Vec::new(),
     }
@@ -107,80 +104,42 @@ fn live_value(live: Option<&Value>) -> Option<Value> {
     }
 }
 
-/// How many clients are connected, from the server's live evidence.
-fn connected_clients(live: Option<&Value>) -> String {
-    live_value(live)
-        .and_then(|value| count_of(value.get("connected_clients")))
-        .map_or_else(
-            || texts::NO_LIVE_CLIENT_EVIDENCE.to_owned(),
-            texts::clients_connected,
-        )
+/// How many clients are connected, when the server says so.
+fn connected_clients(live: Option<&Value>) -> Option<String> {
+    let value = live_value(live)?;
+    count_of(value.get("connected_clients")).map(texts::clients_connected)
 }
 
-/// Whether only the self-test proved the server or an external client did, and which one
-/// (`ads_server_verification`).
-pub(super) fn ads_server_verification(live: Option<&Value>) -> String {
-    let Some(value) = live_value(live) else {
-        return texts::NO_EXTERNAL_CLIENT_VERIFIED.to_owned();
-    };
-    let text = |key: &str| scalar(value.get(key));
-    let proof = text("proof_status");
-    let verified = value
-        .get("external_client_verified")
-        .and_then(Value::as_bool)
-        == Some(true)
-        || proof == "external_client_verified"
-        || proof == "production_ready";
-    if !verified {
-        let shown = if proof == "self_test_available" || value.get("connected_clients").is_some() {
-            texts::SELF_TEST_ONLY
-        } else {
-            texts::NO_EXTERNAL_CLIENT_VERIFIED
-        };
-        return shown.to_owned();
-    }
-    let client = [text("external_client_kind"), text("external_client_name")]
-        .into_iter()
-        .filter(|part| !part.is_empty())
-        .collect::<Vec<_>>()
-        .join(" ");
-    match (proof == "production_ready", client.is_empty()) {
-        (true, true) => texts::PRODUCTION_VERIFIED.to_owned(),
-        (true, false) => texts::production_verified_by(&client),
-        (false, true) => texts::VERIFIED.to_owned(),
-        (false, false) => texts::verified_by(&client),
-    }
-}
-
-/// The globals the ADS server exposes (`exposed_globals`), such as `2 globals: global.TankLevel,
-/// global.PumpRunning`, and `None` without one: an empty list publishes no symbol.
-pub(super) fn exposed_globals(value: Option<&Value>) -> String {
-    let names: Vec<String> = array_of(value)
-        .iter()
-        .map(|name| scalar(Some(name)))
-        .filter(|name| !name.is_empty())
-        .collect();
-    if names.is_empty() {
-        texts::NONE.to_owned()
-    } else {
-        texts::globals(&names)
-    }
-}
-
-/// What the OPC UA server publishes (`published_variables`, specification 25 §5.8): its patterns,
-/// such as `2 patterns: TankLevel, Main.Speed`, and without one every variable, at most
-/// `max_nodes` nodes.
+/// What the OPC UA server publishes (specification 25 §5.8): the variables and patterns that it names,
+/// and without one every variable, at most `max_nodes` of them.
 pub(super) fn published_variables(value: Option<&Value>, max_nodes: &str) -> String {
-    let patterns: Vec<String> = array_of(value)
-        .iter()
-        .map(|pattern| scalar(Some(pattern)))
-        .filter(|pattern| !pattern.is_empty())
-        .collect();
+    let patterns = named_variables(value);
     if patterns.is_empty() {
         texts::every_variable(max_nodes)
     } else {
-        texts::patterns(&patterns)
+        texts::listed(&patterns)
     }
+}
+
+/// What the ADS server publishes, or takes from others: the globals that it names, or `None`.
+pub(super) fn published_globals(value: Option<&Value>) -> String {
+    texts::listed(&named_variables(value))
+}
+
+/// The variables and patterns of the list `value`. A variable stands as the program calls it, without the
+/// `global.` that only the file needs; a pattern says what it matches, so it stands as it is, and the one
+/// for all of them in words.
+fn named_variables(value: Option<&Value>) -> Vec<String> {
+    array_of(value)
+        .iter()
+        .map(|entry| scalar(Some(entry)))
+        .filter(|entry| !entry.is_empty())
+        .map(|entry| match entry.strip_prefix("global.") {
+            Some("*") => texts::EVERY_GLOBAL.to_owned(),
+            Some(name) if !name.contains(['*', '?']) => name.to_owned(),
+            _ => entry,
+        })
+        .collect()
 }
 
 /// The clients that the ADS server allows (`ads_server_clients`): the runtime's humanized

@@ -49,12 +49,12 @@ use trust_runtime::search::SearchRegistry;
 use self::handoff::Handoff;
 use crate::actions::{self, Fleet, SystemFleet};
 use crate::browse;
-use crate::found::{self, Around, Choices};
+use crate::found::{self, Around, Choices, ThisComputer};
 use crate::gather::{gather, Budget, Cache, Gathered, Plants, ProjectInputs};
 use crate::plants::{self, PlantRequest};
-use crate::request::{ActRequest, BrowseRequest, FailedStart, GatherMode, ViewRequest};
+use crate::request::{ActRequest, BrowseRequest, FailedStart, GatherMode, HostFacts, ViewRequest};
 use crate::session::{Session, Sessions, IDLE_EXPIRY};
-use crate::settings::{self, SettingsScope};
+use crate::settings::{self, IntoCopy, SettingsScope};
 use crate::targets::{ManagedTarget, TargetKey};
 use crate::topology::ManagedState;
 use crate::traffic::{self, TrafficReply, TrafficRequest};
@@ -355,6 +355,28 @@ impl DevicesEngine {
         plants::answer(&site, request, compiled)
     }
 
+    /// Brings the connection `item`, whose settings were just saved in the project's files, into the run
+    /// target that has a copy of the project too, so that a restart is enough to use them. It is `saved_as`
+    /// from now on. Whether the run target took them (specification 25 §5.9). The panel is not locked while
+    /// the run target is asked.
+    #[must_use]
+    pub fn store_in_copy(
+        &self,
+        session: &str,
+        item: &str,
+        saved_as: &str,
+        host: &HostFacts,
+    ) -> bool {
+        let now = Instant::now();
+        let panel = self.panel(session, now);
+        let (change, facts) = {
+            let mut shared = lock(&panel);
+            let session = shared.session(now);
+            (IntoCopy::of(session, item), session.facts(host))
+        };
+        change.is_some_and(|change| change.store(saved_as, &facts))
+    }
+
     /// Keeps what a saved change of the settings replaced, and gives the button that puts it back
     /// (specification 25 §5.9).
     #[must_use]
@@ -531,6 +553,7 @@ impl Panel {
         Around {
             here: seen.devices,
             own: seen.own,
+            this_computer: ThisComputer::read(),
             asked: self.asked.as_mut().map(|asked| asked.stands(registry)),
             choices: self.search_choices(),
             order: self.order.clone(),
@@ -712,8 +735,7 @@ fn running_text(action: &str) -> &'static str {
         "runtime.program_resume" => "Resuming…",
         "runtime.program_stop" => "Stopping…",
         "runtime.program_restart" => "Restarting…",
-        "runtime.add_host" => "Asking the runtime…",
-        "runtime.add_local" => "Creating…",
+        "runtime.add" => "Adding…",
         "runtime.use_free_ports" => "Looking for a free port…",
         "connection.test" | "connection.diagnose" => "Testing…",
         "connection.save" | "browse.save" | "runtime.allow" => "Saving…",

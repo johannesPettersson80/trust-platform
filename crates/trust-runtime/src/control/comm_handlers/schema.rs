@@ -8,6 +8,7 @@ use super::contract::COMM_SCHEMA_VERSION;
 use super::{ControlResponse, ControlState};
 
 mod fields;
+mod network_ports;
 mod picker;
 mod starting;
 
@@ -43,7 +44,7 @@ struct CommProtocolSchema {
     driver: &'static str,
     title: &'static str,
     purpose: &'static str,
-    /// The protocol's entry in the add picker; `discovery` has none.
+    /// The protocol's entry in the add picker; what is a setting of a runtime has none.
     #[serde(skip_serializing_if = "Option::is_none")]
     picker: Option<picker::PickerEntry>,
     availability: &'static str,
@@ -68,6 +69,10 @@ struct CommFieldSchema {
     field_type: &'static str,
     required: bool,
     advanced: bool,
+    /// Whether it counts only for a connection as older projects have it: the form of a new one does not
+    /// ask for it.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    kept: bool,
     secret: bool,
     help: &'static str,
     default: serde_json::Value,
@@ -79,6 +84,9 @@ struct CommFieldSchema {
     validation: Option<serde_json::Value>,
     #[serde(skip_serializing_if = "Option::is_none")]
     options: Option<Vec<&'static str>>,
+    /// What a `string` field that names a port of the computer offers: the ports that it has.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    suggestions: Vec<network_ports::Suggestion>,
     /// The label of each option of an `enum` field.
     #[serde(skip_serializing_if = "Option::is_none")]
     option_labels: Option<BTreeMap<&'static str, &'static str>>,
@@ -142,6 +150,7 @@ fn comm_schema_value(
     if let Some(filter) = filter {
         protocols.retain(|protocol| protocol.id == filter);
     }
+    network_ports::describe(&mut protocols, Path::new("/"));
     serde_json::to_value(CommSchemaResponse {
         schema_version: COMM_SCHEMA_VERSION,
         protocols,
@@ -255,7 +264,7 @@ fn io_protocol_schemas(instances: &[CommConfiguredInstance]) -> Vec<CommProtocol
             IoProtocolSpec {
                 id: "mqtt",
                 driver: "mqtt",
-                title: "MQTT",
+                title: "MQTT broker",
                 purpose: "Exchange values with other systems through an MQTT broker.",
                 supports_test: true,
                 fields: mqtt_fields(),
@@ -277,7 +286,7 @@ fn io_protocol_schemas(instances: &[CommConfiguredInstance]) -> Vec<CommProtocol
             IoProtocolSpec {
                 id: "gpio",
                 driver: "gpio",
-                title: "GPIO",
+                title: "Pins",
                 purpose: "Use the pins of the runtime's own board as inputs and outputs.",
                 supports_test: false,
                 fields: gpio_fields(),
@@ -288,7 +297,7 @@ fn io_protocol_schemas(instances: &[CommConfiguredInstance]) -> Vec<CommProtocol
             IoProtocolSpec {
                 id: "analog",
                 driver: "analog",
-                title: "Analog I/O",
+                title: "Analog",
                 purpose: "Read and set voltages at the analog lines of the runtime's computer or \
                           chip.",
                 supports_test: false,
@@ -300,7 +309,7 @@ fn io_protocol_schemas(instances: &[CommConfiguredInstance]) -> Vec<CommProtocol
             IoProtocolSpec {
                 id: "pwm",
                 driver: "pwm",
-                title: "PWM outputs",
+                title: "PWM",
                 purpose: "Set how strongly a lamp, a heater or a motor is driven, by switching \
                           its line fast.",
                 supports_test: false,
@@ -312,7 +321,7 @@ fn io_protocol_schemas(instances: &[CommConfiguredInstance]) -> Vec<CommProtocol
             IoProtocolSpec {
                 id: "counter",
                 driver: "counter",
-                title: "Counters",
+                title: "Counter",
                 purpose: "Count pulses that are too fast for a normal input, or follow an encoder.",
                 supports_test: false,
                 fields: counter_fields(),
@@ -383,8 +392,8 @@ fn communication_protocol_schemas(instances: &[CommConfiguredInstance]) -> Vec<C
         ),
         runtime_protocol_schema(
             "mesh",
-            "Mesh",
-            "Share variables with other truST runtimes, directly or through a Zenoh router.",
+            "Other truST runtimes",
+            "Share variables with them, directly or through a Zenoh router.",
             "peer_link",
             mesh_fields(),
         ),
@@ -419,8 +428,8 @@ fn communication_protocol_schemas(instances: &[CommConfiguredInstance]) -> Vec<C
         ),
         plc_protocol_schema(
             "enip",
-            "EtherNet/IP",
-            "Read and write tags of a CompactLogix or ControlLogix controller.",
+            "Rockwell Logix",
+            "Read and write the tags of a CompactLogix or ControlLogix, over EtherNet/IP.",
             "enip.toml",
             enip_fields(),
         ),
@@ -520,8 +529,8 @@ fn opcua_client_protocol_schema() -> CommProtocolSchema {
     CommProtocolSchema {
         id: "opcua_client",
         driver: "",
-        title: "OPC UA client",
-        purpose: "Read and write values of another OPC UA server.",
+        title: "OPC UA server",
+        purpose: "Read and write the values of an OPC UA server.",
         picker: None,
         availability: "default",
         category: "peer_link",
@@ -550,8 +559,8 @@ fn ads_protocol_schema() -> CommProtocolSchema {
     CommProtocolSchema {
         id: "ads",
         driver: "",
-        title: "ADS client",
-        purpose: "Read and write variables of a TwinCAT PLC.",
+        title: "Beckhoff TwinCAT",
+        purpose: "Read and write the variables of a TwinCAT PLC.",
         picker: None,
         availability: "default",
         category: "peer_link",

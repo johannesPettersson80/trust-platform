@@ -1,5 +1,6 @@
-//! The forms that add a computer or a runtime (specification 25 §5.2). They write to no runtime, so
-//! they name none; the ones that belong to a computer on the canvas name that computer.
+//! The forms that add a runtime, install truST for one, or change a computer of the canvas
+//! (specification 25 §5.2). They write to no runtime, so they name none; the ones that belong to a
+//! computer on the canvas name that computer.
 
 use serde_json::{json, Map, Value};
 use trust_runtime::computer_install::target::DEFAULT_RUNTIME;
@@ -9,9 +10,12 @@ use super::{button, FormRequest, RuntimeSetup};
 use crate::texts::chips as chip_texts;
 use crate::texts::computers as computer_texts;
 use crate::texts::forms as texts;
+use crate::texts::graph;
 use crate::topology;
 use crate::view::chips;
-use crate::view::types::{Emphasis, FieldKind, FieldOption, Form, FormField, FormSection, Op};
+use crate::view::types::{
+    Emphasis, FieldKind, FieldOption, Form, FormField, FormSection, Op, VisibleWhen,
+};
 
 /// What a form knows of the computer that it is about.
 #[derive(Debug, Default)]
@@ -22,15 +26,31 @@ pub struct Site<'a> {
     pub user: Option<&'a str>,
     /// The USB serial ports of the chips that can be the one of the form.
     pub ports: Vec<String>,
+    /// The name that a new runtime starts with, which no runtime of the canvas has.
+    pub free_name: Option<String>,
 }
+
+/// The question that the form of a runtime asks first, and its two answers.
+pub(crate) const WHERE: &str = "where";
+/// The runtime runs on this computer.
+pub(crate) const HERE: &str = "here";
+/// It runs on another device, at an address.
+pub(crate) const ELSEWHERE: &str = "elsewhere";
+/// The field of that address.
+pub(crate) const ADDRESS: &str = "endpoint";
+/// The field of the token of a runtime that asks for one.
+pub(crate) const TOKEN: &str = "token";
+/// The field of a new runtime's name.
+pub(crate) const NAME: &str = "name";
+/// The field of what the canvas calls a runtime on another device.
+pub(crate) const LABEL: &str = "label";
 
 impl RuntimeSetup {
     /// The identity of its form.
     #[must_use]
     pub fn form_id(self) -> &'static str {
         match self {
-            Self::Connect => "runtime.connect",
-            Self::Local => "runtime.local",
+            Self::Runtime => "runtime.add",
             Self::Computer => "computer",
             Self::Install => "computer.install",
             Self::Chip => "chip.install",
@@ -46,7 +66,6 @@ struct Parts {
     /// What hardly anybody changes, in a closed section.
     more: Vec<FormField>,
     action: &'static str,
-    note: Option<&'static str>,
     label: &'static str,
 }
 
@@ -61,48 +80,30 @@ pub fn setup_form(setup: RuntimeSetup, request: &FormRequest, site: &Site<'_>) -
     let model = said("chip").map(|chip| chips::model(chip).unwrap_or_else(|| chip.to_owned()));
     let model = model.unwrap_or_default();
     let parts = match setup {
-        RuntimeSetup::Connect => Parts {
-            title: label.map_or_else(
-                || texts::CONNECT_EXISTING_RUNTIME.to_owned(),
-                texts::add_named,
-            ),
-            purpose: texts::CONNECT_RUNTIME_PURPOSE.to_owned(),
-            fields: connect_fields(site),
-            more: Vec::new(),
-            action: "runtime.add_host",
-            // On a computer that the user knows, its address is known too.
-            note: (name.is_none() && said("endpoint").is_none()).then_some(texts::USE_SEARCH_HINT),
-            label: texts::ADD_RUNTIME,
-        },
-        RuntimeSetup::Local => Parts {
-            title: texts::ADD_A_RUNTIME.to_owned(),
-            purpose: texts::LOCAL_RUNTIME_PURPOSE.to_owned(),
-            fields: local_fields(),
-            more: Vec::new(),
-            action: "runtime.add_local",
-            note: None,
-            label: texts::CREATE_RUNTIME,
+        RuntimeSetup::Runtime => Parts {
+            title: label.unwrap_or(graph::RUNTIME_KIND).to_owned(),
+            purpose: texts::RUNTIME_PURPOSE.to_owned(),
+            fields: runtime_fields(said(ADDRESS).is_some()),
+            more: runtime_more(),
+            action: "runtime.add",
+            label: texts::ADD,
         },
         RuntimeSetup::Computer => Parts {
-            title: name.unwrap_or_else(|| texts::ANOTHER_COMPUTER.to_owned()),
+            title: name.unwrap_or_else(|| graph::KIND_COMPUTER.to_owned()),
             purpose: computer_texts::COMPUTER_PURPOSE.to_owned(),
             fields: computer_fields(site),
             more: Vec::new(),
             action: "computer.save",
-            note: None,
-            label: if site.computer.is_some() {
-                computer_texts::SAVE
-            } else {
-                computer_texts::ADD
-            },
+            label: computer_texts::SAVE,
         },
         RuntimeSetup::Install => Parts {
             title: computer_texts::INSTALL_TRUST.to_owned(),
-            purpose: computer_texts::install_purpose(&name.unwrap_or_default()),
+            purpose: computer_texts::install_purpose(
+                &label.map(str::to_owned).or(name).unwrap_or_default(),
+            ),
             fields: install_fields(site),
             more: Vec::new(),
             action: "computer.install",
-            note: None,
             label: computer_texts::INSTALL_TRUST,
         },
         RuntimeSetup::Chip => chip_parts(site, label, &model, said("port").is_some()),
@@ -110,14 +111,15 @@ pub fn setup_form(setup: RuntimeSetup, request: &FormRequest, site: &Site<'_>) -
     let id = super::form_id(request);
     let payload = payload(&id, request, site, label);
     Form {
-        protocol: id.clone(),
+        // Its sign follows from what it sets up, not from which computer or chip it is for.
+        protocol: setup.form_id().to_owned(),
         id,
         title: parts.title,
-        breadcrumb: texts::RUNTIME_SETUP_BREADCRUMB.to_owned(),
-        owner_line: String::new(),
         purpose: Some(parts.purpose),
         runtime: None,
+        runtime_fixed: false,
         runtime_choices: Vec::new(),
+        warning: None,
         sections: [
             (None, parts.fields),
             (Some(texts::ADVANCED.to_owned()), parts.more),
@@ -130,16 +132,19 @@ pub fn setup_form(setup: RuntimeSetup, request: &FormRequest, site: &Site<'_>) -
             fields: filled(fields, request.prefill.as_ref()),
         })
         .collect(),
-        buttons: vec![button(
-            "add_runtime",
-            parts.label,
-            Emphasis::Primary,
-            Op::Rust {
-                action: parts.action.to_owned(),
-                payload,
-            },
-        )],
-        note: parts.note.map(str::to_owned),
+        buttons: vec![
+            button(
+                "add_runtime",
+                parts.label,
+                Emphasis::Primary,
+                Op::Rust {
+                    action: parts.action.to_owned(),
+                    payload,
+                },
+            ),
+            super::cancel(),
+        ],
+        note: None,
     }
 }
 
@@ -160,7 +165,6 @@ fn chip_parts(site: &Site<'_>, label: Option<&str>, model: &str, plugged: bool) 
         fields,
         more: chip_more(),
         action: "chip.install",
-        note: None,
         label: if label.is_some() {
             computer_texts::UPDATE_TRUST
         } else {
@@ -204,60 +208,77 @@ fn filled(mut fields: Vec<FormField>, prefill: Option<&Map<String, Value>>) -> V
     fields
 }
 
-/// The address of a runtime that already runs, and its token, which is optional.
-fn connect_fields(site: &Site<'_>) -> Vec<FormField> {
-    let address = site.computer.as_ref().map_or("", Computer::host);
-    vec![
-        FormField {
-            value: json!(address),
-            ..field(
-                "endpoint",
-                texts::RUNTIME_ADDRESS,
-                FieldKind::Text,
-                texts::RUNTIME_ADDRESS_PLACEHOLDER,
-                texts::RUNTIME_ADDRESS_HELP,
-            )
-        },
-        optional(field(
-            "token",
-            texts::RUNTIME_TOKEN,
-            FieldKind::Secret,
-            texts::RUNTIME_TOKEN_PLACEHOLDER,
-            texts::RUNTIME_TOKEN_HELP,
-        )),
-    ]
-}
-
-/// The name of another runtime on this computer, and its template: the simulator, or loopback
-/// I/O.
-fn local_fields() -> Vec<FormField> {
-    let template = |value: &str, label: &str| FieldOption {
+/// Where the runtime runs, and what that needs: a name on this computer, an address of another device.
+/// `at_an_address` says that the address is known, which answers the question.
+fn runtime_fields(at_an_address: bool) -> Vec<FormField> {
+    let answer = |value: &str, label: &str| FieldOption {
         value: value.to_owned(),
         label: label.to_owned(),
     };
     vec![
+        FormField {
+            value: json!(if at_an_address { ELSEWHERE } else { HERE }),
+            options: vec![
+                answer(HERE, graph::THIS_COMPUTER),
+                answer(ELSEWHERE, graph::ANOTHER_DEVICE),
+            ],
+            ..field(WHERE, texts::WHERE_IT_RUNS, FieldKind::Choice, "", "")
+        },
+        FormField {
+            visible_when: Some(where_is(HERE)),
+            ..field(
+                NAME,
+                texts::RUNTIME_NAME,
+                FieldKind::Text,
+                texts::RUNTIME_NAME_PLACEHOLDER,
+                texts::RUNTIME_NAME_HELP,
+            )
+        },
+        only_elsewhere(field(
+            ADDRESS,
+            texts::RUNTIME_ADDRESS,
+            FieldKind::Text,
+            texts::RUNTIME_ADDRESS_PLACEHOLDER,
+            texts::RUNTIME_ADDRESS_HELP,
+        )),
+    ]
+}
+
+/// What a runtime on another device may need: a name of the user's own, and its token.
+fn runtime_more() -> Vec<FormField> {
+    [
         field(
-            "name",
+            LABEL,
             texts::RUNTIME_NAME,
             FieldKind::Text,
             texts::RUNTIME_NAME_PLACEHOLDER,
-            texts::RUNTIME_NAME_HELP,
+            texts::RUNTIME_LABEL_HELP,
         ),
-        FormField {
-            value: json!("simulate"),
-            options: vec![
-                template("simulate", texts::TEMPLATE_SIMULATOR),
-                template("empty", texts::TEMPLATE_EMPTY),
-            ],
-            ..field(
-                "template",
-                texts::RUNTIME_TEMPLATE,
-                FieldKind::Choice,
-                "",
-                "",
-            )
-        },
+        field(
+            TOKEN,
+            texts::RUNTIME_TOKEN,
+            FieldKind::Secret,
+            "",
+            texts::RUNTIME_TOKEN_HELP,
+        ),
     ]
+    .map(|field| only_elsewhere(optional(field)))
+    .into()
+}
+
+/// `field`, which only a runtime on another device has.
+fn only_elsewhere(field: FormField) -> FormField {
+    FormField {
+        visible_when: Some(where_is(ELSEWHERE)),
+        ..field
+    }
+}
+
+fn where_is(answer: &str) -> VisibleWhen {
+    VisibleWhen {
+        field: WHERE.to_owned(),
+        equals: answer.to_owned(),
+    }
 }
 
 /// Where a computer is and what the canvas calls it.
@@ -301,7 +322,7 @@ fn install_fields(site: &Site<'_>) -> Vec<FormField> {
             )
         },
         FormField {
-            value: json!(DEFAULT_RUNTIME),
+            value: json!(site.free_name.as_deref().unwrap_or(DEFAULT_RUNTIME)),
             ..field(
                 "name",
                 computer_texts::RUNTIME_NAME,
@@ -396,7 +417,7 @@ fn optional(field: FormField) -> FormField {
     }
 }
 
-/// A required field of a setup form, empty until the user types.
+/// A required field of a setup form, empty until the user types; a choice always has one of its values.
 pub(super) fn field(
     id: &str,
     label: &str,
@@ -408,7 +429,7 @@ pub(super) fn field(
         id: id.to_owned(),
         label: label.to_owned(),
         required: true,
-        required_mark: Some(texts::REQUIRED_MARK.to_owned()),
+        required_mark: (kind != FieldKind::Choice).then(|| texts::REQUIRED_MARK.to_owned()),
         kind,
         value: Value::String(String::new()),
         options: Vec::new(),

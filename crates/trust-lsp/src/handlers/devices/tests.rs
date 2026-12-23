@@ -179,9 +179,8 @@ async fn slow_work_never_holds_a_server_slot() {
                     DEVICES_ACT_COMMAND,
                     json!({
                         "session": "dc-slow",
-                        "op": { "action": "runtime.add_local",
-                                "payload": { "runtime": "trust-fleet-v1:cell" } },
-                        "values": { "name": "cell" },
+                        "op": { "action": "runtime.add", "payload": { "form": "runtime.add" } },
+                        "values": { "where": "here", "name": "cell" },
                         "project": project,
                         "host": { "runtime_executable": executable },
                     }),
@@ -290,7 +289,7 @@ async fn slow_work_never_holds_a_server_slot() {
     );
     assert_eq!(
         done["notice"]["pane"].as_str(),
-        Some("inspector:trust-fleet-v1:cell"),
+        Some("form:runtime.add"),
         "the result names the pane that started the action"
     );
 }

@@ -11,6 +11,7 @@ use super::{
     strip_empty_optional_values, CommApplyAction, CommApplyRequest, CommApplyResponse,
     CommFieldError,
 };
+use crate::bundle_builder::device_variables::change_variables;
 use crate::control::comm_handlers::contract::COMM_SCHEMA_VERSION;
 
 #[path = "runtime_file/path_policy.rs"]
@@ -47,14 +48,11 @@ mod sidecar_text;
 #[path = "runtime_file/publish.rs"]
 mod publish;
 
+pub(crate) use publish::replace_files;
 pub use publish::write_project_files;
 use publish::{publish, Change, PublishFailure};
 
 pub(super) use expose::{exposes_globals, not_a_server};
-
-pub(super) fn save_text(path: &Path, text: &str) -> Result<(), String> {
-    publish(&[Change::Write { path, text }]).map_err(|failure| failure.message)
-}
 
 pub(super) fn apply_runtime_protocol(
     project_root: Option<&Path>,
@@ -382,6 +380,7 @@ fn apply_opcua_client_protocol(
         opcua_client_text.as_deref(),
     );
     // The variables stand in the program before the client names them.
+    let declares = change_variables(&declarations);
     let mut changes = declared::steps(&declarations);
     changes.extend(sidecar_changes(
         request.action,
@@ -400,6 +399,7 @@ fn apply_opcua_client_protocol(
         &opcua_client_path,
         "OPC UA client configuration saved. Restart the runtime to apply it.",
     )
+    .declaring(declares)
 }
 
 fn apply_ads_protocol(
@@ -579,6 +579,7 @@ fn apply_ads_protocol(
         &ads_path,
         ads_text.as_deref(),
     );
+    let declares = change_variables(&declarations);
     let mut changes = declared::steps(&declarations);
     changes.extend(sidecar_changes(
         request.action,
@@ -597,6 +598,7 @@ fn apply_ads_protocol(
         &ads_path,
         "ADS configuration saved. Restart the runtime to apply it.",
     )
+    .declaring(declares)
 }
 
 fn load_runtime_doc(
@@ -728,6 +730,7 @@ fn saved(
         config_path: Some(path.display().to_string()),
         instance_id: None,
         params: None,
+        program_changed: false,
         field_errors: Vec::new(),
         snippet: None,
     }

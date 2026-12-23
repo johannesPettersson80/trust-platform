@@ -59,7 +59,7 @@ fn a_board_has_its_short_name_on_the_canvas_and_the_whole_one_in_the_panel() {
         local["hosts"][0]["runtimes"][0]["control_endpoint"] = json!("tcp://127.0.0.1:39855");
         let view = view_of("tcp://127.0.0.1:39855", local, Some("host:trust-pi"));
         let computer = computer_headed(&view, "This computer");
-        assert_eq!(computer.caption, format!("{short} · Linux aarch64"));
+        assert_eq!(computer.caption, [short, "Linux"]);
         let rows = computer
             .inspector
             .sections
@@ -70,6 +70,38 @@ fn a_board_has_its_short_name_on_the_canvas_and_the_whole_one_in_the_panel() {
             .map(|row| row.value.as_str())
             .collect();
         assert_eq!(shown, [board]);
+    }
+}
+
+/// Specification 25 §5.12: the panel shows what helps. A virtual machine names its hypervisor where
+/// a board has its name, and an address that only the computer itself can use reaches it from
+/// nowhere. Catches `Board vServer` and `Address 127.0.0.1`.
+#[test]
+fn a_fact_that_says_nothing_is_left_out() {
+    for board in [
+        "vServer",
+        "Standard PC (Q35 + ICH9, 2009)",
+        "To Be Filled By O.E.M.",
+    ] {
+        let mut local = fleet_topology();
+        local["hosts"][0]["ips"] = json!(["127.0.0.1"]);
+        local["hosts"][0]["board"] = json!(board);
+        local["hosts"][0]["runtimes"][0]["control_endpoint"] = json!("tcp://127.0.0.1:39855");
+        let view = view_of("tcp://127.0.0.1:39855", local, Some("host:trust-pi"));
+        let computer = computer_headed(&view, "This computer");
+        assert_eq!(computer.caption, ["Linux"], "{board}");
+        let facts: Vec<&str> = computer
+            .inspector
+            .sections
+            .iter()
+            .chain(&computer.runtimes[0].inspector.sections)
+            .flat_map(|section| &section.rows)
+            .map(|row| row.label.as_str())
+            .collect();
+        assert!(facts.contains(&"Host name"), "{facts:?}");
+        for left_out in ["Board", "Address"] {
+            assert!(!facts.contains(&left_out), "{board}: {facts:?}");
+        }
     }
 }
 
@@ -283,11 +315,9 @@ fn networks_group_computers_by_their_subnet() {
         .collect();
     assert_eq!(
         bands,
-        [
-            ("Network · 192.168.10.0/24", 2),
-            ("Network · 10.0.0.0/24", 1)
-        ],
-        "computers without a reported prefix group by /24 (decision O29)"
+        [("Network · 192.168.10.0/24", 2)],
+        "computers without a reported prefix group by /24 (decision O29), and one computer alone needs no \
+         area around it"
     );
     let simulator = computer_headed(&view, "This computer");
     assert!(

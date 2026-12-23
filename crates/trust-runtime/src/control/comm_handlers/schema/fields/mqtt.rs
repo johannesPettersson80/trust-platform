@@ -61,8 +61,7 @@ pub(in crate::control::comm_handlers::schema) fn mqtt_fields() -> Vec<CommFieldS
             "boolean",
             json!(false),
             false,
-            "Encrypts the connection with TLS. The broker must offer it, most often at port 8883, and \
-             its CA certificate is needed.",
+            "The broker must offer it, most often at port 8883, and truST needs its CA certificate.",
         ),
         field(
             "allow_insecure_remote",
@@ -70,7 +69,7 @@ pub(in crate::control::comm_handlers::schema) fn mqtt_fields() -> Vec<CommFieldS
             "boolean",
             json!(false),
             false,
-            "A broker on another computer gets values and password readable, so you have to say yes.",
+            "Others on the network can then read the values and the password.",
         ),
         advanced(optional(field(
             "client_id",
@@ -86,15 +85,15 @@ pub(in crate::control::comm_handlers::schema) fn mqtt_fields() -> Vec<CommFieldS
             500,
             toml_integer(MqttParams::RECONNECT_MS_RANGE.0),
             toml_integer(MqttParams::RECONNECT_MS_RANGE.1),
-            "How long the runtime waits before it tries again. 0 counts as 1.",
+            "How long the runtime waits before it tries again.",
         )),
         advanced(number_field(
             "keep_alive_s",
-            "Keepalive (s)",
+            "Checks the connection every (s)",
             5,
             i64::from(MqttParams::KEEP_ALIVE_S_RANGE.0),
             i64::from(MqttParams::KEEP_ALIVE_S_RANGE.1),
-            "How often the two sides check that the other is still there. 0 counts as 1.",
+            "How often the runtime and the broker make sure that the other is still there.",
         )),
         advanced(on_error_field(
             "What the program does when the broker does not answer, a message does not fit, or a \
@@ -106,8 +105,7 @@ pub(in crate::control::comm_handlers::schema) fn mqtt_fields() -> Vec<CommFieldS
             "path",
             json!(""),
             false,
-            "The PEM file that proves who the broker is. Needed for Encrypt. A relative path starts in \
-             the project folder.",
+            "The PEM file that proves who the broker is. Encrypt needs it.",
         ))),
         advanced(optional(field(
             "tls_client_cert_path",
@@ -127,11 +125,11 @@ pub(in crate::control::comm_handlers::schema) fn mqtt_fields() -> Vec<CommFieldS
         ))),
         advanced(optional(field(
             "tls_alpn",
-            "TLS ALPN",
+            "Protocol names (ALPN)",
             "json_array",
             json!([]),
             false,
-            "Protocol names, for a broker that shares its port with other services.",
+            "For a broker that shares its port with other services.",
         ))),
         advanced(number_field(
             "stale_after_ms",
@@ -139,8 +137,7 @@ pub(in crate::control::comm_handlers::schema) fn mqtt_fields() -> Vec<CommFieldS
             0,
             toml_integer(MqttParams::STALE_AFTER_MS_RANGE.0),
             toml_integer(MqttParams::STALE_AFTER_MS_RANGE.1),
-            "An input whose last message is older follows On error. 0 keeps the last value while the \
-             broker is connected.",
+            "An input whose last message is older counts as a failure. 0 keeps the last value.",
         )),
     ]
 }

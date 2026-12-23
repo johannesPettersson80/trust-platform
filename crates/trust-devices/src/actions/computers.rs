@@ -19,8 +19,7 @@ use crate::view::computers::kept_id;
 use crate::view::runtimes;
 use crate::view::types::{ActReply, HostEffect, ItemId, Refresh, Tone};
 
-/// `computer.save`: the computer at the typed address goes on the canvas. With a computer in the
-/// payload, that one gets the typed address and name and keeps its runtimes.
+/// `computer.save`: the computer of the payload gets the typed address and name, and keeps its runtimes.
 #[must_use]
 pub(crate) fn save(request: &ActRequest) -> ActReply {
     let pane = super::pane(request);
@@ -40,33 +39,20 @@ pub(crate) fn save(request: &ActRequest) -> ActReply {
         Err(reason) => return super::error(&pane, &reason),
     };
     let earlier = payload_text(&request.op.payload, "computer");
-    let changed = computers
+    let Some(changed) = computers
         .iter()
-        .position(|kept| Some(&kept.address) == earlier.as_ref());
+        .position(|kept| Some(&kept.address) == earlier.as_ref())
+    else {
+        return super::error(&pane, texts::NOT_ON_THE_CANVAS);
+    };
     let same = computers.iter().position(|kept| kept.is_same(&computer));
-    let item = kept_id(&computer.address);
-    match (changed, same) {
-        (Some(changed), Some(same)) if changed != same => {
-            let there = texts::shown_already(&topology::computer_title(&computers[same]));
-            return super::field_error(&pane, "address", &there);
-        }
-        (Some(changed), _) => {
-            computer.runtimes = std::mem::take(&mut computers[changed].runtimes);
-            computers[changed] = computer;
-        }
-        (None, Some(same)) => {
-            let there = &computers[same];
-            let item = kept_id(&there.address);
-            let notice = super::notice(
-                Tone::Neutral,
-                &format!("inspector:{}", item.as_str()),
-                texts::shown_already(&topology::computer_title(there)),
-            );
-            let shown = vec![effects::select(item)];
-            return super::reply(true, Some(notice), shown, true, Refresh::Now);
-        }
-        (None, None) => computers.push(computer),
+    if let Some(same) = same.filter(|same| *same != changed) {
+        let there = texts::shown_already(&topology::computer_title(&computers[same]));
+        return super::field_error(&pane, "address", &there);
     }
+    let item = kept_id(&computer.address);
+    computer.runtimes = std::mem::take(&mut computers[changed].runtimes);
+    computers[changed] = computer;
     match project_choices::save_computers(project, &computers) {
         Ok(()) => super::reply(true, None, vec![effects::select(item)], true, Refresh::Now),
         Err(reason) => super::error(&pane, &reason),
@@ -138,12 +124,37 @@ pub(crate) fn install(request: &ActRequest) -> ActReply {
     if check_runtime_name(&name).is_err() {
         return super::field_error(&pane, "name", texts::RUNTIME_NAME_WRONG);
     }
-    let effects = vec![HostEffect::InstallComputer {
-        computer,
-        ssh,
-        name,
-    }];
+    // Its card shows how far the installation is, and what went wrong.
+    let computer = match keep(request, &computer) {
+        Ok(computer) => computer,
+        Err(reason) => return super::error(&pane, &reason),
+    };
+    let item = kept_id(&computer);
+    let effects = vec![
+        HostEffect::InstallComputer {
+            computer,
+            ssh,
+            name,
+        },
+        effects::select(item),
+    ];
     super::reply(true, None, effects, true, Refresh::Now)
+}
+
+/// Puts the computer at `address` on the project's canvas unless it is there, under the name that it was
+/// found with; its address as the canvas knows it.
+fn keep(request: &ActRequest, address: &str) -> Result<String, String> {
+    let project = request.project.as_deref().ok_or(texts::NO_PROJECT)?;
+    let mut computer = Computer::at(address)?;
+    let mut computers = project_choices::computers(project)?;
+    if let Some(kept) = computers.iter().find(|kept| kept.is_same(&computer)) {
+        return Ok(kept.address.clone());
+    }
+    computer.name = payload_text(&request.op.payload, "label").unwrap_or_default();
+    let address = computer.address.clone();
+    computers.push(computer);
+    project_choices::save_computers(project, &computers)?;
+    Ok(address)
 }
 
 /// `computer.installed`: the runtime that an installation made joins the canvas on its computer. A chip
@@ -275,7 +286,7 @@ pub(super) fn forget_runtime(project: &Path, endpoint: &str) -> Result<(), Strin
 }
 
 /// Whether the address is one of the computer that the user sits at.
-fn is_this_computer(computer: &Computer) -> bool {
+pub(super) fn is_this_computer(computer: &Computer) -> bool {
     address::is_loopback(computer.host())
         || interface_addresses()
             .iter()

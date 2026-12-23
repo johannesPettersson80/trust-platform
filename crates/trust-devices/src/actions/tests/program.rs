@@ -199,8 +199,8 @@ fn notice(reply: &ActReply) -> (Tone, &str) {
 fn start_reads_the_state_again_and_sends_one_warm_restart() {
     // Specification 25 §5.1 and §6.1: Start of a stopped program reads the runtime's `status`
     // again, with the token the extension stored for its endpoint, and sends `restart` with the
-    // mode `warm` once; the notice says `Starting…` and the panel reads the runtime
-    // again. Wrong behaviour: the answer `The action 'runtime.program_start' is not available
+    // mode `warm` once; the card says `Starting`, so nothing else does, and the panel reads the
+    // runtime again. Wrong behaviour: the answer `The action 'runtime.program_start' is not available
     // yet.` that every press gave before, a cold restart (RETAIN reset at every Stop and Start), a
     // request without the token, a second restart, or a restart sent without reading the state.
     let runtime = runtime(
@@ -212,7 +212,7 @@ fn start_reads_the_state_again_and_sends_one_warm_restart() {
     let reply = press(&runtime, "stopped", "program_start");
 
     assert!(reply.ok, "{reply:?}");
-    assert_eq!(notice(&reply), (Tone::Ok, "Starting…"));
+    assert!(reply.notice.is_none(), "the card says it: {reply:?}");
     assert_eq!(reply.refresh, Refresh::Now);
     let reads = sent(&runtime, "status");
     assert_eq!(reads.len(), 1, "the state is read again once");
@@ -316,7 +316,7 @@ fn replacement_at_sequence_zero_prevents_a_warm_restart() {
     );
 
     assert!(reply.ok, "{reply:?}");
-    assert_eq!(notice(&reply), (Tone::Ok, "Starting…"));
+    assert!(reply.notice.is_none(), "the card says it: {reply:?}");
     assert_eq!(reply.refresh, Refresh::Now);
     let reads = sent(&unchanged, "program.active");
     assert_eq!(reads.len(), 1, "the installed program is read back once");
@@ -416,7 +416,7 @@ fn replaced_controller_with_same_program_never_gets_start_or_stop() {
     let (mut panel, request) = pressed(&stop, "running", Some("runtime-1"), None, "program_stop");
     let reply = act(panel.session("dc-test", Instant::now()), request);
     assert!(reply.ok, "{reply:?}");
-    assert_eq!(notice(&reply), (Tone::Ok, "Stopping…"));
+    assert!(reply.notice.is_none(), "the card says it: {reply:?}");
     let shutdowns = sent(&stop, "shutdown");
     assert_eq!(shutdowns.len(), 1, "the same controller stops once");
     assert_eq!(shutdowns[0]["auth"], json!(TOKEN));
@@ -464,7 +464,7 @@ fn failed_recheck_sends_no_restart() {
 
 #[test]
 fn stop_sends_shutdown_and_resume_sends_resume() {
-    // Specification 25 §6.1: Stop of a running program sends `shutdown` once and says `Stopping…`; Resume of a paused program sends `resume`
+    // Specification 25 §6.1: Stop of a running program sends `shutdown` once; Resume of a paused program sends `resume`
     // once and says `The program continues.` Wrong behaviour: Stop sent as anything but
     // `shutdown`, Resume sent as a restart (which would re-initialize the paused program's
     // variables), or either sent twice.
@@ -475,7 +475,7 @@ fn stop_sends_shutdown_and_resume_sends_resume() {
     );
     let reply = press(&running, "running", "program_stop");
     assert!(reply.ok, "{reply:?}");
-    assert_eq!(notice(&reply), (Tone::Ok, "Stopping…"));
+    assert!(reply.notice.is_none(), "the card says it: {reply:?}");
     assert_eq!(sent(&running, "program.active"), Vec::<Value>::new());
     assert_eq!(sent(&running, "shutdown").len(), 1);
     assert_eq!(sent(&running, "restart"), Vec::<Value>::new());
@@ -487,7 +487,7 @@ fn stop_sends_shutdown_and_resume_sends_resume() {
     );
     let reply = press(&paused, "paused", "program_resume");
     assert!(reply.ok, "{reply:?}");
-    assert_eq!(notice(&reply), (Tone::Ok, "The program continues."));
+    assert!(reply.notice.is_none(), "the card says it: {reply:?}");
     assert_eq!(sent(&paused, "program.active"), Vec::<Value>::new());
     assert_eq!(sent(&paused, "resume").len(), 1);
     assert_eq!(sent(&paused, "restart"), Vec::<Value>::new());

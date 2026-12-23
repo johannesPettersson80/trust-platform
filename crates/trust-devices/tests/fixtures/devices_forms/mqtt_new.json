@@ -1,9 +1,7 @@
 {
   "id": "mqtt@runtime:local",
   "protocol": "mqtt",
-  "title": "Add MQTT",
-  "breadcrumb": "Devices & Connections / Add device or connection",
-  "owner_line": "on Simulator",
+  "title": "MQTT broker",
   "purpose": "Exchange values with other systems through an MQTT broker.",
   "runtime": {
     "id": "runtime:local",
@@ -50,7 +48,6 @@
           "id": "topic_in",
           "label": "Topic to read",
           "required": true,
-          "required_mark": " *",
           "kind": "text",
           "value": "trust/io/in",
           "options": [],
@@ -61,7 +58,6 @@
           "id": "topic_out",
           "label": "Topic to write",
           "required": true,
-          "required_mark": " *",
           "kind": "text",
           "value": "trust/io/out",
           "options": [],
@@ -95,7 +91,7 @@
           "kind": "boolean",
           "value": false,
           "options": [],
-          "help": "Encrypts the connection with TLS. The broker must offer it, most often at port 8883, and its CA certificate is needed.",
+          "help": "The broker must offer it, most often at port 8883, and truST needs its CA certificate.",
           "forget_after_post": false
         },
         {
@@ -105,7 +101,7 @@
           "kind": "boolean",
           "value": false,
           "options": [],
-          "help": "A broker on another computer gets values and password readable, so you have to say yes.",
+          "help": "Others on the network can then read the values and the password.",
           "forget_after_post": false
         }
       ]
@@ -128,43 +124,36 @@
           "id": "reconnect_ms",
           "label": "Reconnects after (ms)",
           "required": true,
-          "required_mark": " *",
           "kind": "number",
           "value": 500,
           "options": [],
-          "help": "How long the runtime waits before it tries again. 0 counts as 1.",
+          "help": "How long the runtime waits before it tries again.",
           "forget_after_post": false
         },
         {
           "id": "keep_alive_s",
-          "label": "Keepalive (s)",
+          "label": "Checks the connection every (s)",
           "required": true,
-          "required_mark": " *",
           "kind": "number",
           "value": 5,
           "options": [],
-          "help": "How often the two sides check that the other is still there. 0 counts as 1.",
+          "help": "How often the runtime and the broker make sure that the other is still there.",
           "forget_after_post": false
         },
         {
           "id": "on_error",
-          "label": "On error",
+          "label": "When it fails",
           "required": true,
-          "required_mark": " *",
           "kind": "choice",
           "value": "fault",
           "options": [
             {
               "value": "fault",
-              "label": "Stop with a fault"
+              "label": "Stop the program"
             },
             {
               "value": "warn",
-              "label": "Go on and warn"
-            },
-            {
-              "value": "ignore",
-              "label": "Go on"
+              "label": "Warn and go on"
             }
           ],
           "help": "What the program does when the broker does not answer, a message does not fit, or a value is too old.",
@@ -177,7 +166,7 @@
           "kind": "text",
           "value": "",
           "options": [],
-          "help": "The PEM file that proves who the broker is. Needed for Encrypt. A relative path starts in the project folder.",
+          "help": "The PEM file that proves who the broker is. Encrypt needs it.",
           "forget_after_post": false
         },
         {
@@ -202,17 +191,17 @@
         },
         {
           "id": "tls_alpn",
-          "label": "TLS ALPN",
+          "label": "Protocol names (ALPN)",
           "required": false,
           "kind": "list",
           "value": [],
           "options": [],
-          "help": "Protocol names, for a broker that shares its port with other services.",
+          "help": "For a broker that shares its port with other services.",
           "list": {
-            "item_noun": "TLS ALPN",
-            "item_title": "TLS ALPN",
-            "add_label": "Add TLS ALPN",
-            "empty_text": "No TLS ALPN yet.",
+            "item_title": "Name",
+            "first_number": 1,
+            "add_label": "Add",
+            "empty_text": "No name yet.",
             "can_add": true,
             "item_kind": "text",
             "item_template": "",
@@ -224,11 +213,10 @@
           "id": "stale_after_ms",
           "label": "Too old after (ms)",
           "required": true,
-          "required_mark": " *",
           "kind": "number",
           "value": 0,
           "options": [],
-          "help": "An input whose last message is older follows On error. 0 keeps the last value while the broker is connected.",
+          "help": "An input whose last message is older counts as a failure. 0 keeps the last value.",
           "forget_after_post": false
         }
       ]
@@ -237,7 +225,7 @@
   "buttons": [
     {
       "id": "save",
-      "label": "Add to the Simulator",
+      "label": "Add",
       "enabled": true,
       "emphasis": "primary",
       "op": {
@@ -278,5 +266,5 @@
       }
     }
   ],
-  "note": "It is saved in your project and connects when the Simulator starts."
+  "note": "The Simulator uses a saved change the next time it starts."
 }

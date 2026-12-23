@@ -3,7 +3,7 @@
 //! next. A slow action answers `pending`; its result arrives exactly once, in `operations_done`.
 //!
 //! - `effects`: the host-effect lists of the runtime actions.
-//! - `runtimes`: Connect, the managed lifecycle, Identify, Add host, Add runtime and Adopt.
+//! - `runtimes`: Add, Remove, Identify and Trust.
 //! - `computers`: the computers on the canvas, and truST installed on them.
 //! - `chips`: truST installed on a chip, and a chip that restarts.
 //! - `program`: the program's Start, Resume and Stop of a runtime that the extension does not
@@ -11,6 +11,8 @@
 //! - `allow`: one more address or port that the project's program may use.
 //! - `ports`: free ports for a managed runtime whose own another program holds.
 //! - `config`: the forms and the connection actions: save, test, remove, disable and enable.
+//! - `refusal`: what a form says when its values are refused, and the questions with one button that goes on.
+//! - `together`: what an action does beyond the one device that it is made at, asked first.
 //! - `diagnose`: the connection of a socket block, tested step by step.
 //! - `write`: the one write path: the runtime that a payload names, resolved from the session, and
 //!   refused when it is unknown or silent.
@@ -31,7 +33,9 @@ mod plants;
 mod ports;
 mod program;
 mod reach;
+pub(crate) mod refusal;
 pub(crate) mod runtimes;
+pub(crate) mod together;
 pub(crate) mod undo;
 pub(crate) mod write;
 
@@ -47,15 +51,14 @@ pub use fleet::{fleet_lifecycle, fleet_logs, Fleet, FleetStep, SystemFleet};
 pub use runtimes::lifecycle_reached;
 
 /// The closed set of actions a view may offer.
-const CLOSED_ACTIONS: [&str; 34] = [
+const CLOSED_ACTIONS: [&str; 33] = [
     "runtime.program_start",
     "runtime.program_resume",
     "runtime.program_stop",
     "runtime.program_restart",
     "runtime.remove",
     "runtime.identify",
-    "runtime.add_host",
-    "runtime.add_local",
+    "runtime.add",
     "runtime.trust",
     "runtime.allow",
     "runtime.use_free_ports",
@@ -111,8 +114,7 @@ fn perform(session: &mut Session, request: &ActRequest, fleet: &dyn Fleet) -> Ac
         "runtime.program_stop" => program::act(session, request, "stop"),
         "runtime.program_restart" => program::act(session, request, "restart"),
         "runtime.remove" => runtimes::remove(request),
-        "runtime.add_host" => runtimes::add_host(request),
-        "runtime.add_local" => runtimes::add_local(session, request, fleet),
+        "runtime.add" => runtimes::add(session, request, fleet),
         "runtime.trust" => runtimes::trust(request),
         "runtime.allow" => allow::allow(session, request),
         "runtime.use_free_ports" => ports::use_free(session, request),

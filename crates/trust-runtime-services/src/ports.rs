@@ -34,6 +34,7 @@ use crate::live_values::io_requests::IoQueuePort;
 use crate::live_values::var_requests::VariableQueuePort;
 use crate::loading::deployment_hold::DeploymentHold;
 use crate::loading::install::Checked;
+use crate::loading::project_clients::{ProjectClient, ProjectClients};
 use crate::method_call::{MethodCall, MethodCallRefusal};
 use crate::metrics::RuntimeMetricsSnapshot;
 use crate::protocol::{ControlRequest, ControlResponse};
@@ -691,13 +692,19 @@ pub trait RecordsPort {
 
     /// Commits the complete container `container`, already checked, to the platform's program store
     /// (specification 34 §11.2), and returns the identity the store gives the program. The store
-    /// takes the request's container, so that a chip holds one copy of it while it commits. The
-    /// default refuses.
+    /// takes the request's container, so that a chip holds one copy of it while it commits. A
+    /// computer takes `project`, the clients of the project and what its program may reach, in the
+    /// same commit ("A computer takes the project's clients") and returns the clients that it took;
+    /// a chip has none of these clients and takes none. The default refuses.
     ///
     /// # Errors
     ///
     /// The store's refusal or failure, as plain text.
-    fn commit_program(&self, _container: Vec<u8>) -> Result<ProgramIdentity, String> {
+    fn commit_program(
+        &self,
+        _container: Vec<u8>,
+        _project: &ProjectClients,
+    ) -> Result<(ProgramIdentity, Vec<ProjectClient>), String> {
         Err("the platform does not store programs".into())
     }
 

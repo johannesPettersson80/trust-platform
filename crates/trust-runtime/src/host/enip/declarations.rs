@@ -25,6 +25,7 @@ pub fn enip_declarations(project: &Path, client: Option<&EnipConfig>) -> Vec<Fil
                 .filter_map(|point| {
                     Some(Variable {
                         name: &point.var,
+                        place: None,
                         data_type: point.ty?.to_owned(),
                         source: &point.tag,
                     })
@@ -34,7 +35,7 @@ pub fn enip_declarations(project: &Path, client: Option<&EnipConfig>) -> Vec<Fil
         .collect();
     let file = ClientFile {
         path: ENIP_DECLARATIONS,
-        client: "EtherNet/IP client",
+        client: "EtherNet/IP client fills",
     };
     declare(project, file, &devices)
 }

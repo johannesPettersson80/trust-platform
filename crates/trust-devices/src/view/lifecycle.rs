@@ -109,6 +109,8 @@ pub(crate) struct Subject<'a> {
     pub(crate) failed_start: Option<&'a FleetStartFailure>,
     /// Whether all that is known of it is that it announces itself in the network.
     pub(crate) announced: bool,
+    /// Whether its project has a device that it reaches over a cable or a network.
+    pub(crate) reaches_devices: bool,
     /// The address of its computer, unless that is this one.
     pub(crate) site: Option<&'a str>,
 }
@@ -204,13 +206,13 @@ pub(crate) fn primary_actions(subject: &Subject<'_>) -> Vec<Action> {
     }
 }
 
-/// The button of a runtime that starts, stops or restarts at this moment: it says which, and
-/// nothing can be asked of the runtime until it is done.
+/// The button of a runtime that starts, stops or restarts at this moment. The state beside it says
+/// which, and nothing can be asked of the runtime until it is done.
 fn moving(step: Transition) -> Action {
     let (id, label) = match step {
-        Transition::Starting => ("start", texts::STARTING_ELLIPSIS),
-        Transition::Stopping => ("stop", texts::STOPPING_ELLIPSIS),
-        Transition::Restarting => ("restart", texts::RESTARTING_ELLIPSIS),
+        Transition::Starting => ("start", texts::START),
+        Transition::Stopping => ("stop", texts::STOP),
+        Transition::Restarting => ("restart", texts::RESTART),
     };
     disabled(
         id,
@@ -238,8 +240,7 @@ fn from_bar(id: &str, control: Control, emphasis: Emphasis, op: Op) -> Action {
     action
 }
 
-/// Start and Stop of the simulator: Start again after a failed start, `Starting…` while it
-/// starts.
+/// Start and Stop of the simulator: Start again after a failed start, and none while it starts.
 fn simulator_action(subject: &Subject<'_>) -> Action {
     if subject.simulator_running() {
         return enabled(
@@ -252,7 +253,7 @@ fn simulator_action(subject: &Subject<'_>) -> Action {
     if subject.simulator == SimulatorState::Starting && !subject.simulator_failed {
         return disabled(
             "start",
-            texts::STARTING_ELLIPSIS,
+            texts::START,
             texts::SIMULATOR_STARTING,
             host(HostEffect::StartSimulator),
         );
@@ -285,23 +286,11 @@ fn managed_op(managed: &ManagedRuntime, action: ManagedAction) -> Op {
     })
 }
 
-/// `Start` of the managed runtime `name`, which a result offers as the next step.
-pub(crate) fn start_managed(name: &str) -> Action {
-    enabled(
-        "start",
-        texts::START,
-        Emphasis::Primary,
-        host(HostEffect::Managed {
-            name: name.to_owned(),
-            action: ManagedAction::Start,
-        }),
-    )
-}
-
-/// Start and Stop of a managed runtime through the fleet lifecycle: `Updating…` while it starts
-/// or stops, and Start disabled while its status is unavailable, which is never shown as stopped
-/// (specification 25 §5.1 and §6.5). While its process runs without its program, the program's own
-/// Start comes first.
+/// Start and Stop of a managed runtime through the fleet lifecycle: neither while it starts or
+/// stops, and Start disabled while its status is unavailable, which is never shown as stopped
+/// (specification 25 §5.1 and §6.5). A runtime whose port another program holds does not run, so
+/// it can be started (§5.10). While its process runs without its program, the program's own Start
+/// comes first.
 fn managed_actions(subject: &Subject<'_>, managed: &ManagedRuntime) -> Vec<Action> {
     let start = managed_op(managed, ManagedAction::Start);
     let stop = managed_op(managed, ManagedAction::Stop);
@@ -316,19 +305,19 @@ fn managed_actions(subject: &Subject<'_>, managed: &ManagedRuntime) -> Vec<Actio
             actions.push(enabled("stop", texts::STOP, Emphasis::Secondary, stop));
             actions
         }
+        ManagedState::Unavailable if managed.ports.is_some() => {
+            vec![enabled("start", texts::START, Emphasis::Primary, start)]
+        }
         ManagedState::Stopped => vec![enabled("start", texts::START, Emphasis::Primary, start)],
         ManagedState::Starting => vec![disabled(
             "start",
-            texts::UPDATING_ELLIPSIS,
+            texts::START,
             texts::MANAGED_UPDATING,
             start,
         )],
-        ManagedState::Stopping => vec![disabled(
-            "stop",
-            texts::UPDATING_ELLIPSIS,
-            texts::MANAGED_UPDATING,
-            stop,
-        )],
+        ManagedState::Stopping => {
+            vec![disabled("stop", texts::STOP, texts::MANAGED_UPDATING, stop)]
+        }
         ManagedState::Unavailable => vec![disabled(
             "start",
             texts::START,
@@ -427,7 +416,7 @@ fn add_to_project(subject: &Subject<'_>) -> Action {
     }
     prefill.insert("label".to_owned(), json!(subject.name));
     let (id, label) = if known.is_some() {
-        ("add", texts::ADD_RUNTIME)
+        ("add", texts::ADD)
     } else {
         ("enter_address", texts::ENTER_ADDRESS)
     };
@@ -436,7 +425,7 @@ fn add_to_project(subject: &Subject<'_>) -> Action {
         label,
         Emphasis::Primary,
         forms::opened(&FormRequest {
-            setup: Some(RuntimeSetup::Connect),
+            setup: Some(RuntimeSetup::Runtime),
             computer: subject.site.map(str::to_owned),
             prefill: Some(prefill),
             ..FormRequest::default()
@@ -516,24 +505,27 @@ fn restart(subject: &Subject<'_>) -> Option<Action> {
         Owner::Managed(managed) => (managed.state == ManagedState::Running).then(|| {
             ready(
                 managed_op(managed, ManagedAction::Restart),
-                &texts::confirm_restart(subject.name, managed.retains),
+                &texts::confirm_restart(managed.retains),
             )
         }),
         Owner::Session => {
             let bar = subject.bar()?;
-            bar.restart.enabled.then(|| {
-                ready(
-                    rust(
-                        "runtime.program_restart",
-                        json!({
-                            "runtime": subject.id.as_str(),
-                            "endpoint": subject.endpoint,
-                            "expected": bar.expected,
-                        }),
-                    ),
-                    &texts::confirm_restart(subject.name, true),
-                )
-            })
+            let op = rust(
+                "runtime.program_restart",
+                json!({
+                    "runtime": subject.id.as_str(),
+                    "endpoint": subject.endpoint,
+                    "expected": bar.expected,
+                }),
+            );
+            let faulted =
+                subject.status().and_then(|status| status.state) == Some(ProgramState::Faulted);
+            match bar.restart.reason {
+                None => Some(ready(op, &texts::confirm_restart(true))),
+                // The one button that helps after a fault says why it cannot be used.
+                Some(reason) if faulted => Some(disabled("restart", texts::RESTART, reason, op)),
+                Some(_) => None,
+            }
         }
     }
 }
@@ -699,7 +691,7 @@ pub(crate) fn secondary_actions(subject: &Subject<'_>, selected: bool) -> Vec<Ac
         actions.push(Action {
             confirm: Some(Confirm {
                 text: texts::confirm_remove_runtime(subject.name),
-                confirm: texts::REMOVE.to_owned(),
+                confirm: texts::REMOVE_RUNTIME.to_owned(),
                 cancel: form_texts::CANCEL.to_owned(),
             }),
             ..enabled(
@@ -729,7 +721,7 @@ pub(crate) fn context_menu(subject: &Subject<'_>, selected: bool) -> Vec<Action>
     actions
 }
 
-/// The toolbar's actions: `+ Add` and `Search for devices`.
+/// The toolbar's actions: `Add` and `Search for devices`.
 pub(crate) fn toolbar_actions() -> [Action; 2] {
     [
         enabled("add", texts::ADD, Emphasis::Primary, open_add(None)),

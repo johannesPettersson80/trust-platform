@@ -1,6 +1,10 @@
 //! The words of a search for devices and of its options (specification 25 §2): the kinds of things it finds,
 //! where it looks, how each kind ended, and what a comparison with the project says.
 
+pub use super::buttons::{
+    CANCEL, CLOSE, COMPARE, HIDE_COMPARISON, IGNORE, SEARCH, SETTINGS, SHOW_IGNORED, STOP_IGNORING,
+};
+
 // ---- what is searched for ----
 
 /// The name of a kind of thing, as the options and the comparison show it.
@@ -47,7 +51,7 @@ pub fn one_of(source: &str) -> String {
 pub fn found_through(way: &str) -> String {
     let label = match way {
         "mdns" => "It announces itself",
-        "mesh" => "Mesh",
+        "mesh" => "truST mesh",
         "tcp_connect" => "It answers at its address",
         "ads_broadcast" => "It answered a call to the network",
         "ads_identify" => "ADS identity",
@@ -85,8 +89,6 @@ fn words(token: &str) -> String {
 
 /// The title of the options.
 pub const TITLE: &str = "Search options";
-/// The label of their close button.
-pub const CLOSE: &str = super::browse::CLOSE;
 
 /// The heading of the address and the subnet.
 pub const HEADING_TARGETS: &str = "Look at an address";
@@ -122,23 +124,12 @@ pub const HEADING_FROM: &str = "Search from";
 pub const FROM_HELP: &str =
     "A runtime searches the networks that it is in, its EtherCAT bus and its pins.";
 
-/// Starts the search.
-pub const SEARCH: &str = "Search";
-/// Ends it.
-pub const CANCEL: &str = super::forms::CANCEL;
 /// Why it cannot start without a kind.
 pub const TICK_A_KIND: &str = "Tick at least one kind of thing to look for.";
-/// Opens the setting with the ports that `TwinCAT` controllers are asked on.
-pub const ADS_PORTS: &str = "Ports to ask on TwinCAT controllers…";
+/// Beside the button that opens the setting with the ports that `TwinCAT` controllers are asked on.
+pub const ADS_PORTS: &str = "The ports that a TwinCAT controller is asked on";
 /// That setting.
 pub const ADS_PORTS_SETTING: &str = "trust.ads.discoveryPorts";
-/// Shows the finds that the project ignores.
-pub const SHOW_IGNORED: &str = "Show what this project ignores";
-
-/// Leaves a find out of the searches of this project.
-pub const IGNORE: &str = "Ignore in this project";
-/// Takes it back.
-pub const STOP_IGNORING: &str = "Stop ignoring";
 
 // ---- why a kind cannot be searched for ----
 
@@ -152,7 +143,7 @@ pub const ONLY_THIS_COMPUTER: &str = "Only this computer looks for computers.";
 /// Why a runtime that does not answer cannot search.
 #[must_use]
 pub fn does_not_answer(runtime: &str) -> String {
-    format!("{} does not answer.", super::spoken_first(runtime))
+    format!("{} does not answer.", super::subject(runtime))
 }
 
 /// The question before a search that reads an `EtherCAT` bus: the bus, its adapter when the runtime's own
@@ -245,14 +236,14 @@ pub const RUNTIME_GONE: &str =
 pub fn wants_token(runtime: &str) -> String {
     format!(
         "{} wants its access token before it searches. Select it and enter the token.",
-        super::spoken_first(runtime)
+        super::subject(runtime)
     )
 }
 
 /// The runtime refused the search, and said why.
 #[must_use]
 pub fn refused(runtime: &str, reason: &str) -> String {
-    format!("{} does not search: {reason}", super::spoken_first(runtime))
+    format!("{} does not search: {reason}", super::subject(runtime))
 }
 
 /// The runtime did not answer.
@@ -260,7 +251,7 @@ pub fn refused(runtime: &str, reason: &str) -> String {
 pub fn no_answer(runtime: &str) -> String {
     format!(
         "{} does not answer, so it cannot search.",
-        super::spoken_first(runtime)
+        super::subject(runtime)
     )
 }
 
@@ -269,7 +260,7 @@ pub fn no_answer(runtime: &str) -> String {
 pub fn too_old(runtime: &str) -> String {
     format!(
         "{} has a truST version that cannot search yet. Update it first.",
-        super::spoken_first(runtime)
+        super::subject(runtime)
     )
 }
 
@@ -292,10 +283,6 @@ pub fn choices_unsaved(reason: &str) -> String {
 
 // ---- the comparison with the project ----
 
-/// Shows it.
-pub const COMPARE: &str = "Compare with project";
-/// Hides it.
-pub const HIDE_COMPARISON: &str = "Hide comparison";
 /// Why it has to wait.
 pub const COMPARE_RUNNING: &str = "Wait for the search to end.";
 /// Why there is nothing to compare.

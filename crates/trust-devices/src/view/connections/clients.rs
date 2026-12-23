@@ -34,6 +34,24 @@ pub(super) fn reads_variables(endpoint: &Endpoint) -> bool {
     )
 }
 
+/// Whether the project uses no variable of the device yet, so that nothing is read from it. Of a device that
+/// its runtime refuses the report has the reason and no variables: there every reader asks for at least one
+/// point, and any other reason is told as it is.
+pub(super) fn none_chosen(endpoint: &Endpoint) -> bool {
+    if !reads_variables(endpoint) {
+        return false;
+    }
+    if let Some(reason) = &endpoint.refusal {
+        return reason.contains("at least one") && reason.contains("point");
+    }
+    let chosen = |params: &Value| {
+        params["points"]
+            .as_array()
+            .is_some_and(|points| !points.is_empty())
+    };
+    endpoint.settings().is_some_and(|params| !chosen(params))
+}
+
 /// Every variable that a device fills with its place on the device, for the search: the panel lists
 /// only the first ones.
 pub(crate) fn signals(params: Option<&Value>) -> impl Iterator<Item = (&str, Option<&str>)> {
@@ -51,10 +69,10 @@ pub(crate) fn signals(params: Option<&Value>) -> impl Iterator<Item = (&str, Opt
 
 /// How the program gets there, and the variables that it uses.
 pub(super) fn sections(endpoint: &Endpoint, live: &Live) -> Vec<Section> {
-    let Some(params) = endpoint.params.as_ref() else {
+    let Some(params) = endpoint.settings() else {
         return Vec::new();
     };
-    let mut way = match endpoint.protocol.trim() {
+    let way = match endpoint.protocol.trim() {
         "opcua_client" => vec![
             row(texts::ROW_SECURITY, security(params)),
             row(texts::ROW_LOGIN, login(params)),
@@ -63,9 +81,6 @@ pub(super) fn sections(endpoint: &Endpoint, live: &Live) -> Vec<Section> {
         _ => plc(params),
     };
     let points: Vec<&Value> = params["points"].as_array().into_iter().flatten().collect();
-    if points.is_empty() {
-        way.push(row(texts::ROW_VARIABLES, texts::NO_VARIABLES));
-    }
     // A reason that all of them share is the device's own, which its panel gives already.
     let lost = live.device_lost();
     let mut variables: Vec<Row> = points
@@ -108,9 +123,10 @@ fn variable(point: &Value, live: &Live, lost: bool) -> Row {
             ..row(name, problem)
         };
     }
-    let value = live
-        .value(name)
-        .map_or_else(|| scalar(point.get("type")), str::to_owned);
+    let value = live.value(name).map_or_else(
+        || scalar(point.get("type")).to_ascii_uppercase(),
+        str::to_owned,
+    );
     row(name, value)
 }
 

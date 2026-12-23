@@ -97,6 +97,7 @@ pub(super) fn save(choice: &Choice<'_>) -> Result<Saved, Refused> {
         );
         saved.item = item.or(saved.item);
     }
+    saved.program = !(saved.added.is_empty() && saved.removed.is_empty());
     Ok(saved)
 }
 

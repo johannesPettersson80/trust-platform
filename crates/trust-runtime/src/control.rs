@@ -6,6 +6,7 @@ mod ads_handlers;
 mod audit;
 mod auth;
 mod comm_handlers;
+pub(crate) use comm_handlers::replace_files;
 pub use comm_handlers::{
     allow_address, restore_project_client_logins, with_declarations, write_project_files,
 };
@@ -67,6 +68,7 @@ pub use self::ads_handlers::{AdsDoctorJobStore, ADS_DECLARATIONS};
 pub use self::controller_handlers::ControllerParameterService;
 pub use self::deployment_hold::DeploymentHoldHandle;
 pub use self::experiment_handlers::ControlExperimentService;
+pub use self::fleet_handlers::host::host_board;
 pub use self::local::LocalControl;
 pub use self::plant_service::PlantControlService;
 use self::policy::required_role_for_control_request;

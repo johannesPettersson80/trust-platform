@@ -5,9 +5,8 @@
 //! - `PICKER_GROUPS`: the picker's groups in their canonical order, each with the protocols it
 //!   holds, in their order.
 //! - `picker_entry`: a protocol's entry in the picker, with the picker's title, badge and
-//!   purpose. The protocol's own title and purpose stay the words of its form. `discovery` has
-//!   none: the runtime discovery settings are edited from a runtime's `Runtime discovery`
-//!   connection, not added as a protocol card.
+//!   purpose. The protocol's own title and purpose stay the words of its form. What is a setting
+//!   of a runtime, such as `discovery`, has none.
 //! - `describe`: gives a protocol its entry, its `enum` fields the labels of their options, and
 //!   its `json_array` fields the words and the seed of their list editors.
 //! - `item_description`: the items of the lists whose items the runtime's configuration parser
@@ -32,53 +31,41 @@ pub(super) struct PickerGroup {
     id: &'static str,
     /// Its name.
     label: &'static str,
-    /// Whether the picker shows it only on request.
-    advanced: bool,
     /// The protocols it holds, in their order.
     protocols: &'static [&'static str],
 }
 
-/// The add picker's groups, in their canonical order (specification 25 §5.9).
-pub(super) const PICKER_GROUPS: [PickerGroup; 5] = [
+/// The add picker's groups, in their canonical order (specification 11, "Communication schema").
+/// Each is named after what the user has or wants, not after truST's side of the connection.
+pub(super) const PICKER_GROUPS: [PickerGroup; 4] = [
     PickerGroup {
-        id: "devices_io",
-        label: "Devices and I/O",
-        advanced: false,
+        id: "devices",
+        label: "Devices",
         protocols: &[
             "modbus_tcp",
             "ethercat",
-            "gpio",
-            "analog",
-            "pwm",
-            "counter",
             "can",
-            "simulated",
-            "loopback",
+            "s7",
+            "ads",
+            "enip",
+            "opcua_client",
+            "mqtt",
         ],
     },
     PickerGroup {
-        id: "read_tags",
-        label: "Read tags from another PLC or server",
-        advanced: false,
-        protocols: &["opcua_client", "ads", "s7", "enip"],
+        id: "built_in",
+        label: "Built-in I/O",
+        protocols: &["gpio", "analog", "pwm", "counter"],
     },
     PickerGroup {
-        id: "share_values",
-        label: "Share truST values",
-        advanced: false,
-        protocols: &["opcua", "ads_server"],
+        id: "without_hardware",
+        label: "Without hardware",
+        protocols: &["simulated", "loopback"],
     },
     PickerGroup {
-        id: "messages",
-        label: "Send and receive messages",
-        advanced: false,
-        protocols: &["mqtt"],
-    },
-    PickerGroup {
-        id: "advanced",
-        label: "Advanced integrations",
-        advanced: true,
-        protocols: &["mesh", "openot", "realtime_t0", "runtime_cloud"],
+        id: "readers",
+        label: "Let others read this runtime",
+        protocols: &["opcua", "ads_server", "mesh"],
     },
 ];
 
@@ -89,101 +76,74 @@ pub(super) struct PickerEntry {
     title: &'static str,
     /// Its badge.
     badge: &'static str,
-    /// What the protocol is for, in the picker's words.
+    /// What it is, in one line.
     purpose: &'static str,
 }
 
-/// The picker entry of `protocol`. `discovery` has none, and neither has a protocol that no
-/// group holds.
+/// The picker entry of `protocol`. `discovery`, `openot`, `realtime_t0` and `runtime_cloud` have
+/// none: they are settings of a runtime, not something that is connected to it.
 pub(super) fn picker_entry(protocol: &str) -> Option<PickerEntry> {
     let (title, badge, purpose) = match protocol {
-        "modbus_tcp" => ("Modbus", "MB", "Drives, meters, remote I/O and other PLCs."),
+        "modbus_tcp" => (
+            "Modbus TCP",
+            "MB",
+            "Drives, meters, remote I/O and other PLCs.",
+        ),
         "ethercat" => (
             "EtherCAT",
             "EC",
-            "Drives, terminals and remote I/O on EtherCAT.",
+            "Drives, terminals and remote I/O on an EtherCAT cable.",
         ),
-        "gpio" => (
-            "GPIO",
-            "IO",
-            "The pins of a Raspberry Pi or another Linux board.",
-        ),
-        "analog" => (
-            "Analog I/O",
-            "AN",
-            "Voltages at the analog lines of a board.",
-        ),
-        "pwm" => (
-            "PWM outputs",
-            "PWM",
-            "Dim, heat or drive a motor by switching fast.",
-        ),
-        "counter" => ("Counters", "CNT", "Count pulses, or follow an encoder."),
-        "can" => (
-            "CAN",
-            "CAN",
-            "Messages of drives, sensors and vehicles on a CAN bus.",
-        ),
-        "simulated" => (
-            "Simulated I/O",
-            "SIM",
-            "Practise and test without hardware.",
-        ),
-        "loopback" => (
-            "Loopback I/O",
-            "LOOP",
-            "Copies outputs back to inputs, for a quick check.",
+        "can" => ("CAN", "CAN", "Drives, sensors and vehicles on a CAN bus."),
+        "s7" => ("Siemens S7", "S7", "An S7-300, 400, 1200 or 1500."),
+        "ads" => ("Beckhoff TwinCAT", "ADS", "The variables of a TwinCAT PLC."),
+        "enip" => (
+            "Rockwell Logix",
+            "EIP",
+            "A CompactLogix or ControlLogix, over EtherNet/IP.",
         ),
         "opcua_client" => (
-            "OPC UA client",
-            "UA IN",
-            "Read and write tags of another OPC UA server.",
-        ),
-        "ads" => (
-            "ADS client",
-            "ADS IN",
-            "Read and write tags of a TwinCAT PLC.",
-        ),
-        "s7" => (
-            "Siemens S7",
-            "S7",
-            "Read and write values of an S7-300, 400, 1200 or 1500.",
-        ),
-        "enip" => (
-            "EtherNet/IP",
-            "EIP",
-            "Read and write tags of a Rockwell Logix controller.",
-        ),
-        "opcua" => (
             "OPC UA server",
-            "UA OUT",
-            "Let SCADA, HMI and historians read this runtime.",
-        ),
-        "ads_server" => (
-            "ADS server",
-            "ADS OUT",
-            "Let a TwinCAT PLC read this runtime.",
+            "UA",
+            "Any machine that offers its values over OPC UA.",
         ),
         "mqtt" => (
             "MQTT broker",
             "MQTT",
-            "Send and receive values through an MQTT broker.",
+            "Values that are sent and received as messages.",
         ),
-        "mesh" => ("Mesh", "MESH", "Share variables with other truST runtimes."),
-        "openot" => (
-            "OpenOT",
-            "OT",
-            "Publish what happens in this runtime for OpenOT.",
+        "gpio" => ("Pins", "IO", "Switches and lamps on the board's own pins."),
+        "analog" => ("Analog", "AN", "Voltages at the board's own lines."),
+        "pwm" => (
+            "PWM",
+            "PWM",
+            "Dim, heat or drive a motor by switching fast.",
         ),
-        "realtime_t0" => (
-            "Realtime T0",
-            "RT",
-            "Give the cycle real-time priority on its computer.",
+        "counter" => ("Counter", "CNT", "Counts pulses, or follows an encoder."),
+        "simulated" => (
+            "Simulated I/O",
+            "SIM",
+            "Inputs that change by themselves, to try a program.",
         ),
-        "runtime_cloud" => (
-            "Runtime cloud",
-            "CLOUD",
-            "Decide what other sites may write here.",
+        "loopback" => (
+            "Loopback I/O",
+            "LOOP",
+            "Copies the outputs back to the inputs, for a quick check.",
+        ),
+        "opcua" => (
+            "SCADA or HMI",
+            "UA",
+            "It reads this runtime's variables over OPC UA.",
+        ),
+        "ads_server" => (
+            "TwinCAT PLC",
+            "ADS",
+            "It reads this runtime's variables over ADS.",
+        ),
+        "mesh" => (
+            "Other truST runtimes",
+            "MESH",
+            "They share variables with this one.",
         ),
         _ => return None,
     };
@@ -194,11 +154,15 @@ pub(super) fn picker_entry(protocol: &str) -> Option<PickerEntry> {
     })
 }
 
-/// The words and the seed of a `json_array` field's list editor.
+/// The words and the seed of the list editor of a `json_array` field, and of a `json_object` field,
+/// whose entries a form shows as a list.
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub(super) struct ListTexts {
     /// What one item is called.
     item_noun: String,
+    /// Whether an item is known by its place, counted from 0, as a terminal on its cable is.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    places: bool,
     /// What shows while the list is empty.
     empty_text: String,
     /// The item that adding appends, whatever the list holds; null when items come only from
@@ -220,17 +184,17 @@ const CONNECTIONS_EMPTY: &str = "No connection yet. Search finds the servers and
 
 /// The empty text of the exposed globals.
 const EXPOSE_EMPTY: &str =
-    "Nothing is published yet. Choose variables of your program, or type a pattern such as global.*.";
+    "Nobody can read a variable yet. Name those of your program, or a pattern such as global.*.";
 
 /// The empty text of an OPC UA server's patterns: with none, the server publishes every variable,
 /// at most `max_nodes` (specification 11, "OPC UA server surface, security, and cold start").
-const OPCUA_EXPOSE_EMPTY: &str = "Every variable is published. Choose some to publish only those.";
+const OPCUA_EXPOSE_EMPTY: &str = "Every variable can be read. Name some to offer only those.";
 
 /// The empty text of the values that a PLC gives the program.
 const POINTS_EMPTY: &str = "No variable yet. Add one for each value that your program needs.";
 
 /// Gives `protocol` its picker entry, its `enum` fields the labels of their options, and its
-/// `json_array` fields their list texts.
+/// lists and tables their list texts.
 pub(super) fn describe(protocol: &mut CommProtocolSchema) {
     protocol.picker = picker_entry(protocol.id);
     let protocol_id = protocol.id;
@@ -244,7 +208,7 @@ pub(super) fn describe(protocol: &mut CommProtocolSchema) {
                     .collect::<BTreeMap<_, _>>(),
             );
         }
-        if field.field_type == "json_array" {
+        if matches!(field.field_type, "json_array" | "json_object") {
             let list = list_texts(protocol_id, field, item_description(protocol_id, id));
             field.list = Some(list);
         }
@@ -255,9 +219,24 @@ pub(super) fn describe(protocol: &mut CommProtocolSchema) {
 /// value.
 fn option_label(field: &str, option: &'static str) -> &'static str {
     match (field, option) {
-        ("on_error", "fault") => "Stop with a fault",
-        ("on_error", "warn") => "Go on and warn",
-        ("on_error", "ignore") => "Go on",
+        ("on_error", "fault") => "Stop the program",
+        ("on_error", "warn") => "Warn and go on",
+        // It does the same as `warn`, so both have one name and a form offers the first.
+        ("on_error", "ignore") => "Warn and go on",
+        ("mode", "static") => "Stay as you set them",
+        ("mode", "counter") => "Count up",
+        ("mode", "random") => "Change at random",
+        ("mode", "mirror") => "In every cycle",
+        ("mode", "hold_last") => "From time to time",
+        ("security_policy", "basic256sha256") => "Basic256Sha256",
+        ("security_policy", "aes128sha256rsaoaep") => "Aes128-Sha256-RsaOaep",
+        ("security_policy", "none") => "None",
+        ("security_mode", "none") => "Not protected",
+        ("security_mode", "sign_and_encrypt") => "Signed and encrypted",
+        ("security_mode", "sign") => "Signed",
+        ("role", "peer") => "Peer",
+        ("role", "client") => "Client",
+        ("role", "router") => "Router",
         ("scheduler", "fifo") => "FIFO",
         ("scheduler", "rr") => "Round robin",
         ("scheduler", "other") => "Default",
@@ -271,6 +250,8 @@ fn option_label(field: &str, option: &'static str) -> &'static str {
         ("connection_type", "pg") => "Programming device (PG)",
         ("connection_type", "op") => "Operator panel (OP)",
         ("connection_type", "basic") => "Other device (basic)",
+        ("backend", "libgpiod") => "The usual one",
+        ("backend", "sysfs") => "The one of an old Linux",
         ("bitrate", "10000") => "10 kbit/s",
         ("bitrate", "20000") => "20 kbit/s",
         ("bitrate", "50000") => "50 kbit/s",
@@ -335,11 +316,14 @@ fn list_texts(
         EXPOSE_EMPTY.to_owned()
     } else if field.id == "points" {
         POINTS_EMPTY.to_owned()
+    } else if matches!(field.id, "input_points" | "output_points") {
+        "Nothing".to_owned()
     } else {
         format!("No {} yet.", item_noun(field))
     };
     ListTexts {
         item_noun: item_noun(field),
+        places: field.id == "modules",
         empty_text,
         item_template,
         item_type: description.item_type,
@@ -351,17 +335,19 @@ fn list_texts(
 /// What one item of the list `field` is called.
 fn item_noun(field: &CommFieldSchema) -> String {
     let noun = match field.id {
-        "connect" => "peer address",
-        "points" => "variable",
+        "connect" => "address",
+        "tls_alpn" => "name",
+        "points" | "expose" | "publish" | "writable" | "subscribe" => "variable",
+        "plugin_versions" => "plugin",
+        "input_points" | "output_points" => "value",
         "receive" | "transmit" => "message",
         "clients" => "allowed client",
         "producer_instances" => "ST producer block",
         "wan_allow_write" => "WAN write rule",
         "link_transports" => "link transport",
         "cpu_affinity" => "CPU index",
-        "expose" => "global",
-        "modules" => "module",
-        "mock_inputs" => "mock frame",
+        "modules" => "terminal",
+        "mock_inputs" => "practice input",
         "selected_channels" => "channel",
         _ => return label_noun(field.label),
     };

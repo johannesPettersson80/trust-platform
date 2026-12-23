@@ -12,6 +12,9 @@ use crate::browse::used::{self, Used};
 use crate::browse::{data_type, Answer, Below, Browsed, BrowsedNode, Resolved};
 use crate::request::BrowseRequest;
 use crate::texts::browse as texts;
+use crate::texts::cards::card_name;
+use crate::texts::connections::terminal;
+use crate::view::devices::without_place;
 use crate::view::types::{
     Action, BrowseKind, BrowsePart, BrowseView, Emphasis, ErrorBox, FieldOption, ItemId, Op, Pane,
     PortInput, SaveButton, SearchBox, Toggle, TreeNode, UiOp,
@@ -155,7 +158,7 @@ pub(crate) fn view(data: &Browse<'_>) -> BrowseView {
     BrowseView {
         id: PANE.to_owned(),
         title: texts::title(kind).to_owned(),
-        subtitle: name.clone(),
+        subtitle: card_name(name, protocol, None),
         kind,
         loading,
         close_label: texts::CLOSE.to_owned(),
@@ -184,7 +187,7 @@ pub(crate) fn view(data: &Browse<'_>) -> BrowseView {
         }),
         write: (can_choose && can_change).then(|| Toggle {
             label: texts::writable(kind).to_owned(),
-            help: texts::WRITABLE_HELP.to_owned(),
+            help: texts::writable_help(kind).to_owned(),
         }),
         save: can_choose.then(|| save(data)),
         parts,
@@ -425,7 +428,7 @@ impl Entries<'_> {
                     children: entry.into_iter().chain(children).collect(),
                     open,
                     note,
-                    ..group(&node.path, &node.name, &node.path)
+                    ..group(&node.path, &self.heading(node), &node.path)
                 })
             })
             .collect();
@@ -465,9 +468,12 @@ impl Entries<'_> {
             access: self.access(node, &key),
             // What is used can always be given up.
             selectable: used.is_some() || reason.is_none(),
-            select_label: Some(texts::use_this(path)),
+            select_label: Some(texts::use_this(&self.called(path))),
             used: used.is_some() || rule.is_some(),
-            variable: used.and_then(|used| used.variable.clone()),
+            // The program can have a variable of its own for a channel that nobody has ticked.
+            variable: used
+                .and_then(|used| used.variable.clone())
+                .or_else(|| self.data.resolved.names.get(path).cloned()),
             reason,
             children: Vec::new(),
             unfolded: false,
@@ -475,6 +481,23 @@ impl Entries<'_> {
             note: None,
             key,
         })
+    }
+
+    /// What the entry at `path` is called where it stands alone.
+    fn called(&self, path: &str) -> String {
+        let bus = self.data.resolved.connections.first();
+        match bus.filter(|_| self.kind() == BrowseKind::Channels) {
+            Some(bus) => used::channel(&bus.params, path),
+            None => path.to_owned(),
+        }
+    }
+
+    /// The name of the group `node`: a terminal with its place on the bus, which tells two of one kind apart.
+    fn heading(&self, node: &BrowsedNode) -> String {
+        match used::place(&node.path).filter(|_| self.kind() == BrowseKind::Channels) {
+            Some(place) => terminal(without_place(&node.name, Some(place)), place, None),
+            None => node.name.clone(),
+        }
     }
 
     fn access(&self, node: &BrowsedNode, key: &str) -> Option<String> {
@@ -544,6 +567,7 @@ fn save(data: &Browse<'_>) -> SaveButton {
         add: texts::add(*kind),
         remove: texts::remove(*kind),
         both: texts::both(*kind).to_owned(),
+        note: (*kind == BrowseKind::Channels).then(|| texts::EVERY_CHANNEL.to_owned()),
     }
 }
 

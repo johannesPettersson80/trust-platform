@@ -154,7 +154,10 @@ export function SearchOptions({
         )}
         <div className="row">
           <ActionButton action={options.compare_with} onAction={onAction} />
-          <ActionButton action={options.ports} onAction={onAction} />
+        </div>
+        <div className="beside">
+          <p className="field-help">{options.ports_text}</p>
+          <ActionButton action={options.ports} className="small" onAction={onAction} />
         </div>
         <footer className="save-bar">
           <Actions

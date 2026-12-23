@@ -18,7 +18,7 @@ use crate::request::{FailedStart, HostFacts, HostTransition, RunMode};
 use crate::targets::TargetOrigin;
 use crate::view::project as project_view;
 use crate::view::types::{
-    Action, DevicesView, Emphasis, HostEffect, Look, ManagedAction, Op, Pane, Problem, RunTarget,
+    Action, DevicesView, Emphasis, HostEffect, ManagedAction, Op, Pane, Problem, RunTarget,
     Runtime, SessionTarget, Tone, UiOp,
 };
 
@@ -74,13 +74,9 @@ pub(super) fn lifecycle(runtime: &Runtime) -> &Action {
     &runtime.inspector.primary[0]
 }
 
-/// The word, tone and look of a runtime's state.
-fn state(runtime: &Runtime) -> (&str, Tone, Look) {
-    (
-        runtime.state.word.as_str(),
-        runtime.state.tone,
-        runtime.look,
-    )
+/// The word and tone of a runtime's state.
+fn state(runtime: &Runtime) -> (&str, Tone) {
+    (runtime.state.word.as_str(), runtime.state.tone)
 }
 
 /// What the panel says is wrong with `runtime`.
@@ -100,18 +96,20 @@ fn found(probe: TargetProbe) -> DevicesView {
     )
 }
 
-/// Specification 25 §5.12: the Simulator starts and stops with one button, whatever its state, and
-/// its Live Values say what to do first. Catches a Simulator that offers Start while it runs, or a
-/// filled Stop.
+/// Specification 25 §5.2 and §5.12: the Simulator says what it is for, starts and stops with one button,
+/// whatever its state, and its Live Values say what to do first. Catches a Simulator that nobody
+/// understands, one that offers Start while it runs, and a filled Stop.
 #[test]
 fn the_simulator_starts_and_stops() {
     let simulating = || host(RunMode::Simulate, "");
     let stopped = view(Vec::new(), simulating());
     let simulator = runtime_named(&stopped, "Simulator");
-    assert_eq!(state(simulator), ("Stopped", Tone::Neutral, Look::Normal));
+    assert_eq!(state(simulator), ("Stopped", Tone::Neutral));
     assert_eq!(
         simulator.inspector.about.as_deref(),
-        Some("Runs your program on this computer. No hardware needed.")
+        Some(
+            "For trying out your program on this computer. It needs no hardware, and ends when VS Code closes."
+        )
     );
     let start = lifecycle(simulator);
     assert_eq!((start.label.as_str(), start.enabled), ("Start", true));
@@ -121,16 +119,19 @@ fn the_simulator_starts_and_stops() {
     assert!(!values.enabled);
     assert_eq!(
         values.reason.as_deref(),
-        Some("Start the simulator to see its live values.")
+        Some("Start the Simulator to see its live values.")
     );
     assert!(
-        simulator.run_target,
-        "the simulator is the run target when nothing else is"
+        !simulator.run_target,
+        "with one runtime there is nothing to tell apart (specification 25 §5.7)"
     );
 
     let running = view(Vec::new(), with_simulator(simulating(), false));
-    let simulator = runtime_named(&running, "Simulator");
-    assert_eq!(state(simulator), ("Running", Tone::Ok, Look::Normal));
+    let runs = runtime_named(&running, "Simulator");
+    assert_eq!(state(runs), ("Running", Tone::Ok));
+    assert_eq!(runs.inspector.about, simulator.inspector.about);
+    assert_eq!(runs.sub.as_deref(), Some("Try your program here"));
+    let simulator = runs;
     let stop = lifecycle(simulator);
     assert_eq!((stop.label.as_str(), stop.enabled), ("Stop", true));
     assert_eq!(stop.emphasis, Emphasis::Secondary, "Stop is outlined");
@@ -140,19 +141,16 @@ fn the_simulator_starts_and_stops() {
     assert_eq!(
         restart.confirm.as_ref().map(|question| question.text.as_str()),
         Some(
-            "Restart the Simulator? Its program stops, then the saved project starts from the beginning. \
-             Every variable gets its initial value."
+            "Its program stops, and the saved project starts from the beginning. Every variable gets its \
+             initial value."
         )
     );
 
     let starting = view(Vec::new(), with_simulator(simulating(), true));
     let simulator = runtime_named(&starting, "Simulator");
-    assert_eq!(state(simulator), ("Starting", Tone::Neutral, Look::Pending));
+    assert_eq!(state(simulator), ("Starting", Tone::Neutral));
     let waiting = lifecycle(simulator);
-    assert_eq!(
-        (waiting.label.as_str(), waiting.enabled),
-        ("Starting…", false)
-    );
+    assert_eq!((waiting.label.as_str(), waiting.enabled), ("Start", false));
     assert!(waiting.reason.is_some(), "a disabled button says why");
 }
 
@@ -176,10 +174,7 @@ fn a_start_that_waits_for_the_compiler_says_so() {
     for step in [Transition::Starting, Transition::Restarting] {
         let waiting = preparing(Some(step));
         let simulator = runtime_named(&waiting, "Simulator");
-        assert_eq!(
-            state(simulator),
-            ("Preparing compiler", Tone::Neutral, Look::Pending)
-        );
+        assert_eq!(state(simulator), ("Preparing compiler", Tone::Neutral));
         assert_eq!(
             simulator.inspector.about.as_deref(),
             Some("This happens once for each version of truST. Then your program starts.")
@@ -213,14 +208,8 @@ fn a_managed_runtime_starts_and_stops_its_process() {
     for (name, word, label, enabled, operation) in [
         ("cell1", "Stopped", "Start", true, ManagedAction::Start),
         ("cell2", "Running", "Stop", true, ManagedAction::Stop),
-        (
-            "cell3",
-            "Starting",
-            "Updating…",
-            false,
-            ManagedAction::Start,
-        ),
-        ("cell4", "Stopping", "Updating…", false, ManagedAction::Stop),
+        ("cell3", "Starting", "Start", false, ManagedAction::Start),
+        ("cell4", "Stopping", "Stop", false, ManagedAction::Stop),
         ("cell5", "No answer", "Start", false, ManagedAction::Start),
     ] {
         let runtime = runtime_named(&view, name);
@@ -293,7 +282,7 @@ fn a_managed_runtime_that_did_not_start_says_why_and_what_helps() {
         (word.as_str(), title.as_str()),
         ("Port in use", "Port 9902 is in use")
     );
-    assert_eq!(fixes, ["Use port 9904"]);
+    assert_eq!(fixes, ["Use a free port", "Start"]);
 
     let failure = FleetStartFailure::ports(clash);
     let view = of(ManagedState::Stopped, None, Some(failure));
@@ -302,7 +291,7 @@ fn a_managed_runtime_that_did_not_start_says_why_and_what_helps() {
         (word.as_str(), title.as_str()),
         ("Did not start", "Port 9902 is in use")
     );
-    assert_eq!(fixes, ["Use port 9904", "Start"]);
+    assert_eq!(fixes, ["Use a free port", "Start"]);
 
     let failure = FleetStartFailure {
         place: Some(SourcePlace {
@@ -318,7 +307,7 @@ fn a_managed_runtime_that_did_not_start_says_why_and_what_helps() {
         text.as_deref(),
         Some("main.st, line 12: undefined variable 'Cuont'")
     );
-    assert_eq!(fixes, ["Show it", "Start"]);
+    assert_eq!(fixes, ["Open file", "Start"]);
 
     let failure = FleetStartFailure::because("invalid config: Speed is no variable");
     let view = of(ManagedState::Stopped, None, Some(failure));
@@ -328,7 +317,7 @@ fn a_managed_runtime_that_did_not_start_says_why_and_what_helps() {
         text.as_deref(),
         Some("invalid config: Speed is no variable")
     );
-    assert_eq!(fixes, ["Start", "Logs"]);
+    assert_eq!(fixes, ["Start", "Show log"]);
 }
 
 /// Specification 25 §5.12: the Simulator says the same of a failed start as a runtime does. Catches
@@ -549,7 +538,7 @@ fn a_broken_device_never_hides_that_the_program_runs() {
         host(RunMode::Online, ""),
     );
     let cell = runtime_named(&view, "cell");
-    assert_eq!(state(cell), ("Running", Tone::Ok, Look::Normal));
+    assert_eq!(state(cell), ("Running", Tone::Ok));
     assert_eq!(lifecycle(cell).id, "program_stop");
     let trouble = problem(cell);
     assert_eq!(
@@ -576,7 +565,7 @@ fn a_broken_device_never_hides_that_the_program_runs() {
 fn a_runtime_that_does_not_answer_says_what_to_check() {
     let gone = found(TargetProbe::Unreachable);
     let cell = runtime_named(&gone, "cell");
-    assert_eq!(state(cell), ("Not reachable", Tone::Warning, Look::Pending));
+    assert_eq!(state(cell), ("Not reachable", Tone::Warning));
     let trouble = problem(cell);
     assert_eq!(trouble.title, "Nothing answers at 192.168.10.31:5680");
     assert_eq!(
@@ -620,19 +609,14 @@ fn a_runtime_that_asks_for_its_token_offers_to_enter_it() {
     ] {
         let view = found(TargetProbe::AuthFailed(failure));
         let cell = runtime_named(&view, "cell");
-        assert_eq!(
-            state(cell),
-            ("Login required", Tone::Warning, Look::Pending)
-        );
+        assert_eq!(state(cell), ("Login required", Tone::Warning));
         let trouble = problem(cell);
         assert_eq!(trouble.title, title);
         assert!(
             trouble
                 .text
                 .as_deref()
-                .is_some_and(|text| text.contains("auth_token")
-                    && text.contains("runtime.toml")
-                    && text.contains("device.toml")),
+                .is_some_and(|text| text.contains("auth_token") && text.contains("runtime.toml")),
             "it says where the token is: {:?}",
             trouble.text
         );
@@ -670,8 +654,8 @@ fn a_runtime_that_was_never_asked_offers_the_next_step() {
         .as_array_mut()
         .expect("hosts")
         .push(json!({
-            "host_id": "host:seen", "hostname": "seen", "arch": "", "os": "",
-            "ips": ["192.168.10.40"], "containers": [], "source": "discovery",
+            "host_id": "host:discovery:seen", "hostname": "seen", "arch": "", "os": "",
+            "ips": ["192.168.10.31"], "containers": [], "source": "discovery",
             "runtimes": [{
                 "runtime_id": "runtime:seen", "name": "seen", "mode": "unknown", "cycle_ms": 0,
                 "health": "unknown", "detail": "Seen by discovery.", "endpoints": [],
@@ -693,21 +677,21 @@ fn a_runtime_that_was_never_asked_offers_the_next_step() {
     let address = lifecycle(seen);
     assert_eq!(
         (address.label.as_str(), address.enabled),
-        ("Enter its address", true)
+        ("Enter address", true)
     );
     assert_eq!(
         address.op,
         Op::Rust {
             action: "form.open".to_owned(),
             payload: json!({
-                "setup": "connect", "computer": "192.168.10.40", "prefill": { "label": "seen" },
+                "setup": "runtime", "computer": "192.168.10.31", "prefill": { "label": "seen" },
             }),
         }
     );
 }
 
 /// Specification 25 §5.12: the card itself offers the one step that comes next. Catches a card without
-/// a way on, one that repeats Stop or Debug, and a step that would hide what must be read first: the
+/// a way on, one that repeats Debug, and a step that would hide what must be read first: the
 /// certificate to compare, or what stopped the program.
 #[test]
 fn the_card_offers_the_step_that_comes_next() {
@@ -722,15 +706,18 @@ fn the_card_offers_the_step_that_comes_next() {
         next(&view(Vec::new(), simulating()), "Simulator").as_deref(),
         Some("Start")
     );
-    for starting in [true, false] {
+    // While it starts, the button that was pressed stays, and cannot be pressed again (§5.5).
+    for (starting, step) in [(true, ("Start", false)), (false, ("Stop", true))] {
         let started = view(Vec::new(), with_simulator(simulating(), starting));
-        assert_eq!(next(&started, "Simulator"), None, "starting: {starting}");
+        let shown = runtime_named(&started, "Simulator").next.as_ref();
+        let shown = shown.map(|next| (next.label.as_str(), next.enabled));
+        assert_eq!(shown, Some(step), "starting: {starting}");
     }
     let online = || host(RunMode::Online, "");
     for (state, step) in [
-        ("running", None),
+        ("running", Some("Stop")),
         ("stopped", Some("Start")),
-        ("faulted", None),
+        ("faulted", Some("Restart")),
     ] {
         let view = remote(keeps_control(status(state, "admin")), online());
         assert_eq!(next(&view, "cell").as_deref(), step, "{state}");
@@ -904,26 +891,21 @@ fn cell_naming_press(answer: Value, health: &str) -> DevicesView {
 
 /// Specification 25 §5.5: a runtime runs only when its `status` says so. `press` is named only by
 /// `cell`'s `fleet.topology`, and nothing asked it: whatever health that report gives it, it reads
-/// `Not connected`, dashed and neutral, without a hint about its devices, and the summary counts only
-/// `cell`. Catches a card worded by the health, which shows a PLC that nobody asked as a green
+/// `Not connected`, in the neutral tone, and the summary counts only `cell`. Catches a card worded by the health, which shows a PLC that nobody asked as a green
 /// `Running`.
 #[test]
 fn a_runtime_that_nobody_asked_is_never_running_or_stopped() {
     for health in ["connected", "configured_policy", "error", "pending"] {
         let view = cell_naming_press(status("running", "admin"), health);
         let press = runtime_named(&view, "press");
-        assert_eq!(
-            state(press),
-            ("Not connected", Tone::Neutral, Look::Pending),
-            "{health}"
-        );
-        assert!(!press.state.live && press.empty_hint.is_none(), "{health}");
+        assert_eq!(state(press), ("Not connected", Tone::Neutral), "{health}");
+        assert!(!press.state.live, "{health}");
         assert_eq!(view.summary.running, 1, "{health}");
     }
 }
 
 /// Specification 25 §5.5: only the program state of a `status` answer proves what a runtime's
-/// program does. `cell` answers `status` without a `state`: it reads `Unknown`, dashed, and is not
+/// program does. `cell` answers `status` without a `state`: it reads `Unknown` and is not
 /// counted as running. Catches an answer taken as proof that the program runs.
 #[test]
 fn a_status_answer_without_a_program_state_proves_nothing() {
@@ -934,28 +916,8 @@ fn a_status_answer_without_a_program_state_proves_nothing() {
         .remove("state");
     let view = remote(answer, host(RunMode::Online, ""));
     let cell = runtime_named(&view, "cell");
-    assert_eq!(
-        (cell.state.word.as_str(), cell.look),
-        ("Unknown", Look::Pending)
-    );
+    assert_eq!(state(cell), ("Unknown", Tone::Neutral));
     assert_eq!(view.summary.running, 0);
-}
-
-/// Specification 25 §5.12: a card without connections shows `No devices yet` on a runtime that
-/// answers and runs; a stopped runtime may have connections that it shows once it runs. `cell`
-/// has no connections and the health `connected` either way. Catches the hint decided by the
-/// health, which offers it on a stopped PLC.
-#[test]
-fn no_devices_yet_shows_only_on_a_runtime_that_runs() {
-    let hint = |state: &str| {
-        let view = remote(status(state, "admin"), host(RunMode::Online, ""));
-        runtime_named(&view, "cell")
-            .empty_hint
-            .as_ref()
-            .map(|hint| hint.title.clone())
-    };
-    assert_eq!(hint("running"), Some("No devices yet".to_owned()));
-    assert_eq!(hint("stopped"), None);
 }
 
 /// Specification 25 §5.1 and §5.6: the project's run target that does not answer keeps its place, its
@@ -995,7 +957,6 @@ fn a_run_target_that_does_not_answer_stays_with_the_simulator_beside_it() {
             ids(&simulator.inspector.secondary).contains(&"set_run_target"),
             "{word}: the way back to the simulator"
         );
-        assert_eq!(simulator.empty_hint, None, "{word}");
     }
 }
 

@@ -1,4 +1,4 @@
-// The toolbar (specification 25 §5.4): the project, the search, the two views, and the two ways
+// The toolbar (specification 25 §5.11): the project, the search, the two views, and the two ways
 // to get something new onto the canvas.
 
 import React from "react";
@@ -6,7 +6,6 @@ import {
   Check,
   ChevronDown,
   ListFilter,
-  Pencil,
   Plus,
   Radar,
   Search,
@@ -14,18 +13,17 @@ import {
   X,
 } from "lucide-react";
 
-import { Badge, protocolLook, symbolLook } from "./look";
+import type { AddEntry } from "./addTypes";
+import { Badge, entryLook, protocolLook, symbolLook } from "./look";
 import type { Action, DevicesView, Filter, Hit } from "./types";
 
 export function Toolbar({
   view,
   query,
   list,
-  editing,
   onQuery,
   onHidden,
   onList,
-  onEditing,
   onProject,
   onProjectSettings,
   onShow,
@@ -34,13 +32,10 @@ export function Toolbar({
   view: DevicesView;
   query: string;
   list: boolean;
-  /** Whether the canvas shows every free place. */
-  editing: boolean;
   onQuery: (query: string) => void;
   /** Hides the protocols that are named, and shows all others. */
   onHidden: (protocols: string[]) => void;
   onList: (list: boolean) => void;
-  onEditing: (editing: boolean) => void;
   onProject: (root: string) => void;
   onProjectSettings: () => void;
   onShow: (item: string) => void;
@@ -51,34 +46,24 @@ export function Toolbar({
     <header className="toolbar">
       <div className="toolbar-part finds">
         <ProjectMenu project={view.project} onProject={onProject} onSettings={onProjectSettings} />
-        <FindBox search={view.search} query={query} onQuery={onQuery} onShow={onShow} />
+        <FindBox
+          search={view.search}
+          query={query}
+          onQuery={onQuery}
+          onShow={onShow}
+          onAction={onAction}
+        />
         {view.filter.protocols.length > 1 && <FilterMenu filter={view.filter} onHidden={onHidden} />}
       </div>
       <div className="toolbar-part">
         <div className="segments" role="group" aria-label="View">
           <button type="button" aria-pressed={!list} onClick={() => onList(false)}>
-            {toolbar.view_switch?.topology ?? "Topology"}
+            {toolbar.view_switch.topology}
           </button>
           <button type="button" aria-pressed={list} onClick={() => onList(true)}>
-            {toolbar.view_switch?.list ?? "List"}
+            {toolbar.view_switch.list}
           </button>
         </div>
-        {!list && (
-          <button
-            type="button"
-            className="button edit"
-            aria-pressed={editing}
-            title={toolbar.edit.help}
-            onClick={() => onEditing(!editing)}
-          >
-            {editing ? (
-              <Check size={16} aria-hidden="true" />
-            ) : (
-              <Pencil size={15} aria-hidden="true" />
-            )}
-            {editing ? toolbar.edit.done : toolbar.edit.edit}
-          </button>
-        )}
         <button
           type="button"
           className="button"
@@ -256,24 +241,31 @@ function FilterMenu({
   );
 }
 
-/** The search field with its answers. Rust finds and orders them; a choice shows the item. */
+/** An answer of the search: something of the plant, or something that can be added to it. */
+type Answer = { hit: Hit } | { entry: AddEntry };
+
+/** The search field with its answers. Rust finds and orders them; a choice shows the item, or adds one. */
 function FindBox({
   search,
   query,
   onQuery,
   onShow,
+  onAction,
 }: {
   search: DevicesView["search"];
   query: string;
   onQuery: (query: string) => void;
   onShow: (item: string) => void;
+  onAction: (action: Action) => void;
 }) {
   const [open, setOpen] = React.useState(false);
   const [at, setAt] = React.useState(0);
   const input = React.useRef<HTMLInputElement>(null);
   // The answers belong to the text that Rust answered, which is the typed one shortly after.
   const current = search.query.trim() === query.trim();
-  const hits = current ? search.hits : [];
+  const answers: Answer[] = current
+    ? [...search.hits.map((hit) => ({ hit })), ...search.add.map((entry) => ({ entry }))]
+    : [];
   React.useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
       const typing = (event.target as HTMLElement | null)?.closest?.("input, textarea, select");
@@ -287,19 +279,26 @@ function FindBox({
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
   }, []);
-  const choose = (hit: Hit | undefined) => {
-    if (hit !== undefined) {
-      setOpen(false);
-      onShow(hit.item);
+  const choose = (answer: Answer | undefined) => {
+    if (answer === undefined) {
+      return;
+    }
+    setOpen(false);
+    if ("hit" in answer) {
+      onShow(answer.hit.item);
+    } else {
+      onQuery("");
+      onAction(answer.entry.action);
     }
   };
   const onKeyDown = (event: React.KeyboardEvent) => {
     if (event.key === "ArrowDown" || event.key === "ArrowUp") {
       event.preventDefault();
       const step = event.key === "ArrowDown" ? 1 : -1;
-      setAt((index) => (hits.length === 0 ? 0 : (index + step + hits.length) % hits.length));
+      const { length } = answers;
+      setAt((index) => (length === 0 ? 0 : (index + step + length) % length));
     } else if (event.key === "Enter") {
-      choose(hits[at]);
+      choose(answers[at]);
     } else if (event.key === "Escape") {
       event.stopPropagation();
       if (query === "") {
@@ -356,25 +355,45 @@ function FindBox({
       </div>
       {listed && (
         <div className="hits" id="find-hits" role="listbox" aria-label="Found">
-          {hits.length === 0 && <p className="none">Nothing here is called “{query.trim()}”.</p>}
-          {hits.map((hit, index) => (
-            <button
-              key={hit.item}
-              type="button"
-              role="option"
-              className="hit"
-              aria-selected={index === at}
-              tabIndex={-1}
-              onMouseEnter={() => setAt(index)}
-              onClick={() => choose(hit)}
-            >
-              <Badge size="s" look={symbolLook(hit.symbol)} />
-              <div className="card-text">
-                <strong className="card-name">{hit.name}</strong>
-                <span className="card-sub">{hit.because ?? hit.place}</span>
-              </div>
-            </button>
-          ))}
+          {answers.length === 0 && <p className="none">Nothing here is called “{query.trim()}”.</p>}
+          {answers.map((answer, index) => {
+            const [key, look, name, about] =
+              "hit" in answer
+                ? [
+                    answer.hit.item,
+                    symbolLook(answer.hit.symbol),
+                    answer.hit.name,
+                    answer.hit.because ?? answer.hit.place,
+                  ]
+                : [
+                    `add ${answer.entry.protocol}`,
+                    entryLook(answer.entry.protocol),
+                    answer.entry.title,
+                    answer.entry.purpose,
+                  ];
+            return (
+              <React.Fragment key={key}>
+                {index === search.hits.length && (
+                  <h4 className="hits-heading">{search.add_heading}</h4>
+                )}
+                <button
+                  type="button"
+                  role="option"
+                  className="hit"
+                  aria-selected={index === at}
+                  tabIndex={-1}
+                  onMouseEnter={() => setAt(index)}
+                  onClick={() => choose(answer)}
+                >
+                  <Badge size="s" look={look} />
+                  <div className="card-text">
+                    <strong className="card-name">{name}</strong>
+                    <span className="card-sub">{about}</span>
+                  </div>
+                </button>
+              </React.Fragment>
+            );
+          })}
         </div>
       )}
     </div>

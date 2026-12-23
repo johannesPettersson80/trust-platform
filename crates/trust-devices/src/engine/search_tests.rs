@@ -189,7 +189,7 @@ fn a_search_inside_a_runtime_fills_the_shelf() {
     assert_eq!(next, SEARCHING_REFRESH_MS, "finds appear as they are made");
 
     let shelf = bench.until("a find while it runs", |shelf| !shelf.cards.is_empty());
-    assert_eq!(shelf.title, "Found by cell");
+    assert_eq!(shelf.title, "Found by the runtime cell");
     assert_eq!(shelf.cards[0].title, "MQTT broker");
     let done = bench.until("the end", |shelf| shelf.progress.is_none());
     assert_eq!(done.summary.as_deref(), Some("1 new"));
@@ -222,18 +222,18 @@ fn the_shelf_says_why_a_runtime_cannot_search() {
     };
     assert_eq!(
         says("search-token", Reply::Refuse("invalid_auth_token")),
-        "cell wants its access token before it searches. Select it and enter the token."
+        "The runtime cell wants its access token before it searches. Select it and enter the token."
     );
     assert_eq!(
         says(
             "search-old",
             Reply::Raw(r#"{"id":1,"ok":false,"error":"unsupported request 'comm.search.start'"}"#)
         ),
-        "cell has a truST version that cannot search yet. Update it first."
+        "The runtime cell has a truST version that cannot search yet. Update it first."
     );
     assert_eq!(
         says("search-busy", Reply::Refuse("search_busy")),
-        "cell does not search: search busy"
+        "The runtime cell does not search: search busy"
     );
 }
 

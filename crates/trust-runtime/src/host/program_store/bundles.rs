@@ -8,8 +8,11 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::Ordering;
 use std::time::{SystemTime, UNIX_EPOCH};
 
+use trust_runtime_services::loading::project_clients::ProjectClient;
+
 use super::{io_error, publish_atomic, refused, StoreError, NAME_SEQUENCE};
 use crate::config::RuntimeConfig;
+use crate::deployment::clients::section as client_section;
 use crate::deployment::DEPLOYMENT_RECORD_FILE;
 
 /// The file of a bundle's program, the computer's program image (specification 44 §8.8, NX-15).
@@ -172,8 +175,9 @@ pub(super) fn copy_bundle_files(source: &Path, dest: &Path) -> Result<(), StoreE
     Ok(())
 }
 
-/// Copies the sidecar files that `runtime` enables, `[runtime.ads]` and `[runtime.opcua_client]`,
-/// from `source` into `dest` (specification 34 §11.2).
+/// Copies the files of the clients that `runtime` turns on, S7, EtherNet/IP, ADS and OPC UA, from
+/// `source` into `dest`. One that `dest` has already, because the deployment brings it, stays
+/// (specification 34 §11.2, "A computer takes the project's clients").
 ///
 /// # Errors
 ///
@@ -184,21 +188,12 @@ pub fn copy_sidecars(
     dest: &Path,
     runtime: &RuntimeConfig,
 ) -> Result<(), StoreError> {
-    if runtime.ads.enabled {
-        copy_bundle_relative_file(
-            source,
-            dest,
-            &runtime.ads.config_path,
-            "runtime.ads.config_path",
-        )?;
-    }
-    if runtime.opcua_client.enabled {
-        copy_bundle_relative_file(
-            source,
-            dest,
-            &runtime.opcua_client.config_path,
-            "runtime.opcua_client.config_path",
-        )?;
+    for client in ProjectClient::ALL {
+        let (on, path) = client_section(runtime, client);
+        if on && !dest.join(path).is_file() {
+            let field = format!("runtime.{}.config_path", client.name());
+            copy_bundle_relative_file(source, dest, path, &field)?;
+        }
     }
     Ok(())
 }

@@ -1,30 +1,36 @@
-// The cards of the canvas (specification 25 §5.4). Every word and tone comes from the view; a
-// card adds nothing. A card is one button that shows its item, and the few buttons on it lie
-// above that button, so each of them has a name and a place in the tab order.
+// The cards of the canvas (specification 25 §5.7 and §5.12). Every state and name comes from the view; a card adds
+// nothing. A card is one button that shows its item, and the few buttons on it lie above that button, so
+// each of them has a name and a place in the tab order. How high a card is, `plan` works out from the same
+// sizes as `canvas.css`.
 
 import React from "react";
-import {
-  ChevronsDownUp,
-  ChevronsUpDown,
-  Crosshair,
-  LoaderCircle,
-  Lock,
-  Plus,
-} from "lucide-react";
+import { ChevronsDownUp, ChevronsUpDown, LoaderCircle, Plus, Target } from "lucide-react";
 
-import { actionIcon } from "../ActionButton";
-import { Badge, Dot, Parts, protocolLook, runtimeLook } from "../look";
-import type { Action, Branch, Card, Computer, Mark, Pill, Route, Runtime } from "../types";
-import type { ComputerPlace, Point, SlotPlace } from "./plan";
+import { ActionIcon, emphasisClass } from "../ActionButton";
+import { Badge, computerLook, Dot, Name, protocolLook, runtimeLook, symbolLook } from "../look";
+import type { Action, Branch, Card, Mark, Pill, Runtime, Service, Slot } from "../types";
+import { type ComputerPlace, isStacked, type Point, type VacancyPlace } from "./plan";
 
-const MARKS: Record<Mark, string> = { draft: "Not finished", disabled: "Turned off" };
+const MARKS: Record<Mark, string> = { draft: "Not set up", disabled: "Turned off" };
+
+/** What a button of a card does; `at` is the place for its question, or for the reason of a grey one. */
+export type RunOnCard = (action: Action, at: Point) => void;
+
+/** The place for what a button opens: under it. */
+function under(element: Element): Point {
+  const box = element.getBoundingClientRect();
+  return { x: box.left, y: box.bottom + 6 };
+}
 
 /** A state's word with its dot, on a tinted ground. */
 export function StatePill({ pill, extra }: { pill: Pill; extra?: string }) {
   return (
     <span className="pill" data-tone={pill.tone}>
       <Dot tone={pill.tone} live={pill.live} />
-      <span className="pill-word">{extra === undefined ? pill.word : `${pill.word} · ${extra}`}</span>
+      <span className="pill-word">
+        {pill.word}
+        {extra !== undefined && <span className="pill-extra"> · {extra}</span>}
+      </span>
     </span>
   );
 }
@@ -53,53 +59,122 @@ function Cover({
   );
 }
 
-/** The step that comes next, at the same place on every runtime's card. */
+/** The step that comes next, at the same place on every card. */
 function NextStep({
   action,
-  runtime,
+  name,
+  busy,
   onAction,
 }: {
   action: Action;
-  runtime: string;
-  onAction: (action: Action) => void;
+  /** What it is for, which only a screen reader says. */
+  name: string;
+  /** Whether it runs now. */
+  busy: boolean;
+  onAction: RunOnCard;
 }) {
-  const Icon = actionIcon(action.id);
   return (
     <button
       type="button"
-      className="start"
+      className="next-step"
       data-action={action.id}
-      aria-label={`${action.label} ${runtime}`}
-      onClick={() => onAction(action)}
+      aria-label={`${action.label} ${name}`}
+      aria-busy={busy}
+      aria-disabled={busy || !action.enabled}
+      title={action.reason}
+      onClick={(event) => {
+        if (!busy) {
+          onAction(action, under(event.currentTarget));
+        }
+      }}
     >
-      {Icon !== undefined && <Icon size={13} strokeWidth={2.2} aria-hidden="true" />}
+      <ActionIcon id={action.id} runs={busy} size={13} />
       {action.label}
     </button>
   );
 }
 
-/** A runtime: its name, where it runs, its state and cycle time, its address and what it offers. */
+/** What belongs to the runtime itself: each a small button that shows it. A dot says that something is
+ *  wrong with it. */
+function Chips({
+  caption,
+  services,
+  selected,
+  onSelect,
+}: {
+  caption: string;
+  services: Service[];
+  selected?: string;
+  onSelect: (id: string) => void;
+}) {
+  const shown = services.filter((service) => !service.hidden);
+  return shown.length === 0 ? null : (
+    <section className="chips" aria-label={caption}>
+      <h4>{caption}</h4>
+      <ul>
+        {shown.map(({ item, protocol, label, name, state, marks }) => {
+          const { icon: Icon, hue } = protocolLook(protocol);
+          const wrong = state.tone === "warning" || state.tone === "error";
+          return (
+            <li key={item}>
+              <button
+                type="button"
+                className={`chip hue-${hue}`}
+                data-item={item}
+                data-selected={item === selected}
+                data-mark={marks[0]}
+                aria-label={`${name}, ${state.word}`}
+                title={`${name}: ${state.word}`}
+                onClick={() => onSelect(item)}
+              >
+                <Icon size={13} strokeWidth={2} aria-hidden="true" />
+                <span>{label}</span>
+                {wrong && <Dot tone={state.tone} />}
+              </button>
+            </li>
+          );
+        })}
+      </ul>
+    </section>
+  );
+}
+
+/** The last row of a runtime's card: it adds something that the runtime reaches. */
+function AddHere({ slot, onAdd }: { slot: Slot; onAdd: (slot: Slot, at: Point) => void }) {
+  return (
+    <button
+      type="button"
+      className="add-here"
+      aria-label={slot.label}
+      aria-haspopup={slot.actions.length > 1 ? "menu" : undefined}
+      onClick={(event) => onAdd(slot, under(event.currentTarget))}
+    >
+      <Plus size={15} strokeWidth={2.2} aria-hidden="true" />
+      {slot.word}
+    </button>
+  );
+}
+
+/** A runtime: its name, its state and cycle time, and what belongs to it. */
 export function PlcCard({
   runtime,
-  computer,
   selected,
   selectedItem,
+  busy,
   onSelect,
   onAction,
+  onAdd,
 }: {
   runtime: Runtime;
-  /** Where it runs, unless a frame around it says so. */
-  computer?: Computer;
   selected: boolean;
   selectedItem?: string;
+  /** The action that runs on it now. */
+  busy?: string;
   onSelect: (id: string) => void;
-  onAction: (action: Action) => void;
+  onAction: RunOnCard;
+  onAdd: (slot: Slot, at: Point) => void;
 }) {
-  const services = (runtime.services ?? []).filter((service) => !service.hidden);
-  const place = runtime.sub ?? computer?.short;
-  const { mistake } = runtime;
-  // The step beside them takes the room of one or two.
-  const most = runtime.next === undefined ? 3 : 1;
+  const { mistake, next, sub } = runtime;
   return (
     <article
       className="card plc"
@@ -113,66 +188,78 @@ export function PlcCard({
         selected={selected}
         onSelect={onSelect}
       />
-      <Badge look={runtimeLook(runtime.icon)} />
-      <div className="card-text">
-        <strong className="card-name" title={runtime.name}>
-          {runtime.name}
-        </strong>
-        {place !== undefined && <Parts className="card-sub" line={place} title={place} />}
-        <StatePill pill={runtime.state} extra={runtime.cycle} />
-        {mistake === undefined ? (
-          (runtime.address ?? runtime.container_chip) !== undefined && (
-            <span className="card-address">{runtime.address ?? runtime.container_chip}</span>
-          )
-        ) : (
-          <span className="card-mistake" title={mistake}>
-            {mistake}
-          </span>
-        )}
-      </div>
-      {runtime.run_target && (
-        <span className="target" title="Run and Debug use this runtime">
-          <Crosshair size={13} aria-hidden="true" />
-          Run target
-        </span>
-      )}
-      <div className="card-foot">
-        {services.length > 0 && (
-          <ul className="services" aria-label={`${runtime.name} offers`}>
-            {services.slice(0, most).map((service) => (
-              <li key={service.item}>
-                <button
-                  type="button"
-                  className="service"
-                  data-selected={service.item === selectedItem}
-                  data-off={service.marks.length > 0}
-                  aria-label={`${service.name}, ${service.state.word}`}
-                  title={`${service.name}: ${service.state.word}`}
-                  onClick={() => onSelect(service.item)}
-                >
-                  <Dot tone={service.state.tone} live={service.state.live} />
-                  <span>{service.label}</span>
-                </button>
-              </li>
-            ))}
-            {services.length > most && (
-              <li>
-                <button
-                  type="button"
-                  className="service"
-                  aria-label={`${services.length - most} more of ${runtime.name}`}
-                  onClick={() => onSelect(runtime.id)}
-                >
-                  +{services.length - most}
-                </button>
-              </li>
+      <header className="card-head">
+        <Badge look={runtimeLook(runtime.icon)} />
+        <div className="card-text">
+          <span className="card-title">
+            <strong className="card-name" title={runtime.name}>
+              <Name text={runtime.name} />
+            </strong>
+            {runtime.run_target && (
+              <span className="run-target" role="img" aria-label="Run target" title="Run target">
+                <Target size={15} strokeWidth={2.2} aria-hidden="true" />
+              </span>
             )}
-          </ul>
-        )}
-        {runtime.next !== undefined && (
-          <NextStep action={runtime.next} runtime={runtime.name} onAction={onAction} />
+          </span>
+          {sub !== undefined && <span className="card-sub">{sub}</span>}
+        </div>
+      </header>
+      <div className="card-line" data-stacked={isStacked(runtime.state, next, runtime.cycle)}>
+        <StatePill pill={runtime.state} extra={runtime.cycle} />
+        {next !== undefined && (
+          <NextStep action={next} name={runtime.name} busy={busy === next.id} onAction={onAction} />
         )}
       </div>
+      {mistake !== undefined && (
+        <p className="card-mistake" title={mistake}>
+          {mistake}
+        </p>
+      )}
+      <Chips
+        caption="Built-in I/O"
+        services={runtime.built_in}
+        selected={selectedItem}
+        onSelect={onSelect}
+      />
+      <Chips
+        caption="Lets others read it"
+        services={runtime.services}
+        selected={selectedItem}
+        onSelect={onSelect}
+      />
+      <AddHere slot={runtime.slot} onAdd={onAdd} />
+    </article>
+  );
+}
+
+/** The free place in a computer's frame: no runtime is there yet, one is being installed, or that failed. It
+ *  leads to the computer as the head of the frame does, so only the pointer finds a button on it. */
+export function VacantPlace({
+  place,
+  busy,
+  onSelect,
+  onAction,
+}: {
+  place: VacancyPlace;
+  /** The action that runs on the computer now. */
+  busy?: string;
+  onSelect: (id: string) => void;
+  onAction: RunOnCard;
+}) {
+  const { computer, vacancy } = place;
+  const { state, text, next } = vacancy;
+  return (
+    <article className="vacant" data-dimmed={computer.dimmed === true} data-tone={state.tone}>
+      <div className="cover" aria-hidden="true" onClick={() => onSelect(computer.id)} />
+      <StatePill pill={state} />
+      {text !== undefined && (
+        <p className="vacant-text" title={text}>
+          {text}
+        </p>
+      )}
+      {next !== undefined && (
+        <NextStep action={next} name={computer.heading} busy={busy === next.id} onAction={onAction} />
+      )}
     </article>
   );
 }
@@ -180,16 +267,15 @@ export function PlcCard({
 /** A device: its name, its address and its state, or the reason why it needs attention. */
 export function DeviceCard({
   card,
-  position,
   selected,
   onSelect,
 }: {
   card: Card;
-  position?: number;
   selected: boolean;
   onSelect: (id: string) => void;
 }) {
   const [mark] = card.marks;
+  const said = mark === undefined ? (card.note ?? card.state.word) : MARKS[mark];
   return (
     <article
       className="card device"
@@ -206,16 +292,20 @@ export function DeviceCard({
         selected={selected}
         onSelect={onSelect}
       />
-      <Badge look={protocolLook(card.protocol)} />
+      <Badge look={symbolLook(card.symbol)} />
       <div className="card-text">
         <strong className="card-name" title={card.name}>
-          {position !== undefined && <span className="position">{position}</span>}
-          {card.name}
+          {card.position !== undefined && <span className="position">{card.position}</span>}
+          <Name text={card.name} />
         </strong>
-        {card.address !== undefined && <span className="card-address">{card.address}</span>}
-        <span className="card-state" data-tone={card.state.tone} title={card.note}>
+        {card.address !== undefined && (
+          <span className={card.protocol === "plant" ? "card-sub" : "card-address"}>
+            {card.address}
+          </span>
+        )}
+        <span className="card-state" data-tone={card.state.tone} title={said}>
           <Dot tone={card.state.tone} live={card.state.live} />
-          <span>{mark === undefined ? (card.note ?? card.state.word) : MARKS[mark]}</span>
+          <span>{said}</span>
         </span>
       </div>
     </article>
@@ -225,7 +315,11 @@ export function DeviceCard({
 /** Many devices of one protocol as one card: how many are connected, how many have a problem. */
 export function FoldedCard({ branch, onToggle }: { branch: Branch; onToggle: () => void }) {
   return (
-    <article className="card device folded" data-tone={branch.summary.tone}>
+    <article
+      className="card device folded"
+      data-tone={branch.summary.tone}
+      data-dimmed={branch.cards.every(({ dimmed }) => dimmed)}
+    >
       <button
         type="button"
         className="cover"
@@ -250,10 +344,21 @@ export function FoldedCard({ branch, onToggle }: { branch: Branch; onToggle: () 
 }
 
 /** The frame around several devices of one protocol, with what they say together. */
-export function GroupFrame({ branch, onToggle }: { branch: Branch; onToggle: () => void }) {
+export function GroupFrame({
+  branch,
+  selected,
+  onToggle,
+}: {
+  branch: Branch;
+  /** Whether the bus that it stands for is chosen. */
+  selected: boolean;
+  onToggle: () => void;
+}) {
   return (
     <section
-      className={`group hue-${protocolLook(branch.protocol).hue}`}
+      className="group"
+      data-selected={selected}
+      data-dimmed={branch.cards.every(({ dimmed }) => dimmed)}
       aria-label={`${branch.label}, ${branch.summary.word}`}
     >
       <header>
@@ -275,106 +380,68 @@ export function GroupFrame({ branch, onToggle }: { branch: Branch; onToggle: () 
   );
 }
 
-/** What carries the control connection to a computer, and whether it answers there. */
-export function RouteWords({ route }: { route: Route }) {
-  return (
-    <span className="route-words" data-tone={route.wire.tone}>
-      {route.wire.secure ? (
-        <Lock size={11} aria-label="Encrypted" />
-      ) : (
-        <Dot tone={route.wire.tone} live={route.wire.live} />
-      )}
-      {route.label} · {route.word}
-    </span>
-  );
-}
-
-/** The frame around the runtimes of a computer. Its heading shows the computer. */
+/** The frame around the runtimes of a computer. Its head says which computer it is, and adds a runtime to it. */
 export function ComputerBox({
   place,
   selected,
+  busy,
   onSelect,
+  onAction,
 }: {
   place: ComputerPlace;
   selected: boolean;
+  /** The action that runs on the computer now. */
+  busy?: string;
   onSelect: (id: string) => void;
+  onAction: RunOnCard;
 }) {
-  const { computer, continued, alone } = place;
-  const { reachability } = computer;
-  // The line to it says how it is reached, and its free place that nothing runs there.
-  const trouble =
-    computer.route === undefined && ["warning", "error"].includes(reachability.tone);
+  const { computer, caption, head } = place;
+  const { add, heading, vacancy } = computer;
+  const { icon: Icon } = computerLook(computer.kind === "chip");
+  const runs = busy === add.id;
   return (
-    <section
-      className="computer"
-      data-alone={alone}
-      data-selected={selected}
-      data-dimmed={computer.dimmed === true}
-    >
-      <button
-        type="button"
-        className="computer-name"
-        data-item={computer.id}
-        aria-pressed={selected}
-        aria-label={`${computer.heading}, ${reachability.word}`}
-        onClick={() => onSelect(computer.id)}
-      >
-        <Dot tone={reachability.tone} live={reachability.live} />
-        <strong>{continued ? `${computer.heading}, continued` : computer.heading}</strong>
-        {computer.caption !== "" && <Parts className="computer-caption" line={computer.caption} />}
-        {trouble && (
-          <span className="route-words" data-tone={reachability.tone}>
-            {reachability.word}
-          </span>
-        )}
-      </button>
+    <section className="computer" data-selected={selected} data-dimmed={computer.dimmed === true}>
+      <header className="computer-head" style={{ height: head }}>
+        <Cover
+          id={computer.id}
+          label={[heading, vacancy?.state.word].filter(Boolean).join(", ")}
+          selected={selected}
+          onSelect={onSelect}
+        />
+        <div className="computer-line">
+          <Icon size={18} strokeWidth={1.9} aria-hidden="true" />
+          <div className="card-text">
+            <strong className="computer-name" title={heading}>
+              <Name text={heading} />
+            </strong>
+            {caption !== "" && (
+              <span className="computer-caption" title={computer.caption.join(" · ")}>
+                {caption}
+              </span>
+            )}
+          </div>
+          <button
+            type="button"
+            className={`add-runtime ${emphasisClass(add)}`}
+            aria-label={`${add.label}, ${heading}`}
+            aria-busy={runs}
+            aria-disabled={runs || !add.enabled}
+            title={add.reason}
+            onClick={(event) => {
+              if (!runs) {
+                onAction(add, under(event.currentTarget));
+              }
+            }}
+          >
+            {runs ? (
+              <LoaderCircle className="spin" size={14} strokeWidth={2.2} aria-hidden="true" />
+            ) : (
+              <Plus size={14} strokeWidth={2.4} aria-hidden="true" />
+            )}
+            {add.label}
+          </button>
+        </div>
+      </header>
     </section>
-  );
-}
-
-/** A free place: what goes there, at a click. While truST is being installed, how far it is. */
-export function SlotCell({
-  place,
-  onAdd,
-}: {
-  place: SlotPlace;
-  /** Adds something here; the place of its menu is under the plus. */
-  onAdd: (place: SlotPlace, at: Point) => void;
-}) {
-  const { slot, computer, hint } = place;
-  if (slot === undefined) {
-    return (
-      <div className="slot installing" role="status">
-        <LoaderCircle className="spin" size={18} aria-hidden="true" />
-        <span className="slot-text">
-          <strong>{computer?.reachability.word}</strong>
-          <span>{computer?.inspector.about}</span>
-        </span>
-      </div>
-    );
-  }
-  const [only, ...others] = slot.actions;
-  return (
-    <button
-      type="button"
-      className="slot"
-      data-item={place.id}
-      aria-label={slot.label}
-      aria-haspopup={others.length > 0 ? "menu" : undefined}
-      title={only?.reason ?? slot.label}
-      disabled={others.length === 0 && only?.enabled !== true}
-      onClick={(event) => {
-        const box = event.currentTarget.getBoundingClientRect();
-        onAdd(place, { x: box.left + 12, y: box.bottom + 4 });
-      }}
-    >
-      <span className="plus">
-        <Plus size={17} aria-hidden="true" />
-      </span>
-      <span className="slot-text">
-        <strong>{slot.word}</strong>
-        {hint !== undefined && <span>{hint}</span>}
-      </span>
-    </button>
   );
 }

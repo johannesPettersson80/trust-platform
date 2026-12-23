@@ -95,16 +95,16 @@
       }
     },
     "add": [
-      "Publish 1 variable",
-      "Publish {count} variables"
+      "Publishes 1 variable.",
+      "Publishes {count} variables."
     ],
-    "both": "Publish {add}, stop {remove}",
+    "both": "Publishes {add}, stops publishing {remove}.",
     "remove": [
-      "Stop publishing 1 variable",
-      "Stop publishing {count} variables"
+      "Stops publishing 1 variable.",
+      "Stops publishing {count} variables."
     ],
     "unchanged": "Tick something to use it, or untick it to stop using it."
   },
   "subtitle": "OPC UA server",
-  "title": "Choose what to publish"
+  "title": "Choose variables"
 }

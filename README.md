@@ -82,11 +82,11 @@ toolchain when a project opens, and `trust-runtime` on the first build, also wit
 **On a Linux computer**
 
 Open **truST → Devices & Connections** and choose **Search for devices**. Choose
-**Add** on the computer that it finds, then **Install truST**. The runtime then
-stands in its computer on the canvas, connected.
+**Install truST** on the computer that it finds. The runtime then stands in that
+computer on the canvas, connected. **Add runtime** in the head of the computer
+puts another runtime on it.
 
-To add something by hand, choose **Edit** and click the plus where it belongs: on
-the canvas, in a computer or at a runtime. Select the runtime under **Target** and
+Select the runtime under **Target** and
 use the plug beside it to **Connect**, or connect from its card in **Devices &
 Connections**. Both share one connection. **Live Values** works as soon as you connect. Choose **Debug**
 to attach the debugger separately.
@@ -98,13 +98,13 @@ controller confirms the change. If truST cannot verify the installed
 program, it blocks **Start**, **Download** and **Online Change** until
 the check succeeds. You can still **Stop** a running program if authorized.
 
-To add a connection, click **+** inside the program that will use it. The
-menu names the computer and program and lists the protocols they support.
-You can configure one program while another remains the run target.
-For a discovered ADS device, click **Choose tags**. The first tag you select
-on a port creates that connection. Reopen it with **Manage tags**.
-**Save** writes to the program’s project. **Test** and **Apply to running
-runtime** use the controller named in the form. See
+To add a device, choose **Add device** on the runtime that will use it. The
+window lists what that runtime can use, and a short form asks for the rest:
+the address, and the values that your program needs, by name. truST declares
+them for the program. **Test** tries the connection from where the program
+will run. For an OPC UA server or a TwinCAT controller, **Choose variables**
+lists what it has. See
+[Add A Device](https://johannespettersson80.github.io/trust-platform/connect/add-a-device/) and
 [Install On Target](https://johannespettersson80.github.io/trust-platform/operate/install-on-target/).
 
 ## Features

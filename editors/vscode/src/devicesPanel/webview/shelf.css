@@ -1,5 +1,5 @@
 /* What stands around this computer (specification 25 §5.2): the shelf under the canvas, its cards, and
-   the options of the search. A dashed card is not in the project yet. */
+   the options of the search. */
 
 .stage {
   display: flex;
@@ -8,7 +8,7 @@
   min-width: 0;
 }
 
-/* The canvas or the list, with the results in its corner. */
+/* The canvas or the list. */
 .scene {
   position: relative;
   display: flex;
@@ -22,8 +22,8 @@
   flex: none;
   flex-direction: column;
   gap: 8px;
-  max-height: 46%;
-  padding: 8px 14px 14px;
+  max-height: 48%;
+  padding: 8px 14px 0;
   border-top: 1px solid var(--line-strong);
   background: var(--panel);
   animation: rise 220ms ease-out;
@@ -91,7 +91,7 @@
 
 .shelf-text {
   max-width: 78ch;
-  padding: 0 4px 4px;
+  padding: 0 4px 14px;
   color: var(--muted);
 }
 
@@ -99,12 +99,22 @@
   color: var(--error);
 }
 
+/* What does not fit fades out at the lower edge, where the rest is scrolled into view. */
+.shelf-body {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  min-height: 0;
+  padding-bottom: 14px;
+  overflow: auto;
+  mask-image: linear-gradient(to bottom, #000 calc(100% - 14px), transparent);
+}
+
 .shelf-cards {
   display: grid;
+  flex: none;
   grid-template-columns: repeat(auto-fill, minmax(min(100%, 318px), 1fr));
   gap: 10px;
-  min-height: 0;
-  overflow: auto;
 }
 
 /* What the canvas shows already is no news: one quiet line. */
@@ -126,8 +136,6 @@
   display: flex;
   flex-wrap: wrap;
   gap: 6px;
-  max-height: 60px;
-  overflow: auto;
 }
 
 .known-thing {
@@ -160,7 +168,7 @@
   gap: 12px;
   min-width: 0;
   padding: 11px 12px;
-  border: 1px dashed var(--line-strong);
+  border: 1px solid var(--line);
   border-radius: 12px;
   background: color-mix(in srgb, var(--card) 70%, transparent);
   animation: appear 200ms ease-out;
@@ -179,14 +187,17 @@
 
 .found-card .card-text {
   gap: 1px;
-  padding-right: 34px;
 }
 
+/* The buttons in the corner stand beside it. */
 .found-name {
+  display: -webkit-box;
+  padding-right: 48px;
   overflow: hidden;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
   color: var(--strong);
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  overflow-wrap: anywhere;
 }
 
 .found-what,
@@ -198,6 +209,16 @@
 
 .found-place .card-address {
   margin-left: 8px;
+}
+
+/* Where it is, and its button: beside it, or below it when the address is long. */
+.found-line {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 5px 8px;
+  min-height: 28px;
 }
 
 .found-note {
@@ -233,24 +254,16 @@
 }
 
 .found-add {
-  position: absolute;
-  right: 10px;
-  bottom: 10px;
   gap: 5px;
   min-height: 28px;
-  padding: 0 12px 0 9px;
+  margin-left: auto;
+  padding: 0 10px 0 8px;
   color: var(--strong);
   background: var(--card);
 }
 
 .found-add svg {
   color: var(--accent);
-}
-
-/* The button has its own room beside the text. */
-.found-card:has(.found-add) .card-text {
-  min-height: 60px;
-  padding-right: 74px;
 }
 
 /* The options of the search ------------------------------------------------------------------------ */

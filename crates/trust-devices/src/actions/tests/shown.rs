@@ -26,7 +26,7 @@ const TWO_COUPLERS: &str = "[[io.drivers]]\nname = \"modbus-tcp\"\n\
     params = { address = \"10.0.0.6:502\", unit_id = 3 }\n";
 
 /// The refusal of an action about a connection that changed since its form showed it.
-const CHANGED: &str = "This connection changed since it was shown; open it again.";
+const CHANGED: &str = "It changed since you opened it. Open it again.";
 
 /// The edit form of the connection `connection` of `runtime`, as `form.open` answers it.
 fn edit_form(session: &mut Session, runtime: &str, connection: &str) -> Form {
@@ -154,6 +154,35 @@ fn a_panels_buttons_never_reach_the_connection_that_took_the_place() {
     }
     let removed = act(session, button(&now, "remove"));
     assert!(removed.ok, "{removed:?}");
+}
+
+/// The user changed the unit of a coupler while the program runs, and goes on with it before the restart.
+/// The project has unit 7 now, the program still uses unit 2 (specification 25 §5.6). Wrong behaviour
+/// caught: a second change that the project refuses, however often its panel is opened again, because it
+/// names what the program uses in place of what the user sees.
+#[test]
+fn a_connection_can_be_changed_again_before_the_restart() {
+    let project = TempFolder::new("changed-again");
+    project.write(
+        "io.toml",
+        &TWO_COUPLERS.replace("unit_id = 2", "unit_id = 7"),
+    );
+    let mut saved = configured_topology(false);
+    let unit = saved.pointer_mut("/hosts/0/runtimes/0/endpoints/0/params/unit_id");
+    *unit.expect("the coupler's unit") = json!(7);
+    let runtime = FakeRuntime::start(script(topology_of("host:line-pc", "line", "line")));
+    let (mut panel, view) = seen_in(&project, Some(saved), vec![project_target(&runtime)]);
+    let session = panel.session("dc-test", Instant::now());
+
+    let secondary = &modbus(named(&view, "line")).inspector.secondary;
+    let button = secondary.iter().find(|button| button.id == "disable");
+    let Op::Rust { action, payload } = &button.expect("Turn off").op else {
+        panic!("Turn off performs a Rust action");
+    };
+    let reply = act(session, request(action, payload.clone()));
+
+    assert!(reply.ok, "{reply:?}");
+    assert_eq!(first_coupler(&project), (false, 7));
 }
 
 /// Save of a connection's form sends a runtime whose project is not here the parameters that the

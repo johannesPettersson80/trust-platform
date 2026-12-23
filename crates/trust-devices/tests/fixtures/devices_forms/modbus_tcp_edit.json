@@ -2,8 +2,6 @@
   "id": "modbus_tcp@runtime:local#endpoint:meter",
   "protocol": "modbus_tcp",
   "title": "Modbus TCP",
-  "breadcrumb": "Devices & Connections / Edit Modbus TCP",
-  "owner_line": "on Simulator",
   "purpose": "Read and write the registers of a Modbus TCP device.",
   "runtime": {
     "id": "runtime:local",
@@ -30,11 +28,221 @@
           "id": "unit_id",
           "label": "Unit ID",
           "required": true,
-          "required_mark": " *",
           "kind": "number",
           "value": 1,
           "options": [],
-          "help": "The device's Modbus number. Most devices use 1.",
+          "help": "The device's own number, from its communication settings. Mostly 1.",
+          "forget_after_post": false
+        },
+        {
+          "id": "input_points",
+          "label": "The program reads",
+          "required": false,
+          "kind": "list",
+          "value": null,
+          "options": [],
+          "help": "The values that the program gets from the device.",
+          "list": {
+            "item_title": "Value",
+            "first_number": 1,
+            "add_label": "Add",
+            "empty_text": "Nothing",
+            "absent_text": "All inputs of the program",
+            "can_add": true,
+            "item_kind": "object",
+            "item_template": {
+              "address": "",
+              "data_type": "i16",
+              "function": "read_holding_registers",
+              "name": ""
+            },
+            "properties": [
+              {
+                "key": "name",
+                "label": "Name",
+                "help": "What the program calls it.",
+                "kind": "text",
+                "required": true,
+                "options": [],
+                "placeholder": "Level",
+                "alternatives": []
+              },
+              {
+                "key": "function",
+                "label": "Kind",
+                "help": "Holding register is the usual one. A table that begins with 30001 lists input registers.",
+                "kind": "choice",
+                "required": false,
+                "options": [
+                  {
+                    "value": "read_holding_registers",
+                    "label": "Holding register"
+                  },
+                  {
+                    "value": "read_input_registers",
+                    "label": "Input register"
+                  },
+                  {
+                    "value": "read_coils",
+                    "label": "Coil"
+                  },
+                  {
+                    "value": "read_discrete_inputs",
+                    "label": "Discrete input"
+                  }
+                ],
+                "alternatives": []
+              },
+              {
+                "key": "address",
+                "label": "Register",
+                "help": "From the register table of the device, counted from 0. Where the table begins with 40001, type 0 for 40001.",
+                "kind": "number",
+                "required": true,
+                "options": [],
+                "placeholder": "0",
+                "alternatives": []
+              },
+              {
+                "key": "data_type",
+                "label": "Type",
+                "help": "As the table says it: INT is a whole number of 16 bits with a sign, UINT one without.",
+                "kind": "choice",
+                "required": false,
+                "visible_when": {
+                  "field": "function",
+                  "equals": [
+                    "read_holding_registers",
+                    "read_input_registers"
+                  ]
+                },
+                "options": [
+                  {
+                    "value": "i16",
+                    "label": "INT"
+                  },
+                  {
+                    "value": "u16",
+                    "label": "UINT"
+                  },
+                  {
+                    "value": "i32",
+                    "label": "DINT"
+                  },
+                  {
+                    "value": "u32",
+                    "label": "UDINT"
+                  },
+                  {
+                    "value": "f32",
+                    "label": "REAL"
+                  }
+                ],
+                "alternatives": []
+              }
+            ]
+          },
+          "forget_after_post": false
+        },
+        {
+          "id": "output_points",
+          "label": "The program writes",
+          "required": false,
+          "kind": "list",
+          "value": null,
+          "options": [],
+          "help": "The values that the program sets in the device.",
+          "list": {
+            "item_title": "Value",
+            "first_number": 1,
+            "add_label": "Add",
+            "empty_text": "Nothing",
+            "absent_text": "All outputs of the program",
+            "can_add": true,
+            "item_kind": "object",
+            "item_template": {
+              "address": "",
+              "data_type": "i16",
+              "function": "write_multiple_registers",
+              "name": ""
+            },
+            "properties": [
+              {
+                "key": "name",
+                "label": "Name",
+                "help": "What the program calls it.",
+                "kind": "text",
+                "required": true,
+                "options": [],
+                "placeholder": "Level",
+                "alternatives": []
+              },
+              {
+                "key": "function",
+                "label": "Kind",
+                "help": "Holding register is the usual one. A coil is on or off.",
+                "kind": "choice",
+                "required": false,
+                "options": [
+                  {
+                    "value": "write_multiple_registers",
+                    "label": "Holding register"
+                  },
+                  {
+                    "value": "write_multiple_coils",
+                    "label": "Coil"
+                  }
+                ],
+                "alternatives": []
+              },
+              {
+                "key": "address",
+                "label": "Register",
+                "help": "From the register table of the device, counted from 0. Where the table begins with 40001, type 0 for 40001.",
+                "kind": "number",
+                "required": true,
+                "options": [],
+                "placeholder": "0",
+                "alternatives": []
+              },
+              {
+                "key": "data_type",
+                "label": "Type",
+                "help": "As the table says it: INT is a whole number of 16 bits with a sign, UINT one without.",
+                "kind": "choice",
+                "required": false,
+                "visible_when": {
+                  "field": "function",
+                  "equals": [
+                    "write_multiple_registers"
+                  ]
+                },
+                "options": [
+                  {
+                    "value": "i16",
+                    "label": "INT"
+                  },
+                  {
+                    "value": "u16",
+                    "label": "UINT"
+                  },
+                  {
+                    "value": "i32",
+                    "label": "DINT"
+                  },
+                  {
+                    "value": "u32",
+                    "label": "UDINT"
+                  },
+                  {
+                    "value": "f32",
+                    "label": "REAL"
+                  }
+                ],
+                "alternatives": []
+              }
+            ]
+          },
           "forget_after_post": false
         }
       ]
@@ -47,7 +255,6 @@
           "id": "input_start",
           "label": "First input register",
           "required": true,
-          "required_mark": " *",
           "kind": "number",
           "value": 0,
           "options": [],
@@ -58,7 +265,6 @@
           "id": "output_start",
           "label": "First output register",
           "required": true,
-          "required_mark": " *",
           "kind": "number",
           "value": 0,
           "options": [],
@@ -69,7 +275,6 @@
           "id": "timeout_ms",
           "label": "Timeout (ms)",
           "required": true,
-          "required_mark": " *",
           "kind": "number",
           "value": 500,
           "options": [],
@@ -78,23 +283,18 @@
         },
         {
           "id": "on_error",
-          "label": "On error",
+          "label": "When it fails",
           "required": true,
-          "required_mark": " *",
           "kind": "choice",
           "value": "warn",
           "options": [
             {
               "value": "fault",
-              "label": "Stop with a fault"
+              "label": "Stop the program"
             },
             {
               "value": "warn",
-              "label": "Go on and warn"
-            },
-            {
-              "value": "ignore",
-              "label": "Go on"
+              "label": "Warn and go on"
             }
           ],
           "help": "What the program does when the device does not answer.",
@@ -107,7 +307,7 @@
           "kind": "text",
           "value": "",
           "options": [],
-          "help": "Vendor name that the device should report in its Modbus device identification. Leave empty to accept any. Only Compare with project uses it.",
+          "help": "The maker that the device should say. Compare with project checks it; empty takes any.",
           "forget_after_post": false
         },
         {
@@ -117,7 +317,7 @@
           "kind": "text",
           "value": "",
           "options": [],
-          "help": "Product code that the device should report in its Modbus device identification. Leave empty to accept any. Only Compare with project uses it.",
+          "help": "The product code that the device should say. Compare with project checks it; empty takes any.",
           "forget_after_post": false
         },
         {
@@ -127,7 +327,7 @@
           "kind": "text",
           "value": "",
           "options": [],
-          "help": "Revision that the device should report in its Modbus device identification. Leave empty to accept any. Only Compare with project uses it.",
+          "help": "The version that the device should say. Compare with project checks it; empty takes any.",
           "forget_after_post": false
         }
       ]
@@ -196,12 +396,12 @@
     },
     {
       "id": "remove",
-      "label": "Remove",
+      "label": "Remove from the project",
       "enabled": true,
       "emphasis": "danger",
       "confirm": {
         "text": "Remove it from the project? Its settings are deleted from the project's files.",
-        "confirm": "Remove",
+        "confirm": "Remove from the project",
         "cancel": "Cancel"
       },
       "op": {

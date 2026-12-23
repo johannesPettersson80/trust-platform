@@ -21,7 +21,10 @@ export interface Setting {
   label: string;
   /** Its key in the file. */
   key: string;
+  /** What it does, in a sentence that is always there. */
   help?: string;
+  /** More about it, for whoever asks. */
+  details?: string;
   value?: string;
   /** What applies while the file does not say it. */
   default?: string;
@@ -38,6 +41,7 @@ export interface Setting {
   add?: string;
   /** What a table of names asks for. */
   names?: string;
+  /** The setting of the same section whose value gives this one a meaning. */
   visible_when?: { id: string; equals: string[] };
   nodes?: Setting[];
 }

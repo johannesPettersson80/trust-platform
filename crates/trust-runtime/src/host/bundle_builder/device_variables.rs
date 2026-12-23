@@ -13,6 +13,8 @@ use trust_hir::{is_reserved_keyword, is_valid_identifier};
 use trust_syntax::syntax::{SyntaxKind as K, SyntaxNode};
 
 use super::collect_project_source_files;
+use crate::harness::SourceFile;
+use crate::io::IoAddress;
 
 /// Where a variable is declared that no device fills any more while the program still uses it, seen
 /// from the project's folder.
@@ -41,21 +43,33 @@ pub type FileChange = (PathBuf, Option<String>);
 /// What a project's sources call by a name, apart from the declarations of one client.
 #[derive(Debug, Default)]
 pub struct ProjectNames {
-    /// The global variables, each with its type as it is written.
-    globals: BTreeMap<String, String>,
+    /// The global variables.
+    globals: BTreeMap<String, Global>,
     /// The programs, function blocks, types and other units.
     units: BTreeSet<String>,
     /// Every name that the sources use.
     used: BTreeSet<String>,
 }
 
-/// The file with the declarations of one client.
+/// A global variable as a source declares it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(super) struct Global {
+    /// Its name.
+    pub(super) name: String,
+    /// Its place in the process image, such as `%IW4`.
+    pub(super) place: Option<IoAddress>,
+    /// Its type as it is written.
+    pub(super) data_type: String,
+}
+
+/// The file with the declarations of one client, or of the I/O devices.
 #[derive(Debug, Clone, Copy)]
 pub struct ClientFile<'a> {
     /// Where it is, seen from the project's folder, unless that is a file of the user
     /// ([`own_file`]).
     pub path: &'a str,
-    /// The client in the words of the file's first line, such as `OPC UA client`.
+    /// What gives the variables their values, in the words of the file's first line, such as
+    /// `OPC UA client fills`.
     pub client: &'a str,
 }
 
@@ -75,6 +89,8 @@ pub struct Device<'a> {
 pub struct Variable<'a> {
     /// The name in the program.
     pub name: &'a str,
+    /// Its place in the process image, for a device that exchanges the image.
+    pub place: Option<IoAddress>,
     /// The type in Structured Text.
     pub data_type: String,
     /// What it is on the device: a node, an address or a tag.
@@ -88,20 +104,35 @@ impl ProjectNames {
     pub fn of(project: &Path, own: &str) -> Self {
         let mut names = Self::default();
         for source in collect_project_source_files(project, &[]).unwrap_or_default() {
-            let is_own = source.path.as_deref().is_some_and(|path| {
-                [own, WITHOUT_DEVICE]
-                    .iter()
-                    .any(|own| Path::new(path).ends_with(own))
-            });
-            if !is_own {
+            if !is_own(&source, own) {
                 names.add(&trust_syntax::parser::parse(&source.text).syntax());
             }
         }
         names
     }
 
+    /// Whether a source uses `name`, for whatever it is.
+    pub(super) fn uses(&self, name: &str) -> bool {
+        self.used.contains(&key(name))
+    }
+
+    /// Whether a unit or a global variable has `name`.
+    pub(super) fn has(&self, name: &str) -> bool {
+        let key = key(name);
+        self.units.contains(&key) || self.globals.contains_key(&key)
+    }
+
+    /// The program's own declaration of the global variable `name`.
+    pub(super) fn global(&self, name: &str) -> Option<&Global> {
+        self.globals.get(&key(name))
+    }
+
     fn add(&mut self, root: &SyntaxNode) {
-        self.globals.extend(globals(root));
+        self.globals.extend(
+            globals(root)
+                .into_iter()
+                .map(|global| (key(&global.name), global)),
+        );
         for node in root.descendants() {
             if matches!(
                 node.kind(),
@@ -148,7 +179,8 @@ impl ProjectNames {
                 && !taken.contains(&key)
                 && !self.units.contains(&key)
                 && self.globals.get(&key).is_none_or(|declared| {
-                    data_type.is_some_and(|data_type| declared.eq_ignore_ascii_case(data_type))
+                    data_type
+                        .is_some_and(|data_type| declared.data_type.eq_ignore_ascii_case(data_type))
                 })
         };
         let wanted = identifier(wanted);
@@ -177,14 +209,34 @@ fn identifier(text: &str) -> String {
     }
 }
 
+/// Whether `source` is `own`, a file with declarations that truST keeps, or [`WITHOUT_DEVICE`].
+pub(super) fn is_own(source: &SourceFile, own: &str) -> bool {
+    source.path.as_deref().is_some_and(|path| {
+        [own, WITHOUT_DEVICE]
+            .iter()
+            .any(|own| Path::new(path).ends_with(own))
+    })
+}
+
 /// The files that change once the client of `file` has `devices`; none for a client that is removed.
 #[must_use]
 pub fn declare(project: &Path, file: ClientFile<'_>, devices: &[Device<'_>]) -> Vec<FileChange> {
     let path = own_file(project, file.path);
-    let mut declared: BTreeSet<String> = ProjectNames::of(project, &path)
-        .globals
-        .into_keys()
-        .collect();
+    let names = ProjectNames::of(project, &path);
+    let mut declared = BTreeSet::new();
+    // The program's own variable of that name, which a client fills; a value at a place is that variable
+    // only where it is declared at this place.
+    let is_theirs = |variable: &Variable<'_>| {
+        names
+            .global(variable.name)
+            .is_some_and(|theirs| match &variable.place {
+                None => true,
+                Some(_) => {
+                    theirs.place == variable.place
+                        && theirs.data_type.eq_ignore_ascii_case(&variable.data_type)
+                }
+            })
+    };
     let mut body = String::new();
     for device in devices {
         let mut heading = Some(format!(
@@ -193,13 +245,21 @@ pub fn declare(project: &Path, file: ClientFile<'_>, devices: &[Device<'_>]) -> 
             comment(device.address)
         ));
         for variable in &device.variables {
-            if !is_valid_identifier(variable.name) || !declared.insert(key(variable.name)) {
+            if !is_valid_identifier(variable.name)
+                || is_theirs(variable)
+                || !declared.insert(key(variable.name))
+            {
                 continue;
             }
             body.push_str(&heading.take().unwrap_or_default());
+            let place = variable
+                .place
+                .as_ref()
+                .map(|place| format!(" AT {place}"))
+                .unwrap_or_default();
             let _ = writeln!(
                 body,
-                "    {} : {}; (* {} *)",
+                "    {}{place} : {}; (* {} *)",
                 variable.name,
                 variable.data_type,
                 comment(variable.source)
@@ -208,7 +268,7 @@ pub fn declare(project: &Path, file: ClientFile<'_>, devices: &[Device<'_>]) -> 
     }
     let text = (!body.is_empty()).then(|| {
         format!(
-            "{HEADER}{} fills. Devices & Connections keeps this file:\n   \
+            "{HEADER}{}. Devices & Connections keeps this file:\n   \
              a change made here is gone after the next one made there. *)\n\
              VAR_GLOBAL\n{body}END_VAR\n",
             file.client
@@ -227,20 +287,19 @@ pub fn settle(project: &Path, own: &str, text: Option<String>) -> Vec<FileChange
     }
     let stored = |path: &str| std::fs::read_to_string(project.join(path)).ok();
     let (own_before, left_before) = (stored(own), stored(WITHOUT_DEVICE));
-    let declared_in = |text: &Option<String>| {
-        text.iter()
-            .flat_map(|text| named_globals(&trust_syntax::parser::parse(text).syntax()))
-            .collect::<Vec<_>>()
-    };
+    let declared_in = |text: &Option<String>| text.as_deref().map_or_else(Vec::new, globals_in);
     let names = ProjectNames::of(project, own);
     let mut declared: BTreeSet<String> = names.globals.into_keys().collect();
-    declared.extend(declared_in(&text).into_iter().map(|(key, _, _)| key));
+    declared.extend(declared_in(&text).iter().map(|global| key(&global.name)));
     let mut left = String::new();
-    for (key, name, data_type) in declared_in(&own_before)
+    for Global {
+        name, data_type, ..
+    } in declared_in(&own_before)
         .into_iter()
         .chain(declared_in(&left_before))
     {
-        if names.used.contains(&key) && declared.insert(key) {
+        // Without its place, which another device may take.
+        if names.used.contains(&key(&name)) && declared.insert(key(&name)) {
             let _ = writeln!(left, "    {name} : {data_type};");
         }
     }
@@ -258,8 +317,30 @@ pub fn settle(project: &Path, own: &str, text: Option<String>) -> Vec<FileChange
         .collect()
 }
 
+/// Whether `files`, changes that are not written yet, give the program other variables, or another place or
+/// type for one of them, so that it has to be built again. The comments beside the declarations name the
+/// device and its address, which the program does not see.
+#[must_use]
+pub fn change_variables(files: &[FileChange]) -> bool {
+    let declared = |text: &str| {
+        let globals = globals_in(text).into_iter();
+        globals.map(|global| (key(&global.name), (global.place, key(&global.data_type))))
+    };
+    let (mut before, mut after) = (BTreeMap::new(), BTreeMap::new());
+    for (path, new) in files {
+        let source = path
+            .extension()
+            .is_some_and(|extension| extension.eq_ignore_ascii_case("st"));
+        if source {
+            before.extend(declared(&std::fs::read_to_string(path).unwrap_or_default()));
+            after.extend(declared(new.as_deref().unwrap_or_default()));
+        }
+    }
+    before != after
+}
+
 /// How two spellings of one name are compared.
-fn key(name: &str) -> String {
+pub(super) fn key(name: &str) -> String {
     name.trim().to_ascii_uppercase()
 }
 
@@ -267,21 +348,20 @@ fn key(name: &str) -> String {
 #[must_use]
 pub fn without_device(project: &Path) -> Vec<String> {
     std::fs::read_to_string(project.join(WITHOUT_DEVICE))
-        .map(|text| named_globals(&trust_syntax::parser::parse(&text).syntax()))
+        .map(|text| globals_in(&text))
         .unwrap_or_default()
         .into_iter()
-        .map(|(_, name, _)| name)
+        .map(|global| global.name)
         .collect()
 }
 
-fn globals(root: &SyntaxNode) -> impl Iterator<Item = (String, String)> {
-    named_globals(root)
-        .into_iter()
-        .map(|(key, _, data_type)| (key, data_type))
+/// The global variables that the source `text` declares.
+pub(super) fn globals_in(text: &str) -> Vec<Global> {
+    globals(&trust_syntax::parser::parse(text).syntax())
 }
 
-/// The global variables that `root` declares: how each compares, its name and its type as written.
-fn named_globals(root: &SyntaxNode) -> Vec<(String, String, String)> {
+/// The global variables that `root` declares.
+fn globals(root: &SyntaxNode) -> Vec<Global> {
     root.descendants()
         .filter(|node| {
             node.kind() == K::VarBlock
@@ -297,18 +377,26 @@ fn named_globals(root: &SyntaxNode) -> Vec<(String, String, String)> {
                 .find(|node| node.kind() == K::TypeRef)
                 .map(|node| written(&node))
                 .unwrap_or_default();
+            let place = declaration
+                .children_with_tokens()
+                .filter_map(|element| element.into_token())
+                .find(|token| token.kind() == K::DirectAddress)
+                .and_then(|token| IoAddress::parse(token.text()).ok());
             declaration
                 .children()
                 .filter(|node| node.kind() == K::Name)
-                .map(|name| written(&name))
-                .map(move |name| (key(&name), name, data_type.clone()))
+                .map(|name| Global {
+                    name: written(&name),
+                    place: place.clone(),
+                    data_type: data_type.clone(),
+                })
                 .collect::<Vec<_>>()
         })
         .collect()
 }
 
 /// The text of `node` as it is written, without the comments and blanks around it.
-fn written(node: &SyntaxNode) -> String {
+pub(super) fn written(node: &SyntaxNode) -> String {
     let tokens: Vec<_> = node
         .descendants_with_tokens()
         .filter_map(|element| element.into_token())

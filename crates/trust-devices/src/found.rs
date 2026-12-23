@@ -25,11 +25,13 @@ mod tests;
 
 use std::collections::BTreeMap;
 use std::net::IpAddr;
+use std::sync::OnceLock;
 
+use trust_runtime::control::host_board;
 use trust_runtime::search::{FoundDevice, Identity};
 
 use crate::inputs::Facts;
-use crate::topology::{Announced, AnnouncedRuntime, Topology};
+use crate::topology::{names_a_board, Announced, AnnouncedRuntime, Topology};
 use crate::view::status::RuntimeStatus;
 use crate::view::types::Computer;
 
@@ -54,12 +56,39 @@ pub(crate) struct Around {
     pub(crate) here: Vec<FoundDevice>,
     /// This computer's own addresses.
     pub(crate) own: Vec<IpAddr>,
+    /// What this computer is.
+    pub(crate) this_computer: ThisComputer,
     /// The search that the user started.
     pub(crate) asked: Option<Asked>,
     /// What the user chose about searching.
     pub(crate) choices: Choices,
     /// The cards in the order in which they were first shown, so that none moves under the pointer.
     pub(crate) order: Vec<String>,
+}
+
+/// What a computer is.
+#[derive(Debug, Clone, Default)]
+pub(crate) struct ThisComputer {
+    /// Its operating system, such as `linux`.
+    pub(crate) os: String,
+    /// Its processor, such as `aarch64`.
+    pub(crate) arch: String,
+    /// Its board or model, when that says anything.
+    pub(crate) board: Option<String>,
+}
+
+impl ThisComputer {
+    /// The computer that these tools run on, which needs no runtime on it that reports it. Its board stays the
+    /// same, so it is read once.
+    pub(crate) fn read() -> Self {
+        static BOARD: OnceLock<Option<String>> = OnceLock::new();
+        let board = BOARD.get_or_init(|| host_board().filter(|board| names_a_board(board)));
+        Self {
+            os: std::env::consts::OS.to_owned(),
+            arch: std::env::consts::ARCH.to_owned(),
+            board: board.clone(),
+        }
+    }
 }
 
 /// The search that the user started.
@@ -103,6 +132,12 @@ pub(crate) struct Canvas<'a> {
     pub(crate) computers: &'a [Computer],
 }
 
+/// The port of a web address such as `http://192.168.1.50:8080`.
+fn port_of(address: &str) -> Option<u16> {
+    let (_, port) = address.trim_end_matches('/').rsplit_once(':')?;
+    port.parse().ok()
+}
+
 impl Around {
     /// The runtimes that announce themselves, with what tells the ones that the canvas shows: `statuses`
     /// is what the runtime at each control endpoint answered.
@@ -129,6 +164,7 @@ impl Around {
                     name: thing::text(&runtime.name).unwrap_or_default(),
                     endpoint: runtime.control.clone(),
                     addresses: device.addresses.clone(),
+                    web: runtime.web.as_deref().and_then(port_of),
                 });
             }
         }

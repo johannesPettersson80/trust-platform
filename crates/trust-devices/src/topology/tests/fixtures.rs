@@ -161,7 +161,7 @@ pub(crate) fn fleet_topology() -> Value {
                     {
                         "id": "endpoint:runtime-a:mesh", "kind": "peer", "protocol": "mesh",
                         "name": "Mesh / Zenoh", "role": "peer", "health": "degraded",
-                        "detail": "One configured peer.", "owned": true, "supports_test": false,
+                        "detail": "The mesh does not run: zenoh session unavailable: Can not create a new TCP listener bound to 0.0.0.0:5200: [Address already in use (os error 98)]", "owned": true, "supports_test": false,
                     },
                 ],
             }],

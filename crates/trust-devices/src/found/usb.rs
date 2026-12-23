@@ -70,10 +70,17 @@ pub(super) fn installable(usb: &UsbIdentity) -> Option<&'static ChipFile> {
 }
 
 /// What the user should know of it before anything else.
-pub(super) fn note(usb: &UsbIdentity) -> Option<&'static str> {
+pub(super) fn note(usb: &UsbIdentity) -> Option<String> {
     match usb.role {
-        UsbRole::BootLoader if installable(usb).is_none() => Some(texts::NO_FIRMWARE_FOR_IT),
-        UsbRole::DebugProbe => Some(texts::PROBE_NOTE),
+        UsbRole::BootLoader | UsbRole::ChipController if installable(usb).is_none() => {
+            let models: Vec<&str> = chips::all()
+                .iter()
+                .filter(|chip| chips::installable(chip))
+                .map(|chip| chip.identity.model.as_str())
+                .collect();
+            Some(texts::no_firmware_for_it(&models))
+        }
+        UsbRole::DebugProbe => Some(texts::PROBE_NOTE.to_owned()),
         _ => None,
     }
 }

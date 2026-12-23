@@ -3,7 +3,12 @@
 
 use serde_json::{json, Value};
 
-use super::peers::{connection, endpoint_of, pairs, peer_view, plain, topology_of, value};
+use super::fixtures::{
+    answered, endpoint, host, keeps_control, report, runtime, runtime_named, status,
+};
+use super::peers::{connection, endpoint_of, pairs, peer_view, plain, topology_of, value, view_of};
+use crate::request::RunMode;
+use crate::targets::TargetOrigin;
 use crate::view::story;
 use crate::view::types::{Connection, DevicesView, Op, Tone};
 
@@ -149,6 +154,19 @@ fn a_refused_server_keeps_its_place() {
     assert_eq!(connection(&view, "press").id.as_str(), place("2"));
     let tank = connection(&view, "tank");
     assert_eq!(tank.state.word, "Check settings");
+    // The reason is a sentence: the panel has it, and the card would cut it off.
+    let problem = tank.inspector.problem.as_ref().expect("the reason");
+    assert!(problem.title.contains("not a node"), "{}", problem.title);
+    let card = runtime
+        .branches
+        .iter()
+        .flat_map(|branch| &branch.cards)
+        .find(|card| card.connection == tank.id)
+        .expect("its card");
+    assert_eq!(
+        (card.state.word.as_str(), card.note.as_deref()),
+        ("Check settings", None)
+    );
 }
 
 /// Specification 25 §5.13: the panel lists the variables with their values, and the one that has
@@ -211,8 +229,8 @@ fn a_lost_server_gives_its_reason_once() {
     assert_eq!(
         problem.text.as_deref(),
         Some(
-            "It may have restarted, or it serves no more connections at once. Line runtime tries it \
-             again by itself."
+            "It may have restarted, or it serves no more connections at once. truST tries again by \
+             itself."
         )
     );
     assert_eq!(
@@ -295,7 +313,7 @@ fn an_address_that_is_not_allowed_is_one_click_away() {
     let [allow] = here.fix.as_slice() else {
         panic!("one button: {here:?}");
     };
-    assert_eq!(allow.label, "Allow it");
+    assert_eq!(allow.label, "Allow");
     let Op::Rust { action, payload } = &allow.op else {
         panic!("an action of truST: {allow:?}");
     };
@@ -399,4 +417,92 @@ fn a_renamed_plc_is_followed() {
         "a server is found by its place"
     );
     assert_eq!(renamed(&runtime, "line"), None);
+}
+
+/// Specification 25 §5.9: "What only the project holds cannot be changed from here", and the variables of a
+/// client are declared there. This computer has not the project of `Line runtime`. Catches a button that
+/// opens a form whose `Save` is refused, and one that is missing without a word.
+#[test]
+fn without_its_project_a_client_says_where_it_is_set_up() {
+    let servers = [server("boiler", &[point_of("temperature")])];
+    let view = view(
+        json!({ "enabled": true, "connections": servers }),
+        "connected",
+        None,
+    );
+    let panel = &connection(&view, "boiler").inspector;
+    let mut grey = Vec::new();
+    for action in panel.primary.iter().chain(&panel.secondary) {
+        if action.id == "test" {
+            assert!(action.enabled, "a test changes nothing: {action:?}");
+            continue;
+        }
+        assert!(!action.enabled, "{action:?}");
+        assert_eq!(
+            action.reason.as_deref(),
+            Some(
+                "The project of the runtime Line runtime is not on this computer. Open its project to change \
+                 its settings."
+            )
+        );
+        grey.push(action.label.as_str());
+    }
+    grey.sort_unstable();
+    assert_eq!(
+        grey,
+        [
+            "Choose variables",
+            "Remove from the project",
+            "Settings",
+            "Turn off"
+        ]
+    );
+}
+
+/// Specification 25 §5.2: "A chip gets its devices with its program", so everything that a chip has is set up in
+/// its project, its pins too. Catches a button that opens a form whose `Save` the chip cannot take.
+#[test]
+fn a_chip_without_its_project_says_where_its_devices_are_set_up() {
+    let mut pins = endpoint("chip", "gpio", "GPIO", "connected");
+    pins["params"] = json!({ "inputs": [{ "address": "%IX0.0", "line": 9 }], "outputs": [] });
+    // Only a Modbus device and an MQTT broker can be tested there (specification 11, fleet topology).
+    pins["supports_test"] = json!(false);
+    let mut chip = status("running", "admin");
+    chip["platform"] = json!("esp32c6");
+    let node = runtime("chip", "Conveyor node", "connected", vec![pins]);
+    let chip = answered(
+        TargetOrigin::Configured,
+        "tcp://192.168.10.50:5680",
+        None,
+        keeps_control(chip),
+        report("host:chip", "conveyor", &["192.168.10.50"], vec![node]),
+    );
+    let view = view_of(vec![chip], host(RunMode::Online, ""), plain());
+    let panel = &shown_on(&view, "Conveyor node", "gpio").inspector;
+    let mut grey: Vec<&str> = panel
+        .primary
+        .iter()
+        .chain(&panel.secondary)
+        .map(|action| {
+            assert!(!action.enabled, "{action:?}");
+            assert_eq!(
+                action.reason.as_deref(),
+                Some(
+                    "The project of the runtime Conveyor node is not on this computer. Open its project to \
+                     change its settings."
+                )
+            );
+            action.label.as_str()
+        })
+        .collect();
+    grey.sort_unstable();
+    assert_eq!(grey, ["Remove from the project", "Settings", "Turn off"]);
+}
+
+/// The connection of `protocol` on the runtime called `runtime`.
+fn shown_on<'a>(view: &'a DevicesView, runtime: &str, protocol: &str) -> &'a Connection {
+    let mut connections = runtime_named(view, runtime).connections.iter();
+    connections
+        .find(|connection| connection.protocol == protocol)
+        .unwrap_or_else(|| panic!("a {protocol} connection on {runtime}"))
 }

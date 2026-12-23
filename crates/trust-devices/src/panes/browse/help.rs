@@ -6,7 +6,9 @@ use serde_json::{json, Value};
 use super::{read_again, Browse, PANE};
 use crate::browse::{route, server, twincat, BrowsedError};
 use crate::texts::browse as texts;
-use crate::view::types::{Action, Emphasis, ErrorBox, HostEffect, LoginField, Op, RouteHelp, UiOp};
+use crate::view::types::{
+    Action, Emphasis, ErrorBox, HostEffect, LoginField, Op, RouteHelp, Row, UiOp,
+};
 
 /// Nobody could be asked, or the answer made no sense.
 pub(super) fn failed(data: &Browse<'_>, port: u16, message: &str) -> ErrorBox {
@@ -141,8 +143,8 @@ fn followed(data: &Browse<'_>, port: u16, id: &str, label: &str, first: Op) -> A
     }
 }
 
-/// A controller that does not know this computer: its administrator signs in once and the route is
-/// there, or takes the files that create it.
+/// A controller that does not know the computer that runs the program: its administrator signs in once
+/// and the route is there, or takes the files that create it.
 pub(super) fn route(data: &Browse<'_>, port: u16, plan: Option<&Value>) -> RouteHelp {
     let said = |key: &str| plan.and_then(|plan| plan.get(key));
     let create = (|| {
@@ -170,8 +172,32 @@ pub(super) fn route(data: &Browse<'_>, port: u16, plan: Option<&Value>) -> Route
             first,
         ))
     })();
+    let runtime = &data.resolved.runtime_name;
+    let end = |label: &str, key: &str| {
+        let end = said(key)?;
+        let part = |key: &str| end.get(key)?.as_str().filter(|part| !part.is_empty());
+        let parts = [part("ip").or_else(|| part("chosen_ip")), part("ams_net_id")];
+        let value: Vec<&str> = parts.into_iter().flatten().collect();
+        let mut letters = label.chars();
+        let first = letters.next()?.to_uppercase();
+        (!value.is_empty()).then(|| Row {
+            label: first.chain(letters).collect(),
+            value: value.join(" · "),
+            tone: None,
+            wide: true,
+            copy: None,
+            link: None,
+        })
+    };
     RouteHelp {
-        title: texts::ROUTE_TITLE.to_owned(),
+        title: texts::no_route(runtime),
+        ends: [
+            end(texts::CONTROLLER, "target"),
+            end(&texts::computer_of(runtime), "local"),
+        ]
+        .into_iter()
+        .flatten()
+        .collect(),
         text: if create.is_some() {
             texts::ROUTE_HELP
         } else {

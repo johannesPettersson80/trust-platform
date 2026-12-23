@@ -28,6 +28,53 @@ impl CompiledRuntime {
         self.start_s7_client(project)
     }
 
+    /// Checks that this program has every global that the clients of `project` read and write, each with a
+    /// type that fits, as [`Self::start_project_clients`] binds them, and starts none of them: a program
+    /// is installed only with clients that it can run with (specification 34 §11.2).
+    ///
+    /// # Errors
+    ///
+    /// [`RuntimeError::InvalidConfig`] for the first point that the program does not hold or whose type
+    /// does not fit, and for a client that this build does not have.
+    pub fn check_project_clients(&self, project: &RuntimeBundle) -> Result<(), RuntimeError> {
+        let runtime = &project.runtime;
+        #[cfg(not(feature = "ads-wire"))]
+        in_this_build(!runtime.ads.enabled, "runtime.ads", "ads-wire")?;
+        #[cfg(not(feature = "opcua-wire"))]
+        in_this_build(
+            !runtime.opcua_client.enabled,
+            "runtime.opcua_client",
+            "opcua-wire",
+        )?;
+        if runtime.ads.enabled {
+            let config = loaded(project.ads.as_ref(), "runtime.ads", "ADS client")?;
+            for connection in &config.connections {
+                crate::ads::resolve_compiled_bindings(self, connection)
+                    .map_err(|error| refused("ADS connection", &connection.route.name, &error))?;
+            }
+        }
+        if runtime.enip.enabled {
+            let config = loaded(project.enip.as_ref(), "runtime.enip", "EtherNet/IP")?;
+            for connection in &config.connections {
+                crate::enip::resolve(self, &connection.points)
+                    .map_err(|why| refused("EtherNet/IP connection", &connection.name, &why))?;
+            }
+        }
+        if runtime.opcua_client.enabled {
+            let config = project.opcua_client.as_ref();
+            for connection in &loaded(config, "runtime.opcua_client", "OPC UA client")?.connections
+            {
+                crate::opcua::resolve_compiled_opcua_client_bindings(self, connection)?;
+            }
+        }
+        if runtime.s7.enabled {
+            for connection in &loaded(project.s7.as_ref(), "runtime.s7", "S7")?.connections {
+                crate::s7::resolve_bindings(self, connection)?;
+            }
+        }
+        Ok(())
+    }
+
     #[cfg(feature = "ads-wire")]
     fn start_ads_client(&mut self, project: &RuntimeBundle) -> Result<(), RuntimeError> {
         self.start_ads_client_with(project, |connection| {
@@ -149,6 +196,11 @@ fn loaded<'a, T>(config: Option<&'a T>, section: &str, what: &str) -> Result<&'a
             format!("{section}.enabled=true but no {what} config was loaded").into(),
         )
     })
+}
+
+/// The refusal of the connection `name`, whose points do not fit the program.
+fn refused(what: &str, name: &str, why: &dyn std::fmt::Display) -> RuntimeError {
+    RuntimeError::InvalidConfig(format!("{what} '{name}': {why}").into())
 }
 
 /// Refuses a client that `section` turns on in a build without `feature`.

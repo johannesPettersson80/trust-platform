@@ -2,10 +2,15 @@
 //! its runtime runs: a device of a stopped runtime is not connected, whatever its settings say,
 //! and a connection that a running runtime does not use yet says exactly that.
 
+use serde_json::Value;
+
 use super::health::{draft_like, tone_of};
 use super::types::{Pill, Tone};
 use crate::texts::states as texts;
 use crate::topology;
+
+/// The port of a fieldbus that the runtime makes up (specification 11 §6.5).
+pub(crate) const MADE_UP: &str = "mock";
 
 /// The protocols by which others reach a runtime, or that it runs for itself.
 const SERVICES: [&str; 11] = [
@@ -22,8 +27,14 @@ const SERVICES: [&str; 11] = [
     "tcp_server",
 ];
 
-/// The protocols whose signals are on the runtime's own computer or in the runtime itself.
-const LOCAL: [&str; 6] = ["simulated", "loopback", "gpio", "analog", "pwm", "counter"];
+/// The protocols whose signals are on the board that the runtime runs on, or in the runtime itself.
+const BUILT_IN: [&str; 6] = ["simulated", "loopback", "gpio", "analog", "pwm", "counter"];
+
+/// Whether the signals of `protocol` belong to the runtime itself, so that they stand on its card and
+/// no line leads to them.
+pub(crate) fn is_built_in(protocol: &str) -> bool {
+    BUILT_IN.contains(&protocol)
+}
 
 /// Whether others reach the runtime by `protocol`, or the runtime runs it for itself.
 pub(crate) fn is_service(protocol: &str) -> bool {
@@ -47,23 +58,46 @@ pub(crate) struct Reported<'a> {
     pub(crate) health: &'a str,
     /// Whether the runtime runs, when that is known.
     pub(crate) runs: Option<bool>,
+    /// Whether the runtime itself says nothing here: it does not answer, only announces itself or asks
+    /// for its token. What another runtime says of its devices proves nothing.
+    pub(crate) silent: bool,
     /// Whether the runtime is the simulator.
     pub(crate) simulator: bool,
     /// Whether what is wrong with it is that the device cannot be reached or does not answer.
     pub(crate) lost: bool,
 }
 
-/// Whether the runtime of a connection leaves it out also while it runs: the simulator connects
-/// what the project connects, and it runs none of the services by which others reach a runtime
-/// (specification 13). What the program itself serves with a socket block is the program's.
+/// Whether the runtime of a connection leaves it out also while it runs.
 pub(crate) fn left_out(reported: Reported<'_>) -> bool {
-    reported.simulator && reported.protocol != "tcp_server" && is_service(reported.protocol)
+    reported.simulator && is_not_simulated(reported.protocol)
 }
+
+/// Whether the simulator leaves `protocol` out: it connects what the project connects, and it runs
+/// none of the services by which others reach a runtime (specification 13). What the program itself
+/// serves with a socket block is the program's.
+pub(crate) fn is_not_simulated(protocol: &str) -> bool {
+    protocol != "tcp_server" && is_service(protocol)
+}
+
+/// Whether a service with this state works for others, or should: the rest is only listed.
+pub(crate) fn is_on(state: &Pill) -> bool {
+    const OFF: [&str; 4] = [
+        texts::OFF,
+        texts::TURNED_OFF,
+        texts::NOT_SET_UP,
+        texts::NOT_IN_BUILD,
+    ];
+    !OFF.contains(&state.word.as_str())
+}
+
+/// What the project's files say of a connection, whether or not its runtime answers.
+const IN_THE_FILES: [&str; 4] = ["disabled", "not_configured", "not_in_build", "refused"];
 
 /// The state of a connection.
 pub(crate) fn connection(reported: Reported<'_>) -> Pill {
     let health = reported.health.trim().to_ascii_lowercase();
     let service = is_service(reported.protocol);
+    let switched = service || is_built_in(reported.protocol);
     let quiet = |word: &str| Pill {
         word: word.to_owned(),
         tone: Tone::Neutral,
@@ -72,8 +106,11 @@ pub(crate) fn connection(reported: Reported<'_>) -> Pill {
     if reported.role == "draft" {
         return Pill {
             tone: Tone::Muted,
-            ..quiet(texts::NOT_FINISHED)
+            ..quiet(texts::NOT_SET_UP)
         };
+    }
+    if reported.silent && !IN_THE_FILES.contains(&health.as_str()) {
+        return quiet(texts::RUNTIME_NOT_REACHABLE);
     }
     match health.as_str() {
         "disabled" => quiet(texts::TURNED_OFF),
@@ -83,10 +120,10 @@ pub(crate) fn connection(reported: Reported<'_>) -> Pill {
         "configured_policy" | "configured" | "stopped" | "pending" | "unknown" | ""
             if reported.runs != Some(true) || left_out(reported) =>
         {
-            quiet(match reported.protocol {
-                _ if service => texts::OFF,
-                protocol if LOCAL.contains(&protocol) => texts::NOT_RUNNING,
-                _ => texts::NOT_CONNECTED,
+            quiet(if switched {
+                texts::OFF
+            } else {
+                texts::NOT_CONNECTED
             })
         }
         "configured_policy" | "configured" => quiet(match reported.protocol {
@@ -99,7 +136,12 @@ pub(crate) fn connection(reported: Reported<'_>) -> Pill {
         "connecting" if service => quiet(texts::NO_CLIENT_YET),
         "connecting" => quiet(texts::CONNECTING),
         "connected" => Pill {
-            word: if service { texts::ON } else { texts::CONNECTED }.to_owned(),
+            word: if switched {
+                texts::ON
+            } else {
+                texts::CONNECTED
+            }
+            .to_owned(),
             tone: Tone::Ok,
             live: !draft_like(reported.protocol, reported.role, &health),
         },
@@ -148,9 +190,21 @@ pub(crate) fn is_unused(reported: Reported<'_>) -> bool {
     connection(reported).word == texts::NOT_USED_YET
 }
 
+/// Whether a connection with these settings leads to no hardware: a fieldbus that the runtime makes up,
+/// to try a program without one.
+pub(crate) fn is_made_up(protocol: &str, params: Option<&Value>) -> bool {
+    let adapter = params.and_then(|params| params.get("adapter")?.as_str());
+    protocol == "ethercat" && adapter.is_some_and(|adapter| adapter.trim() == MADE_UP)
+}
+
+/// Whether a connection reaches a real device over a cable or a network.
+pub(crate) fn is_real(protocol: &str, params: Option<&Value>) -> bool {
+    !is_built_in(protocol) && !is_service(protocol) && !is_made_up(protocol, params)
+}
+
 /// Whether the signals of `protocol` are its own channels or messages, chosen in its settings.
 pub(crate) fn has_channels(protocol: &str) -> bool {
-    LOCAL.contains(&protocol) || protocol == "can"
+    is_built_in(protocol) || protocol == "can"
 }
 
 /// Whether the running runtime has the connection's settings but does not use them yet.

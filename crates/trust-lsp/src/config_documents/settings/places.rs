@@ -5,9 +5,10 @@
 use serde::Serialize;
 use trust_devices::panes::forms::{Catalog, CatalogProtocol};
 use trust_devices::settings::{self, SettingsOwner, SettingsScope};
+use trust_runtime::bundle_builder::io_variables::{file_devices, names_in_the_program};
 
 use super::documents::Document;
-use super::tree::{self, Node};
+use super::tree::{self, Node, Subject};
 
 /// Settings that stand together under one title.
 #[derive(Debug, Clone, Serialize)]
@@ -63,7 +64,9 @@ const fn place(
     }
 }
 
-const RUNTIME: &str = "runtime.toml";
+pub(super) const RUNTIME: &str = "runtime.toml";
+/// The one table of a section that holds everything of its file.
+const WHOLE_FILE: &[&str] = &[""];
 
 /// The sections of a runtime, in the order that a user meets them.
 const RUNTIME_PLACES: [Place; 28] = [
@@ -160,15 +163,15 @@ const RUNTIME_PLACES: [Place; 28] = [
     ),
     place(
         CLIENTS,
-        "ADS client",
+        "Beckhoff TwinCAT",
         "Reads and writes variables of TwinCAT PLCs.",
         RUNTIME,
         &["runtime.ads"],
     ),
     place(
         CLIENTS,
-        "OPC UA client",
-        "Reads and writes variables of other OPC UA servers.",
+        "OPC UA servers",
+        "Reads and writes variables of machines that offer them over OPC UA.",
         RUNTIME,
         &["runtime.opcua_client"],
     ),
@@ -181,8 +184,8 @@ const RUNTIME_PLACES: [Place; 28] = [
     ),
     place(
         CLIENTS,
-        "EtherNet/IP",
-        "Reads and writes tags of Logix controllers.",
+        "Rockwell Logix",
+        "Reads and writes variables of Logix controllers.",
         RUNTIME,
         &["runtime.enip"],
     ),
@@ -195,15 +198,15 @@ const RUNTIME_PLACES: [Place; 28] = [
     ),
     place(
         CLIENTS,
-        "Mesh",
-        "Shares variables with other truST runtimes.",
+        "Other truST runtimes",
+        "Shares variables with them.",
         RUNTIME,
         &["runtime.mesh"],
     ),
     place(
         CLIENTS,
-        "Runtime cloud",
-        "Rules for runtimes at different sites.",
+        "Runtimes at other sites",
+        "What they may read and change here.",
         RUNTIME,
         &["runtime.cloud"],
     ),
@@ -258,8 +261,8 @@ const RUNTIME_PLACES: [Place; 28] = [
     ),
     place(
         SIMULATION,
-        "Physics",
-        "Joints and motors with a physical model.",
+        "Joints",
+        "Robot joints and motors that move in the simulation.",
         "simulation.toml",
         &["physics"],
     ),
@@ -314,14 +317,14 @@ const PROJECT_PLACES: [Place; 12] = [
     place(
         "Runtimes and devices",
         "Runtimes on this computer",
-        "The runtimes that truST starts and stops here.",
+        "Those that truST starts and stops here. The canvas adds and removes them for you.",
         "fleet.toml",
         &["runtime"],
     ),
     place(
         "Runtimes and devices",
         "Computers",
-        "The computers that you put on the canvas beside this one.",
+        "Those that you put on the canvas beside this one. The canvas adds and removes them for you.",
         ".trust-runtime/devices.toml",
         &["computers"],
     ),
@@ -344,16 +347,7 @@ const PROJECT_PLACES: [Place; 12] = [
         "Operator display",
         "The size, the colours and the first page of the display.",
         "hmi/screen.toml",
-        &[
-            "size",
-            "start_page",
-            "theme",
-            "symbols",
-            "colors",
-            "top_bar",
-            "navigation",
-            "languages",
-        ],
+        WHOLE_FILE,
     ),
     place(
         "Delivery",
@@ -423,7 +417,9 @@ pub(super) fn documents(scope: &SettingsScope) -> Vec<&'static str> {
         SettingsOwner::Chip { .. } => Vec::new(),
         SettingsOwner::Runtime => {
             let mut files = vec!["runtime.toml", "io.toml"];
-            if scope.simulator || scope.folder.join("simulation.toml").exists() {
+            // A copy of the project on another device has nothing of what simulates here.
+            let simulates = !scope.in_use.has_a_copy();
+            if simulates && (scope.simulator || scope.folder.join("simulation.toml").exists()) {
                 files.push("simulation.toml");
             }
             files
@@ -448,18 +444,22 @@ pub(super) fn sections(scope: &SettingsScope, documents: &[Document]) -> Vec<Sec
         } => documents
             .iter()
             .map(|document| {
-                let mut nodes = tree::below(
-                    &document.rows(),
-                    &own_table(document, protocol, table),
-                    scope
-                        .catalog
-                        .as_ref()
-                        .and_then(|catalog| catalog.protocol(protocol)),
-                );
+                let table = own_table(document, protocol, table);
+                // A service of the runtime is a section of its file, and its words are there.
+                let service = document.name == RUNTIME;
+                let called = called_in_the_program(scope, document, protocol, &table);
+                let subject = Subject {
+                    of: if service { RUNTIME } else { protocol },
+                    skip: if service { 0 } else { table.len() },
+                    form: super::own_form(scope),
+                    called: &called,
+                };
+                let mut nodes = tree::below(&document.rows(), &table, subject);
                 // The table of a single driver also holds what belongs to every driver.
                 nodes.retain(|node| {
                     !node.key.starts_with("io.safe_state") && node.key != "io.drivers"
                 });
+                tree::keep_in_sight(&mut nodes);
                 Section {
                     id: protocol.clone(),
                     group: "",
@@ -475,6 +475,23 @@ pub(super) fn sections(scope: &SettingsScope, documents: &[Document]) -> Vec<Sec
         SettingsOwner::Chip { .. } => placed(&CHIP_PLACES, documents, None),
         SettingsOwner::Project => placed(&PROJECT_PLACES, documents, None),
     }
+}
+
+/// What the program calls the values of the Modbus device at `table` of `document` that have no name in the file.
+fn called_in_the_program(
+    scope: &SettingsScope,
+    document: &Document,
+    protocol: &str,
+    table: &[String],
+) -> Vec<(&'static str, usize, String)> {
+    if protocol != "modbus_tcp" {
+        return Vec::new();
+    }
+    let index = table.last().and_then(|key| key.parse().ok()).unwrap_or(0);
+    let device = file_devices(document.text()).into_iter().nth(index);
+    device.map_or_else(Vec::new, |device| {
+        names_in_the_program(&scope.folder, &device.params)
+    })
 }
 
 /// The table of a connection in `document`. A project with one driver may write it without a list,
@@ -559,8 +576,24 @@ fn placed(places: &[Place], documents: &[Document], catalog: Option<&Catalog>) -
     let mut others = Vec::new();
     for document in documents {
         let rows = document.rows();
-        let path = |table: &str| table.split('.').map(str::to_owned).collect::<Vec<_>>();
+        let rows: Vec<_> = rows
+            .into_iter()
+            .filter(|row| !is_elsewhere(document.name, &row.key))
+            .collect();
+        let path = |table: &str| {
+            table
+                .split('.')
+                .filter(|key| !key.is_empty())
+                .map(str::to_owned)
+                .collect::<Vec<_>>()
+        };
         let mut placed = Vec::new();
+        let of_file = Subject {
+            of: document.name,
+            skip: 0,
+            form: None,
+            called: &[],
+        };
         for (index, place) in places.iter().enumerate() {
             if place.document != document.name {
                 continue;
@@ -568,12 +601,17 @@ fn placed(places: &[Place], documents: &[Document], catalog: Option<&Catalog>) -
             let mut nodes = Vec::new();
             for name in place.tables {
                 let table = path(name);
-                nodes.extend(tree::below(&rows, &table, form(catalog, name)));
+                let subject = Subject {
+                    form: form(catalog, name),
+                    ..of_file
+                };
+                nodes.extend(tree::below(&rows, &table, subject));
                 placed.push(table);
             }
             if nodes.is_empty() {
                 continue;
             }
+            tree::keep_in_sight(&mut nodes);
             sections.push((
                 index,
                 Section {
@@ -592,9 +630,10 @@ fn placed(places: &[Place], documents: &[Document], catalog: Option<&Catalog>) -
         let left: Vec<_> = rows
             .into_iter()
             .filter(|row| !placed.iter().any(|table| row.path.starts_with(table)))
-            .filter(|row| !is_elsewhere(document.name, &row.key))
             .collect();
         if !left.is_empty() {
+            let mut nodes = tree::below(&left, &[], of_file);
+            tree::keep_in_sight(&mut nodes);
             others.push(Section {
                 id: format!("{}:other", document.name),
                 group: "Other settings",
@@ -602,7 +641,7 @@ fn placed(places: &[Place], documents: &[Document], catalog: Option<&Catalog>) -
                 help: "",
                 summary: None,
                 document: document.name,
-                nodes: tree::below(&left, &[], None),
+                nodes,
             });
         }
     }

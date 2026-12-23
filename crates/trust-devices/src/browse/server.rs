@@ -4,6 +4,7 @@
 //! added. The login never returns to the webview.
 
 use serde_json::{json, Map, Value};
+use trust_runtime::ads::canonicalize_ams_net_id;
 use trust_runtime::control::offline_comm_discover_json;
 
 use super::cache::Login;
@@ -39,29 +40,47 @@ pub(crate) fn typed(session: &Session, request: &ActRequest) -> ActReply {
         .map(str::trim)
         .unwrap_or_default();
     if address.is_empty() {
-        return refused(&pane, texts::ENTER_ADDRESS.to_owned());
+        return refused(&pane, &[("address", texts::ENTER_ADDRESS)]);
     }
+    let net_id = twincat::text(&request.values, &["ams_net_id"]);
+    let known = match net_id.map(canonicalize_ams_net_id) {
+        Some(None) => return refused(&pane, &[("ams_net_id", texts::NET_ID_FORM)]),
+        Some(Some(id)) => Some(json!({ "host": address, "target_net_id": id })),
+        None => None,
+    };
     let target = match write::target(session, request) {
         Ok(target) => target,
         Err(message) => return actions::error(&pane, &message),
     };
-    let question = json!({
-        "protocol": protocol,
-        "scope": { "host": address, "timeout_ms": TIMEOUT_MS },
-    });
-    let answer = match write::asker(target.runtime) {
-        None => return actions::error(&pane, texts::NOT_BROWSED),
-        Some(Asker::Here(_)) => offline_comm_discover_json(question),
-        Some(Asker::Runtime(endpoint)) => {
-            write::send_control(request, &endpoint, "comm.discover", &question)
-        }
+    let Some(asker) = write::asker(target.runtime) else {
+        return actions::error(&pane, texts::NOT_BROWSED);
     };
-    let answer = match answer {
-        Ok(answer) => answer,
-        Err(reason) => return refused(&pane, reason),
-    };
-    let Some((name, params)) = best(&answer) else {
-        return refused(&pane, texts::no_server(&protocol, address));
+    let (name, params) = if let Some(known) = known {
+        (texts::ADS_DEVICE.to_owned(), known)
+    } else {
+        let question = json!({
+            "protocol": protocol,
+            "scope": { "host": address, "timeout_ms": TIMEOUT_MS },
+        });
+        let answer = match asker {
+            Asker::Here(_) => offline_comm_discover_json(question),
+            Asker::Runtime(endpoint) => {
+                write::send_control(request, &endpoint, "comm.discover", &question)
+            }
+        };
+        let answer = match answer {
+            Ok(answer) => answer,
+            Err(reason) => return refused(&pane, &[("address", &reason)]),
+        };
+        let Some(found) = best(&answer) else {
+            let nobody = texts::no_server(&protocol, address);
+            let mut wrong = vec![("address", nobody.as_str())];
+            if protocol == "ads" {
+                wrong.push(("ams_net_id", texts::ENTER_NET_ID));
+            }
+            return refused(&pane, &wrong);
+        };
+        found
     };
     let mut reply = actions::reply(true, None, Vec::new(), true, Refresh::None);
     let found = Found {
@@ -122,13 +141,14 @@ pub(super) fn login(
     }
 }
 
-/// What the user typed cannot be used, beside its field.
-fn refused(pane: &str, message: String) -> ActReply {
-    let mut notice = actions::notice(Tone::Error, pane, message.clone());
-    notice.field_errors = vec![FieldError {
-        field: "address".to_owned(),
-        message,
-    }];
+/// What the user typed cannot be used: why, beside each field that it concerns.
+fn refused(pane: &str, wrong: &[(&str, &str)]) -> ActReply {
+    let mut notice = actions::notice(Tone::Error, pane, wrong[0].1);
+    let fields = wrong.iter().map(|(field, message)| FieldError {
+        field: (*field).to_owned(),
+        message: (*message).to_owned(),
+    });
+    notice.field_errors = fields.collect();
     actions::reply(false, Some(notice), Vec::new(), false, Refresh::None)
 }
 

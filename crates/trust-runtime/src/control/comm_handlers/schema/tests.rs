@@ -109,7 +109,7 @@ fn schema_v4_exposes_categories_config_homes_and_ads_protocols_without_profiles(
         ),
         (
             "opcua_client",
-            Some("OPC UA client"),
+            Some("OPC UA server"),
             "peer_link",
             "opcua_client.toml",
         ),
@@ -173,15 +173,17 @@ fn schema_fields_are_called_by_what_they_set() {
     let protocols = catalog();
     for (id, field, label) in [
         // The patterns match globals and program variables, so the field is no list of globals.
-        ("opcua", "expose", "Published variables"),
+        ("opcua", "expose", "Variables"),
+        ("ads_server", "expose", "Variables"),
+        ("modbus_tcp", "on_error", "When it fails"),
         ("ads", "worker_tick_interval_ms", "Works every (ms)"),
         ("runtime_cloud", "wan_allow_write", "Allowed WAN writes"),
-        ("openot", "path", "Evidence file"),
-        ("openot", "capacity", "Ring size (bytes)"),
+        ("openot", "path", "File for the collector"),
+        ("openot", "capacity", "Size of the file (bytes)"),
         (
             "realtime_t0",
             "require_preempt_rt_kernel",
-            "Require real-time kernel",
+            "Needs a real-time kernel",
         ),
     ] {
         let field = field_by_id(by_id(&protocols, id), field);
@@ -191,7 +193,7 @@ fn schema_fields_are_called_by_what_they_set() {
         text(field_by_id(by_id(&protocols, "opcua"), "expose"), "help"),
         Some(
             "Names such as TankLevel or Main.Speed, or a pattern such as Main.*. With none, \
-             every variable is published."
+             every variable can be read."
         )
     );
     let interval = field_by_id(by_id(&protocols, "ads"), "worker_tick_interval_ms");

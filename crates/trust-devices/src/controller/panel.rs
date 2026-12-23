@@ -3,6 +3,7 @@
 
 use serde_json::{json, Value};
 
+use super::download::Devices;
 use super::{
     debug, download, online_change, restart, start, stop, Control, Facts, Gate, Installed, Owner,
     Phase, Process, TargetKind,
@@ -46,6 +47,7 @@ pub(crate) fn program_bar(name: &str, status: &RuntimeStatus) -> ProgramBar {
         saved_change: false,
         project: "",
         unsaved: 0,
+        devices: Devices::default(),
         gate: Gate::default(),
         absent: None,
         failure: None,

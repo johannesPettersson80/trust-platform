@@ -14,8 +14,9 @@ use crate::fake_runtime::{FakeRuntime, Reply, Script};
 use crate::gather::{LiveData, ProjectInputs, Reach, TargetReport};
 use crate::request::{ActOp, ActRequest, HostFacts, RunMode, Token};
 use crate::session::Sessions;
+use crate::settings::IntoCopy;
 use crate::targets::{Target, TargetOrigin};
-use crate::test_project::TempFolder;
+use crate::test_project::{runtime_toml, TempFolder};
 use crate::view::tests::fixtures as fx;
 use crate::view::types::{
     Connection, DevicesView, FieldError, HostEffect, ItemId, Op, Refresh, Runtime, Tone,
@@ -203,10 +204,10 @@ pub(super) fn topology_of(host: &str, runtime_id: &str, name: &str) -> Value {
 fn served_catalog() -> Value {
     json!({
         "protocols": [{
-            "id": "modbus_tcp",
-            "title": "Modbus TCP (served)",
+            "id": "mqtt",
+            "title": "MQTT (served)",
             "supports_test": true,
-            "fields": [{ "id": "address", "type": "string", "label": "Address" }],
+            "fields": [{ "id": "broker", "type": "string", "label": "Address" }],
         }],
     })
 }
@@ -309,12 +310,11 @@ fn save_writes_the_project_and_selects_what_it_wrote() {
     assert!(io.contains("10.0.0.9:502"), "{io}");
 }
 
-/// The changes that `runtime` was asked to store, without the questions that change nothing.
+/// The changes that `runtime` was asked to store.
 fn stored(runtime: &FakeRuntime) -> Vec<Value> {
     applied(runtime)
         .into_iter()
         .map(|request| request["params"].clone())
-        .filter(|change| change["dry_run"] != json!(true))
         .collect()
 }
 
@@ -354,7 +354,7 @@ fn a_run_target_with_its_own_copy_of_the_project_stores_the_change_too() {
         (notice.tone, notice.detail.as_deref()),
         (
             Tone::Ok,
-            Some("line uses a saved change the next time it starts.")
+            Some("The runtime line uses a saved change the next time it starts.")
         )
     );
     let io = std::fs::read_to_string(project.join("io.toml")).expect("the io.toml was written");
@@ -374,19 +374,57 @@ fn a_run_target_with_its_own_copy_of_the_project_stores_the_change_too() {
     );
 }
 
+/// Specification 25 §5.9: what the settings of a connection saved in the project is stored in the copy of the
+/// run target too. The change names what the user saw, and what the files hold now. Catches a restart that
+/// is offered although the run target never got the change, and one that overwrites what somebody else
+/// changed there.
+#[test]
+fn what_the_settings_saved_reaches_the_copy_of_the_run_target() {
+    let project = TempFolder::new("save-settings");
+    let coupler = |unit: u8| {
+        format!(
+            "[[io.drivers]]\nname = \"modbus-tcp\"\nparams = {{ address = \"10.0.0.5:502\", unit_id = \
+             {unit} }}\n"
+        )
+    };
+    let settings = runtime_toml("line", "unix:///tmp/trust-runtime-line.sock", None);
+    project.write("runtime.toml", &settings);
+    project.write("io.toml", &coupler(2));
+    let runtime = FakeRuntime::start(script(topology_of("host:line-pc", "line", "line")));
+    let (mut panel, view) = seen_in(
+        &project,
+        Some(configured_topology(false)),
+        vec![project_target(&runtime)],
+    );
+    let session = panel.session("dc-test", Instant::now());
+    let coupled = named(&view, "line").connections[0].id.as_str();
+    project.write("io.toml", &coupler(9));
+
+    let change = IntoCopy::of(session, coupled).expect("a copy that takes changes");
+    assert!(change.store(coupled, &HostFacts::default()));
+
+    let sent = stored(&runtime);
+    assert_eq!(sent.len(), 1, "{sent:?}");
+    assert_eq!(sent[0]["action"], json!("edit"));
+    assert_eq!(sent[0]["instance_id"], json!("modbus_tcp:0"));
+    let unit = |params: &str| sent[0][params]["unit_id"].clone();
+    assert_eq!(
+        (unit("expected_params"), unit("params")),
+        (json!(2), json!(9))
+    );
+}
+
 #[test]
 fn a_run_target_that_runs_from_the_projects_files_is_written_once() {
     // Specification 25 §5.14: a runtime started from the project's own folder has the change as
-    // soon as the project has it. A wrong implementation adds the connection a second time.
+    // soon as the project has it. It notes there where it listens. A wrong implementation adds the
+    // connection a second time.
     let project = TempFolder::new("save-once");
-    let answer = json!({
-        "protocol": "modbus_tcp", "action": "add", "applied": false, "field_errors": [],
-        "config_path": project.join("io.toml"), "message": "Configuration validated.",
-    });
-    let runtime = FakeRuntime::start(
-        script(topology_of("host:line-pc", "line", "line"))
-            .answer("comm.apply", Reply::Result(answer)),
-    );
+    let runtime = FakeRuntime::start(script(topology_of("host:line-pc", "line", "line")));
+    let note = json!({ "schema_version": 1, "endpoint": runtime.endpoint, "pid": 1 });
+    let file = trust_runtime_client::project_files::endpoint_file_path(&project.path);
+    std::fs::create_dir_all(file.parent().expect("a folder")).expect("the folder");
+    std::fs::write(file, note.to_string()).expect("the note");
 
     let reply = save_on_the_run_target(&project, &runtime);
 
@@ -402,11 +440,11 @@ fn a_run_target_that_runs_from_the_projects_files_is_written_once() {
 
 #[test]
 fn a_run_target_that_refuses_the_change_keeps_its_own_and_says_so() {
-    // Specification 25 §5.14: the project has the change, and the user learns that the runtime does
-    // not and what brings it there. A wrong implementation reports a plain success, or a failure
-    // although the project was written.
+    // Specification 25 §5.9: the project has the change, and what a run target did not store it gets with
+    // the next download. A wrong implementation offers a restart, which changes nothing there, or
+    // reports a failure although the project was written.
     let project = TempFolder::new("save-refused");
-    let refusal = "This connection changed since it was shown; open it again.";
+    let refusal = "It changed since you opened it. Open it again.";
     let runtime = FakeRuntime::start(script(topology_of("host:line-pc", "line", "line")).answer(
         "comm.apply",
         Reply::Result(json!({
@@ -421,12 +459,11 @@ fn a_run_target_that_refuses_the_change_keeps_its_own_and_says_so() {
     assert!(reply.ok, "{reply:?}");
     let notice = reply.notice.expect("a notice");
     assert_eq!(notice.text, "Saved.");
-    assert_eq!(notice.tone, Tone::Warning);
     assert_eq!(
-        notice.detail.as_deref(),
-        Some(
-            "line kept its own settings: This connection changed since it was shown; open it \
-             again. The next Download replaces them."
+        (notice.tone, notice.detail.as_deref()),
+        (
+            Tone::Ok,
+            Some("The runtime line gets a saved change with the next download.")
         )
     );
     assert!(project.join("io.toml").is_file());
@@ -480,9 +517,9 @@ fn save_writes_to_the_runtime_chosen_in_the_form() {
 #[test]
 fn validate_reports_field_errors_without_writing() {
     // The runtime's own `comm.apply` `validate` replaces the panel's client-side
-    // check (specification 25 §5.9); a refused field is a field error of that field, in the words of
-    // the driver's own rule (specification 11 §6.5), and nothing is written. A wrong implementation
-    // reports success, or writes the io.toml.
+    // check (specification 25 §5.9); a refused field is a field error of that field, the driver's own
+    // rule (specification 11 §6.5) as a sentence about the field by its name (specification 25 §5.14),
+    // and nothing is written. A wrong implementation reports success, or writes the io.toml.
     let project = TempFolder::new("validate");
     let (mut panel, _view) = seen_in(&project, Some(configured_topology(false)), Vec::new());
     let session = panel.session("dc-test", Instant::now());
@@ -509,7 +546,7 @@ fn validate_reports_field_errors_without_writing() {
             .map(|notice| notice.field_errors.clone()),
         Some(vec![FieldError {
             field: "address".to_owned(),
-            message: "address: must be an IPv4 address with a port from 1 to 65535, such as \"192.168.1.10:502\", not \"not-an-address:502\""
+            message: "Address must be an IPv4 address with a port from 1 to 65535, such as \"192.168.1.10:502\", not \"not-an-address:502\"."
                 .to_owned(),
         }])
     );
@@ -539,7 +576,7 @@ fn an_unknown_protocol_opens_no_form() {
     assert_eq!(reply.form, None);
     assert_eq!(
         reply.notice.as_ref().map(|notice| notice.text.as_str()),
-        Some("The catalog does not hold the protocol 'mystery'.")
+        Some("This runtime does not know mystery. Update truST there, then try again.")
     );
 }
 
@@ -623,6 +660,47 @@ fn a_panel_stays_when_its_connection_is_turned_off() {
     assert_eq!(notice.pane, format!("inspector:{connection}"));
 }
 
+/// Specification 25 §5.3: a device that is turned off and on again before a restart was used all the time, so
+/// the message says no more than `Turned on.` Catches a `Restart` that the user is asked for although nothing
+/// waits, and a device that the program does not use yet and of which nobody says so.
+#[test]
+fn a_device_that_is_turned_on_again_before_the_restart_waits_for_nothing() {
+    for (in_use, waits) in [(true, false), (false, true)] {
+        let mut topology = topology_of("host:line-pc", "line", "line");
+        let meter = &mut topology["hosts"][0]["runtimes"][0]["endpoints"][0];
+        meter["health"] = json!("disabled");
+        meter["live"] = json!({ "in_use": in_use });
+        let runtime = FakeRuntime::start(script(topology.clone()));
+        let (mut panel, view) = seen(
+            Some(configured_topology(true)),
+            vec![project_target_with(&runtime, topology)],
+        );
+        let session = panel.session("dc-test", Instant::now());
+        let item = named(&view, "line").id.as_str().to_owned();
+        let connection = modbus(named(&view, "line")).id.as_str().to_owned();
+        let mut change = request(
+            "connection.enable",
+            json!({ "protocol": "modbus_tcp", "runtime": item, "connection": connection }),
+        );
+        change
+            .host
+            .tokens
+            .insert(runtime.endpoint.clone(), Token::new(TOKEN));
+
+        let reply = act(session, change);
+
+        assert!(reply.ok, "{reply:?}");
+        let notice = reply.notice.expect("it says what it did");
+        assert_eq!(notice.text, "Turned on in line.");
+        assert_eq!(
+            (notice.detail.is_some(), notice.until_start.is_some()),
+            (waits, waits),
+            "{notice:?}"
+        );
+        assert!(notice.actions.is_empty(), "{notice:?}");
+    }
+}
+
 #[test]
 fn enable_writes_a_disabled_connection_enabled_with_the_forms_values() {
     // Specification 11 (communication apply mutation): `Enable` of a disabled connection writes it
@@ -695,7 +773,8 @@ fn save_to_a_runtime_that_does_not_answer_writes_nothing() {
     assert_eq!(
         reply.notice.as_ref().map(|notice| notice.text.as_str()),
         Some(
-            "cell1 does not answer, and its project is not on this computer, so nothing was saved."
+            "The runtime cell1 does not answer, and its project is not on this computer, so nothing \
+             was saved."
         )
     );
     assert_eq!(
@@ -726,10 +805,7 @@ fn save_to_an_unknown_runtime_writes_nothing() {
     assert!(!not_shown.ok);
     assert_eq!(
         not_shown.notice.as_ref().map(|notice| notice.text.as_str()),
-        Some(
-            "Devices & Connections has not shown the runtime trust-fleet-v1:mystery. Open the \
-             panel again and retry."
-        )
+        Some("This runtime is not on the canvas any more. Open Devices & Connections again.")
     );
     assert!(
         !project.join("io.toml").exists(),
@@ -744,13 +820,11 @@ fn save_to_an_unknown_runtime_writes_nothing() {
 
     let no_view = act(session, fresh);
 
-    let not_shown_text = format!(
-        "Devices & Connections has not shown the runtime {RUNTIME}. Open the panel again and retry."
-    );
     assert!(!no_view.ok);
     assert_eq!(
         no_view.notice.as_ref().map(|notice| notice.text.as_str()),
-        Some(not_shown_text.as_str())
+        Some("This runtime is not on the canvas any more. Open Devices & Connections again."),
+        "in words, without the identity of the runtime"
     );
     assert!(
         !project.join("io.toml").exists(),
@@ -788,7 +862,10 @@ fn form_open_for_an_edit_shows_the_connections_current_values() {
     let form = reply.form.expect("form.open answers the form");
     assert_eq!(form.id, format!("{FORM}#{CONNECTION}"));
     assert_eq!(form.title, "Modbus TCP");
-    assert_eq!(form.owner_line, "on line");
+    assert_eq!(
+        form.runtime.as_ref().map(|runtime| runtime.name.as_str()),
+        Some("line")
+    );
     assert_eq!(
         form.buttons.first().map(|button| button.id.as_str()),
         Some("enable"),
@@ -825,7 +902,7 @@ fn form_open_for_an_edit_shows_the_connections_current_values() {
 fn form_open_uses_the_catalog_that_the_runtime_serves() {
     // Specification 25 §5.14 "Its catalog always comes from Rust, from the runtime when one serves
     // it"; §5.13 "`Test` needs the connection's runtime to answer". A wrong implementation always
-    // uses the tool's own catalog (six `modbus_tcp` fields), or marks a runtime that answers
+    // uses the tool's own catalog with its many `mqtt` fields, or marks a runtime that answers
     // unreachable.
     let peer = FakeRuntime::start(Script::running());
     let mut target = fx::answered(
@@ -842,16 +919,16 @@ fn form_open_uses_the_catalog_that_the_runtime_serves() {
 
     let reply = act(
         session,
-        request(
-            "form.open",
-            json!({ "protocol": "modbus_tcp", "runtime": item }),
-        ),
+        request("form.open", json!({ "protocol": "mqtt", "runtime": item })),
     );
 
     assert!(reply.ok);
     let form = reply.form.expect("form.open answers the form");
-    assert_eq!(form.title, "Add Modbus TCP (served)");
-    assert_eq!(form.owner_line, "on cell1");
+    assert_eq!(form.title, "MQTT broker", "in the words of the tool");
+    assert_eq!(
+        form.runtime.as_ref().map(|runtime| runtime.name.as_str()),
+        Some("cell1")
+    );
     let fields: Vec<&str> = form
         .sections
         .iter()
@@ -860,7 +937,7 @@ fn form_open_uses_the_catalog_that_the_runtime_serves() {
         .collect();
     assert_eq!(
         fields,
-        ["address"],
+        ["broker"],
         "the catalog that the runtime serves, not the tool's own"
     );
     let test = form
@@ -903,7 +980,10 @@ fn form_open_offers_the_runtimes_that_can_take_the_connection() {
 
     assert!(reply.ok);
     let form = reply.form.expect("form.open answers the form");
-    assert_eq!(form.owner_line, "on line");
+    assert_eq!(
+        form.runtime.as_ref().map(|runtime| runtime.name.as_str()),
+        Some("line")
+    );
     assert_eq!(
         form.runtime.as_ref().map(|runtime| runtime.id.as_str()),
         Some(RUNTIME)
@@ -969,7 +1049,7 @@ fn a_runtime_elsewhere_tests_only_while_it_answers() {
     assert!(!refused.ok);
     assert_eq!(
         refused.notice.as_ref().map(|notice| notice.text.as_str()),
-        Some("Connect the runtime first: it makes the test from where it runs.")
+        Some("The runtime tests it from where it runs, and it does not answer now.")
     );
     assert_eq!(
         applied(&silent),
@@ -986,10 +1066,7 @@ fn a_runtime_elsewhere_tests_only_while_it_answers() {
     assert!(!unknown.ok);
     assert_eq!(
         unknown.notice.as_ref().map(|notice| notice.text.as_str()),
-        Some(
-            "Devices & Connections has not shown the runtime trust-fleet-v1:mystery. Open the \
-             panel again and retry."
-        )
+        Some("This runtime is not on the canvas any more. Open Devices & Connections again.")
     );
 }
 
@@ -1220,7 +1297,7 @@ fn only_a_socket_block_of_a_running_program_is_diagnosed() {
     );
     assert_eq!(
         reply.notice.as_ref().map(|notice| notice.text.as_str()),
-        Some("Only a running program opens this connection. Start its runtime first.")
+        Some("Start the runtime first: its program opens this connection.")
     );
 }
 
@@ -1250,13 +1327,14 @@ fn choosing_another_runtime_reopens_the_form_with_the_typed_values() {
         session,
         request(
             "form.open",
-            json!({ "protocol": "modbus_tcp", "runtime": RUNTIME }),
+            json!({ "protocol": "mqtt", "runtime": RUNTIME }),
         ),
     )
     .form
     .expect("form.open answers the form");
     assert_eq!(
-        opened.owner_line, "on line",
+        opened.runtime.as_ref().map(|runtime| runtime.name.as_str()),
+        Some("line"),
         "the form starts on the runtime it names"
     );
 
@@ -1286,8 +1364,10 @@ fn choosing_another_runtime_reopens_the_form_with_the_typed_values() {
     let mut reopen = request("form.open", payload.clone());
     reopen
         .values
-        .insert("address".to_owned(), json!("10.0.0.9:502"));
-    reopen.values.insert("unit_id".to_owned(), json!(7));
+        .insert("broker".to_owned(), json!("10.0.0.9:1883"));
+    reopen
+        .values
+        .insert("topic_in".to_owned(), json!("line/in"));
 
     let reopened = act(session, reopen).form.expect("the form reopens");
 
@@ -1296,7 +1376,13 @@ fn choosing_another_runtime_reopens_the_form_with_the_typed_values() {
         Some(cell.as_str()),
         "the reopened form writes to the chosen runtime"
     );
-    assert_eq!(reopened.owner_line, "on cell1");
+    assert_eq!(
+        reopened
+            .runtime
+            .as_ref()
+            .map(|runtime| runtime.name.as_str()),
+        Some("cell1")
+    );
     assert_ne!(
         reopened.id, opened.id,
         "a form with different values is a different form"
@@ -1309,8 +1395,8 @@ fn choosing_another_runtime_reopens_the_form_with_the_typed_values() {
             .find(|field| field.id == id)
             .unwrap_or_else(|| panic!("the field {id}"))
     };
-    assert_eq!(field("address").value, json!("10.0.0.9:502"));
-    assert_eq!(field("unit_id").value, json!(7));
+    assert_eq!(field("broker").value, json!("10.0.0.9:1883"));
+    assert_eq!(field("topic_in").value, json!("line/in"));
     assert_eq!(
         reopened
             .runtime_choices

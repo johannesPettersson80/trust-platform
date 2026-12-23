@@ -1,5 +1,7 @@
 use super::*;
 
+use crate::bundle_builder::io_variables::DevicePlaces;
+
 pub(super) struct FleetRuntimeInputs<'a> {
     pub(super) state: &'a ControlState,
     pub(super) settings: &'a RuntimeSettings,
@@ -118,9 +120,10 @@ pub(super) fn io_endpoints(
     if !io_drivers.is_empty() {
         return running_drivers(io_health, io_drivers)
             .into_iter()
+            .zip(waiting_for_their_end(io_health, io_drivers))
             .enumerate()
-            .map(|(index, health)| {
-                endpoint_from_driver_config(
+            .map(|(index, (health, in_use))| {
+                let mut endpoint = endpoint_from_driver_config(
                     runtime_id,
                     io_drivers,
                     index,
@@ -128,7 +131,11 @@ pub(super) fn io_endpoints(
                     io_snapshot,
                     io_snapshot_seen_ms,
                     LIVE_CONFIGURED_DRIVER_DETAILS,
-                )
+                );
+                if in_use {
+                    endpoint.live = Some(json!({ "in_use": true }));
+                }
+                endpoint
             })
             .collect();
     }
@@ -174,7 +181,13 @@ pub(super) fn endpoint_from_driver_config(
         name: driver_display_name(protocol.as_str(), earlier, &driver.params),
         address: driver_endpoint_address(&driver.params),
         role: Some(driver_role(protocol.as_str()).to_string()),
-        live: driver_live(&health_value, io_snapshot, io_snapshot_seen_ms),
+        live: driver_live(
+            &health_value,
+            io_snapshot,
+            io_snapshot_seen_ms,
+            driver.name.as_str(),
+            &driver.params,
+        ),
         health: health_value,
         detail,
         params: Some(redacted_toml_params(&driver.params)),
@@ -207,7 +220,13 @@ pub(super) fn endpoint_from_driver_health(
         name: driver.name.to_string(),
         address: None,
         role: Some(role),
-        live: driver_live(&health, io_snapshot, io_snapshot_seen_ms),
+        live: driver_live(
+            &health,
+            io_snapshot,
+            io_snapshot_seen_ms,
+            driver.name.as_str(),
+            &toml::Value::Table(toml::Table::new()),
+        ),
         health,
         detail,
         params: None,
@@ -218,16 +237,21 @@ pub(super) fn endpoint_from_driver_health(
     }
 }
 
-/// The program's inputs and outputs as evidence of a driver: only a driver that works fills them,
-/// so that a device which nobody asked, or which does not answer, was not just seen.
+/// The program's inputs and outputs that the driver `name` with `params` exchanges, as evidence of it:
+/// only a driver that works fills them, so that a device which nobody asked, or which does not answer,
+/// was not just seen.
 fn driver_live(
     health: &str,
     io_snapshot: Option<&IoSnapshot>,
     io_snapshot_seen_ms: u64,
+    name: &str,
+    params: &toml::Value,
 ) -> Option<serde_json::Value> {
-    (health == "connected")
-        .then(|| io_snapshot_live(io_snapshot, io_snapshot_seen_ms))
-        .flatten()
+    if health != "connected" {
+        return None;
+    }
+    let places = DevicePlaces::of(name, params);
+    io_snapshot_live(io_snapshot, io_snapshot_seen_ms, &places)
 }
 
 pub(super) fn driver_health(driver: &IoDriverStatus) -> (String, String) {

@@ -5,10 +5,13 @@
 use std::collections::BTreeMap;
 
 use super::branches::Between;
+use super::states;
 use super::types::{
     Card, Column, Computer, ComputerKind, Device, ListCells, ListRow, ListView, Runtime, Symbol,
 };
 use crate::texts::cards;
+use crate::texts::connections::{self, protocol_name};
+use crate::texts::found::SIMULATED;
 use crate::texts::graph as texts;
 
 /// The item's kind in words.
@@ -58,14 +61,21 @@ pub(crate) fn table(computers: &[Computer], devices: &[Device], between: &Betwee
                 cells: runtime.list.cells.clone(),
                 dimmed: runtime.dimmed,
             });
-            rows.extend(service_rows(runtime));
+            rows.extend(own_rows(runtime));
             rows.extend(
                 runtime
                     .branches
                     .iter()
-                    .flat_map(|branch| &branch.cards)
-                    .filter(|card| !card.hidden)
-                    .map(|card| card_row(card, Some(runtime), devices)),
+                    .flat_map(|branch| branch.cards.iter().map(move |card| (branch, card)))
+                    .filter(|(_, card)| !card.hidden)
+                    .map(|(branch, card)| {
+                        let mut row = card_row(card, Some(runtime), devices);
+                        if branch.made_up {
+                            let detail = row.cells.entry(DETAIL.to_owned()).or_default();
+                            *detail = texts::joined(&[detail.as_str(), SIMULATED]);
+                        }
+                        row
+                    }),
             );
         }
     }
@@ -73,7 +83,7 @@ pub(crate) fn table(computers: &[Computer], devices: &[Device], between: &Betwee
         between
             .shared
             .iter()
-            .map(|shared| &shared.card)
+            .flat_map(|shared| &shared.branch.cards)
             .filter(|card| !card.hidden)
             .map(|card| card_row(card, None, devices)),
     );
@@ -83,11 +93,12 @@ pub(crate) fn table(computers: &[Computer], devices: &[Device], between: &Betwee
     }
 }
 
-/// The rows of what others reach on a runtime.
-fn service_rows(runtime: &Runtime) -> impl Iterator<Item = ListRow> + '_ {
+/// The rows of what belongs to the runtime itself: its built-in I/O and what others reach it by.
+fn own_rows(runtime: &Runtime) -> impl Iterator<Item = ListRow> + '_ {
     runtime
-        .services
+        .built_in
         .iter()
+        .chain(&runtime.services)
         .filter(|service| !service.hidden)
         .map(|service| {
             let mut cells = runtime
@@ -96,7 +107,14 @@ fn service_rows(runtime: &Runtime) -> impl Iterator<Item = ListRow> + '_ {
                 .find(|connection| connection.id == service.item)
                 .map(|connection| connection.list.cells.clone())
                 .unwrap_or_default();
-            cells.insert(NAME.to_owned(), service.label.clone());
+            let kind = if states::is_built_in(&service.protocol) {
+                cards::BUILT_IN.to_owned()
+            } else {
+                protocol_name(&service.protocol)
+            };
+            cells.insert(NAME.to_owned(), service.name.clone());
+            cells.insert(TYPE.to_owned(), kind);
+            cells.remove(DETAIL);
             ListRow {
                 item: service.item.clone(),
                 symbol: Symbol::Protocol {
@@ -127,22 +145,27 @@ fn card_row(card: &Card, runtime: Option<&Runtime>, devices: &[Device]) -> ListR
         })
         .unwrap_or_default();
     cells.insert(NAME.to_owned(), card.name.clone());
-    cells.insert(TYPE.to_owned(), cards::chip(&card.protocol));
+    cells.insert(TYPE.to_owned(), protocol_name(&card.protocol));
     cells.insert(STATE.to_owned(), card.state.word.clone());
+    // What every device of a stopped runtime waits for is said once, by the runtime.
+    cells.remove(DETAIL);
+    // A terminal's card says what it has where another card says its address.
+    let (address, has) = match card.position {
+        Some(place) => (Some(connections::at_place(place)), card.address.clone()),
+        None => (card.address.clone(), None),
+    };
     for (column, value) in [
-        (ADDRESS, card.address.as_ref()),
-        (DETAIL, card.note.as_ref()),
-        (BELONGS_TO, runtime.map(|runtime| &runtime.name)),
+        (ADDRESS, address),
+        (DETAIL, card.note.clone().or(has)),
+        (BELONGS_TO, runtime.map(|runtime| runtime.name.clone())),
     ] {
         if let Some(value) = value {
-            cells.insert(column.to_owned(), value.clone());
+            cells.insert(column.to_owned(), value);
         }
     }
     ListRow {
         item: card.item.clone(),
-        symbol: Symbol::Protocol {
-            protocol: card.protocol.clone(),
-        },
+        symbol: card.symbol.clone(),
         state: card.state.clone(),
         cells,
         dimmed: card.dimmed,
@@ -229,7 +252,7 @@ pub(crate) fn computer_cells(computer: &ComputerCells<'_>) -> ListCells {
             (NAME, Some(computer.name)),
             (STATE, Some(computer.state)),
             (ADDRESS, computer.address),
-            (TYPE, computer.platform),
+            (TYPE, computer.platform.or(Some(word))),
             (BELONGS_TO, computer.network),
             (LAST_SEEN, computer.last_seen),
             (IDENTITY, computer.host_name),
@@ -246,8 +269,6 @@ pub(crate) struct RuntimeCells<'a> {
     pub(crate) state: &'a str,
     /// Its control address.
     pub(crate) address: Option<&'a str>,
-    /// Its kind: the simulator, a runtime on a computer or on a chip.
-    pub(crate) kind: &'a str,
     /// The heading of its computer.
     pub(crate) computer: &'a str,
     /// Its detail.
@@ -271,7 +292,7 @@ pub(crate) fn runtime_cells(runtime: &RuntimeCells<'_>) -> ListCells {
             (NAME, Some(runtime.name)),
             (STATE, Some(runtime.state)),
             (ADDRESS, runtime.address),
-            (TYPE, Some(runtime.kind)),
+            (TYPE, Some(texts::RUNTIME_KIND)),
             (BELONGS_TO, Some(runtime.computer)),
             (DETAIL, Some(runtime.detail)),
             (IDENTITY, Some(identity.as_str())),

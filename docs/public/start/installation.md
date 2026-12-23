@@ -69,6 +69,46 @@ runtime to survive reboot on a Raspberry Pi or another Linux host.
 `trust-runtime --help` should respond locally. This is the fastest terminal
 check that the runtime bundle landed on your machine correctly.
 
+## Another Windows Computer Or Mac
+
+truST installs itself over the network on Linux computers
+([Install On Target](../operate/install-on-target.md)). On another Windows computer or a Mac you
+install it once yourself. Then you use its runtime from here like any other.
+
+On that computer:
+
+1. Download its runtime bundle as in step 4 and unpack it.
+2. Make a project, and a certificate for its connection. Name the address by which you reach the
+   computer:
+
+    ```text
+    trust-runtime new --parent . --name filling_line
+    trust-runtime tls generate --project ./filling_line --address 192.168.0.20
+    ```
+
+3. Let the runtime listen on the network. In `filling_line/runtime.toml`, change these two sections so
+   that they read as here, with an access token of your own:
+
+    ```toml
+    [runtime.control]
+    mode = "production"
+    endpoint = "tls://0.0.0.0:9901"
+    auth_token = "a token of your own"
+
+    [runtime.tls]
+    mode = "self-managed"
+    cert_path = ".trust-runtime/tls/cert.pem"
+    key_path = ".trust-runtime/tls/key.pem"
+    ```
+
+4. Start it with `trust-runtime run --project ./filling_line`, and allow it in the computer's firewall
+   when the system asks.
+
+On your computer, open [Devices & Connections](../connect/communication-panel.md) and choose **Add**,
+then **truST runtime** and **Another device**. Type the address, and the token under **More settings**.
+Compare the fingerprint that truST shows with the one that `tls generate` printed, and choose **Trust
+this runtime**.
+
 ## If It Did Not Work
 
 ### No `truST:` commands appear

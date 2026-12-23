@@ -4,7 +4,7 @@
 use std::collections::BTreeSet;
 use std::path::PathBuf;
 
-use super::{FileChange, ProjectNames, WITHOUT_DEVICE};
+use super::{change_variables, FileChange, ProjectNames, WITHOUT_DEVICE};
 use crate::harness::CompileSession;
 use crate::opcua::{
     client_declarations, parse_opcua_client_toml, OpcUaClientConfig, CLIENT_DECLARATIONS,
@@ -177,11 +177,11 @@ fn a_servers_text_stays_inside_its_comment() {
     ))));
     let names = ProjectNames::of(&project.0, CLIENT_DECLARATIONS);
     assert!(names.used.is_empty() || !names.used.contains("INJECTED"));
-    let root = trust_syntax::parser::parse(&text).syntax();
-    assert_eq!(
-        super::globals(&root).collect::<Vec<_>>(),
-        [("LEVEL".to_owned(), "REAL".to_owned())]
-    );
+    let declared: Vec<(String, String)> = super::globals_in(&text)
+        .into_iter()
+        .map(|global| (global.name, global.data_type))
+        .collect();
+    assert_eq!(declared, [("Level".to_owned(), "REAL".to_owned())]);
 }
 
 /// Catches two devices that share one variable, a name of another type or thing, and a name that no
@@ -247,4 +247,35 @@ fn a_file_of_the_user_keeps_its_text() {
         left.contains("Tank_Level : REAL;"),
         "the program still uses it: {left}"
     );
+}
+
+/// Specification 11 §6.8.1a: `program_changed` says that a runtime needs the program built again. Catches
+/// a changed address of a server, which stands only in the comment above its variables, that sends the user
+/// to a download, and a new variable or another type that does not.
+#[test]
+fn only_other_variables_change_the_program() {
+    let project = Project::new("trust-change-variables", &[("src/Main.st", PROGRAM)]);
+    let changes = |client: Option<&OpcUaClientConfig>| {
+        change_variables(&client_declarations(&project.0, client))
+    };
+    let level = client(&point("Tank_Level", "ns=2;s=Tank.Level", "float"));
+    assert!(changes(Some(&level)), "a new variable");
+    project.declare(Some(&level));
+
+    let mut moved = level.clone();
+    moved.connections[0].endpoint_url = "opc.tcp://192.0.2.9:4840".into();
+    let files = client_declarations(&project.0, Some(&moved));
+    assert_eq!(files.len(), 1, "the comment names the new address");
+    assert!(!change_variables(&files), "another address alone");
+
+    let double = client(&point("Tank_Level", "ns=2;s=Tank.Level", "double"));
+    assert!(changes(Some(&double)), "another type");
+    let two = format!(
+        "{}{}",
+        point("Tank_Level", "ns=2;s=Tank.Level", "float"),
+        point("Count", "ns=2;i=7", "dint")
+    );
+    assert!(changes(Some(&client(&two))), "one more variable");
+    // The program still uses it, so it is declared in the other file, with the same type.
+    assert!(!changes(None), "a variable that only changes its file");
 }

@@ -61,5 +61,8 @@ fn a_free_port_is_written_and_the_runtime_starts_with_it() {
         assert!(!read(file).contains(&endpoint), "{file}: {}", read(file));
     }
     let port = moved.rsplit(':').next().expect("its port");
-    assert_eq!(notice.text, format!("cell uses port {port} now."));
+    assert_eq!(
+        notice.text,
+        format!("The runtime cell uses port {port} now.")
+    );
 }

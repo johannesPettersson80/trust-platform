@@ -55,7 +55,7 @@ pub(in crate::handlers::commands) const CONNECTION_LOST: &str =
     "Live Values lost connection to the runtime. Restart or reconnect the runtime, then retry.";
 /// What a simulator Start says when its debug session ends while it settles.
 pub(super) const SIMULATOR_STOPPED: &str =
-    "Simulator stopped during startup. Check the runtime port or target settings.";
+    "The Simulator ended while it started. Its log says why.";
 /// The words of a connection that failed under an I/O state request, in lower case.
 const TRANSPORT_WORDS: [&str; 14] = [
     "cancelled",

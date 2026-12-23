@@ -1,17 +1,15 @@
-//! The free places of the canvas (specification 25 §5.2): on a computer beside its runtimes, under
-//! the devices of a runtime, and after the last computer. Each offers what can be added there and
-//! nothing else.
+//! What can be added on the canvas (specification 25 §5.2): a device to a runtime, by the last row of its
+//! card, and a runtime to a computer, in the head of its frame. The rest is in the window of `Add`.
 
 use serde_json::json;
+use trust_runtime::search::project_choices::Computer;
 
-use super::types::{Action, Confirm, EditSwitch, Emphasis, ItemId, Op, Pane, Slot, UiOp};
-use crate::panes::add;
-use crate::panes::forms::{self, FormRequest, RuntimeSetup};
+use super::types::{Action, Confirm, Emphasis, ItemId, Op, Pane, Slot, UiOp};
+use crate::panes::forms::{self, DeviceAt, FormRequest, RuntimeSetup};
 use crate::texts::computers as texts;
 use crate::texts::forms as form_texts;
-use crate::texts::found as found_texts;
 
-/// The place under the devices of the runtime `id`.
+/// The plus on the card of the runtime `id`.
 pub(crate) fn of_runtime(id: &ItemId, name: &str) -> Slot {
     let label = texts::connect_a_device(name);
     let open = Op::Ui {
@@ -23,71 +21,47 @@ pub(crate) fn of_runtime(id: &ItemId, name: &str) -> Slot {
     };
     Slot {
         word: texts::DEVICE.to_owned(),
-        actions: vec![action("add_connection", &label, open)],
+        actions: vec![action("add_connection", texts::DEVICE, open)],
         label,
     }
 }
 
-/// The place on the computer that the user sits at.
-pub(crate) fn here() -> Slot {
-    Slot {
-        label: texts::ADD_RUNTIME_HERE.to_owned(),
-        word: texts::RUNTIME.to_owned(),
-        actions: vec![action(
-            "add_runtime",
-            form_texts::RUN_LOCAL_RUNTIME,
-            forms::setup(RuntimeSetup::Local),
-        )],
-    }
+/// Where a computer is that gets one more runtime.
+pub(crate) enum Site<'a> {
+    /// The one that the user sits at.
+    Here,
+    /// One that is reached at `address` and runs `system`, as far as its runtime says it.
+    There { address: &'a str, system: &'a str },
+    /// One whose address nobody knows.
+    Unknown,
 }
 
-/// The place on the computer `name`, which is reached at `address`.
-pub(crate) fn elsewhere(name: &str, address: &str) -> Slot {
-    let form = |setup: RuntimeSetup| {
-        forms::opened(&FormRequest {
-            setup: Some(setup),
-            computer: Some(address.to_owned()),
-            ..FormRequest::default()
-        })
-    };
-    Slot {
-        label: texts::add_runtime(name),
-        word: texts::RUNTIME.to_owned(),
-        actions: vec![
-            action("install", texts::INSTALL_TRUST, form(RuntimeSetup::Install)),
-            action(
-                "connect_runtime",
-                found_texts::IT_RUNS_TRUST,
-                form(RuntimeSetup::Connect),
+/// `Add runtime` of a computer: on this one it asks for the name, on another one truST looks what is there, and
+/// where nobody knows the address it asks for that. While it cannot add one it says `why`.
+pub(crate) fn add_runtime(site: &Site<'_>, why: Option<&str>) -> Action {
+    let op = match site {
+        Site::Here => forms::setup(RuntimeSetup::Runtime),
+        Site::There { address, system } => DeviceAt {
+            // The port of an address is the one of its SSH server.
+            endpoint: Computer::at(address).map_or_else(
+                |_| (*address).to_owned(),
+                |computer| computer.host().to_owned(),
             ),
-        ],
+            label: None,
+            computer: Some((*address).to_owned()),
+            system: Some((*system).to_owned()).filter(|system| !system.is_empty()),
+        }
+        .add(),
+        Site::Unknown => forms::opened(&DeviceAt::default().form()),
+    };
+    Action {
+        enabled: why.is_none(),
+        reason: why.map(str::to_owned),
+        ..action("add_runtime", texts::ADD_RUNTIME, op)
     }
 }
 
-/// The place after the last computer: what `+ Add` lists under `Runtimes`, without the one more
-/// runtime on this computer, which has a place there.
-pub(crate) fn after_the_last() -> Slot {
-    Slot {
-        label: texts::ADD_COMPUTER.to_owned(),
-        word: texts::COMPUTER_OR_CHIP.to_owned(),
-        actions: add::runtime_entries()
-            .into_iter()
-            .filter(|entry| entry.protocol != add::LOCAL_RUNTIME)
-            .map(|entry| entry.action)
-            .collect(),
-    }
-}
-
-/// The switch that shows the places.
-pub(crate) fn switch() -> EditSwitch {
-    EditSwitch {
-        edit: texts::EDIT_CANVAS.to_owned(),
-        done: texts::DONE.to_owned(),
-        help: texts::EDIT_CANVAS_HELP.to_owned(),
-    }
-}
-
-/// What the panel of the computer `id` at `address` offers beside its place: `Edit` when the user
+/// What the panel of the computer `id` at `address` offers beside its runtimes: `Settings` when the user
 /// `kept` it, and `Remove`, which also takes the runtimes at the `added` endpoints off the canvas.
 pub(crate) fn of_computer(
     id: &ItemId,
@@ -99,8 +73,8 @@ pub(crate) fn of_computer(
     let mut actions = Vec::new();
     if kept {
         actions.push(action(
-            "edit",
-            texts::EDIT,
+            "settings",
+            texts::SETTINGS,
             forms::opened(&FormRequest {
                 setup: Some(RuntimeSetup::Computer),
                 computer: Some(address.to_owned()),

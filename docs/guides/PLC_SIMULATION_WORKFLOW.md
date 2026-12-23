@@ -7,7 +7,7 @@ command and reads `%I` feedback exactly as it would with an actuator and sensor.
 ## Create a Tank plant in VS Code
 
 1. Open **truST: Devices & Connections**.
-2. Choose **Edit**, then the plus at the runtime, then **Simulated plant**.
+2. Choose **Add device** on the runtime, then **Simulated plant**.
 3. Choose **Tank or accumulated level**.
 4. Select a compiled numeric `%Q` output as the command and a compiled numeric
    `%I` input as the feedback.
@@ -15,11 +15,10 @@ command and reads `%I` feedback exactly as it would with an actuator and sensor.
    **Save**.
 
 Save changes `simulation.toml`. If an older configuration is running, the plant
-says **Restart required**; it does not claim that the new settings are already
-active. Select the saved plant to see how it is and which signals it uses;
-**Configure plant** opens its settings again. Open **Control Studio** from
-the saved plant to inspect live simulation values. Plant Properties remains a configuration surface and does
-not duplicate live charts.
+says **Not active yet**; it does not claim that the new settings are already
+active. Select the saved plant to see how it is and which signals it uses, and
+choose **Settings** to change it. **Open in Control Studio** shows its live values;
+the settings do not duplicate live charts.
 
 The Tank starting point is useful for level, inventory, and accumulated
 position because its state accumulates the command relative to its bias. It

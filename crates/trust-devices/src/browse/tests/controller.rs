@@ -11,8 +11,7 @@ use serde_json::{json, Value};
 use super::bench::{answering, answering_in_turn, node, then, Bench};
 use crate::browse::{BrowseCache, Browsed};
 use crate::fake_runtime::{Reply, Script};
-use crate::view::types::HostEffect;
-use crate::view::types::Op;
+use crate::view::types::{ActReply, HostEffect, Op, Pane};
 
 fn found(ports: &[u16]) -> Value {
     json!({
@@ -202,6 +201,11 @@ fn a_missing_route_is_created_in_place() {
         json!({ "username": "Administrator", "password": "pw-9" }),
     );
     assert!(reply.ok, "{reply:?}");
+    let told = reply.notice.as_ref().expect("what was done");
+    assert_eq!(
+        told.text,
+        "The controller knows the computer of the runtime line now."
+    );
     let sent = &bench.asked("ads.route_add")[0];
     assert_eq!(sent["route_name"], "trust-line");
     assert_eq!(sent["credentials"]["password"], "pw-9");
@@ -221,7 +225,9 @@ fn chosen_tags_become_a_connection_and_variables() {
     let offered = tags(&[("MAIN.Speed", "REAL", true), ("MAIN.Count", "DINT", false)]);
     let mut bench = Bench::new("tags-pick", "", &[], answering(offered));
     let view = bench.choose(&found(&[]));
-    let reply = bench.save(&view, json!({ "add": ["851:MAIN.Speed"] }));
+    let chosen = json!({ "add": ["851:MAIN.Speed"] });
+    let asked = bench.save(&view, chosen.clone());
+    let reply = bench.agree(&asked, &chosen);
     assert!(reply.ok && reply.close_pane, "{reply:?}");
     let ads = bench.file("ads.toml");
     for line in [
@@ -237,6 +243,103 @@ fn chosen_tags_become_a_connection_and_variables() {
         bench.questions().len(),
         1,
         "nobody reads the controller again to save"
+    );
+}
+
+/// Specification 25 §5.4: before the first tags of a controller on another computer are saved, the window
+/// says that ADS has no encryption, and one button goes on with the same choice. A second choice asks
+/// nothing. Catches values that cross a network openly without a word, and a question that comes every time.
+#[test]
+fn the_first_tags_of_a_controller_elsewhere_ask_about_the_encryption() {
+    let offered = tags(&[("MAIN.Speed", "REAL", true), ("MAIN.Count", "DINT", false)]);
+    let mut bench = Bench::new("tags-open", "", &[], answering(offered));
+    let view = bench.choose(&found(&[]));
+    let chosen = json!({ "add": ["851:MAIN.Speed"] });
+    let asked = bench.save(&view, chosen.clone());
+
+    assert!(!asked.ok && !asked.close_pane, "{asked:?}");
+    let question = asked.notice.as_ref().expect("a question");
+    assert_eq!(question.text, "This connection is not encrypted.");
+    assert_eq!(
+        question.detail.as_deref(),
+        Some("The protocol of TwinCAT has no encryption. Others on the network can read and change these values.")
+    );
+    assert_eq!(question.actions[0].label, "Continue without encryption");
+    assert!(
+        !bench.project.join("ads.toml").exists(),
+        "nothing is saved yet"
+    );
+
+    let saved = bench.agree(&asked, &chosen);
+    assert!(saved.ok, "{saved:?}");
+    bench.look();
+    let known = bench.of_connection("ads");
+    let again = bench.choose(&known);
+    let more = bench.save(&again, json!({ "add": ["851:MAIN.Count"] }));
+    assert!(
+        more.ok,
+        "the user has decided it for this controller: {more:?}"
+    );
+}
+
+/// What `browse.server` asks for a controller at `address`, with the Net ID that the user typed.
+fn typed(bench: &mut Bench, values: Value) -> ActReply {
+    let form = bench.form("ads", None);
+    bench.submit(&form, "choose_variables", &values)
+}
+
+/// Specification 25 §5.4: a controller that answers tells its AMS Net ID itself. For one that does not,
+/// the field under `More settings` is filled in by hand, and then nobody is searched for. Catches a
+/// controller behind a router that nobody can add, and a mistyped Net ID that only fails later.
+#[test]
+fn a_controller_that_does_not_tell_its_net_id_is_added_with_it() {
+    let nobody =
+        Script::running().answer("comm.discover", Reply::Result(json!({ "candidates": [] })));
+    let mut bench = Bench::new("net-id", "", &[], nobody);
+
+    let silent = typed(&mut bench, json!({ "address": "192.0.2.9" }));
+    let wrong = silent.notice.expect("the refusal").field_errors;
+    let told: Vec<_> = wrong
+        .iter()
+        .map(|error| (error.field.as_str(), error.message.as_str()))
+        .collect();
+    assert_eq!(
+        told,
+        [
+            (
+                "address",
+                "No TwinCAT controller answers at 192.0.2.9. Check the address and that it is switched on."
+            ),
+            (
+                "ams_net_id",
+                "If the address is right, the controller does not tell its AMS Net ID. Enter it here."
+            ),
+        ]
+    );
+
+    for mistake in ["5.23.91.12.1", "5.23.91.12.1.256", "192.0.2.9"] {
+        let refused = typed(
+            &mut bench,
+            json!({ "address": "192.0.2.9", "ams_net_id": mistake }),
+        );
+        let errors = refused.notice.expect("the refusal").field_errors;
+        assert_eq!(errors.len(), 1, "{mistake}");
+        assert_eq!(errors[0].field, "ams_net_id", "{mistake}");
+    }
+
+    let searched = bench.asked("comm.discover").len();
+    let opened = typed(
+        &mut bench,
+        json!({ "address": "192.0.2.9", "ams_net_id": " 5.23.91.12.1.1 " }),
+    );
+    assert!(opened.ok && opened.close_pane, "{opened:?}");
+    assert_eq!(bench.asked("comm.discover").len(), searched);
+    let Some(Pane::Browse { request }) = &opened.open else {
+        panic!("the choice of its variables: {:?}", opened.open);
+    };
+    assert_eq!(
+        request["source"]["target"],
+        json!({ "host": "192.0.2.9", "target_net_id": "5.23.91.12.1.1" })
     );
 }
 

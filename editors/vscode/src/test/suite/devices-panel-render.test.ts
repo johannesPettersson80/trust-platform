@@ -1,6 +1,6 @@
 import * as assert from "assert";
 
-import type { Action, Connection, DevicesView, Inspector, Runtime } from "../../devicesPanel/webview/types";
+import type { Action, Computer, Connection, DevicesView, Inspector, Runtime } from "../../devicesPanel/webview/types";
 import type { SettingsAnswer } from "../../devicesPanel/webview/settingsTypes";
 import { type Asked, type Body, DevicesDrawn, golden, goldenNames, goldenView, nameOf, wordsOf } from "./devices-render";
 
@@ -29,18 +29,20 @@ suite("Devices & Connections page", function () {
       // screen reader cannot name, and a refused control without its reason.
       const view = goldenView(name);
       await open(view);
-      if (view.empty === undefined) {
-        const drawn = page.all(".card.plc").map(wordsOf);
-        for (const runtime of runtimesOf(view).filter((candidate) => candidate.hidden !== true)) {
-          assert.ok(
-            drawn.some((words) => words.includes(runtime.name) && words.includes(runtime.state.word)),
-            `${runtime.name} stands there as ${runtime.state.word}: ${drawn.join(" | ")}`,
-          );
-        }
-        const said = page.words(".scene");
-        for (const card of runtimesOf(view).flatMap((runtime) => runtime.branches.flatMap((branch) => branch.cards))) {
-          assert.ok(said.includes(card.name) || /\d+ devices/.test(said), `${card.name} stands there`);
-        }
+      const drawn = page.all(".card.plc").map(wordsOf);
+      for (const runtime of runtimesOf(view).filter((candidate) => candidate.hidden !== true)) {
+        assert.ok(
+          drawn.some((words) => words.includes(runtime.name) && words.includes(runtime.state.word)),
+          `${runtime.name} stands there as ${runtime.state.word}: ${drawn.join(" | ")}`,
+        );
+      }
+      const said = page.words(".scene");
+      const cards = [
+        ...runtimesOf(view).flatMap((runtime) => runtime.branches.flatMap((branch) => branch.cards)),
+        ...view.shared.flatMap(({ branch }) => branch.cards),
+      ];
+      for (const card of cards.filter(({ hidden }) => !hidden)) {
+        assert.ok(said.includes(card.name) || /\d+ devices/.test(said), `${card.name} stands there`);
       }
       for (const button of page.all("button")) {
         assert.ok(nameOf(button) !== "", `every button has a name: ${button.outerHTML.slice(0, 160)}`);
@@ -54,7 +56,8 @@ suite("Devices & Connections page", function () {
     const view = goldenView("simulator_running_with_connections");
     await open(view);
     const [runtime] = runtimesOf(view);
-    const items = [runtime, ...devicesOf(runtime)];
+    const builtIn = runtime.built_in.flatMap(({ item }) => (runtime.connections ?? []).filter(({ id }) => id === item));
+    const items = [runtime, ...builtIn, ...devicesOf(runtime)];
     assert.deepStrictEqual(items.map((item) => item.name), ["Simulator", "Simulated I/O", "Modbus meter"]);
     for (const item of items) {
       await page.select(item.id, item.inspector.title);
@@ -70,6 +73,48 @@ suite("Devices & Connections page", function () {
     }
     page.key("Escape");
     await page.until("the closed panel", () => page.one(".side") === null);
+  });
+
+  test("the name of a runtime leads to its connection, and its state is no link", async () => {
+    // Specification 25 §5.5 and §5.13. Catches a blue `Connected`, which reads as a link and hides that it is a state.
+    const view = goldenView("runtimes_that_share_and_talk");
+    const [broker] = view.devices.filter((device: Body) => device.name === "Plant broker");
+    const [{ rows: users }] = broker.inspector.sections.filter((section: Body) => section.heading === "Used by");
+    assert.ok(users.length > 1, "several runtimes use it");
+    await open(view);
+    await page.select(broker.id, "Plant broker");
+    const facts = page.all(".side .fact").filter((fact) => fact.querySelector("dt .link"));
+    assert.deepStrictEqual(facts.map((fact) => wordsOf(fact.querySelector("dt .link"))), users.map(({ label }) => label));
+    for (const fact of facts) {
+      assert.strictEqual(fact.querySelector("dd .link"), null, "a state is no link");
+      assert.strictEqual(fact.querySelector("dd .dot")?.getAttribute("data-tone"), "ok");
+      assert.strictEqual(wordsOf(fact.querySelector("dd")), "Connected");
+    }
+    page.click(facts[1].querySelector("dt .link"));
+    await page.until("the connection of that runtime", () => page.words(".side .fact dd .link").includes(users[1].label));
+  });
+
+  test("a plant that is wider than the window opens with its first runtime whole", async () => {
+    // Specification 25 §5.11: "When the plant is too large for the window, the canvas shows it from its first runtime
+    // down." Catches half a window that opens at the plant's left edge, with the runtime cut off and under the zoom
+    // buttons, which are 36 px wide and stand 14 px from the edge.
+    const [width, buttons] = [620, 50];
+    const view = goldenView("connections_and_connector_status");
+    page = await DevicesDrawn.open(view, undefined, { Width: width, Height: 760 });
+    const [x, zoom] = await page.until("the first view", () => {
+      const moved = /translate\((-?[\d.]+)px, ?-?[\d.]+px\) scale\(([\d.]+)\)/.exec(page.one(".react-flow__viewport").style.transform);
+      return moved !== null && Number(moved[2]) !== 1 && [Number(moved[1]), Number(moved[2])];
+    });
+    const placeOf = (card: any) => {
+      const node = card.closest(".react-flow__node");
+      const [, left] = /translate\((-?[\d.]+)px/.exec(node.style.transform)!;
+      return { left: x + Number(left) * zoom, right: x + (Number(left) + parseFloat(node.style.width)) * zoom };
+    };
+    const cards = page.all(".card").map(placeOf);
+    const reach = Math.max(...cards.map(({ right }) => right)) - Math.min(...cards.map(({ left }) => left));
+    assert.ok(reach > width, `the plant is wider than the window: ${reach}`);
+    const runtime = placeOf(page.one(".card.plc"));
+    assert.ok(runtime.left >= 0 && runtime.right <= width - buttons, JSON.stringify(runtime));
   });
 
   test("a chosen action goes back to where Rust sent it, unchanged", async () => {
@@ -144,6 +189,22 @@ suite("Devices & Connections page", function () {
     assert.ok(!page.words(".side").includes("It still runs."), "nothing says that it still runs");
   });
 
+  test("a button that turns several devices off says what becomes of them", async () => {
+    // Catches `Turn off all` with the sentence of a single device beside it.
+    const view = goldenView("simulator_running_with_connections");
+    const [runtime] = runtimesOf(view);
+    const [device] = devicesOf(runtime);
+    const pattern = actionsOf(device.inspector)[0];
+    const several: Action = { ...pattern, id: "disable", label: "Turn off all", enabled: true, reason: undefined };
+    device.inspector.secondary = [...device.inspector.secondary.filter(({ id }) => id !== "disable"), several];
+    await open(view);
+    await page.select(device.id, device.inspector.title);
+    const button = page.all(".side button").find((candidate) => wordsOf(candidate).startsWith("Turn off all"));
+    const said = `${button?.title ?? ""} ${wordsOf(button?.closest(".more-entry") ?? button)}`;
+    assert.ok(said.includes(view.explanations["Turn off all"]), said);
+    assert.ok(!said.includes(view.explanations.disable), said);
+  });
+
   test("an action that cannot be undone asks first", async () => {
     // Catches a Remove that acts on the first click, and a Cancel that acts.
     const view = goldenView("connections_and_connector_status");
@@ -163,27 +224,103 @@ suite("Devices & Connections page", function () {
     assert.strictEqual(asked.body.op.action, (remove.op as { action: string }).action);
   });
 
-  test("Edit shows the free places and Done hides them", async () => {
-    // Owner, 19 December 2026: "there shall be … empty slots with a plus sign". Catches places that are always there, and
-    // a computer without a runtime that says nothing of how to get one.
+  test("every runtime has one plus, which adds a device to it", async () => {
+    // Owner, 23 December 2026: places to add that are intuitive, and a button that never carries a name. Catches a
+    // runtime without a plus, one that stands there several times, and one that opens the window for another runtime.
     const view = goldenView("computers_of_the_user");
     await open(view);
-    const bare = [
-      ...view.computers.filter((computer) => computer.runtimes.length === 0),
-      ...runtimesOf(view).filter((runtime) => runtime.empty_hint !== undefined),
-    ].flatMap(({ slot }) => (slot === undefined ? [] : [slot.label]));
-    assert.deepStrictEqual(page.all("button.slot").map(nameOf).sort(), bare.sort());
-    page.click(page.one(".button.edit"));
-    await page.until("the free places", () => page.all("button.slot").length > bare.length);
-    const slots = view.computers.flatMap((computer) => (computer.slot === undefined ? [] : [computer.slot.label]));
-    assert.ok(slots.length > 1, "the plant has several computers");
-    for (const label of slots) {
-      page.button(label, ".scene");
+    const runtimes = runtimesOf(view).filter((runtime) => runtime.hidden !== true);
+    const plusses = page.all(".add-here");
+    assert.deepStrictEqual(plusses.map(nameOf), runtimes.map(({ slot }) => slot.label));
+    assert.deepStrictEqual([...new Set(plusses.map(wordsOf))], ["Add device"], "it has the same words everywhere");
+    page.click(plusses[plusses.length - 1]);
+    await page.until("the window that adds a device", () => page.one(".window"));
+  });
+
+  test("every computer and chip has the button that adds a runtime, and a grey one says why it cannot", async () => {
+    // Specification 25 §5.2 and rule 8. Catches a runtime that stands in no computer, a computer without its button,
+    // words that differ from one computer to the next, and a grey button that says nothing when it is pressed.
+    const view = goldenView("three_runtimes_on_two_computers_with_a_chip");
+    await open(view);
+    const headOf = ({ heading }: Computer) =>
+      page.all(".computer-head").find((head) => wordsOf(head.querySelector(".computer-name")) === heading);
+    const buttonOf = (computer: Computer) => headOf(computer).querySelector(".add-runtime");
+    assert.strictEqual(page.all(".computer-head").length, view.computers.length);
+    assert.deepStrictEqual([...new Set(view.computers.map(buttonOf).map(wordsOf))], ["Add runtime"]);
+    const [chip] = view.computers.filter(({ add }) => !add.enabled);
+    assert.ok(chip?.add.reason, "a chip runs one runtime");
+    page.click(buttonOf(chip));
+    await page.until("the reason", () => page.words(".menu").includes(chip.add.reason!));
+    assert.deepStrictEqual(page.asked, [], "nothing is asked for");
+    page.click(page.button("Close", ".menu"));
+    await page.until("the closed reason", () => page.one(".menu") === null);
+    const [other] = view.computers.filter(({ add }) => add.enabled);
+    page.click(buttonOf(other));
+    const { body } = await page.until("what the button asks for", () => page.asked[0]);
+    assert.ok(other.add.op.kind === "rust" && JSON.stringify(body).includes(JSON.stringify(other.add.op.payload)), JSON.stringify(body));
+  });
+
+  test("a long name goes on in the next line between its words, and never inside an address", async () => {
+    // Two runtimes of one name are each followed by where they run. Catches `(192.168.60.40:` above `9902)`.
+    const view = goldenView("three_runtimes_on_two_computers_with_a_chip");
+    const runtime = view.computers.flatMap(({ runtimes }) => runtimes)[0];
+    runtime.name = "Wrapping_line (192.168.60.40:9902)";
+    page = await DevicesDrawn.open(view);
+    const name = page.all(".card.plc .card-name").find((shown) => wordsOf(shown) === runtime.name);
+    assert.deepStrictEqual(name?.innerHTML.split("<wbr>"), ["Wrapping_", "line ", "(192.168.60.40:9902)"]);
+  });
+
+  test("a computer without a runtime says so in its place, with what comes next", async () => {
+    // Specification 25 §5.12. Catches an empty frame, and an installation of which only the panel tells.
+    const view = goldenView("computers_of_the_user");
+    await open(view);
+    const places = view.computers.flatMap(({ vacancy }) => (vacancy === undefined ? [] : [vacancy]));
+    assert.ok(places.length > 1, "one is empty, and one is being set up");
+    const said = page.all(".vacant").map(wordsOf);
+    for (const { state, text, next } of places) {
+      const words = [state.word, text, next?.label].filter((word) => word !== undefined);
+      assert.ok(said.some((place) => words.every((word) => place.includes(word))), `${words.join(", ")}: ${said.join(" | ")}`);
     }
-    assert.strictEqual(nameOf(page.one(".button.edit")), view.toolbar.edit.done);
-    page.click(page.one(".button.edit"));
-    await page.until("the canvas without them", () => page.all("button.slot").length === bare.length);
-    assert.strictEqual(page.told.filter((message) => message.type === "remember").at(-1)!.memory.editing, false);
+    assert.strictEqual(said.length, places.length);
+  });
+
+  test("a computer is moved by its head, with everything that is in it", async () => {
+    // Specification 25 §5.11. Catches a computer that leaves its runtimes behind, and one that takes others along.
+    const view = goldenView("three_runtimes_on_two_computers_with_a_chip");
+    await open(view);
+    const [computer] = view.computers.filter(({ runtimes }) => runtimes.length > 1);
+    const placeOf = (id: string): [number, number] => {
+      const covers = page.all("[data-item]").filter((cover) => cover.getAttribute("data-item") === id);
+      const [, x, y] = /translate\((-?[\d.]+)px, ?(-?[\d.]+)px\)/.exec(covers[0].closest(".react-flow__node").style.transform)!;
+      return [Number(x), Number(y)];
+    };
+    const all = view.computers.flatMap(({ id, runtimes }) => [id, ...runtimes.map((runtime) => runtime.id)]);
+    const before = new Map(all.map((id) => [id, placeOf(id)]));
+    const zoom = Number(/scale\(([\d.]+)\)/.exec(page.one(".react-flow__viewport").style.transform)![1]);
+    const head = page.all(".computer-head").find((own) => wordsOf(own).includes(computer.heading));
+    page.drag(head.querySelector(".cover"), [60 * zoom, 120 * zoom]);
+    await page.until("the computer in its new place", () => placeOf(computer.id)[1] > before.get(computer.id)![1]);
+    const own = [computer.id, ...computer.runtimes.map((runtime) => runtime.id)];
+    const moved = (id: string) => placeOf(id).map((at, axis) => Math.round(at - before.get(id)![axis]));
+    for (const id of all) {
+      assert.deepStrictEqual(moved(id), own.includes(id) ? moved(computer.id) : [0, 0], id);
+    }
+  });
+
+  test("the arrow keys lead from card to card, also from a button on a card", async () => {
+    // Catches a canvas that nobody can use without a mouse.
+    const view = goldenView("simulator_running_with_connections");
+    await open(view);
+    const [runtime] = runtimesOf(view);
+    const [meter] = devicesOf(runtime);
+    const at = () => page.focused()?.getAttribute("data-item");
+    for (const start of [".card.plc .cover", ".card.plc .chip", ".card.plc .add-here"]) {
+      page.one(start).focus();
+      page.key("ArrowDown", page.one(start));
+      assert.strictEqual(at(), meter.id, `down from ${start}`);
+    }
+    page.key("ArrowUp", page.focused());
+    assert.strictEqual(at(), runtime.id, "and up again");
   });
 
   test("the list has a row for every item and opens the same panel", async () => {
@@ -194,6 +331,8 @@ suite("Devices & Connections page", function () {
     assert.deepStrictEqual(page.all(".row-name").map(wordsOf), view.list.rows.map((row) => row.cells.name));
     page.click(page.all(".row-name").at(-1));
     await page.until("its panel", () => page.words(".side .side-head").includes(view.list.rows.at(-1)!.cells.name));
+    // Specification 25 §5.14, "What is chosen is always seen".
+    assert.strictEqual(page.shown.at(-1), page.all(".table tbody tr").at(-1), "its row is brought into view");
   });
 
   test("found things stand on a shelf of their own until the user keeps or hides one", async () => {
@@ -207,16 +346,20 @@ suite("Devices & Connections page", function () {
     // What the canvas has already is one line, which leads to it.
     const known = view.shelf.cards.filter(isKnown);
     assert.ok(known.length > 0 && known.every((card) => page.words(".shelf-known").includes(card.title)));
+    // Each has one button, whose words say what it does, or the reason why it has none.
+    page.all(".found-card").forEach((drawn, index) => {
+      const { add, note } = cards[index];
+      assert.deepStrictEqual([...drawn.querySelectorAll(".button")].map(wordsOf), add === undefined ? [] : [add.word]);
+      assert.ok(add !== undefined || (note !== undefined && wordsOf(drawn).includes(note)), cards[index].title);
+    });
     page.click(page.button(cards[0].add!.label, ".shelf"));
     const asked = await page.until("the form", () => page.asked[0]);
     assert.deepStrictEqual(asked.body.op.payload, (cards[0].add!.actions[0].op as { payload: unknown }).payload);
-    // A chip can be used in two ways, so its Add asks which.
+    // A chip can be used in two ways: its button installs truST, and its menu holds the other one.
     const chip = cards.find((card) => card.title === "ESP32-C6")!;
-    page.click(page.button(chip.add!.label, ".shelf"));
-    await page.until("the two ways", () => page.one(".menu"));
-    for (const way of chip.add!.actions) {
-      assert.ok(page.words(".menu").includes(way.label));
-    }
+    page.click(page.button(`More for ${chip.title}`, ".shelf"));
+    await page.until("the menu", () => page.one(".menu"));
+    assert.deepStrictEqual(page.all(".menu button").map(wordsOf), ["Add", "Ignore in this project"]);
   });
 
   const kindOf = (view: DevicesView) => view.add.groups
@@ -231,8 +374,20 @@ suite("Devices & Connections page", function () {
     page.click(page.one(".toolbar .button.primary"));
     await page.until("the window", () => page.one(".window"));
     page.click(page.all(".kind").find((kind) => wordsOf(kind).includes(kindOf(view).title)));
-    await page.until("the form", () => page.words(".short-form").includes(form.title));
+    await page.until("the form", () => page.one(".short-form form") && page.words(".short-form").includes(form.title));
   };
+
+  test("the plus of a runtime adds the chosen device to that runtime", async () => {
+    // Catches a window that adds the device to the first runtime, wherever it was opened.
+    const view = goldenView("servers_and_ads_client");
+    await open(view);
+    const runtime = runtimesOf(view)[runtimesOf(view).length - 1];
+    page.click(page.all(".add-here").at(-1));
+    await page.until("the window", () => page.one(".window"));
+    page.click(page.all(".kind").find((kind) => wordsOf(kind).includes(kindOf(view).title)));
+    const asked = await page.until("the form", () => page.asked.find(({ body }) => body.op?.action === "form.open"));
+    assert.strictEqual(asked.body.op.payload.runtime, runtime.id);
+  });
 
   for (const name of goldenNames("devices_forms")) {
     test(`draws every setting of the form ${name}`, async () => {
@@ -262,6 +417,113 @@ suite("Devices & Connections page", function () {
     });
   }
 
+  /** The field of a form whose name starts with `label`. */
+  const fieldOf = (label: string) =>
+    page.all(".short-form input").find((input) => [...(input.labels ?? [])].some((own) => wordsOf(own).startsWith(label)));
+  /** A question of the engine to the pane `pane`: its button leads on, and nothing is done yet. */
+  const asks = (pane: string, text: string) => ({
+    ok: false,
+    effects: [],
+    refresh: "none",
+    notice: {
+      pane,
+      tone: "warning",
+      text,
+      field_errors: [],
+      actions: [
+        { id: "yes", label: "Continue", enabled: true, emphasis: "primary", op: { kind: "rust", action: "connection.save", payload: {} } },
+      ],
+    },
+  });
+
+  test("a form marks what has to be filled in, and says at its buttons when the device is used", async () => {
+    // Specification 25 §5.9 and §5.14. Catches a question that nobody sees until it is refused, a star at a setting that
+    // has its value, and the sentence on when the device is used out of sight under a long form.
+    const form = golden<Body>("devices_forms", "modbus_tcp_prefilled");
+    await openForm(form);
+    const nameOfField = (label: string) => wordsOf(fieldOf(label).closest(".field").querySelector(".field-name"));
+    assert.strictEqual(nameOfField("Address"), "Address *");
+    assert.strictEqual(nameOfField("Unit ID"), "Unit ID");
+    assert.ok(form.note.length > 0);
+    assert.strictEqual(page.words(".form-foot .info"), form.note);
+    assert.strictEqual(page.all(".short-form .info").length, 1, "it is said once");
+  });
+
+  test("a question about a form takes the place of the form's own button", async () => {
+    // Specification 25 §5: "one question at a time with one main button". Catches `Add` beside `Continue`, where one of
+    // the two only asks the same question again.
+    const form = golden<Body>("devices_forms", "modbus_tcp_prefilled");
+    const question = "Modbus device exchanges all outputs of the program, so the new values go to it too.";
+    await openForm(form, () => asks(`form:${form.id}`, question));
+    const main = () => page.all(".form-foot .button.primary").map(nameOf);
+    assert.deepStrictEqual(main(), ["Add"]);
+    page.click(page.button("Add", ".form-foot"));
+    await page.until("the question", () => page.words(".form-foot").includes(question));
+    assert.deepStrictEqual(main(), ["Continue"]);
+    page.type(fieldOf("Address"), "192.168.1.51:502");
+    page.key("Enter", fieldOf("Address"));
+    const sent = page.asked.filter(({ body }) => body.op?.action === "connection.save");
+    assert.strictEqual(sent.length, 1, "nothing is sent before the answer");
+  });
+
+  test("a device without values of its own says that it exchanges all of the program", async () => {
+    // Specification 25 §5.14. Catches `Nothing` at a device that reads every input of the program.
+    const form = golden<Body>("devices_forms", "modbus_tcp_edit");
+    await openForm(form);
+    const reads = () => page.one(`[id="${form.id}-input_points"]`);
+    assert.ok(wordsOf(reads()).startsWith("All inputs of the program"), wordsOf(reads()));
+    page.click([...reads().querySelectorAll("button")].find((button: any) => nameOf(button) === "Add"));
+    await page.until("the value", () => reads().querySelector("fieldset"));
+    page.click(reads().querySelector(".item-remove"));
+    await page.until("the empty list", () => wordsOf(reads()).startsWith("Nothing"));
+  });
+
+  test("a window without kinds says why, and blames no search", async () => {
+    // Specification 25 §5.2. Catches `Nothing in the list is called “”` where the runtime cannot say what it can use.
+    const view = goldenView("servers_and_ads_client");
+    view.add.groups = [];
+    view.add.catalog_state = "truST cannot tell which devices this runtime can use. Update truST, then try again.";
+    await open(view);
+    page.click(page.one(".toolbar .button.primary"));
+    await page.until("the window", () => page.one(".window"));
+    assert.ok(page.words(".catalog").includes(view.add.catalog_state));
+    assert.ok(!page.words(".catalog").includes("Nothing in the list"), page.words(".catalog"));
+  });
+
+  test("the terminals of a bus show their place, and the chosen bus stands out", async () => {
+    // Specification 25 §5.7: "blue edge, blue line = chosen", and the number before a terminal's name is its place on the
+    // bus. Catches a chosen bus that nothing on the canvas shows.
+    const view = goldenView("ethercat_with_subdevices");
+    await open(view);
+    assert.deepStrictEqual(page.all(".card.device .position").map(wordsOf), ["0", "1", "2"]);
+    const frame = () => page.one(".group").getAttribute("data-selected");
+    assert.strictEqual(frame(), "false");
+    page.click(page.one(".line-label"));
+    await page.until("the panel of the bus", () => page.words(".side .side-head").includes("EtherCAT bus"));
+    assert.strictEqual(frame(), "true");
+    page.key("Escape");
+    await page.until("the bus as before", () => frame() === "false");
+  });
+
+  test("the list of problems names each thing once, with what is wrong and the way there", async () => {
+    // Specification 25 §5.10. Catches a problem without its place, and a button that leads to another thing.
+    const view = goldenView("faults_and_warnings");
+    await open(view);
+    page.click(page.one("footer.bottom .problems"));
+    await page.until("the problems", () => page.words(".side .side-head").includes("Issues"));
+    const groups = page.all(".issue-group");
+    assert.deepStrictEqual(groups.map((group) => wordsOf(group.querySelector("h3"))), view.issues.groups.map((group) => group.item_name));
+    view.issues.groups.forEach((group, index) => {
+      for (const issue of group.issues) {
+        assert.ok(wordsOf(groups[index]).includes(issue.text), `${group.item_name}: ${issue.text}`);
+        assert.ok(issue.detail === undefined || wordsOf(groups[index]).includes(issue.detail), issue.detail);
+      }
+    });
+    page.click(page.button("Show", ".issue-group:last-child"));
+    const last = view.issues.groups[view.issues.groups.length - 1];
+    await page.until(`the panel of ${last.item_name}`, () => page.words(".side .side-head").includes(last.item_name));
+  });
+
   test("Back leads from a chosen kind to the list again", async () => {
     // Specification 25 §5.11: a narrow window shows the list or the form. Catches one that keeps the user in a form.
     const form = golden<Body>("devices_forms", "mqtt_new");
@@ -278,11 +540,9 @@ suite("Devices & Connections page", function () {
     // Catches a Wi-Fi password that stays in the page after it was sent.
     const form = golden<Body>("devices_forms", "chip_install");
     await openForm(form);
-    const field = (label: string) =>
-      page.all(".short-form input").find((input) => [...(input.labels ?? [])].some((own) => wordsOf(own).startsWith(label)));
-    page.type(field("Name"), "mixer");
-    page.type(field("Wi-Fi network"), "plant");
-    page.type(field("Wi-Fi password"), "s3cret-wifi");
+    page.type(fieldOf("Name"), "mixer");
+    page.type(fieldOf("Wi-Fi network"), "plant");
+    page.type(fieldOf("Wi-Fi password"), "s3cret-wifi");
     page.click(page.button("Install truST", ".short-form"));
     const sent = await page.until("the installation", () => page.asked.find(({ body }) => body.op?.action === "chip.install"));
     assert.deepStrictEqual(sent.body.op.payload, form.buttons[0].op.payload);
@@ -290,22 +550,98 @@ suite("Devices & Connections page", function () {
     assert.ok(!JSON.stringify(page.told).includes("s3cret-wifi"), "what the page keeps for later holds no password");
   });
 
-  test("the choice of variables sends the ticked ones", async () => {
-    // Catches a tick that is lost between two answers of a device that is still being read.
+  test("the choice of variables sends the ticked ones, and a question takes the place of Save", async () => {
+    // Catches a tick that is lost between two answers of a device that is still being read, and a `Save` beside the
+    // question that it asked.
     const browse = golden<Body>("devices_browse", "globals");
     const view = goldenView("simulator_running_with_connections");
     const pane = { kind: "browse", request: { kind: browse.kind, session: "s", source: {} } };
     const opening = { ...actionsOf(runtimesOf(view)[0].inspector)[0], id: "variables", label: "Choose variables", enabled: true };
     runtimesOf(view)[0].inspector.primary = [{ ...opening, op: { kind: "ui", ui: { kind: "open", pane } } } as unknown as Action];
-    await open(view, (asked) => (asked.command === "browse" ? browse : { ok: true, effects: [], refresh: "none" }));
+    const question = "This turns on all Siemens S7 devices of the runtime Filling: Oven, Press and Mixer.";
+    await open(view, (asked) => (asked.command === "browse" ? browse : asks("browse", question)));
     await page.select(runtimesOf(view)[0].id, runtimesOf(view)[0].inspector.title);
     page.click(page.button("Choose variables", ".side"));
     const box = await page.until("the variables", () => page.all(".side .tag-row input").find((input) => !input.checked && !input.disabled));
     page.click(box);
-    await page.until("the counted button", () => page.all(".side .button.primary").some((button) => nameOf(button) === browse.save.add[0]));
-    page.click(page.button(browse.save.add[0], ".side"));
+    await page.until("the count beside the button", () => page.words(".side .counted") === browse.save.add[0]);
+    page.click(page.button("Save", ".side"));
     const saved = await page.until("the save", () => page.asked.find(({ body }) => body.op?.action === "browse.save"));
     assert.strictEqual((saved.body.values.add ?? []).length, 1, JSON.stringify(saved.body.values));
+    await page.until("the question", () => page.words(".side").includes(question));
+    assert.deepStrictEqual(page.all(".side .button.primary").map(nameOf), ["Continue"]);
+  });
+
+  test("a channel that nobody has ticked shows what the program calls it", async () => {
+    // Specification 25 §5.4: the channel keeps the program's own variable, "and the window names it". Catches a name
+    // that comes only after the tick, and one beside a channel that has none.
+    const browse = golden<Body>("devices_browse", "channels");
+    const view = goldenView("simulator_running_with_connections");
+    const pane = { kind: "browse", request: { kind: browse.kind, session: "s", source: {} } };
+    const [runtime] = runtimesOf(view);
+    const opening = { ...actionsOf(runtime.inspector)[0], id: "variables", label: "Choose channels", enabled: true };
+    runtime.inspector.primary = [{ ...opening, op: { kind: "ui", ui: { kind: "open", pane } } } as unknown as Action];
+    await open(view, () => browse);
+    await page.select(runtime.id, runtime.inspector.title);
+    page.click(page.button("Choose channels", ".side"));
+    await page.until("the channels", () => page.words(".side").includes("Channel 2"));
+    const own = browse.parts[0].nodes[0].children.filter((node: Body) => node.variable !== undefined && !node.used);
+    assert.deepStrictEqual(own.map((node: Body) => node.variable), ["Lamp"], "the recorded bus has such a channel");
+    const rows = page.all(".side .tag-row").map(wordsOf);
+    assert.strictEqual(rows.filter((row) => row.includes("Lamp")).length, 1, rows.join(" | "));
+    assert.ok(rows.some((row) => row.includes("Channel 2") && row.includes("Lamp")), rows.join(" | "));
+  });
+
+  test("a setting offers what there is, and an empty list says what that means", async () => {
+    // Specification 25 §5.9 and §5.14. Catches `mock` where the form offers `Without hardware`, which what the user
+    // types then takes the place of, a path that is cut off beside its name, and a list without entries that leaves open what the device exchanges.
+    const row = { present: true, removable: true, required: false, advanced: false };
+    const address = "/etc/trust/certificates/the-broker-of-the-line.pem";
+    const settings: SettingsAnswer = {
+      title: "EtherCAT bus",
+      owner: "connection",
+      effect: "",
+      revision: "1",
+      problems: [],
+      saved: false,
+      sections: [
+        {
+          id: "device",
+          title: "",
+          document: "io.toml",
+          nodes: [
+            {
+              ...row, id: "adapter", kind: "text", label: "Network port", key: "adapter", value: "mock",
+              choices: [{ value: "mock", label: "Without hardware" }, { value: "enp3s0", label: "enp3s0" }],
+            },
+            { ...row, id: "ca", kind: "text", label: "CA certificate", key: "tls_ca_path", value: address },
+            { ...row, id: "in", kind: "list", label: "The program reads", key: "input_points", summary: "Nothing", nodes: [], add: "Add value" },
+          ],
+        },
+      ],
+    };
+    const view = goldenView("simulator_running_with_connections");
+    const [runtime] = runtimesOf(view);
+    runtime.inspector.settings = true;
+    await open(view, ({ command }) => (command === "settings" ? settings : { ok: true, effects: [], refresh: "none" }));
+    await page.select(runtime.id, runtime.inspector.title);
+    page.click(page.all(".side [role=tab]").find((tab) => wordsOf(tab) === "Settings"));
+    const setting = (id: string) => page.one(`.side [data-setting$="${id}"]`);
+    await page.until("the settings", () => setting("adapter"));
+    const offered = () => page.all(".side .suggestions .button").map((button) => [wordsOf(button), button.getAttribute("aria-pressed")]);
+    assert.deepStrictEqual(offered(), [["Without hardware", "true"], ["enp3s0", "false"]]);
+    const port = () => setting("adapter").querySelector("input");
+    assert.strictEqual(port().value, "Without hardware");
+    port().focus();
+    await page.until("room for another port", () => port().value === "");
+    port().blur();
+    await page.until("its name again", () => port().value === "Without hardware");
+    page.click(page.button("enp3s0", ".side"));
+    await page.until("the chosen port", () => port().value === "enp3s0");
+    assert.deepStrictEqual(offered(), [["Without hardware", "false"], ["enp3s0", "true"]]);
+    assert.strictEqual(setting("adapter").getAttribute("data-wide"), "false");
+    assert.strictEqual(setting("ca").getAttribute("data-wide"), "true", "a long text has a line of its own");
+    assert.strictEqual(page.words(".side .setting-note"), "Nothing");
   });
 
   const chipSettings: SettingsAnswer = {
@@ -359,6 +695,46 @@ suite("Devices & Connections page", function () {
     assert.strictEqual(saved.body.confirmed, true, "Rust saves nothing without the user's yes");
     await page.until("what comes next", () => page.words(".save-bar").includes("Saved"));
     assert.ok(!page.words(".save-bar").includes("Undo"), "a chip keeps no earlier settings");
+  });
+
+  test("a mistake of a file stands at its setting, and holds up only that file", async () => {
+    // Specification 25 §5.10. Catches a Save that waits for a mistake in another file, one that does not wait for a
+    // mistake in the same file, and a reason that says the name of its setting twice.
+    const text = "Cycle time must be at least 1.";
+    const answer: SettingsAnswer = {
+      ...chipSettings,
+      asks: undefined,
+      problems: [{ document: "runtime.toml", id: "cycle", text }],
+      sections: [
+        ...chipSettings.sections,
+        {
+          id: "program",
+          title: "Program",
+          document: "runtime.toml",
+          nodes: ["cycle", "level"].map((id) => ({
+            id, kind: "text", label: id === "cycle" ? "Cycle time" : "Log", key: id, value: "0", present: true, removable: false, required: false, advanced: false,
+          })),
+        },
+      ],
+    };
+    const view = goldenView("simulator_running_with_connections");
+    const [runtime] = runtimesOf(view);
+    runtime.inspector.settings = true;
+    await open(view, ({ command }) => (command === "settings" ? answer : { ok: true, effects: [], refresh: "none" }));
+    await page.select(runtime.id, runtime.inspector.title);
+    page.click(page.all(".side [role=tab]").find((tab) => wordsOf(tab) === "Settings"));
+    const inputOf = (id: string) => page.one(`.side [data-setting$="${id}"] input`);
+    const lineOf = (title: string) => page.all(".side .setting-line").find((line) => wordsOf(line).startsWith(title));
+    page.click(await page.until("the sections", () => lineOf("Name")));
+    page.type(await page.until("the name", () => inputOf("device.name")), "press");
+    const save = () => page.all(".save-bar .button").find((button) => nameOf(button) === "Save");
+    await page.until("a change that can be saved", () => save()?.disabled === false);
+    page.click(page.button("All settings", ".side"));
+    page.click(await page.until("the other section", () => lineOf("Program")));
+    await page.until("the reason at its setting", () => page.words('.side [data-setting$="cycle"]').includes(text));
+    page.type(inputOf("level"), "debug");
+    await page.until("the mistake that comes first", () => save()?.disabled === true);
+    assert.strictEqual(page.words(".save-bar .problem-link"), text);
   });
 
   test("unsaved changes stand on the text that they were made on", async () => {

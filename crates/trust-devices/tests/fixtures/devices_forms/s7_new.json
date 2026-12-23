@@ -1,9 +1,7 @@
 {
   "id": "s7@runtime:local",
   "protocol": "s7",
-  "title": "Add Siemens S7",
-  "breadcrumb": "Devices & Connections / Add device or connection",
-  "owner_line": "on Simulator",
+  "title": "Siemens S7",
   "purpose": "Read and write values of a Siemens PLC. Nothing changes in its program.",
   "runtime": {
     "id": "runtime:local",
@@ -62,7 +60,6 @@
           "id": "slot",
           "label": "Slot",
           "required": true,
-          "required_mark": " *",
           "kind": "number",
           "value": 1,
           "options": [],
@@ -76,11 +73,11 @@
           "kind": "list",
           "value": [],
           "options": [],
-          "help": "Each one links a variable of your program to a value in the PLC. A data block must have Optimized block access turned off.",
+          "help": "Each one links a variable to a value in the PLC. Turn off Optimized block access there.",
           "list": {
-            "item_noun": "variable",
             "item_title": "Variable",
-            "add_label": "Add variable",
+            "first_number": 1,
+            "add_label": "Add",
             "empty_text": "No variable yet. Add one for each value that your program needs.",
             "can_add": true,
             "item_kind": "object",
@@ -94,6 +91,7 @@
               {
                 "key": "var",
                 "label": "Variable",
+                "help": "The global variable of your program.",
                 "kind": "text",
                 "required": true,
                 "options": [],
@@ -103,6 +101,7 @@
               {
                 "key": "address",
                 "label": "Address in the PLC",
+                "help": "Such as DB1.DBD4, DB1.DBX0.0, M10.0 or IW64.",
                 "kind": "text",
                 "required": true,
                 "options": [],
@@ -112,6 +111,7 @@
               {
                 "key": "type",
                 "label": "Type",
+                "help": "How the PLC declares it.",
                 "kind": "choice",
                 "required": true,
                 "options": [
@@ -192,17 +192,18 @@
               },
               {
                 "key": "access",
-                "label": "Access",
+                "label": "Direction",
+                "help": "Whether the program gets the value or sets it.",
                 "kind": "choice",
-                "required": true,
+                "required": false,
                 "options": [
                   {
                     "value": "read",
-                    "label": "Read"
+                    "label": "From the PLC"
                   },
                   {
                     "value": "write",
-                    "label": "Write"
+                    "label": "To the PLC"
                   }
                 ],
                 "alternatives": []
@@ -221,7 +222,6 @@
           "id": "rack",
           "label": "Rack",
           "required": true,
-          "required_mark": " *",
           "kind": "number",
           "value": 0,
           "options": [],
@@ -232,7 +232,6 @@
           "id": "port",
           "label": "Port",
           "required": true,
-          "required_mark": " *",
           "kind": "number",
           "value": 102,
           "options": [],
@@ -243,7 +242,6 @@
           "id": "connection_type",
           "label": "Connects as",
           "required": true,
-          "required_mark": " *",
           "kind": "choice",
           "value": "pg",
           "options": [
@@ -267,7 +265,6 @@
           "id": "cycle_ms",
           "label": "Reads every (ms)",
           "required": true,
-          "required_mark": " *",
           "kind": "number",
           "value": 100,
           "options": [],
@@ -278,7 +275,6 @@
           "id": "timeout_ms",
           "label": "Timeout (ms)",
           "required": true,
-          "required_mark": " *",
           "kind": "number",
           "value": 5000,
           "options": [],
@@ -289,7 +285,6 @@
           "id": "retry_ms",
           "label": "Tries again after (ms)",
           "required": true,
-          "required_mark": " *",
           "kind": "number",
           "value": 5000,
           "options": [],
@@ -300,7 +295,6 @@
           "id": "pdu_size",
           "label": "Largest message (bytes)",
           "required": true,
-          "required_mark": " *",
           "kind": "number",
           "value": 960,
           "options": [],
@@ -313,7 +307,7 @@
   "buttons": [
     {
       "id": "save",
-      "label": "Add to the Simulator",
+      "label": "Add",
       "enabled": true,
       "emphasis": "primary",
       "op": {
@@ -339,5 +333,5 @@
       }
     }
   ],
-  "note": "It is saved in your project and connects when the Simulator starts."
+  "note": "The Simulator uses a saved change the next time it starts. You can test this PLC once the runtime uses it."
 }

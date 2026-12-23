@@ -4,30 +4,20 @@
 use serde::Serialize;
 use serde_json::Value;
 
-use super::{Action, ItemId};
+use super::{Action, ItemId, Row};
 
 /// The add dialog (specification 25 §5.14).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct AddDialog {
     /// Its title.
     pub title: String,
-    /// The runtime that a new connection belongs to.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub target: Option<RuntimeRef>,
-    /// The runtimes to choose from.
-    pub runtime_choices: Vec<RuntimeRef>,
     /// The heading of what the shelf holds.
     pub found_heading: String,
-    /// The `Runtimes` group, first.
+    /// The runtime itself, first; a window that was opened at a runtime leaves it out.
     pub runtimes: AddGroup,
-    /// The other groups, in their canonical order.
+    /// What a runtime uses and who may read it, in their canonical order.
     pub groups: Vec<AddGroup>,
-    /// Shows or hides the advanced entries.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub advanced_toggle: Option<AdvancedToggle>,
-    /// The quick starts, while the target runtime has no connections.
-    pub quick_starts: Vec<QuickStart>,
-    /// Why the catalog is missing.
+    /// Why there is nothing to add to a runtime.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub catalog_state: Option<String>,
     /// The accessible name of the close button.
@@ -60,8 +50,6 @@ pub struct RuntimeChoice {
 pub struct AddGroup {
     /// Its name.
     pub label: String,
-    /// Whether it is advanced.
-    pub advanced: bool,
     /// Its entries.
     pub entries: Vec<AddEntry>,
 }
@@ -81,28 +69,6 @@ pub struct AddEntry {
     pub action: Action,
 }
 
-/// Shows or hides the advanced entries.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
-pub struct AdvancedToggle {
-    /// The text that shows them.
-    pub show_label: String,
-    /// The text that hides them.
-    pub hide_label: String,
-    /// How many are hidden.
-    pub count: u32,
-}
-
-/// A quick start.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
-pub struct QuickStart {
-    /// Its title.
-    pub title: String,
-    /// What it adds.
-    pub description: String,
-    /// What choosing it does.
-    pub action: Action,
-}
-
 /// A form, which `form.open` returns.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct Form {
@@ -112,19 +78,22 @@ pub struct Form {
     pub protocol: String,
     /// Its title.
     pub title: String,
-    /// Its breadcrumb.
-    pub breadcrumb: String,
-    /// The runtime it writes to, in words.
-    pub owner_line: String,
-    /// The protocol's purpose.
+    /// What it is for.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub purpose: Option<String>,
     /// The runtime that `Save` writes to; absent for a form that adds a runtime.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub runtime: Option<RuntimeRef>,
+    /// Whether it can go to that runtime only, which found the device in its own network.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub runtime_fixed: bool,
     /// The runtimes to choose from, which a new connection can be saved to.
     pub runtime_choices: Vec<RuntimeChoice>,
-    /// Its sections: the first without a heading, then `Advanced`.
+    /// What does not work on that runtime, and what the user does instead; it stands before the
+    /// fields.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub warning: Option<String>,
+    /// Its sections: the first without a heading, then `More settings`.
     pub sections: Vec<FormSection>,
     /// Its buttons.
     pub buttons: Vec<Action>,
@@ -162,7 +131,7 @@ pub struct FormField {
     pub kind: FieldKind,
     /// Its value: the current one, the default or the prefill, chosen by Rust.
     pub value: Value,
-    /// Its choices.
+    /// Its choices; for a text, what it offers beside anything else that the user types.
     pub options: Vec<FieldOption>,
     /// Its help.
     pub help: String,
@@ -224,14 +193,17 @@ pub struct VisibleWhen {
 /// The editor of a list field.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct ListEditor {
-    /// What one item is called.
-    pub item_noun: String,
     /// The heading of an item, before its number, such as `Peer address` in `Peer address 1`.
     pub item_title: String,
+    /// The number of the first item: 0 where it is the item's place.
+    pub first_number: u32,
     /// The button that adds one.
     pub add_label: String,
     /// What shows without items.
     pub empty_text: String,
+    /// What shows while the connection has no such list at all, where that means something else.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub absent_text: Option<String>,
     /// Whether items can be added.
     pub can_add: bool,
     /// What an item holds.
@@ -242,6 +214,15 @@ pub struct ListEditor {
     pub properties: Vec<ListProperty>,
 }
 
+/// A property that an item has only while another property of the item has one of the values.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct ItemRule {
+    /// The other property.
+    pub field: String,
+    /// The values.
+    pub equals: Vec<String>,
+}
+
 /// A property of the object items of a list.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct ListProperty {
@@ -249,10 +230,15 @@ pub struct ListProperty {
     pub key: String,
     /// Its label.
     pub label: String,
+    /// What it does, in one sentence.
+    pub help: String,
     /// What it holds.
     pub kind: FieldKind,
     /// Whether an item needs it.
     pub required: bool,
+    /// When an item has it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub visible_when: Option<ItemRule>,
     /// Its choices.
     pub options: Vec<FieldOption>,
     /// An example of what it takes, shown while it is empty.
@@ -337,7 +323,7 @@ pub struct BrowsePart {
     /// What the user should know about the entries, such as that there are more.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub hint: Option<String>,
-    /// The way to a controller that does not know this computer yet.
+    /// The way to a controller that does not know the computer of the program yet.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub route: Option<RouteHelp>,
     /// Why it could not be read.
@@ -395,13 +381,15 @@ impl TreeNode {
     }
 }
 
-/// The way to a `TwinCAT` controller that does not know this computer yet.
+/// The way to a `TwinCAT` controller that does not know the computer of the program yet.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct RouteHelp {
     /// What is missing.
     pub title: String,
     /// What helps.
     pub text: String,
+    /// The two ends of the route: the controller and the computer that runs the program.
+    pub ends: Vec<Row>,
     /// The login of the controller's administrator.
     pub fields: Vec<LoginField>,
     /// `Create route`.
@@ -452,8 +440,8 @@ impl ErrorBox {
     }
 }
 
-/// The button that saves a choice. Its text says what it will do: the webview puts the numbers into
-/// the text that fits.
+/// The button that saves a choice, and the text beside it that says what it will do: the webview puts
+/// the numbers into the text that fits.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct SaveButton {
     /// Saves the choice; the webview adds the changed keys as `add` and `remove`, and `writable`.
@@ -466,6 +454,9 @@ pub struct SaveButton {
     pub remove: [String; 2],
     /// For `{add}` new ones and `{remove}` that go.
     pub both: String,
+    /// What a save does not change, where the user could take it for that.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub note: Option<String>,
 }
 
 /// A switch of a pane.

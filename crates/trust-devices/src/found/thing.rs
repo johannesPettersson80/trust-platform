@@ -13,6 +13,7 @@ use super::usb;
 use crate::address;
 use crate::browse::twincat;
 use crate::texts::cards;
+use crate::texts::connections::protocol_name;
 use crate::texts::found as texts;
 use crate::texts::search;
 use crate::view::chips;
@@ -179,6 +180,12 @@ impl<'a> Thing<'a> {
         }
     }
 
+    /// Whether its SSH server is the one of Windows.
+    #[must_use]
+    pub(super) fn runs_windows(&self) -> bool {
+        self.hardware() == texts::WINDOWS_COMPUTER
+    }
+
     /// Whether its runtime is the firmware of a chip.
     fn on_chip(&self) -> bool {
         self.runtimes
@@ -273,6 +280,7 @@ impl<'a> Thing<'a> {
                 tone: None,
                 wide: false,
                 copy: None,
+                link: None,
             };
             if !rows.contains(&row) && rows.len() < MOST_DETAILS {
                 rows.push(row);
@@ -372,7 +380,7 @@ fn service_name(find: &ProtocolFind) -> Option<String> {
 /// What a service is, such as `OPC UA server`.
 pub(super) fn service_word(find: &ProtocolFind) -> String {
     let protocol = connection_protocol(find.protocol);
-    cards::unnamed(protocol).map_or_else(|| cards::chip(protocol), str::to_owned)
+    cards::unnamed(protocol).map_or_else(|| protocol_name(protocol), str::to_owned)
 }
 
 /// A text that a device gives itself, as a card may show it: one short line, and none that looks like a

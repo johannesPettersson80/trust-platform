@@ -29,6 +29,15 @@ pub(crate) fn without_scheme(address: &str) -> &str {
         .trim_end_matches('/')
 }
 
+/// The address of a mesh locator: `10.0.0.5:7447` for `tcp/10.0.0.5:7447`.
+pub(crate) fn of_locator(locator: &str) -> &str {
+    let locator = locator.trim();
+    match locator.split_once('/') {
+        Some(("tcp" | "tls" | "udp" | "quic" | "ws", address)) => address,
+        _ => without_scheme(locator),
+    }
+}
+
 /// An endpoint as the user would type it: a network address without its scheme, a serial port whole.
 /// `None` for a local socket, which nobody types.
 pub(crate) fn typed(endpoint: &str) -> Option<String> {
@@ -86,6 +95,16 @@ pub(crate) fn is_loopback(address: &str) -> bool {
 /// Whether a control endpoint is on this computer.
 pub(crate) fn on_this_computer(endpoint: &str) -> bool {
     endpoint_host(endpoint).is_some_and(|host| is_loopback(&host))
+}
+
+/// Whether two control endpoints are the same one of this computer: the same local socket, or the same port
+/// under two names of this computer, as `tls://0.0.0.0:9901` and `tls://127.0.0.1:9901`.
+pub(crate) fn same_here(one: &str, other: &str) -> bool {
+    let port = |endpoint: &str| Some(host_and_port(endpoint)?.rsplit_once(':')?.1.to_owned());
+    one.trim() == other.trim()
+        || (on_this_computer(one)
+            && on_this_computer(other)
+            && port(one).is_some_and(|one| port(other) == Some(one)))
 }
 
 /// The first address of a computer that is not a loopback address: one it reports, else the host

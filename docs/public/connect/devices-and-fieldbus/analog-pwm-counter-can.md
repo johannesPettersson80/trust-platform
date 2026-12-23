@@ -6,6 +6,10 @@ runtime's own hardware: on a chip a pin or a peripheral (`GPIO2`, `TWAI0`), on
 Linux a kernel device and channel. macOS and Windows have no such hardware and
 refuse these drivers when the runtime starts, with the reason.
 
+In VS Code, choose **Add device** on the runtime in
+[Devices & Connections](../communication-panel.md). The form offers the channels and the CAN
+interfaces that the runtime's own computer has.
+
 ## What to verify first
 
 - every `line` names hardware this runtime has: a pin of the chip, or a Linux

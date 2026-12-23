@@ -57,28 +57,47 @@ fn selects(reply: &ActReply, address: &str) -> bool {
     reply.effects.last() == Some(&HostEffect::Select { item })
 }
 
-/// Specification 25 §5.2. Adding a computer writes one entry of the project's own file and shows the
-/// computer; nothing is sent to it. Catches one that is added twice, and one that replaces another.
+/// Specification 25 §5.2. A computer goes on the canvas when truST is installed there: the project keeps
+/// it, under the name that it has already. Catches one that is added twice, and one that replaces another.
 #[test]
 fn a_computer_is_put_on_the_canvas_once() {
     let folder = TempFolder::new("computers-add");
-    let typed = [("address", " pi@192.168.1.30 "), ("name", " Filling line ")];
-    let reply = answered(asked(&folder, "computer.save", json!({}), &typed));
-    assert!(reply.ok && reply.close_pane, "{reply:?}");
-    assert!(selects(&reply, "192.168.1.30"));
+    project_choices::save_computers(&folder.path, &[named("192.168.1.30", "Filling line")])
+        .expect("saved");
+    let install = |computer: &str| {
+        let payload = json!({ "form": "computer.install", "computer": computer });
+        let typed = [("user", "pi"), ("name", "plc")];
+        answered(asked(&folder, "computer.install", payload, &typed))
+    };
+    let known = install("192.168.1.30");
+    assert!(known.ok && selects(&known, "192.168.1.30"), "{known:?}");
     assert_eq!(computers(&folder), [named("192.168.1.30", "Filling line")]);
 
-    let again = [("address", "192.168.1.30:22"), ("name", "Something else")];
-    let reply = answered(asked(&folder, "computer.save", json!({}), &again));
-    assert!(reply.ok && selects(&reply, "192.168.1.30"));
-    let notice = reply.notice.expect("why nothing was added");
-    assert_eq!(notice.text, "Filling line is on the canvas already.");
-    assert_eq!(computers(&folder), [named("192.168.1.30", "Filling line")]);
+    let new = install("builder.local");
+    assert!(new.ok && selects(&new, "builder.local"), "{new:?}");
+    assert_eq!(
+        computers(&folder),
+        [
+            named("192.168.1.30", "Filling line"),
+            named("builder.local", ""),
+        ]
+    );
+}
 
-    // A computer that the search found comes with its address and its name.
-    let found = json!({ "address": "builder.local", "name": "builder" });
-    answered(asked(&folder, "computer.save", found, &[]));
-    assert_eq!(computers(&folder)[1], named("builder.local", "builder"));
+/// The form of a computer changes one that is there. Catches a form left open that brings back a computer
+/// which somebody took off the canvas meanwhile.
+#[test]
+fn a_computer_that_is_gone_is_not_changed() {
+    let folder = TempFolder::new("computers-gone");
+    let typed = [("address", "192.168.1.30"), ("name", "Filling line")];
+    let payload = json!({ "computer": "192.168.1.30" });
+    let reply = answered(asked(&folder, "computer.save", payload, &typed));
+    assert!(!reply.ok);
+    assert_eq!(
+        reply.notice.expect("a reason").text,
+        "This computer is not on the canvas any more."
+    );
+    assert_eq!(computers(&folder), []);
 }
 
 /// Catches an entry that no computer can stand for: an address with a typing error, and the computer
@@ -230,14 +249,16 @@ fn an_installation_knows_its_computer() {
         ("fe80::1", "pi@[fe80::1]"),
         ("[fe80::1]:2222", "pi@[fe80::1]:2222"),
     ] {
+        let reply = install(computer, "pi", "Filling");
         assert_eq!(
-            install(computer, "pi", "Filling").effects,
-            [HostEffect::InstallComputer {
+            reply.effects[0],
+            HostEffect::InstallComputer {
                 computer: computer.to_owned(),
                 ssh: ssh.to_owned(),
                 name: "Filling".to_owned(),
-            }]
+            }
         );
+        assert!(selects(&reply, computer), "its card shows how far it is");
     }
     assert_eq!(refused(&install("192.168.1.30", "", "Filling")).0, "user");
     assert_eq!(
@@ -363,7 +384,6 @@ fn a_computers_forms_start_with_what_is_known() {
         fields.into_iter().map(|field| field.value).collect()
     };
     assert_eq!(values("install"), [json!("pi"), json!("plc")]);
-    assert_eq!(values("connect"), [json!("192.168.1.30"), json!("")]);
     assert_eq!(
         values("computer"),
         [json!("192.168.1.30:2222"), json!("Filling line")]

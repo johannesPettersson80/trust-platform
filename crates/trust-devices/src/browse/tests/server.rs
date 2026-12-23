@@ -674,7 +674,7 @@ fn the_last_variable_goes_with_the_device() {
     );
     assert!(!reply.ok);
     let remove = &reply.notice.expect("what to do instead").actions[0];
-    assert_eq!(remove.label, "Remove Boiler house");
+    assert_eq!(remove.label, "Remove from the project");
     let question = &remove.confirm.as_ref().expect("a question").text;
     assert!(question.contains("Boiler house"), "{question}");
     assert_eq!(bench.file("opcua_client.toml"), SAVED);

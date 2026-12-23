@@ -20,7 +20,7 @@ fn the_openot_form_gives_the_size_of_the_ring_in_bytes() {
         .iter()
         .find(|field| field.id == "capacity")
         .expect("the ring's size");
-    assert_eq!(capacity.label, "Ring size (bytes)");
+    assert_eq!(capacity.label, "Size of the file (bytes)");
     assert_eq!(
         capacity.help,
         "The size of the shared-memory ring, in bytes. When it is full, the newest records take \

@@ -148,6 +148,14 @@ impl Session {
         self.chips.iter().find(|chip| chip.id.as_str() == id)
     }
 
+    /// The chip that the last view showed as the runtime with the item ID `runtime`.
+    #[must_use]
+    pub fn chip_of(&self, runtime: &str) -> Option<&KnownChip> {
+        self.chips
+            .iter()
+            .find(|chip| chip.runtime.as_str() == runtime)
+    }
+
     /// Every runtime that the last view showed, in the order it showed them.
     #[must_use]
     pub fn runtimes(&self) -> &[KnownRuntime] {

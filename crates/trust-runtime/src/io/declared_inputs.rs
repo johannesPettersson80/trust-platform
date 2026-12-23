@@ -23,10 +23,10 @@ fn span(offset: u32, len: u32) -> Range<usize> {
     start..start.saturating_add(len)
 }
 
-/// A Modbus/TCP driver's: each input point its own bytes, and without input points the block of
-/// registers, which fills the image from its start.
+/// A Modbus/TCP driver's: each input point its own bytes, and without a list of input points the block
+/// of registers, which fills the image from its start.
 pub(crate) fn modbus_tcp(params: &ModbusTcpParams) -> Vec<Range<usize>> {
-    if params.input_points.is_empty() {
+    if params.whole_input {
         return from_the_start();
     }
     super::joined_bytes(

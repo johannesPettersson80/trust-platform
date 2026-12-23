@@ -5,6 +5,7 @@ mod identity;
 
 use serde_json::{json, Value};
 
+use super::download::Devices;
 use super::{
     bar, Absent, Bar, Control, DebuggerMark, Facts, Gate, Installed, Owner, Process, Request,
     TargetKind, Tone,
@@ -46,6 +47,7 @@ fn session(status: &Value, installed: Installed) -> Facts<'_> {
         saved_change: false,
         project: PROJECT,
         unsaved: 0,
+        devices: Devices::default(),
         gate: Gate::default(),
         absent: None,
         failure: None,
@@ -410,7 +412,7 @@ fn a_runtime_whose_stop_ends_its_process_is_never_stopped_from_the_bar() {
     let mut answer = status("running", "admin");
     answer["program_control"] = Value::Null;
     let bar = bar(&session(&answer, installed()));
-    let process = "This runtime ends its process at Stop, so nothing could start it again.";
+    let process = "If it stops, nothing can start it again from here.";
     assert_eq!(reason(&bar.stop), process);
     assert_eq!(reason(&bar.restart), process);
     assert!(
@@ -435,6 +437,7 @@ fn the_simulator_launches_and_has_no_download() {
         saved_change: true,
         project: PROJECT,
         unsaved: 0,
+        devices: Devices::default(),
         gate: Gate::default(),
         absent: None,
         failure: None,
@@ -504,8 +507,8 @@ fn a_transfer_confirms_the_target_and_the_project() {
     assert_eq!(
         bar.download.confirm.as_deref(),
         Some(
-            "Download project Bottling to Line 3? It replaces the installed program, and the \
-             program stays stopped."
+            "Download project Bottling to Line 3? It replaces the installed program and its \
+             devices, and the program stays stopped."
         )
     );
 
@@ -559,9 +562,55 @@ fn a_transfer_confirms_the_target_and_the_project() {
     assert_eq!(
         super::bar(&one).download.confirm.as_deref(),
         Some(
-            "Download project Bottling to Line 3? It replaces the installed program, and the \
-             program stays stopped. 1 file has unsaved changes; the saved files are built."
+            "Download project Bottling to Line 3? It replaces the installed program and its \
+             devices, and the program stays stopped. 1 file has unsaved changes; the saved files \
+             are built."
         )
+    );
+}
+
+#[test]
+fn a_download_asks_about_devices_and_open_passwords() {
+    // Specification 25 §6.1. Catches devices that somebody set up on a runtime without a program and
+    // that a first Download replaces without a word, and a password that leaves this computer without
+    // encryption although nothing was asked.
+    let stopped = status("stopped", "admin");
+    let asks = |installed: Installed, set_up: bool, open: &[&str], unsaved: usize| {
+        let facts = Facts {
+            unsaved,
+            devices: Devices {
+                set_up,
+                open_passwords: open.iter().map(|name| (*name).to_owned()).collect(),
+            },
+            ..session(&stopped, installed)
+        };
+        super::bar(&facts).download.confirm
+    };
+    let password =
+        "goes to Line 3 without encryption, and whoever can read the network can read it.";
+    assert_eq!(
+        asks(Installed::Empty, true, &[], 0).as_deref(),
+        Some("Download project Bottling to Line 3? It replaces the devices that are set up there.")
+    );
+    assert_eq!(
+        asks(Installed::Empty, false, &["Tank server"], 0),
+        Some(format!(
+            "Download project Bottling to Line 3? The password of Tank server {password}"
+        ))
+    );
+    assert_eq!(
+        asks(Installed::Empty, false, &["Tank server", "Broker"], 2),
+        Some(format!(
+            "Download project Bottling to Line 3? 2 files have unsaved changes; the saved files are \
+             built. The password of Tank server and Broker {password}"
+        ))
+    );
+    assert_eq!(
+        asks(installed(), true, &["Broker"], 0),
+        Some(format!(
+            "Download project Bottling to Line 3? It replaces the installed program and its \
+             devices, and the program stays stopped. The password of Broker {password}"
+        ))
     );
 }
 
@@ -693,6 +742,7 @@ fn the_compile_gate_holds_back_what_builds_or_debugs_the_saved_project_here() {
         saved_change: true,
         project: PROJECT,
         unsaved: 0,
+        devices: Devices::default(),
         gate,
         absent: None,
         failure: None,
@@ -747,6 +797,7 @@ fn a_simulator_whose_start_failed_says_why_while_it_stays_stopped() {
         saved_change: false,
         project: PROJECT,
         unsaved: 0,
+        devices: Devices::default(),
         gate: Gate::default(),
         absent: None,
         failure: Some(reason),
@@ -926,6 +977,7 @@ fn the_simulator_has_the_same_toolbar_places() {
         saved_change: true,
         project: PROJECT,
         unsaved: 0,
+        devices: Devices::default(),
         gate: Gate::default(),
         absent: None,
         failure: None,
@@ -1029,6 +1081,7 @@ fn the_dot_of_a_connected_runtime_is_green_whatever_its_program_does() {
         saved_change: false,
         project: PROJECT,
         unsaved: 0,
+        devices: Devices::default(),
         gate: Gate::default(),
         absent: None,
         failure: None,

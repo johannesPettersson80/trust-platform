@@ -1,12 +1,15 @@
 //! The texts of the devices and systems at the other end of the connections, of the links and of
 //! the mesh bus (specification 25 §5.7 and §5.13).
 
+use trust_runtime::io::EthercatModuleKind;
+
+use super::connections::counted;
+use super::graph::COLUMN_TYPE;
+
 /// What a system presents when no link reaches it.
 pub const PRESENTS_EXTERNAL_SYSTEM: &str = "external system";
 /// The name of a system without a name and without a link.
 pub const EXTERNAL_SYSTEM: &str = "External system";
-/// The kind of a shared system's inspector.
-pub const SHARED_SYSTEM: &str = "Shared system";
 
 /// The remote end of an OPC UA client.
 pub const OPCUA_SERVER: &str = "OPC UA server";
@@ -24,7 +27,7 @@ pub const COUNTERPART_CLIENT: &str = "client";
 /// The counterpart of a client.
 pub const COUNTERPART_SERVER: &str = "server";
 /// The counterpart of a fieldbus master.
-pub const COUNTERPART_SLAVES: &str = "slaves";
+pub const COUNTERPART_SLAVES: &str = "devices";
 /// The counterpart of a peer, an advertiser, or a link without a role.
 pub const COUNTERPART_PEER: &str = "peer";
 
@@ -41,37 +44,28 @@ pub fn bus_device(protocol: &str) -> String {
     format!("{protocol} device")
 }
 
-/// The row of what a system presents.
-pub const ROW_PRESENTS: &str = "Presents";
-/// The row of a system's scope.
-pub const ROW_SCOPE: &str = "Scope";
-/// The scope of a system outside the fleet in its inspector.
-pub const SCOPE_CONFIGURED: &str = "external · configured on our side";
-/// The scope of a system outside the fleet on hover.
-pub const SCOPE_EXTERNAL: &str = "external system";
-/// The row of the protocols that reach a system.
-pub const ROW_PROTOCOLS: &str = "Protocols";
+/// What a module of an `EtherCAT` bus is, with the name of its row: the coupler, or the channels of a
+/// terminal, such as `8 digital inputs`.
+#[must_use]
+pub fn terminal(kind: EthercatModuleKind, channels: u16) -> (&'static str, String) {
+    let signals = match kind {
+        EthercatModuleKind::Coupler => return (COLUMN_TYPE, "Coupler".to_owned()),
+        EthercatModuleKind::DigitalInput => "digital input",
+        EthercatModuleKind::DigitalOutput => "digital output",
+    };
+    (ROW_CHANNELS, counted(channels.into(), signals))
+}
+
 /// The row of the runtimes that use a shared system.
 pub const ROW_USED_BY: &str = "Used by";
 /// The row of a device's model.
 pub const ROW_MODEL: &str = "Model";
-/// The row of a device's position on its bus.
-pub const ROW_SLOT: &str = "Slot";
+/// The row of a device's place on its bus, counted from 0.
+pub const ROW_PLACE: &str = "Place";
 /// The row of a device's channels.
 pub const ROW_CHANNELS: &str = "Channels";
 /// The row of the connection whose bus a device is on.
 pub const ROW_BUS: &str = "Bus";
 
-/// The label of a mesh bus with more than one peer.
-pub const MESH_FABRIC: &str = "Mesh fabric";
-
-/// What a link or a mesh drop shows on hover: its status and, when it has one, its detail.
-#[must_use]
-pub fn status_and_detail(status: &str, detail: &str) -> String {
-    let detail = detail.trim();
-    if detail.is_empty() {
-        status.to_owned()
-    } else {
-        format!("{status} — {detail}")
-    }
-}
+/// Another runtime of the mesh that has not shown itself.
+pub const PEER_SILENT: &str = "The other runtime does not answer";

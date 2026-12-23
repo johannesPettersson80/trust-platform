@@ -305,6 +305,35 @@ fn a_mapped_read_takes_every_point_or_none() {
     assert_eq!(bench.sent(20)[..2], [0x00, 0x05]);
 }
 
+/// A direction whose list is there and empty sends no request: its refresh or handoff settles at once and
+/// succeeds, and no byte of the image changes. The other direction exchanges its point (FC03, register 5).
+/// Catches a device that the program only reads and that gets the program's outputs written to it.
+#[test]
+fn a_direction_without_values_sends_nothing() {
+    let mut bench = Bench::new(concat!(
+        r#""input_points":[{"image_offset":0,"address":5,"function":"holding"}],"#,
+        r#""output_points":[]"#
+    ));
+    assert_eq!(bench.exchange.write_outputs(0, &[0xFF; 4]), 0);
+    assert!(bench.exchange.outputs_settled());
+    assert_eq!(bench.exchange.output_result(0), Ok(()));
+    assert_eq!(bench.exchange.request_inputs(0, 2), 40);
+    bench.connect(0);
+    assert_eq!(
+        bench.sent(1),
+        [0x00, 0x01, 0x00, 0x00, 0x00, 0x06, 0x01, 0x03, 0x00, 0x05, 0x00, 0x01],
+        "the only request is the read"
+    );
+
+    let mut bench = Bench::new(concat!(
+        r#""input_points":[],"output_points":[{"image_offset":0,"address":5}]"#
+    ));
+    assert_eq!(bench.exchange.request_inputs(0, 4), 0);
+    let mut image = [0xA5; 4];
+    assert_eq!(bench.exchange.read_inputs(0, &mut image), Ok(()));
+    assert_eq!(image, [0xA5; 4]);
+}
+
 /// A point map writes each point with its own request, in `output_points` order. The computer's
 /// test map: a coil at 2 from bit 1 of byte 0 (FC15: 0F 0002 0001 01 01); a `u32` 501 at byte 1
 /// with scale 0.5, offset 1 and little bytes and words, `(501 − 1) / 0.5 = 1000` = `0x0000_03E8`,

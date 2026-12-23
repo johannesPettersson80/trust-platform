@@ -142,21 +142,11 @@
 }
 
 .plant-help-button {
-  width: 20px;
-  height: 20px;
-  padding: 0;
-  border: 1px solid var(--line-strong);
-  border-radius: 50%;
-  background: none;
-  color: var(--muted);
-  font-size: 12px;
-  line-height: 1;
-  cursor: pointer;
+  width: 24px;
+  height: 24px;
 }
 
-.plant-help-button:hover,
 .plant-help-button[aria-expanded="true"] {
-  border-color: var(--accent);
   color: var(--accent);
 }
 

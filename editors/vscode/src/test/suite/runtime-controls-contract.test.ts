@@ -484,7 +484,7 @@ suite("truST sidebar — control surface contract", () => {
           failed
             ? {
                 kind: "failed_spawn",
-                message: "Simulator stopped during startup. Check the runtime port or target settings.",
+                message: "The Simulator ended while it started. Its log says why.",
               }
             : undefined,
           `ended ${lives} ms after its first answer`
@@ -519,7 +519,7 @@ suite("truST sidebar — control surface contract", () => {
     assert.ok(source.includes("installing: !!install"), "Rust must know when the install owns the clock");
     assert.ok(!source.includes("DEBUG_START_COMMAND_TIMEOUT_MS"), "no shorter timeout for the Start command");
     assert.ok(source.includes("IO_STATE_REQUEST_TIMEOUT_MS = 5_000"));
-    assert.ok(!source.includes("Simulator stopped during startup"), "Rust owns the startup failure wording");
+    assert.ok(!source.includes("ended while it started"), "Rust owns the startup failure wording");
   });
 
   test("a silent I/O acceptance probe ends Start with the bounded timeout failure", async function () {

@@ -1,4 +1,4 @@
-/* The panes of Devices & Connections (specification 25 §5.4 and §5.12): the panel of an item, its
+/* The panes of Devices & Connections (specification 25 §5.12 to §5.14): the panel of an item, its
    forms and settings, the window that adds something, the list and the tag browser. */
 
 /* The panel at the right ---------------------------------------------------------------------- */
@@ -11,6 +11,23 @@
   max-width: max(320px, 60vw);
   border-left: 1px solid var(--line);
   background: var(--panel);
+}
+
+/* On half a screen nothing useful is left of the canvas beside a panel, so the panel takes its place until it
+   is closed. */
+@media (max-width: 760px) {
+  .dc .side {
+    position: absolute;
+    z-index: 10;
+    inset: 0;
+    width: auto !important;
+    max-width: none;
+    border-left: 0;
+  }
+
+  .grip {
+    display: none;
+  }
 }
 
 .grip {
@@ -99,6 +116,10 @@
   padding: 18px 20px 24px;
 }
 
+.side-body > .find-box {
+  flex: none;
+}
+
 .actions {
   display: flex;
   flex-wrap: wrap;
@@ -115,7 +136,7 @@
   flex: none;
 }
 
-.actions.grid .question {
+.actions.grid :is(.question, .reason) {
   flex: 1 1 100%;
 }
 
@@ -171,6 +192,11 @@
   gap: 5px;
   min-width: 0;
   overflow-wrap: anywhere;
+}
+
+/* What is wrong with several devices is a list, a line for each. */
+.problem p {
+  white-space: pre-line;
 }
 
 .problem strong,
@@ -234,11 +260,13 @@
   font-size: 12px;
 }
 
+.tile:only-child {
+  grid-column: 1 / -1;
+}
+
 .tile dd {
   margin: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  overflow-wrap: anywhere;
 }
 
 .tile .tile-value {
@@ -251,7 +279,6 @@
 .tile .tile-note {
   color: var(--muted);
   font-size: 12px;
-  white-space: normal;
 }
 
 .tile .tile-note[data-tone="ok"],
@@ -285,8 +312,10 @@
 }
 
 .fact dt {
-  flex: none;
+  flex: 0 0 auto;
+  max-width: 72%;
   color: var(--muted);
+  overflow-wrap: anywhere;
 }
 
 .fact dd {
@@ -302,10 +331,32 @@
 
 .fact[data-wide="true"] dd {
   text-align: left;
+  white-space: pre-line;
 }
 
 .fact dd.toned {
   color: var(--tone);
+}
+
+.fact dd .dot {
+  display: inline-block;
+  margin-right: 7px;
+  vertical-align: 1px;
+}
+
+.fact .link {
+  position: relative;
+  min-height: 0;
+  margin: 0 -4px;
+  padding: 0 4px;
+  text-align: inherit;
+}
+
+/* A row of text, and room for a finger. */
+.fact .link::after {
+  position: absolute;
+  inset: -4px 0;
+  content: "";
 }
 
 .fact dd[data-tone="neutral"],
@@ -324,6 +375,7 @@
   display: flex;
   flex-direction: column;
   align-items: stretch;
+  gap: 2px;
   margin-top: 6px;
 }
 
@@ -335,15 +387,27 @@
   font-weight: 500;
 }
 
+/* What an entry does, for whoever does not know its word. */
+.more-entry > p {
+  margin: -3px 0 6px 23px;
+  color: var(--muted);
+  font-size: 12px;
+  line-height: 1.4;
+}
+
+.more-entry > .button:has(+ p) {
+  min-height: 30px;
+  width: calc(100% + 20px);
+}
+
 .issue-group {
   display: flex;
   flex-direction: column;
   gap: 10px;
 }
 
-.issue-group > .link {
-  align-self: flex-start;
-  font-weight: 650;
+.issue-group h3 {
+  overflow-wrap: anywhere;
 }
 
 .issue {
@@ -385,11 +449,28 @@
 /* What was tried, in a message ----------------------------------------------------------------- */
 
 .tried {
+  display: grid;
+  gap: 5px;
   margin: 4px 0 0;
+  padding: 0;
+  list-style: none;
 }
 
-.tried .fact {
-  border-bottom-color: color-mix(in srgb, var(--tone) 22%, var(--bg));
+.tried li {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.tried svg {
+  flex: none;
+  color: var(--tone);
+}
+
+.tried-fact {
+  margin-left: auto;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
 }
 
 /* Traffic ------------------------------------------------------------------------------------- */
@@ -679,32 +760,44 @@ textarea.input {
 }
 
 .item-remove {
-  position: absolute;
-  top: -4px;
-  right: 6px;
   width: 24px;
   height: 24px;
 }
 
+.item > .item-remove {
+  position: absolute;
+  top: -4px;
+  right: 6px;
+}
+
+.item-line {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  width: 100%;
+}
+
+/* The names of the properties beside each other stand on one line, and so do their values and their help. */
 .item-grid {
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(128px, 1fr));
-  gap: 10px 12px;
+  gap: 4px 12px;
 }
 
 .property {
-  display: flex;
-  flex-direction: column;
-  justify-content: flex-end;
-  gap: 4px;
+  display: grid;
+  grid-row: span 3;
+  grid-template-rows: subgrid;
+  /* A long word in the help, such as the name of a tag, makes no field wider than its column. */
+  grid-template-columns: minmax(0, 1fr);
+  align-items: start;
   min-width: 0;
-}
-
-.property[data-wide="true"] {
-  grid-column: 1 / -1;
+  padding-bottom: 6px;
+  overflow-wrap: anywhere;
 }
 
 .property > label {
+  align-self: end;
   color: var(--muted);
   font-size: 12px;
 }
@@ -733,11 +826,9 @@ textarea.input {
 
 .info {
   display: flex;
-  gap: 10px;
-  padding: 12px 14px;
-  border: 1px solid color-mix(in srgb, var(--accent) 38%, var(--bg));
-  border-radius: 11px;
-  background: color-mix(in srgb, var(--accent) 8%, var(--bg));
+  gap: 9px;
+  color: var(--muted);
+  font-size: 12px;
 }
 
 .info,
@@ -755,7 +846,6 @@ textarea.input {
 .info svg {
   flex: none;
   margin-top: 1px;
-  color: var(--accent);
 }
 
 .form-foot {
@@ -781,7 +871,23 @@ textarea.input {
   flex: 1;
 }
 
-/* Banner, messages, waiting --------------------------------------------------------------------- */
+.counted {
+  color: var(--muted);
+}
+
+/* A sentence with the button that belongs to it. */
+.beside {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 14px;
+}
+
+.beside .button {
+  flex: none;
+}
+
+/* Banner, waiting ------------------------------------------------------------------------------ */
 
 .banner {
   display: flex;
@@ -795,21 +901,6 @@ textarea.input {
 
 .banner > span {
   flex: 1;
-}
-
-.toasts {
-  position: absolute;
-  z-index: 20;
-  bottom: 18px;
-  left: 18px;
-  display: flex;
-  flex-direction: column;
-  gap: 10px;
-  width: min(430px, calc(100% - 36px));
-}
-
-.toasts .notice {
-  box-shadow: var(--shade);
 }
 
 .waiting {
@@ -886,67 +977,6 @@ textarea.input {
   flex-direction: column;
   gap: 12px;
   padding: 8px;
-}
-
-/* The first steps ------------------------------------------------------------------------------- */
-
-.welcome {
-  display: grid;
-  flex: 1;
-  place-content: center;
-  justify-items: center;
-  gap: 10px;
-  overflow: auto;
-  padding: 32px;
-  text-align: center;
-}
-
-.welcome h2 {
-  color: var(--strong);
-  font-size: 26px;
-  line-height: 1.2;
-  letter-spacing: -0.01em;
-}
-
-.welcome > p {
-  max-width: 52ch;
-  color: var(--muted);
-  font-size: 14px;
-}
-
-.welcome-choices {
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(230px, 1fr));
-  gap: 14px;
-  width: min(860px, 100%);
-  margin-top: 22px;
-}
-
-.welcome-choice {
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-  padding: 20px;
-  border: 1px solid var(--line-strong);
-  border-radius: 16px;
-  background: var(--card);
-  text-align: left;
-  cursor: pointer;
-}
-
-.welcome-choice:hover {
-  border-color: var(--focus);
-  background: color-mix(in srgb, var(--focus) 8%, var(--card));
-}
-
-.welcome-choice strong {
-  margin-top: 6px;
-  color: var(--strong);
-  font-size: 15px;
-}
-
-.welcome-choice span:last-child {
-  color: var(--muted);
 }
 
 @media (prefers-reduced-motion: reduce) {

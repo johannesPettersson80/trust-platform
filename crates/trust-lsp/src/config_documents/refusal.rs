@@ -58,6 +58,27 @@ fn place(text: &str, schema: &Value, refusal: &ConfigRefusal) -> Range<usize> {
         .unwrap_or_else(|| 0..text.find('\n').unwrap_or(text.len()))
 }
 
+/// The message of `refusal` with the setting of `text` before it that TOML's reading only points at:
+/// `resource.cycle_interval_ms: invalid type: string "fast", expected u64`.
+pub(super) fn named(text: &str, refusal: &ConfigRefusal) -> String {
+    let message = refusal.message.as_str();
+    let Some(value) = &refusal.span else {
+        return message.to_owned();
+    };
+    let (_, entries) = key_path::read(text, usize::MAX);
+    let own = entries.keys.iter().find(|(_, key)| {
+        text.get(key.end..value.start)
+            .is_some_and(|between| between.trim() == "=")
+    });
+    own.map_or_else(
+        || message.to_owned(),
+        |(names, key)| {
+            let lists = Lists::new(text.len(), &entries);
+            format!("{}: {message}", lists.numbered(names, key.start))
+        },
+    )
+}
+
 /// A setting's name as a message writes it, `io.drivers[1].name`: each of its names, with the
 /// place of the list's entry that it gives, counted from 0, as the runtime counts them.
 #[derive(Debug, PartialEq, Eq)]
@@ -212,6 +233,32 @@ impl Lists {
             .filter(|(path, _)| path.as_slice() == list)
             .map(|(_, bytes)| bytes)
             .nth(place)
+    }
+
+    /// The setting `names` as a message writes it, `connections[1].port`, with the place of each
+    /// entry that holds the byte `at`, counted from 0 in the entry around it.
+    fn numbered(&self, names: &[String], at: usize) -> String {
+        let mut path = String::new();
+        let mut around = 0..usize::MAX;
+        for (index, name) in names.iter().enumerate() {
+            let separator = if index == 0 { "" } else { "." };
+            path.push_str(separator);
+            path.push_str(name);
+            let place = self
+                .entries
+                .iter()
+                .filter(|(list, _)| list.as_slice() == &names[..=index])
+                .filter(|(_, bytes)| around.contains(&bytes.start))
+                .position(|(_, bytes)| bytes.contains(&at));
+            if let Some(place) = place {
+                path.push_str(&format!("[{place}]"));
+                around = self
+                    .entry(&names[..=index], place)
+                    .cloned()
+                    .unwrap_or(around);
+            }
+        }
+        path
     }
 
     /// Whether `offset` is inside an entry of a list that holds a text that `quoted` names.

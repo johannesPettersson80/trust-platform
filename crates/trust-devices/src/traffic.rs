@@ -10,7 +10,7 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use serde::{Deserialize, Serialize};
 use trust_runtime_client::diagnose::{self, Diagnosis};
-use trust_runtime_client::traffic::{self, Part};
+use trust_runtime_client::traffic::{self, Held, Part};
 use trust_runtime_client::ControlClient;
 
 use crate::actions::write;
@@ -18,6 +18,7 @@ use crate::engine::ReplyError;
 use crate::request::{HostFacts, Token};
 use crate::session::Session;
 use crate::texts::connections as texts;
+use crate::texts::traffic::{happened, Socket};
 
 /// The wait for each answer of the runtime but that of a test, which takes as long as its steps.
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(4);
@@ -67,6 +68,13 @@ pub(crate) struct Place {
     link: String,
 }
 
+impl Place {
+    /// What the block opens.
+    pub(crate) fn socket(&self) -> Socket {
+        Socket::of(&self.link)
+    }
+}
+
 /// The place of the connection `item` that the panel shows.
 ///
 /// # Errors
@@ -104,7 +112,9 @@ pub(crate) fn answer(
     let mut client = connect(place, host, REQUEST_TIMEOUT)
         .map_err(|text| ReplyError::new("runtime_unavailable", text))?;
     let Some(file) = &request.file else {
-        let part = traffic::read_kept(&mut client, &place.link, request.after).map_err(refused)?;
+        let mut part =
+            traffic::read_kept(&mut client, &place.link, request.after).map_err(refused)?;
+        say_events(&mut part, place.socket());
         return Ok(TrafficReply::Pieces {
             part,
             capture_name: capture_name(now()),
@@ -115,6 +125,17 @@ pub(crate) fn answer(
     }
     let capture = traffic::capture(&mut client, &place.link).map_err(refused)?;
     save(file, &capture.file)
+}
+
+/// Puts words in the place of the members of each event in `part`.
+fn say_events(part: &mut Part, socket: Socket) {
+    for row in &mut part.rows {
+        if let Held::Event { event } = &mut row.held {
+            if let Ok(members) = serde_json::from_str(event) {
+                *event = happened(socket, &members);
+            }
+        }
+    }
 }
 
 /// Tests the connection at `place` step by step.

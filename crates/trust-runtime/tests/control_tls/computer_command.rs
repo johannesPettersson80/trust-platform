@@ -34,7 +34,7 @@ fn json_lines(output: &Output) -> Vec<Value> {
 // TARGET-11, "Command line": with `--json` each step is one JSON line on the output, a step that
 // starts carries the terminal's words as `text`, and the end is
 // `{"result":"failed","step":<step>,"error":<reason>}`; "Signing in": a computer that does not
-// answer is refused with `<computer> does not answer on port <port>`. Catches steps written as text
+// answer is named with its port, and the user reads what to check. Catches steps written as text
 // on the output, a started step without its words, a failure without its result line, and an exit
 // status of success.
 #[test]
@@ -57,7 +57,10 @@ fn an_install_on_a_computer_that_does_not_answer_ends_at_connect_in_json_lines()
             json!({
                 "result": "failed",
                 "step": "connect",
-                "error": format!("127.0.0.1 does not answer on port {port}"),
+                "error": format!(
+                    "127.0.0.1 does not answer on port {port}. Is it switched on, in this network, \
+                     and is SSH turned on there?"
+                ),
             }),
         ]
     );
@@ -76,8 +79,8 @@ fn a_runtime_name_against_the_rule_ends_the_install_before_it_connects() {
         [json!({
             "result": "failed",
             "step": "check",
-            "error": "a runtime's name is 1 to 32 ASCII letters, digits and underscores beginning \
-                      with a letter, not `line-2`",
+            "error": "A runtime's name has 1 to 32 letters, digits and underscores, and starts with \
+                      a letter. `line-2` does not fit.",
         })]
     );
 }
@@ -99,7 +102,7 @@ fn a_removal_on_the_terminal_shows_its_step_and_the_reason_it_failed() {
         "{errors}"
     );
     assert!(
-        errors.contains(&format!("127.0.0.1 does not answer on port {port}")),
+        errors.contains(&format!("127.0.0.1 does not answer on port {port}. Is it")),
         "{errors}"
     );
 }

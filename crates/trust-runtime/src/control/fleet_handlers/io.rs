@@ -1,6 +1,10 @@
 use super::*;
 
+use crate::bundle_builder::io_variables::DevicePlaces;
 use crate::value::format_user_value;
+
+/// How many of its values a driver reports; Live Values has every one.
+const MOST_VALUES: usize = 64;
 
 pub(super) fn configured_io_drivers(state: &ControlState) -> Vec<IoDriverConfig> {
     let Some(root) = state.project_root.as_ref() else {
@@ -36,6 +40,32 @@ pub(super) fn running_drivers<'a>(
         .collect()
 }
 
+/// Which of `drivers`, the saved ones, are turned off in the file while the program still runs them: one of
+/// their protocol runs with exactly their settings, and it belongs to no saved driver that is on.
+pub(super) fn waiting_for_their_end(
+    io_health: &[IoDriverStatus],
+    drivers: &[IoDriverConfig],
+) -> Vec<bool> {
+    let taken = running_drivers(io_health, drivers);
+    let is_free = |running: &&IoDriverStatus| {
+        let mut taken = taken.iter().flatten();
+        !taken.any(|taken| std::ptr::eq(*taken, *running))
+    };
+    let mut free: Vec<&IoDriverStatus> = io_health.iter().filter(is_free).collect();
+    drivers
+        .iter()
+        .map(|driver| {
+            let saved = Some(driver.settings_number());
+            let at = free.iter().position(|running| {
+                !driver.enabled
+                    && running.settings == saved
+                    && same_driver_name(running.name.as_str(), driver.name.as_str())
+            });
+            at.map(|at| free.remove(at)).is_some()
+        })
+        .collect()
+}
+
 /// Whether the program runs a driver that the file does not hold any more: it was removed, turned
 /// off or changed since the program started.
 pub(super) fn runs_an_unsaved_driver(
@@ -58,33 +88,40 @@ pub(super) fn same_driver_name(left: &str, right: &str) -> bool {
     protocol_from_driver_name(left) == protocol_from_driver_name(right)
 }
 
+/// The program's inputs and outputs that a driver exchanges at its `places`, taken at `seen_ms`.
 pub(super) fn io_snapshot_live(
     snapshot: Option<&IoSnapshot>,
     seen_ms: u64,
+    places: &DevicePlaces,
 ) -> Option<serde_json::Value> {
     let snapshot = snapshot?;
     if seen_ms == 0 {
         return None;
     }
+    let own = |entries: &[IoSnapshotEntry]| -> Vec<IoSnapshotEntry> {
+        let held = entries.iter().filter(|entry| places.hold(&entry.address));
+        held.cloned().collect()
+    };
+    let (inputs, outputs) = (own(&snapshot.inputs), own(&snapshot.outputs));
     Some(json!({
         "value": {
-            "inputs": snapshot.inputs.len(),
-            "outputs": snapshot.outputs.len(),
-            "memory": snapshot.memory.len(),
-            "sample": io_snapshot_sample(snapshot),
+            "inputs": inputs.len(),
+            "outputs": outputs.len(),
+            "sample": io_snapshot_sample(&inputs, &outputs),
         },
         "last_seen_ms": seen_ms,
     }))
 }
 
-pub(super) fn io_snapshot_sample(snapshot: &IoSnapshot) -> Vec<serde_json::Value> {
-    snapshot
-        .inputs
+pub(super) fn io_snapshot_sample(
+    inputs: &[IoSnapshotEntry],
+    outputs: &[IoSnapshotEntry],
+) -> Vec<serde_json::Value> {
+    inputs
         .iter()
         .map(|entry| ("input", entry))
-        .chain(snapshot.outputs.iter().map(|entry| ("output", entry)))
-        .chain(snapshot.memory.iter().map(|entry| ("memory", entry)))
-        .take(8)
+        .chain(outputs.iter().map(|entry| ("output", entry)))
+        .take(MOST_VALUES)
         .map(|(direction, entry)| {
             json!({
                 "direction": direction,

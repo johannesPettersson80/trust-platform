@@ -261,7 +261,10 @@ fn deploy_payload(request: &DeployRequest) -> Result<Payload, RuntimeError> {
             source.content.as_bytes().to_vec(),
         ));
     }
-    Ok(Payload { files })
+    Ok(Payload {
+        files,
+        ..Payload::default()
+    })
 }
 
 fn payload_file(path: &str, bytes: Vec<u8>) -> PayloadFile {

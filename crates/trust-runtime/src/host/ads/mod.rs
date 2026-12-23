@@ -27,7 +27,6 @@ mod backend_windows;
 #[cfg(test)]
 mod tests;
 
-#[cfg(feature = "ads-wire")]
 pub use backend_ads_rs::{AdsRsTimeouts, AdsRsTransport};
 #[cfg(feature = "ads-wire")]
 pub use backend_host::{HostAdsBackendKind, HostAdsClient};
@@ -41,6 +40,8 @@ pub use contracts::{
     AdsConnectionConfig, AdsPointConfig,
 };
 pub use generate::{generate_ads_interface, AdsGeneratedInterface, AdsInterfaceError};
+#[cfg(feature = "ads-wire")]
+pub use identity::canonicalize_ams_net_id;
 pub use mock::MockAdsTransport;
 pub use transport::{
     AdsDeviceState, AdsHandleRequest, AdsIndexRead, AdsIndexReadError, AdsNotificationMode,

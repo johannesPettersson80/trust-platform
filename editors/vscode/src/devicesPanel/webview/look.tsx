@@ -1,4 +1,4 @@
-// The symbol and the colour of everything on the panel (specification 25 §5.4). A colour names a
+// The symbol and the colour of everything on the panel (specification 25 §5.7). A colour names a
 // protocol or a state and never decorates; `panel.css` gives every name its value for dark, light
 // and high-contrast themes.
 
@@ -7,14 +7,15 @@ import {
   Activity,
   ArrowLeftRight,
   AudioWaveform,
+  Blocks,
   Cable,
   CircuitBoard,
   Cpu,
-  Crosshair,
   Factory,
   Fingerprint,
   FlaskConical,
   Gauge,
+  GitCommitHorizontal,
   Globe,
   Hash,
   LayoutDashboard,
@@ -30,6 +31,7 @@ import {
   Waypoints,
 } from "lucide-react";
 
+import { BREAKS } from "./canvas/ruler";
 import type { ItemSymbol, Runtime, Tone } from "./types";
 
 interface Look {
@@ -40,7 +42,7 @@ interface Look {
 
 const LOOKS: Record<string, Look> = {
   mqtt: { icon: MessageSquare, hue: "mqtt" },
-  ethercat: { icon: Crosshair, hue: "ethercat" },
+  ethercat: { icon: GitCommitHorizontal, hue: "ethercat" },
   modbus: { icon: Server, hue: "modbus" },
   modbus_tcp: { icon: Server, hue: "modbus" },
   modbus_rtu: { icon: Activity, hue: "modbus" },
@@ -48,7 +50,7 @@ const LOOKS: Record<string, Look> = {
   opcua_client: { icon: Share2, hue: "opcua" },
   ads: { icon: ArrowLeftRight, hue: "ads" },
   ads_server: { icon: ArrowLeftRight, hue: "ads" },
-  s7: { icon: Cpu, hue: "s7" },
+  s7: { icon: Blocks, hue: "s7" },
   enip: { icon: Network, hue: "enip" },
   enip_msg: { icon: Network, hue: "enip" },
   can: { icon: Cable, hue: "can" },
@@ -73,11 +75,9 @@ const LOOKS: Record<string, Look> = {
 
 const OTHER: Look = { icon: Plug, hue: "socket" };
 
-const RUNTIMES: Record<Runtime["icon"], Look> = {
-  simulator: { icon: FlaskConical, hue: "simulated" },
-  computer: { icon: Monitor, hue: "computer" },
-  chip: { icon: Cpu, hue: "chip" },
-};
+/** A truST runtime is the same thing on every computer and chip; only the Simulator is something else. */
+const RUNTIME: Look = { icon: Cpu, hue: "computer" };
+const SIMULATOR: Look = { icon: FlaskConical, hue: "simulated" };
 
 /** The look of a protocol. */
 export function protocolLook(protocol: string): Look {
@@ -86,12 +86,21 @@ export function protocolLook(protocol: string): Look {
 
 /** The look of a runtime. */
 export function runtimeLook(icon: Runtime["icon"]): Look {
-  return RUNTIMES[icon] ?? RUNTIMES.computer;
+  return icon === "simulator" ? SIMULATOR : RUNTIME;
 }
 
 /** The look of a computer, or of a board without truST. */
 export function computerLook(chip: boolean): Look {
-  return chip ? { icon: CircuitBoard, hue: "chip" } : RUNTIMES.computer;
+  return { icon: chip ? CircuitBoard : Monitor, hue: "computer" };
+}
+
+/** The look of something that can be added, by the name that Rust gives its kind. */
+export function entryLook(entry: string): Look {
+  const [kind] = entry.split(".");
+  if (kind === "runtime") {
+    return runtimeLook("computer");
+  }
+  return kind === "chip" || kind === "computer" ? computerLook(kind === "chip") : protocolLook(entry);
 }
 
 /** The look of an item, by what Rust says that it is. */
@@ -116,23 +125,17 @@ export function Badge({ look, size = "m" }: { look: Look; size?: "s" | "m" | "l"
   );
 }
 
-/** A line whose parts are joined by dots, such as `Raspberry Pi 5 · Linux aarch64`. A part that has no room is
- *  left out whole. */
-export function Parts({
-  line = "",
-  className,
-  title,
-}: {
-  line?: string;
-  className: string;
-  title?: string;
-}) {
+/** A name that may go on in the next line after a space, and after what joins its parts (`BREAKS`). */
+export function Name({ text }: { text: string }) {
   return (
-    <span className={`parts ${className}`} title={title}>
-      {line.split(/(?=· )/).map((part, index) => (
-        <span key={index}>{part}</span>
+    <>
+      {text.split(BREAKS).map((part, index) => (
+        <React.Fragment key={index}>
+          {index > 0 && <wbr />}
+          {part}
+        </React.Fragment>
       ))}
-    </span>
+    </>
   );
 }
 

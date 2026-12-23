@@ -29,7 +29,8 @@ END_CONFIGURATION
 "#;
 
 /// `trust-lsp.toml`: the source root.
-const PROJECT_TOML_SOURCE: &str = r#"include_paths = ["src"]
+const PROJECT_TOML_SOURCE: &str = r#"[project]
+include_paths = ["src"]
 "#;
 
 /// `runtime.toml`: the full section set that the runtime config parser requires, since retain,

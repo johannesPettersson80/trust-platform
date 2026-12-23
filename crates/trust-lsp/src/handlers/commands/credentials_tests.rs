@@ -3,6 +3,7 @@
 use serde_json::{json, Value};
 use tower_lsp::lsp_types::InitializeParams;
 use tower_lsp::LanguageServer;
+use trust_devices::panes::forms::{setup_form, FormRequest, RuntimeSetup, Site};
 
 use crate::test_support::test_client;
 
@@ -97,11 +98,6 @@ async fn the_settings_and_the_forms_send_a_credential_under_an_announced_name() 
     let request = json!({ "session": "dc", "mode": "save", "changes": [change] });
     serde_json::from_value::<crate::config_documents::settings::SettingsRequest>(request)
         .expect("a password travels as `secret`");
-    let form = trust_devices::panes::forms::setup_form(
-        trust_devices::panes::forms::RuntimeSetup::Connect,
-        &trust_devices::panes::forms::FormRequest::default(),
-        &trust_devices::panes::forms::Site::default(),
-    );
     // The stored tokens go out with every view, so their names are announced too.
     let tokens = json!({
         "tokens": [{ "endpoint": "tcp://plc:9900", "authToken": "pump-1234" }],
@@ -113,15 +109,24 @@ async fn the_settings_and_the_forms_send_a_credential_under_an_announced_name() 
     assert!(host
         .simulator
         .is_some_and(|simulator| simulator.token.is_some()));
-    let secrets: Vec<&str> = form
-        .sections
-        .iter()
-        .flat_map(|section| &section.fields)
-        .filter(|field| field.kind == trust_devices::view::types::FieldKind::Secret)
-        .map(|field| field.id.as_str())
-        .collect();
-    assert_eq!(secrets, ["token"]);
-    for field in secrets.into_iter().chain(["secret", "authToken"]) {
+    let mut secrets = Vec::new();
+    for setup in [
+        RuntimeSetup::Runtime,
+        RuntimeSetup::Computer,
+        RuntimeSetup::Install,
+        RuntimeSetup::Chip,
+    ] {
+        let form = setup_form(setup, &FormRequest::default(), &Site::default());
+        let fields = form.sections.into_iter().flat_map(|section| section.fields);
+        secrets.extend(
+            fields
+                .filter(|field| field.kind == trust_devices::view::types::FieldKind::Secret)
+                .map(|field| field.id),
+        );
+    }
+    assert!(secrets.iter().any(|field| field == "token"), "{secrets:?}");
+    secrets.extend(["secret", "authToken"].map(str::to_owned));
+    for field in secrets {
         assert!(named.contains(&json!(field)), "{field} is announced");
     }
 }

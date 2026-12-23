@@ -112,6 +112,17 @@ fn the_first_plc_turns_its_client_on_and_declares_its_variables() {
     assert_eq!(project.enabled("s7"), Some(true));
     let declared = project.text("src/generated/s7.st");
     assert!(declared.contains("Force : REAL;"), "{declared}");
+    assert_eq!(answer["program_changed"], true, "the program has Force now");
+    let mut moved = press_form();
+    moved["host"] = json!("192.0.2.22");
+    let edit = json!({"action": "edit", "instance_id": "s7:press", "params": moved});
+    let answer = project.apply("s7", edit);
+    assert_eq!(answer["applied"], true, "{answer}");
+    assert_eq!(
+        answer["program_changed"],
+        Value::Null,
+        "another address changes no variable"
+    );
 }
 
 /// Catches an Add that rewrites the PLCs which are there, or forgets their comments.

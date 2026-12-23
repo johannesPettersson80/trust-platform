@@ -1154,7 +1154,8 @@ Planned with the user on 3 October 2026.
      ones "are hidden in the symbol configuration and therefore cannot be exported as symbols" (item
      1 says what hiding does here). The same holds for a property of the next bullet. A path names
      no `VAR_EXTERNAL` member, which names a global that the instance does not hold (a path names
-     the global itself), and no `VAR_TEMP`. Decided on 5 December 2026 (checklist G458), when the
+     the global itself, by its own name, whether it stands alone, in a `CONFIGURATION` or in a
+     `RESOURCE`), and no `VAR_TEMP`. Decided on 5 December 2026 (checklist G458), when the
      editor's picker and checks left out every `PRIVATE` and `PROTECTED` member, which
      `trust-runtime hmi check`, deployment and the runtime's display named;
    - a path names no `VAR_IN_OUT` member of an instance, nor a field or an element of one. An
@@ -1997,6 +1998,8 @@ Decided on 2 October 2026 while the user was away, approved by the user on 3 Oct
      that does not load or lists its users inline is left as it is, with the reason (as for write
      rules, §12.2 item 3). Write rules are
      added from the controls that need them (§12.2 item 3).
+   - The runtime's settings in Devices & Connections (specification 25 §5.9) take a user's password
+     itself too, and write its hash in the same way. They never show a stored one.
 2. **Reading and commanding:**
    - pages, values and the login request pass the runtime's web authentication with the Viewer
      role, as today;

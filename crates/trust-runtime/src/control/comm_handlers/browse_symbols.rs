@@ -28,6 +28,7 @@ use crate::ads::onboarding::{build_symbol_import_response, SymbolImportRequest};
 use crate::ads::onboarding::{OnboardingWireError, OnboardingWireErrorKind};
 use crate::bundle_builder::collect_project_source_files;
 use crate::harness::CompileSession;
+use crate::io::{ethercat_module_kind, EthercatModuleKind};
 
 use super::super::{ControlResponse, ControlState};
 
@@ -392,12 +393,15 @@ fn select_ethercat_driver<'a>(
 
 fn ethercat_module_channel_node(module: &crate::io::EthercatModuleInfo) -> SymbolTreeNode {
     let module_path = format!("ethercat.slot{}", module.slot);
-    let children = (0..module.channels)
+    let is_coupler = ethercat_module_kind(&module.model) == Some(EthercatModuleKind::Coupler);
+    let channels = if is_coupler { 0 } else { module.channels };
+    let children = (0..channels)
         .map(|channel| {
             let path = format!("{module_path}.channel{channel}");
             SymbolTreeNode {
                 id: format!("ethercat:channel:slot{}:{}", module.slot, channel),
-                name: format!("Channel {channel}"),
+                // A terminal counts its channels from 1.
+                name: format!("Channel {}", u32::from(channel) + 1),
                 path,
                 type_label: "BOOL".to_string(),
                 node_id: None,
@@ -416,7 +420,7 @@ fn ethercat_module_channel_node(module: &crate::io::EthercatModuleInfo) -> Symbo
         type_label: "field_slave".to_string(),
         node_id: None,
         data_type: None,
-        size: Some(u32::from(module.channels)),
+        size: Some(u32::from(channels)),
         writable: None,
         unread: false,
         children,

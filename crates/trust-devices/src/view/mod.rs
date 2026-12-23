@@ -5,7 +5,8 @@
 //! - `health`: the health rules, the rollup and the product words of the states.
 //! - `computers` and `runtimes`: the frames and the cards, with their inspectors; `lifecycle`:
 //!   a runtime's actions; `list`: the list's columns and rows.
-//! - `slots`: the places where something can be added; `routes`: how this computer reaches others.
+//! - `slots`: the places where something can be added; `routes`: what carries the control connection
+//!   to another computer.
 //! - `states`: the one word of every connection's state; `story`: what the state of an item means,
 //!   what is wrong with it and what helps.
 //! - `status`, `address` and `chips`: what a `status` answer says, how addresses are shown, and
@@ -13,8 +14,8 @@
 //!
 //! - `branches`: the wiring that the canvas draws under and between the runtimes.
 //! - `connections`: the connection pills and their inspectors; `devices`: the devices and
-//!   systems at their other ends, the links and the mesh bus; `search`: the protocol filter and
-//!   the search; `issues`: the issues list, the banner and the summary strip.
+//!   systems at their other ends, and what reaches what; `search`: the protocol filter and the
+//!   search; `issues`: the issues list, the banner and the summary strip.
 //!
 //! The add dialog and the forms are built in [the `panes` namespace](crate::panes), which answers the
 //! pane types of `types`, and the shelf of what was found in `found`.
@@ -30,17 +31,19 @@ mod installing;
 pub(crate) mod issues;
 pub(crate) mod lifecycle;
 pub(crate) mod list;
+mod order;
 mod plants;
 pub(crate) mod refused;
 mod routes;
 pub(crate) mod runtimes;
 pub(crate) mod search;
+mod shared;
 mod slots;
 pub(crate) mod states;
 pub(crate) mod status;
 pub(crate) mod story;
 pub mod types;
-mod updating;
+pub(crate) mod updating;
 
 use std::path::{Path, PathBuf};
 
@@ -92,6 +95,7 @@ pub(crate) fn project_around(
     topology::settle(&mut topology, |runtime| {
         runtimes::settled_key(runtime, &facts)
     });
+    facts.places = order::settle(&mut topology, &inputs.topology, &facts);
     render(&topology, &facts, gathered, request, now_ms, around)
 }
 
@@ -145,12 +149,17 @@ fn render(
         &mut graph,
         &issues,
         &request.view.hidden_protocols,
+        request.view.selected.as_deref(),
     );
     let mut search =
         search::apply_search(&mut computers, &mut graph, &issues, &request.view.search);
-    let between = branches::fill(&mut computers, &graph.devices, &graph.links, &graph.mesh);
+    let between = branches::fill(&mut computers, &graph.devices, &graph.links);
+    shared::describe(&mut graph.devices, &between, &computers);
     story::devices_in_trouble(&mut computers);
     search.hits = hits::find(&computers, &graph.devices, &between, &request.view.search);
+    branches::list_in_panels(&mut computers);
+    runtimes::sign_run_target(&mut computers);
+    story::one_main_button(&mut computers, &mut graph.devices);
     let list = list::table(&computers, &graph.devices, &between);
     let running = topology
         .runtimes()
@@ -167,14 +176,14 @@ fn render(
         .search_options
         .then(|| found::options(canvas, around, &request.host.settings.ads_discovery_ports));
     let [add, discover] = lifecycle::toolbar_actions();
+    let add_dialog = crate::panes::add::add_dialog(topology, facts, gathered, request);
+    search.add = hits::offered(&add_dialog, &request.view.search);
     DevicesView {
         schema_version: SCHEMA_VERSION,
         generated_ms: now_ms,
         toolbar: Toolbar {
             add,
             discover,
-            slot: slots::after_the_last(),
-            edit: slots::switch(),
             view_switch: ViewSwitch {
                 topology: texts::VIEW_TOPOLOGY.to_owned(),
                 list: texts::VIEW_LIST.to_owned(),
@@ -186,39 +195,74 @@ fn render(
         ),
         summary: issues::summary(&computers, running, &issues),
         banner: issues::banner(topology),
+        no_project: no_project(gathered, &computers),
         issues,
         filter,
         search,
         networks: computers::networks(topology, &computers),
         computers,
         devices: graph.devices,
-        links: graph.links,
-        mesh: graph.mesh,
         shared: between.shared,
         peers: between.peers,
         shelf,
         search_options,
-        add: crate::panes::add::add_dialog(topology, facts, gathered, request),
+        add: add_dialog,
         list,
+        explanations: texts::EXPLANATIONS
+            .iter()
+            .map(|(action, what)| ((*action).to_owned(), (*what).to_owned()))
+            .collect(),
         notices: Vec::new(),
     }
+}
+
+/// What stands in place of the plant while no project is open: how to get one. A runtime that the user
+/// has added is drawn all the same.
+fn no_project(gathered: &Gathered, computers: &[types::Computer]) -> Option<types::Banner> {
+    let mut runtimes = computers.iter().flat_map(|computer| &computer.runtimes);
+    let only_the_simulator = runtimes.all(|runtime| runtime.icon == types::RuntimeIcon::Simulator);
+    if gathered.project.chosen.is_some() || !only_the_simulator {
+        return None;
+    }
+    let step = |id: &str, label: &str, emphasis, effect| types::Action {
+        id: id.to_owned(),
+        label: label.to_owned(),
+        enabled: true,
+        reason: None,
+        emphasis,
+        confirm: None,
+        op: types::Op::Host { effect },
+    };
+    Some(types::Banner {
+        tone: types::Tone::Neutral,
+        text: texts::OPEN_A_PROJECT.to_owned(),
+        actions: vec![
+            step(
+                "create_project",
+                texts::CREATE_PROJECT,
+                types::Emphasis::Primary,
+                types::HostEffect::NewProject,
+            ),
+            step(
+                "open_folder",
+                texts::OPEN_FOLDER,
+                types::Emphasis::Secondary,
+                types::HostEffect::OpenFolder,
+            ),
+        ],
+    })
 }
 
 /// The add dialog before its catalog is read: its title and its search entry.
 pub(crate) fn empty_add_dialog() -> AddDialog {
     AddDialog {
         title: texts::ADD_DIALOG_TITLE.to_owned(),
-        target: None,
-        runtime_choices: Vec::new(),
         found_heading: crate::texts::found::AROUND_THIS_COMPUTER.to_owned(),
         runtimes: AddGroup {
             label: texts::RUNTIMES_GROUP.to_owned(),
-            advanced: false,
             entries: Vec::new(),
         },
         groups: Vec::new(),
-        advanced_toggle: None,
-        quick_starts: Vec::new(),
         catalog_state: None,
         close_label: texts::ADD_DIALOG_CLOSE.to_owned(),
     }

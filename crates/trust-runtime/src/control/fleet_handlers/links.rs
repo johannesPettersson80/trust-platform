@@ -188,7 +188,7 @@ pub(super) fn driver_target_links(
             "modbus_tcp" => driver_endpoint_address(&driver.params).map(|address| {
                 fleet_link(
                     from,
-                    modbus_external_id(address.as_str()),
+                    modbus_external_id(address.as_str(), &driver.params),
                     protocol,
                     "client",
                     "outbound",
@@ -230,7 +230,7 @@ pub(super) fn driver_target_externals(io_drivers: &[IoDriverConfig]) -> Vec<Flee
                 "modbus_tcp" => {
                     let address = driver_endpoint_address(&driver.params)?;
                     Some(FleetExternal {
-                        id: modbus_external_id(address.as_str()),
+                        id: modbus_external_id(address.as_str(), &driver.params),
                         kind: "device".to_string(),
                         name: driver_display_name(protocol.as_str(), 0, &driver.params),
                         via_protocol: vec![protocol],
@@ -266,8 +266,12 @@ fn driver_link_status(driver: &IoDriverConfig, running: Option<&IoDriverStatus>)
         .unwrap_or_else(|| "configured_policy".to_string())
 }
 
-pub(super) fn modbus_external_id(address: &str) -> String {
-    format!("external:modbus:{address}")
+/// The Modbus device at `address` with the unit ID of `params`: a gateway has several behind one address.
+pub(super) fn modbus_external_id(address: &str, params: &toml::Value) -> String {
+    match params.get("unit_id").and_then(toml::Value::as_integer) {
+        None | Some(1) => format!("external:modbus:{address}"),
+        Some(unit) => format!("external:modbus:{address}#{unit}"),
+    }
 }
 
 pub(super) fn ethercat_external_id(adapter: &str) -> String {

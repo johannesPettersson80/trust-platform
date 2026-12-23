@@ -1,5 +1,5 @@
-/* The settings of an item (specification 25 §5.9): a quiet list with the name at the left and the
-   value at the right. What a setting means shows while the user is at it. */
+/* The settings of an item (specification 25 §5.9): a quiet list with the name at the left, the value at the
+   right, and below them the sentence that says what the setting does. */
 
 .settings {
   display: flex;
@@ -95,8 +95,10 @@
 
 .setting-summary {
   flex: 1 1 0;
-  justify-content: flex-end;
+  min-width: 0;
   color: var(--muted);
+  text-align: right;
+  overflow-wrap: anywhere;
 }
 
 .section-head {
@@ -115,14 +117,18 @@
   color: var(--muted);
 }
 
-/* One setting. */
+/* One setting: the name takes the room that the value leaves, and its sentence the whole width. */
 .setting {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) minmax(0, 54%);
+  grid-template-columns: minmax(min-content, 1fr) minmax(0, max-content);
   align-items: center;
-  gap: 5px 12px;
+  gap: 4px 14px;
   min-height: 48px;
-  padding: 7px 12px;
+  padding: 8px 12px 9px;
+}
+
+.setting:is([data-kind="text"], [data-kind="secret"]) {
+  grid-template-columns: minmax(0, 1fr) minmax(0, 60%);
 }
 
 .setting[data-wide="true"],
@@ -130,8 +136,28 @@
   grid-template-columns: minmax(0, 1fr);
 }
 
-.setting > :is(.setting-help, .field-error, .setting-place) {
+.setting > :is(.setting-help, .setting-details, .field-error, .setting-place, .suggestions) {
   grid-column: 1 / -1;
+}
+
+/* A name breaks between its words, and the value beside it gives way first. */
+.setting > .setting-label {
+  max-width: 230px;
+  overflow-wrap: break-word;
+}
+
+.setting:is([data-wide="true"], :has(> .setting-value:first-child)) > .setting-label {
+  max-width: none;
+}
+
+.setting > .suggestions {
+  justify-content: flex-end;
+  margin-top: 2px;
+}
+
+/* The button beside the name opens more about it, which stands under the value and its sentence. */
+.setting > .setting-details {
+  order: 1;
 }
 
 .setting-place {
@@ -156,8 +182,13 @@
   min-height: 32px;
 }
 
-.setting-value[data-kind="number"] .input {
-  max-width: 118px;
+.setting[data-kind="choice"] .setting-value select.input {
+  width: auto;
+  max-width: 210px;
+}
+
+.setting[data-kind="number"] .setting-value .input {
+  width: 118px;
   text-align: right;
   font-variant-numeric: tabular-nums;
 }
@@ -167,9 +198,14 @@
   min-width: 0;
 }
 
+.setting-value .segments {
+  flex-wrap: nowrap;
+}
+
 .setting-value .segments button {
   min-height: 26px;
   padding: 0 10px;
+  white-space: nowrap;
 }
 
 .setting-value .unit {
@@ -178,37 +214,64 @@
   color: var(--muted);
 }
 
-.setting-help {
-  display: none;
+.setting-help,
+.setting-details {
   color: var(--muted);
   font-size: 12px;
+  line-height: 1.4;
   overflow-wrap: anywhere;
 }
 
-.setting:has(:focus-visible) > .setting-help,
-.setting[data-helped="true"] > .setting-help,
-.setting-help.shown {
-  display: block;
+.setting-details {
+  padding: 7px 10px;
+  border-radius: 8px;
+  background: color-mix(in srgb, var(--fg) 6%, transparent);
 }
 
-.setting-help code {
-  display: block;
-  margin-top: 3px;
-  color: color-mix(in srgb, var(--fg) 70%, var(--bg));
+.setting-details code {
   font: 11px var(--mono);
+}
+
+.setting-details p + code {
+  display: block;
+  margin-top: 4px;
+}
+
+.setting-fold-body > .setting-help {
+  padding: 9px 12px 0 24px;
 }
 
 /* The buttons of a line come with the pointer or the keyboard; the names stay calm. */
 .setting :is(.help, .reset),
-.setting-entries-head .help {
+.setting-entries .help {
   width: 24px;
   height: 24px;
   opacity: 0;
 }
 
-.setting:is(:hover, :focus-within, [data-helped="true"]) :is(.help, .reset),
-.setting-entries-head:is(:hover, :focus-within) .help {
+.setting:is(:hover, :focus-within) :is(.help, .reset),
+.setting-entries:is(:hover, :focus-within) > .setting-label > .help,
+.settings .help[aria-expanded="true"] {
   opacity: 1;
+}
+
+/* A finger does not hover. */
+@media (hover: none) {
+  .setting :is(.help, .reset),
+  .setting-entries .help {
+    opacity: 1;
+  }
+}
+
+/* The setting that a button led to. */
+[data-sought="true"] {
+  animation: sought 2.6s ease-out;
+}
+
+@keyframes sought {
+  from {
+    background: color-mix(in srgb, var(--accent) 30%, transparent);
+  }
 }
 
 .setting[data-changed="true"] {
@@ -257,14 +320,13 @@
   padding: 0 8px 0 4px;
   border: 0;
   border-radius: 7px;
-  color: var(--accent);
+  color: var(--muted);
   background: none;
-  font-weight: 600;
   cursor: pointer;
 }
 
-.more-settings > svg {
-  color: inherit;
+.dc .more-settings:hover {
+  color: var(--strong);
 }
 
 .setting-fold-body > .more-settings {
@@ -284,13 +346,12 @@
   margin-top: 9px;
 }
 
-.setting-entries-head {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 4px;
+.setting-entries > .setting-label {
   min-height: 24px;
-  color: var(--strong);
+}
+
+.setting-entries > .setting-details {
+  margin: 4px 0 6px;
 }
 
 .setting-entries > :is(.setting-fold, .setting) {
@@ -298,8 +359,8 @@
   border-top: 1px solid var(--line);
 }
 
-.setting-entries > .setting-entries-head + :is(.setting-fold, .setting) {
-  margin-top: 6px;
+.setting-entries > .setting-help + :is(.setting-fold, .setting) {
+  margin-top: 8px;
 }
 
 .setting-name {

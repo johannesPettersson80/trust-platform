@@ -69,10 +69,29 @@ fn a_device_offers_the_choice_of_its_protocol() {
         Vec::new(),
     );
     let view = peer_view(topology, None, plain());
+    // What is chosen of these is declared for the program, whose project is not on this computer (§5.9).
+    for (name, label) in [
+        ("EtherCAT bus", "Choose channels"),
+        ("Boiler house", "Choose variables"),
+    ] {
+        let choice = action(&connection(&view, name).inspector.primary, "browse");
+        assert_eq!(
+            (choice.label.as_str(), choice.enabled),
+            (label, false),
+            "{name}"
+        );
+        assert_eq!(
+            choice.reason.as_deref(),
+            Some(
+                "The project of the runtime Line runtime is not on this computer. Open its project to \
+                 change its settings."
+            ),
+            "{name}"
+        );
+    }
     for (name, label, kind) in [
-        ("EtherCAT bus", "Choose channels", "channels"),
-        ("OPC UA server", "Choose what to publish", "symbols"),
-        ("ADS server", "Choose what to publish", "symbols"),
+        ("OPC UA server", "Choose variables", "symbols"),
+        ("ADS server", "Choose variables", "symbols"),
     ] {
         let conn = connection(&view, name);
         let actions = &conn.inspector.primary;
@@ -97,7 +116,7 @@ fn a_device_offers_the_choice_of_its_protocol() {
             "the panel adds its session and the number of the request"
         );
     }
-    for name in ["Modbus meter", "MQTT broker", "Boiler house"] {
+    for name in ["Modbus meter", "MQTT broker"] {
         let actions = &connection(&view, name).inspector.primary;
         assert!(
             actions.iter().all(|action| action.id != "browse"),
@@ -123,9 +142,18 @@ fn a_device_of_a_project_here_is_browsed_before_anything_runs() {
         ("Press", "Choose variables"),
         ("Boiler house", "Choose variables"),
         ("EtherCAT bus", "Choose channels"),
-        ("OPC UA server", "Choose what to publish"),
+        ("OPC UA server", "Choose variables"),
     ] {
-        let browse = action(&connection(&view, name).inspector.primary, "browse");
+        let panel = &connection(&view, name).inspector;
+        // One whose variables nobody has chosen yet offers it where it says so.
+        let mut offered = panel
+            .problem
+            .iter()
+            .flat_map(|problem| &problem.fix)
+            .chain(&panel.primary);
+        let browse = offered
+            .find(|action| action.id == "browse")
+            .unwrap_or_else(|| panic!("{name} offers its choice"));
         assert_eq!(
             (
                 browse.label.as_str(),

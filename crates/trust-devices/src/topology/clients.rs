@@ -12,6 +12,7 @@ use std::collections::BTreeMap;
 
 use serde_json::{json, Value};
 use trust_runtime::fleet_topology::{FleetEndpoint, FleetLink, FleetTopology};
+use trust_runtime::io::link_protocol;
 
 use super::REFUSED;
 
@@ -30,6 +31,19 @@ const NAMED: [&str; 2] = ["s7", "enip"];
 /// turned on and off together, and their variables belong to the program.
 pub(crate) fn is_client(protocol: &str) -> bool {
     NUMBERED.contains(&protocol) || is_named(protocol)
+}
+
+/// Whether `protocol` is that of a device which a program is started with: on an I/O driver, or one of a
+/// client.
+pub(crate) fn is_device(protocol: &str) -> bool {
+    is_client(protocol) || link_protocol(protocol).is_some()
+}
+
+/// Whether truST declares the variables of a device of `protocol` in the project of its runtime, so that
+/// only that project gets new ones: those of a client, the values of a Modbus device and the channels of an
+/// `EtherCAT` bus (specification 11, "Values by name").
+pub(crate) fn declares_variables(protocol: &str) -> bool {
+    is_client(protocol) || matches!(protocol, "modbus_tcp" | "ethercat")
 }
 
 /// Whether the connections of the client `protocol` are known by their names.

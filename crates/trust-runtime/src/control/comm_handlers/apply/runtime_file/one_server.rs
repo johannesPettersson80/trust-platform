@@ -12,10 +12,11 @@ use toml::{Table, Value};
 use super::super::{parse_instance_id, CONNECTION_CHANGED};
 use super::publish::{publish, Change};
 use super::{
-    blocked_response, client_connections, declared, field_error, json_to_toml, path_policy,
-    publish_refusal, reach, saved, sidecar_text, validated, CommApplyAction, CommApplyRequest,
-    CommApplyResponse, CommFieldError,
+    blocked_response, client_connections, declared, field_error, inspector, json_to_toml,
+    path_policy, publish_refusal, reach, saved, sidecar_text, validated, CommApplyAction,
+    CommApplyRequest, CommApplyResponse, CommFieldError,
 };
+use crate::bundle_builder::device_variables::change_variables;
 use crate::config::{
     ads_toml_refusal, enip_toml_refusal, opcua_client_toml_refusal, s7_toml_refusal,
 };
@@ -125,6 +126,7 @@ fn change(
         return Ok(Some(answer(validated(protocol.to_owned(), request, &path))));
     }
     let declarations = declared::of_client(project_root, protocol, Some(&text));
+    let declares = change_variables(&declarations);
     let mut changes = declared::steps(&declarations);
     changes.push(Change::Write {
         path: &path,
@@ -133,7 +135,15 @@ fn change(
     let runtime_path = project_root.join("runtime.toml");
     let runtime = std::fs::read_to_string(&runtime_path)
         .ok()
-        .and_then(|runtime| reach::for_client(protocol, &runtime, Some(&stored), Some(&text)));
+        .and_then(|runtime| {
+            let on = (request.params.get(SWITCH) == Some(&Json::Bool(true)))
+                .then(|| inspector::turned_on(&runtime, protocol))
+                .flatten();
+            let reaches = on.as_deref().unwrap_or(&runtime);
+            // Who turns the client on lets it reach every server that it has.
+            let before = on.is_none().then_some(stored.as_str());
+            reach::for_client(protocol, reaches, before, Some(&text)).or(on)
+        });
     if let Some(runtime) = &runtime {
         changes.push(Change::Write {
             path: &runtime_path,
@@ -147,12 +157,13 @@ fn change(
             failure,
         )));
     }
-    Ok(Some(answer(saved(
+    let saved = saved(
         protocol.to_owned(),
         request,
         &path,
         "Saved. Restart the runtime to use it.",
-    ))))
+    );
+    Ok(Some(answer(saved.declaring(declares))))
 }
 
 /// What names an entry of a client's file.
@@ -253,6 +264,9 @@ fn is_shown(server: &Table, shown: Option<&Json>) -> bool {
             })
 }
 
+/// The client's own switch, which stands in `runtime.toml` and turns all its servers on.
+const SWITCH: &str = "enabled";
+
 /// Gives `server` each setting of the request that is another than the one that was shown.
 fn edit(server: &mut Table, request: &CommApplyRequest) -> Result<(), CommFieldError> {
     let sent = request
@@ -263,7 +277,7 @@ fn edit(server: &mut Table, request: &CommApplyRequest) -> Result<(), CommFieldE
     let shown = |key: &str| shown.and_then(|shown| shown.get(key));
     let stored = server.clone();
     for (key, value) in sent {
-        if shown(key).is_some_and(|shown| same_params(shown, value)) {
+        if key == SWITCH || shown(key).is_some_and(|shown| same_params(shown, value)) {
             continue;
         }
         if key == "points" {

@@ -790,7 +790,7 @@ fn ethercat_module_projection_preserves_slot_channel_order_and_shape() {
     assert_eq!(node.children.len(), 3);
     for (index, channel) in node.children.iter().enumerate() {
         assert_eq!(channel.id, format!("ethercat:channel:slot3:{index}"));
-        assert_eq!(channel.name, format!("Channel {index}"));
+        assert_eq!(channel.name, format!("Channel {}", index + 1));
         assert_eq!(channel.path, format!("ethercat.slot3.channel{index}"));
         assert_eq!(channel.type_label, "BOOL");
         assert_eq!(channel.size, Some(1));

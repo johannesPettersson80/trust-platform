@@ -39,7 +39,7 @@ fn keys_and_required(schema: &Value) -> (Vec<&str>, Vec<&str>) {
 /// The schema describes the keys that specification 11 §6.5 gives the table and its points, which
 /// are the keys that the driver reads: `address`, `unit_id`, `input_start`, `output_start`,
 /// `timeout_ms`, `on_error`, the two functions and the two lists of points, and the identity that
-/// the project expects of the device ("Compare with the project"); a point's `address`,
+/// the project expects of the device ("Compare with the project"); a point's `name`, `address`,
 /// `image_offset`, `image_bit`, `function`, `data_type`, `scale`, `offset`, `byte_order` and
 /// `word_order`. Wrong behaviour caught: a key that the driver reads without a hover, or a
 /// described key that the driver refuses as unknown.
@@ -68,6 +68,7 @@ fn the_schema_describes_the_keys_that_the_driver_reads() {
         "function",
         "image_bit",
         "image_offset",
+        "name",
         "offset",
         "scale",
         "word_order",

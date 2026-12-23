@@ -77,4 +77,4 @@ fn read(session: &Session, request: &BrowseRequest) -> Result<Resolved, run::Unr
 }
 
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;

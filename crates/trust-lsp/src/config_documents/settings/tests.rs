@@ -6,6 +6,7 @@ use std::path::{Path, PathBuf};
 
 use serde_json::{json, Value};
 use trust_devices::engine::DevicesEngine;
+use trust_devices::in_use::InUse;
 use trust_devices::panes::forms::Catalog;
 use trust_devices::settings::{SettingsOwner, SettingsScope};
 
@@ -33,7 +34,7 @@ impl Project {
         Self(path)
     }
 
-    fn with(file: &str, text: &str) -> Self {
+    pub(super) fn with(file: &str, text: &str) -> Self {
         let project = Self::new();
         project.write(file, text);
         project
@@ -45,7 +46,7 @@ impl Project {
         fs::write(path, text).expect("file");
     }
 
-    fn read(&self, file: &str) -> String {
+    pub(super) fn read(&self, file: &str) -> String {
         fs::read_to_string(self.0.join(file)).expect("the file is there")
     }
 
@@ -56,12 +57,11 @@ impl Project {
             folder: self.0.clone(),
             catalog: Some(catalog()),
             simulator: true,
-            effect: String::new(),
-            next: None,
+            in_use: InUse::Always(String::new(), None),
         }
     }
 
-    fn ask(&self, owner: &SettingsOwner, mut body: Value) -> Value {
+    pub(super) fn ask(&self, owner: &SettingsOwner, mut body: Value) -> Value {
         body["session"] = json!("test");
         let request: SettingsRequest = serde_json::from_value(body).expect("a request");
         match perform(&DevicesEngine::new(), &request, &self.scope(owner.clone())) {
@@ -75,7 +75,7 @@ impl Project {
     }
 
     /// `mode` with the changes `(document, setting's key, op, value)` on what `shown` showed.
-    fn change(
+    pub(super) fn change(
         &self,
         owner: &SettingsOwner,
         mode: &str,
@@ -86,7 +86,7 @@ impl Project {
     }
 
     /// The same, where a preview showed settings that the file does not have yet.
-    fn change_since(
+    pub(super) fn change_since(
         &self,
         owner: &SettingsOwner,
         mode: &str,
@@ -144,7 +144,7 @@ pub(super) fn find<'a>(answer: &'a Value, key: &str) -> Option<&'a Value> {
         .find_map(|section| within(&section["nodes"], key))
 }
 
-fn setting<'a>(answer: &'a Value, key: &str) -> &'a Value {
+pub(super) fn setting<'a>(answer: &'a Value, key: &str) -> &'a Value {
     find(answer, key).unwrap_or_else(|| panic!("no setting {key} in {answer}"))
 }
 
@@ -157,7 +157,7 @@ fn refusal(answer: &Value) -> &str {
 }
 
 /// A `runtime.toml` that its reader takes, with a cycle time of 25 ms.
-const RUNTIME: &str = concat!(
+pub(super) const RUNTIME: &str = concat!(
     "[bundle]\nversion = 1\n\n[resource]\nname = 'mixer'\ncycle_interval_ms = 25 # calm\n\n",
     "[runtime.control]\nmode = 'debug'\n\n[runtime.log]\nlevel = 'info'\n\n",
     "[runtime.retain]\nmode = 'none'\nsave_interval_ms = 1000\n\n",
@@ -783,6 +783,7 @@ fn a_setting_is_called_the_same_as_in_the_form_that_adds_it() {
     };
     let drive = project.open(&drive);
     let mut compared = Vec::new();
+    let mut wrong = Vec::new();
     for protocol in &catalog().protocols {
         let (shown, table) = if protocol.id == "modbus_tcp" {
             (&drive, "io.drivers.0.params".to_owned())
@@ -796,10 +797,16 @@ fn a_setting_is_called_the_same_as_in_the_form_that_adds_it() {
                 continue;
             };
             let label = field.label.split(" (").next().unwrap_or(&field.label);
-            assert_eq!(setting["label"], label, "{key}");
+            if setting["label"] != label {
+                wrong.push(format!(
+                    "{key}: {} here, {label} in the form",
+                    setting["label"]
+                ));
+            }
             compared.push(key);
         }
     }
+    assert!(wrong.is_empty(), "{wrong:#?}");
     for key in [
         "runtime.opcua.username",
         "runtime.mesh.auth_token",

@@ -1,4 +1,4 @@
-/* The canvas (specification 25 §5.4): lines, cards, groups and what stays readable from far. */
+/* The canvas (specification 25 §5.7 and §5.11): lines, cards, groups and what stays readable from far. */
 
 /* Canvas -------------------------------------------------------------------------------------- */
 
@@ -123,6 +123,8 @@
   outline-offset: -3px;
 }
 
+/* Lines --------------------------------------------------------------------------------------- */
+
 .wires {
   position: absolute;
   top: 0;
@@ -131,210 +133,108 @@
   pointer-events: none;
 }
 
+.wires path {
+  fill: none;
+  stroke-linejoin: round;
+}
+
+/* What stands together in an area belongs together: the computers of one network. */
+
 .frame rect {
-  fill: color-mix(in srgb, var(--hue-chip) 3.5%, transparent);
-  stroke: var(--line-strong);
-  stroke-dasharray: 5 5;
+  fill: color-mix(in srgb, var(--fg) 2.5%, var(--bg));
+  stroke: var(--line);
 }
 
 .frame text {
   fill: var(--muted);
-  font-size: 12px;
-  font-weight: 700;
-  letter-spacing: 0.02em;
+  font-size: 12.5px;
+  font-weight: 650;
 }
 
-.bus {
-  fill: none;
-  stroke: color-mix(in srgb, var(--hue-chip) 48%, var(--bg));
-  stroke-width: 3;
-  stroke-linecap: round;
-}
-
-.bus[data-reachable="false"] {
-  stroke-dasharray: 4 7;
-}
-
-/* How this computer reaches the others: no traffic of the programs, so no protocol's colour. */
-
-.route-line {
-  --hue: var(--neutral);
-}
-
-.route-line[data-tone="warning"] {
-  --hue: var(--warning);
-}
-
-.route-line[data-tone="error"] {
-  --hue: var(--error);
-}
-
-.route {
-  fill: none;
-  stroke: var(--hue);
-  stroke-width: 2;
-  stroke-linejoin: round;
-}
-
-.route[data-proven="false"] {
-  stroke-dasharray: 5 6;
-}
-
-.route-words {
-  display: inline-flex;
-  flex: none;
-  align-items: center;
-  gap: 6px;
-  color: var(--muted);
-  font-size: 12px;
-  font-weight: 600;
-  white-space: nowrap;
-}
-
-.route-words[data-tone="warning"] {
-  color: var(--warning);
-}
-
-.route-words[data-tone="error"] {
-  color: var(--error);
-}
+/* Every line looks the same. How a connection is stands on the card at its end. */
 
 .wire {
-  fill: none;
-  stroke: var(--hue);
+  stroke: var(--wire);
   stroke-width: 2;
-  stroke-linejoin: round;
 }
 
-.wire[data-proven="false"] {
-  stroke: color-mix(in srgb, var(--hue) 62%, var(--bg));
-  stroke-dasharray: 5 6;
-}
-
-.wire[data-tone="error"] {
-  stroke: var(--error);
-}
-
-.wire-group[data-selected="true"] .wire {
-  stroke-width: 3.5;
+/* The way to the chosen device has the colour of everything that is chosen. */
+.wire-way {
+  stroke: var(--focus);
+  stroke-width: 3;
 }
 
 .wire-group[data-dimmed="true"],
-.chip[data-dimmed="true"],
 .computer[data-dimmed="true"],
+.group[data-dimmed="true"],
 .card[data-dimmed="true"] {
   opacity: 0.28;
 }
 
-.invite-wire {
-  stroke: var(--line-strong);
-  stroke-dasharray: 3 6;
-}
-
-.wire-hit {
-  fill: none;
+.wires .wire-hit {
   stroke: transparent;
   stroke-width: 16;
   pointer-events: stroke;
   cursor: pointer;
 }
 
-.wire-hit:hover {
-  stroke: color-mix(in srgb, var(--hue) 20%, transparent);
+.wires .wire-hit:hover {
+  stroke: color-mix(in srgb, var(--fg) 12%, transparent);
 }
 
-.pulse {
-  fill: none;
-  stroke: color-mix(in srgb, var(--hue) 45%, #fff);
-  stroke-width: 3.4;
-  stroke-linecap: round;
-  stroke-dasharray: 5 95;
-  animation: pulse 2.6s linear infinite;
-}
+/* The words on a line. The line ends before them and goes on after them. */
 
-.pulse[data-arrow="from"] {
-  animation-direction: reverse;
-}
-
-.pulse[data-arrow="none"] {
-  animation-direction: alternate;
-}
-
-.vscode-light .pulse {
-  stroke: color-mix(in srgb, var(--hue) 70%, #000);
-}
-
-@keyframes pulse {
-  from { stroke-dashoffset: 100; }
-  to { stroke-dashoffset: 0; }
-}
-
-.cross circle {
-  fill: var(--bg);
-  stroke: var(--error);
-  stroke-width: 1.8;
-}
-
-.cross path {
-  stroke: var(--error);
-  stroke-width: 2;
-  stroke-linecap: round;
-}
-
-.chip {
+.line-label {
   position: absolute;
   display: inline-flex;
   align-items: center;
-  gap: 5px;
-  height: 24px;
-  padding: 0 9px;
-  transform: translateY(-50%);
+  justify-content: center;
+  gap: 4px;
+  padding: 0 5px;
+  transform: translate(-50%, -50%);
   border: 0;
-  border-radius: 6px;
-  color: var(--hue);
-  background: color-mix(in srgb, var(--hue) 16%, var(--bg));
-  font-size: 12px;
-  font-weight: 700;
+  border-radius: 5px;
+  color: var(--muted);
+  background: var(--bg);
+  font-size: 11.5px;
+  font-weight: 600;
+  line-height: 16px;
   white-space: nowrap;
   pointer-events: all;
 }
 
-.dc button.chip {
-  color: var(--hue);
+.dc button.line-label {
+  color: var(--muted);
   cursor: pointer;
 }
 
-/* A stronger ground would take the contrast from the words. */
-.dc button.chip:hover,
-.chip[data-selected="true"] {
-  box-shadow: inset 0 0 0 1.5px var(--hue);
+/* Small words, and room for a finger. */
+button.line-label::after {
+  position: absolute;
+  inset: -6px -8px;
+  content: "";
 }
 
-.dc button.route-chip {
-  --hue: var(--fg);
-  background: var(--raised);
+/* Its ground stays, or the line would run through the word. */
+.dc .line-label[data-dimmed="true"] {
+  color: color-mix(in srgb, var(--muted) 28%, var(--bg));
 }
 
-/* Cards --------------------------------------------------------------------------------------- */
+.dc button.line-label:hover,
+.dc .line-label[data-selected="true"] {
+  color: var(--fg);
+}
+
+/* Cards ---------------------------------------------------------------------------------------
+   `plan.ts` works out how high a card is from the sizes below: change both together. */
 
 .card {
   position: absolute;
   inset: 0;
   display: flex;
-  gap: 12px;
-  padding: 15px 14px;
   border: 1px solid var(--line-strong);
   border-radius: var(--radius);
   background: var(--card);
-}
-
-.card.plc {
-  padding: 16px;
-}
-
-.card.device {
-  align-items: center;
-  padding: 10px 14px;
 }
 
 .card[data-tone="warning"] {
@@ -345,14 +245,20 @@
   border-color: color-mix(in srgb, var(--error) 60%, var(--bg));
 }
 
-.card[data-mark] {
-  border-style: dashed;
-}
-
 .card[data-selected="true"] {
   border-color: var(--focus);
-  background: color-mix(in srgb, var(--focus) 12%, var(--card));
+  background: color-mix(in srgb, var(--focus) 10%, var(--card));
   box-shadow: 0 0 0 3px color-mix(in srgb, var(--focus) 28%, transparent);
+}
+
+/* What is turned off or not set up takes no part now: its card stays, pale. */
+.card[data-mark] > :not(.cover) {
+  opacity: 0.55;
+}
+
+.card[data-mark]:not([data-selected="true"]) {
+  border-color: var(--line);
+  background: none;
 }
 
 .card:has(> .cover:hover) {
@@ -360,7 +266,7 @@
 }
 
 .card[data-selected="true"]:has(> .cover:hover) {
-  background: color-mix(in srgb, var(--focus) 15%, var(--card));
+  background: color-mix(in srgb, var(--focus) 13%, var(--card));
 }
 
 .cover {
@@ -377,58 +283,38 @@
   display: flex;
   flex: 1;
   flex-direction: column;
-  gap: 3px;
   min-width: 0;
 }
 
 .card-name {
   overflow: hidden;
   color: var(--strong);
-  font-size: 14.5px;
-  line-height: 1.3;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 
-.card.device .card-name {
-  font-size: 13.5px;
+.card-title {
+  display: flex;
+  gap: 9px;
 }
 
-.card-sub,
-.card-address,
-.card-mistake {
-  overflow: hidden;
+/* This runtime is the one that the side panel starts, watches and debugs. */
+.run-target {
+  flex: none;
+  height: 15px;
+  margin-top: 2px;
   color: var(--muted);
-  text-overflow: ellipsis;
-  white-space: nowrap;
 }
 
-.card-sub,
-.card-mistake {
+.card-sub {
+  color: var(--muted);
   font-size: 12px;
 }
 
-.card-mistake {
-  color: var(--error);
-}
-
 .card-address {
+  color: var(--muted);
   font-family: var(--mono);
   font-size: 11.5px;
-}
-
-/* A device's card has room for its name, two lines and three more: a sentence such as why it is lost is whole. */
-.card.device .card-address {
-  display: -webkit-box;
-  -webkit-box-orient: vertical;
-  -webkit-line-clamp: 2;
-  overflow-wrap: anywhere;
-  white-space: normal;
-}
-
-.card.plc .pill {
-  margin: 4px 0 3px;
-  font-size: 12.5px;
 }
 
 .card-state {
@@ -444,17 +330,239 @@
   color: var(--muted);
 }
 
-.card-state > span:last-child {
+/* A long text on a card goes on in the next lines and ends with an ellipsis. */
+.card :is(.card-name, .card-sub, .card-address, .card-state > span:last-child, .card-mistake) {
   display: -webkit-box;
   overflow: hidden;
   -webkit-box-orient: vertical;
-  -webkit-line-clamp: 3;
-  line-height: 1.3;
+  -webkit-line-clamp: 2;
   overflow-wrap: anywhere;
+  white-space: normal;
 }
 
-.card-state .dot {
-  align-self: baseline;
+/* A runtime: how it is, and what belongs to it. */
+
+.card.plc {
+  flex-direction: column;
+  padding: 15px 15px 0;
+}
+
+.card-head {
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+}
+
+.card-head .card-text {
+  justify-content: center;
+  min-height: 38px;
+}
+
+.card.plc .card-name {
+  font-size: 14.5px;
+  font-weight: 600;
+  line-height: 20px;
+}
+
+.card.plc :is(.card-sub, .card-address) {
+  line-height: 17px;
+}
+
+.card-line {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px 8px;
+  height: 28px;
+  margin-top: 12px;
+}
+
+.card-line[data-stacked="true"] {
+  flex-direction: column;
+  align-items: flex-start;
+  height: 62px;
+}
+
+.card-line .pill {
+  min-width: 0;
+  height: 24px;
+  font-size: 12.5px;
+}
+
+.pill-extra {
+  font-variant-numeric: tabular-nums;
+}
+
+.next-step {
+  --tint: var(--fg);
+
+  position: relative;
+  z-index: 2;
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: 6px;
+  height: 28px;
+  padding: 0 13px 0 10px;
+  border: 1px solid color-mix(in srgb, var(--tint) 40%, var(--bg));
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--tint) 9%, var(--card));
+  font-size: 12px;
+  font-weight: 600;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+/* What lets a program run is green, as running is. */
+.next-step:is([data-action="start"], [data-action="program_start"], [data-action="program_resume"]) {
+  --tint: var(--ok);
+}
+
+.next-step:is([data-action="start"], [data-action="program_start"], [data-action="program_resume"]) svg {
+  color: var(--ok);
+}
+
+.next-step:hover {
+  background: color-mix(in srgb, var(--tint) 20%, var(--card));
+}
+
+.next-step[aria-disabled="true"] {
+  color: var(--muted);
+  cursor: default;
+}
+
+.card .card-mistake {
+  -webkit-line-clamp: 3;
+  margin-top: 8px;
+  color: var(--error);
+  font-size: 12px;
+  line-height: 16px;
+}
+
+/* What the board of a runtime has itself, and what it offers to others: small buttons in the card. */
+
+.chips {
+  margin-top: 14px;
+}
+
+.chips h4 {
+  height: 20px;
+  color: var(--muted);
+  font-size: 11.5px;
+  font-weight: 500;
+  line-height: 14px;
+}
+
+.chips ul {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.chips li {
+  max-width: 100%;
+}
+
+.chip {
+  position: relative;
+  z-index: 2;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  max-width: 100%;
+  height: 26px;
+  padding: 0 9px 0 8px;
+  border: 0;
+  border-radius: 8px;
+  background: color-mix(in srgb, var(--fg) 9%, transparent);
+  font-size: 12px;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.chip > svg {
+  flex: none;
+  color: var(--hue);
+}
+
+.chip > span:not(.dot) {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.chip > .dot {
+  width: 7px;
+  height: 7px;
+}
+
+.chip:hover {
+  background: color-mix(in srgb, var(--fg) 17%, transparent);
+}
+
+.chip[data-selected="true"] {
+  background: color-mix(in srgb, var(--focus) 28%, transparent);
+  box-shadow: inset 0 0 0 1px var(--focus);
+}
+
+.chip[data-mark] {
+  background: none;
+  box-shadow: inset 0 0 0 1px var(--line-strong);
+}
+
+/* The last row of a runtime's card. It is always there, and quiet until the pointer comes near. */
+
+.add-here {
+  position: absolute;
+  z-index: 3;
+  right: 0;
+  bottom: 0;
+  left: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  height: 38px;
+  border: 0;
+  border-top: 1px solid var(--line);
+  border-radius: 0 0 calc(var(--radius) - 1px) calc(var(--radius) - 1px);
+  color: var(--muted);
+  background: none;
+  font-size: 12.5px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: background 120ms, color 120ms;
+}
+
+.dc .add-here:is(:hover, :focus-visible) {
+  color: var(--strong);
+  background: var(--raised);
+}
+
+/* A device: its name, its address and how it is. */
+
+.card.device {
+  align-items: center;
+  gap: 12px;
+  padding: 13px;
+}
+
+.card.device .card-name {
+  font-size: 13.5px;
+  font-weight: 600;
+  line-height: 18px;
+}
+
+.card.device :is(.card-address, .card-sub) {
+  line-height: 16px;
+}
+
+.card.device .card-state {
+  margin-top: 3px;
+  line-height: 16px;
+}
+
+.card.device .card-state > span:last-child {
+  -webkit-line-clamp: 3;
 }
 
 .position {
@@ -470,120 +578,7 @@
   font: 600 11px var(--mono);
 }
 
-.target {
-  position: absolute;
-  top: -11px;
-  left: 16px;
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
-  height: 21px;
-  padding: 0 9px 0 7px;
-  border: 1px solid color-mix(in srgb, var(--accent) 60%, var(--bg));
-  border-radius: 999px;
-  color: var(--accent);
-  background: var(--bg);
-  font-size: 11.5px;
-  font-weight: 600;
-}
-
-/* What a runtime offers to others, and the step that comes next, always at the same place. */
-.card-foot {
-  position: absolute;
-  right: 14px;
-  bottom: 12px;
-  left: 14px;
-  display: flex;
-  align-items: center;
-  justify-content: flex-end;
-  gap: 8px;
-}
-
-.services {
-  display: flex;
-  flex: 1;
-  gap: 6px;
-  min-width: 0;
-  overflow: hidden;
-}
-
-.services li {
-  min-width: 0;
-}
-
-.service {
-  position: relative;
-  z-index: 2;
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  max-width: 100%;
-  height: 24px;
-  padding: 0 9px;
-  overflow: hidden;
-  border: 0;
-  border-radius: 6px;
-  color: var(--fg);
-  background: color-mix(in srgb, var(--fg) 10%, transparent);
-  font-size: 12px;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  cursor: pointer;
-}
-
-.service:hover,
-.service[data-selected="true"] {
-  background: color-mix(in srgb, var(--focus) 26%, transparent);
-}
-
-.service:focus-visible {
-  outline-offset: -2px;
-}
-
-.service[data-off="true"] {
-  background: none;
-  box-shadow: inset 0 0 0 1px var(--line-strong);
-}
-
-.service .dot {
-  width: 7px;
-  height: 7px;
-  box-shadow: none;
-}
-
-.start {
-  --tint: var(--fg);
-
-  position: relative;
-  z-index: 2;
-  display: inline-flex;
-  flex: none;
-  align-items: center;
-  gap: 6px;
-  height: 26px;
-  padding: 0 11px 0 9px;
-  border: 1px solid color-mix(in srgb, var(--tint) 45%, var(--bg));
-  border-radius: 999px;
-  background: color-mix(in srgb, var(--tint) 11%, transparent);
-  font-size: 12px;
-  font-weight: 600;
-  white-space: nowrap;
-  cursor: pointer;
-}
-
-/* What lets a program run is green, as running is. */
-.start:is([data-action="start"], [data-action="program_start"], [data-action="program_resume"]) {
-  --tint: var(--ok);
-}
-
-.start:is([data-action="start"], [data-action="program_start"], [data-action="program_resume"]) svg {
-  color: var(--ok);
-  fill: currentcolor;
-}
-
-.start:hover {
-  background: color-mix(in srgb, var(--tint) 24%, transparent);
-}
+/* Many devices as one. */
 
 .card.folded {
   box-shadow:
@@ -597,202 +592,249 @@
   display: inline-flex;
   align-items: center;
   gap: 5px;
+  margin-top: 3px;
   color: var(--accent);
   font-size: 12px;
+  line-height: 16px;
 }
 
 .group {
   position: absolute;
   inset: 0;
-  border: 1px solid color-mix(in srgb, var(--hue) 34%, var(--bg));
+  border: 1px solid var(--line-strong);
   border-radius: calc(var(--radius) + 2px);
-  background: color-mix(in srgb, var(--hue) 4%, var(--bg));
+  background: color-mix(in srgb, var(--fg) 2%, var(--bg));
+}
+
+.group[data-selected="true"] {
+  border-color: var(--focus);
+  background: color-mix(in srgb, var(--focus) 7%, var(--bg));
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--focus) 28%, transparent);
 }
 
 .group header {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  height: 36px;
+  height: 38px;
   padding: 0 6px 0 15px;
 }
+
+/* A computer or a chip: a frame around its runtimes. The lines of the runtimes run through its foot, so its
+   ground lets them through. */
 
 .computer {
   position: absolute;
   inset: 0;
   border: 1px solid var(--line-strong);
-  border-radius: calc(var(--radius) + 2px);
-  background: color-mix(in srgb, var(--fg) 2%, transparent);
+  border-radius: calc(var(--radius) + 6px);
+  background: color-mix(in srgb, var(--fg) 3%, transparent);
   pointer-events: none;
-}
-
-.computer[data-alone="true"] {
-  padding: 8px 6px;
-  border-style: dashed;
-  border-radius: 18px;
 }
 
 .computer[data-selected="true"] {
   border-color: var(--focus);
+  background: color-mix(in srgb, var(--focus) 6%, transparent);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--focus) 28%, transparent);
 }
 
-.computer-name {
-  display: flex;
-  align-items: center;
-  gap: 9px;
-  width: 100%;
-  height: 34px;
-  padding: 0 14px;
-  overflow: hidden;
-  border: 0;
-  border-radius: 10px;
-  background: none;
-  text-align: left;
-  white-space: nowrap;
-  cursor: pointer;
+.computer-head {
+  position: relative;
+  border-radius: calc(var(--radius) + 5px) calc(var(--radius) + 5px) 8px 8px;
+  cursor: grab;
   pointer-events: all;
 }
 
-.computer-name:hover {
-  background: color-mix(in srgb, var(--fg) 5%, transparent);
+.computer-head > .cover {
+  inset: 0;
+  border-radius: inherit;
 }
 
-.computer-name .dot {
+.computer-head:has(> .cover:hover) {
+  background: color-mix(in srgb, var(--fg) 4%, transparent);
+}
+
+.computer-line {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 28px;
+  padding: 12px 14px 11px 16px;
+}
+
+.computer-line > svg {
   flex: none;
+  color: var(--muted);
 }
 
-.computer-name strong {
-  flex: 0 1 auto;
-  min-width: 64px;
+.computer-name {
+  display: -webkit-box;
   overflow: hidden;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 3;
+  overflow-wrap: anywhere;
   color: var(--strong);
-  text-overflow: ellipsis;
+  font-size: 14.5px;
+  font-weight: 600;
+  line-height: 20px;
 }
 
-/* It takes the room that the name leaves, so that a long model never cuts the name. */
 .computer-caption {
-  flex: 1 1 0;
+  overflow: hidden;
   color: var(--muted);
   font-size: 12px;
+  line-height: 17px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
-.computer-name .route-words {
+/* One computer gets as many runtimes as the user wants, so this button is always there. */
+
+.add-runtime {
+  position: relative;
+  z-index: 2;
+  display: inline-flex;
   flex: none;
-  margin-left: auto;
+  align-items: center;
+  gap: 6px;
+  height: 28px;
+  padding: 0 10px 0 7px;
+  border: 0;
+  border-radius: 8px;
+  color: var(--fg);
+  background: color-mix(in srgb, var(--fg) 9%, transparent);
+  font-size: 12px;
+  font-weight: 600;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: background 120ms, color 120ms;
 }
 
-/* A free place: it is there to be filled, so it is lighter than anything that exists. */
+.dc .add-runtime:is(:hover, :focus-visible) {
+  color: var(--strong);
+  background: color-mix(in srgb, var(--fg) 17%, transparent);
+}
 
-.slot {
+.dc .add-runtime.primary {
+  color: var(--bg);
+  background: var(--strong);
+}
+
+.dc .add-runtime.primary:is(:hover, :focus-visible) {
+  background: color-mix(in srgb, var(--strong) 88%, var(--bg));
+}
+
+.dc .add-runtime[aria-disabled="true"] {
+  color: var(--muted);
+  background: none;
+}
+
+/* The place of a runtime that is not there yet. */
+
+.vacant {
   position: absolute;
   inset: 0;
   display: flex;
+  flex-direction: column;
   align-items: center;
   justify-content: center;
-  gap: 11px;
-  width: 100%;
-  padding: 0 16px;
-  border: 1.5px dashed var(--line-strong);
+  padding: 0 15px;
+  border: 1px dashed var(--line-strong);
   border-radius: var(--radius);
-  color: var(--muted);
-  background: none;
-  text-align: left;
-  animation: appear 180ms ease-out;
+  text-align: center;
 }
 
-button.slot {
-  cursor: pointer;
+.vacant[data-tone="error"] {
+  border-color: color-mix(in srgb, var(--error) 60%, var(--bg));
 }
 
-button.slot:hover:not(:disabled) {
-  border-color: var(--focus);
-  color: var(--strong);
-  background: color-mix(in srgb, var(--focus) 7%, transparent);
+.vacant[data-dimmed="true"] {
+  opacity: 0.28;
 }
 
-.slot .plus {
-  display: grid;
-  flex: none;
-  place-items: center;
-  width: 28px;
-  height: 28px;
-  border-radius: 50%;
-  color: var(--accent);
-  background: color-mix(in srgb, var(--accent) 15%, transparent);
-  transition: background 120ms, transform 120ms;
+.vacant:has(> .cover:hover) {
+  background: color-mix(in srgb, var(--fg) 3%, transparent);
 }
 
-button.slot:hover:not(:disabled) .plus {
-  background: color-mix(in srgb, var(--accent) 28%, transparent);
-  transform: scale(1.08);
+.vacant .pill {
+  height: 24px;
+  font-size: 12.5px;
 }
 
-.slot-text {
-  display: flex;
-  flex-direction: column;
-  min-width: 0;
-}
-
-.slot-text span {
+.vacant-text {
+  display: -webkit-box;
+  overflow: hidden;
+  margin-top: 8px;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 4;
+  overflow-wrap: anywhere;
   color: var(--muted);
   font-size: 12px;
+  line-height: 16px;
 }
 
-.slot.installing {
-  border-style: solid;
-  background: var(--card);
-}
-
-.slot.installing svg {
-  flex: none;
-  color: var(--accent);
-}
-
-@keyframes appear {
-  from {
-    opacity: 0;
-    transform: scale(0.97);
-  }
+.vacant .next-step {
+  margin-top: 10px;
 }
 
 /* Far away, a card says its name and its state. */
 
-.canvas[data-far="true"] :is(.card-sub, .card-address, .card-mistake, .position, .target, .services, .card-more, .computer-caption) {
+.canvas[data-far="true"] :is(.add-here, .add-runtime, .card-sub, .card-address, .card-mistake, .vacant-text, .position, .chips h4, .chip > span:not(.dot), .card-more, .computer-caption, .pill-extra) {
   display: none;
 }
 
-.canvas[data-far="true"] .card-name {
-  font-size: 22px;
-  line-height: 1.15;
-  white-space: normal;
-  display: -webkit-box;
-  -webkit-box-orient: vertical;
-  -webkit-line-clamp: 2;
+.canvas[data-far="true"] .card.plc {
+  justify-content: center;
+  padding-bottom: 14px;
+}
+
+.canvas[data-far="true"] .card.plc .card-name {
+  font-size: 21px;
+  line-height: 25px;
 }
 
 .canvas[data-far="true"] .card.device .card-name {
-  font-size: 20px;
+  font-size: 19px;
+  line-height: 22px;
 }
 
-.canvas[data-far="true"] .card.plc {
-  align-items: center;
+.canvas[data-far="true"] :is(.card.plc, .vacant) :is(.pill, .next-step) {
+  height: 32px;
+  font-size: 17px;
 }
 
-.canvas[data-far="true"] .start {
+/* So far away only its symbol has room. */
+.canvas[data-far="true"] :is(.card.plc, .vacant) .next-step {
+  gap: 0;
+  padding: 0 9px;
+  font-size: 0;
+}
+
+.canvas[data-far="true"] .next-step svg {
+  width: 16px;
+  height: 16px;
+}
+
+.canvas[data-far="true"] .card-line {
   height: 34px;
-  font-size: 17px;
+  margin-top: 8px;
 }
 
-.canvas[data-far="true"] .pill,
-.canvas[data-far="true"] .card-state {
-  font-size: 17px;
+.canvas[data-far="true"] .chips {
+  margin-top: 8px;
+}
+
+.canvas[data-far="true"] .chip > svg {
+  width: 17px;
+  height: 17px;
 }
 
 .canvas[data-far="true"] .card.device .card-state {
   font-size: 15px;
+  line-height: 20px;
 }
 
-.canvas[data-far="true"] .card-state > span:last-child {
+.canvas[data-far="true"] .card.device .card-state > span:last-child {
   -webkit-line-clamp: 1;
 }
 
@@ -802,35 +844,27 @@ button.slot:hover:not(:disabled) .plus {
 }
 
 .canvas[data-far="true"] .wire {
-  stroke-width: 3.4;
+  stroke-width: 3;
 }
 
-.canvas[data-far="true"] .chip {
-  height: 30px;
-  font-size: 17px;
+.canvas[data-far="true"] .line-label {
+  font-size: 16px;
+  line-height: 20px;
 }
 
-.canvas[data-far="true"] .frame text,
-.canvas[data-far="true"] :is(.computer-name strong, .slot-text strong) {
+.canvas[data-far="true"] .frame text {
   font-size: 18px;
 }
 
-.canvas[data-far="true"] .route-words {
-  font-size: 16px;
+.canvas[data-far="true"] .computer-name {
+  font-size: 20px;
+  line-height: 24px;
+  -webkit-line-clamp: 2;
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .pulse {
-    animation: none;
-    stroke-dasharray: none;
-    opacity: 0.35;
-  }
-
-  .slot {
-    animation: none;
-  }
-
-  .slot .plus {
+  .add-here,
+  .add-runtime {
     transition: none;
   }
 }
@@ -838,7 +872,7 @@ button.slot:hover:not(:disabled) .plus {
 @media (forced-colors: active) {
   .card,
   .group,
-  .slot,
+  .vacant,
   .computer {
     border-color: CanvasText;
   }

@@ -57,8 +57,7 @@ pub(in super::super) fn s7_fields() -> Vec<CommFieldSchema> {
             "json_array",
             json!([]),
             false,
-            "Each one links a variable of your program to a value in the PLC. A data block must \
-             have Optimized block access turned off.",
+            "Each one links a variable to a value in the PLC. Turn off Optimized block access there.",
         ),
         advanced(number_field(
             "rack",
@@ -134,7 +133,7 @@ pub(in super::super) fn enip_fields() -> Vec<CommFieldSchema> {
             "json_array",
             json!([]),
             false,
-            "Each one links a variable of your program to a tag of the controller. Add at least one.",
+            "Each one links a variable of your program to a tag of the controller.",
         ),
         advanced(number_field(
             "slot",

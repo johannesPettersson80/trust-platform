@@ -11,16 +11,20 @@ pub(crate) use nodes::data_type;
 use std::path::Path;
 
 use serde_json::{json, Value};
-use trust_runtime::bundle_builder::device_variables::without_device;
+use trust_runtime::bundle_builder::device_variables::{own_file, without_device};
+use trust_runtime::bundle_builder::io_variables::IO_DECLARATIONS;
 
 use super::run::{self, Browsed, BrowsedNode, Resolved};
-use super::used;
+use super::{twincat, used};
 use crate::actions::write::{self, Writes, Written};
-use crate::actions::{self, effects};
+use crate::actions::{self, effects, refusal, together};
+use crate::address;
+use crate::exchange;
+use crate::in_use::{Change, InUse};
 use crate::request::{ActRequest, BrowseRequest};
 use crate::session::{self, KnownConnection, KnownRuntime, Session};
-use crate::settings;
 use crate::texts::forms::CANCEL;
+use crate::texts::settings::project_elsewhere;
 use crate::texts::{browse as texts, connections};
 use crate::view::types::{
     ActReply, Action, BrowseKind, Confirm, Emphasis, HostEffect, ItemId, Op, Refresh, Tone,
@@ -53,14 +57,19 @@ struct Saved {
     removed: Vec<String>,
     /// The file with the declarations of the new variables, seen from the project's folder.
     declared: Option<String>,
-    /// Whether a run target that runs a copy of the project took the change too.
-    copy: Option<Result<(), String>>,
+    /// Whether the program has other variables now.
+    program: bool,
+    /// Whether a run target that runs a copy of the project stored the change too.
+    stored: bool,
 }
 
 /// Why nothing was saved.
 enum Refused {
     /// Nothing would be left of the device, which only makes sense without the device.
     Last,
+    /// The choice does more than it says, such as a server without one that gives out every variable, which
+    /// the user decides.
+    Asked(Box<ActReply>),
     /// A reason in words.
     Because(String),
 }
@@ -79,15 +88,30 @@ pub(crate) fn save(session: &Session, request: &ActRequest) -> ActReply {
         Ok(choice) => choice,
         Err(message) => return actions::error(&pane, &message),
     };
+    let own: Vec<&ItemId> = choice
+        .resolved
+        .connections
+        .iter()
+        .map(|known| &known.id)
+        .collect();
+    let (runtime, protocol) = (choice.runtime, &choice.resolved.protocol);
+    let question = together::turns_on_others(request, &pane, runtime, protocol, &own)
+        .or_else(|| reads_openly(&choice, &pane));
+    if let Some(question) = question {
+        return question;
+    }
+    let folder = runtime.folder.as_deref();
+    let before = folder.map(without_device).unwrap_or_default();
     let saved = match choice.resolved.kind {
         BrowseKind::Nodes => nodes::save(session, &choice),
         BrowseKind::AdsTags => tags::save(&choice),
-        BrowseKind::Channels => channels(&choice),
-        BrowseKind::Expose => published(&choice),
+        BrowseKind::Channels => channels(&choice, &pane),
+        BrowseKind::Expose => published(&choice, &pane),
     };
     match saved {
-        Ok(saved) => done(&choice, &saved),
+        Ok(saved) => done(&choice, &saved, &before),
         Err(Refused::Last) => last(&pane, &choice),
+        Err(Refused::Asked(question)) => *question,
         Err(Refused::Because(reason)) => actions::error(&pane, &texts::not_saved(&reason)),
     }
 }
@@ -159,12 +183,11 @@ impl<'a> Choice<'a> {
         leaves
     }
 
-    /// The project's folder, which holds the program that uses the variables of a client. The
-    /// variables and the program belong together, so a run target gets both with the next Download.
+    /// The project's folder, which holds the program that uses the variables of a client.
     fn program(&self) -> Result<&Path, String> {
         match &self.writes {
             Writes::Project { folder, .. } => Ok(folder),
-            Writes::Endpoint(_) => Err(texts::project_elsewhere(&self.runtime.name)),
+            Writes::Endpoint(_) => Err(project_elsewhere(&self.runtime.name)),
         }
     }
 
@@ -238,8 +261,20 @@ fn changed(now: Vec<String>, choice: &Choice<'_>, added: &[String]) -> Vec<Strin
     list
 }
 
+/// The question before the program uses the first variables of a `TwinCAT` controller on another computer,
+/// since nothing between the two is encrypted (specification 25 §5.4).
+fn reads_openly(choice: &Choice<'_>, pane: &str) -> Option<ActReply> {
+    let Resolved { kind, params, .. } = &choice.resolved;
+    let is_new = *kind == BrowseKind::AdsTags && choice.known().is_none();
+    let host = twincat::text(params, &["host", "ip"]).unwrap_or_default();
+    if !is_new || address::is_loopback(host) {
+        return None;
+    }
+    refusal::without_encryption(choice.request, pane, texts::ADS_IS_OPEN)
+}
+
 /// The channels of an `EtherCAT` bus.
-fn channels(choice: &Choice<'_>) -> Result<Saved, Refused> {
+fn channels(choice: &Choice<'_>, pane: &str) -> Result<Saved, Refused> {
     let connection = choice.known().ok_or_else(|| texts::NO_BUS.to_owned())?;
     let added: Vec<String> = choice
         .leaves()
@@ -252,20 +287,37 @@ fn channels(choice: &Choice<'_>) -> Result<Saved, Refused> {
         &added,
     );
     selected.sort();
+    let mut params = connection.params.clone();
+    params.insert("selected_channels".to_owned(), json!(selected));
+    let now = Value::Object(connection.params.clone());
+    let gains = exchange::gains(&connection.protocol, Some(&now), &Value::Object(params));
+    let own = Some(connection.id.as_str());
+    let question = together::goes_to_others_too(choice.request, pane, choice.runtime, own, gains);
+    if let Some(question) = question {
+        return Err(Refused::Asked(Box::new(question)));
+    }
+    let folder = choice.program()?;
     let written = choice.edit(&choice.writes, connection, |params| {
         params.insert("selected_channels".to_owned(), json!(selected));
     })?;
+    let called = |paths: &[String]| {
+        let names = paths
+            .iter()
+            .map(|path| used::channel(&connection.params, path));
+        names.collect()
+    };
     Ok(Saved {
         item: Some(connection.id.clone()),
-        added,
-        removed: choice.remove.clone(),
-        copy: written.copy,
-        ..Saved::default()
+        added: called(&added),
+        removed: called(&choice.remove),
+        declared: Some(own_file(folder, IO_DECLARATIONS)),
+        program: written.changes_the_program(),
+        stored: written.stored,
     })
 }
 
 /// The variables of the program that a server publishes.
-fn published(choice: &Choice<'_>) -> Result<Saved, Refused> {
+fn published(choice: &Choice<'_>, pane: &str) -> Result<Saved, Refused> {
     let connection = choice
         .known()
         .ok_or_else(|| texts::NO_SERVER_YET.to_owned())?;
@@ -274,6 +326,11 @@ fn published(choice: &Choice<'_>) -> Result<Saved, Refused> {
         .into_iter()
         .map(|(_, node)| used::global_name(&node.path).to_owned())
         .collect();
+    let given = changed(used::texts(&connection.params, "expose"), choice, &added).len();
+    let protocol = &choice.resolved.protocol;
+    if let Some(question) = together::publishes_everything(choice.request, pane, protocol, given) {
+        return Err(Refused::Asked(Box::new(question)));
+    }
     let writes = choice.resolved.protocol == "ads_server";
     let written = choice.edit(&choice.writes, connection, |params| {
         for key in ["expose", "writable"] {
@@ -293,35 +350,28 @@ fn published(choice: &Choice<'_>) -> Result<Saved, Refused> {
         item: Some(connection.id.clone()),
         added,
         removed: choice.remove.clone(),
-        copy: written.copy,
+        stored: written.stored,
         ..Saved::default()
     })
 }
 
-/// What changed, on the device's own panel, with what puts it into use.
-fn done(choice: &Choice<'_>, saved: &Saved) -> ActReply {
+/// What changed, on the device's own panel, with what puts it into use, and which variables the program still
+/// uses though nothing fills them any more. Those are the ones that were not among them `before`.
+fn done(choice: &Choice<'_>, saved: &Saved, before: &[String]) -> ActReply {
     let runtime = choice.runtime;
     let item = saved.item.as_ref().unwrap_or(&runtime.id);
     let folder = runtime.folder.as_deref();
-    let (effect, next) = settings::in_use(runtime, saved.copy.as_ref());
-    let left: Vec<String> = folder
-        .filter(|_| saved.declared.is_some())
-        .map(without_device)
-        .unwrap_or_default()
-        .into_iter()
-        .filter(|name| saved.removed.contains(name))
-        .collect();
+    let change = Change::of(&choice.resolved.protocol).with_variables(saved.program);
+    let (effect, next) = InUse::of(runtime).says(&change, saved.stored);
+    let mut left = folder.map(without_device).unwrap_or_default();
+    left.retain(|name| !before.contains(name));
     let detail = if left.is_empty() {
         effect
     } else {
         format!("{} {effect}", texts::still_used(&left))
     };
     let mut notice = actions::notice_line(
-        if matches!(saved.copy, Some(Err(_))) {
-            Tone::Warning
-        } else {
-            Tone::Ok
-        },
+        Tone::Ok,
         &format!("inspector:{}", item.as_str()),
         texts::saved(choice.resolved.kind, &saved.added, &saved.removed),
         Some(detail),
@@ -348,13 +398,13 @@ fn last(pane: &str, choice: &Choice<'_>) -> ActReply {
     let mut reply = actions::error(pane, &texts::last_variable(name));
     let removal = choice.known().map(|connection| Action {
         id: "remove".to_owned(),
-        label: texts::remove_device(name),
+        label: connections::REMOVE_CONNECTION.to_owned(),
         enabled: true,
         reason: None,
         emphasis: Emphasis::Secondary,
         confirm: Some(Confirm {
             text: connections::confirm_remove(name),
-            confirm: connections::REMOVE.to_owned(),
+            confirm: connections::REMOVE_CONNECTION.to_owned(),
             cancel: CANCEL.to_owned(),
         }),
         op: Op::Rust {

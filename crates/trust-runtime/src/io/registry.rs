@@ -257,6 +257,17 @@ impl IoDriverRegistry {
         (entry.input_bytes)(params, outputs)
     }
 
+    /// As [`Self::declared_inputs`] while the program has no outputs, for a picture of the devices:
+    /// nothing where the settings have a mistake, and without the files that a driver's check reads,
+    /// such as the certificates of an MQTT broker.
+    #[must_use]
+    pub fn filled_inputs(&self, driver: &str, params: &toml::Value) -> Vec<std::ops::Range<usize>> {
+        self.entries
+            .get(&normalize_name(SmolStr::new(driver)))
+            .and_then(|entry| (entry.input_bytes)(params, 0).ok())
+            .unwrap_or_default()
+    }
+
     /// Return the canonical built-in driver names (stable sorted).
     pub fn canonical_driver_names(&self) -> Vec<String> {
         let mut names = BTreeSet::new();
@@ -452,6 +463,30 @@ fn create_pwm(params: &toml::Value) -> Result<Box<dyn IoDriver>, RuntimeError> {
     Err(unavailable("pwm", "PWM is not available on this computer"))
 }
 
+/// Whether a runtime on a computer with the operating system `system`, as `std::env::consts::OS` names
+/// it, reaches the hardware of the driver `name` (specification 11 §6.5, specification 34 ARCH-13): the
+/// interfaces of a board's pins and of a CAN bus are Linux's own, and an `EtherCAT` port needs a Unix
+/// system. A chip has drivers of its own.
+#[must_use]
+pub fn driver_runs_on(name: &str, system: &str) -> bool {
+    match name {
+        "gpio" | "analog" | "pwm" | "counter" | "can" => system == "linux",
+        "ethercat" => system != "windows",
+        _ => true,
+    }
+}
+
+/// Whether the truST of a chip has the driver `name`, which can be the name of its protocol
+/// (specification 34 TARGET-01 and Appendix D.2): the board's own lines, a CAN bus, and what goes over
+/// its network to a Modbus TCP device or an MQTT broker.
+#[must_use]
+pub fn driver_on_a_chip(name: &str) -> bool {
+    matches!(
+        name,
+        "gpio" | "analog" | "pwm" | "counter" | "can" | "modbus-tcp" | "modbus_tcp" | "mqtt"
+    )
+}
+
 /// The refusal, on a computer that is not Linux, of a driver whose hardware the computer lacks,
 /// when the driver starts (specification 11 §6.5, specification 34 ARCH-13).
 #[cfg(not(target_os = "linux"))]
@@ -515,6 +550,32 @@ fn params_json(value: &toml::Value, key: &str) -> Result<serde_json::Value, Stri
     })
 }
 
+/// `value`, the settings of a device as a report or a form gives them, as the TOML value that the drivers
+/// read. Not through `serde`: a number of a JSON value serializes as a structure when `serde_json` keeps
+/// arbitrary precision, which TOML cannot hold. A `null` member has no TOML form and is left out, as a
+/// setting that is not stated.
+#[must_use]
+pub fn params_toml(value: &serde_json::Value) -> Option<toml::Value> {
+    Some(match value {
+        serde_json::Value::Null => return None,
+        serde_json::Value::Bool(flag) => toml::Value::Boolean(*flag),
+        serde_json::Value::Number(number) => number
+            .as_i64()
+            .map(toml::Value::Integer)
+            .or_else(|| number.as_f64().map(toml::Value::Float))?,
+        serde_json::Value::String(text) => toml::Value::String(text.clone()),
+        serde_json::Value::Array(items) => {
+            toml::Value::Array(items.iter().filter_map(params_toml).collect())
+        }
+        serde_json::Value::Object(members) => toml::Value::Table(
+            members
+                .iter()
+                .filter_map(|(key, item)| Some((key.clone(), params_toml(item)?)))
+                .collect(),
+        ),
+    })
+}
+
 /// The refusal of the parameters of the driver `driver`: its name and `reason`.
 fn params_refused(driver: &str, reason: &dyn Display) -> RuntimeError {
     RuntimeError::InvalidConfig(format!("{driver}: {reason}").into())
@@ -556,6 +617,22 @@ mod tests {
                 "simulated".to_string(),
             ]
         );
+    }
+
+    /// What a form or a report says of a device is what its driver reads. Catches a number that arrives as a
+    /// structure of the JSON library, so that no register has a number any more, and a setting without a
+    /// value that TOML cannot hold.
+    #[test]
+    fn the_settings_of_a_form_are_what_a_driver_reads() {
+        let form = serde_json::json!({
+            "address": "10.0.0.5:502", "unit_id": 7, "scale": 0.5, "enabled": true, "note": null,
+            "input_points": [{ "address": 3, "offset": -1 }],
+        });
+        let file = "address = \"10.0.0.5:502\"\nunit_id = 7\nscale = 0.5\nenabled = true\n\
+                    input_points = [{ address = 3, offset = -1 }]\n";
+        let expected: toml::Value = toml::from_str(file).expect("a file");
+        assert_eq!(params_toml(&form), Some(expected));
+        assert_eq!(params_toml(&serde_json::Value::Null), None);
     }
 
     /// The parameters of one `pwm` output on `line` at `frequency_hz`.
@@ -657,6 +734,55 @@ mod tests {
                         .ends_with("not available on this computer'"),
                 "{error}"
             );
+        }
+    }
+
+    /// Specification 11 §6.5, "Where a driver runs", and 34 ARCH-13: the board's own lines and a CAN bus
+    /// are reached on Linux only, an EtherCAT cable not on Windows, and everything that goes over the
+    /// network everywhere. Catches a form that lets a user on Windows add pins that never switch, and one
+    /// that warns of a Modbus device.
+    #[test]
+    fn a_driver_says_on_which_systems_it_reaches_its_hardware() {
+        for (driver, linux, macos, windows) in [
+            ("gpio", true, false, false),
+            ("analog", true, false, false),
+            ("pwm", true, false, false),
+            ("counter", true, false, false),
+            ("can", true, false, false),
+            ("ethercat", true, true, false),
+            ("modbus-tcp", true, true, true),
+            ("mqtt", true, true, true),
+            ("simulated", true, true, true),
+        ] {
+            assert_eq!(
+                (
+                    driver_runs_on(driver, "linux"),
+                    driver_runs_on(driver, "macos"),
+                    driver_runs_on(driver, "windows"),
+                ),
+                (linux, macos, windows),
+                "{driver}"
+            );
+        }
+    }
+
+    /// Specification 34 Appendix D.2: what the firmware of a chip carries out. Catches a form that sends a
+    /// user with a chip away from a Modbus device, and one that offers an EtherCAT bus at a chip.
+    #[test]
+    fn a_chip_has_its_own_lines_and_what_goes_over_its_network() {
+        for driver in [
+            "gpio",
+            "analog",
+            "pwm",
+            "counter",
+            "can",
+            "modbus_tcp",
+            "mqtt",
+        ] {
+            assert!(driver_on_a_chip(driver), "{driver}");
+        }
+        for driver in ["ethercat", "simulated", "loopback", "s7", "opcua_client"] {
+            assert!(!driver_on_a_chip(driver), "{driver}");
         }
     }
 

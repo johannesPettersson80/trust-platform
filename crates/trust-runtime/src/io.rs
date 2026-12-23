@@ -12,9 +12,11 @@ mod mqtt_tag_mapping;
 pub use mqtt_tag_mapping::{resolve_compiled_mqtt_tag_mappings, takes_tag_mappings, MqttTagLink};
 mod ethercat;
 pub use ethercat::{
-    configured_ethercat_modules, discover_ethercat_modules, EthercatDiscoveryInfo,
-    EthercatIoDriver, EthercatModuleInfo,
+    configured_ethercat_modules, discover_ethercat_modules, ethercat_module_kind,
+    EthercatDiscoveryInfo, EthercatIoDriver, EthercatModuleInfo, EthercatModuleKind,
+    ETHERCAT_MODULES,
 };
+pub(crate) use ethercat::{ethercat_terminals, EthercatTerminal};
 // The drivers that every runtime shares (specification 11 §6.5) run on Linux; elsewhere the
 // registry refuses them when they start.
 #[cfg(target_os = "linux")]
@@ -51,7 +53,7 @@ pub use input_overlap::{input_overlaps, InputOverlap, INPUT_OVERLAP_EVENT};
 pub use link_names::{io_link_name, link_protocol};
 pub use loopback::LoopbackIoDriver;
 pub(crate) use registry::params_text;
-pub use registry::IoDriverRegistry;
+pub use registry::{driver_on_a_chip, driver_runs_on, params_toml, IoDriverRegistry};
 pub use trust_runtime_services::simulation::is_nonphysical_driver;
 
 use crate::error::RuntimeError;

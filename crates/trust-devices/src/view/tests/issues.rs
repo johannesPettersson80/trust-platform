@@ -55,7 +55,7 @@ fn issues_list_every_fault_once_grouped_by_item() {
                 "The broker refuses the connection",
                 Severity::Warning
             ),
-            ("Mesh / Zenoh", "One configured peer", Severity::Warning),
+            ("truST mesh", "The mesh does not run", Severity::Warning),
         ],
         "every fault once, grouped by item in the order of the canvas"
     );
@@ -98,7 +98,7 @@ fn issues_list_every_fault_once_grouped_by_item() {
             button.faults,
             button.warnings
         ),
-        ("4 issues", Tone::Error, 2, 2)
+        ("4 problems", Tone::Error, 2, 2)
     );
 }
 
@@ -139,7 +139,7 @@ fn issue_severity_has_its_word_and_tone() {
                 "Warning",
                 Tone::Warning
             ),
-            ("One configured peer", "Warning", Tone::Warning),
+            ("The mesh does not run", "Warning", Tone::Warning),
         ],
         "each issue carries the word and tone of its own severity"
     );
@@ -175,10 +175,11 @@ fn summary_counts_running_faults_and_warnings() {
     assert_eq!(
         (
             summary.text.as_str(),
-            summary.faults_text.as_str(),
-            summary.warnings_text.as_str()
+            summary.problems.word.as_str(),
+            summary.problems.tone
         ),
-        ("1 of 3 runtimes running", "0 faults", "2 warnings")
+        ("1 of 3 runtimes running", "2 warnings", Tone::Warning),
+        "nothing is said of the faults that are not there"
     );
     assert_eq!(
         summary.open_issues.op,
@@ -218,7 +219,7 @@ fn the_banner_shows_only_reports_that_could_not_be_read() {
     );
     unread.live.topology = Some(Err(ControlError::transport("connection reset")));
     let view = view_of(vec![unread], host(RunMode::Simulate, ""), plain());
-    let text = "tcp://192.168.77.12:5680 topology: connection reset";
+    let text = "The devices of tcp://192.168.77.12:5680 cannot be read: connection reset";
     let banner = view.banner.as_ref().expect("a banner");
     assert_eq!(
         (banner.tone, banner.text.clone()),

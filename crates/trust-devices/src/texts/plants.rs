@@ -1,6 +1,8 @@
 //! The words of the simulated plants (specification 47): what a plant is, how it is, and the
 //! window that sets it up.
 
+pub use super::buttons::{CONTROL_STUDIO, LOAD_SAVED, SAVE, SETTINGS};
+
 /// What a plant is called.
 pub const PLANT: &str = "Simulated plant";
 /// Its group in the add window.
@@ -10,14 +12,6 @@ pub const BADGE: &str = "PLANT";
 /// What the add window says of it.
 pub const PURPOSE: &str =
     "A tank, a heater or a drive that your program controls without any hardware.";
-/// Opens the setup window.
-pub const SETTINGS: &str = "Configure plant";
-/// Saves the plant of the setup window.
-pub const SAVE: &str = "Save";
-/// Opens the plant in Control Studio.
-pub const CONTROL_STUDIO: &str = "Open in Control Studio";
-/// Reads the plant from the project again, after somebody else changed it.
-pub const LOAD_SAVED: &str = "Load the saved values";
 
 /// The panel does not show the runtime any more.
 pub const NOT_SHOWN: &str = "This runtime is not on the canvas any more.";
@@ -26,11 +20,15 @@ pub const PLANT_NOT_SHOWN: &str = "This simulated plant is not in the project an
 /// Why a runtime gets no plant.
 pub const PROJECT_ELSEWHERE: &str =
     "A simulated plant belongs to a project, and this runtime's project is not on this computer.";
+/// Why a runtime that gets its program by `Download` has none.
+pub const NOT_BY_DOWNLOAD: &str =
+    "A simulated plant runs with the Simulator and with the runtimes of this computer. A download does \
+     not bring it, so that a controller never works with made-up values.";
 /// Why the setup window does not open a plant.
 pub const NOT_EDITABLE: &str =
-    "This plant uses settings that this window cannot show. Edit it in simulation.toml.";
+    "It uses settings that this window cannot show. They are in simulation.toml.";
 /// Why Control Studio does not open.
-pub const SAVE_FIRST: &str = "Control Studio opens a plant that is saved in the project.";
+pub const SAVE_FIRST: &str = "Save it first. Control Studio opens what is saved.";
 /// The setup window sent no plant.
 pub const NOTHING_TO_SAVE: &str = "There is nothing to save.";
 /// The project's file changed while the window was open.
@@ -66,16 +64,6 @@ pub const ROW_MODEL: &str = "Model";
 pub const ROW_COMMAND: &str = "Takes its command from";
 /// The addresses that it writes its measurements to.
 pub const ROW_FEEDBACK: &str = "Writes its measurement to";
-/// Every state after the first.
-pub const ROW_ALSO: &str = "Also";
-/// Its identity in the project.
-pub const ROW_ID: &str = "ID";
-/// Its settings and its state of the file, for the comparison with another tool.
-pub const ROW_SAVED: &str = "Saved settings";
-/// The state of the file that the runtime started with.
-pub const ROW_RUNNING: &str = "Running settings";
-/// The runtime reports no state of the file.
-pub const NONE_REPORTED: &str = "None reported";
 
 /// An address with its value now.
 #[must_use]
@@ -98,7 +86,10 @@ pub fn number(value: f64) -> String {
     }
 }
 
-/// The states of a plant (specification 47 §5.2).
+/// A plant whose calculation failed.
+pub const FAILED: &str = "Failed";
+
+/// The states of a plant, as its runtime reports them (specification 47 §5.2).
 pub const RUNNING: &str = "Running";
 /// It runs and has not calculated a value yet.
 pub const WAITING: &str = "Waiting for samples";
@@ -113,7 +104,21 @@ pub const CONFIGURED: &str = "Configured";
 /// The runtime does not say how it is.
 pub const UNAVAILABLE: &str = "Status unavailable";
 
-/// What a state means, in one sentence. `runtime` is the runtime inside a sentence.
+/// The word of a state, the same as that of a device or a runtime in that state.
+#[must_use]
+pub fn word(state: &str) -> &str {
+    match state {
+        WAITING => super::graph::STARTING,
+        FAULTED => FAILED,
+        RESTART_REQUIRED => super::states::NOT_ACTIVE_YET,
+        DISABLED => super::states::TURNED_OFF,
+        CONFIGURED => super::graph::STOPPED,
+        UNAVAILABLE => super::states::NO_ANSWER,
+        other => other,
+    }
+}
+
+/// What a state means, in one sentence. `runtime` is the runtime of the plant.
 #[must_use]
 pub fn about(state: &str, runtime: &str) -> Option<String> {
     Some(match state {
@@ -121,9 +126,12 @@ pub fn about(state: &str, runtime: &str) -> Option<String> {
             "It takes the program's command and gives back what a sensor would measure.".to_owned()
         }
         WAITING => "It runs, and its first values are on their way.".to_owned(),
-        CONFIGURED => format!("It runs as soon as {runtime} runs the program."),
+        CONFIGURED => format!(
+            "{} is stopped. The plant runs with it.",
+            super::subject(runtime)
+        ),
         DISABLED => "It does not run with the program. Turn it on in its settings.".to_owned(),
-        UNAVAILABLE => format!("{} does not say how the plant is.", super::capital(runtime)),
+        UNAVAILABLE => format!("{} does not say how the plant is.", super::subject(runtime)),
         _ => return None,
     })
 }
@@ -132,10 +140,3 @@ pub fn about(state: &str, runtime: &str) -> Option<String> {
 pub const FAULT: &str = "The plant's calculation failed";
 /// What helps then.
 pub const FAULT_CHECK: &str = "Check its settings, then start the program again.";
-/// The problem of a plant that changed since the runtime started.
-pub const OLD_SETTINGS: &str = "The saved settings are not in use yet";
-/// What helps then.
-#[must_use]
-pub fn restart(runtime: &str) -> String {
-    format!("Restart {runtime} to use them.")
-}

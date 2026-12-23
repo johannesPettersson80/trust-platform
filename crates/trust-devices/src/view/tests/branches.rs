@@ -11,6 +11,7 @@ use super::fixtures::{
     status, NOW_MS,
 };
 use super::scenarios;
+use crate::gather::TargetReport;
 use crate::request::{RunMode, ViewOptions, ViewRequest};
 use crate::targets::TargetOrigin;
 use crate::view::project as project_view;
@@ -42,11 +43,77 @@ pub(super) fn plant_with_search(endpoints: Vec<serde_json::Value>, query: &str) 
 }
 
 /// The view of a project whose runtime answers `answer`.
-fn view_of(answer: serde_json::Value) -> DevicesView {
+pub(super) fn view_of(answer: serde_json::Value) -> DevicesView {
     searched(answer, "")
 }
 
+/// The view of a project whose runtimes `line`, `capping` and `packing` answer, each at its own port of one
+/// computer, that `answer` describes together.
+pub(super) fn view_of_each(answer: &serde_json::Value) -> DevicesView {
+    let places = [
+        ("line", CONTROL),
+        ("capping", "tcp://192.168.10.20:5681"),
+        ("packing", "tcp://192.168.10.20:5682"),
+    ];
+    let mut together = answer.clone();
+    let runtimes = |answer: &mut serde_json::Value| -> Vec<serde_json::Value> {
+        answer["hosts"][0]["runtimes"]
+            .as_array()
+            .expect("the runtimes")
+            .clone()
+    };
+    let mut known = runtimes(&mut together);
+    for runtime in &mut known {
+        let place = places.iter().find(|(id, _)| runtime["runtime_id"] == *id);
+        runtime["control_endpoint"] = json!(place.expect("a port of its own").1);
+    }
+    let targets = known.iter().map(|own| {
+        // Each tells of itself and of nobody else.
+        let id = own["runtime_id"].as_str().expect("its name for itself");
+        let mut answer = together.clone();
+        answer["hosts"][0]["runtimes"] = json!([own]);
+        let of_its_own = |link: &serde_json::Value| {
+            let from = link["from"].as_str().unwrap_or_default();
+            from.starts_with(&format!("endpoint:{id}:"))
+        };
+        let links = answer["links"].as_array().into_iter().flatten();
+        let links: Vec<_> = links.filter(|link| of_its_own(link)).cloned().collect();
+        for list in ["external", "shared"] {
+            let reached =
+                |item: &serde_json::Value| links.iter().any(|link| link["to"] == item["id"]);
+            let items = answer[list].as_array().into_iter().flatten();
+            let mut items: Vec<_> = items.filter(|item| reached(item)).cloned().collect();
+            if list == "shared" {
+                items
+                    .iter_mut()
+                    .for_each(|item| item["used_by"] = json!([id]));
+            }
+            answer[list] = json!(items);
+        }
+        answer["links"] = json!(links);
+        let endpoint = own["control_endpoint"].as_str().expect("where it answers");
+        let origin = if endpoint == CONTROL {
+            TargetOrigin::Project
+        } else {
+            TargetOrigin::Configured
+        };
+        answered(origin, endpoint, None, status("running", "admin"), answer)
+    });
+    of_targets(targets.collect(), "")
+}
+
 fn searched(answer: serde_json::Value, query: &str) -> DevicesView {
+    let plc = answered(
+        TargetOrigin::Project,
+        CONTROL,
+        None,
+        status("running", "admin"),
+        answer,
+    );
+    of_targets(vec![plc], query)
+}
+
+fn of_targets(targets: Vec<TargetReport>, query: &str) -> DevicesView {
     let mut configured = configured_project();
     let own = &mut configured["hosts"][0]["runtimes"][0];
     own["runtime_id"] = json!("line");
@@ -54,16 +121,7 @@ fn searched(answer: serde_json::Value, query: &str) -> DevicesView {
     own["control_endpoint"] = json!(CONTROL);
     own["endpoints"] = json!([]);
     project_view(
-        &gathered(
-            project(configured),
-            vec![answered(
-                TargetOrigin::Project,
-                CONTROL,
-                None,
-                status("running", "admin"),
-                answer,
-            )],
-        ),
+        &gathered(project(configured), targets),
         &ViewRequest {
             view: ViewOptions {
                 search: query.to_owned(),
@@ -88,7 +146,16 @@ fn names(cards: &[Card]) -> Vec<&str> {
     cards.iter().map(|card| card.name.as_str()).collect()
 }
 
-/// What the picture shows: every card's item and connection, every service, every line.
+/// Every card of a device on the picture.
+fn cards(view: &DevicesView) -> impl Iterator<Item = &Card> {
+    branches(view)
+        .into_iter()
+        .flat_map(|branch| &branch.cards)
+        .chain(view.shared.iter().flat_map(|shared| &shared.branch.cards))
+}
+
+/// What the picture shows: every card's item and connection, the I/O and the services in the card of a
+/// runtime, every line, and what the panel of a runtime leads to.
 fn drawn(view: &DevicesView) -> BTreeSet<String> {
     let mut drawn = BTreeSet::new();
     let runtimes = || {
@@ -96,24 +163,27 @@ fn drawn(view: &DevicesView) -> BTreeSet<String> {
             .iter()
             .flat_map(|computer| &computer.runtimes)
     };
-    for card in runtimes()
-        .flat_map(|runtime| &runtime.branches)
-        .flat_map(|branch| &branch.cards)
-        .chain(view.shared.iter().map(|shared| &shared.card))
-    {
+    for card in cards(view) {
         drawn.insert(card.item.as_str().to_owned());
         drawn.insert(card.connection.as_str().to_owned());
     }
     drawn.extend(
         runtimes()
-            .flat_map(|runtime| &runtime.services)
-            .map(|service| service.item.as_str().to_owned()),
+            .flat_map(|runtime| runtime.built_in.iter().chain(&runtime.services))
+            .map(|own| own.item.as_str().to_owned()),
+    );
+    drawn.extend(
+        runtimes()
+            .flat_map(|runtime| &runtime.inspector.sections)
+            .flat_map(|section| &section.rows)
+            .filter_map(|row| Some(row.link.as_ref()?.as_str().to_owned())),
     );
     drawn.extend(
         view.shared
             .iter()
             .flat_map(|shared| &shared.wires)
-            .map(|wire| wire.connection.as_str().to_owned()),
+            .flat_map(|wire| &wire.connections)
+            .map(|connection| connection.as_str().to_owned()),
     );
     drawn.extend(
         view.peers
@@ -124,7 +194,8 @@ fn drawn(view: &DevicesView) -> BTreeSet<String> {
 }
 
 /// A canvas that leaves something out is the worst mistake it can make: the user looks for a
-/// device that is configured and finds nothing. Only the protocol filter hides an item.
+/// device that is configured and finds nothing. Only the protocol filter hides an item. A server that is
+/// off stands in the panel of its runtime.
 #[test]
 fn every_connection_and_every_device_of_every_golden_view_is_drawn() {
     for (name, view) in scenarios::all() {
@@ -143,16 +214,17 @@ fn every_connection_and_every_device_of_every_golden_view_is_drawn() {
             );
         }
         for device in view.devices.iter().filter(|device| !device.hidden) {
-            // The one device of a client connection is drawn as that connection's card.
-            let link = view
-                .links
-                .iter()
-                .find(|link| link.from == device.id || link.to == device.id);
-            let as_connection = link.is_some_and(|link| {
-                drawn.contains(link.from.as_str()) || drawn.contains(link.to.as_str())
+            // The one device of a client connection is drawn as that connection's card, which has the
+            // address of the device, or its name when it has no address.
+            let on_a_card = cards(&view).any(|card| {
+                if device.address.is_some() {
+                    card.address == device.address
+                } else {
+                    card.name == device.name
+                }
             });
             assert!(
-                drawn.contains(device.id.as_str()) || as_connection,
+                drawn.contains(device.id.as_str()) || on_a_card,
                 "{name}: the device {} is drawn",
                 device.name
             );
@@ -184,8 +256,7 @@ fn a_runtime_has_one_branch_for_each_protocol() {
     assert!(branches[1].connection.is_some());
 }
 
-/// The device with the problem comes first and gives the shared line its tone; the reason is on
-/// its card and on no healthy card.
+/// The device with the problem comes first; the reason is on its card and on no healthy card.
 #[test]
 fn a_device_with_a_problem_comes_first_with_its_reason() {
     let mut broken = endpoint("line", "modbus_tcp", "Drive B", "error");
@@ -203,9 +274,6 @@ fn a_device_with_a_problem_comes_first_with_its_reason() {
     assert_eq!(branch.cards[1].note, None);
     assert_eq!(branch.summary.word, "1 connected, 1 problem");
     assert_eq!(branch.summary.tone, Tone::Error);
-    assert_eq!(branch.wire.tone, Tone::Error);
-    // One device still answers, so data moves on the shared line.
-    assert!(branch.wire.live);
 }
 
 /// Thirteen devices of one protocol start folded, twelve do not, and the folded card says how
@@ -243,8 +311,7 @@ fn a_server_is_a_service_of_its_runtime() {
         .find(|runtime| !runtime.services.is_empty())
         .expect("the runtime with the server");
     assert_eq!(runtime.name, "Line controller");
-    assert_eq!(runtime.services[0].label, "OPC UA");
-    assert_eq!(runtime.services[0].name, "OPC UA server");
+    assert_eq!(runtime.services[0].label, "OPC UA server");
 }
 
 /// The runtime invents a name from the protocol and the address when the user gave none. The
@@ -274,17 +341,20 @@ fn a_fieldbus_keeps_the_order_of_its_devices() {
     bus["children"] = json!([
         { "id": "slave:1", "kind": "field_slave", "name": "EK1100", "slot": 1, "model": "EK1100",
           "health": "connected", "detail": "Operational." },
-        { "id": "slave:2", "kind": "field_slave", "name": "Servo drive", "slot": 2,
-          "model": "A6-EC400", "health": "degraded", "detail": "Following error." },
+        { "id": "slave:2", "kind": "field_slave", "name": "Door contacts", "slot": 2,
+          "model": "EL1008", "health": "degraded", "detail": "The terminal does not answer." },
         { "id": "slave:3", "kind": "field_slave", "name": "EL2008", "slot": 3, "model": "EL2008",
           "health": "connected", "detail": "Operational." },
     ]);
     let view = plant(vec![bus]);
     let branch = branches(&view)[0].clone();
     assert!(branch.chain);
-    assert_eq!(names(&branch.cards), ["EK1100", "Servo drive", "EL2008"]);
-    assert_eq!(branch.cards[1].address.as_deref(), Some("A6-EC400"));
-    assert_eq!(branch.cards[1].note.as_deref(), Some("Following error"));
+    assert_eq!(names(&branch.cards), ["EK1100", "Door contacts", "EL2008"]);
+    assert_eq!(branch.cards[1].address.as_deref(), Some("EL1008"));
+    assert_eq!(
+        branch.cards[1].note.as_deref(),
+        Some("The terminal does not answer")
+    );
     assert_eq!(
         branch.connection.as_ref(),
         Some(&branch.cards[0].connection)
@@ -331,8 +401,11 @@ fn a_system_that_two_runtimes_use_is_drawn_once() {
     );
     assert_eq!(view.shared.len(), 1);
     let shared = &view.shared[0];
-    assert_eq!(shared.card.name, "Plant broker");
-    assert_eq!(shared.card.address.as_deref(), Some("192.168.10.5:1883"));
+    let [card] = shared.branch.cards.as_slice() else {
+        panic!("one broker, one card");
+    };
+    assert_eq!(card.name, "Plant broker");
+    assert_eq!(card.address.as_deref(), Some("192.168.10.5:1883"));
     let users: BTreeSet<&str> = shared
         .wires
         .iter()
@@ -342,7 +415,7 @@ fn a_system_that_two_runtimes_use_is_drawn_once() {
     assert!(shared
         .wires
         .iter()
-        .all(|wire| wire.wire.proven && wire.label == "MQTT"));
+        .all(|wire| !wire.secure && wire.label == "MQTT"));
 }
 
 /// Two runtimes of the panel that talk to each other have a line between them, and neither is
@@ -389,5 +462,5 @@ fn two_runtimes_that_talk_have_a_line_between_them() {
     };
     assert_eq!(name(peer.from.as_str()), "Line controller");
     assert_eq!(name(peer.to.as_str()), "Packaging");
-    assert!(peer.wire.secure && peer.wire.live);
+    assert!(peer.secure);
 }

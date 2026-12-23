@@ -109,30 +109,31 @@ options and its comparison with the project. The words are the ones that Rust gi
 Nobody needs the options for a first search. They are, in this order:
 
 1. **`Look at an address`**: one or several addresses or names, with a port if it is another than usual, and a whole
-   network. `Asks every address of the network` stands at the Modbus devices, because only they need it. What is typed
+   network. `Asks every address of the network` stands at the kinds that do so, Modbus devices and computers. What is typed
    lasts as long as the page. An address that is none is refused at its field with an example.
 2. **`Look for`**: the kinds, in three groups: `In the network`, `On the computer itself` and `On a runtime's own hardware`.
    A kind that cannot be searched from the chosen place is disabled and says why, such as `Only this computer looks for
    computers.`
 3. **`Search from`**: this computer, or a runtime of the canvas. `A runtime searches the networks that it is in, its
-   EtherCAT bus and its pins.` What it finds is added to that runtime, whatever the run target is, because only that
-   runtime is known to reach it. A runtime that cannot search says why, by its name: it does not answer, it wants its access
-   token first, or its truST cannot search yet.
+   EtherCAT bus and its pins.` What it finds is added to that runtime and no other, whatever the run target is,
+   because only that runtime is known to reach it. A runtime that cannot search says why, by its name: it does not
+   answer, it wants its access token first, or its truST cannot search yet.
 4. **`Last search`**: how each kind ended (§2.1).
 5. **`Show what this project ignores`**, and **`Compare with project`** (§2.3).
 
 - The project remembers which kinds it looks for (`protocols`) and what it ignores (`ignored`), under `[discover]` of
-  `<project>/.trust-runtime/devices.toml`. One reader serves the canvas and `trust-runtime discover --project`. Without an open
-  project nothing can be ignored: `Open a project first. It remembers what you ignore.` The canvas's settings show the file
-  too (§5.9).
+  `<project>/.trust-runtime/devices.toml`. One reader serves the canvas and `trust-runtime discover --project`.
+  Without an open project nothing can be ignored: `Open a project first. It remembers what you ignore.` The canvas's
+  settings show the file too (§5.9).
 - A runtime that reports a kind that this truST does not know loses only that part, and the options say: `The runtime found
   something that this version of truST does not know. Update truST to see it.`
 
 ### 2.3 Compare with the project
 
 `Compare with project` puts the last finished search beside the devices of the project's files, with the function that
-`comm.compare` and `trust-runtime discover --compare` use (specification 11, "Compare with the project"). It starts no search,
-and it is refused while one runs, before the first one and after a cancelled one, each with its reason. It shows four lists:
+`comm.compare` and `trust-runtime discover --compare` use (specification 11, "Compare with the project"). It starts no
+search, and it is refused while one runs, before the first one and after a cancelled one, each with its reason. It
+shows four lists:
 
 | List | Holds | When it is empty |
 |---|---|---|
@@ -341,7 +342,7 @@ and it is refused while one runs, before the first one and after a cancelled one
   `src/Main.st` (an empty `PROGRAM
   Main`), `src/config.st` (`CONFIGURATION Config`, `RESOURCE MainRes ON PLC`,
   `TASK MainTask (INTERVAL := T#10ms, PRIORITY := 1)`, `PROGRAM MainInstance
-  WITH MainTask : Main`), `trust-lsp.toml` (`include_paths = ["src"]`),
+  WITH MainTask : Main`), `trust-lsp.toml` (`[project]` with `include_paths = ["src"]`),
   `runtime.toml` (resource `MainRes`, the resource of `src/config.st`, which a
   build requires, specification 11 §6.8.1d; 10 ms cycle; the web server on for
   this computer at `127.0.0.1:8080`, so a deployed HMI opens at once; discovery,
@@ -681,229 +682,579 @@ README that passes fails the check until it is taken off the list.
 
 ## 5. Devices & Connections
 
-Devices & Connections is the one place in VS Code where a user sees and sets up everything that belongs to
-a machine: computers and chips, runtimes, devices, servers, other systems, simulated plants, and what each
-is doing. This section is its only specification. The specifications 11, 34, 42, 47, 49, 50, 51 and 52 own
-what a runtime, a chip, a protocol, a plant or a socket does; they point here for how the canvas shows it.
+Devices & Connections is the one place in VS Code where a user sees and sets up everything that belongs to a machine:
+computers and chips, runtimes, devices, servers, other systems, simulated plants, and what each is doing. This section
+is its only specification. The specifications 11, 34, 42, 47, 49, 50, 51 and 52 own what a runtime, a chip, a
+protocol, a plant or a socket does; they point here for how the canvas shows it.
+
+It is the whole design: what each screen shows, what every sign on it means, each way to set something up step by
+step, every state, and what a user reads when something fails. Code, tests and guides follow it. What it does not say
+is decided here first, not while building.
+
+Three people reach their goal with it without a manual: someone who has never seen a PLC, an automation engineer, and
+a software developer.
 
 | The user wants to | Where | Section |
 |---|---|---|
+| try a program without hardware | the Simulator's card: `Start` | 5.2 |
 | find what is there | `Search for devices` | 5.2 |
-| add something by hand | `Add`, or the free places of `Edit` | 5.11, 5.14 |
+| put a runtime on a computer | `Add runtime` in the head of that computer's frame | 5.2 |
+| connect a device to a runtime | `Add device` on that runtime's card | 5.2, 5.14 |
+| add anything else by hand | `Add` | 5.14 |
 | know whether it works, and why not | the card, then the panel at the right | 5.10, 5.13 |
 | change a setting | the item's `Settings` | 5.9 |
 | choose variables of a controller or server | `Choose variables` | 5.4 |
 | see all as a table | `List` | 5.14 |
 | start, stop, download, debug | the runtime's card and panel | 5.12, 6.1 |
 
-Five rules hold everywhere:
+Nine rules hold everywhere:
 
-1. **One system.** One command, one page, one picture of the plant. The canvas, the list, the search, the
-   issues and the panel show the same objects with the same words and actions.
+1. **One system.** One command, one page, one picture of the plant. The canvas, the list, the search, the issues and
+   the panel show the same objects with the same words and actions.
 2. **Rust decides, TypeScript draws** (§5.15).
-3. **Nothing happens by itself.** Selecting, searching, opening and closing write nothing. Every change comes
-   from an action that names what it does, and says afterwards what it did.
-4. **Plain words.** Every state is a word a machine operator knows. Every problem says what is wrong, what to
-   check, and offers the step that helps. No raw error code, JSON or internal name is shown, except as the
-   row `Last error`.
-5. **Nothing of the user's is lost.** A save changes only what the user changed; comments, order, spacing and
-   unknown entries stay. `Undo` takes the last change back.
+3. **Nothing happens by itself.** Selecting, searching, opening and closing write nothing. Every change comes from an
+   action that names what it does, and says afterwards what it did.
+4. **Plain words.** Every state is a word a machine operator knows. Every problem says what is wrong, what to check,
+   and offers the step that helps. No raw error code, JSON or internal name is shown, except as the row
+   `Error message`.
+5. **Nothing of the user's is lost.** A save changes only what the user changed; comments, order, spacing and unknown
+   entries stay. `Undo` takes the last change back.
+6. **A button always has the same words** (owner, 23 December 2026), in every place and every state. The button that
+   starts a runtime reads `Start` on every card, also while the start is under way. No button holds the name of a
+   runtime, a device, a computer or a project, nor a number or an address: the text beside it says what it is about.
+   One list in Rust holds the words of all buttons, and a test refuses any other. A field that shows what is chosen,
+   such as the project in the toolbar, is no button: it shows the choice, and what is too long ends in `…`.
+7. **One sign has one meaning** (§5.7). Two things that look alike are alike, and what looks different is different.
+8. **What cannot work says so** (owner, 23 December 2026). It stays where the user looks for it, and choosing it says
+   what is wrong and what to do next, with a button where truST can do it (§5.2). A grey button alone is no answer: it
+   says its reason when the pointer rests on it, and when it is pressed.
+9. **One question at a time.** A form, a question and a problem each have one main button, and a way out: `Cancel` or
+   `Close`. While a form asks something, its question holds the main button and the form's own one is away.
 
 ### 5.1 Runtimes, run target and sessions
 
 - The page and its tab are called `Devices & Connections`. The command keeps its identifier
   `trust-lsp.networkCanvas.open`, which users may have bound to a key.
-- **Who starts what.** The extension owns the processes of the Simulator and of managed runtimes: they have
-  `Start` and `Stop`. Of any other runtime it owns only its connection: `Connect` and `Disconnect`.
-- Every runtime reports in its `status` what `shutdown` does to it, as `program_control`: `keeps_control` when
-  it still answers after `shutdown` and `restart` starts its program again (specification 34 STATE-08), and
-  `process` for a runtime whose process ends. One that does not report the field counts as `process`. This is
-  a fact of every runtime, not a mark of a chip.
-- A runtime that the extension did not start and that reports `keeps_control` also offers `Start` (or
-  `Resume`) and `Stop` of its program, by the rules of the controller bar (§6.1), so that the canvas and the
-  bar never disagree. Start sends `restart` with the mode `warm`: RETAIN variables keep their values and every
-  other variable takes its initial value (IEC 61131-3 Ed.3 §6.5.6.1), as after a power cycle. Before it sends
-  a program command the canvas reads `status` again; when the runtime, its state, a debugger's hold or the
-  installed program changed since the canvas showed it, it sends nothing and says so. A command is sent once:
-  a lost answer is followed by a reading of the state, never by the command again. Start and Resume need the
-  Operator role, Stop the Admin role (specification 11); below it the action stays visible and says which role
-  it needs. A `process` runtime on another computer is never stopped from here, because nothing here could
-  start it again: `This runtime ends its process at Stop, so nothing could start it again.`
+- **Who starts what.** The extension owns the processes of the Simulator and of managed runtimes: they have `Start`
+  and `Stop`. Of any other runtime it owns only its connection: `Connect` and `Disconnect`.
+- Every runtime reports in its `status` what `shutdown` does to it, as `program_control`: `keeps_control` when it
+  still answers after `shutdown` and `restart` starts its program again (specification 34 STATE-08), and `process` for
+  a runtime whose process ends. One that does not report the field counts as `process`. This is a fact of every
+  runtime, not a mark of a chip.
+- A runtime that the extension did not start and that reports `keeps_control` also offers `Start` (or `Resume`) and
+  `Stop` of its program, by the rules of the controller bar (§6.1), so that the canvas and the bar never disagree.
+  Start sends `restart` with the mode `warm`: RETAIN variables keep their values and every other variable takes its
+  initial value (IEC 61131-3 Ed.3 §6.5.6.1), as after a power cycle. Before it sends a program command the canvas
+  reads `status` again; when the runtime, its state, a debugger's hold or the installed program changed since the
+  canvas showed it, it sends nothing and says so. A command is sent once: a lost answer is followed by a reading of
+  the state, never by the command again. Start and Resume need the Operator role, Stop the Admin role (specification
+  11); below it the action stays visible and says which role it needs. A `process` runtime on another computer is
+  never stopped from here, because nothing here could start it again:
+  `If it stops, nothing can start it again from here.`
 - **Names.** Every runtime has a name of its own in Devices & Connections, whatever the case of its letters:
-  `A runtime named "<name>" is already in Devices & Connections. Choose another name.` The name that the user
-  gives is kept for the workspace by the runtime's normalised control address. Without one it is the name that
-  the runtime reports, else its host and port. Two runtimes that report one name are each followed by where
-  they run. The project's own runtime is called by the name given here, else by `[resource] name` of its
-  `runtime.toml`, else by its folder; a resource called `Simulator` is named by its folder.
-- **The open project's own runtime** is on the canvas while it answers on this computer, also when the user
-  started it in a terminal: existing runtimes appear by themselves (owner, 19 December 2026). Its address and
-  its access token come from the project (`trust-runtime ctl endpoint`, specification 11 §6.8.0a), so that
-  nobody has to type them. It stands beside the Simulator, which runs the same project in a process of its own
-  and has no address of that runtime.
-- **The run target** is the runtime that Start, the status bar, Live Values and the HMI act on. The sidebar
-  and the canvas share it. `Set as run target` selects a runtime without connecting to it: the Simulator, a
-  managed runtime by its name, the project's own, or any other by its control address. Selecting another
-  target ends the session with the earlier one first; the program there keeps its state. When the earlier
-  session does not end, the selection stays and a warning says why. A saved selection that no longer exists
-  falls back to the Simulator. The sidebar's Target list has one entry for each runtime.
-- **Connect** changes nothing until it succeeds. It asks the runtime for its `status` with the token kept for
-  that address; it succeeds when the runtime accepts it and answers. Only then does the runtime become the run
-  target and its address the workspace's runtime setting. A runtime that refuses debugging still connects: its
-  program controls and Live Values work, and Debug says `Debugging is disabled on this runtime.` (`debug_enabled`
-  under `[runtime.control]`). A late answer to an earlier selection changes nothing.
+  `There is a runtime <name> already. Enter another name.` The name that the user gives is kept for the workspace by
+  the runtime's normalised control address. A runtime that is added without one keeps the name that it reports then: a
+  `Download` gives a runtime the resource name of the project, and no card changes its name because of it. One from
+  the shelf keeps the name of its card there; when its announcement does not say at which port it is reached, the
+  runtime that answers says its own. Without a kept name it is the name that the runtime reports, else `Runtime`: the
+  frame around its card says where it is. Two runtimes of one name are each followed by where they run. The project's
+  own runtime is called by the name given here, else by `[resource] name` of its `runtime.toml`, else by its folder; a
+  resource called `Simulator` is named by its folder.
+- **The open project's own runtime** is on the canvas while it answers on this computer, also when the user started it
+  in a terminal: existing runtimes appear by themselves (owner, 19 December 2026). Its address and its access token
+  come from the project (`trust-runtime ctl endpoint`, specification 11 §6.8.0a), so that nobody has to type them. It
+  stands beside the Simulator, which runs the same project in a process of its own and has no address of that runtime.
+- **The run target** is the runtime that Start, the status bar, Live Values and the HMI act on. The sidebar and the
+  canvas share it. `Set as run target` selects a runtime without connecting to it: the Simulator, a managed runtime by
+  its name, the project's own, or any other by its control address. Selecting another target ends the session with the
+  earlier one first; the program there keeps its state. When the earlier session does not end, the selection stays and
+  a warning says why. A saved selection that no longer exists falls back to the Simulator. The sidebar's Target list
+  has one entry for each runtime.
+- **Connect** changes nothing until it succeeds. It asks the runtime for its `status` with the token kept for that
+  address; it succeeds when the runtime accepts it and answers. Only then does the runtime become the run target and
+  its address the workspace's runtime setting. A runtime that refuses debugging still connects: its program controls
+  and Live Values work, and Debug says `Debugging is disabled on this runtime.` (`debug_enabled` under
+  `[runtime.control]`). A late answer to an earlier selection changes nothing.
 - A failed Connect says why on the runtime's card and panel, and offers the step that helps: the token when the
-  runtime refused it, the address when nothing answers. The sidebar's notice of the same failure offers `Open
-  Devices & Connections` or `Set auth token`. The language server names the remedy (`trust-lsp.runTargets`,
+  runtime refused it, the address when nothing answers. The sidebar's notice of the same failure offers
+  `Open Devices & Connections` or `Set auth token`. The language server names the remedy (`trust-lsp.runTargets`,
   action `connect`); the extension never reads it out of a text.
-- With an empty `runtime.controlEndpoint` in online mode, Connect goes to the project's own runtime and asks for
-  its address at each attempt, so that it follows a runtime that restarted on another port. The setting stays
-  empty.
+- With an empty `runtime.controlEndpoint` in online mode, Connect goes to the project's own runtime and asks for its
+  address at each attempt, so that it follows a runtime that restarted on another port. The setting stays empty.
 - Stopping a managed runtime ends the extension's session with that runtime and no other. The debug helper of
-  `trust-lsp.runTargets` (action `stop`) ends a debug session; without one it leaves the online runtime by
-  turning `runtime.controlEndpointEnabled` off.
-- A start counts as done when the runtime reports `running`, a stop when it reports `stopped`. While it is
-  under way the card says `Starting` or `Stopping`, and an older reading never brings the earlier state back.
+  `trust-lsp.runTargets` (action `stop`) ends a debug session; without one it leaves the online runtime by turning
+  `runtime.controlEndpointEnabled` off.
+- **When a start or a stop is done.** A start is done when the runtime reports `running`; the Simulator's first answer
+  can say so already. A stop is done when the runtime reports `stopped`, when the process of a managed runtime has
+  ended (specification 11 §6.8.3), or when the session of the Simulator has ended. Until then the card says `Starting`
+  or `Stopping`, the button that was pressed stays there, grey and with its word, and an older reading never brings
+  the earlier state back. One that succeeds says nothing else: the card shows it.
 
 ### 5.2 Finding and setting up
 
+#### The way from an empty project to a running plant
+
+(Owner, 23 December 2026: "Sometimes there are runtimes without a host in the pictures you show, how is that possible?
+Sometimes there is a host but no plus to add a runtime. What is the intended workflow?")
+
+**A computer holds runtimes, and a runtime reaches devices.** The canvas always shows these three levels in one way:
+
+- **Every computer and every chip is a frame** with its name in its head. Every runtime stands in the frame of the
+  computer or chip that it runs on, also when it is the only one there. None ever stands outside of one.
+- **A runtime is a card in that frame.** It runs one program.
+- **A device stands outside of the frame**, at the end of a line from the runtime that uses it. Only what belongs to
+  the runtime itself, its built-in inputs and outputs and its servers, stands inside its card.
+
+```text
+┌─────────────────────────────────────────────────┐   ┌─────────────────────────────────────────────────┐
+│ ▭  This computer                + Add runtime   │   │ ▭  Packaging cell               + Add runtime   │
+│    Raspberry Pi 5 · Linux                       │   │    192.168.10.20 · Raspberry Pi 5               │
+│  ┌───────────────────────────────────────────┐  │   │  ┌───────────────────────────────────────────┐  │
+│  │ [⚗] Simulator                             │  │   │  │ [▣] Packing                               │  │
+│  │     Try your program here                 │  │   │  │                                           │  │
+│  │ (○ Stopped)                     [ Start ] │  │   │  │ (● Running · 10 ms)              [ Stop ] │  │
+│  │ ───────────────────────────────────────── │  │   │  │ ───────────────────────────────────────── │  │
+│  │               +  Add device               │  │   │  │               +  Add device               │  │
+│  └───────────────────────────────────────────┘  │   │  └─────────────────────┬─────────────────────┘  │
+└─────────────────────────────────────────────────┘   └────────────────────────┼────────────────────────┘
+                                                                           Modbus TCP
+                                                                     ┌─────────┴─────────┐
+                                                                     │ Level meter       │
+                                                                     │ ● Connected       │
+                                                                     └───────────────────┘
+```
+
+Each level has one button for what comes next. It is always there, always at the same place, and always has the same
+words:
+
+| Button | Where | What it adds |
+|---|---|---|
+| `Add runtime` | at the right in the head of every computer's and every chip's frame | a runtime on that computer |
+| `Add device` | the last row of every runtime's card | a device, a server, another system or a simulated plant for that runtime |
+| `Add` | the toolbar | anything, also a computer or chip that is not on the canvas yet, together with the runtime on it |
+
+The way is the same for everybody, and a step that is not needed is left out:
+
+1. **Open the canvas.** This computer is there, with the Simulator in it. `Start` on the Simulator tries the program.
+2. **Bring in the computer or chip that will run the plant**, unless it is this one. `Search for devices` finds it, or
+   `Add`, `truST runtime`, `Another device` takes its address. Its frame appears with its runtime in it. Where truST
+   is not there yet it installs itself, and the frame shows how far it is.
+3. **Add a runtime for each program** that will run on a computer: `Add runtime` in its head.
+4. **Add the devices** that the program of a runtime uses: `Add device` on its card.
+5. **Bring the program there**: `Download` on the card of a runtime on another computer or a chip. A runtime of this
+   computer runs the program of its own folder and needs none.
+6. **`Start`.**
+
+What `Add runtime` does depends on the computer, and never asks what the canvas knows already:
+
+| In the frame of | What happens |
+|---|---|
+| this computer | The form asks for a name. `Add` makes the runtime, and it stands beside the Simulator. |
+| another computer with Linux | The form opens that installs truST. It asks who signs in and what the new runtime is called. A computer gets as many runtimes as the user adds, each with a name, a program, a port and a state of its own. While no runtime of the computer is on the canvas yet, truST looks there first, and one that answers joins the frame. Any other one that runs there already is found by `Search for devices`, or added by its address. |
+| another computer with Windows or macOS | `This is a Windows computer, and truST can install itself from here only on Linux. Install truST on that computer itself and start your runtime there. Then add it here by its address.` (of a Mac `This is a Mac, …`), with `Open the guide`. |
+| a computer whose address truST does not know, such as one behind a forwarded port | The form asks for the address. |
+| a chip | The button is grey: `A chip runs one runtime for now. Choose a computer for another one, or connect a second chip.` Several on a chip come with its firmware (specification 34 ARCH-15). |
+| any computer while truST is being installed on it | The button is grey until that is done: `truST is being installed here. Wait until that is done.` |
+
+#### Every way to set something up
+
+Each way needs one window at most. The words in the steps are the ones on the screen.
+
+**A first program, without hardware**
+
+1. Open Devices & Connections. The canvas shows this computer with the Simulator in it: `Stopped`, with `Start`.
+2. `Start`. The card says `Starting`, the first time with a new truST `Preparing compiler`, then `Running` with its
+   cycle time.
+3. `Live Values` in the panel shows the variables of the program.
+
+**The Simulator is the truST runtime for trying out the program on this computer.** It is the same truST as on any
+other device, but it belongs to VS Code: VS Code starts it, it begins anew at every start, and it ends when VS Code
+closes. It serves nobody else, so a screen for an operator or a server that others read needs a runtime from
+`Add runtime`. Its card says what it is for, `Try your program here`, and its panel `For trying out your program on
+this computer. It needs no hardware, and ends when VS Code closes.`, also with a simulated plant or simulated inputs
+and outputs. With a real device in the project the program really reads it and writes to it. The card then says
+`Reaches real devices`, and the panel `For trying out your program on this computer. It really reads the devices of
+the project and writes to them, and ends when VS Code closes.`
+
+**A device whose address is known**
+
+1. `Add device` on the card of the runtime that will use it.
+2. Choose what it is, such as `Modbus TCP`. Its short form stands beside the list.
+3. Type its address, and what the program reads from it or writes to it: a name for the program, the register, and its
+   type. The help at each field says where the manual of the device has it. `Test` says whether anything answers at
+   that address.
+4. `Add`. The window closes, and the device stands under its runtime. The program has the new variables, under the
+   names that were typed. The panel offers the step that brings the device into use.
+
+A `Siemens S7` or a `Rockwell Logix` PLC is added in the same way: its variables have an address or a tag in place of
+a register.
+
+**A device whose address is not known**
+
+1. `Search for devices`. What answers stands on the shelf under the canvas.
+2. `Add` on its card opens the same short form, with its address filled in.
+3. The rest is as above.
+
+**A runtime on this computer**
+
+1. `Add runtime` in the head of `This computer`.
+2. Type a name.
+3. `Add`. The runtime stands beside the Simulator, with a small program of its own, and `Start` runs it.
+
+**A runtime on a computer that is not on the canvas yet**
+
+1. `Add`, then `truST runtime`, then `Another device`.
+2. Type its address, then `Add`.
+3. truST asks that address and goes on by itself with what it finds there: a runtime joins the canvas in the frame of
+   its computer, and on a computer without one truST offers to install itself. The table below has every case.
+
+**One more runtime on another computer**
+
+1. `Add runtime` in the head of that computer.
+2. Type who signs in there and what the runtime is called, then `Install truST`.
+3. Its place in the frame shows the steps. Then the runtime stands there, beside the others.
+
+**A chip**
+
+1. Connect it to this computer with a USB cable. It appears on the shelf by itself.
+2. `Install truST` on its card opens a form with its name and, to use it without the cable, the Wi-Fi network.
+3. `Install truST`. The frame of the chip appears and shows the steps. Then its runtime stands in it, and the panel
+   says whether the cable can go.
+
+**The program for a new runtime**
+
+1. The card says `No program`, with `Download`.
+2. `Download` connects to the runtime, builds the open project, and puts the program there together with the settings
+   of its devices (§5.9). It asks first only when something could get lost: files that are not saved yet, or devices
+   that are set up on that runtime (§6.1).
+3. `Start`.
+
+**The variables of a TwinCAT controller or an OPC UA server**
+
+1. `Add device`, then `Beckhoff TwinCAT` or `OPC UA server`, and its address.
+2. `Choose variables`. The same window goes on, and nothing is saved yet. A login, a certificate or a route that is
+   missing is one step in it (§5.4).
+3. Tick what the program uses, then `Save`. The device stands under its runtime, and the program has the variables.
+
+**Letting others read a runtime**
+
+1. `Add device` on its card, then what will read it, under `Let others read this runtime`: `SCADA or HMI`,
+   `TwinCAT PLC` or `Other truST runtimes`.
+2. `Add`. The server stands inside the runtime's card. Its panel says at which address others reach it, who may
+   connect, and what they read.
+
+**The inputs and outputs of the board itself**
+
+1. `Add device`, then `Pins`, `Analog`, `PWM` or `Counter`.
+2. Name the pins or lines, then `Add`. They stand inside the runtime's card, because they are a part of it.
+
+**A plant to try the program with**
+
+1. `Add device`, then `Simulated plant`.
+2. Choose a model, what it takes from the program and what it gives back, then `Save` (specification 47).
+
+#### Searching
+
 (Owner, 19 December 2026: "Show discoveries on the canvas automatically and let me choose which to keep.")
 
-- **One click.** `Search for devices` starts one search of everything at once: truST runtimes, computers that
-  answer SSH, Modbus TCP devices, MQTT brokers, OPC UA servers, TwinCAT controllers, S7 and EtherNet/IP
-  controllers, and chips, probes and adapters on this computer's USB (§2; specification 11, one search). It asks
-  no question first. While it runs, the button stops it.
-- **The canvas also looks around by itself** when it opens, in what already announces itself: runtimes on the
-  network and what is plugged into this computer's USB. That sends nothing to a device. It is quiet: only
-  something new and useful gets a card; everything else waits for a search.
-- **Found things stand on a shelf** above the canvas, `Found around this computer`, apart from the equipment of
-  the project. A card names the thing, what it is, and where: `USB`, `USB serial`, `USB network`, `Ethernet`,
-  `Wi-Fi` or, when the medium is not known, `Network`, with the address. Its tooltip says how it was found. One
-  thing that answers over several protocols, or that several sources found, is one card.
-- **`Add`** on a card opens its short form, filled in (§5.14); a runtime asks for its access token, a computer is
-  put on the canvas, a chip offers the installation. Its menu holds the other ways, such as another runtime to
-  add it to, `Not now`, and `Ignore in this project`. `Not now` and closing the shelf last until the next search;
-  an ignored thing is kept in the project's `.trust-runtime/devices.toml`.
-- **What the canvas already has** is one line under the cards, and leads to its place there.
+- **One click.** `Search for devices` starts one search of everything that this computer can look for: truST runtimes,
+  computers, Modbus TCP devices, MQTT brokers, OPC UA servers, TwinCAT controllers, and what is plugged into its USB
+  (§2; specification 11, one search). It asks no question first. While it runs, `Cancel` beside it stops it. A kind
+  that only a runtime can look for is searched by that runtime (§2.2). A PLC of Siemens or Rockwell does not answer to
+  a search: it is added by its address.
+- **The canvas also looks around by itself** when it opens, in what already announces itself: runtimes on the network
+  and what is plugged into this computer's USB. That sends nothing to a device. It is quiet: only something new and
+  useful gets a card; everything else waits for a search.
+- **Found things stand on a shelf** under the canvas, `Found around this computer`, apart from the equipment of the
+  project. A card names the thing, what it is, and where: `USB`, `USB serial`, `USB network`, `Ethernet`, `Wi-Fi` or,
+  when the medium is not known, `Network`, with the address. Its tooltip says how it was found. One thing that answers
+  over several protocols, or that several sources found, is one card.
+- **What a runtime found says so.** The shelf is then headed `Found by the runtime Filling`, and the sentence for
+  nothing found names the network of that runtime. Each of its cards goes to that runtime, and the form does not offer
+  another one.
+- **Each card of the shelf has one button.** `Add` opens the thing's short form, filled in (§5.14), with the field
+  `Runtime` when there are several; a runtime joins the canvas at once, and asks for its access token only when it
+  needs one. A computer without a runtime, and a chip, have `Install truST` instead. The card's menu holds the other
+  ways: for a chip that runs truST already, `Add`; `Not now`; and `Ignore in this project`. `Not now` and closing the
+  shelf last until the next search; an ignored thing is kept in the project's `.trust-runtime/devices.toml`.
+- **What the canvas already has** is one line under the cards, and leads to its place there. A gateway is the
+  exception: when the search finds a unit ID behind its address that the project does not have, it stays a card with
+  `Add`, which says where the other one is: `On the canvas as Level gateway`.
 - Nothing found says what to check: `Nothing answered. Is the device switched on, and in the same network as this
   computer? If you know its address, type it under Options.`
 - **`Options`** holds what is seldom needed: an address or a whole network to look at, the kinds of things to look
-  for, another place to search from, the ignored things, and the comparison of the last search with the project.
-  A runtime can search its own networks, its EtherCAT bus and its pins. A fieldbus is never searched without a
-  question that says what it can disturb.
-- A search, a card put aside and a cancelled search write nothing, open no serial port, install nothing and
-  connect to nothing. A found thing is never drawn as connected, and a serial port alone proves no controller.
+  for, another place to search from, the ignored things, and the comparison of the last search with the project. A
+  runtime can search its own networks, its EtherCAT bus and its pins. A fieldbus is never searched without a question
+  that says what it can disturb.
+- **A search asks and reads, and changes nothing.** It may open a connection for a moment to read what answers, and
+  closes it. It writes to no device, opens no serial port, installs nothing, and stores nothing in the project.
+- **A found thing is called what its answer proves**, and is never drawn as connected. A computer is a computer until
+  the signing in shows what it runs; a chip on USB is known for certain when truST is installed on it; a serial port
+  alone is no controller.
 
-#### Computers, runtimes and chips
+#### Runtimes, computers and chips
 
-- **A computer** needs its address; its name is optional. It stands on the canvas also without a runtime and stays
-  across restarts of VS Code, in `[[computers]]` of the project's `.trust-runtime/devices.toml`. Adding it neither
-  signs in nor connects, and draws no line. Computers that VS Code 0.47 kept in its workspace move there once.
-- **A runtime that the user already has** needs its address (`192.168.0.10`, port 9901 unless another is typed, or an
-  address with `tcp://`, `tls://`, `unix://` or `serial://`) and, when it asks, its access token. Over TLS the form
-  first shows the fingerprint of its certificate: `Trust it if you expect a runtime at this address. No other
-  certificate is accepted from then on.` The token goes to VS Code's secret storage and is never written into a file.
-- **Installing truST on a computer** over SSH (specification 34 TARGET-11) starts at the computer's place, where its
-  address is known. The form asks for the user who signs in and the name of the runtime. VS Code asks for the
-  password, and to trust a computer that it does not know yet. The place on the canvas shows each step while it runs.
-  Then the runtime stands in its computer, with its token kept. A failure says why, at the same place,
-  with `Try again`; the computer stays. The palette's `Install truST on a Computer over SSH…` opens this window.
-  `Update truST on a Computer over SSH…` and `Remove truST from a Computer over SSH…` ask for the computer's address,
-  and the removal whether the projects go too.
+- **There is one truST runtime** (owner, 23 December 2026). It runs on Windows, macOS, Linux and chips, and is called
+  `truST runtime` everywhere. `Add` has one entry for it and asks one question, `Where does it run?`, with the answers
+  `This computer` and `Another device`. No choice names a product or an operating system: truST finds out what is
+  there, and the card shows it.
+- **On this computer** the form asks for a name, and truST makes the runtime.
+- **On another device** the form asks for its address: a host name or an IP address, with port 9901 unless another is
+  typed, or an address with `tcp://`, `tls://`, `unix://` or `serial://`. The help under the field says that a chip on
+  a USB cable needs none, because it shows up by itself. truST asks that address and goes on with what it finds:
+
+| What is there | What happens |
+|---|---|
+| a truST runtime | It stands on the canvas. The form asks for its access token only when the runtime refuses without one. Over TLS it first shows the fingerprint of the certificate: `Trust it if you expect a runtime at this address. No other certificate is accepted from then on.` |
+| a computer that answers SSH | The form goes on to install truST there: the user who signs in, and the name of the runtime. After the signing in truST checks that the computer can run it (below). |
+| a Windows computer or a Mac, as its answer or the signing in shows | `No truST runtime runs at <address> yet.` It says that truST is installed on that computer itself, once, and its runtime is then added by its address. `Open the guide` shows how. |
+| another program at the typed port, or a serial port without truST | The form says so, and what to check. |
+| nothing | `Nothing answers at <address>.` It says what to check, and offers `Add anyway` for a device that is switched off now. |
+
+- An access token goes to VS Code's secret storage and is never written into a file.
+- **A computer** stands on the canvas also without a runtime and stays across restarts of VS Code, in `[[computers]]`
+  of the project's `.trust-runtime/devices.toml`. Its name is optional. Computers that VS Code 0.47 kept in its
+  workspace move there once.
+- **Installing truST on a computer** over SSH works on Linux (specification 34 TARGET-11). The form asks for the user
+  who signs in and the name of the runtime. VS Code asks for the password, and to trust a computer that it does not
+  know yet. The place of the new runtime in the computer's frame shows each step while it runs. Then the runtime
+  stands there, with its token kept. A failure says why, at the same place, with `Try again`; the computer stays. The
+  palette's `Install truST on a Computer over SSH…` opens this window. `Update truST on a Computer over SSH…` and
+  `Remove truST from a Computer over SSH…` ask for the computer's address, and the removal whether the projects go
+  too.
 - **Installing truST on a chip** on this computer's USB (specification 34 TARGET-04) needs a chip whose firmware came
   with this truST. The form asks which chip when several are connected, what it is called in the network and,
   optionally, the Wi-Fi network and its password; `Forget what the chip has stored` stands under `More settings`.
-  `Nothing is written to a chip before the user starts the installation.` Its place shows the steps: writing and
-  checking the firmware, starting, setting up. Then the chip stands on the canvas with its runtime. A chip that keeps
-  a program keeps it. What did not go as wished, such as a wrong Wi-Fi password, is said once at the chip.
+  Nothing is written to a chip before the user starts the installation, which first makes sure that the chip is one
+  that this firmware is made for. Its place shows the steps: writing and checking the firmware, starting, setting up.
+  Then the chip stands on the canvas with its runtime. A chip that keeps a program keeps it.
+- **A chip without the cable.** A chip answers over the network only while it has an access token (specification 34
+  PORT-06). With a Wi-Fi network the installation therefore gives the chip a token when it has none, VS Code keeps it
+  in its secret storage, and the installation waits until the chip answers over the network. Only then it says that
+  the cable can go. When the chip does not join, it stays connected over the cable, its panel says why, such as a
+  wrong password, and `Network and name` corrects it.
+- **A chip that has an access token keeps it.** VS Code uses the one that it holds for this chip, over the cable and
+  over the network alike, and asks for it when it holds none. Whoever lost it ticks `Forget what the chip has stored`.
+  The sentence under it says what goes: `Its name, its networks, its access token, its paired devices and the keys for
+  signed programs. It then takes a program without a signature. The program on it stays, and starts again.`
 - An operation that runs at another place, an installation or a slow start, never blocks the page.
+
+#### What cannot work
+
+Whoever chooses something that truST cannot use reads at once what is wrong and what to do instead (owner, 23 December
+2026). Every kind of thing stays on offer for that, at every runtime. The sentence stands in the form or on the card
+where it was chosen.
+
+| Chosen | What the user reads | Next step |
+|---|---|---|
+| a Windows computer or a Mac, to install truST from here | truST can install itself from here only on Linux. It is installed on that computer itself, once; then its runtime is added here by its address. | `Open the guide` |
+| a Linux computer that is too old, has another C library, no systemd, too little space, or a processor that truST does not run on | which of them it is, with the number that was found and the one that is needed | `Try again` |
+| a chip for which there is no firmware | `truST cannot be installed on this chip yet. It installs itself on ESP32-C6.`, with the chips that this truST has firmware for | none: the card says it |
+| a debug probe | `A tool that programs chips, and no chip itself. Connect the USB port of the chip to this computer.` | none: the card says it |
+| `EtherCAT`, at a runtime on Windows | `This runtime runs on Windows, where truST reaches no EtherCAT cable. Choose a runtime on Linux or macOS. To try your program without hardware, choose Without hardware as the network port.` | the field `Runtime`, or that port |
+| `CAN`, at a runtime on Windows or macOS | `This runtime runs on macOS, and truST reaches a CAN bus only on Linux and on chips. Choose a runtime there.` | the field `Runtime` |
+| `Pins`, `Analog`, `PWM` or `Counter`, at a runtime on Windows or macOS | `This runtime runs on macOS, and truST reaches a board's own pins only on Linux and on chips. Choose a runtime there, or use Simulated I/O to try your program.` | the field `Runtime` |
+| a second `EtherCAT` bus, at a runtime that has one | `The runtime Filling drives an EtherCAT bus already, and a runtime drives one. Add the terminals to that bus, or choose another runtime.` | the field `Runtime` |
+| a module on an EtherCAT bus that truST does not know | its name and its place, and `truST knows the coupler EK1100 and the digital terminals EL1… and EL2…` | none: the row says it |
+| `Simulated plant`, at a runtime that gets its program by `Download` | `A simulated plant runs with the Simulator and with the runtimes of this computer. A download does not bring it, so that a controller never works with made-up values.` | the field `Runtime` |
+| a server for others, at the Simulator | `The Simulator leaves it out. A truST runtime on a device or on this computer runs it.` | the field `Runtime`, or `Add runtime` |
+| `Modbus TCP`, `EtherCAT`, `Siemens S7`, `Beckhoff TwinCAT`, `Rockwell Logix` or `OPC UA server`, at a runtime whose project is not on this computer | `truST declares the variables of this device in the project of the runtime Packing, which is not on this computer. Open that project to add the device, or choose another runtime.` | the field `Runtime` |
+| any device, at a chip whose project is not on this computer | `A chip gets its devices with its program, and the project of the runtime Conveyor node is not on this computer. Open that project to add the device, or choose another runtime.` | the field `Runtime` |
+| a kind of thing that the runtime does not have | why: `The truST on a chip has no OPC UA server. Choose a runtime on a computer.`, or for an older truST `This runtime does not know Siemens S7 yet. Update truST there, then try again.` | the field `Runtime`; `Update truST` where it can be done from here |
+| something for a runtime whose truST is too old to say what it can use | in place of the kinds: `truST cannot tell which devices this runtime can use. Update truST, then try again.` | `truST runtime` stays in the window |
+| a TwinCAT controller or an OPC UA server that refuses the runtime | the steps of §5.4 | in the same window |
+| a Siemens or Rockwell PLC that refuses a variable | which one, and what to change in the PLC and where its engineering tool has it, such as the access by PUT and GET (specification 51 §7) | `Test` in the panel of the PLC, once the runtime uses it (§5.14) |
+| something that no entry fits | `Your own protocol`: the program talks to it itself (§5.14) | opens the examples |
+
+The sentence names the runtime's own system: on Windows it reads `This runtime runs on Windows`.
 
 ### 5.3 Turning off, removing and undoing
 
-- `Turn off` keeps a device and its settings in the project and stops using it. Its card stays, dashed, and reads `Turned
-  off`. `Turn on` uses it again with the same settings.
-- `Remove from the project` asks first and says what goes with it: `Its settings are deleted from the project's files.`
+- `Turn off` keeps a device and its settings in the project and stops using it. Its card stays, pale, and reads
+  `Turned off`. `Turn on` uses it again with the same settings. While the running program still uses it, its panel
+  says so, with `Restart`. Turned on again before that, it goes on as before: nothing waits, and the message says no
+  more than `Turned on.`
+- **Devices of one client are switched together.** A runtime reaches all its Siemens PLCs through one client, and so
+  for each of `Siemens S7`, `Rockwell Logix`, `Beckhoff TwinCAT` and `OPC UA server` (specification 11, "Communication
+  apply mutation and security"). With more than one the buttons read `Turn off all` and `Turn on all`, and the
+  question names them: `This turns off all Siemens S7 devices of the runtime Filling: Oven, Press and Mixer. Their
+  settings stay.` Adding a device to a client that is turned off, or choosing variables of one, turns the others on
+  too, and so it asks first: `This turns on all Siemens S7 devices of the runtime Filling: Oven, Press and Mixer.` In
+  the settings of the runtime the sentence under the client's `On` says so:
+  `Connects to all Siemens S7 PLCs that are set up here, or to none.`
+- `Remove from the project` asks first and says what goes with it:
+  `Its settings are deleted from the project's files.` `Remove from the canvas`, of a runtime on another device and of
+  a computer, changes nothing there.
 - After each of them the item's panel stays, or its runtime's when the item is gone, and says when the change is used.
-- **`Undo`** puts back every file that the last change of the project's files changed or made, with its earlier rights, as long
-  as none of them changed since. A button takes back its own change: when a newer one followed, it says `You saved another
-  change after this one. Only the last change can be undone.` A chip has no `Undo`.
-- A change of a connection names it by its place in its file and by the settings that were shown. When the file changed
-  since, so that the place holds another connection, nothing is written: `This connection changed since it was shown; open
-  it again.`
-- The answer of a runtime, a refresh or a search never closes a form or a panel, and never replaces what the user is typing.
+- **`Undo`** puts back every file that the last change of the project's files changed or made, with its earlier
+  rights, as long as none of them changed since. A button takes back its own change: when a newer one followed, it
+  says `You saved another change after this one. Only the last change can be undone.` A chip has no `Undo`.
+- A change of a connection names it by its place in its file and by the settings that were shown. When the file
+  changed since, so that the place holds another connection, nothing is written:
+  `It changed since you opened it. Open it again.`
+- The answer of a runtime, a refresh or a search never closes a form or a panel, and never replaces what the user is
+  typing.
 
 ### 5.4 Choosing variables and channels
 
-- `Choose variables` of an OPC UA client or an ADS client, `Choose what it publishes` of an OPC UA or ADS server, and
-  `Choose channels` of an EtherCAT bus open the same window: a tree with a search field, a tick for each thing that the
-  program uses, and one button that says what it will do, such as `Add 7 variables`.
-- What is used already is ticked, also when it lies in a group that is not open. Unticking it stops using it. Types that
-  truST cannot read are shown and say so. A variable can be changed by the program only when the user says so.
+- `Choose variables` of an OPC UA client, an ADS client, an OPC UA server or an ADS server, and `Choose channels` of
+  an EtherCAT bus open the same window: a tree with a search field, a tick for each thing that the program uses, and
+  `Save`. The text beside `Save` says what it will do, such as `Adds 7 variables, removes 1.`.
+- What is used already is ticked, also when it lies in a group that is not open. Unticking it stops using it. Types
+  that truST cannot read are shown and say so. A variable can be changed by the program only when the user says so.
 - A large server is read as its groups are opened; the search then says that it knows only the groups that were read.
 - The device is read from where the program runs: by its runtime, or by this computer for the Simulator and a stopped
   project of this computer.
-- The choice is written into the project of the connection and nowhere else, whatever the run target is. truST declares
-  each chosen variable for the program in a file that it keeps, `src/generated/opcua_client.st` or `src/generated/
-  ads_generated.st`, and offers `Show in the program`. A file of that name that truST did not write stays as it is; the
-  variables then go into `opcua_client_devices.st` beside it. A variable that the program still uses stays declared when it is
-  unticked, and the window says so. A device keeps at least one variable; to stop using it, it is removed.
+- **`Save` writes the whole choice at once**, into the project of the runtime that uses the device and nowhere else
+  (§5.9). What was ticked is added and what was unticked goes. A TwinCAT controller or an OPC UA server that is new is
+  added together with it, so nothing is saved before the first `Save`. Such a device keeps at least one variable; to
+  stop using it, it is removed.
+- **An EtherCAT bus is added with a variable for each of its channels**, such as `EL1008_1_Channel_3` for the third
+  channel of the terminal at place 1. A channel that the program has a variable for already, such as
+  `Lamp AT %QX0.0 : BOOL;`, keeps that one and gets no second one, and the window names it. `Choose channels` in its
+  panel then says which of them the program gets, and nothing else, and the panel says how many those are: `All 16`,
+  `5 of 16` or `None`. Beside `Save` stands: `The bus still reads every input and switches every output. An output
+  that the program does not use stays off.` The window calls a terminal `EL1008 · place 1` and its channels
+  `Channel 1`, `Channel 2` and so on, as they are printed on it, and says after `Save`:
+  `Added Channel 3 of EL1008 at place 1.` A bus that the search found brings its network port and its terminals into
+  the form, in their order on the cable.
+- **truST declares each chosen variable for the program** in a file that it keeps: `src/generated/opcua_client.st`,
+  `src/generated/ads_generated.st`, or `src/generated/io_devices.st` for the channels of an EtherCAT bus, and offers
+  `Show in the program`. A file of that name that truST did not write stays as it is; the variables then go into a
+  file beside it, such as `opcua_client_devices.st`. A variable that the program still uses stays declared when it is
+  unticked, and the window says so.
+- **For a server of truST** the ticks are what others can read. Without a tick an ADS server publishes nothing, and an
+  OPC UA server every variable, up to its limit. The window says which of them holds. Saving an OPC UA server without
+  a tick, here or with `Add` in its form, asks first:
+  `Nothing is chosen, so whoever may connect reads every variable of the program.` The button that goes on is
+  `Allow all variables`.
 - Every way in which a server can refuse has its own step in the same window:
-  - it wants a **login**: user name and password, kept for this server only;
-  - its **certificate** is not known yet: its fingerprint, and `Trust this server`;
-  - it does not accept **truST's certificate** yet: its name and thumbprint, `Save the certificate`, what to do on the
-    server, and `Read again`;
-  - it offers no **security** that the settings ask for: which one, and `Settings`;
-  - a TwinCAT controller has no **route** to this computer: `Sign in as its administrator once, and truST creates the
-    route.` The login is sent once to the runtime's guarded `ads.route_add` (specification 11), which neither keeps nor
-    repeats it. `Create it on the controller instead` shows the steps by hand.
-- An ADS connection asks for its port with the usual ones offered: 851 `PLC 1`, 852 `PLC 2`, 301 `I/O`, 501 `Motion`. A
-  whole number from 1 to 65535 is a port.
+    - it wants a **login**: user name and password, kept for this server only;
+    - its **certificate** is not known yet: its fingerprint, and `Trust this server`;
+    - it does not accept **truST's certificate** yet: its name and thumbprint, `Save the certificate`, what to do on
+      the server, and `Read again`;
+    - it offers no **security** that the settings ask for: which one, and `Settings`;
+    - a TwinCAT controller has no **route** to the computer that runs the program, which is this computer for the
+      Simulator and the runtime's own computer for any other:
+      `The controller does not know the computer of the runtime Filling yet`, or
+      `The controller does not know this computer yet`, with the address and the AMS Net ID of both. The controller's
+      administrator signs in once, and truST creates the route with `Create route`. The login is sent once to that
+      runtime's guarded `ads.route_add` (specification 11), which neither keeps nor repeats it. Where the route cannot
+      be created from there, and on request, `Create it on the controller instead` shows the steps by hand.
+- **A TwinCAT controller tells its AMS Net ID by itself.** When it does not, the form asks for it, with an example and
+  where the controller shows it; until then that field stays under `More settings`. ADS has no encryption: before the
+  first variables of a controller on another computer are saved, the window says so and goes on with
+  `Continue without encryption`.
+- An ADS connection asks for its port with the usual ones offered: 851 `PLC 1`, 852 `PLC 2`, 301 `I/O`, 501 `Motion`.
+  A whole number from 1 to 65535 is a port.
+- The variables of a PLC that cannot list its own, such as `Siemens S7` and `Rockwell Logix`, are typed in the form:
+  the name for the program, the address or tag in the PLC, and the type. truST declares them in the same way.
 
 ### 5.5 Words and states
 
-- A runtime reads `Running`, `Paused`, `Ready`, `Stopped`, `No program`, `Starting`, `Preparing compiler`, `Stopping`,
-  `Restarting`, `Fault`, or why nothing is known of it: `Not reachable`, `No answer`, `Login required`, `Not trusted yet`, `Not connected`,
-  `Did not start`, `Port in use`, `Unknown`. Only a runtime whose own `status` says so runs; that it answers does not
-  prove it, and another runtime's word for it does not either. A runtime whose picture cannot be read, because it is
-  too large or refused, is still drawn from its `status`.
-- It reads `Preparing compiler` while its start waits for the compiler's installation (specification 44 §4.6), and its
-  panel says that this happens once for each version of truST and that the program starts after it.
-- A connection or device reads `Connected`, `On`, `Not connected`, `Not running`, `Connecting`, `No connection`,
-  `Ready, no client yet`, `On, nobody found yet`, `Rules set`, `Not active yet`, `Not used yet`, `Check settings`,
-  `Warning`, `Fault`, `Runtime not reachable`, `Login required`, `Turned off`, `Closed`, `Not finished`, `Not set up` or
-  `Not in this runtime's build`. It reads `Connected` only after its runtime reports values or a session. The state
-  of a device never colours its runtime or its computer green.
+A state is one word beside a dot, or two. The colour says how it is, the word says what it is, and the colour never
+stands alone. One table in Rust gives each state its word, its colour and its button, and every screen takes them from
+there:
+
+| Colour | Means |
+|---|---|
+| green | it works |
+| yellow | somebody should look at it, or decide something |
+| red | it failed, and does not work until somebody does something |
+| grey | it is off, stopped, under way, or not known |
+
+- A runtime reads one of these. The button is the one on its card, and it is always there. Where this window cannot do
+  it, such as to stop a runtime on another computer that nothing here could start again, or may not do it with its
+  access token, the button is grey, and the pointer and the panel say why:
+
+| Word | Colour | Means | Button |
+|---|---|---|---|
+| `Running`, with the cycle time | green | its program runs | `Stop` |
+| `Paused` | yellow | a debugger or a pause holds the program; its outputs keep their values | `Resume` |
+| `Ready` | grey | the program is loaded and waits | `Start` |
+| `Stopped` | grey | its program does not run | `Start` |
+| `No program` | grey | it has none yet | `Download` |
+| `Starting`, `Stopping`, `Restarting` | grey | it is under way | the one that was pressed, which cannot be pressed again |
+| `Preparing compiler` | grey | the first start of a new truST version unpacks the compiler (specification 44 §4.6); the program starts after it, by itself | `Start`, which cannot be pressed again |
+| `Fault` | red | the program stopped on an error | `Restart` |
+| `Did not start` | red | the last start failed; the panel says why | the step that helps, else `Start` |
+| `Port in use` | yellow | another program has a port that it needs | `Use a free port` |
+| `Login required` | yellow | it asks for its access token, or refused the saved one | `Enter token` |
+| `Not trusted yet` | yellow | this computer does not know its certificate | none on the card: `Trust this runtime` stands in the panel, beside the fingerprint that has to be compared first |
+| `Not reachable` | yellow | nothing answers at its address; it is asked again by itself | none on the card; `Try again` in the panel |
+| `No answer` | yellow | it did not answer in time; it is asked again by itself | none on the card; `Try again` in the panel |
+| `Not connected` | grey | another runtime tells of it, or it announces itself, and nobody has added it | `Add` or `Enter address` |
+| `Unknown` | grey | it answers, and does not say what its program does | none |
+
+- Only a runtime whose own `status` says so runs; that it answers does not prove it, and another runtime's word for it
+  does not either. A runtime whose picture cannot be read, because it is too large or refused, is still drawn from its
+  `status`.
+- A connection or a device reads one of these. Where something is wrong, its card says the reason in place of the
+  word, such as `The device does not answer`; its panel offers the step that helps (§5.10):
+
+| Word | Colour | Means |
+|---|---|---|
+| `Connected` | green | its runtime reports values or a session |
+| `On` | green | a part of the runtime itself works: built-in I/O, or a server |
+| `Connecting` | grey | the first try is under way |
+| `No connection` | red, or yellow while the program goes on without it | it should be connected and is not |
+| `Not connected`, `Off` | grey | its runtime does not run |
+| `Not active yet` | grey | it is saved, and the runtime uses it after a restart |
+| `Not used yet` | grey | the program uses none of its values, so the runtime does not contact it |
+| `Check settings` | red | one of its settings is wrong; the panel says which |
+| `Warning` | yellow | it works, and reports something to look at |
+| `Fault` | red | it reports an error of its own |
+| `Login required` | yellow | it refused the login |
+| `Runtime not reachable` | grey | nothing is known of it, because its runtime does not answer |
+| `Turned off` | grey, and its card is pale | the user turned it off |
+| `Closed` | grey | the program closed it |
+| `Ready, no client yet`; `On, nobody found yet` | grey | a server that nobody reads yet; a mesh without a partner yet |
+| `Rules set` | grey | what may connect from outside is set, and nothing connects now |
+| `Not set up` | grey | settings that it needs are missing |
+| `Not in this runtime's build` | grey | the runtime was built without this part |
+
+- It reads `Connected` only after its runtime reports values or a session. A device of a runtime that does not answer
+  here, that only announces itself or that asks for its token reads `Runtime not reachable`, whatever another runtime
+  says of it. The state of a device never colours its runtime or its computer green.
 - A computer reads `Reachable`, `Not reachable`, `Login required`, `Not trusted yet`, `No answer`, `No runtime yet`,
   `Not connected`, `Installing truST` or `Not installed`. An answering route is `Reachable`; `Connected` is kept for a
   session that the editor holds.
 - This computer is headed `This computer`, another by the name that the user gave it with its address, else by its
   address; a chip by its model. A computer whose address is a port of this computer, forwarded from elsewhere, is
   never called `This computer`.
-- A saved change that the runtime does not use yet says so, with the step that brings it into use: `Restart
-  Filling line to use it.`
+- **Each kind has one name**, the same on its line, its card, its small button, in the list and in the filter:
+  `Modbus TCP`, `EtherCAT`, `CAN`, `Siemens S7`, `ADS`, `EtherNet/IP`, `OPC UA`, `MQTT`, `truST mesh`,
+  `Simulated plant`, `TCP`, `UDP`, `Service`; `Pins`, `Analog`, `PWM`, `Counter`, `Simulated I/O`, `Loopback I/O`;
+  `OPC UA server`, `ADS server`, `Web and HMI`, `TCP server`. The window that adds something names what the user has
+  instead (§5.14).
+- Where a panel lists things with their states, the name of each leads to it, in the colour of a link. The state
+  beside it is no link, and keeps its dot and its colour.
+- A saved change that the runtime does not use yet says so, with the step that brings it into use (§5.9).
+- In a sentence a runtime is never its bare name, which reads as a thing or an activity:
+  `The runtime Filling is stopped.`
+- A sentence names up to six things. Of more it names the first five and says how many are left:
+  `Oven, Press, Mixer, Dryer, Packer and 4 more`.
+- **What says nothing is left out**: the name that a virtual machine or a mainboard maker puts in place of a board,
+  such as `KVM` or `To be filled by O.E.M.`, and the address of this computer for itself.
+- **A lost device reads the same for every protocol.** Rust decides which of six things happened, from the cause that
+  the runtime names, else from the words of its driver or of its operating system. The card, the panel, the issues
+  list and a program that the device stopped say it in one sentence:
 
-- **A lost device reads the same for every protocol.** Rust decides which of six
-  things happened, from the cause that the runtime names, else from the words of
-  its driver or of its operating system. The card, the panel, the issues list and
-  a program that the device stopped say it in one sentence:
+  | What happened | Sentence | What to check |
+  | --- | --- | --- |
+  | Its name is unknown | `Nothing in the network has this name` | the spelling, or the IP address instead |
+  | Nothing listens on its port | `<Device> refuses the connection` | that its server for this protocol is on, at this port |
+  | It says nothing | `<Device> does not answer` | that it is on, its address, and its unit ID or a firewall in between |
+  | No way leads to it | `<Device> cannot be reached` | the cable or the Wi-Fi, and that its address belongs to the runtime's network |
+  | It hung up | `<Device> closed the connection` | whether it restarted, or serves no more connections |
+  | The connection was cut | `The connection broke off` | the cable, the switches in between, and that the device stays on |
 
-  | What happened | Sentence |
-  | --- | --- |
-  | Its name is unknown | `Nothing in the network has this name` |
-  | Nothing listens on its port | `<Device> refuses the connection` |
-  | It says nothing | `<Device> does not answer` |
-  | No way leads to it | `<Device> cannot be reached` |
-  | It hung up | `<Device> closed the connection` |
-  | The connection was cut | `The connection broke off` |
-
-  `<Device>` is `The PLC` for S7, `The controller` for ADS and EtherNet/IP,
-  `The server` for an OPC UA client, `The broker` for MQTT, `The other side` for a
-  socket of the program, and `The device` for everything else. Its state is
-  `No connection`, in the warning tone while a driver reports that the program
-  goes on without it. One line says what to check and that the runtime tries it
-  again by itself, unless the program stopped or opens the socket itself. The
-  runtime's exact words are the panel's row `Last error`. An answer is no loss:
-  a refused password, a missing data block or an address that the project does
-  not allow keeps its own words.
+`<Device>` is `The PLC` for S7, `The controller` for ADS and EtherNet/IP, `The server` for an OPC UA client,
+`The broker` for MQTT, `The other side` for a socket of the program, and `The device` for everything else. Its state
+is `No connection`, in the warning tone while a driver reports that the program goes on without it. One line says what
+to check and that the runtime tries it again by itself, unless the program stopped or opens the socket itself. The
+runtime's exact words are the panel's row `Error message`. An answer is no loss: a refused password, a missing data
+block or an address that the project does not allow keeps its own words.
 
 ### 5.6 One picture of many reports
 
@@ -911,83 +1262,198 @@ Rust asks every runtime of the canvas at the same time and makes one picture of 
 files. No answer holds back the others.
 
 - **Which runtimes are asked:** the Simulator, the managed runtimes of the project's `fleet.toml`, the addresses that
-  the user added, the selected target, and the open project's own (§5.1). A runtime that announces itself on a computer
-  of the canvas is drawn there without being asked for more than it announces.
-- **Identity.** A container is known by `(host_id, container_id)` and a runtime by `(host_id, optional container_id,
-  runtime_id, optional instance)`. The instance tells apart runtimes of one host with one runtime ID (specification 34
-  ARCH-15): the stable ID that the runtime reports, else the address at which it was reached. That tuple scopes the
-  runtime's endpoints and the mesh partners that it configures. Equal names, resource names, IDs or indexes under
-  different owners never join two things, redirect a line or hide a state. IDs are encoded without loss; no truncated
-  hash or folded case stands for one.
-- These rules hold for topology schema versions 2, 3 and 4. A line of version 2 gets an ID of its own; those of versions 3
-  and 4 are scoped by their owner. The ends of a line are resolved each on its own; `source` can confirm an owner but not
-  replace it. A reference with more than one possible owner draws no line, and everything else stays.
+  the user added, the selected target, and the open project's own (§5.1). A runtime that announces itself on a
+  computer of the canvas is drawn there without being asked for more than it announces, whether this computer hears it
+  or a runtime of the canvas does. One that the canvas has already gets no second card, also while it does not answer.
+  One on any other computer is not drawn: it stands on the shelf (§5.2), and a search from the runtime that hears it
+  finds it too.
+- **Identity.** A container is known by `(host_id, container_id)` and a runtime by
+  `(host_id, optional container_id, runtime_id, optional instance)`. The instance tells apart runtimes of one host
+  with one runtime ID (specification 34 ARCH-15): the stable ID that the runtime reports, else the address at which it
+  was reached. That tuple scopes the runtime's endpoints and the mesh partners that it configures. Equal names,
+  resource names, IDs or indexes under different owners never join two things, redirect a line or hide a state. IDs
+  are encoded without loss; no truncated hash or folded case stands for one.
+- These rules hold for topology schema versions 2, 3 and 4. A line of version 2 gets an ID of its own; those of
+  versions 3 and 4 are scoped by their owner. The ends of a line are resolved each on its own; `source` can confirm an
+  owner but not replace it. A reference with more than one possible owner draws no line, and everything else stays.
 - **Merging** takes the highest schema version, joins hosts and runtimes by identity, and joins the runtimes that use
-  a shared system. A host keeps the facts of the first report that names it; the project's own runtime and its files come
-  first. A runtime that answers and is also seen by another one is one runtime.
+  a shared system. A host keeps the facts of the first report that names it; the project's own runtime and its files
+  come first. A runtime that answers and is also seen by another one is one runtime.
 - **The project's files and the running program.** The files describe the project's own runtime where it runs, on this
-  computer, on another or on a chip, and the Simulator while it runs the project. A connection then carries both: what the
-  files say, which the settings edit, and what the program runs with. When they differ, the panel says that the saved
-  settings are not in use yet. When another program answers at the runtime, the files' connections are not drawn as its
-  own. What a running runtime reports of its own files (specification 11, "Connections that wait for a restart") joins it
-  in the same way, on every computer.
-- **A managed runtime is drawn once,** from its own project, whether it runs or not, also when another runtime reports it.
-- A server of the OPC UA or the ADS client is the same server for as long as its name and its address are, whatever place
-  its file gives it. One that the running program uses and the files do not hold any more keeps a card of its own until the
-  restart, and never lends its state to the one that took its place.
-- Each report of a connector belongs to one connection of the same protocol: the one of the same name, else of the same
-  address, else the first without a report. A connection that is turned off takes none. A report that cannot be
-  understood is a fault of its connection, not a guess (specification 11, "Connector status and discovery truth contract").
-- A runtime that does not answer keeps its place, its name and its last known devices, marked as not reachable. A computer
-  that nothing answers from is `Not reachable` too; this computer never is. A runtime that refuses the login keeps its place too; nothing about its program is guessed.
-- A project without a runtime shows the Simulator, stopped. The Simulator has the name `Simulator`, whatever its resource
-  is called.
+  computer, on another or on a chip, and the Simulator while it runs the project. A connection then carries both: what
+  the files say, which the settings, the variables in the panel and every choice of them show, and what the program
+  runs with. When they differ, the panel says `Saved, not in use yet`, with the sentence and the button of the table
+  in §5.9; a device that is in trouble with its earlier settings keeps its problem, and that sentence and that button
+  come first there. What belongs to the computer of a run target may differ for good, and says nothing. When another
+  program answers at the runtime, the files' connections are not drawn as its own. What a running runtime reports of
+  its own files (specification 11, "Connections that wait for a restart") joins it in the same way, on every computer.
+- **A managed runtime is drawn once,** from its own project, whether it runs or not, also when another runtime reports
+  it.
+- A server of the OPC UA or the ADS client is the same server for as long as its name and its address are, whatever
+  place its file gives it. One that the running program uses and the files do not hold any more keeps a card of its
+  own until the restart, and never lends its state to the one that took its place.
+- **A state belongs to the connection that reported it.** A report of a connector is joined to the connection of the
+  same runtime and protocol that it names: by its name, else by exactly the same address, with the unit of a Modbus
+  device and the AMS Net ID and port of a TwinCAT controller, by the identity rules of specification 11 ("Connector
+  status and discovery truth contract") and specification 42. A report that says neither belongs to the one connection
+  that its runtime has of this protocol. A report that fits none, or more than one, belongs to none, and lends its
+  state to none: each connection then shows what its runtime says of it. A connection that is turned off takes none. A
+  report that cannot be understood is a fault of its connection, not a guess.
+- A runtime that does not answer keeps its place, its name and its last known devices, marked as not reachable. A
+  computer that nothing answers from is `Not reachable` too; this computer never is. A runtime that refuses the login
+  keeps its place too; nothing about its program is guessed.
+- A project without a runtime shows the Simulator, stopped. The Simulator has the name `Simulator`, whatever its
+  resource is called.
 - A runtime that runs truST but does not know `fleet.topology` is drawn with what its `status` says.
 
-### 5.7 Lines
+### 5.7 Lines and signs
 
-- A line is solid when something proves it: the runtime reports the connection as working, degraded or broken. Every
-  other line is dashed. A working one shows which way the data goes; a secure one shows a lock.
-- **Control lines** show how this computer reaches the others: from its frame to theirs, with the transport and whether
-  the runtime answers, such as `TLS · Reachable` or `USB serial · Reachable`. Several runtimes over one way say how many
-  answer. A forwarded port says so. They look different from the traffic of programs. A computer that is only on the
-  canvas has no line.
-- The mesh is one line between the runtimes that report each other. A cloud policy is a system of its own. A partner that
-  only the settings name stays dashed.
-- The other end is called by what it is: `MQTT broker`, `OPC UA server`, `ADS client`, the reported name where there is
-  one. Two connections to one address lead to one card.
-- Selecting a line opens the panel of its connection.
+#### Lines
+
+**A line says one thing: this runtime talks to what is at the other end, in the language that the word on the line
+names** (owner, 23 December 2026, who asked what it means that MQTT and Modbus share a line; it meant nothing, so they
+share none).
+
+- **One line for each protocol of a runtime.** It goes from the runtime's card to the one device, or to the one group,
+  that the runtime reaches over this protocol. A runtime that talks Modbus TCP and MQTT has two lines. What it shares
+  with other runtimes stands apart from its own devices and has a line of its own, also for the same protocol.
+- **Devices stand together in one group** when they have the same protocol and are used by the same runtimes, side by
+  side or one under the other in one area, and the line leads to the group. Eight Modbus devices of one runtime are
+  one line, one word and one group, not eight lines that say the same. A single device is no group. The terminals of
+  an EtherCAT bus are a group, in their order on the cable.
+- **Lines never run together.** No two lines share a piece, none branches, none ends on another, and none passes
+  behind a card or a word. Where two have to cross, they cross at a right angle, and the crossing means nothing.
+- **Every line looks the same**: solid, equally thick, in one quiet grey, with rounded corners. None is dashed,
+  coloured, crossed out, moving or an arrow. How a connection is stands on the card at its end.
+- **Every line has its word**, just above the card or the group that it leads to: the protocol in small plain text, on
+  the line, without a box. A lock beside it says that the connection is encrypted. Where one word stands for several
+  connections, those to a group or those of several runtimes, it has the lock only when all of them are encrypted; the
+  panel of each says how it is. Nothing else between the cards has text.
+- **What several runtimes use** stands under all of them, once. Each runtime has a line of its own to it, for each
+  protocol. The lines of one protocol arrive there side by side, under one word. A device that is reached over two
+  protocols has a card of its own, outside of any group, with both words above it.
+- **Two runtimes that exchange values** have a line between their cards, with its word: straight across when they are
+  neighbours, under their row when others stand between them, and beside the cards when they stand in different rows.
+  They are recognised by the address of the connection: the computer of the other runtime with the port where it
+  serves this protocol, or its AMS Net ID. The other runtime then has no second card. Several connections of one
+  protocol between the same two are one line. When one of them is lost, the runtime that needs it says so on its card.
+- **What belongs to a runtime itself has no line**: its built-in inputs and outputs, and its servers, stand inside its
+  card (§5.12). Only what is reached over a cable or a network has a card of its own.
+- **That this window can ask another computer is no connection of the plant**, so no line shows it. The computer's
+  panel has it as the row `Connection`: `Encrypted`, `Not encrypted` or `USB cable`, and `over a forwarded port` for
+  one that comes from elsewhere.
+- Only the line to what is chosen stands out, in the colour of everything that is chosen. Choosing a device that
+  several runtimes use makes each line to it stand out; choosing one runtime's connection to it, in the panel or by
+  its line, only that line. Choosing a line or its word opens the panel of its connection. A line to a group of
+  several connections has no panel of its own: each device in the group has one.
+- The other end is called by what it is: `MQTT broker`, `OPC UA server`, `ADS client`, the reported name where there
+  is one, and `truST runtime` for a partner in the mesh that is not on the canvas. That one stands at the end of its
+  line as a small card, like a device: this window does not know the runtime, only the connection to it.
+- **One card for one device.** Two connections lead to one card when they reach the same device: the same address and
+  port, for Modbus TCP also the same unit ID, because a gateway has several devices behind one address, and for a
+  TwinCAT controller the same AMS Net ID, whatever the port. An address that only means something at the runtime's own
+  computer, such as `127.0.0.1` or the port of an EtherCAT bus, is the same device only for the runtimes of that
+  computer. Devices behind one address say which one they are: `192.168.1.50:502 · unit 2`. The panel of a card with
+  several connections lists each of them, with its own state and settings.
+
+Two runtimes of one computer, one with three protocols, and a broker that both use:
+
+```text
+  ┌───────────────────────────────────────────────────────────────────────────────────────────┐
+  │ ▭  This computer                                                          + Add runtime   │
+  │    Raspberry Pi 5 · Linux                                                                 │
+  │  ┌─────────────────────────────────────┐          ┌─────────────────────────────────────┐ │
+  │  │  Filling                            │          │  Packing                            │ │
+  │  │  ● Running · 4.2 ms         [Stop]  │          │  ● Running · 10 ms          [Stop]  │ │
+  │  │ ─────────────────────────────────── │          │ ─────────────────────────────────── │ │
+  │  │            +  Add device            │          │            +  Add device            │ │
+  │  └─────┬──────────────┬─────────────┬──┘          └─────┬──────────────────┬────────────┘ │
+  └────────┼──────────────┼─────────────┼───────────────────┼──────────────────┼──────────────┘
+           │              │             └────────┐          │                  │
+       Modbus TCP     Siemens S7                 │   ┌──────┘              OPC UA
+  ┌────────┴────────┐ ┌───┴────────┐             │   │               ┌───────┴────────┐
+  │ ● 3 connected   │ │ Oven       │             │   │               │ Boiler house   │
+  │ ┌─────────────┐ │ │ ● Connected│             │   │               │ ● Connected    │
+  │ │ Level meter │ │ └────────────┘             │   │               └────────────────┘
+  │ └─────────────┘ │                            │   │
+  │ ┌─────────────┐ │                          🔒 MQTT
+  │ │ Drive 1     │ │                       ┌────┴───┴──────┐
+  │ └─────────────┘ │                       │ Plant broker  │
+  │ ┌─────────────┐ │                       │ ● Connected   │
+  │ │ Drive 2     │ │                       └───────────────┘
+  │ └─────────────┘ │
+  └─────────────────┘
+```
+
+#### Signs
+
+Each sign has one meaning, on every screen:
+
+| Sign | Means |
+|---|---|
+| frame with the symbol of a computer or a circuit board and a name in its head | one computer or chip, with the runtimes on it |
+| large card in it, with the symbol of a processor | a truST runtime; it runs a program, wherever it is |
+| large card in it, with a flask | the Simulator |
+| place in it with a dashed edge | no runtime is there yet, or one is being installed |
+| small card | one device, server or other system that a runtime reaches; its symbol is that of its kind |
+| area around small cards, with a state in its head | a group: the devices of one protocol |
+| quiet area with `Network ·` in its head | the computers of one network |
+| line, with a word | §5.7, Lines |
+| lock | this connection is encrypted |
+| dot and word | the state (§5.5) |
+| target beside a runtime's name | this is the run target: `Start` in the sidebar, `Live Values` and the HMI act on it (§5.1). It is there once the canvas has two runtimes |
+| small button inside a runtime's card | a part of the runtime itself: its built-in I/O, or a server that lets others read it |
+| number before a device's name | its place on the bus |
+| yellow or red edge | this card needs attention; its words say why |
+| blue edge, blue line | chosen; the panel shows it |
+| pale | it takes no part now: it is turned off, or the search does not mean it |
+
+The colour of a symbol belongs to its kind and says nothing about its state.
 
 ### 5.8 Servers, and clients with several connections
 
-- A server of truST, such as OPC UA, ADS, Modbus TCP or the HMI, belongs to its runtime. Its panel says where it listens, who
-  may connect, what it publishes and who is connected, or `Ready, no client yet`. A self-test does not count as a client.
-- An ADS server publishes the globals that were chosen: `2 globals: global.TankLevel, global.PumpRunning`, or `None`. An OPC UA
-  server publishes the variables whose names its patterns match: `2 patterns: TankLevel, Main.Speed`; without a pattern it is
-  `Every variable, at most 128 nodes` (specification 11, "OPC UA server surface, security, and cold start").
-- Choosing what a server publishes, or the channels of a bus, changes that and nothing else of it.
-- An OPC UA login is required by default when a server of truST is added. A server that is reachable without a login, or
-  that everybody in the network may write to, says so in its panel.
+- A server of truST, such as OPC UA, ADS or the HMI, belongs to its runtime. Its panel says where it listens, who may
+  connect, what it publishes and who is connected, or `Ready, no client yet`. A self-test does not count as a client.
+- An ADS server publishes the globals that were chosen, and its panel names them as the program does:
+  `TankLevel, PumpRunning`, `Every global variable` for the pattern `global.*`, or `None`. An OPC UA server publishes
+  the variables whose names its patterns match, such as `TankLevel, Main.Speed`; without a pattern it is
+  `Every variable, at most 128` (specification 11, "OPC UA server surface, security, and cold start").
+- **A server, or the mesh, that could not start** says so at its own place, with what helps there and not at a
+  partner: `The mesh does not run`, and
+  `Another program uses its port. Choose another one in Settings, then restart the runtime.` Any other reason is given
+  in the words of the runtime, with `Check its settings, then restart the runtime.`
+- Choosing the variables of a server, or the channels of a bus, changes that and nothing else of it (§5.4).
+- An OPC UA login is required by default when a server of truST is added. A server that is reachable without a login,
+  or that everybody in the network may write to, says so in its panel.
 - A server that is on and lets nobody in, because no client is allowed yet, says so and what to set.
-- Importing the variables of a TwinCAT controller turns the ADS client of the project on: `[runtime.ads]` with `config_path =
-  "ads.toml"` and `worker_tick_interval_ms = 20`. The import works for a stopped project too.
-- One card stands for one server: each of an OPC UA, ADS, S7 or EtherNet/IP client's connections is a device of its own on
-  the canvas, with its own state, settings, test and removal, although they stand in one file.
+- Importing the variables of a TwinCAT controller turns the ADS client of the project on: `[runtime.ads]` with
+  `config_path = "ads.toml"` and `worker_tick_interval_ms = 20`, after the question of §5.3 when other controllers of
+  it are turned off. The import works for a stopped project too.
+- One card stands for one server: each of an OPC UA, ADS, S7 or EtherNet/IP client's connections is a device of its
+  own on the canvas, with its own state, settings and removal, although they stand in one file and are switched on and
+  off together (§5.3).
 
 ### 5.9 Settings and saving
 
 #### Editing project settings
 
-Every setting that a truST reads from a file can be seen and changed here, without knowing the file (owner, 21 December
-2026: "Every configurable TOML setting must be editable directly from the canvas").
+Every setting that a truST reads from a file can be seen and changed here, without knowing the file (owner, 21
+December 2026: "Every configurable TOML setting must be editable directly from the canvas").
 
-An item's `Settings` stand beside its `Overview` in the panel. The first section holds what is most often changed; the
-rest follows in sections that open on a click. The line of a closed section says whether what it holds is on, then its
-first values, such as `Off`, `On · 0.0.0.0:4840` or `1 safe output`. A search field finds a setting by its name, its
-meaning or its key.
-Each setting has a name in plain words, one sentence that says what it does, its unit and its default. A choice is a
-list, a switch is a switch, and a list of entries is edited entry by entry. A setting that another one makes useless is
-hidden or says why.
+Every runtime, device, server, computer and chip has `Settings` beside its `Overview` in the panel. Where the project
+that holds them is not on this computer, they say so: `The project of the runtime Packing is not on this computer.
+Open its project to change its settings.` The first section holds what is most often changed; the rest follows in
+sections that open on a click. The line of a closed section says whether what it holds is on, then its first values,
+such as `Off`, `On · 0.0.0.0:4840` or `1 safe output`. A search field finds a setting by its name, its meaning or its
+key. Each setting has a name in plain words, one sentence under it that says what it does, its unit and its default.
+Names and sentences are written by hand, one place in Rust for each, and a test refuses a setting without them. The
+long description and the key in the file stand behind the info button. A setting has the same name everywhere: in the
+form that adds a device, in its settings and in the messages. What turns a thing on is its first row and is called
+`On`. What only few need stands under `More settings` at the end of its section. The same page always has the same
+rows in the same order, whether the file names them or not, and an empty field shows its default in grey. A choice is
+a list, a switch is a switch, and a list of entries is edited entry by entry. A setting that another one makes useless
+is hidden or says why. Where a message or a button leads to a setting, the page opens at exactly that row and marks
+it.
 
 | The settings of | hold | Storage |
 |---|---|---|
@@ -1004,218 +1470,528 @@ hidden or says why.
 | the search | what is looked for, ignored things, the canvas's computers | `.trust-runtime/devices.toml` (§5.2) |
 | an attached chip | name, Wi-Fi, Ethernet, control access, Bluetooth, time, signed downloads, board | `device.toml` on that chip (specification 34 TARGET-02) |
 
-- **`Save`** checks the whole file with the reader that uses it, and writes only what the user changed. Order, comments,
-  spacing, line endings, unknown entries and the other form of a setting stay. A save without a change writes nothing and
-  creates no file. A refused value stays in its field with the reason, and nothing is written.
-- After a save the panel says when the change is used, by what really happens: `The Simulator uses a saved change the next
-  time it starts.` `Filling line keeps running with its current settings until you restart it.` It offers that step.
-- A form closes when what it holds is saved. The canvas then selects what was saved, and the message stands in its panel. A
-  refused save leaves the form open, with the reason in it.
+- **`Save`** checks the whole file with the reader that uses it, and writes only what the user changed. Order,
+  comments, spacing, line endings, unknown entries and the other form of a setting stay. A save without a change
+  writes nothing and creates no file. A refused value stays in its field with the reason, and nothing is written.
+- **When a change is used** is said after every save, by what really happens, with the button that brings it about
+  (specification 34 STATE-08):
+
+| What was changed | When it is used | Button |
+|---|---|---|
+| a device, a simulated plant, the cycle, the tasks, the watchdog, the retained and the safe values | the next time the program starts; for one that runs: `The runtime Filling keeps running with its current settings until you restart it.` | `Restart` |
+| the same, for a runtime that runs a copy of the project; and for every runtime that VS Code did not start itself, what gives the program new variables, which has to be built again for that | `The runtime Packing gets a saved change with the next download.` | `Download` |
+| what truST opens once, when it starts itself: the address and the access token of a runtime, its web pages and its display, its OPC UA and ADS servers, discovery, the mesh, the historian | with `Restart` for the Simulator and a runtime of this computer, because truST starts anew there. For any other: `The runtime Packing uses it when truST starts again on its computer. Restart that computer, or the program trust-runtime there.` | `Restart`, or none |
+| the same, for a runtime that runs a copy of the project, when it was saved in the project here | only when it is changed on that computer too: `This belongs to the computer of the runtime Packing, so a download does not bring it. Change it there too, in its file runtime.toml.` | none |
+| a chip's name, network and access token | after the chip restarts (below) | `Save and restart`, or `Restart` |
+| the settings of the project and of the search | at once | none |
+
+One save of a runtime's settings can hold changes of two rows. The message then says both, and names the part that its
+button does not bring about: `The runtime Packing gets a saved change with the next download. What you changed under
+Web and HMI belongs to its computer, so a download does not bring it. Change it there too, in its file runtime.toml.`
+The form of a new device says beside its buttons, before it is added, when the device will be used. `Download` needs a
+program that stands still (§6.1): while it runs, the button is grey and says
+`Stop the program first. Online Change would not bring it.`
+
+- A form closes when what it holds is saved. The canvas then selects what was saved, and the message stands in its
+  panel. A refused save leaves the form open, with the reason in it.
 - A save is refused, and the settings are read again, when the file or its item changed since they were shown. A draft
   that the user is typing is never replaced by a refresh.
-- **Unsaved changes reach what they were made for, or nothing.** They are remembered with the text that they were made on. When
-  the file changes meanwhile, a change stays while the connection, driver or entry that it was made in stays the same at the
-  same place, and the user sees it on the new text before it is saved. Adding and removing an entry needs the whole list
-  as it was. Otherwise the changes in that file are taken back, and the panel says so: `s7.toml changed while you were
-  editing, and what you edited has another place in it now. Your changes were taken back. This is what it says now.`
-  The same holds for another package registry and for another chip at the same address.
+- **Unsaved changes reach what they were made for, or nothing.** They are remembered with the text that they were made
+  on. When the file changes meanwhile, a change stays while the connection, driver or entry that it was made in stays
+  the same at the same place, and the user sees it on the new text before it is saved. Adding and removing an entry
+  needs the whole list as it was. Otherwise the changes in that file are taken back, and the panel says so: `s7.toml
+  changed while you were editing, and what you edited has another place in it now. Your changes were taken back. This
+  is what it says now.` The same holds for another package registry and for another chip at the same address.
 - A password, token or key never leaves Rust for the page: a stored one shows as set, stays as it is when it is not
-  touched, and can be removed. A form shows it as `Saved. Type a new one to replace it.`, also for a runtime on another computer.
-  It stays only while the address and the user that it belongs to stay the same: another server never gets a stored
-  password. A secret is never sent to another computer without encryption. An address that holds a login is shown without it.
-- A file with a mistake is shown at the item it belongs to: `runtime.toml has a mistake in line 12`, with `Open
-  runtime.toml`. What can still be read is still drawn, and nothing is written into the broken file. A mistake that belongs
-  to no single device stands on the card of the runtime, and is a fault in the list of issues and in the count (§5.11). The
-  card's next step then leads to the line or to the setting that is wrong, because a start would fail, and the canvas does
-  not say `No devices yet` of a file that it cannot read. The reason is a sentence about the setting by its name:
-  `Cycle time must be a whole number, not "fast".`
-- **A chip's settings** are read from the chip and written to it, checked against the schema that it is built from. Before
-  a write the panel says what will happen, and asks: `The ESP32-C6 restarts to use the new settings. Its program stops for
-  about 5 seconds and then starts again.` Only `Save and restart` does it, for the button and for Ctrl+S or Cmd+S alike. The write goes to the same chip, over the same
-  connection, on which its identity, its stored revision and its state were just checked. A chip is never stopped or
-  restarted without that question. When the change could cut the connection over which it is made, the question says so.
-  Without a change nothing is asked and nothing is sent. The chip's stored passwords stay on it. A new Wi-Fi password or
-  access token goes to a chip over the USB cable only, because its network connection is not encrypted.
-- Which settings exist, their names, defaults, limits and texts come from Rust, from the readers' own schemas; a test walks
-  the readers and fails for a setting that the canvas does not offer (§5.16).
+  touched, and can be removed. A form shows it as `Saved. Type a new one to replace it.`, also for a runtime on
+  another computer. It stays only while the address and the user that it belongs to stay the same: another server
+  never gets a stored password. A secret is never sent to another computer without encryption, unless the user agrees
+  to that at a `Download` (§6.1). The password of the display is stored as a hash. An address that holds a login is
+  shown without it.
+- A file with a mistake is shown at the item it belongs to: `runtime.toml has a mistake in line 12`, with `Open file`.
+  What can still be read is still drawn, and nothing is written into the broken file. A mistake that belongs to no
+  single device stands on the card of the runtime, and is a fault in the list of issues and in the count (§5.11). The
+  card's next step then leads to the line or to the setting that is wrong, because a start would fail. The reason is a
+  sentence about the setting by its name: `Cycle time must be a whole number, not "fast".` In the settings it also
+  stands beneath that setting, until the setting is right. It does not hold up a change to another file of the
+  project.
+- **A chip's settings** are read from the chip and written to it, checked against the schema that it is built from.
+  The write goes to the same chip, over the same connection, on which its identity, its stored revision and its state
+  were just checked. A chip takes new settings only while its program is stopped, and uses them after it restarts
+  (specification 34 TARGET-02):
+    - While its program runs, the button is `Save and restart`, for Ctrl+S and Cmd+S too. It asks first, and names the
+      chip by its address and every runtime on it: `The ESP32-C6 at /dev/ttyACM1 restarts to use the new settings. The
+      program of the runtime Conveyor node stops for about 5 seconds and then starts again.` Afterwards the panel says
+      `The chip restarts now and uses your changes in a few seconds.` When a part of it fails, the panel says which
+      part was done.
+    - While its program is stopped, the button is `Save`. It restarts nothing:
+      `The chip uses a saved change after it restarts.` `Restart` beside it asks first, because a chip that restarts
+      also starts its program.
+
+    A chip is never stopped or restarted without its question. When the change could cut the connection over which it
+    is made, the question says so. Without a change nothing is asked and nothing is sent. The chip's stored passwords
+    stay on it. A new Wi-Fi password or access token goes to a chip over the USB cable only, because its network
+    connection is not encrypted. Without an access token a chip answers over the cable only, and the setting says so.
+- Which settings exist, their names, defaults, limits and texts come from Rust, from the readers' own schemas; a test
+  walks the readers and fails for a setting that the canvas does not offer (§5.16).
 
 #### Ownership and actions
 
-- Every connection belongs to one runtime, and every action names it. A save, a removal and a choice of variables go to
-  the project of that runtime, never to the open file's, the run target's or another project. When that project is not on
-  this computer, the settings of its devices are read from the running runtime and changed there (`comm.apply`,
-  specification 11), and the panel says so.
-- A device can only be added to a runtime that has it. What a runtime's build, chip or operating system does not have is
-  not offered there. The Simulator runs the clients of the project; a device that needs hardware says `The Simulator does
-  not run it`, with `Add a runtime on this computer`.
-- What the program must allow is offered where it is missing. An address that `[runtime.sockets]` does not list yet reads
-  `<address> is not allowed yet`, with `Allow it`; adding, changing or removing a device keeps that list in step, and never
-  removes an entry that somebody else needs.
+- **Where a change goes.** Every device belongs to one runtime, and every action names it. The project in the toolbar
+  decides which project the page shows, and nothing more. A change goes to the project of the runtime that owns the
+  device, whatever the run target or the open file is:
+    - **Its project is on this computer**, as for the Simulator, for a runtime of this computer, and for one that got
+      its program from here: the change goes into the files of that project. A runtime that runs a copy of the
+      project, on another computer or on a chip, gets it with the next `Download`. A changed setting that leaves the
+      variables of the program as they are, such as the address of a Modbus device, is also stored there at once when
+      that runtime answers and can store it, which a chip cannot. `Restart` is then enough; the message says which of
+      the two it is.
+    - **Its project is not on this computer**: the runtime itself writes the change into its own files (`comm.apply`,
+      specification 11), and the panel says so. What only the project holds cannot be changed from here, which is the
+      program, with the variables that truST declares in it, and the runtime's own settings: `The project of the
+      runtime Packing is not on this computer. Open its project to change its settings.`
+- **`Download` brings what the program needs**, as CODESYS and TwinCAT do: the program, its tasks and safety settings,
+  its devices on I/O drivers, the settings of its clients, which are Siemens, Rockwell and TwinCAT controllers and OPC
+  UA servers, and the addresses that the program may reach (`[runtime.sockets]`). The runtime then has the devices of
+  the project and no others. What belongs to the computer stays there: the address and the access token, the
+  certificates, the web pages, the mesh. A simulated plant stays here, and the settings of a runtime that runs a copy
+  leave it out. What could not be brought is named in the answer of the `Download`, with the reason and the step that
+  helps.
+- **What a runtime does not have stays on offer and says why** (§5.2). The Simulator runs the clients of the project
+  and none of its servers.
+- What the program must allow is offered where it is missing. An address that `[runtime.sockets]` does not list yet
+  reads `<address> is not allowed yet`, with `Allow`, which writes it into the project of the runtime. A runtime that
+  answers takes it at once, and a copy of the project keeps it with the next `Download`. Adding, changing or removing
+  a device keeps that list in step, and never removes an entry that somebody else needs.
 
 ### 5.10 What went wrong, and what to do
 
-- A problem stands where it belongs: on the card in one or two words, in the panel as one sentence with what to check and
-  the step that helps, once in the issues, and nowhere else. One problem is never told twice in different words.
-- **The next step has one place**: the foot of the runtime's card, and the first button of its panel. It is the token or
-  address that is missing, the port to free, the line of the program to correct, the start, or the first download.
-- **A start that fails** keeps the picture and says why at the runtime:
-  - `Port 9900 is in use` with `Use port 9901`, which changes the project's setting, or `Try again` once it is free;
-  - `Your program has an error`, with file, line and message, and `Show it`;
-  - a missing program, a refused access or anything else in the words of what failed, with its log.
+- A problem stands where it belongs: on the card in one or two words, in the panel as one sentence with what to check
+  and the step that helps, once in the issues, and nowhere else. One problem is never told twice in different words.
+- **The next step has one place on the card**, beside the state, and one in the panel, its first button. It is the
+  token or address that is missing, the port to free, the line of the program to correct, the start, or the first
+  download.
+- **What a runtime says when something is wrong:**
 
-  A failure is never guessed from a word in a text: the start names its kind, such as `missing_binary`, `port_conflict`,
-  `workspace_permission` or `failed_spawn`, and the kind decides which step is offered. The time limit of a start does not
-  count the installation of the compiler (specification 44 §4.6). A failed start opens no dialog beside it: the launch
-  carries `simulatorLaunchId`, and its refusal `showUser: false`.
-- **The Simulator runs from its first answer on**: every Start is done with it, and the card says `Running`. It is watched
-  for 2.5 s more, and nothing waits for that (owner, 23 December 2026). One whose session ends in that time did not start:
-  `Simulator stopped during startup. Check the runtime port or target settings.` One that the user stops in that time has
-  not failed.
-- **A device that stops the program is named**: `Filling pump does not answer. The program is set to stop when that happens.`
-  Whether it stops is the device's setting `When it fails`.
-- A runtime that does not answer says when it last did, what to check, and that it is asked again by itself.
+| What happened | Sentence | What it adds | Button |
+|---|---|---|---|
+| Nothing answers | `Nothing answers at 192.168.0.20:9901` | when it last answered, what to check, and that it is asked again by itself | `Try again` |
+| No answer in time | `It did not answer in time` | `It is asked again by itself.` | `Try again` |
+| It wants its token | `This runtime asks for its access token` | what the token is and where it stands (below) | `Enter token` |
+| The saved token is wrong | `The saved access token does not fit this runtime` | the same | `Enter token` |
+| New certificate | `This computer has not met this runtime before` | the fingerprint, and what trusting it means | `Trust this runtime` |
+| Another certificate | `This runtime shows another certificate than before` | that it was set up again, or that another computer answers there; the fingerprint | `Trust this runtime` |
+| The program failed | `The program stopped on a fault` | the fault, in the words of the runtime | `Restart`, `Show log` |
+| A port is taken | `Port 9900 is in use` | that another program uses it, perhaps a runtime of another project | `Use a free port`, `Start` |
+| The program has an error | `Your program has an error` | the file, the line and the message | `Open file`, `Start` |
+| A setting is wrong | `runtime.toml has a mistake in line 12` | the reason, about the setting by its name | `Open file`, or the setting itself |
+| The Simulator ended at once | `The Simulator ended while it started. Its log says why.` | | `Start`, `Show log` |
+| Any other start that failed | `It did not start` | the words of what failed | `Start`, `Show log` |
+
+- **The access token is explained where it is asked for:** `An access token is the password of a runtime. It stands on
+  the device that the runtime runs on: in runtime.toml, as auth_token. VS Code keeps it safe on this computer.` For a
+  chip it says instead that the token stands in the chip's `device.toml`, and what to do when it is lost: connect the
+  chip with a USB cable and install truST again with `Forget what the chip has stored`, under `More settings`.
+- A start that fails keeps the picture. A failure is never guessed from a word in a text: the start names its kind,
+  such as `missing_binary`, `port_conflict`, `workspace_permission` or `failed_spawn`, and the kind decides which step
+  is offered. The time limit of a start does not count the installation of the compiler (specification 44 §4.6). A
+  failed start opens no dialog beside it: the launch carries `simulatorLaunchId`, and its refusal `showUser: false`.
+- **The Simulator runs as soon as its first answer says so**: every `Start` is done with it, and the card says
+  `Running`. It is watched for 2.5 s more, and nothing waits for that (owner, 23 December 2026). One whose session
+  ends in that time did not start. One that the user stops in that time has not failed.
+- **A device that stops the program is named**:
+  `Filling pump does not answer. The program is set to stop when that happens.` Whether it stops is the device's
+  setting `When it fails`.
+- **A device that recovers says so by its card alone.** The runtime tries it again by itself, the word turns to
+  `Connected`, and the problem is gone from the panel, the issues and the count. No button has to be pressed. Where
+  trying again cannot help, such as an EtherCAT bus whose terminals are not the ones of the project, the panel says
+  what to correct and offers `Restart`.
+- A problem that the device itself reports, such as an exception of a Modbus device, is told in its words, with where
+  to go on: `The device reports this itself. Its manual says what to do.`
 - A refused login or token leads to the field for it, at the runtime or device that refused it, and nowhere else.
 - A status that could not be read is `No answer`, never `Stopped`.
-- A result belongs to the pane where the action was started. A result that comes later, of an installation or a slow start,
-  comes there too, once.
+- A result belongs to the pane where the action was started. A result that comes later, of an installation or a slow
+  start, comes there too, once. A message goes when its state has come, when the user goes on, or when the pane is
+  closed; an old error never stands beside a new form.
+- **A message never covers the canvas.** Without a pane of its own, a good result stands in the strip at the bottom
+  for a few seconds, and a failure in a row above that strip until the user closes it.
 
 ### 5.11 The canvas
 
-- The toolbar holds, from the left: the project; the search field `Find a device, connection, signal or issue`;
-  the filter; `Topology` and `List`; `Edit`; `Search for devices`; `Add`. In a narrow window, such as beside a second
-  editor, it takes another line, and nothing of it is hidden or cut. The window that adds something then shows its
-  list first, and in its place the form of what was chosen, with `Back`. The issues stand in the strip at the bottom,
-  with the counts of runtimes that run, faults and warnings.
-- The project's button lists the truST projects of the workspace. The chosen project decides the configuration,
-  the managed runtimes and every save, so that they never come from different folders. A project is a folder
-  with a `runtime.toml`: a workspace folder or a direct subfolder of one, but not the folder of a managed
-  runtime of a listed project.
-- The canvas draws each computer or chip as a frame with its runtimes side by side; under each runtime its
-  devices, servers and systems; and computers in the frame of their network (`Network · 192.168.10.0/24`, from
-  the address and prefix that a runtime reports, else `/24`).
-- **Edit** shows a free place with a plus wherever something can be added, and `Done` hides them (owner, 19
-  December 2026: "there shall be … empty slots with a plus sign if you do it manually"). A free place says what
-  goes there in one word and offers only what fits:
-  - on the canvas: a Raspberry Pi or Linux computer, a chip, or a runtime that the user already has;
-  - in a computer: a runtime there. On this computer that creates one; on another it installs truST or connects a
-    runtime that runs there. Nothing asks for the computer again;
-  - at a runtime: a device, a server, another system or a simulated plant that this runtime can use.
+```text
+┌────────────────────────────────────────────────────────────────────────────────────────────────────┐
+│ [line1 ⌄]  [⌕ Find a device, connection, …  /]  [≡]  [Topology|List]  [Search for devices]  [+ Add]│
+├─────────────────────────────────────────────────────────────────┬──────────────────────────────────┤
+│  ┌──────────────────────────────────────────────────────┐   [+] │ [▦]  Level meter              ×  │
+│  │ ▭  This computer                     + Add runtime   │   [−] │      Modbus TCP                  │
+│  │    Raspberry Pi 5 · Linux                            │   [⤢] │  ● No connection                 │
+│  │  ┌───────────────────────┐ ┌───────────────────────┐ │   [⟲] │ ┌──────────────────────────────┐ │
+│  │  │ ⚗  Simulator          │ │ ▣  Filling            │ │       │ │ The device does not answer   │ │
+│  │  │ ○ Stopped     [Start] │ │ ● Running      [Stop] │ │       │ │ Check that it is on, …       │ │
+│  │  │ ───────────────────── │ │ ───────────────────── │ │       │ │ [Test]                       │ │
+│  │  │     + Add device      │ │     + Add device      │ │       │ └──────────────────────────────┘ │
+│  │  └───────────────────────┘ └───────────┬───────────┘ │       │ [Settings]                       │
+│  └────────────────────────────────────────┼─────────────┘       │  Runtime               Filling   │
+│                                      Modbus TCP                 │  …                               │
+│                               ┌───────────┴───────────┐         │  More                            │
+│                               │ Level meter           │         │  Turn off                        │
+│                               │ ● The device does …   │         │  Remove from the project         │
+│                               └───────────────────────┘         │                                  │
+├─────────────────────────────────────────────────────────────────┤                                  │
+│ Found around this computer · 3 new      [Search again] [Options]│                                  │
+│ [ESP32-C6 …  Install truST]  [Press line …  Add]  [Meter …  Add]│                                  │
+├─────────────────────────────────────────────────────────────────┴──────────────────────────────────┤
+│ ● 1 of 2 runtimes running    ● 1 problem                       The device Level meter was added.   │
+└────────────────────────────────────────────────────────────────────────────────────────────────────┘
+```
 
-  Every free place is in view after `Edit`; `Done` goes back to what the user looked at. A computer without a
-  runtime, and a runtime that answers and has no devices, show their free place without `Edit`.
-- The canvas shows the whole plant while every name stays readable. A selected item that would lie under the
-  panel or outside is brought into view. The user's own zoom, place and unfolded groups are kept with the
-  project. Cards can be dragged.
-- Many devices of one kind at a runtime fold into one card with their count and their worst state, and unfold
-  on a click. When they are too many for the window, the canvas shows them from their runtime down.
-- `Tab` reaches every item, `Enter` opens its panel, `Escape` closes what is open, `/` goes to the search. Every
-  menu that a right click opens can be opened with the keyboard. Colour never stands alone: every state has its
-  word. The page takes its colours from the shared `--trust-*` names, follows VS Code's dark, light and high-contrast themes and
-  the system's wish for less motion, and is readable at 100 % in a window of 1280 × 800 with the panel open.
-- Until the first answer the page shows its frame and that it is loading. A page that cannot be drawn says so
-  and offers `Try again`.
+- **The toolbar** holds, from the left: the project, as a field that shows the chosen one; the search field
+  `Find a device, connection, signal or issue`; the filter; `Topology` and `List`; `Search for devices`; `Add`. In a
+  narrow window, such as beside a second editor, it takes another line, and nothing of it is hidden or cut.
+- **The canvas** is the picture of the plant. At its right edge stand `Zoom in`, `Zoom out`, `Show everything` and,
+  once the user moved something, `Tidy up`, which puts everything back in its place.
+- **The panel** at the right shows the chosen item, a form, the settings, the issues or the options of the search: one
+  at a time. It opens when something is chosen and closes with `×` or `Escape`.
+- **The shelf** (§5.2) lies under the canvas while something is found or searched for. It never lies over a card.
+- **The strip at the bottom** holds the count of runtimes that run, the count of problems, which opens the list of
+  issues, and the last result (§5.10).
+- The project in the toolbar lists the truST projects of the workspace and opens the settings of the project. The
+  chosen project decides which configuration, managed runtimes and devices the page shows, so that they never come
+  from different folders; where a save goes says §5.9. A project is a folder with a `runtime.toml`: a workspace folder
+  or a direct subfolder of one, but not the folder of a managed runtime of a listed project.
+- **Without an open project** the canvas says what is missing in place of the plant:
+  `Open a project to see its runtimes and devices.`, with `Create project` and `Open folder`, which are the steps that
+  truST and VS Code have for it.
+- **One frame for each computer and chip, one card for each runtime in it, and one for each device, server and system
+  that a runtime reaches** (§5.2). A runtime never stands without the frame of its computer. The devices stand under
+  their runtime, outside of the frame, in the order of their protocols, each protocol at the end of its own line
+  (§5.7). The computers of one network share a quiet area with its name (`Network · 192.168.10.0/24`, from the address
+  and prefix that a runtime reports, else `/24`) when it holds two or more of them.
+- **`Add runtime` stands in the head of every computer's frame, and `Add device` is the last row of every runtime's
+  card** (owner, 23 December 2026), always there and always with these words, whatever the state is. A frame that goes
+  on in a second row of the canvas has its head there again, with the button. `Add` in the toolbar offers everything.
+  The canvas has no mode in which it is edited.
+- **Names of 50 characters fit everywhere.** A name takes up to two lines, in the head of a computer's frame up to
+  three, and breaks after `_`, `-` and `.`; what is longer ends in `…`, and the pointer shows all of it. A name never
+  widens a card, a frame, a button or the window.
+- **The picture fits itself until the user moves it.** The canvas then shows the whole plant while every name stays
+  readable, also when the panel or the shelf takes a part of the window; from far away a card shows its name and its
+  state only. Once the user has zoomed or moved the picture, it stays as it is, and only a chosen item that would lie
+  under the panel or outside is brought into view. A click moves nothing.
+- The user's own zoom, places and unfolded groups are kept with the project. A computer is dragged by its head, with
+  everything in it. A runtime's card and a group of devices can be dragged too. What belongs to them, and the lines,
+  follow. Another computer never moves because of that.
+- **Many devices.** A group says in its head how many of its devices are connected and how many have a problem, and
+  folds on a click. More than 12 start folded: one card with the count and the worst state. When the plant is too
+  large for the window, the canvas shows it from its first runtime down.
+- `Tab` reaches every item, the arrow keys go from card to card, `Enter` opens its panel, `Escape` closes what is
+  open, `/` goes to the search. A right click on a card opens a menu with what its panel offers; at a runtime also
+  `Add device` and `Set as run target` (§5.1). The keyboard opens the same menu. The page takes its colours from the
+  shared `--trust-*` names, follows VS Code's dark, light and high-contrast themes and the system's wish for less
+  motion, and is readable at 100 % in a window of 1280 × 800 with the panel open.
+- **In half a window** the panel takes the place of the canvas, with a way back, and the window that adds something
+  shows its list first, and in its place the form of what was chosen, with `Back`.
+- Until the first answer the page shows its frame and that it is loading. A page that cannot be drawn says so and
+  offers `Try again`.
 
 ### 5.12 Runtimes, computers and chips
 
-Every runtime is drawn and handled the same way, whether it is the Simulator, a runtime that this computer runs, one on
-another computer, or the firmware of a chip (specification 34 ARCH-11 and ARCH-14). Every computer and every chip can hold
-several (owner, 17 October 2026).
+Every computer and every chip is a frame, and every runtime on it stands in that frame (§5.2). Every runtime is drawn
+and handled the same way, whether it is the Simulator, a runtime that this computer runs, one on another computer, or
+the firmware of a chip (specification 34 ARCH-11 and ARCH-14).
 
-- A runtime's card shows its name, what it is, its state with the cycle time while it runs, its address, the mark `Run
-  target`, its services such as `HMI` as small buttons, and the next step. The place of the next step is always kept, so
-  that nothing moves when the state changes.
-- Its panel begins with the state, then a sentence that says what this means, then the main actions `Start`, `Stop`, `Live
-  Values`, `Download`, `Debug` as the controller bar decides them (§6.1), then cycle time, up time, version and the facts,
-  then `More`: `Set as run target`, `Restart`, `Identify`, `Connect` or `Disconnect`, `Logs`, `Remove from the canvas`.
-- `Restart` asks first and says what it does: `Its program stops and its outputs take their stop state, then it starts again
-  with the saved settings. RETAIN variables keep their values.` A runtime that saves no
-  RETAIN values says instead that every variable gets its initial value. The Simulator starts new each time and says so;
-  it also asks before it leaves another project that it runs.
+```text
+┌──────────────────────────────────────────────┐
+│ ▭  Packaging cell             + Add runtime  │   symbol, name; the button is always there
+│    192.168.10.20 · Raspberry Pi 5            │   its address, its board and its system
+│  ┌────────────────────────────────────────┐  │
+│  │ [▣]  Filling and capping of the        │  │   symbol, name in at most two lines
+│  │      small glass bottles               │  │
+│  │                                        │  │
+│  │ (● Running · 4.2 ms)          [ Stop ] │  │   state, and the next step
+│  │                                        │  │
+│  │ Built-in I/O                           │  │   what belongs to the runtime itself
+│  │ [Pins] [Analog]                        │  │
+│  │ Lets others read it                    │  │
+│  │ [OPC UA server] [Web and HMI ●]        │  │   a dot only when something is wrong
+│  │ ────────────────────────────────────── │  │
+│  │              +  Add device             │  │   always there
+│  └──────┬────────────────────┬────────────┘  │
+└─────────┼────────────────────┼───────────────┘
+```
+
+- **The head of a computer's frame** has its symbol, its name, and under it in small text its address, its board in
+  few words, such as `Raspberry Pi 5`, and its system. It never cuts the name for them, and leaves the system out
+  whole where it does not fit; the panel has everything. A chip has its model as the board. A chip on the cable says
+  `USB cable` in place of the address. An address that the name says already is not said twice, and a runtime's card
+  does not repeat it: the runtime's own address, with its port, is in its panel and in the list. `Add runtime` stands
+  at the right (§5.2). A click on the head opens the panel of the computer.
+- **A computer without a runtime** has an empty place with a dashed edge in its frame: `No runtime yet`, with
+  `Add one to run a program here.` `Add runtime` in its head is then the main button.
+- **While truST is being installed**, on an empty computer or beside the runtimes of one, the same place says
+  `Installing truST` with each step. After a failure it says `Not installed`, why, and has `Try again`. The panel has
+  the whole reason, and `Close` there takes the message away; a chip has `Remove from the canvas` for that, because
+  nothing else of it is there. On a chip that has a runtime already, that runtime's card says how the installation
+  goes, because it is what truST puts there anew.
+- **What only the computer can say**, such as that nobody knows how to reach it, stands in the empty place too. When a
+  computer has runtimes, each of them says how it is, and the canvas says nothing else of the computer than how an
+  installation goes. Its panel always has its own state.
+- A runtime has the same symbol and the same card wherever it runs; only the Simulator has a symbol of its own,
+  because it is no PLC. The card shows its name, its state with the cycle time while it runs, and the next step beside
+  the state (§5.5); where it runs says the frame around it. The Simulator says under its name whether it reaches real
+  devices, and a runtime in a container the container's name. The run target has its sign beside the name (§5.7). The
+  place of the next step is always kept, so that nothing moves when the state changes. A step that needs an answer or
+  something typed opens the panel with it.
+- **What belongs to the runtime itself stands inside its card** as small buttons, without a line. `Built-in I/O` is
+  the inputs and outputs of the board or chip that it runs on: pins, analog, PWM and counters, and the simulated ones,
+  which have no hardware (owner, 23 December 2026). `Lets others read it` is its servers and services. A button has a
+  dot only when something is wrong with it, and opens the panel of what it names.
+- Its panel shows, in this order:
+    1. its symbol, its name, what it is, and its state;
+    2. a sentence that says what the state means, or the problem with its step (§5.10);
+    3. the main actions, as the controller bar decides them (§6.1): `Start` or `Stop`, `Live Values`, `Download` or
+       `Online Change`, `Debug`. One that is not possible now says why;
+    4. the cycle time with the longest one, how long it is up with its faults, and its truST version;
+    5. where it runs, by the name of its frame, its address, and who may do what over this connection;
+    6. `Built-in I/O` and `Lets others read it`, with the state of each;
+    7. `More`: `Set as run target`, `Restart`, `Identify`, `Connect` or `Disconnect`, `Update truST`, `Show log`,
+       `Network and name` of a chip, `Remove from the canvas`. Each entry has one line that says what it does.
+- `Restart` is a `Stop` and a `Start` in one, also after a fault, so that the program starts with the saved settings
+  and opens every device anew. It asks first and says so: `Its program stops and starts again with the saved settings.
+  truST sets every output that has a safe value to it, and does not switch the others. RETAIN variables keep their
+  values.` A runtime that saves no RETAIN values says instead that every variable gets its initial value. When a
+  device does not confirm its safe values, the program does not start again, and the fault names the device. The
+  Simulator starts anew each time and says so; it also asks before it leaves another project that it runs.
 - `Remove from the canvas` changes nothing on the runtime. A managed runtime is not removed from here.
 - `Identify` makes the runtime blink its identify output for ten seconds (specification 11, "Identify"). It needs the
   Operator role and a runtime that answers. A runtime without that output answers what to set.
-- A runtime without a program reads `No program`. Its first step is `Download`, which then has nothing to ask.
-- A runtime of another truST version says which side to update (specification 34 TARGET-05). `Update truST` under `More`
-  updates an older one: a chip by the form that installs truST on it (§5.2), another Linux computer over SSH, for which
-  VS Code asks who signs in. It asks first and says that every program there stops and has to be downloaded again, because
-  a program belongs to the release that built it. A chip that the canvas reaches over its network has to be on this
-  computer's USB for it: the chip there is asked which one it is, and another one is never written.
-- A computer's panel shows its address, how it is reached, its system, board, temperature, up time and load as far as a
-  runtime reports them, and its runtimes with their states. Beside the computer's name the canvas shows its board in few
-  words, such as `Raspberry Pi 5`, and then its system. It never cuts the name for them, and leaves the system out whole
-  where it does not fit; the panel has everything. A chip's shows the same as far as the chip reports it, with its
-  model as the board. A container with one runtime is a line on that runtime; one with several is a frame.
+- A runtime without a program reads `No program`. Its first step is `Download` (§6.1).
+- A runtime of another truST version says which side to update (specification 34 TARGET-05). `Update truST` under
+  `More` updates an older one: a chip by the form that installs truST on it (§5.2), another Linux computer over SSH,
+  for which VS Code asks who signs in. It asks first and says that every program there stops and has to be downloaded
+  again, because a program belongs to the release that built it. A chip that the canvas reaches over its network has
+  to be on this computer's USB for it: the chip there is asked which one it is, and another one is never written.
+- **A computer's panel** shows its address, how it is reached, its system, board, temperature, up time and load as far
+  as a runtime reports them, and its runtimes with their states. Its actions are `Add runtime`, `Settings` for its
+  name and address, and `Remove from the canvas`. A chip's shows the same as far as the chip reports it, with its
+  model as the board. What the chip keeps of its own, its name and its network, is in `Network and name` beside the
+  `Settings` of its project.
 
 ### 5.13 Devices, systems and connections
 
-- A device's card shows its name, its address and its state. Its panel shows the state with its reason, the live values that
-  its runtime reports, its settings in plain words, when it was last heard and how fast it answers, and the actions `Test`,
-  `Settings`, the choice of §5.4 where there is one, `Turn off` and `Remove from the project`.
-- A device whose variables nobody uses yet says so and says how to use it: `The runtime contacts it once a variable has an
-  address, such as %IW0 to read or %QW0 to write.`
-- **Connections of the program.** A Rust service with a token of the runtime (specification 11 §6.8.1a) is a client of the
-  runtime with the age of its last heartbeat. A socket block of the program (specification 49 §9) is a `TCP client`, `TCP
-  server` or `UDP socket` with the name of its instance, and the state of its link. Devices that several blocks speak to,
-  such as a PLC over EtherNet/IP or S7, are one card. They have nothing to set, because the program sets them up; what they
-  show is their link, partner, counters, last error, its cause and what to check, in the words of specification 49 §7.
-- **`Activity`** of such a connection shows what it sent and received, oldest first: the time in UTC, the direction, the
+```text
+┌────────────────────────────┐      ┌────────────────────────────┐      ┌────────────────────────────┐
+│ [▤]  Level meter           │      │ [▤]  Level meter           │      │ [◎] (1)  EL1008            │
+│      192.168.1.50:502      │      │      192.168.1.50:502      │      │      8 digital inputs      │
+│      ● Connected           │      │      ● The device does     │      │      ● Connected           │
+└────────────────────────────┘      │        not answer          │      └────────────────────────────┘
+        it works                    └────────────────────────────┘          its place on the bus
+                                       it does not, and why
+```
+
+- A device's card shows its name, its address and its state, or the reason in place of the state (§5.5). A device
+  without a name is called by what it is, such as `Modbus device`, and by its address too where a text is about
+  another one: `Modbus device at 192.168.1.50:502`.
+- Its panel shows, in this order:
+    1. its symbol, its name, its kind, and its state;
+    2. what it is waiting for, or the problem with its step (§5.10);
+    3. the main actions: `Settings`; `Test`, where there is one (§5.14); and `Choose variables` or `Choose channels`,
+       where there is something to choose (§5.4). While its runtime is stopped `Start` stands before them;
+    4. how many of its values arrive, when it was last heard, and how fast it answers;
+    5. the runtime that it belongs to, its address, its login and its security;
+    6. `Live values`: those that the device itself exchanges with the program, as far as its runtime reports them, and
+       never those of another device;
+    7. `Settings`: the few that matter most, in plain words;
+    8. `More`: `Turn off` or `Turn on`, `Remove from the project`.
+- **How a program gets its values** is said in the panel: the variables that truST declared, each with what it is on
+  the device, such as `Level: holding register 0`. For a device with addresses only it names the first one to read and
+  the first one to write, such as `%IW0` and `%QW0`. While the program uses none of them the panel says
+  `Your program does not use it yet`. One whose variables have to be chosen reads `No variables chosen yet`, with
+  `Choose variables` or, where they are typed by hand, `Settings` at that list.
+- **A device that several runtimes use** is one card, with a line from each of them. It has the name and the address
+  that it has with one runtime, and the state that says most: what is wrong with one of them, else that it is
+  connected. It reads `Connected` only while every runtime that runs and uses it reaches it. Its panel names them all,
+  each with the state of its own connection, because one can work while another does not. The name of each leads to
+  its connection, which has its own settings and its own `Remove from the project`.
+- **Connections of the program.** A Rust service with a token of the runtime (specification 11 §6.8.1a) is a client of
+  the runtime with the age of its last heartbeat. A socket block of the program (specification 49 §9) is a
+  `TCP client`, `TCP server` or `UDP socket` with the name of its instance, and the state of its link. Devices that
+  several blocks speak to, such as a PLC over EtherNet/IP or S7, are one card. They have nothing to set, because the
+  program sets them up; what they show is their link, partner, counters, last error, its cause and what to check, in
+  the words of specification 49 §7.
+- **`Activity`** of such a connection shows what happened to it in sentences, such as `Connected to 10.0.0.5:44818` or
+  `Closed by the program after 45 s`, and what it sent and received, oldest first: the time in UTC, the direction, the
   length, the bytes and their text. It reads what the runtime keeps (specification 49 §8 item 3) when it opens and on
-  `Refresh`, and says when older pieces are gone. `Save capture…` writes a pcapng file, which Wireshark opens, where the user
-  says.
-- **`Diagnose`** tests the link step by step on the runtime (specification 49 §8 item 4) and shows each step with its time and
-  result, then the cause in one sentence.
-- An EtherCAT coupler shows its terminals in their order, each with its channels and its state.
-- A simulated plant is a card at its runtime (specification 47). `Configure plant` opens its window: the model, what it takes from
-  and gives to the program, and a preview. `Open in Control Studio` leads on.
+  `Refresh`, and says when older pieces are gone. `Save capture…` writes a pcapng file, which Wireshark opens, where
+  the user says.
+- **`Test`** of such a connection checks the link step by step on the runtime (specification 49 §8 item 4). Each step
+  is one short line with a tick or a cross, such as `Network reachable` or `Port not open`; then comes the cause in
+  one sentence.
+- **The terminals of an EtherCAT bus** stand in their order on the cable, each with its channels. A terminal has the
+  state of its bus, which its runtime reports as one: the head of the group says it, and a lost bus is one problem,
+  not one for each terminal. A bus on the port `Without hardware` says so on its group, in its panel and in the list:
+  `Simulated, not real hardware`. The number on a terminal's card, the row `Place` in its panel, the setting `Place`
+  and the message of the runtime are one number: its place on the bus, counted from 0. It is said once: a name that
+  the runtime ends with that place, such as `EL1008 (slot 1)`, is shown without it. A terminal is called
+  `EtherCAT device`. truST knows the coupler EK1100 and the digital terminals EL1… and EL2… (specification 11 §6.5);
+  another module is shown by its name and place, and says that truST cannot use it. When the terminals on the cable
+  are not the ones of the project, the bus is a fault: its panel says what the project expects and what is there.
+- A simulated plant is a card at its runtime, with a line like any device (specification 47). Its `Settings` open its
+  window: the model, what it takes from and gives to the program, and a preview. `Open in Control Studio` leads on.
 - The HMI Builder opens this page to choose the signals of a piece of equipment; the panel then holds that choice, and
   returns to the builder.
 
 ### 5.14 Adding, searching, issues and the list
 
-- `Add` opens one window: what was found and is not yet on the canvas, then the kinds of things, grouped by what
-  the user has in mind. A search field filters both. Choosing one shows its short form beside the list.
-- **A form asks only what cannot be known.** For a Modbus device that is its address; port, unit ID and register
-  layout have defaults and stand under `More settings`. The kinds, groups, fields, defaults, help and rules come
-  from the communication catalog of the runtime (specification 11, `comm.schema`), so that a form can only offer
-  what that runtime has. A field that depends on another shows only when it applies.
-- What truST has no connection for stands there as `Your own protocol`: the program talks to it itself, with a TCP or UDP
-  block (specification 42 §2). It opens the examples, and the canvas draws the block's connection (§5.13).
-- A form names where it goes: `on the Simulator`, `on Filling line`. With several runtimes, `Runs on` changes it.
-- **`Test`** tries the connection from where the program will run and answers in the form. It proves the protocol,
-  or says exactly what it proved: an open port is not a working device.
-- `Add` writes it into the project that owns the runtime, closes the window, selects the new device and says when it
-  is used: at the next start, after a restart, or at once. A form sends one request at a time, so that a double
-  click never adds a device twice.
-- A value that does not fit is refused at its field, in a sentence that says what fits, such as 1 to 4,294,967,295 bytes for
-  the ring size of an OpenOT driver. What was typed stays, also
-  when the window is closed and opened again; a password does not.
-- A runtime without a project on this computer can be shown and controlled, but its devices are changed where its
-  project is; the form says so instead of writing into the open project.
+#### Adding
+
+```text
+┌─────────────────────────────────────────────────────────────────────────────────────────────────┐
+│ Add                                              [⌕ Find, such as Modbus or Siemens]         ×  │
+├───────────────────────────────────────────────────────────────┬─────────────────────────────────┤
+│ Controller                                                    │ [▤] Modbus TCP                  │
+│ [truST runtime                ]                               │ Read and write the registers of │
+│ It runs your program.                                         │ a Modbus TCP device.            │
+│                                                               │                                 │
+│ Devices                                                       │ Runtime          [Filling    ⌄] │
+│ [Modbus TCP       ] [EtherCAT         ] [CAN              ]   │ Address *        [192.168.1.50 ]│
+│ [Siemens S7       ] [Beckhoff TwinCAT ] [Rockwell Logix   ]   │ Unit ID          [1            ]│
+│ [OPC UA server    ] [MQTT broker      ] [Your own protocol]   │ The program reads               │
+│                                                               │ [Level   ] [Holding ⌄][0][INT ⌄]│
+│ Built-in I/O                                                  │ [+ Add]                         │
+│ [Pins] [Analog] [PWM] [Counter]                               │ The program writes              │
+│ Without hardware                                              │ Nothing          [+ Add]        │
+│ [Simulated plant] [Simulated I/O] [Loopback I/O]              │ ▸ More settings                 │
+│ Let others read this runtime                                  │                                 │
+│ [SCADA or HMI] [TwinCAT PLC] [Other truST runtimes]           │     [Test]  [Cancel]   [ Add ]  │
+└───────────────────────────────────────────────────────────────┴─────────────────────────────────┘
+```
+
+- `Add` opens one window: what was found and is not yet on the canvas, then `truST runtime`, then the kinds of things,
+  grouped by what the user has in mind and **named after what the user has**, as printed on it or as its maker sells
+  it. A search field filters all of it. Choosing one shows its short form beside the list. Opened by `Add device` of a
+  runtime, the window offers what goes there, and that runtime is filled in.
+- **A form asks only what cannot be known.** Everything else has a default and stands under `More settings`. The
+  kinds, groups, fields, defaults, help and rules come from the communication catalog of the runtime (specification
+  11, `comm.schema`), so that a form only asks what that runtime takes. A kind that it does not have stays in the
+  window and says why (§5.2). A field that depends on another shows only when it applies. Each field has its name in
+  plain words and one sentence of help under it; one that has to be filled in is marked with `*`.
+
+| Entry | The form asks | The program uses it by |
+|---|---|---|
+| `Modbus TCP` | address, unit ID (1), the values that the program reads and writes: a name, the kind, the register, the type | variables that truST declares |
+| `EtherCAT` | the network port, from the ports of that computer; the terminals, in their order on the cable | variables that truST declares, one for each channel |
+| `CAN` | the interface, from those of that computer; the bit rate; the messages to receive and to send | addresses |
+| `Siemens S7` | name, address, slot (1), the variables | variables that truST declares |
+| `Beckhoff TwinCAT` | address, and the AMS Net ID when the controller does not tell it; then `Choose variables` | variables that truST declares |
+| `Rockwell Logix` | name, address, the variables | variables that truST declares |
+| `OPC UA server` | address; then `Choose variables` | variables that truST declares |
+| `MQTT broker` | address, the topic to read and the topic to write, the login, the encryption with its CA certificate | addresses: the topics carry the program's inputs and outputs as they are. Single values as variables: its `Settings` |
+| `Pins`, `Analog`, `PWM`, `Counter` | which pins or lines, and for what | addresses |
+| `Simulated plant` | the model, what it takes from the program and gives back | the variables that were chosen |
+| `Simulated I/O`, `Loopback I/O` | nothing | addresses |
+| `SCADA or HMI` | where it listens, the login, what may be read | nothing: others read the program |
+| `TwinCAT PLC` | where it listens, who may connect, what may be read and written | nothing: others read the program |
+| `Other truST runtimes` | the other runtimes, the shared secret, what is given, and what is taken: their variable, such as `PlcB:P1.LampOut`, and the variable of this program that gets its value | variables of both programs |
+| `truST runtime` | where it runs; then a name or an address (§5.2) | |
+
+- **The values of a Modbus device** stand in two lists, `The program reads` and `The program writes`. Each value has a
+  name for the program, its kind (`Holding register`, `Input register`, `Coil`, `Discrete input`), its register,
+  counted from 0, and its type. truST gives each value a place of its own in the inputs or outputs of the program, so
+  that no two devices fill the same one, and declares it in `src/generated/io_devices.st`, such as
+  `Level AT %IW4 : INT;`. An empty list means none, and reads `Nothing`: a device that the program only reads never
+  gets a value written to it. A device with neither is refused: `Add at least one value.` A value that has no name, as
+  a project from before 23 December 2026 has it, may stay without one when the form changes something else. Scaling,
+  byte order and the place are in its `Settings`.
+- **The form says where the manual of the device has it**, one sentence at each field, and in a list at the fields of
+  its first entry only. The unit ID: `The device's own number, from its communication settings. Mostly 1.` The
+  register: `From the register table of the device, counted from 0. Where the table begins with 40001, type 0 for
+  40001.` The kind: `Holding register is the usual one. A table that begins with 30001 lists input registers.` The
+  type: `As the table says it: INT is a whole number of 16 bits with a sign, UINT one without.`
+- **A device whose file names no values**, as projects from before 23 December 2026 have it, reads all inputs of the
+  program from the device and writes all its outputs to it (specification 11 §6.5). Each direction stands for itself:
+  its panel and its settings say `All inputs of the program` or `All outputs of the program` where a device with
+  values has its list. When its inputs are also filled by another device, both panels say it in a row `Same inputs`,
+  and whose values the program gets, which are those of the later one in the file: `Modbus device at 192.168.1.50:502
+  fills some of these inputs too. There the program gets the values of this device.` Because such a device gets new
+  values too, whatever adds them to the same runtime asks first, which are the form, the settings of a device and the
+  choice of the channels: `Modbus device at 192.168.1.50:502 exchanges all inputs and outputs of the program, so the
+  new values go to it too. That can write to registers that it did not write to before.` The question names only the
+  directions in which values are added and which the device exchanges whole: `Modbus device at 192.168.1.50:502
+  exchanges all outputs of the program, so the new values go to it too. That can write to registers that it did not
+  write to before.` or `Modbus device at 192.168.1.50:502 reads all inputs of the program, so it is read for the new
+  values too. That can ask for registers that it does not have.` Several such devices stand in one question: `Modbus
+  device at 192.168.1.50:502 and Modbus device at 192.168.1.51:502 exchange all outputs of the program, so the new
+  values go to them too. That can write to registers that they did not write to before.` The button that goes on is
+  `Continue`.
+- **A certificate or a key that the runtime needs** is a file on the runtime's computer, and its field says on which
+  computer. The field of the CA certificate stands under `Encrypt` as soon as that is on.
+- **A refused form says what to correct** in a sentence about the field by its name. Where only the user's word is
+  missing the form asks for it, with one button that goes on. An MQTT broker on another computer without encryption,
+  the most usual one, reads `This connection is not encrypted.`, says who can read what, and offers
+  `Continue without encryption`.
+- What truST has no connection for stands there as `Your own protocol`: the program talks to it itself, with a TCP or
+  UDP block (specification 42 §2). It opens the examples, and the canvas draws the block's connection (§5.13).
+- With several runtimes a form has the field `Runtime`, filled in with the one whose `Add device` was pressed or which
+  is selected. For what a runtime found it shows that runtime and cannot be changed (§5.2).
+- **`Test`** is offered where truST can try the connection from where the program will run, and says exactly what that
+  proved:
+    - `Modbus TCP` and `MQTT broker`: that something answers at the address and port.
+      `The port answers. The running program shows whether its values arrive.`
+    - `OPC UA server`: that the server accepts the security and the login.
+    - `Siemens S7` and `Rockwell Logix`, once the runtime uses them, and a socket of the program: step by step, each
+      with a tick or a cross, down to the variable that the PLC refuses and what to change in the PLC (specification
+      51 §7). Their form says it before `Add`: `You can test this PLC once the runtime uses it.`
+
+    What has no `Test` tells by its own state how it is, as soon as the program runs.
+- `Add` writes it into the project of the runtime (§5.9), closes the window, selects the new device and says when it
+  is used: at the next start, after a restart, or with the next download. `Beckhoff TwinCAT` and `OPC UA server` have
+  `Choose variables` as the main button of their form instead, because such a device is saved together with what the
+  program uses of it (§5.4). A form sends one request at a time, so that a double click never adds a device twice.
+  `Cancel` leaves without a change.
+- A value that does not fit is refused at its field, in a sentence that says what fits, such as 1 to 4,294,967,295
+  bytes for the ring size of an OpenOT driver. It is said there and nowhere else, and goes as soon as the field
+  changes. A device that would do nothing, such as pins without a pin, is refused with what is missing. What was typed
+  stays, also when the window is closed and opened again; a password does not.
+- A runtime without a project on this computer can be shown and controlled. Which devices can be added to it from
+  here, and which need its project, says §5.9.
 
 #### Search, filter and issues
 
-- The search field finds computers, runtimes, devices, systems, signals and issues by everything that their card, panel
-  and list row say, without regard to case. What does not match is dimmed, not removed; its state still counts. The
-  matches are listed under the field; choosing one selects it on the canvas and opens its panel.
-- The filter hides kinds of connections. It says how many it hides and how many of those need attention, and never removes
-  an issue.
-- The issues list holds every fault and warning, grouped by item, each with `Show` and the step that helps. What only
-  follows from another problem is not a second issue.
-- The strip at the bottom counts runtimes that run, faults and warnings; a click on a number opens the list.
-- A new fault or a changed state never moves an item: everything keeps its place.
+- The search field finds computers, runtimes, devices, systems, signals and issues by everything that their card,
+  panel and list row say, without regard to case. What does not match becomes pale and stays where it is; its state
+  still counts. The matches are listed under the field: first those that have it in their name, then those whose own
+  address has it, then the rest. Choosing one selects it on the canvas and opens its panel. What can be added under
+  that name follows them, under `You can add`.
+- The filter hides kinds of connections, with their lines and with the cards that nothing else reaches. It offers the
+  kinds that the picture shows, by the words that stand there. It says how many it hides and how many of those need
+  attention, and never removes an issue. It is there once the picture shows two kinds.
+- **What is chosen is always seen.** Choosing something in the search, the list or the issues brings it into view: a
+  folded group opens, and a card that the filter hides is there for as long as it is chosen.
+- The issues list holds every fault and warning, grouped by the item they belong to. The item's name is the heading of
+  its group; `Show` chooses the item on the canvas and opens its panel, and beside it stands the step that helps. What
+  only follows from another problem is not a second issue.
+- The strip at the bottom counts the runtimes that run and the problems; a click on the problems opens the list.
+- A new fault or a changed state never moves an item, and neither does the choice of another run target: everything
+  keeps its place. This computer comes first, then the others in the order in which they were added; on each, the
+  Simulator comes first, then its runtimes in the order in which they were added.
 
 #### The list
 
-`List` shows the same items as the canvas in one table that can be sorted and searched: name, state, address, type, what it
-belongs to, detail, live values, last seen, response time and identity. Choosing a row opens the same panel.
+`List` shows the same items as the canvas in one table that can be sorted and searched: name, state, address, type,
+what it belongs to, detail, live values, last seen, response time and identity. Choosing a row opens the same panel.
+The address of a terminal is its place on the bus, such as `Place 1`, and its detail is what it has, such as
+`8 digital inputs`.
 
 ### 5.15 Where the logic lives
 
-Rust, in the crate `trust-devices`, owns identity, project, states, words, actions and whether they are allowed, forms,
-defaults, checks, the search, the issues and every write. The extension (`editors/vscode/src/devicesPanel`) opens the page,
-sends each request on, and does what only VS Code can do: its secret storage, dialogs, files, debug sessions and the programs
-that it starts. The page (`devicesPanel/webview`) draws the answer and keeps only what is about looking: the zoom, the open
-tab, unfolded groups, and what is being typed. It contains no rule of its own, no second copy of a text or default, and no
+Rust, in the crate `trust-devices`, owns identity, project, states, words, actions and whether they are allowed,
+forms, defaults, checks, the search, the issues and every write. It also decides what hangs together: which devices
+stand in one group, which card several runtimes share, and what each line is called. The extension
+(`editors/vscode/src/devicesPanel`) opens the page, sends each request on, and does what only VS Code can do: its
+secret storage, dialogs, files, debug sessions and the programs that it starts. The page (`devicesPanel/webview`)
+draws the answer and keeps only what is about looking: where a card and a line are drawn, the zoom, the open tab,
+unfolded groups, and what is being typed. It contains no rule of its own, no second copy of a text or default, and no
 decision about what an action does.
 
 The language server serves the page with these commands:
@@ -1231,54 +2007,57 @@ The language server serves the page with these commands:
 | `trust-lsp.devicesPlant` | the draft of a simulated plant, its check and the program's signals |
 | `trust-lsp.devicesClose` | ends the page's session and its searches |
 
-- An action is one of a closed set, with a payload that Rust made. The page sends it back unchanged with the values that the
-  user typed. Rust checks the destination, the owner and the values again when it runs.
-- No command keeps the page waiting. Each answers within about 25 ms with what is known, and works on: a view asks the runtimes
-  in the background; an action that takes longer answers `pending` with an operation and a text such as `Starting…`, and its
-  result comes once, in `operations_done` of a later view. A session that is idle for ten minutes is closed. A script or a test
-  that wants the result in the answer sets `wait`.
-- What a runtime may see for the first time, a transition that is only expected, is shown as under way until a later reading
-  confirms it.
+- An action is one of a closed set, with a payload that Rust made. The page sends it back unchanged with the values
+  that the user typed. Rust checks the destination, the owner and the values again when it runs.
+- No command keeps the page waiting. Each answers within about 25 ms with what is known, and works on: a view asks the
+  runtimes in the background; an action that takes longer answers `pending` with an operation, whose result comes
+  once, in `operations_done` of a later view. The button that was pressed keeps its word and cannot be pressed again
+  meanwhile. A session that is idle for ten minutes is closed. A script or a test that wants the result in the answer
+  sets `wait`.
+- What a runtime may see for the first time, a transition that is only expected, is shown as under way until a later
+  reading confirms it.
 - An answer carries what the extension has to do as `effects`, each a named step such as `connect`, `install_chip` or
   `open_settings`. No answer carries a secret: the extension adds what the user typed.
 - A command that can carry a secret is refused while the language client's trace writes parameters (§6.4).
-- `devicesTraffic` `capture` lets the server write the file, so that its bytes never cross the language server's channel. It
-  checks each part's CRC-32 and the file's length and SHA-256.
+- `devicesTraffic` `capture` lets the server write the file, so that its bytes never cross the language server's
+  channel. It checks each part's CRC-32 and the file's length and SHA-256.
 
 ### 5.16 One page, and how it is proved
 
-There is one renderer, `editors/vscode/src/devicesPanel`, and one command that opens it. A test fails when a second one is
-built, registered or tested (owner, 21 December 2026: "NO. WE MUST HAVE 1 SYSTEM, NOT 2").
+There is one renderer, `editors/vscode/src/devicesPanel`, and one command that opens it. A test fails when a second
+one is built, registered or tested (owner, 21 December 2026: "NO. WE MUST HAVE 1 SYSTEM, NOT 2").
 
 | Proof | What it catches |
 |---|---|
 | Rust tests of `trust-devices` and of the language server | a wrong state, word, action, default, check or write |
+| the walk through every button of every recorded picture, form and window | a button whose words are not in the one list, or hold a name |
+| the walk through the words of every setting | a setting without a name or a sentence, or two names for one setting |
 | the walk through every reader's settings, and through every kind that a runtime's catalog names | a setting or a protocol that the canvas does not offer |
 | a save of every setting: one change, no change, a refused value | a lost comment, a changed neighbour, a file created for nothing |
-| the drawing tests of the extension, on pictures that the Rust tests wrote | a control that is missing, dead or without its reason |
+| the drawing tests of the extension, on pictures that the Rust tests wrote | a control that is missing, dead or without its reason; a line that looks unlike the others, has no word, runs through a card, or shares a piece with another |
+| a picture of every screen of this section, dark, light, in high contrast, in half a window and with names of 50 characters | a screen that is not what this section says |
 | journeys in a real VS Code window against real runtimes and test devices of each protocol | a step that a user cannot do |
 
-- A journey does what a user does, with the mouse and the keyboard, on the installed extension: it adds a device from nothing,
-  starts the program, sees its values, takes the device away, sees what the canvas says, brings it back and sees it recover. It
-  runs at real speed.
-- A setting or protocol counts as proved when its value was typed on the canvas, written by Rust, read again from the file and
-  used by the runtime.
-- What needs real hardware, such as a chip, a fieldbus or a controller of another vendor, is proved on that hardware or listed as
-  not proved. A simulator does not replace it.
-- Three people use it without a manual: someone who has never seen a PLC, an automation engineer, and a software developer.
+- A journey does what a user does, with the mouse and the keyboard, on the installed extension: it adds a device from
+  nothing, starts the program, sees its values, takes the device away, sees what the canvas says, brings it back and
+  sees it recover. It runs at real speed. Each way of §5.2 is one journey.
+- A setting or protocol counts as proved when its value was typed on the canvas, written by Rust, read again from the
+  file and used by the runtime.
+- What needs real hardware, such as a chip, a fieldbus or a controller of another vendor, is proved on that hardware
+  or listed as not proved. A simulator does not replace it.
 
 ## 6. Sidebar actions, Compile, update, and authentication
 
 ### 6.1 The controller bar
 
-The sidebar's controller bar controls the selected target (§5.1, §6.9). It is the same bar, with
-the same controls in the same places and the same words, for every target: the Simulator, a
-runtime that the extension launches (managed), and a runtime that it does not launch, such as
-trust-runtime on this or another computer, a chip or a WebAssembly host. Only what a control does
-and whether it is available depends on the target. The engineering tools of the PLC vendors work
-this way: one online command set acts on one selected controller, whether simulated or real.
-CODESYS: "Online actions apply only to the active application." and "The list box displays the
-active application with its device path."
+The sidebar's controller bar controls the selected target (§5.1, §6.9). It is the same bar, with the
+same controls in the same places and the same words, for every target: the Simulator, a runtime that
+the extension launches (managed), and a runtime that it does not launch, such as trust-runtime on
+this or another computer, a chip or a WebAssembly host. Only what a control does and whether it is
+available depends on the target. The engineering tools of the PLC vendors work this way: one online
+command set acts on one selected controller, whether simulated or real. CODESYS: "Online actions
+apply only to the active application." and "The list box displays the active application with its
+device path."
 (https://content.helpme-codesys.com/en/CODESYS%20Development%20System/_cds_cmd_set_active_application.html,
 https://content.helpme-codesys.com/en/CODESYS%20Development%20System/_cds_cmd_active_app_selector.html);
 TwinCAT: "Drop-down list for selecting the active PLC project."
@@ -1442,38 +2221,50 @@ when stopped (§5.1 and specification 34 STATE-08). A legacy runtime with
   `Warm restart queued.` or `Cold restart queued.` A debugger hold delays the restart until
   the held scan finishes (specification 11 §6.9). There is no Reset Origin: no runtime request
   removes the installed program.
-- `Download` installs the saved project's program while the program is stopped, and
-  `Online Change` changes the running program at a cycle boundary without stopping it
-  (specification 34 §11.2 and §11.3). Both confirm the target and the project first, with
-  `Download project <project> to <target>? It replaces the installed program, and the program
-  stays stopped.` and `Change the running program on <target> to project <project>? The change
-  takes effect between two cycles, without a stop.`; the Online Change of a faulted program adds
-  `The change also clears the fault and runs the changed program.` (specification 34 §11.3).
-  A controller without a program has nothing to replace, so its first Download asks nothing.
-  While editors of the project hold unsaved changes, both add `<n> files have unsaved changes;
-  the saved files are built.` (`1 file has …` for one), and the first Download asks
-  `Download project <project> to <target>?` with that sentence. Then the language server builds the saved
-  project with the extension's `trust-runtime` for the platform that the target's `status`
-  reports (the rule of the web IDE's deployment, specification 11), reads the target again, and
-  sends the build once; a cancelled confirmation, a failed build, which names its first error,
-  and a target that changed during the build send nothing. The comparison
-  includes the install sequence and complete program SHA-256 from
-  `program.active`, both for a connected controller and for Online Change
-  on a running managed controller. A plain project folder always reports
-  sequence zero, so the sequence alone cannot identify its program.
-  A Download is verified with
-  `program.active` and leaves the program stopped. A runtime with a program store installs an
-  applied Online Change (specification 34 §11.3), and its message names the program as a
-  Download's does: `Online Change applied: installed program #<n> (<the first 12 hexadecimal
-  digits of its SHA-256>). A Start after a Stop runs it.` A runtime that holds the change in
-  memory, such as a chip, says so: `Online Change applied. The changed program runs until the
-  program stops; Start then runs the installed program.`; and one whose store refused the program
-  names its reason: `Online Change applied, but the runtime could not install it: <reason>. The
-  changed program runs until the program stops; Start then runs the program installed before.`
-  A failed Download or
-  Online Change names the runtime's refusal (`Online Change failed: <reason>`) and frees its
-  upload; a failed Online Change keeps the program that runs, and the extension never falls back
-  to Stop and Download.
+- `Download` installs the saved project's program while the program is stopped, and `Online Change`
+  changes the running program at a cycle boundary without stopping it (specification 34 §11.2 and
+  §11.3). Both confirm the target and the project first, with `Download project <project> to
+  <target>? It replaces the installed program and its devices, and the program stays stopped.` and
+  `Change the running program on <target> to project <project>? The change takes effect between two
+  cycles, without a stop.`; the Online Change of a faulted program adds `The change also clears the
+  fault and runs the changed program.` (specification 34 §11.3). A controller without a program and
+  without a device of its own has nothing to replace, so its first Download asks nothing. One
+  without a program that has devices, which its `fleet.topology` tells, asks `Download project
+  <project> to <target>? It replaces the devices that are set up there.` While editors of the
+  project hold unsaved changes, both add
+  `<n> files have unsaved changes; the saved files are built.` (`1 file has …` for one), and the
+  first Download asks `Download project <project> to <target>?` with that sentence. When a password
+  of the project's devices would leave this computer without encryption, the Download adds `The
+  password of <devices> goes to <target> without encryption, and whoever can read the network can
+  read it.` and asks also where it would ask nothing else. Then the language server builds the saved
+  project with the extension's `trust-runtime` for the platform that the target's `status` reports
+  (the rule of the web IDE's deployment, specification 11), reads the target again, and sends the
+  build once; a cancelled confirmation, a failed build, which names its first error, and a target
+  that changed during the build send nothing. The comparison includes the install sequence and
+  complete program SHA-256 from `program.active`, both for a connected controller and for Online
+  Change on a running managed controller. For a Download it also includes what the question says of
+  the devices and their passwords, so that a password which was added since then is asked about
+  first. A plain project folder always reports sequence zero, so the sequence alone cannot identify
+  its program. A Download is verified with `program.active` and leaves the program stopped; its
+  message is `Downloaded. Start runs it.` A runtime with a program store installs an applied Online
+  Change (specification 34 §11.3), and the message says
+  `The changed program runs, and stays after a restart.` A runtime that holds the change in memory,
+  such as a chip, says so: `The changed program runs. After a Stop, Start runs the program from
+  before the change.`; and one whose store refused the program names its reason: `The changed
+  program runs, but the runtime could not keep it: <reason>. After a Stop, Start runs the program
+  from before the change.` A Download brings the project's devices along: the I/O drivers with the
+  program's record, and the clients of other controllers and servers with it (specification 34
+  §11.2, "A computer takes the project's clients"). The addresses that the program may reach go
+  along too. A chip has no such client, so nothing of them is sent to it. What the runtime could not
+  take is named in the same message, with the devices by their names and what to do: `Packing runs
+  an older truST, which did not take Oven and Press. Update truST there, then download again.`;
+  `This chip reaches no Siemens S7 PLC, so the program runs without Oven.` Where the project has no
+  such device and only its allowed addresses were not taken, the message names those: `Packing runs
+  an older truST, which did not take the addresses that its program may reach. Update truST there,
+  then download again.` An Online Change changes the program alone. A failed Download or Online
+  Change names the runtime's refusal (`Online Change failed: <reason>`) and frees its upload; a
+  failed Online Change keeps the program that runs, and the extension never falls back to Stop and
+  Download.
 - `Debug` attaches a debug session to the running, paused or faulted program, through the
   connection; `End Debug` ends that session and keeps the connection and the program's state.
   With VS Code's default settings, the editor gutter and Toggle Breakpoint (F9) set and clear

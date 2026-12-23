@@ -2703,7 +2703,7 @@ suite("VIS — visual editors follow the shared Run + Live Values model", () => 
     );
   });
 
-  test("visual editors reserve dashed strokes for product draft semantics", () => {
+  test("visual editors draw no dashed strokes", () => {
     const editorFiles = [
       "statechart/webview/StateNode.tsx",
       "ladder/webview/LadderEditor.tsx",
@@ -2722,8 +2722,8 @@ suite("VIS — visual editors follow the shared Run + Live Values model", () => 
     );
 
     assert.ok(
-      readSrc("devicesPanel/webview/canvas/canvas.css").includes("dashed"),
-      "Devices & Connections must keep dashed treatment for draft/unproven topology"
+      !/dash|dotted/.test(readSrc("devicesPanel/webview/canvas/canvas.css")),
+      "Devices & Connections draws every line and border the same; how a device is stands on its card"
     );
   });
 

@@ -32,6 +32,31 @@ fn output_point(fields: &str) -> Result<ModbusTcpParams, ParamsError> {
     ))
 }
 
+/// `name` is the program's variable at the point's place, which its declaration binds: the driver takes
+/// it and exchanges the same bytes with and without it. A name that is no text, and a blank one, are
+/// refused at their field. Catches a chip that refuses a project whose values have names, and a name that
+/// moves the value.
+#[test]
+fn a_point_takes_the_name_of_its_variable() {
+    let place = r#""image_offset":4,"address":7"#;
+    let named = input_point(&format!(r#"{place},"name":"Level""#));
+    assert_eq!(named, input_point(place));
+    assert_eq!(
+        named.expect("a named point").input_points[0].image_offset,
+        4
+    );
+    for name in ["7", "\"  \"", "true"] {
+        assert_eq!(
+            output_point(&format!(r#"{place},"name":{name}"#)),
+            refused(
+                "output_points[0].name",
+                "must be the name of a variable of the program"
+            ),
+            "{name}"
+        );
+    }
+}
+
 /// Each type and its aliases, in any case ("`boolean`, `word`, `int`, `dword`, `dint`, and `real`
 /// and explicit-width aliases select the same type case-insensitively"), and the computer's `coil`
 /// and `float`, with the registers and the image bytes the type takes; `f64` is no type. Catches an
@@ -249,7 +274,7 @@ fn a_point_key_that_breaks_its_rule_is_refused() {
         refused(
             "input_points[0].length",
             "unknown key; a point takes address, byte_order, data_type, function, image_bit, \
-             image_offset, offset, scale and word_order"
+             image_offset, name, offset, scale and word_order"
         )
     );
     for (word, order) in [
@@ -287,7 +312,6 @@ fn a_point_key_that_breaks_its_rule_is_refused() {
 /// the last address refused.
 #[test]
 fn points_of_one_list_do_not_share_an_address_of_one_table() {
-    let rule = "duplicate or overlapping Modbus address ranges are refused";
     assert_eq!(
         input_point(concat!(
             r#""image_offset":0,"address":10,"function":"holding","data_type":"u32"},"#,
@@ -295,7 +319,18 @@ fn points_of_one_list_do_not_share_an_address_of_one_table() {
         )),
         refused(
             "input_points[1].address",
-            &format!("holding register 11 overlaps holding registers 10 and 11 of input_points[0]; {rule}")
+            "holding register 11 overlaps holding registers 10 and 11 of input_points[0]"
+        )
+    );
+    // The user knows the other value by its name.
+    assert_eq!(
+        input_point(concat!(
+            r#""image_offset":0,"address":10,"name":"Level"},"#,
+            r#"{"image_offset":4,"address":10,"name":"Speed""#
+        )),
+        refused(
+            "input_points[1].address",
+            "input register 10 overlaps input register 10 of Level"
         )
     );
     assert_eq!(
@@ -305,7 +340,7 @@ fn points_of_one_list_do_not_share_an_address_of_one_table() {
         )),
         refused(
             "output_points[1].address",
-            &format!("coil 7 overlaps coil 7 of output_points[0]; {rule}")
+            "coil 7 overlaps coil 7 of output_points[0]"
         )
     );
     assert!(input_point(concat!(
@@ -331,7 +366,6 @@ fn points_of_one_list_do_not_share_an_address_of_one_table() {
 /// write one byte over each other, and bits of one byte refused as an overlap.
 #[test]
 fn points_of_one_list_do_not_share_a_bit_of_the_image() {
-    let rule = "overlapping process-image ranges are refused";
     assert_eq!(
         input_point(concat!(
             r#""image_offset":0,"address":0,"data_type":"u32"},"#,
@@ -339,7 +373,7 @@ fn points_of_one_list_do_not_share_a_bit_of_the_image() {
         )),
         refused(
             "input_points[1].image_offset",
-            &format!("%IW2 overlaps %ID0 of input_points[0]; {rule}")
+            "%IW2 overlaps %ID0 of input_points[0]"
         )
     );
     let coils = concat!(
@@ -354,7 +388,7 @@ fn points_of_one_list_do_not_share_a_bit_of_the_image() {
         )),
         refused(
             "output_points[1].image_offset",
-            &format!("%QX3.2 overlaps %QX3.2 of output_points[0]; {rule}")
+            "%QX3.2 overlaps %QX3.2 of output_points[0]"
         )
     );
     let both = ModbusTcpParams::from_json(concat!(

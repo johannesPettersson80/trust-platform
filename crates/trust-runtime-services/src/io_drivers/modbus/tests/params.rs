@@ -46,7 +46,28 @@ fn an_address_alone_takes_the_computer_defaults() {
             output_function: OutputFunction::MultipleRegisters,
             input_points: vec![],
             output_points: vec![],
+            whole_input: true,
+            whole_output: true,
         })
+    );
+}
+
+/// A list that is there and empty is a direction that the driver does not exchange ("an explicit
+/// `input_points = []` or `output_points = []` exchanges nothing in that direction"), and a table without
+/// the list exchanges the whole image. Both lists there and empty leave nothing to do, which is refused.
+/// Catches an empty list read as the whole image, with which a device that the program only reads gets
+/// every output of the program written to it.
+#[test]
+fn an_empty_list_is_a_direction_without_values() {
+    let reads = r#""input_points":[{"image_offset":0,"address":0}],"output_points":[]"#;
+    let params = server_with(reads).expect("a device that is only read");
+    assert_eq!((params.whole_input, params.whole_output), (false, false));
+    assert_eq!(params.output_points, vec![]);
+    let writes = server_with(r#""input_points":[]"#).expect("a device that is only written");
+    assert_eq!((writes.whole_input, writes.whole_output), (false, true));
+    assert_eq!(
+        server_with(r#""input_points":[],"output_points":[]"#),
+        refused("input_points", "the device has no value to read or write")
     );
 }
 
@@ -99,6 +120,8 @@ fn a_full_table_reads_into_its_values() {
                 byte_order: Endian::Big,
                 word_order: Endian::Big,
             }],
+            whole_input: false,
+            whole_output: false,
         })
     );
 }

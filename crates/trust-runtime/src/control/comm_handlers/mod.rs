@@ -9,6 +9,7 @@ use crate::scheduler::ResourceCommand;
 use super::{ControlResponse, ControlState};
 
 mod apply;
+pub(crate) use apply::replace_files;
 pub use apply::{
     allow_address, restore_project_client_logins, with_declarations, write_project_files,
 };

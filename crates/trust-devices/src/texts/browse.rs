@@ -1,6 +1,14 @@
 //! The words of the choice of a device's variables (specification 25 §5.4 and §11.2): what the pane
 //! is for, what saving will do and did, and what helps when a device cannot be read.
 
+pub use super::buttons::{
+    CHOOSE_VARIABLES, CLOSE, CREATE_ROUTE, READ, READ_AGAIN, SAVE, SAVE_CERTIFICATE,
+    SETTINGS as OPEN_SETTINGS, SHOW_IN_PROGRAM, SIGN_IN, TRUST_SERVER,
+};
+
+/// What stands in the place of the variables while they are read.
+pub const READING: &str = "Reading…";
+
 use crate::view::types::BrowseKind;
 
 // ---- the pane ----
@@ -8,9 +16,10 @@ use crate::view::types::BrowseKind;
 #[must_use]
 pub fn title(kind: BrowseKind) -> &'static str {
     match kind {
-        BrowseKind::Nodes | BrowseKind::AdsTags => "Choose variables",
-        BrowseKind::Channels => "Choose channels",
-        BrowseKind::Expose => "Choose what to publish",
+        BrowseKind::Channels => super::buttons::CHOOSE_CHANNELS,
+        BrowseKind::Nodes | BrowseKind::AdsTags | BrowseKind::Expose => {
+            super::buttons::CHOOSE_VARIABLES
+        }
     }
 }
 
@@ -21,10 +30,17 @@ pub fn hint(kind: BrowseKind) -> &'static str {
         BrowseKind::Nodes | BrowseKind::AdsTags => {
             "Tick what the program should use. truST declares each one as a variable of the program."
         }
-        BrowseKind::Channels => "Tick the channels that the program uses.",
+        BrowseKind::Channels => {
+            "Tick the channels that the program uses. truST declares each one as a variable of the program."
+        }
         BrowseKind::Expose => "Tick the variables of the program that others may read.",
     }
 }
+
+/// What the bus does whatever is ticked.
+pub const EVERY_CHANNEL: &str =
+    "The bus still reads every input and switches every output. An output that the \
+                                 program does not use stays off.";
 
 /// While the device is being read.
 #[must_use]
@@ -47,7 +63,7 @@ pub fn nothing_offered(kind: BrowseKind) -> &'static str {
     match kind {
         BrowseKind::Nodes | BrowseKind::AdsTags => "It has no variables that truST can read.",
         BrowseKind::Channels => {
-            "No channels yet. Add the modules of the bus in its settings, then choose their channels."
+            "No channels yet. Add the terminals of the bus in its settings, then choose their channels."
         }
         BrowseKind::Expose => {
             "The program has no global variables yet. Declare one in VAR_GLOBAL to publish it."
@@ -68,10 +84,17 @@ pub const NOTHING_FOUND: &str = "Nothing matches.";
 pub const NOTHING_FOUND_YET: &str =
     "Nothing matches in the groups that were read. Open the others to look there too.";
 pub const MORE_MATCHES: &str = "There are more. Type more of the name to find yours.";
-pub const CLOSE: &str = "Close";
-pub const READ_AGAIN: &str = "Read again";
 /// A reading that a defect of truST ended.
 pub const NOT_READ: &str = "truST could not read it to the end.";
+/// The channel with the `number` that is printed on its terminal, which is a `model` at `place` on the bus.
+#[must_use]
+pub fn channel(number: u32, model: Option<&str>, place: &str) -> String {
+    let of = model
+        .map(|model| format!(" of {model}"))
+        .unwrap_or_default();
+    format!("Channel {number}{of} at place {place}")
+}
+
 /// The accessible name of a tick box.
 #[must_use]
 pub fn use_this(path: &str) -> String {
@@ -82,12 +105,21 @@ pub fn use_this(path: &str) -> String {
 #[must_use]
 pub fn writable(kind: BrowseKind) -> &'static str {
     if kind == BrowseKind::Expose {
-        "Others may change them too"
+        "Others may also write them"
     } else {
-        "The program may change them"
+        "The program may also write them"
     }
 }
-pub const WRITABLE_HELP: &str = "For the variables that you tick now.";
+
+/// What the switch does.
+#[must_use]
+pub fn writable_help(kind: BrowseKind) -> &'static str {
+    if kind == BrowseKind::Expose {
+        "Without it, others only read the variables that you tick from now on."
+    } else {
+        "Without it, the program only reads the variables that you tick from now on."
+    }
+}
 /// A published variable that the others may change too, beside its type.
 pub const CAN_BE_CHANGED: &str = "Can be changed";
 /// A variable that its device lets nobody write. That one can be written goes without saying.
@@ -118,54 +150,49 @@ pub fn published_by(rule: &str) -> String {
 
 // ---- saving ----
 
-pub const SAVE: &str = "Save";
 pub const NOTHING_CHANGED: &str = "Tick something to use it, or untick it to stop using it.";
 
-/// The texts of the button for one and for several entries, where `{count}` stands for the number.
+/// What a save does, beside its button, for one and for several entries, where `{count}` stands for
+/// the number.
 #[must_use]
 pub fn add(kind: BrowseKind) -> [String; 2] {
     let (verb, one, many) = match kind {
-        BrowseKind::Nodes | BrowseKind::AdsTags => ("Add", "variable", "variables"),
-        BrowseKind::Channels => ("Add", "channel", "channels"),
-        BrowseKind::Expose => ("Publish", "variable", "variables"),
+        BrowseKind::Nodes | BrowseKind::AdsTags => ("Adds", "variable", "variables"),
+        BrowseKind::Channels => ("Adds", "channel", "channels"),
+        BrowseKind::Expose => ("Publishes", "variable", "variables"),
     };
     [
-        format!("{verb} 1 {one}"),
-        format!("{verb} {{count}} {many}"),
+        format!("{verb} 1 {one}."),
+        format!("{verb} {{count}} {many}."),
     ]
 }
 
 #[must_use]
 pub fn remove(kind: BrowseKind) -> [String; 2] {
     let (verb, one, many) = match kind {
-        BrowseKind::Nodes | BrowseKind::AdsTags => ("Remove", "variable", "variables"),
-        BrowseKind::Channels => ("Remove", "channel", "channels"),
-        BrowseKind::Expose => ("Stop publishing", "variable", "variables"),
+        BrowseKind::Nodes | BrowseKind::AdsTags => ("Removes", "variable", "variables"),
+        BrowseKind::Channels => ("Removes", "channel", "channels"),
+        BrowseKind::Expose => ("Stops publishing", "variable", "variables"),
     };
     [
-        format!("{verb} 1 {one}"),
-        format!("{verb} {{count}} {many}"),
+        format!("{verb} 1 {one}."),
+        format!("{verb} {{count}} {many}."),
     ]
 }
 
-/// The text of the button that does both, where `{add}` and `{remove}` stand for the numbers.
+/// What a save that does both does, where `{add}` and `{remove}` stand for the numbers.
 #[must_use]
 pub fn both(kind: BrowseKind) -> &'static str {
     if kind == BrowseKind::Expose {
-        "Publish {add}, stop {remove}"
+        "Publishes {add}, stops publishing {remove}."
     } else {
-        "Add {add}, remove {remove}"
+        "Adds {add}, removes {remove}."
     }
 }
 
 /// What a save did.
 #[must_use]
 pub fn saved(kind: BrowseKind, added: &[String], removed: &[String]) -> String {
-    let nouns = if kind == BrowseKind::Channels {
-        "channels"
-    } else {
-        "variables"
-    };
     let mut parts = Vec::new();
     if !added.is_empty() {
         let verb = if kind == BrowseKind::Expose {
@@ -173,10 +200,10 @@ pub fn saved(kind: BrowseKind, added: &[String], removed: &[String]) -> String {
         } else {
             "Added"
         };
-        parts.push(format!("{verb} {}.", listed(added, nouns)));
+        parts.push(format!("{verb} {}.", named(added)));
     }
     if !removed.is_empty() {
-        let what = listed(removed, nouns);
+        let what = named(removed);
         parts.push(if kind == BrowseKind::Expose {
             format!("Stopped publishing {what}.")
         } else {
@@ -186,14 +213,9 @@ pub fn saved(kind: BrowseKind, added: &[String], removed: &[String]) -> String {
     parts.join(" ")
 }
 
-/// Up to three names, or how many there are.
-fn listed(names: &[String], nouns: &str) -> String {
-    match names {
-        [one] => one.clone(),
-        [one, two] => format!("{one} and {two}"),
-        [one, two, three] => format!("{one}, {two} and {three}"),
-        many => format!("{} {nouns}", many.len()),
-    }
+fn named(names: &[String]) -> String {
+    let names: Vec<&str> = names.iter().map(String::as_str).collect();
+    super::listed(&names)
 }
 
 /// Variables without a device that the program still uses.
@@ -206,11 +228,9 @@ pub fn still_used(names: &[String]) -> String {
     };
     format!(
         "The program still uses {}, so {stays} declared without a device.",
-        listed(names, "of them")
+        named(names)
     )
 }
-
-pub const SHOW_IN_PROGRAM: &str = "Show in the program";
 
 #[must_use]
 pub fn not_saved(reason: &str) -> String {
@@ -222,23 +242,10 @@ pub fn not_saved(reason: &str) -> String {
 pub fn last_variable(device: &str) -> String {
     format!("{device} needs at least one variable. To stop using it, remove it from the project.")
 }
-#[must_use]
-pub fn remove_device(device: &str) -> String {
-    format!("Remove {device}")
-}
 
 pub const WAIT_FOR_RESULTS: &str = "Wait until the device was read.";
 pub const NO_BUS: &str = "Add the EtherCAT bus first, then choose its channels.";
 pub const NO_SERVER_YET: &str = "Add the server first, then choose what it publishes.";
-
-/// The program and its variables are elsewhere.
-#[must_use]
-pub fn project_elsewhere(runtime: &str) -> String {
-    format!(
-        "The program of {runtime} is not on this computer. Open its project here to choose its \
-         variables."
-    )
-}
 
 // ---- a device that cannot be read ----
 
@@ -256,7 +263,7 @@ pub fn connection_not_shown(connection: &str) -> String {
 pub fn runtime_did_not_answer(runtime: &str) -> String {
     format!(
         "{} reads the device from where it runs, and it does not answer.",
-        super::spoken_first(runtime)
+        super::subject(runtime)
     )
 }
 pub const NO_PROJECT: &str = "Open a project folder first.";
@@ -269,8 +276,6 @@ pub fn not_browsable(protocol: &str) -> String {
 }
 /// Why the choice cannot be opened: the runtime that reads the device does not answer.
 pub const NOT_BROWSED: &str = "Connect the runtime first: it reads the device from where it runs.";
-/// Where the login of a device in the project is.
-pub const OPEN_SETTINGS: &str = "Settings";
 
 /// An error with its title, what helps, and whether the settings of the device are the place.
 #[must_use]
@@ -326,7 +331,6 @@ pub fn problem(code: &str, device: &str) -> Option<(String, &'static str)> {
 pub fn certificate(sum: &str) -> String {
     format!("Its certificate: {}", super::story::fingerprint(sum))
 }
-pub const TRUST_SERVER: &str = "Trust this server";
 /// What lets truST into a server that does not know its certificate, by the name and the
 /// thumbprint that the server's list shows.
 #[must_use]
@@ -337,10 +341,8 @@ pub fn let_trust_in(name: &str, thumbprint: &str) -> String {
         super::story::fingerprint(thumbprint)
     )
 }
-pub const SAVE_CERTIFICATE: &str = "Save the certificate";
 /// The name that the saved certificate suggests.
 pub const CERTIFICATE_FILE: &str = "trust-opcua-client.der";
-pub const SIGN_IN: &str = "Sign in";
 pub const LOGIN_INCOMPLETE: &str = "Enter the user name and the password.";
 pub const LOGIN_REFUSED: &str = "It did not take this login. Check the user name and the password.";
 pub const USER_NAME: &str = "User name";
@@ -371,7 +373,21 @@ pub fn by_address(protocol: &str) -> (&'static str, &'static str) {
 }
 pub const ADDRESS: &str = "Address";
 pub const ENTER_ADDRESS: &str = "Enter the address.";
-pub const CHOOSE_VARIABLES: &str = "Choose variables";
+/// What a `TwinCAT` controller is known by among others, which it tells itself unless something is in between.
+pub const NET_ID: &str = "AMS Net ID";
+pub const NET_ID_EXAMPLE: &str = "5.23.91.12.1.1";
+pub const NET_ID_HELP: &str =
+    "The controller tells it by itself. Enter it only when it does not: on the \
+controller, the TwinCAT symbol in the task bar shows it under About TwinCAT.";
+/// A controller did not answer when it was asked for it.
+pub const ENTER_NET_ID: &str =
+    "If the address is right, the controller does not tell its AMS Net ID. Enter it here.";
+pub const NET_ID_FORM: &str =
+    "An AMS Net ID is six numbers with dots between them, such as 5.23.91.12.1.1.";
+/// Why a question comes before the first variables of a controller on another computer.
+pub const ADS_IS_OPEN: &str =
+    "The protocol of TwinCAT has no encryption. Others on the network can read \
+and change these values.";
 #[must_use]
 pub fn no_server(protocol: &str, address: &str) -> String {
     let what = if protocol == "ads" {
@@ -406,25 +422,37 @@ pub fn count(count: usize) -> String {
         format!("{count} variables")
     }
 }
-pub const READING: &str = "Reading…";
-#[must_use]
-pub fn read_port(port: u16) -> String {
-    format!("Read port {port}")
-}
 pub const ANOTHER_PORT: &str = "Another port";
 pub const PORT: &str = "ADS port";
-pub const READ: &str = "Read";
 pub const PORT_HELP: &str = "Each port of a TwinCAT controller has variables of its own.";
 pub const ADS_PORT_RANGE: &str = "A port is a whole number from 1 to 65535.";
 /// The name of a controller that says none.
 pub const ADS_DEVICE: &str = "TwinCAT";
 
-pub const ROUTE_TITLE: &str = "The controller does not know this computer yet";
+/// A controller that has no route to the computer that runs the program of `runtime`.
+#[must_use]
+pub fn no_route(runtime: &str) -> String {
+    format!("The controller does not know {} yet", computer_of(runtime))
+}
+/// The computer that runs the program of `runtime`: this one for the simulator, and where there is none yet.
+#[must_use]
+pub fn computer_of(runtime: &str) -> String {
+    if runtime.is_empty() || runtime == super::graph::SIMULATOR {
+        "this computer".to_owned()
+    } else {
+        format!("the computer of {}", super::spoken(runtime))
+    }
+}
+/// The controller itself, among the two ends of a route.
+pub const CONTROLLER: &str = "The controller";
 pub const ROUTE_HELP: &str = "A TwinCAT controller answers only computers that it has a route to. \
 Sign in as its administrator once, and truST creates the route.";
 pub const ADMINISTRATOR: &str = "Administrator";
-pub const CREATE_ROUTE: &str = "Create route";
-pub const ROUTE_CREATED: &str = "The controller knows this computer now.";
+/// The route to the computer of `runtime` is there.
+#[must_use]
+pub fn route_created(runtime: &str) -> String {
+    format!("The controller knows {} now.", computer_of(runtime))
+}
 pub const ROUTE_NEEDS_LOGIN: &str = "Enter the login of the controller's administrator.";
 pub const ROUTE_NEEDS_TARGET: &str = "Read the port again first, then create the route.";
 pub const ROUTE_BY_HAND: &str = "Create it on the controller instead";
@@ -432,8 +460,8 @@ pub const ROUTE_BY_HAND: &str = "Create it on the controller instead";
 #[must_use]
 pub fn copy_route(kind: &str) -> Option<&'static str> {
     match kind {
-        "powershell" => Some("Copy the PowerShell script"),
-        "static_routes_xml" => Some("Copy the entry for StaticRoutes.xml"),
+        "powershell" => Some(super::buttons::COPY_SCRIPT),
+        "static_routes_xml" => Some(super::buttons::COPY_ROUTE_ENTRY),
         _ => None,
     }
 }

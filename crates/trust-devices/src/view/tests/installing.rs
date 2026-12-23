@@ -57,7 +57,7 @@ fn a_chip_that_gets_trust_stands_on_the_canvas() {
     );
     let chip = computer_headed(&view, "line-3");
     assert_eq!(chip.kind, ComputerKind::Chip);
-    assert_eq!(chip.caption, "ESP32-C6 · USB, /dev/ttyACM0");
+    assert_eq!(chip.caption, ["USB cable", "ESP32-C6"]);
     assert_eq!(
         (chip.reachability.word.as_str(), chip.reachability.live),
         ("Installing truST", true)
@@ -66,12 +66,28 @@ fn a_chip_that_gets_trust_stands_on_the_canvas() {
         chip.inspector.about.as_deref(),
         Some("Installing truST on the ESP32-C6")
     );
-    assert!(chip.slot.is_none() && chip.runtimes.is_empty());
+    assert!(chip.runtimes.is_empty());
+    let vacancy = chip.vacancy.as_ref().expect("the place of its runtime");
+    assert_eq!(
+        (vacancy.state.word.as_str(), vacancy.text.as_deref()),
+        ("Installing truST", Some("Installing truST on the ESP32-C6"))
+    );
+    assert_eq!((chip.add.enabled, &vacancy.next), (false, &None));
+    // Its panel says where and what it is, as that of every other computer does.
+    let facts: Vec<_> = (chip.inspector.sections.iter())
+        .flat_map(|section| &section.rows)
+        .map(|row| (row.label.as_str(), row.value.as_str()))
+        .collect();
+    let place = format!("USB, {PORT}");
+    assert_eq!(facts, [("Address", place.as_str()), ("Board", "ESP32-C6")]);
+    assert_eq!(chip.inspector.primary, std::slice::from_ref(&chip.add));
 
     let nameless = canvas(None, "", None, Vec::new());
+    let chip = computer_headed(&nameless, "ESP32-C6");
     assert_eq!(
-        computer_headed(&nameless, "ESP32-C6").caption,
-        "USB, /dev/ttyACM0"
+        chip.caption,
+        ["USB cable", "Chip"],
+        "its name is the model already"
     );
 }
 
@@ -102,6 +118,11 @@ fn a_chip_with_a_runtime_is_not_drawn_twice() {
     assert_eq!(chips.len(), 1);
     assert_eq!(chips[0].reachability.word, "Installing truST");
     assert_eq!(chips[0].runtimes.len(), 1);
+    assert_eq!(
+        chips[0].runtimes[0].state.word, "Installing truST",
+        "it is this runtime that truST puts there anew"
+    );
+    assert_eq!(chips[0].vacancy, None);
 }
 
 /// A failure stays with its reason, and the next try knows what was typed. Catches a reason that only
@@ -119,8 +140,12 @@ fn a_failed_installation_can_be_tried_again() {
     };
     assert_eq!(
         (again.label.as_str(), remove.label.as_str()),
-        ("Try again", "Remove")
+        ("Try again", "Remove from the canvas")
     );
+    let vacancy = chip.vacancy.as_ref().expect("the place of its runtime");
+    assert_eq!(vacancy.state.word, "Not installed");
+    assert_eq!(vacancy.text.as_deref(), Some(why));
+    assert_eq!(vacancy.next.as_ref(), Some(again));
     assert_eq!(
         again.op,
         Op::Rust {

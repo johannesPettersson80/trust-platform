@@ -34,7 +34,7 @@ pub(crate) fn act(session: &Session, request: &ActRequest, control: &str) -> Act
         return super::error(&pane, form_texts::NO_RUNTIME);
     };
     let Some(runtime) = session.runtime(&id) else {
-        return super::error(&pane, &form_texts::runtime_not_shown(&id));
+        return super::error(&pane, form_texts::RUNTIME_NOT_SHOWN);
     };
     let Some(endpoint) = runtime
         .control_endpoint
@@ -80,13 +80,8 @@ pub(crate) fn act(session: &Session, request: &ActRequest, control: &str) -> Act
         return super::error(&pane, reason);
     };
     match client.request(sent.kind, sent.params.clone()) {
-        Ok(_) => super::reply(
-            true,
-            Some(super::notice(Tone::Ok, &pane, texts::done(control.id))),
-            Vec::new(),
-            false,
-            Refresh::Now,
-        ),
+        // The card says that the program starts, and then that it runs.
+        Ok(_) => super::reply(true, None, Vec::new(), false, Refresh::Now),
         Err(ControlError::Refused { error, .. }) => read_again(&pane, &texts::refused(&error)),
         Err(_) => read_again(&pane, texts::NO_ANSWER),
     }

@@ -2,6 +2,7 @@
 //! TARGET-02), against a chip that a thread plays over TCP.
 
 use serde_json::{json, Value};
+use trust_devices::in_use::InUse;
 use trust_devices::settings::{SettingsOwner, SettingsScope};
 use trust_devices::view::types::{Action, Emphasis, Op, UiOp};
 use trust_test_support::fake_chip::{ChipState, FakeChip};
@@ -30,7 +31,7 @@ fn ask(chip: &FakeChip, mut body: Value) -> Value {
     let model = "ESP32-C6".to_owned();
     let restart = Action {
         id: "restart".to_owned(),
-        label: "Restart the chip".to_owned(),
+        label: "Restart".to_owned(),
         enabled: true,
         reason: None,
         emphasis: Emphasis::Primary,
@@ -41,15 +42,18 @@ fn ask(chip: &FakeChip, mut body: Value) -> Value {
         owner: SettingsOwner::Chip {
             endpoint: chip.endpoint(),
             model: model.clone(),
+            runtime: "Conveyor node".to_owned(),
         },
         title: model.clone(),
         folder: std::path::PathBuf::new(),
         catalog: None,
         simulator: false,
-        effect: "The chip uses a saved change after it restarts.".to_owned(),
-        next: Some(restart),
+        in_use: InUse::Always(
+            "The chip uses a saved change after it restarts.".to_owned(),
+            Some(restart),
+        ),
     };
-    match perform(&request, &scope, &chip.endpoint(), &model) {
+    match perform(&request, &scope) {
         Ok(answer) => serde_json::to_value(answer).expect("an answer"),
         Err(message) => json!({ "error": message }),
     }
@@ -109,11 +113,12 @@ fn a_chip_shows_what_it_keeps() {
         !text.contains("secret words") && !text.contains(TOKEN),
         "{text}"
     );
-    assert_eq!(
-        shown["asks"]["text"],
-        "The ESP32-C6 restarts to use the new settings. Its program stops for about 5 seconds and \
-         then starts again."
+    let address = chip.endpoint().replace("tcp://", "");
+    let question = format!(
+        "The ESP32-C6 at {address} restarts to use the new settings. The program of the runtime \
+         Conveyor node stops for about 5 seconds and then starts again."
     );
+    assert_eq!(shown["asks"]["text"], question.as_str());
 }
 
 /// A save on a running chip restarts it with the new name, and it is in its network still. Catches a
@@ -146,6 +151,10 @@ fn a_save_restarts_a_chip_that_runs() {
         "{saved}"
     );
     assert_eq!(saved["next"], Value::Null, "it restarted already");
+    assert_eq!(
+        saved["effect"],
+        "The chip restarts now and uses your changes in a few seconds."
+    );
     {
         let state = chip.state();
         assert_eq!(
@@ -191,7 +200,11 @@ fn a_save_leaves_a_stopped_chip_stopped() {
     assert_eq!(shown["asks"], Value::Null, "nothing stops");
     let saved = change(&chip, "save", &shown, &[("device.name", "value", "line-4")]);
     assert_eq!(saved["saved"], true);
-    assert_eq!(saved["next"][0]["label"], "Restart the chip");
+    assert_eq!(saved["next"][0]["label"], "Restart");
+    assert_eq!(
+        saved["effect"],
+        "The chip uses a saved change after it restarts."
+    );
     assert!(!chip.state().running);
 }
 

@@ -8,9 +8,9 @@ use trust_runtime::control::allow_address;
 
 use super::write;
 use super::{error, notice_line, pane, payload_text, reply};
+use crate::in_use::{Change, InUse};
 use crate::request::ActRequest;
 use crate::session::Session;
-use crate::settings;
 use crate::texts::forms;
 use crate::texts::story as texts;
 use crate::view::types::{ActReply, Refresh, Tone};
@@ -36,7 +36,7 @@ pub(super) fn allow(session: &Session, request: &ActRequest) -> ActReply {
     let (detail, next) = match running {
         Some(Ok(())) => (texts::tries_again(&runtime.name), None),
         // What the running program did not take, it reads with its next start.
-        Some(Err(_)) | None => settings::in_use(runtime, None),
+        Some(Err(_)) | None => InUse::of(runtime).says(&Change::of("tcp"), false),
     };
     let mut notice = notice_line(Tone::Ok, &pane, texts::ALLOWED, Some(detail));
     notice.actions.extend(next);

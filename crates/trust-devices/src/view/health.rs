@@ -1,11 +1,9 @@
 //! The health rules of the graph (specification 25 §5.2, §5.3 and §5.5): how a runtime's health
-//! rolls up from its own and its connections' health words, which words read as not proven
-//! (dashed and never green), which need attention, a computer's reachability, and the product
-//! words of every health and connector word. The tone that goes with a word is decided here too.
+//! rolls up from its own and its connections' health words, which words need attention, a computer's
+//! reachability, and the product words of every health and connector word. The tone that goes with a
+//! word is decided here too: only what is proven is green.
 
-use trust_runtime::connectors::{ConnectorHealth, ConnectorState, DiscoveryConfidence};
-
-use super::types::{Look, Mark, Pill, Tone};
+use super::types::{Mark, Pill, Tone};
 use crate::texts::computers as computer_texts;
 use crate::texts::graph as texts;
 use crate::texts::states;
@@ -40,17 +38,6 @@ impl Health {
             Self::Degraded => Tone::Warning,
             Self::Connected | Self::Simulate => Tone::Ok,
             Self::Stopped | Self::Pending | Self::Unknown => Tone::Neutral,
-        }
-    }
-
-    /// Whether a card of this health is drawn dashed: its state is not proven.
-    #[must_use]
-    pub fn look(self) -> Look {
-        match self {
-            Self::Pending | Self::Unknown => Look::Pending,
-            Self::Error | Self::Degraded | Self::Connected | Self::Simulate | Self::Stopped => {
-                Look::Normal
-            }
         }
     }
 
@@ -115,27 +102,6 @@ pub fn runtime_rollup<'a>(own: &str, endpoints: impl IntoIterator<Item = &'a str
 
 fn normalized(word: &str) -> String {
     word.trim().to_ascii_lowercase()
-}
-
-/// The words of a configuration or state that nothing has proven yet: drawn dashed and never
-/// green (specification 25 §5.3 and §5.5).
-const NOT_PROVEN: [&str; 6] = [
-    "pending",
-    "not_configured",
-    "not_in_build",
-    "configured_policy",
-    "unknown",
-    "disabled",
-];
-
-/// How an item with the health word `word` is drawn.
-#[must_use]
-pub fn look_of(word: &str) -> Look {
-    if NOT_PROVEN.contains(&normalized(word).as_str()) {
-        Look::Pending
-    } else {
-        Look::Normal
-    }
 }
 
 /// The tone of a health word: green only for `connected`.
@@ -231,44 +197,6 @@ pub fn reachability_pill(health: &str) -> Pill {
     }
 }
 
-/// The product word of a connector's lifecycle state (specification 25 §5.5).
-#[must_use]
-pub fn connector_state_word(state: ConnectorState) -> &'static str {
-    match state {
-        ConnectorState::Ready => texts::CONNECTOR_READY,
-        ConnectorState::Configured => texts::CONNECTOR_CONFIGURED,
-        ConnectorState::Starting => texts::CONNECTOR_STARTING,
-        ConnectorState::Reconnecting => texts::CONNECTOR_RECONNECTING,
-        ConnectorState::Degraded | ConnectorState::Stale | ConnectorState::NotReady => {
-            texts::NEEDS_ATTENTION
-        }
-        ConnectorState::Faulted => texts::FAULT,
-        ConnectorState::Disabled => texts::CONNECTOR_DISABLED,
-    }
-}
-
-/// The product word of a connector's health (specification 25 §5.5).
-#[must_use]
-pub fn connector_health_word(health: ConnectorHealth) -> &'static str {
-    match health {
-        ConnectorHealth::Ok => texts::HEALTH_OK,
-        ConnectorHealth::Degraded => texts::HEALTH_DEGRADED,
-        ConnectorHealth::Faulted => texts::FAULT,
-        ConnectorHealth::Unknown => texts::HEALTH_UNKNOWN,
-    }
-}
-
-/// The product word of a discovery confidence (specification 25 §5.5).
-#[must_use]
-pub fn confidence_word(confidence: DiscoveryConfidence) -> &'static str {
-    match confidence {
-        DiscoveryConfidence::Confirmed => texts::CONFIDENCE_CONFIRMED,
-        DiscoveryConfidence::Likely => texts::CONFIDENCE_LIKELY,
-        DiscoveryConfidence::PortReachable => texts::CONFIDENCE_PORT_REACHABLE,
-        DiscoveryConfidence::Unavailable => texts::CONFIDENCE_UNAVAILABLE,
-    }
-}
-
 /// The protocols of the advanced integrations: a connection of one is a draft until evidence
 /// arrives.
 const ADVANCED_PROTOCOLS: [&str; 6] = [
@@ -310,9 +238,9 @@ pub fn connection_marks(protocol: &str, role: &str, health: &str) -> Vec<Mark> {
 /// The statuses that prove a link or a mesh peer.
 const PROVEN: [&str; 3] = ["connected", "degraded", "error"];
 
-/// Whether a link or a mesh peer is proven and drawn solid (specification 25 §5.7): only an
-/// established `connected`, `degraded` or `error` status proves it; every other status, an
-/// unknown future one included, fails closed and is drawn dashed.
+/// Whether the status of a link says how its device is (specification 25 §5.7): only an established
+/// `connected`, `degraded` or `error` status does; every other status, an unknown future one
+/// included, proves nothing.
 #[must_use]
 pub fn link_proven(status: &str) -> bool {
     PROVEN.contains(&normalized(status).as_str())

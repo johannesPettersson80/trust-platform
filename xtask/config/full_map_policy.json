@@ -2654,6 +2654,15 @@
         "rationale": "the configuration documents and their hover (specification 14 \u00a76.6.12, specification 25 \u00a712.2): the documents, the key at a position, the hover's layout, the settings of drivers and the settings file's schema, in focused child modules each below 1000 lines; most of its lines are the hover tests, one file per configuration file",
         "review_date": "2026-12-11",
         "split_plan": "move the hover tests of each configuration file into a config_documents::tests child module when a production file approaches 1000 lines"
+      },
+      {
+        "crate_name": "trust-devices",
+        "module_name": "texts",
+        "path": "crates/trust-devices/src/texts",
+        "owner": "trust-devices/texts",
+        "rationale": "Every word that Devices & Connections shows stands in this module (specification 25 section 5.5), so that one thing has one name on every screen. It holds constants and short sentence builders and no rules; the aggregate is the sum of the screens' words, not one implementation.",
+        "review_date": "2026-12-23",
+        "split_plan": "Keep one file for each part of the page: cards, chips, computers, connections, devices, forms, browsing, searching, settings, states, problems and the controller bar. Split a file that approaches 1000 lines by the screen that shows its words; a rule that decides which words are shown stays in the module that owns the decision."
       }
     ],
     "function_size_allowlist": [

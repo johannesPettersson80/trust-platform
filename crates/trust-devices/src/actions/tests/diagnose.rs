@@ -1,4 +1,4 @@
-//! `Diagnose` of a socket block against a scripted runtime (specification 25 §5.13; specification 49
+//! `Test` of a socket block against a scripted runtime (specification 25 §5.13; specification 49
 //! §8 item 4).
 
 use std::time::Instant;
@@ -60,7 +60,7 @@ fn a_diagnosis_lists_what_was_tried_in_the_connections_own_panel() {
         .fix
         .iter()
         .find(|action| action.id == "diagnose")
-        .expect("Diagnose");
+        .expect("Test");
     let crate::view::types::Op::Rust { action, payload } = &button.op else {
         panic!("{button:?}");
     };
@@ -83,16 +83,8 @@ fn a_diagnosis_lists_what_was_tried_in_the_connections_own_panel() {
     assert_eq!(
         steps,
         [
-            (
-                "Name",
-                "scale.local resolves to 10.0.1.7 (3 ms)",
-                Some(Tone::Ok)
-            ),
-            (
-                "Port",
-                "connection refused by 10.0.1.7:4001 (1 ms)",
-                Some(Tone::Error)
-            ),
+            ("Name found", "10.0.1.7", Some(Tone::Ok)),
+            ("Port not open", "", Some(Tone::Error)),
         ]
     );
     let asked = runtime

@@ -125,14 +125,17 @@ fn mdns_info_to_entry(info: &mdns_sd::ResolvedService) -> DiscoveryEntry {
         .get_property_val_str("name")
         .map(str::to_string)
         .unwrap_or_else(|| info.get_fullname().to_string());
+    let addresses: Vec<IpAddr> = info
+        .get_addresses()
+        .iter()
+        .map(|address| address.to_ip_addr())
+        .collect();
+    let control =
+        crate::discovery::announced_control(|key| info.get_property_val_str(key), &addresses);
     DiscoveryEntry {
         id: smol_str::SmolStr::new(id),
         name: smol_str::SmolStr::new(name),
-        addresses: info
-            .get_addresses()
-            .iter()
-            .map(|address| address.to_ip_addr())
-            .collect(),
+        addresses,
         web_port: info
             .get_property_val_str("web_port")
             .and_then(|value| value.parse::<u16>().ok()),
@@ -143,9 +146,7 @@ fn mdns_info_to_entry(info: &mdns_sd::ResolvedService) -> DiscoveryEntry {
         mesh_port: info
             .get_property_val_str("mesh_port")
             .and_then(|value| value.parse::<u16>().ok()),
-        control: info
-            .get_property_val_str("control")
-            .map(smol_str::SmolStr::new),
+        control,
         host_group: info
             .get_property_val_str("host_group")
             .map(str::trim)

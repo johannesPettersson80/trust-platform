@@ -1,9 +1,7 @@
 {
   "id": "can@runtime:local",
   "protocol": "can",
-  "title": "Add CAN",
-  "breadcrumb": "Devices & Connections / Add device or connection",
-  "owner_line": "on Simulator",
+  "title": "CAN",
   "purpose": "Receive and send the messages of the devices on a CAN bus.",
   "runtime": {
     "id": "runtime:local",
@@ -50,7 +48,6 @@
           "id": "bitrate",
           "label": "Bit rate",
           "required": true,
-          "required_mark": " *",
           "kind": "choice",
           "value": 500000,
           "options": [
@@ -103,9 +100,9 @@
           "options": [],
           "help": "Each one copies the data of a message into inputs of your program.",
           "list": {
-            "item_noun": "message",
             "item_title": "Message",
-            "add_label": "Add message",
+            "first_number": 1,
+            "add_label": "Add",
             "empty_text": "No message yet.",
             "can_add": true,
             "item_kind": "object",
@@ -120,6 +117,7 @@
               {
                 "key": "id",
                 "label": "Message ID",
+                "help": "The number of the message on the bus, such as 0x181.",
                 "kind": "number",
                 "required": true,
                 "options": [],
@@ -129,6 +127,7 @@
               {
                 "key": "address",
                 "label": "First input",
+                "help": "The first of the bytes that get the data, such as %IB16.",
                 "kind": "text",
                 "required": true,
                 "options": [],
@@ -138,14 +137,16 @@
               {
                 "key": "length",
                 "label": "Bytes",
+                "help": "How many bytes of data it has, from 0 to 8.",
                 "kind": "number",
-                "required": true,
+                "required": false,
                 "options": [],
                 "alternatives": []
               },
               {
                 "key": "timeout_ms",
                 "label": "Expected within (ms)",
+                "help": "The bus counts as failed when it does not come for this long. Empty never.",
                 "kind": "number",
                 "required": false,
                 "options": [],
@@ -154,7 +155,8 @@
               },
               {
                 "key": "extended",
-                "label": "29-bit ID",
+                "label": "Long ID",
+                "help": "The ID has 29 bits, as J1939 uses it, and not 11.",
                 "kind": "boolean",
                 "required": false,
                 "options": [],
@@ -173,9 +175,9 @@
           "options": [],
           "help": "Each one sends outputs of your program again and again.",
           "list": {
-            "item_noun": "message",
             "item_title": "Message",
-            "add_label": "Add message",
+            "first_number": 1,
+            "add_label": "Add",
             "empty_text": "No message yet.",
             "can_add": true,
             "item_kind": "object",
@@ -190,6 +192,7 @@
               {
                 "key": "id",
                 "label": "Message ID",
+                "help": "The number of the message on the bus, such as 0x181.",
                 "kind": "number",
                 "required": true,
                 "options": [],
@@ -199,6 +202,7 @@
               {
                 "key": "address",
                 "label": "First output",
+                "help": "The first of the bytes that are sent, such as %QB16.",
                 "kind": "text",
                 "required": true,
                 "options": [],
@@ -208,22 +212,25 @@
               {
                 "key": "length",
                 "label": "Bytes",
+                "help": "How many bytes of data it has, from 0 to 8.",
                 "kind": "number",
-                "required": true,
+                "required": false,
                 "options": [],
                 "alternatives": []
               },
               {
                 "key": "period_ms",
                 "label": "Sent every (ms)",
+                "help": "How often the message goes out.",
                 "kind": "number",
-                "required": true,
+                "required": false,
                 "options": [],
                 "alternatives": []
               },
               {
                 "key": "extended",
-                "label": "29-bit ID",
+                "label": "Long ID",
+                "help": "The ID has 29 bits, as J1939 uses it, and not 11.",
                 "kind": "boolean",
                 "required": false,
                 "options": [],
@@ -241,23 +248,18 @@
       "fields": [
         {
           "id": "on_error",
-          "label": "On error",
+          "label": "When it fails",
           "required": true,
-          "required_mark": " *",
           "kind": "choice",
           "value": "fault",
           "options": [
             {
               "value": "fault",
-              "label": "Stop with a fault"
+              "label": "Stop the program"
             },
             {
               "value": "warn",
-              "label": "Go on and warn"
-            },
-            {
-              "value": "ignore",
-              "label": "Go on"
+              "label": "Warn and go on"
             }
           ],
           "help": "What the program does when the bus fails or an expected message does not come.",
@@ -291,7 +293,7 @@
   "buttons": [
     {
       "id": "save",
-      "label": "Add to the Simulator",
+      "label": "Add",
       "enabled": true,
       "emphasis": "primary",
       "op": {
@@ -317,5 +319,5 @@
       }
     }
   ],
-  "note": "It is saved in your project and connects when the Simulator starts."
+  "note": "The Simulator uses a saved change the next time it starts."
 }

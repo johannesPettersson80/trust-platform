@@ -4,11 +4,11 @@ use serde_json::json;
 
 use super::fixtures::{computer_headed, runtime_named};
 use super::peers::{
-    connection, connections, device, endpoint_of, filtered, link_of_protocol, peer_view, plain,
-    searched, topology_of,
+    connection, connections, device, endpoint_of, filtered, peer_view, plain, searched, topology_of,
 };
+use crate::request::ViewOptions;
 use crate::topology::tests::fixtures::fleet_topology;
-use crate::view::types::{MeshBus, Severity, Tone};
+use crate::view::types::{Severity, Tone};
 
 #[test]
 fn search_dims_without_hiding_problems_from_the_rollup() {
@@ -28,7 +28,6 @@ fn search_dims_without_hiding_problems_from_the_rollup() {
     assert!(mqtt.dimmed, "a connection that does not match is dimmed");
     assert_eq!(mqtt.dot, Tone::Warning, "its raw health stays");
     assert!(device(&view, "MQTT broker").dimmed, "so is its counterpart");
-    assert!(link_of_protocol(&view, "MQTT").dimmed, "and its wire");
     let warnings: Vec<_> = view
         .issues
         .groups
@@ -39,14 +38,10 @@ fn search_dims_without_hiding_problems_from_the_rollup() {
         .collect();
     assert_eq!(
         warnings,
-        ["The broker refuses the connection", "One configured peer"],
+        ["The broker refuses the connection", "The mesh does not run"],
         "the search hides no warning"
     );
-    assert_eq!(
-        (view.search.query.as_str(), view.search.matches),
-        ("modbus", 3),
-        "the connection, its runtime and its computer match"
-    );
+    assert_eq!(view.search.query, "modbus");
 }
 
 #[test]
@@ -94,12 +89,8 @@ fn search_covers_signals_and_issues() {
 
     let link = peer_view(fleet_topology(), None, searched("io.toml"));
     assert!(
-        !link_of_protocol(&link, "MQTT").dimmed,
-        "a link's detail matches it"
-    );
-    assert!(
         !connection(&link, "MQTT broker").dimmed,
-        "a matching link lights the connection it leaves"
+        "what the runtime says of a link lights the connection it leaves"
     );
     assert!(
         !device(&link, "MQTT broker").dimmed,
@@ -108,13 +99,11 @@ fn search_covers_signals_and_issues() {
     assert!(connection(&link, "Modbus meter").dimmed);
 
     let empty = peer_view(fleet_topology(), None, searched("  "));
-    assert_eq!(empty.search.matches, 0);
     assert!(
         connections(&empty)
             .iter()
             .all(|connection| !connection.dimmed)
-            && empty.devices.iter().all(|device| !device.dimmed)
-            && empty.links.iter().all(|link| !link.dimmed),
+            && empty.devices.iter().all(|device| !device.dimmed),
         "an empty search dims nothing"
     );
 }
@@ -125,24 +114,11 @@ fn protocol_filter_reports_hidden_problems() {
     assert!(connection(&view, "MQTT broker").hidden);
     assert!(!connection(&view, "Modbus meter").hidden);
     assert!(
-        link_of_protocol(&view, "MQTT").hidden,
-        "the link of a hidden connection is hidden"
-    );
-    assert!(
         device(&view, "MQTT broker").hidden,
-        "a system that only hidden links reach is hidden"
+        "a system that only hidden connections reach is hidden"
     );
-    assert!(!device(&view, "tcp/192.168.77.11:7447").hidden);
+    assert!(!device(&view, "truST runtime").hidden);
     let filter = &view.filter;
-    assert_eq!(
-        (
-            filter.hidden_connections,
-            filter.hidden_attention,
-            filter.hidden_errors,
-            filter.hidden_warnings
-        ),
-        (1, 1, 0, 1)
-    );
     let lines: Vec<_> = filter
         .lines
         .iter()
@@ -153,9 +129,9 @@ fn protocol_filter_reports_hidden_problems() {
         [
             ("1 connection hidden.", Tone::Neutral),
             ("1 hidden item needs attention.", Tone::Warning),
-            ("0 errors · 1 warning", Tone::Warning),
         ]
     );
+    // By their names, as the list shows them: their IDs would put `truST mesh` before `Modbus TCP`.
     let protocols: Vec<_> = filter
         .protocols
         .iter()
@@ -171,9 +147,9 @@ fn protocol_filter_reports_hidden_problems() {
     assert_eq!(
         protocols,
         [
-            ("mesh", "Mesh", 1, false),
             ("modbus_tcp", "Modbus TCP", 1, false),
             ("mqtt", "MQTT", 1, true),
+            ("mesh", "truST mesh", 1, false),
         ]
     );
     assert_eq!(view.summary.text, "1 of 2 runtimes running");
@@ -190,16 +166,27 @@ fn protocol_filter_reports_hidden_problems() {
         .iter()
         .map(|line| line.text.as_str())
         .collect();
-    assert_eq!(lines, ["All protocols are visible."]);
+    assert_eq!(lines, ["Nothing is hidden."]);
 
     let mesh = peer_view(fleet_topology(), None, filtered(&["mesh"]));
-    assert_eq!(
-        mesh.mesh,
-        Vec::<MeshBus>::new(),
-        "a bus without a shown connection is hidden"
-    );
     assert!(
-        device(&mesh, "tcp/192.168.77.11:7447").hidden,
-        "and so is the peer that only it reaches"
+        device(&mesh, "truST runtime").hidden,
+        "a peer is hidden with the mesh that reaches it"
     );
+}
+
+/// Specification 25 §5.11: the filter never hides what the user has chosen, nor the way to it. Catches a panel
+/// whose card has disappeared from the canvas.
+#[test]
+fn the_filter_keeps_what_is_chosen() {
+    let all = peer_view(fleet_topology(), None, plain());
+    let broker = connection(&all, "MQTT broker").id.0.clone();
+    let options = ViewOptions {
+        selected: Some(broker),
+        ..filtered(&["mqtt", "modbus_tcp"])
+    };
+    let view = peer_view(fleet_topology(), None, options);
+    assert!(!connection(&view, "MQTT broker").hidden, "it is chosen");
+    assert!(!device(&view, "MQTT broker").hidden, "and it stands here");
+    assert!(connection(&view, "Modbus meter").hidden);
 }

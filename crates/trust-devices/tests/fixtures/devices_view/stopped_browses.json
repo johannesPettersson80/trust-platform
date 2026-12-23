@@ -4,7 +4,7 @@
   "toolbar": {
     "add": {
       "id": "add",
-      "label": "+ Add",
+      "label": "Add",
       "enabled": true,
       "emphasis": "primary",
       "op": {
@@ -30,59 +30,6 @@
         }
       }
     },
-    "slot": {
-      "label": "Add a computer or a chip",
-      "word": "Computer or chip",
-      "actions": [
-        {
-          "id": "computer",
-          "label": "Raspberry Pi or Linux computer",
-          "enabled": true,
-          "emphasis": "secondary",
-          "op": {
-            "kind": "rust",
-            "action": "form.open",
-            "payload": {
-              "setup": "computer"
-            }
-          }
-        },
-        {
-          "id": "chip.esp32c6",
-          "label": "ESP32-C6",
-          "enabled": true,
-          "emphasis": "secondary",
-          "op": {
-            "kind": "rust",
-            "action": "form.open",
-            "payload": {
-              "prefill": {
-                "chip": "esp32c6"
-              },
-              "setup": "chip"
-            }
-          }
-        },
-        {
-          "id": "runtime.connect",
-          "label": "Runtime you already have",
-          "enabled": true,
-          "emphasis": "secondary",
-          "op": {
-            "kind": "rust",
-            "action": "form.open",
-            "payload": {
-              "setup": "connect"
-            }
-          }
-        }
-      ]
-    },
-    "edit": {
-      "edit": "Edit",
-      "done": "Done",
-      "help": "Show where you can add something"
-    },
     "view_switch": {
       "topology": "Topology",
       "list": "List"
@@ -107,11 +54,14 @@
     "running": 0,
     "faults": 0,
     "warnings": 1,
-    "faults_text": "0 faults",
-    "warnings_text": "1 warning",
+    "problems": {
+      "word": "1 warning",
+      "tone": "warning",
+      "live": false
+    },
     "open_issues": {
       "id": "open_issues",
-      "label": "Issues",
+      "label": "Show problems",
       "enabled": true,
       "emphasis": "quiet",
       "op": {
@@ -127,12 +77,110 @@
   },
   "issues": {
     "button": {
-      "text": "1 issue",
+      "text": "1 problem",
       "tone": "warning",
       "faults": 0,
       "warnings": 1
     },
     "groups": [
+      {
+        "item": "trust-fleet-v1:WyJlbmRwb2ludCIsInBhbmVsIixudWxsLCJzaW11bGF0b3IiLCJlbmRwb2ludDpzaW11bGF0b3I6YWRzIl0",
+        "item_name": "Press",
+        "issues": [
+          {
+            "id": "item:trust-fleet-v1:WyJlbmRwb2ludCIsInBhbmVsIixudWxsLCJzaW11bGF0b3IiLCJlbmRwb2ludDpzaW11bGF0b3I6YWRzIl0",
+            "severity": "info",
+            "severity_word": "Info",
+            "severity_tone": "neutral",
+            "text": "No variables chosen yet",
+            "detail": "Choose the ones that your program uses.",
+            "show": {
+              "id": "show",
+              "label": "Show",
+              "enabled": true,
+              "emphasis": "secondary",
+              "op": {
+                "kind": "ui",
+                "ui": {
+                  "kind": "focus",
+                  "item": "trust-fleet-v1:WyJlbmRwb2ludCIsInBhbmVsIixudWxsLCJzaW11bGF0b3IiLCJlbmRwb2ludDpzaW11bGF0b3I6YWRzIl0"
+                }
+              }
+            },
+            "recovery": {
+              "id": "browse",
+              "label": "Choose variables",
+              "enabled": true,
+              "emphasis": "secondary",
+              "op": {
+                "kind": "ui",
+                "ui": {
+                  "kind": "open",
+                  "pane": {
+                    "kind": "browse",
+                    "request": {
+                      "kind": "symbols",
+                      "source": {
+                        "connection": "trust-fleet-v1:WyJlbmRwb2ludCIsInBhbmVsIixudWxsLCJzaW11bGF0b3IiLCJlbmRwb2ludDpzaW11bGF0b3I6YWRzIl0",
+                        "connection_name": "Press"
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        ]
+      },
+      {
+        "item": "trust-fleet-v1:WyJlbmRwb2ludCIsInBhbmVsIixudWxsLCJzaW11bGF0b3IiLCJlbmRwb2ludDpzaW11bGF0b3I6b3BjdWFfY2xpZW50Il0",
+        "item_name": "Boiler house",
+        "issues": [
+          {
+            "id": "item:trust-fleet-v1:WyJlbmRwb2ludCIsInBhbmVsIixudWxsLCJzaW11bGF0b3IiLCJlbmRwb2ludDpzaW11bGF0b3I6b3BjdWFfY2xpZW50Il0",
+            "severity": "info",
+            "severity_word": "Info",
+            "severity_tone": "neutral",
+            "text": "No variables chosen yet",
+            "detail": "Choose the ones that your program uses.",
+            "show": {
+              "id": "show",
+              "label": "Show",
+              "enabled": true,
+              "emphasis": "secondary",
+              "op": {
+                "kind": "ui",
+                "ui": {
+                  "kind": "focus",
+                  "item": "trust-fleet-v1:WyJlbmRwb2ludCIsInBhbmVsIixudWxsLCJzaW11bGF0b3IiLCJlbmRwb2ludDpzaW11bGF0b3I6b3BjdWFfY2xpZW50Il0"
+                }
+              }
+            },
+            "recovery": {
+              "id": "browse",
+              "label": "Choose variables",
+              "enabled": true,
+              "emphasis": "secondary",
+              "op": {
+                "kind": "ui",
+                "ui": {
+                  "kind": "open",
+                  "pane": {
+                    "kind": "browse",
+                    "request": {
+                      "kind": "nodes",
+                      "source": {
+                        "connection": "trust-fleet-v1:WyJlbmRwb2ludCIsInBhbmVsIixudWxsLCJzaW11bGF0b3IiLCJlbmRwb2ludDpzaW11bGF0b3I6b3BjdWFfY2xpZW50Il0",
+                        "connection_name": "Boiler house"
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        ]
+      },
       {
         "item": "trust-fleet-v1:WyJydW50aW1lIiwicGFuZWwiLG51bGwsImF0OnVuaXg6Ly8vdG1wL3RydXN0LXJ1bnRpbWUtbGluZTEuc29jayJd",
         "item_name": "Runtime",
@@ -178,7 +226,7 @@
     "protocols": [
       {
         "id": "ads",
-        "label": "ADS client",
+        "label": "ADS",
         "count": 1,
         "hidden": false
       },
@@ -189,34 +237,25 @@
         "hidden": false
       },
       {
-        "id": "opcua",
-        "label": "OPC UA server",
-        "count": 1,
-        "hidden": false
-      },
-      {
         "id": "opcua_client",
-        "label": "OPC UA client",
+        "label": "OPC UA",
         "count": 1,
         "hidden": false
       }
     ],
     "lines": [
       {
-        "text": "All protocols are visible.",
+        "text": "Nothing is hidden.",
         "tone": "neutral"
       }
-    ],
-    "hidden_connections": 0,
-    "hidden_attention": 0,
-    "hidden_errors": 0,
-    "hidden_warnings": 0
+    ]
   },
   "search": {
     "query": "",
     "placeholder": "Find a device, connection, signal or issue",
-    "matches": 0,
-    "hits": []
+    "hits": [],
+    "add_heading": "You can add",
+    "add": []
   },
   "networks": [],
   "computers": [
@@ -225,16 +264,23 @@
       "kind": "computer",
       "here": true,
       "heading": "This computer",
-      "platform": "Linux x86_64",
-      "caption": "Linux x86_64",
-      "short": "Linux x86_64",
-      "reachability": {
-        "word": "Reachable",
-        "tone": "ok",
-        "live": true
+      "platform": "Linux",
+      "caption": [
+        "Linux"
+      ],
+      "add": {
+        "id": "add_runtime",
+        "label": "Add runtime",
+        "enabled": true,
+        "emphasis": "secondary",
+        "op": {
+          "kind": "rust",
+          "action": "form.open",
+          "payload": {
+            "setup": "runtime"
+          }
+        }
       },
-      "look": "normal",
-      "containers": [],
       "runtimes": [
         {
           "id": "trust-fleet-v1:WyJydW50aW1lIiwicGFuZWwiLG51bGwsInNpbXVsYXRvciJd",
@@ -247,13 +293,11 @@
           },
           "started": false,
           "run_target": true,
-          "look": "normal",
-          "sub": "No hardware needed",
+          "sub": "Reaches real devices",
           "connections": [
             {
               "id": "trust-fleet-v1:WyJlbmRwb2ludCIsInBhbmVsIixudWxsLCJzaW11bGF0b3IiLCJlbmRwb2ludDpzaW11bGF0b3I6YWRzIl0",
               "protocol": "ads",
-              "protocol_name": "ADS client",
               "name": "Press",
               "address": "10.0.0.9",
               "state": {
@@ -261,82 +305,59 @@
                 "tone": "neutral",
                 "live": false
               },
-              "detail": "Start the Simulator to connect it.",
+              "detail": "The Simulator is stopped. It connects when the runtime starts.",
               "dot": "neutral",
               "live": false,
-              "role_word": "CLIENT",
               "marks": [],
-              "look": "pending",
-              "wire_port": true,
-              "subdevices": [],
-              "hover": {
-                "title": "Press",
-                "rows": [
-                  {
-                    "label": "Protocol",
-                    "value": "ADS client",
-                    "wide": false
-                  },
-                  {
-                    "label": "Role",
-                    "value": "CLIENT",
-                    "wide": false
-                  },
-                  {
-                    "label": "State",
-                    "value": "Not connected",
-                    "wide": false
-                  },
-                  {
-                    "label": "Detail",
-                    "value": "Start the Simulator to connect it.",
-                    "wide": false
-                  }
-                ]
-              },
               "inspector": {
-                "breadcrumb": "Devices & Connections / ADS client",
-                "kind": "ADS on the Simulator",
+                "kind": "ADS",
                 "title": "Press",
                 "health": {
                   "word": "Not connected",
                   "tone": "neutral",
                   "live": false
                 },
-                "about": "Start the Simulator to connect it.",
+                "about": "The Simulator is stopped. It connects when the runtime starts.",
+                "problem": {
+                  "tone": "neutral",
+                  "title": "No variables chosen yet",
+                  "text": "Choose the ones that your program uses.",
+                  "fix": [
+                    {
+                      "id": "browse",
+                      "label": "Choose variables",
+                      "enabled": true,
+                      "emphasis": "primary",
+                      "op": {
+                        "kind": "ui",
+                        "ui": {
+                          "kind": "open",
+                          "pane": {
+                            "kind": "browse",
+                            "request": {
+                              "kind": "symbols",
+                              "source": {
+                                "connection": "trust-fleet-v1:WyJlbmRwb2ludCIsInBhbmVsIixudWxsLCJzaW11bGF0b3IiLCJlbmRwb2ludDpzaW11bGF0b3I6YWRzIl0",
+                                "connection_name": "Press"
+                              }
+                            }
+                          }
+                        }
+                      }
+                    }
+                  ]
+                },
                 "tiles": [],
                 "primary": [
                   {
                     "id": "start",
-                    "label": "Start Simulator",
+                    "label": "Start",
                     "enabled": true,
-                    "emphasis": "primary",
+                    "emphasis": "secondary",
                     "op": {
                       "kind": "host",
                       "effect": {
                         "kind": "start_simulator"
-                      }
-                    }
-                  },
-                  {
-                    "id": "browse",
-                    "label": "Choose variables",
-                    "enabled": true,
-                    "emphasis": "secondary",
-                    "op": {
-                      "kind": "ui",
-                      "ui": {
-                        "kind": "open",
-                        "pane": {
-                          "kind": "browse",
-                          "request": {
-                            "kind": "symbols",
-                            "source": {
-                              "connection": "trust-fleet-v1:WyJlbmRwb2ludCIsInBhbmVsIixudWxsLCJzaW11bGF0b3IiLCJlbmRwb2ludDpzaW11bGF0b3I6YWRzIl0",
-                              "connection_name": "Press"
-                            }
-                          }
-                        }
                       }
                     }
                   }
@@ -345,6 +366,12 @@
                 "sections": [
                   {
                     "rows": [
+                      {
+                        "label": "Runtime",
+                        "value": "Simulator",
+                        "wide": false,
+                        "link": "trust-fleet-v1:WyJydW50aW1lIiwicGFuZWwiLG51bGwsInNpbXVsYXRvciJd"
+                      },
                       {
                         "label": "Address",
                         "value": "10.0.0.9",
@@ -365,11 +392,6 @@
                         "label": "Security",
                         "value": "Encrypted",
                         "wide": false
-                      },
-                      {
-                        "label": "Variables",
-                        "value": "None chosen yet",
-                        "wide": false
                       }
                     ]
                   }
@@ -382,72 +404,41 @@
                 "cells": {
                   "address": "10.0.0.9",
                   "belongs_to": "Simulator",
-                  "detail": "Start the Simulator to connect it.",
+                  "detail": "The Simulator is stopped. It connects when the runtime starts.",
                   "kind": "Connection",
                   "name": "Press",
                   "state": "Not connected",
-                  "type": "ADS client"
+                  "type": "ADS"
                 }
               }
             },
             {
               "id": "trust-fleet-v1:WyJlbmRwb2ludCIsInBhbmVsIixudWxsLCJzaW11bGF0b3IiLCJlbmRwb2ludDpzaW11bGF0b3I6ZXRoZXJjYXQiXQ",
               "protocol": "ethercat",
-              "protocol_name": "EtherCAT",
               "name": "EtherCAT bus",
               "state": {
                 "word": "Not connected",
                 "tone": "neutral",
                 "live": false
               },
-              "detail": "Start the Simulator to connect it.",
+              "detail": "The Simulator is stopped. It connects when the runtime starts.",
               "dot": "neutral",
               "live": false,
-              "role_word": "MASTER",
               "marks": [],
-              "look": "pending",
-              "wire_port": true,
-              "subdevices": [],
-              "hover": {
-                "title": "EtherCAT bus",
-                "rows": [
-                  {
-                    "label": "Protocol",
-                    "value": "EtherCAT",
-                    "wide": false
-                  },
-                  {
-                    "label": "Role",
-                    "value": "MASTER",
-                    "wide": false
-                  },
-                  {
-                    "label": "State",
-                    "value": "Not connected",
-                    "wide": false
-                  },
-                  {
-                    "label": "Detail",
-                    "value": "Start the Simulator to connect it.",
-                    "wide": false
-                  }
-                ]
-              },
               "inspector": {
-                "breadcrumb": "Devices & Connections / EtherCAT",
-                "kind": "EtherCAT on the Simulator",
+                "kind": "EtherCAT",
                 "title": "EtherCAT bus",
                 "health": {
                   "word": "Not connected",
                   "tone": "neutral",
                   "live": false
                 },
-                "about": "Start the Simulator to connect it.",
+                "about": "The Simulator is stopped. It connects when the runtime starts.",
                 "tiles": [],
                 "primary": [
                   {
                     "id": "start",
-                    "label": "Start Simulator",
+                    "label": "Start",
                     "enabled": true,
                     "emphasis": "primary",
                     "op": {
@@ -481,7 +472,18 @@
                   }
                 ],
                 "secondary": [],
-                "sections": []
+                "sections": [
+                  {
+                    "rows": [
+                      {
+                        "label": "Runtime",
+                        "value": "Simulator",
+                        "wide": false,
+                        "link": "trust-fleet-v1:WyJydW50aW1lIiwicGFuZWwiLG51bGwsInNpbXVsYXRvciJd"
+                      }
+                    ]
+                  }
+                ]
               },
               "dimmed": false,
               "hidden": false,
@@ -489,7 +491,7 @@
                 "kind": "connection",
                 "cells": {
                   "belongs_to": "Simulator",
-                  "detail": "Start the Simulator to connect it.",
+                  "detail": "The Simulator is stopped. It connects when the runtime starts.",
                   "kind": "Connection",
                   "name": "EtherCAT bus",
                   "state": "Not connected",
@@ -500,7 +502,6 @@
             {
               "id": "trust-fleet-v1:WyJlbmRwb2ludCIsInBhbmVsIixudWxsLCJzaW11bGF0b3IiLCJlbmRwb2ludDpzaW11bGF0b3I6b3BjdWFfY2xpZW50Il0",
               "protocol": "opcua_client",
-              "protocol_name": "OPC UA client",
               "name": "Boiler house",
               "address": "opc.tcp://10.0.0.5:4840",
               "state": {
@@ -508,82 +509,59 @@
                 "tone": "neutral",
                 "live": false
               },
-              "detail": "Start the Simulator to connect it.",
+              "detail": "The Simulator is stopped. It connects when the runtime starts.",
               "dot": "neutral",
               "live": false,
-              "role_word": "OWNED_DRIVER",
               "marks": [],
-              "look": "pending",
-              "wire_port": true,
-              "subdevices": [],
-              "hover": {
-                "title": "Boiler house",
-                "rows": [
-                  {
-                    "label": "Protocol",
-                    "value": "OPC UA client",
-                    "wide": false
-                  },
-                  {
-                    "label": "Role",
-                    "value": "OWNED_DRIVER",
-                    "wide": false
-                  },
-                  {
-                    "label": "State",
-                    "value": "Not connected",
-                    "wide": false
-                  },
-                  {
-                    "label": "Detail",
-                    "value": "Start the Simulator to connect it.",
-                    "wide": false
-                  }
-                ]
-              },
               "inspector": {
-                "breadcrumb": "Devices & Connections / OPC UA client",
-                "kind": "OPC UA on the Simulator",
+                "kind": "OPC UA",
                 "title": "Boiler house",
                 "health": {
                   "word": "Not connected",
                   "tone": "neutral",
                   "live": false
                 },
-                "about": "Start the Simulator to connect it.",
+                "about": "The Simulator is stopped. It connects when the runtime starts.",
+                "problem": {
+                  "tone": "neutral",
+                  "title": "No variables chosen yet",
+                  "text": "Choose the ones that your program uses.",
+                  "fix": [
+                    {
+                      "id": "browse",
+                      "label": "Choose variables",
+                      "enabled": true,
+                      "emphasis": "primary",
+                      "op": {
+                        "kind": "ui",
+                        "ui": {
+                          "kind": "open",
+                          "pane": {
+                            "kind": "browse",
+                            "request": {
+                              "kind": "nodes",
+                              "source": {
+                                "connection": "trust-fleet-v1:WyJlbmRwb2ludCIsInBhbmVsIixudWxsLCJzaW11bGF0b3IiLCJlbmRwb2ludDpzaW11bGF0b3I6b3BjdWFfY2xpZW50Il0",
+                                "connection_name": "Boiler house"
+                              }
+                            }
+                          }
+                        }
+                      }
+                    }
+                  ]
+                },
                 "tiles": [],
                 "primary": [
                   {
                     "id": "start",
-                    "label": "Start Simulator",
+                    "label": "Start",
                     "enabled": true,
-                    "emphasis": "primary",
+                    "emphasis": "secondary",
                     "op": {
                       "kind": "host",
                       "effect": {
                         "kind": "start_simulator"
-                      }
-                    }
-                  },
-                  {
-                    "id": "browse",
-                    "label": "Choose variables",
-                    "enabled": true,
-                    "emphasis": "secondary",
-                    "op": {
-                      "kind": "ui",
-                      "ui": {
-                        "kind": "open",
-                        "pane": {
-                          "kind": "browse",
-                          "request": {
-                            "kind": "nodes",
-                            "source": {
-                              "connection": "trust-fleet-v1:WyJlbmRwb2ludCIsInBhbmVsIixudWxsLCJzaW11bGF0b3IiLCJlbmRwb2ludDpzaW11bGF0b3I6b3BjdWFfY2xpZW50Il0",
-                              "connection_name": "Boiler house"
-                            }
-                          }
-                        }
                       }
                     }
                   }
@@ -592,6 +570,12 @@
                 "sections": [
                   {
                     "rows": [
+                      {
+                        "label": "Runtime",
+                        "value": "Simulator",
+                        "wide": false,
+                        "link": "trust-fleet-v1:WyJydW50aW1lIiwicGFuZWwiLG51bGwsInNpbXVsYXRvciJd"
+                      },
                       {
                         "label": "Address",
                         "value": "opc.tcp://10.0.0.5:4840",
@@ -607,11 +591,6 @@
                         "label": "Login",
                         "value": "None",
                         "wide": false
-                      },
-                      {
-                        "label": "Variables",
-                        "value": "None chosen yet",
-                        "wide": false
                       }
                     ]
                   }
@@ -624,85 +603,54 @@
                 "cells": {
                   "address": "opc.tcp://10.0.0.5:4840",
                   "belongs_to": "Simulator",
-                  "detail": "Start the Simulator to connect it.",
+                  "detail": "The Simulator is stopped. It connects when the runtime starts.",
                   "kind": "Connection",
                   "name": "Boiler house",
                   "state": "Not connected",
-                  "type": "OPC UA client"
+                  "type": "OPC UA"
                 }
               }
             },
             {
               "id": "trust-fleet-v1:WyJlbmRwb2ludCIsInBhbmVsIixudWxsLCJzaW11bGF0b3IiLCJlbmRwb2ludDpzaW11bGF0b3I6b3BjdWEiXQ",
               "protocol": "opcua",
-              "protocol_name": "OPC UA server",
               "name": "OPC UA server",
               "state": {
                 "word": "Off",
                 "tone": "neutral",
                 "live": false
               },
-              "detail": "The Simulator does not run it. A runtime does: on this computer, on another one or on a device.",
+              "detail": "The Simulator leaves it out. A truST runtime on a device or on this computer runs it.",
               "dot": "neutral",
               "live": false,
-              "role_word": "SERVER",
               "marks": [],
-              "look": "pending",
-              "wire_port": true,
-              "subdevices": [],
-              "hover": {
-                "title": "OPC UA server",
-                "rows": [
-                  {
-                    "label": "Protocol",
-                    "value": "OPC UA server",
-                    "wide": false
-                  },
-                  {
-                    "label": "Role",
-                    "value": "SERVER",
-                    "wide": false
-                  },
-                  {
-                    "label": "State",
-                    "value": "Off",
-                    "wide": false
-                  },
-                  {
-                    "label": "Detail",
-                    "value": "The Simulator does not run it. A runtime does: on this computer, on another one or on a device.",
-                    "wide": false
-                  }
-                ]
-              },
               "inspector": {
-                "breadcrumb": "Devices & Connections / OPC UA server",
-                "kind": "OPC UA server on the Simulator",
+                "kind": "Lets others read it",
                 "title": "OPC UA server",
                 "health": {
                   "word": "Off",
                   "tone": "neutral",
                   "live": false
                 },
-                "about": "The Simulator does not run it. A runtime does: on this computer, on another one or on a device.",
+                "about": "The Simulator leaves it out. A truST runtime on a device or on this computer runs it.",
                 "tiles": [],
                 "primary": [
                   {
                     "id": "add_runtime",
-                    "label": "Add a runtime on this computer",
+                    "label": "Add runtime",
                     "enabled": true,
                     "emphasis": "secondary",
                     "op": {
                       "kind": "rust",
                       "action": "form.open",
                       "payload": {
-                        "setup": "local"
+                        "setup": "runtime"
                       }
                     }
                   },
                   {
                     "id": "browse",
-                    "label": "Choose what to publish",
+                    "label": "Choose variables",
                     "enabled": true,
                     "emphasis": "secondary",
                     "op": {
@@ -724,7 +672,18 @@
                   }
                 ],
                 "secondary": [],
-                "sections": []
+                "sections": [
+                  {
+                    "rows": [
+                      {
+                        "label": "Runtime",
+                        "value": "Simulator",
+                        "wide": false,
+                        "link": "trust-fleet-v1:WyJydW50aW1lIiwicGFuZWwiLG51bGwsInNpbXVsYXRvciJd"
+                      }
+                    ]
+                  }
+                ]
               },
               "dimmed": false,
               "hidden": false,
@@ -732,7 +691,7 @@
                 "kind": "connection",
                 "cells": {
                   "belongs_to": "Simulator",
-                  "detail": "The Simulator does not run it. A runtime does: on this computer, on another one or on a device.",
+                  "detail": "The Simulator leaves it out. A truST runtime on a device or on this computer runs it.",
                   "kind": "Connection",
                   "name": "OPC UA server",
                   "state": "Off",
@@ -747,18 +706,16 @@
               "protocol": "ads",
               "label": "ADS",
               "connection": "trust-fleet-v1:WyJlbmRwb2ludCIsInBhbmVsIixudWxsLCJzaW11bGF0b3IiLCJlbmRwb2ludDpzaW11bGF0b3I6YWRzIl0",
-              "wire": {
-                "proven": false,
-                "live": false,
-                "tone": "neutral",
-                "arrow": "none",
-                "secure": false
-              },
+              "secure": false,
               "cards": [
                 {
                   "item": "trust-fleet-v1:WyJlbmRwb2ludCIsInBhbmVsIixudWxsLCJzaW11bGF0b3IiLCJlbmRwb2ludDpzaW11bGF0b3I6YWRzIl0",
                   "connection": "trust-fleet-v1:WyJlbmRwb2ludCIsInBhbmVsIixudWxsLCJzaW11bGF0b3IiLCJlbmRwb2ludDpzaW11bGF0b3I6YWRzIl0",
                   "protocol": "ads",
+                  "symbol": {
+                    "kind": "protocol",
+                    "protocol": "ads"
+                  },
                   "name": "Press",
                   "address": "10.0.0.9",
                   "state": {
@@ -767,18 +724,11 @@
                     "live": false
                   },
                   "marks": [],
-                  "wire": {
-                    "proven": false,
-                    "live": false,
-                    "tone": "neutral",
-                    "arrow": "none",
-                    "secure": false
-                  },
+                  "secure": false,
                   "dimmed": false,
                   "hidden": false
                 }
               ],
-              "chain": false,
               "summary": {
                 "word": "Not connected",
                 "tone": "neutral",
@@ -791,18 +741,16 @@
               "protocol": "ethercat",
               "label": "EtherCAT",
               "connection": "trust-fleet-v1:WyJlbmRwb2ludCIsInBhbmVsIixudWxsLCJzaW11bGF0b3IiLCJlbmRwb2ludDpzaW11bGF0b3I6ZXRoZXJjYXQiXQ",
-              "wire": {
-                "proven": false,
-                "live": false,
-                "tone": "neutral",
-                "arrow": "none",
-                "secure": false
-              },
+              "secure": false,
               "cards": [
                 {
                   "item": "trust-fleet-v1:WyJlbmRwb2ludCIsInBhbmVsIixudWxsLCJzaW11bGF0b3IiLCJlbmRwb2ludDpzaW11bGF0b3I6ZXRoZXJjYXQiXQ",
                   "connection": "trust-fleet-v1:WyJlbmRwb2ludCIsInBhbmVsIixudWxsLCJzaW11bGF0b3IiLCJlbmRwb2ludDpzaW11bGF0b3I6ZXRoZXJjYXQiXQ",
                   "protocol": "ethercat",
+                  "symbol": {
+                    "kind": "protocol",
+                    "protocol": "ethercat"
+                  },
                   "name": "EtherCAT bus",
                   "state": {
                     "word": "Not connected",
@@ -810,18 +758,11 @@
                     "live": false
                   },
                   "marks": [],
-                  "wire": {
-                    "proven": false,
-                    "live": false,
-                    "tone": "neutral",
-                    "arrow": "none",
-                    "secure": false
-                  },
+                  "secure": false,
                   "dimmed": false,
                   "hidden": false
                 }
               ],
-              "chain": false,
               "summary": {
                 "word": "Not connected",
                 "tone": "neutral",
@@ -834,18 +775,16 @@
               "protocol": "opcua_client",
               "label": "OPC UA",
               "connection": "trust-fleet-v1:WyJlbmRwb2ludCIsInBhbmVsIixudWxsLCJzaW11bGF0b3IiLCJlbmRwb2ludDpzaW11bGF0b3I6b3BjdWFfY2xpZW50Il0",
-              "wire": {
-                "proven": false,
-                "live": false,
-                "tone": "neutral",
-                "arrow": "none",
-                "secure": false
-              },
+              "secure": false,
               "cards": [
                 {
                   "item": "trust-fleet-v1:WyJlbmRwb2ludCIsInBhbmVsIixudWxsLCJzaW11bGF0b3IiLCJlbmRwb2ludDpzaW11bGF0b3I6b3BjdWFfY2xpZW50Il0",
                   "connection": "trust-fleet-v1:WyJlbmRwb2ludCIsInBhbmVsIixudWxsLCJzaW11bGF0b3IiLCJlbmRwb2ludDpzaW11bGF0b3I6b3BjdWFfY2xpZW50Il0",
                   "protocol": "opcua_client",
+                  "symbol": {
+                    "kind": "protocol",
+                    "protocol": "opcua_client"
+                  },
                   "name": "Boiler house",
                   "address": "10.0.0.5:4840",
                   "state": {
@@ -854,18 +793,11 @@
                     "live": false
                   },
                   "marks": [],
-                  "wire": {
-                    "proven": false,
-                    "live": false,
-                    "tone": "neutral",
-                    "arrow": "none",
-                    "secure": false
-                  },
+                  "secure": false,
                   "dimmed": false,
                   "hidden": false
                 }
               ],
-              "chain": false,
               "summary": {
                 "word": "Not connected",
                 "tone": "neutral",
@@ -874,22 +806,8 @@
               "folded": false
             }
           ],
-          "services": [
-            {
-              "item": "trust-fleet-v1:WyJlbmRwb2ludCIsInBhbmVsIixudWxsLCJzaW11bGF0b3IiLCJlbmRwb2ludDpzaW11bGF0b3I6b3BjdWEiXQ",
-              "protocol": "opcua",
-              "label": "OPC UA",
-              "name": "OPC UA server",
-              "state": {
-                "word": "Off",
-                "tone": "neutral",
-                "live": false
-              },
-              "marks": [],
-              "dimmed": false,
-              "hidden": false
-            }
-          ],
+          "built_in": [],
+          "services": [],
           "next": {
             "id": "start",
             "label": "Start",
@@ -902,36 +820,15 @@
               }
             }
           },
-          "hover": {
-            "title": "Simulator",
-            "rows": [
-              {
-                "label": "State",
-                "value": "Stopped",
-                "wide": false
-              },
-              {
-                "label": "Connections",
-                "value": "4",
-                "wide": false
-              },
-              {
-                "label": "Detail",
-                "value": "Runs your program on this computer. No hardware needed.",
-                "wide": false
-              }
-            ]
-          },
           "inspector": {
-            "breadcrumb": "Devices & Connections / Runtime",
-            "kind": "Simulator on this computer",
+            "kind": "truST runtime",
             "title": "Simulator",
             "health": {
               "word": "Stopped",
               "tone": "neutral",
               "live": false
             },
-            "about": "Runs your program on this computer. No hardware needed.",
+            "about": "For trying out your program on this computer. It really reads the devices of the project and writes to them, and ends when VS Code closes.",
             "tiles": [],
             "primary": [
               {
@@ -950,7 +847,7 @@
                 "id": "live_values",
                 "label": "Live Values",
                 "enabled": false,
-                "reason": "Start the simulator to see its live values.",
+                "reason": "Start the Simulator to see its live values.",
                 "emphasis": "quiet",
                 "op": {
                   "kind": "host",
@@ -963,7 +860,7 @@
             "secondary": [
               {
                 "id": "logs",
-                "label": "Logs",
+                "label": "Show log",
                 "enabled": true,
                 "emphasis": "secondary",
                 "op": {
@@ -976,14 +873,33 @@
             ],
             "sections": [
               {
-                "rows": []
+                "rows": [
+                  {
+                    "label": "Runs on",
+                    "value": "This computer",
+                    "wide": false,
+                    "link": "trust-fleet-v1:WyJob3N0IiwiaG9zdDpsaW5lLXBjIl0"
+                  }
+                ]
+              },
+              {
+                "heading": "Lets others read it",
+                "rows": [
+                  {
+                    "label": "OPC UA server",
+                    "value": "Off",
+                    "tone": "neutral",
+                    "wide": false,
+                    "link": "trust-fleet-v1:WyJlbmRwb2ludCIsInBhbmVsIixudWxsLCJzaW11bGF0b3IiLCJlbmRwb2ludDpzaW11bGF0b3I6b3BjdWEiXQ"
+                  }
+                ]
               }
             ]
           },
           "context_menu": [
             {
               "id": "add",
-              "label": "Add device or connection…",
+              "label": "Add device",
               "enabled": true,
               "emphasis": "secondary",
               "op": {
@@ -1013,7 +929,7 @@
               "id": "live_values",
               "label": "Live Values",
               "enabled": false,
-              "reason": "Start the simulator to see its live values.",
+              "reason": "Start the Simulator to see its live values.",
               "emphasis": "quiet",
               "op": {
                 "kind": "host",
@@ -1024,12 +940,12 @@
             }
           ],
           "slot": {
-            "label": "Connect a device to the Simulator",
-            "word": "Device",
+            "label": "Add a device to the Simulator",
+            "word": "Add device",
             "actions": [
               {
                 "id": "add_connection",
-                "label": "Connect a device to the Simulator",
+                "label": "Add device",
                 "enabled": true,
                 "emphasis": "secondary",
                 "op": {
@@ -1051,11 +967,11 @@
             "kind": "runtime",
             "cells": {
               "belongs_to": "This computer",
-              "detail": "Runs your program on this computer. No hardware needed.",
+              "detail": "For trying out your program on this computer. It really reads the devices of the project and writes to them, and ends when VS Code closes.",
               "kind": "Runtime",
               "name": "Simulator",
               "state": "Stopped",
-              "type": "Simulator"
+              "type": "truST runtime"
             }
           }
         },
@@ -1070,33 +986,12 @@
           },
           "started": false,
           "run_target": false,
-          "look": "pending",
           "connections": [],
           "branches": [],
+          "built_in": [],
           "services": [],
-          "hover": {
-            "title": "Runtime",
-            "rows": [
-              {
-                "label": "State",
-                "value": "No answer",
-                "wide": false
-              },
-              {
-                "label": "Connections",
-                "value": "0",
-                "wide": false
-              },
-              {
-                "label": "Detail",
-                "value": "It did not answer in time",
-                "wide": false
-              }
-            ]
-          },
           "inspector": {
-            "breadcrumb": "Devices & Connections / Runtime",
-            "kind": "truST runtime on this computer",
+            "kind": "truST runtime",
             "title": "Runtime",
             "health": {
               "word": "No answer",
@@ -1112,7 +1007,7 @@
                   "id": "try_again",
                   "label": "Try again",
                   "enabled": true,
-                  "emphasis": "secondary",
+                  "emphasis": "primary",
                   "op": {
                     "kind": "ui",
                     "ui": {
@@ -1145,14 +1040,21 @@
             ],
             "sections": [
               {
-                "rows": []
+                "rows": [
+                  {
+                    "label": "Runs on",
+                    "value": "This computer",
+                    "wide": false,
+                    "link": "trust-fleet-v1:WyJob3N0IiwiaG9zdDpsaW5lLXBjIl0"
+                  }
+                ]
               }
             ]
           },
           "context_menu": [
             {
               "id": "add",
-              "label": "Add device or connection…",
+              "label": "Add device",
               "enabled": true,
               "emphasis": "secondary",
               "op": {
@@ -1197,12 +1099,12 @@
             }
           ],
           "slot": {
-            "label": "Connect a device to Runtime",
-            "word": "Device",
+            "label": "Add a device to the runtime Runtime",
+            "word": "Add device",
             "actions": [
               {
                 "id": "add_connection",
-                "label": "Connect a device to Runtime",
+                "label": "Add device",
                 "enabled": true,
                 "emphasis": "secondary",
                 "op": {
@@ -1228,43 +1130,12 @@
               "kind": "Runtime",
               "name": "Runtime",
               "state": "No answer",
-              "type": "Runtime on a computer"
+              "type": "truST runtime"
             }
           }
         }
       ],
-      "hover": {
-        "title": "This computer",
-        "rows": [
-          {
-            "label": "Host name",
-            "value": "line-pc",
-            "wide": false
-          },
-          {
-            "label": "System",
-            "value": "Linux x86_64",
-            "wide": false
-          },
-          {
-            "label": "State",
-            "value": "Reachable",
-            "wide": false
-          },
-          {
-            "label": "Runtimes",
-            "value": "2",
-            "wide": false
-          },
-          {
-            "label": "Connections",
-            "value": "4",
-            "wide": false
-          }
-        ]
-      },
       "inspector": {
-        "breadcrumb": "Devices & Connections / Computer",
         "kind": "Computer",
         "title": "This computer",
         "health": {
@@ -1273,22 +1144,22 @@
           "live": true
         },
         "tiles": [],
-        "primary": [],
-        "secondary": [
+        "primary": [
           {
-            "id": "focus",
-            "label": "Focus",
+            "id": "add_runtime",
+            "label": "Add runtime",
             "enabled": true,
             "emphasis": "secondary",
             "op": {
-              "kind": "ui",
-              "ui": {
-                "kind": "focus",
-                "item": "trust-fleet-v1:WyJob3N0IiwiaG9zdDpsaW5lLXBjIl0"
+              "kind": "rust",
+              "action": "form.open",
+              "payload": {
+                "setup": "runtime"
               }
             }
           }
         ],
+        "secondary": [],
         "sections": [
           {
             "heading": "Runtimes",
@@ -1297,23 +1168,20 @@
                 "label": "Simulator",
                 "value": "Stopped",
                 "tone": "neutral",
-                "wide": false
+                "wide": false,
+                "link": "trust-fleet-v1:WyJydW50aW1lIiwicGFuZWwiLG51bGwsInNpbXVsYXRvciJd"
               },
               {
                 "label": "Runtime",
                 "value": "No answer",
                 "tone": "warning",
-                "wide": false
+                "wide": false,
+                "link": "trust-fleet-v1:WyJydW50aW1lIiwicGFuZWwiLG51bGwsImF0OnVuaXg6Ly8vdG1wL3RydXN0LXJ1bnRpbWUtbGluZTEuc29jayJd"
               }
             ]
           },
           {
             "rows": [
-              {
-                "label": "Address",
-                "value": "127.0.0.1",
-                "wide": false
-              },
               {
                 "label": "Host name",
                 "value": "line-pc",
@@ -1328,25 +1196,6 @@
           }
         ]
       },
-      "slot": {
-        "label": "Add a runtime on this computer",
-        "word": "Runtime",
-        "actions": [
-          {
-            "id": "add_runtime",
-            "label": "Runtime on this computer",
-            "enabled": true,
-            "emphasis": "secondary",
-            "op": {
-              "kind": "rust",
-              "action": "form.open",
-              "payload": {
-                "setup": "local"
-              }
-            }
-          }
-        ]
-      },
       "dimmed": false,
       "hidden": false,
       "list": {
@@ -1357,14 +1206,12 @@
           "kind": "Computer",
           "name": "This computer",
           "state": "Reachable",
-          "type": "Linux x86_64"
+          "type": "Linux"
         }
       }
     }
   ],
   "devices": [],
-  "links": [],
-  "mesh": [],
   "shared": [],
   "peers": [],
   "shelf": {
@@ -1404,139 +1251,34 @@
     "put_aside": "Not now"
   },
   "add": {
-    "title": "Add to line1",
-    "target": {
-      "id": "trust-fleet-v1:WyJydW50aW1lIiwicGFuZWwiLG51bGwsInNpbXVsYXRvciJd",
-      "name": "Simulator"
-    },
-    "runtime_choices": [
-      {
-        "id": "trust-fleet-v1:WyJydW50aW1lIiwicGFuZWwiLG51bGwsInNpbXVsYXRvciJd",
-        "name": "Simulator"
-      },
-      {
-        "id": "trust-fleet-v1:WyJydW50aW1lIiwicGFuZWwiLG51bGwsImF0OnVuaXg6Ly8vdG1wL3RydXN0LXJ1bnRpbWUtbGluZTEuc29jayJd",
-        "name": "Runtime"
-      }
-    ],
+    "title": "Add",
     "found_heading": "Found around this computer",
     "runtimes": {
-      "label": "Runtimes",
-      "advanced": false,
+      "label": "Controller",
       "entries": [
         {
-          "protocol": "computer",
-          "title": "Raspberry Pi or Linux computer",
-          "badge": "Computer",
-          "purpose": "truST is installed there from here, over SSH.",
+          "protocol": "runtime.add",
+          "title": "truST runtime",
+          "badge": "PLC",
+          "purpose": "It runs your program.",
           "action": {
-            "id": "computer",
-            "label": "Raspberry Pi or Linux computer",
+            "id": "runtime.add",
+            "label": "Add",
             "enabled": true,
             "emphasis": "secondary",
             "op": {
               "kind": "rust",
               "action": "form.open",
               "payload": {
-                "setup": "computer"
-              }
-            }
-          }
-        },
-        {
-          "protocol": "chip.esp32c6",
-          "title": "ESP32-C6",
-          "badge": "Chip",
-          "purpose": "truST firmware · Wi-Fi, Bluetooth, USB",
-          "action": {
-            "id": "chip.esp32c6",
-            "label": "ESP32-C6",
-            "enabled": true,
-            "emphasis": "secondary",
-            "op": {
-              "kind": "rust",
-              "action": "form.open",
-              "payload": {
-                "prefill": {
-                  "chip": "esp32c6"
-                },
-                "setup": "chip"
-              }
-            }
-          }
-        },
-        {
-          "protocol": "runtime.local",
-          "title": "Runtime on this computer",
-          "badge": "Computer",
-          "purpose": "Runs your program here, without extra hardware.",
-          "action": {
-            "id": "runtime.local",
-            "label": "Runtime on this computer",
-            "enabled": true,
-            "emphasis": "secondary",
-            "op": {
-              "kind": "rust",
-              "action": "form.open",
-              "payload": {
-                "setup": "local"
-              }
-            }
-          }
-        },
-        {
-          "protocol": "runtime.connect",
-          "title": "Runtime you already have",
-          "badge": "Computer",
-          "purpose": "Shows it here by its address.",
-          "action": {
-            "id": "runtime.connect",
-            "label": "Runtime you already have",
-            "enabled": true,
-            "emphasis": "secondary",
-            "op": {
-              "kind": "rust",
-              "action": "form.open",
-              "payload": {
-                "setup": "connect"
+                "setup": "runtime"
               }
             }
           }
         }
       ]
     },
-    "groups": [
-      {
-        "label": "Simulation",
-        "advanced": false,
-        "entries": [
-          {
-            "protocol": "plant",
-            "title": "Simulated plant",
-            "badge": "PLANT",
-            "purpose": "A tank, a heater or a drive that your program controls without any hardware.",
-            "action": {
-              "id": "plant",
-              "label": "Simulated plant",
-              "enabled": true,
-              "emphasis": "secondary",
-              "op": {
-                "kind": "ui",
-                "ui": {
-                  "kind": "open",
-                  "pane": {
-                    "kind": "plant",
-                    "runtime": "trust-fleet-v1:WyJydW50aW1lIiwicGFuZWwiLG51bGwsInNpbXVsYXRvciJd"
-                  }
-                }
-              }
-            }
-          }
-        ]
-      }
-    ],
-    "quick_starts": [],
-    "catalog_state": "No device or connection types are available.",
+    "groups": [],
+    "catalog_state": "truST cannot tell which devices this runtime can use. Update truST, then try again.",
     "close_label": "Close"
   },
   "list": {
@@ -1596,32 +1338,11 @@
         },
         "cells": {
           "belongs_to": "This computer",
-          "detail": "Runs your program on this computer. No hardware needed.",
+          "detail": "For trying out your program on this computer. It really reads the devices of the project and writes to them, and ends when VS Code closes.",
           "kind": "Runtime",
           "name": "Simulator",
           "state": "Stopped",
-          "type": "Simulator"
-        },
-        "dimmed": false
-      },
-      {
-        "item": "trust-fleet-v1:WyJlbmRwb2ludCIsInBhbmVsIixudWxsLCJzaW11bGF0b3IiLCJlbmRwb2ludDpzaW11bGF0b3I6b3BjdWEiXQ",
-        "symbol": {
-          "kind": "protocol",
-          "protocol": "opcua"
-        },
-        "state": {
-          "word": "Off",
-          "tone": "neutral",
-          "live": false
-        },
-        "cells": {
-          "belongs_to": "Simulator",
-          "detail": "The Simulator does not run it. A runtime does: on this computer, on another one or on a device.",
-          "kind": "Connection",
-          "name": "OPC UA",
-          "state": "Off",
-          "type": "OPC UA server"
+          "type": "truST runtime"
         },
         "dimmed": false
       },
@@ -1639,7 +1360,6 @@
         "cells": {
           "address": "10.0.0.9",
           "belongs_to": "Simulator",
-          "detail": "Start the Simulator to connect it.",
           "kind": "Connection",
           "name": "Press",
           "state": "Not connected",
@@ -1660,7 +1380,6 @@
         },
         "cells": {
           "belongs_to": "Simulator",
-          "detail": "Start the Simulator to connect it.",
           "kind": "Connection",
           "name": "EtherCAT bus",
           "state": "Not connected",
@@ -1682,7 +1401,6 @@
         "cells": {
           "address": "10.0.0.5:4840",
           "belongs_to": "Simulator",
-          "detail": "Start the Simulator to connect it.",
           "kind": "Connection",
           "name": "Boiler house",
           "state": "Not connected",
@@ -1707,11 +1425,28 @@
           "kind": "Runtime",
           "name": "Runtime",
           "state": "No answer",
-          "type": "Runtime on a computer"
+          "type": "truST runtime"
         },
         "dimmed": false
       }
     ]
+  },
+  "explanations": {
+    "Turn off all": "They stay in the project, and the program runs without them.",
+    "Turn on all": "The program uses them again.",
+    "add_runtime": "Puts one more runtime on this computer.",
+    "chip_settings": "What the chip keeps itself: its name, its Wi-Fi and its access token.",
+    "connect": "Connects VS Code to it, for live values and debugging.",
+    "control_studio": "Shows its values as curves and tunes its controller.",
+    "disable": "It stays in the project, and the program runs without it.",
+    "disconnect": "VS Code lets go of it. The program runs on.",
+    "enable": "The program uses it again.",
+    "identify": "Its light blinks for 10 seconds, so that you can find it.",
+    "logs": "Opens what the runtime wrote about itself.",
+    "restart": "Stops the program and starts it again with the saved settings.",
+    "set_run_target": "Run and Debug in the side panel then work on this runtime.",
+    "settings": "Changes its name or its address.",
+    "update": "Brings its truST to the version of this VS Code."
   },
   "notices": []
 }

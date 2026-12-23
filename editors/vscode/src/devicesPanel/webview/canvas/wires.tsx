@@ -1,16 +1,12 @@
-// The lines of the canvas: how this computer reaches the others, the networks' lines, and the wires
-// from every runtime to its devices (specification 25 §5.2 and §5.4). A solid line is proven, a
-// dashed one is not; a pulse runs along a line that is in use; a wire with a fault is broken by a
-// cross. A chip names what a line carries, and a click on it shows the connection or the computer.
+// The lines of the canvas (specification 25 §5.7). Every line looks the same and says one thing: these two are
+// connected. How the connection is stands on the device's card. Small words on the line itself name what it
+// carries, and a click on them shows the connection. Only the way to the chosen device stands out.
 
 import React from "react";
 import { Lock } from "lucide-react";
 
-import { protocolLook } from "../look";
-import { RouteWords } from "./cards";
-import type { FramePlace, Plan, Point, RouteChipPlace, RoutePlace, WirePlace } from "./plan";
-
-const CORNER = 10;
+import type { Plan, Point } from "./plan";
+import { CORNER, type LinePlace } from "./wiring";
 
 /** A line through `points` with rounded corners. */
 export function linePath(points: Point[]): string {
@@ -37,123 +33,13 @@ export function linePath(points: Point[]): string {
   return path;
 }
 
-/** The middle of the longest straight part of a line. */
-function longestPart(points: Point[]): Point {
-  let best = { length: -1, x: 0, y: 0 };
-  points.slice(1).forEach((point, index) => {
-    const before = points[index];
-    const length = Math.hypot(point.x - before.x, point.y - before.y);
-    if (length > best.length) {
-      best = { length, x: (point.x + before.x) / 2, y: (point.y + before.y) / 2 };
-    }
-  });
-  return { x: best.x, y: best.y };
-}
-
-/** The frame of a network with its line. */
-function Frame({ frame }: { frame: FramePlace }) {
+function Wire({ line, onSelect }: { line: LinePlace; onSelect: (id: string) => void }) {
+  const path = linePath(line.points);
+  const { item } = line;
   return (
-    <g className="frame">
-      <rect
-        x={frame.box.x}
-        y={frame.box.y}
-        width={frame.box.w}
-        height={frame.box.h}
-        rx={18}
-      />
-      <text x={frame.box.x + 20} y={frame.box.y + 27}>
-        {frame.label}
-      </text>
-      <path className="bus" d={linePath(frame.bus)} />
-      {frame.drops.map((drop) => (
-        <path
-          key={drop.id}
-          className="bus"
-          data-reachable={drop.reachable}
-          d={linePath(drop.points)}
-        />
-      ))}
-    </g>
-  );
-}
-
-/** The line from this computer to another one, or to its network. */
-function RouteLine({ route }: { route: RoutePlace }) {
-  const path = linePath(route.points);
-  return (
-    <g className="route-line" data-tone={route.wire.tone}>
-      <path className="route" data-proven={route.wire.proven} d={path} />
-      {route.wire.live && <path className="pulse" data-arrow="none" d={path} pathLength={100} />}
-    </g>
-  );
-}
-
-/** How this computer reaches another one, on the way down to it. */
-function RouteChip({
-  place,
-  selected,
-  onSelect,
-}: {
-  place: RouteChipPlace;
-  selected: boolean;
-  onSelect: (id: string) => void;
-}) {
-  const { computer, route, at } = place;
-  return (
-    <button
-      type="button"
-      className="chip route-chip"
-      style={{ left: at.x + 12, top: at.y }}
-      data-dimmed={computer.dimmed === true}
-      data-selected={selected}
-      onClick={() => onSelect(computer.id)}
-    >
-      <RouteWords route={route} />
-    </button>
-  );
-}
-
-function Wire({
-  wire,
-  selected,
-  onSelect,
-}: {
-  wire: WirePlace;
-  selected: boolean;
-  onSelect: (id: string) => void;
-}) {
-  const path = linePath(wire.points);
-  const look = wire.wire;
-  const { hue } = protocolLook(wire.protocol);
-  if (look === undefined) {
-    return <path className="wire invite-wire" d={path} />;
-  }
-  const broken = look.tone === "error";
-  const cross = broken ? longestPart(wire.points) : undefined;
-  return (
-    <g
-      className={`wire-group hue-${hue}`}
-      data-dimmed={wire.dimmed}
-      data-selected={selected}
-      data-broken={broken}
-    >
-      <path className="wire" data-proven={look.proven} data-tone={look.tone} d={path} />
-      {look.live && !broken && (
-        <path className="pulse" data-arrow={look.arrow} d={path} pathLength={100} />
-      )}
-      {cross !== undefined && (
-        <g className="cross" transform={`translate(${cross.x} ${cross.y})`}>
-          <circle r={8} />
-          <path d="M-3.2-3.2 3.2 3.2M3.2-3.2-3.2 3.2" />
-        </g>
-      )}
-      {wire.item !== undefined && (
-        <path
-          className="wire-hit"
-          d={path}
-          onClick={() => wire.item !== undefined && onSelect(wire.item)}
-        />
-      )}
+    <g className="wire-group" data-dimmed={line.dimmed}>
+      <path className="wire" d={path} />
+      {item !== undefined && <path className="wire-hit" d={path} onClick={() => onSelect(item)} />}
     </g>
   );
 }
@@ -168,82 +54,57 @@ export function Wires({
   selected?: string;
   onSelect: (id: string) => void;
 }) {
+  const chosen = (items: string[]) => selected !== undefined && items.includes(selected);
   return (
     <>
-      <svg className="wires" width={plan.width} height={plan.height} aria-hidden="true">
-        {plan.frames.map((frame) => (
-          <Frame key={frame.id} frame={frame} />
+      <svg className="wires" width={1} height={1} aria-hidden="true">
+        {plan.frames.map(({ id, label, box }) => (
+          <g key={id} className="frame">
+            <rect x={box.x} y={box.y} width={box.w} height={box.h} rx={18} />
+            <text x={box.x + 20} y={box.y + 27}>
+              {label}
+            </text>
+          </g>
         ))}
-        {plan.routes.map((route) => (
-          <RouteLine key={route.id} route={route} />
+        {plan.lines.map((line) => (
+          <Wire key={line.id} line={line} onSelect={onSelect} />
         ))}
-        {plan.wires.map((wire) => (
-          <Wire
-            key={wire.id}
-            wire={wire}
-            selected={wire.item !== undefined && wire.item === selected}
-            onSelect={onSelect}
-          />
-        ))}
+        {plan.lines
+          .filter((line) => chosen(line.items))
+          .map((line) => (
+            <path key={line.id} className="wire-way" d={linePath(line.points)} />
+          ))}
       </svg>
-      {plan.routeChips.map((place) => (
-        <RouteChip
-          key={`${place.computer.id}@${place.at.y}`}
-          place={place}
-          selected={place.computer.id === selected}
-          onSelect={onSelect}
-        />
-      ))}
-      {plan.wires.map((wire) =>
-        wire.chip === undefined || wire.label === "" ? null : (
-          <Chip
-            key={wire.id}
-            wire={wire}
-            at={wire.chip}
-            selected={wire.item !== undefined && wire.item === selected}
-            onSelect={onSelect}
-          />
-        ),
-      )}
+      {plan.labels.map((label) => {
+        const look = {
+          className: "line-label",
+          style: { left: label.at.x, top: label.at.y, minWidth: label.width },
+          "data-dimmed": label.dimmed,
+        };
+        const words = (
+          <>
+            {label.secure && <Lock size={11} aria-label="Encrypted" />}
+            {label.words}
+          </>
+        );
+        const { item } = label;
+        return item === undefined ? (
+          <span key={label.id} {...look} data-selected={chosen(label.items)}>
+            {words}
+          </span>
+        ) : (
+          <button
+            key={label.id}
+            type="button"
+            {...look}
+            data-selected={chosen(label.items)}
+            aria-label={`${label.words} connection`}
+            onClick={() => onSelect(item)}
+          >
+            {words}
+          </button>
+        );
+      })}
     </>
-  );
-}
-
-function Chip({
-  wire,
-  at,
-  selected,
-  onSelect,
-}: {
-  wire: WirePlace;
-  at: Point;
-  selected: boolean;
-  onSelect: (id: string) => void;
-}) {
-  const className = `chip hue-${protocolLook(wire.protocol).hue}`;
-  const style = { left: at.x + 12, top: at.y };
-  const content = (
-    <>
-      {wire.wire?.secure === true && <Lock size={11} aria-label="Encrypted" />}
-      {wire.label}
-    </>
-  );
-  const { item } = wire;
-  return item === undefined ? (
-    <span className={className} style={style} data-dimmed={wire.dimmed}>
-      {content}
-    </span>
-  ) : (
-    <button
-      type="button"
-      className={className}
-      style={style}
-      data-dimmed={wire.dimmed}
-      data-selected={selected}
-      aria-label={`${wire.label} connection`}
-      onClick={() => onSelect(item)}
-    >
-      {content}
-    </button>
   );
 }

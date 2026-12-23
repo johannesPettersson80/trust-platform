@@ -65,7 +65,7 @@ export function PlantImperfectionsEditor({
   return (
     <section className="plant-section">
       <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 8 }}>
-        <h3>Configured effects</h3>
+        <h3>Realism</h3>
         <button
           type="button"
           className="button small"
@@ -73,10 +73,10 @@ export function PlantImperfectionsEditor({
           aria-expanded={adding}
           onClick={() => setAdding(!adding)}
         >
-          {adding ? "Cancel adding" : "+ Add effect"}
+          {adding ? "Cancel" : "Add"}
         </button>
       </div>
-      <p className="field-help">Optional ordered effects make the simulated process less ideal. Order changes behavior.</p>
+      {rows.length > 1 && <p className="field-help">They act one after the other, in this order.</p>}
       {adding && <div role="group" aria-label="Choose an effect" style={{ display: "grid", gap: 5 }}>
         {tables.imperfectionTypes.map((type) => (
           <button key={type.id} type="button" className="button small" data-plant-uncertainty-add-type={type.id}
@@ -88,7 +88,7 @@ export function PlantImperfectionsEditor({
           </button>
         ))}
       </div>}
-      {rows.length === 0 && <p className="field-help">No imperfections configured.</p>}
+      {rows.length === 0 && !adding && <p className="field-help">Nothing disturbs the plant yet.</p>}
       <div style={{ display: "grid", gap: 10 }}>
         {rows.map((row, index) => {
           const fact = facts[index];
@@ -103,11 +103,11 @@ export function PlantImperfectionsEditor({
             <div style={{ display: "flex", alignItems: "center", flexWrap: "wrap", gap: 6 }}>
               <strong style={{ flex: 1 }}>{index + 1}. {fact?.label ?? row.generator}</strong>
               <label className="plant-check">
-                <input type="checkbox" checked={row.enabled} onChange={(event) => update(index, { enabled: event.target.checked })} /> Include
+                <input type="checkbox" checked={row.enabled} onChange={(event) => update(index, { enabled: event.target.checked })} /> On
               </label>
               <button type="button" className="button small" data-plant-uncertainty-edit={index}
                 aria-expanded={open} onClick={() => onActiveIndexChange(open ? -1 : index)}>{open ? "Close" : "Edit"}</button>
-              <span className="field-help" style={{ flex: "0 0 100%" }}>{boundary} · {row.enabled ? "Included" : "Excluded"} · {row.id}</span>
+              <span className="field-help" style={{ flex: "0 0 100%" }}>{boundary}</span>
               <div style={{ display: "flex", flex: "0 0 100%", justifyContent: "flex-end", gap: 6 }}>
                 <button type="button" className="button small" data-plant-uncertainty-up aria-label={`Move effect ${index + 1} up`} disabled={index === 0} onClick={() => void move(index, -1)}>↑</button>
                 <button type="button" className="button small" data-plant-uncertainty-down aria-label={`Move effect ${index + 1} down`} disabled={index === rows.length - 1} onClick={() => void move(index, 1)}>↓</button>
@@ -132,7 +132,7 @@ export function PlantImperfectionsEditor({
                 )
               )}
               <button type="button" className="button small" data-plant-imperfection-advanced aria-expanded={advancedOpen} onClick={() => setAdvancedIds((current) => advancedOpen ? current.filter((id) => id !== row.id) : [...current, row.id])} style={{ gridColumn: "1 / -1", justifySelf: "start" }}>
-                {advancedOpen ? "Hide" : "Show"} runtime mapping
+                {advancedOpen ? "Fewer settings" : "More settings"}
               </button>
               {advancedOpen && <div className="plant-pair wide">
                 <TextField label="Effect ID" field="id" value={row.id} issue={issueFor(index, "id")} onChange={(value) => update(index, { id: value })} />

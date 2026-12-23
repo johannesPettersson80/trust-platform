@@ -16,6 +16,7 @@ use super::{
     one_server, publish_refusal, reach, saved, sidecar_changes, sidecar_text, validated,
     CommApplyAction, CommApplyRequest, CommApplyResponse, CommFieldError,
 };
+use crate::bundle_builder::device_variables::change_variables;
 
 pub(super) fn apply(
     project_root: &Path,
@@ -111,6 +112,7 @@ fn change(
         &path,
         text.as_deref(),
     );
+    let declares = change_variables(&declarations);
     let mut changes = declared::steps(&declarations);
     changes.extend(sidecar_changes(
         request.action,
@@ -126,12 +128,13 @@ fn change(
             failure,
         ));
     }
-    Ok(answer(saved(
+    let saved = saved(
         protocol.to_owned(),
         request,
         &path,
         "Saved. Restart the runtime to use it.",
-    )))
+    );
+    Ok(answer(saved.declaring(declares)))
 }
 
 /// The PLCs that the client's file holds; none where there is no file yet.
