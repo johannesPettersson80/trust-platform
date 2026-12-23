@@ -70,10 +70,11 @@ carry the member's number.
   main and a standby broker, the later one in `io.toml` gives the value once it
   has a message, and the runtime reports the two at its start with the event
   `io_inputs_overlap`.
+- **Other drivers of the project**, such as Modbus/TCP or `loopback`, exchange
+  the program's `%I` and `%Q` addresses and never a mapped variable that has none.
 - **A constant** cannot be mapped with `read`: the runtime refuses to start.
 - **A fault or a stop** publishes the configured safe values. A `write` variable
-  that the safe state does not name keeps the value that was published last; what
-  the failed cycle set is never published.
+  that the safe state does not name keeps the value of the last completed cycle.
 - **An online change** keeps the session and goes on with the changed program's
   variables. A change without a mapped variable, or with a type that MQTT does not
   carry, is refused; see

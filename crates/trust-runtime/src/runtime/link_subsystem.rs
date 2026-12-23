@@ -21,7 +21,7 @@ use crate::value::{Duration, EnumValue, Value};
 use super::ads_subsystem::AdsSubsystem;
 use super::enip_message_subsystem::EnipMessageSubsystem;
 use super::enip_subsystem::EnipSubsystem;
-use super::io_subsystem::{set_link_enabled, test_link, IoDriverEntry, LinkIo};
+use super::io_subsystem::{set_link_enabled, test_link, ImageLen, IoDriverEntry, LinkIo};
 use super::opcua_client_subsystem::OpcUaClientSubsystem;
 use super::program_access::{Located, ProgramRead, ProgramWrite, Walk};
 use super::s7_subsystem::S7Subsystem;
@@ -391,8 +391,8 @@ pub(super) struct LinkSources<'a> {
     /// §9), whose links the blocks show but neither switch nor test.
     pub(super) enip: Option<&'a EnipSubsystem>,
     pub(super) enip_messages: Option<&'a EnipMessageSubsystem>,
-    /// The size of the input image the drivers read, for a link test's spare image.
-    pub(super) input_len: usize,
+    /// The lengths of the input image the drivers read, for a link test's spare image.
+    pub(super) input_len: ImageLen,
 }
 
 impl LinkSubsystem {

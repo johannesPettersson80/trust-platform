@@ -54,6 +54,8 @@ const NAME: &str = "mqtt";
 pub struct MqttIoDriver {
     /// The exchange and the signals between the scan and the worker.
     shared: Arc<Shared>,
+    /// Whether its parameters have mappings (specification 32 §5).
+    maps: bool,
 }
 
 /// The typed points of a running `mqtt` driver, which the program of an online change gives new
@@ -245,6 +247,7 @@ impl MqttIoDriver {
     /// `mqtt: start the worker: <reason>` when the operating system starts no thread.
     fn start(params: MqttParams, tls: Option<tls::TlsClient>) -> Result<Self, RuntimeError> {
         let carries = params.input_enabled() || params.output_enabled();
+        let maps = params.maps_variables();
         let client_id = format!("trust-runtime-{}", std::process::id());
         let shared = Arc::new(Shared {
             state: Mutex::new(State {
@@ -265,7 +268,7 @@ impl MqttIoDriver {
                     RuntimeError::IoDriver(format!("{NAME}: start the worker: {error}").into())
                 })?;
         }
-        Ok(Self { shared })
+        Ok(Self { shared, maps })
     }
 }
 
@@ -315,6 +318,10 @@ impl IoDriver for MqttIoDriver {
     /// (specification 32 §4, §9), declares none.
     fn input_bytes(&self) -> Vec<std::ops::Range<usize>> {
         crate::io::declared_inputs::mqtt(self.shared.lock().exchange.params())
+    }
+
+    fn exchanges_mappings(&self) -> bool {
+        self.maps
     }
 
     /// The broker, and whether the session is connected or why it is not (specification 42, §4

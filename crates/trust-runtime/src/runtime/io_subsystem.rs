@@ -1,7 +1,8 @@
 //! The I/O drivers of a computer's program (specification 44 §8.8): their health, the safe
 //! outputs of a stop or a fault, and their links (specification 42): each `io.toml` driver's link
 //! name, whether the program switched the link off, how long its last read and write took, and a
-//! test read.
+//! test read. An image that they are handed is the program's own, with the storage of the MQTT
+//! mappings after it, which only the drivers with mappings get (specification 32 §5).
 
 use std::sync::{Arc, Mutex};
 
@@ -35,6 +36,23 @@ impl IoDriverEntry {
             write_time: std::time::Duration::ZERO,
         }
     }
+
+    /// How many bytes of an image of the lengths `len` the driver gets.
+    fn reach(&self, len: ImageLen) -> usize {
+        if self.driver.exchanges_mappings() {
+            len.whole
+        } else {
+            len.own
+        }
+    }
+}
+
+/// The bytes of a process image: the program's own, and all with the storage of the MQTT mappings
+/// after them (specification 32 §5).
+#[derive(Debug, Clone, Copy)]
+pub(super) struct ImageLen {
+    pub(super) own: usize,
+    pub(super) whole: usize,
 }
 
 /// A linked driver as its link reports it now (specification 42, §3 item 1, §4): what the
@@ -51,31 +69,37 @@ pub(crate) struct LinkIo<'a> {
     pub(crate) input_bytes: Vec<std::ops::Range<usize>>,
 }
 
-/// Reads the inputs of every driver into `inputs`, in their order, and times each read; a link
-/// switched off from the program is not read (specification 42, §4 item 6). The first failure ends
-/// the read.
+/// Reads the inputs of every driver into `inputs`, whose first `own` bytes are the program's, in
+/// their order, and times each read; a link switched off from the program is not read
+/// (specification 42, §4 item 6). The first failure ends the read.
 pub(super) fn read_inputs(
     drivers: &mut [IoDriverEntry],
     inputs: &mut [u8],
+    own: usize,
 ) -> Result<(), RuntimeError> {
+    let whole = inputs.len();
     for entry in drivers.iter_mut().filter(|entry| entry.enabled) {
+        let reach = entry.reach(ImageLen { own, whole });
         let started = std::time::Instant::now();
-        entry.driver.read_inputs(inputs)?;
+        entry.driver.read_inputs(&mut inputs[..reach])?;
         entry.read_time = started.elapsed();
     }
     Ok(())
 }
 
-/// Drives the outputs of every driver from `outputs`, in their order, and times each write; a link
-/// switched off from the program is not written (specification 42, §4 item 6). The first failure
-/// ends the write.
+/// Drives the outputs of every driver from `outputs`, whose first `own` bytes are the program's, in
+/// their order, and times each write; a link switched off from the program is not written
+/// (specification 42, §4 item 6). The first failure ends the write.
 pub(super) fn write_outputs(
     drivers: &mut [IoDriverEntry],
     outputs: &[u8],
+    own: usize,
 ) -> Result<(), RuntimeError> {
+    let whole = outputs.len();
     for entry in drivers.iter_mut().filter(|entry| entry.enabled) {
+        let reach = entry.reach(ImageLen { own, whole });
         let started = std::time::Instant::now();
-        entry.driver.write_outputs(outputs)?;
+        entry.driver.write_outputs(&outputs[..reach])?;
         entry.write_time = started.elapsed();
     }
     Ok(())
@@ -106,19 +130,33 @@ pub(super) fn link_ios(
 }
 
 /// Each driver whose link is not switched off, by its link or else its name, with the bytes of the
-/// input image it declares while the output image the drivers get is `outputs` bytes long
-/// (specification 42, §5 item 4), in their order.
+/// input image of the lengths `inputs` that it declares and gets while the program's output image is
+/// `outputs` bytes long (specification 42, §5 item 4), in their order.
 pub(super) fn declared_inputs(
     drivers: &[IoDriverEntry],
     outputs: usize,
+    inputs: ImageLen,
 ) -> Vec<(SmolStr, Vec<std::ops::Range<usize>>)> {
     drivers
         .iter()
         .filter(|entry| entry.enabled)
         .map(|entry| {
             let name = entry.link.clone().unwrap_or_else(|| entry.name.clone());
-            (name, entry.driver.input_bytes_with_outputs(outputs))
+            let declared = entry.driver.input_bytes_with_outputs(outputs);
+            (name, bytes_before(declared, entry.reach(inputs)))
         })
+        .collect()
+}
+
+/// What `ranges` hold of the bytes before the byte `end`.
+pub(super) fn bytes_before(
+    ranges: Vec<std::ops::Range<usize>>,
+    end: usize,
+) -> Vec<std::ops::Range<usize>> {
+    ranges
+        .into_iter()
+        .map(|range| range.start..range.end.min(end))
+        .filter(|range| !range.is_empty())
         .collect()
 }
 
@@ -131,17 +169,18 @@ pub(super) fn set_link_enabled(drivers: &mut [IoDriverEntry], link: &str, enable
     }
 }
 
-/// Tests a linked driver (specification 42, §4 item 7): one read into a spare image of `size`
-/// bytes, which the process image does not take; nothing when no driver has that link.
+/// Tests a linked driver (specification 42, §4 item 7): one read into a spare image as long as the
+/// one it gets of an input image of the lengths `inputs`, which the process image does not take;
+/// nothing when no driver has that link.
 pub(super) fn test_link(
     drivers: &mut [IoDriverEntry],
     link: &str,
-    size: usize,
+    inputs: ImageLen,
 ) -> Option<Result<std::time::Duration, String>> {
     let entry = drivers
         .iter_mut()
         .find(|entry| entry.link.as_deref() == Some(link))?;
-    let mut spare = vec![0u8; size];
+    let mut spare = vec![0u8; entry.reach(inputs)];
     let started = std::time::Instant::now();
     Some(
         entry
@@ -174,42 +213,46 @@ pub(super) fn publish_health(
     }
 }
 
-/// Drives every driver's outputs from `outputs`, the safe output image, attempting all of them and
-/// reporting the first failure. Each driver hands all of it over at once (specification 11,
-/// safe-state handoff confirmation).
+/// Drives every driver's outputs from `outputs`, the safe output image, whose first `own` bytes are
+/// the program's, attempting all of them and reporting the first failure. Each driver hands all of it
+/// over at once (specification 11, safe-state handoff confirmation).
 pub(super) fn write_safe_outputs(
     drivers: &mut [IoDriverEntry],
     outputs: &[u8],
+    own: usize,
 ) -> Result<(), RuntimeError> {
-    write_every_driver(drivers, outputs, "safe-state output", |driver, outputs| {
-        driver.write_safe_outputs(outputs)
-    })
+    let write = |driver: &mut dyn IoDriver, outputs: &[u8]| driver.write_safe_outputs(outputs);
+    write_every_driver(drivers, outputs, own, "safe-state output", write)
 }
 
-/// Hands every driver `outputs` by its plain write, as identify does at an edge of its blink while
-/// no scan runs (specification 11, "Identify"), attempting all of them and reporting the first
-/// failure: the blink is no safe state, so a CAN transmit goes out when it is due.
+/// Hands every driver `outputs`, whose first `own` bytes are the program's, by its plain write, as
+/// identify does at an edge of its blink while no scan runs (specification 11, "Identify"),
+/// attempting all of them and reporting the first failure: the blink is no safe state, so a CAN
+/// transmit goes out when it is due.
 pub(super) fn republish_outputs(
     drivers: &mut [IoDriverEntry],
     outputs: &[u8],
+    own: usize,
 ) -> Result<(), RuntimeError> {
-    write_every_driver(drivers, outputs, "output", |driver, outputs| {
-        driver.write_outputs(outputs)
-    })
+    let write = |driver: &mut dyn IoDriver, outputs: &[u8]| driver.write_outputs(outputs);
+    write_every_driver(drivers, outputs, own, "output", write)
 }
 
-/// Hands every driver, a switched-off link's too, `outputs` by `write`, attempting all of them,
-/// and reports the first failure, named by `what` the outputs are: a failed write, or an output
-/// path that is not healthy after it.
+/// Hands every driver, a switched-off link's too, `outputs`, whose first `own` bytes are the
+/// program's, by `write`, attempting all of them, and reports the first failure, named by `what` the
+/// outputs are: a failed write, or an output path that is not healthy after it.
 fn write_every_driver(
     drivers: &mut [IoDriverEntry],
     outputs: &[u8],
+    own: usize,
     what: &str,
     write: impl Fn(&mut dyn IoDriver, &[u8]) -> Result<(), RuntimeError>,
 ) -> Result<(), RuntimeError> {
+    let whole = outputs.len();
     let mut first_failure = None;
     for entry in drivers {
-        let failure = match write(entry.driver.as_mut(), outputs) {
+        let reach = entry.reach(ImageLen { own, whole });
+        let failure = match write(entry.driver.as_mut(), &outputs[..reach]) {
             Err(error) => Some(RuntimeError::IoDriver(
                 format!("{what} write failed for driver '{}': {error}", entry.name).into(),
             )),
@@ -232,13 +275,15 @@ fn write_every_driver(
     }
 }
 
-/// Gives every driver its turn to hold `outputs`, the image the drivers got last, while the safe
-/// state of a stop or a fault is in force and no scan runs (specification 11 §6.5); a failure is
-/// the driver's health. A driver whose link the program switched off gets no turn, as it gets no
-/// scan's write (specification 42, §4 item 6).
-pub(super) fn hold_safe_outputs(drivers: &mut [IoDriverEntry], outputs: &[u8]) {
+/// Gives every driver its turn to hold `outputs`, the image the drivers got last, whose first `own`
+/// bytes are the program's, while the safe state of a stop or a fault is in force and no scan runs
+/// (specification 11 §6.5); a failure is the driver's health. A driver whose link the program switched
+/// off gets no turn, as it gets no scan's write (specification 42, §4 item 6).
+pub(super) fn hold_safe_outputs(drivers: &mut [IoDriverEntry], outputs: &[u8], own: usize) {
+    let whole = outputs.len();
     for entry in drivers.iter_mut().filter(|entry| entry.enabled) {
-        entry.driver.hold_safe_outputs(outputs);
+        let reach = entry.reach(ImageLen { own, whole });
+        entry.driver.hold_safe_outputs(&outputs[..reach]);
     }
 }
 
@@ -249,6 +294,12 @@ mod tests {
     fn entry(name: &str, driver: impl IoDriver + 'static) -> IoDriverEntry {
         IoDriverEntry::new(name.into(), None, Box::new(driver))
     }
+
+    /// The program's own image of two bytes, without mappings.
+    const TWO_BYTES: ImageLen = ImageLen { own: 2, whole: 2 };
+
+    /// The program's own image of two bytes, with two bytes of MQTT mappings after it.
+    const FOUR_WITH_MAPPINGS: ImageLen = ImageLen { own: 2, whole: 4 };
 
     /// The safe output image of `%QX0.2 := TRUE` in a one-byte output image: bit 2 set.
     const SAFE_IMAGE: [u8; 1] = [0b0000_0100];
@@ -312,7 +363,7 @@ mod tests {
             ),
         ];
 
-        let error = write_safe_outputs(&mut drivers, &SAFE_IMAGE)
+        let error = write_safe_outputs(&mut drivers, &SAFE_IMAGE, 1)
             .expect_err("first driver failure must be reported");
 
         assert!(error.to_string().contains("driver 'First'"), "{error}");
@@ -336,7 +387,7 @@ mod tests {
             },
         )];
 
-        write_safe_outputs(&mut drivers, &SAFE_IMAGE)
+        write_safe_outputs(&mut drivers, &SAFE_IMAGE, 1)
             .expect("output-path health is Ok, so the safe state is confirmed");
         publish_health(&drivers, Some(&sink));
 
@@ -358,7 +409,7 @@ mod tests {
             },
         )];
 
-        let error = write_safe_outputs(&mut drivers, &SAFE_IMAGE)
+        let error = write_safe_outputs(&mut drivers, &SAFE_IMAGE, 1)
             .expect_err("a degraded output path leaves the safe state unconfirmed");
 
         assert!(
@@ -381,7 +432,7 @@ mod tests {
             ),
         )];
 
-        let error = write_safe_outputs(&mut drivers, &SAFE_IMAGE)
+        let error = write_safe_outputs(&mut drivers, &SAFE_IMAGE, 1)
             .expect_err("a degraded connection leaves the safe state unconfirmed");
 
         assert!(
@@ -408,9 +459,9 @@ mod tests {
         ];
         set_link_enabled(&mut drivers, "modbus_tcp:1", false);
 
-        write_safe_outputs(&mut drivers, &SAFE_IMAGE).expect("both drivers confirm");
-        hold_safe_outputs(&mut drivers, &SAFE_IMAGE);
-        republish_outputs(&mut drivers, &[0x80]).expect("both drivers take identify's image");
+        write_safe_outputs(&mut drivers, &SAFE_IMAGE, 1).expect("both drivers confirm");
+        hold_safe_outputs(&mut drivers, &SAFE_IMAGE, 1);
+        republish_outputs(&mut drivers, &[0x80], 1).expect("both drivers take identify's image");
 
         assert_eq!(
             first.calls(),
@@ -454,6 +505,115 @@ mod tests {
         );
     }
 
+    /// Specification 32 §5: the storage of the MQTT mappings past the program's own image reaches
+    /// the drivers with mappings alone, whatever hands the outputs out. The program has one output
+    /// byte, and the mappings have the bytes `64 00`, which begin at byte 2, as the safe state names
+    /// byte 1 too. A scan's `01`, the safe state's `01 08` and identify's `81`, and the turns that
+    /// hold the last two, reach the driver without mappings as they are, and the other with the
+    /// storage after them; the scan's and identify's image has no byte 1, which is 0 there. Catches a
+    /// Modbus/TCP block that writes a mapped value into the registers behind the program's own.
+    #[test]
+    fn only_a_driver_with_mappings_drives_their_storage() {
+        use trust_runtime_services::runner::ProcessIo as _;
+
+        let (block, mapped) = (CallsDriver::default(), CallsDriver::default());
+        let mut io = super::super::compiled::HostIo::default();
+        io.add_driver("block", Box::new(block.clone()));
+        io.add_driver("mapped", Box::new(WithMappings(mapped.clone())));
+        {
+            let images = io.extra_images();
+            let mut images = images.lock().unwrap();
+            images.outputs_start = 2;
+            images.outputs = vec![0x64, 0x00];
+        }
+
+        io.write_outputs(&[0x01]).expect("a scan's outputs");
+        io.write_safe_outputs(&[0x01, 0x08])
+            .expect("the safe state is confirmed");
+        io.hold_safe_outputs();
+        io.republish_outputs(&[0x81], None);
+        io.hold_safe_outputs();
+
+        assert_eq!(
+            block.calls(),
+            [
+                ("write", vec![0x01]),
+                ("safe", vec![0x01, 0x08]),
+                ("hold", vec![0x01, 0x08]),
+                ("write", vec![0x81]),
+                ("hold", vec![0x81])
+            ]
+        );
+        assert_eq!(
+            mapped.calls(),
+            [
+                ("write", vec![0x01, 0x00, 0x64, 0x00]),
+                ("safe", vec![0x01, 0x08, 0x64, 0x00]),
+                ("hold", vec![0x01, 0x08, 0x64, 0x00]),
+                ("write", vec![0x81, 0x00, 0x64, 0x00]),
+                ("hold", vec![0x81, 0x00, 0x64, 0x00])
+            ]
+        );
+    }
+
+    /// Specification 32 §5, the other way: a driver without mappings reads into the program's own
+    /// image alone. Each driver fills what it gets with `FF`. The one without mappings, though it comes
+    /// later, fills the program's one byte and leaves the mappings' two; the one with mappings fills
+    /// all three. Catches a Modbus/TCP block that gives a mapped variable the device's next register,
+    /// over what its topic brought.
+    #[test]
+    fn only_a_driver_with_mappings_fills_their_storage() {
+        use trust_runtime_services::runner::ProcessIo as _;
+
+        for (maps, storage) in [(false, [0x05, 0x00]), (true, [0xFF, 0xFF])] {
+            let mut io = super::super::compiled::HostIo::default();
+            io.add_driver("mapped", Box::new(WithMappings(CallsDriver::default())));
+            let filling = CountingDriver::default();
+            if maps {
+                io.add_driver("filling", Box::new(WithMappings(filling)));
+            } else {
+                io.add_driver("filling", Box::new(filling));
+            }
+            let images = io.extra_images();
+            images.lock().unwrap().inputs = vec![0x05, 0x00];
+            let mut image = [0x00];
+            io.read_inputs(&mut image).expect("the read");
+            assert_eq!(image, [0xFF]);
+            assert_eq!(images.lock().unwrap().inputs, storage);
+        }
+    }
+
+    /// Specification 11 §6.5 with 32 §5: a driver that declares the image from its start, as a
+    /// Modbus/TCP block does, fills the program's own two bytes of the four that the image has with the
+    /// mappings' two. So it shares no byte with the mappings of bytes 2 and 3, and both bytes with a
+    /// mapping of the variable at bytes 0 and 1. Catches the warning that the block overwrites a
+    /// variable that it never reaches.
+    #[test]
+    fn a_driver_from_the_images_start_overlaps_no_storage_of_the_mappings() {
+        let beside = |mapped: std::ops::Range<usize>| {
+            let drivers = vec![
+                linked(
+                    "mqtt",
+                    "mqtt:0",
+                    WithMappings(DeclaringDriver(only(mapped))),
+                ),
+                linked(
+                    "modbus-tcp",
+                    "modbus_tcp:1",
+                    DeclaringDriver(only(0..usize::MAX)),
+                ),
+            ];
+            let declared = declared_inputs(&drivers, 0, FOUR_WITH_MAPPINGS);
+            let overlaps = crate::io::input_overlaps(&declared, 4);
+            overlaps
+                .into_iter()
+                .map(|overlap| overlap.bytes)
+                .collect::<Vec<_>>()
+        };
+        assert!(beside(2..4).is_empty());
+        assert_eq!(beside(0..2), only(0..2));
+    }
+
     /// Specification 42, §4 item 6: a link switched off from the program is neither read nor
     /// written, while the other drivers still are; switched on again, it is read and written again.
     /// Catches a switch that stops every driver, or one that stops the reads but not the writes.
@@ -467,8 +627,8 @@ mod tests {
         ];
         let mut inputs = [0u8; 2];
         set_link_enabled(&mut drivers, "modbus_tcp:0", false);
-        read_inputs(&mut drivers, &mut inputs).unwrap();
-        write_outputs(&mut drivers, &[0]).unwrap();
+        read_inputs(&mut drivers, &mut inputs, 2).unwrap();
+        write_outputs(&mut drivers, &[0], 1).unwrap();
         assert_eq!(field.counts(), (0, 0), "the switched-off driver rests");
         assert_eq!(
             other.counts(),
@@ -486,15 +646,17 @@ mod tests {
             ]
         );
         set_link_enabled(&mut drivers, "modbus_tcp:0", true);
-        read_inputs(&mut drivers, &mut inputs).unwrap();
-        write_outputs(&mut drivers, &[0]).unwrap();
+        read_inputs(&mut drivers, &mut inputs, 2).unwrap();
+        write_outputs(&mut drivers, &[0], 1).unwrap();
         assert_eq!(field.counts(), (1, 1), "switched on again");
     }
 
-    /// Specification 42, §4 item 7: a test reads its link's driver once, into a spare image of the
-    /// size it is given, which the process image does not take, and gives the driver's error when
-    /// the read fails; a link that no driver has gives nothing. Catches a test that reads into the
-    /// process image, reads another link's driver, writes, or hides the error.
+    /// Specification 42, §4 item 7: a test reads its link's driver once, into a spare image, which
+    /// the process image does not take, and gives the driver's error when the read fails; a link that
+    /// no driver has gives nothing. The spare image is as long as the one the driver's reads get: the
+    /// program's own two bytes, without the two of MQTT mappings after them (specification 32 §5).
+    /// Catches a test that reads into the process image, reads another link's driver, writes, hides the
+    /// error, or asks a device for registers that no scan reads.
     #[test]
     fn a_test_reads_its_driver_once_into_a_spare_image() {
         let field = CountingDriver::default();
@@ -507,17 +669,24 @@ mod tests {
             linked("mqtt", "mqtt:1", refusing.clone()),
         ];
         assert!(matches!(
-            test_link(&mut drivers, "modbus_tcp:0", 4),
+            test_link(&mut drivers, "modbus_tcp:0", FOUR_WITH_MAPPINGS),
             Some(Ok(_))
         ));
         assert_eq!(field.counts(), (1, 0), "one read and no write");
-        assert_eq!(field.state.lock().unwrap().read_len, 4, "a spare image");
+        assert_eq!(field.state.lock().unwrap().read_len, 2, "a spare image");
         assert_eq!(refusing.counts(), (0, 0), "another link's driver rests");
-        match test_link(&mut drivers, "mqtt:1", 4) {
+        match test_link(&mut drivers, "mqtt:1", FOUR_WITH_MAPPINGS) {
             Some(Err(error)) => assert!(error.contains("no answer from 10.0.0.5"), "{error}"),
             other => panic!("the driver's error: {other:?}"),
         }
-        assert!(test_link(&mut drivers, "mqtt:7", 4).is_none());
+        assert!(test_link(&mut drivers, "mqtt:7", FOUR_WITH_MAPPINGS).is_none());
+        let mapped = CountingDriver::default();
+        let mut drivers = vec![linked("mqtt", "mqtt:0", WithMappings(mapped.clone()))];
+        assert!(matches!(
+            test_link(&mut drivers, "mqtt:0", FOUR_WITH_MAPPINGS),
+            Some(Ok(_))
+        ));
+        assert_eq!(mapped.state.lock().unwrap().read_len, 4, "with mappings");
     }
 
     /// Specification 35, A2.4: the I/O is simulated when all attached I/O is, which no driver at
@@ -572,12 +741,12 @@ mod tests {
             "each link reports the bytes it fills"
         );
         assert_eq!(
-            crate::io::input_overlaps(&declared_inputs(&drivers, 1), 2),
+            crate::io::input_overlaps(&declared_inputs(&drivers, 1, TWO_BYTES), 2),
             Vec::new(),
             "the 1-byte copy stops before byte 1"
         );
         assert_eq!(
-            crate::io::input_overlaps(&declared_inputs(&drivers, 2), 2),
+            crate::io::input_overlaps(&declared_inputs(&drivers, 2, TWO_BYTES), 2),
             vec![crate::io::InputOverlap {
                 earlier: "loopback:0".into(),
                 later: "mqtt:1".into(),
@@ -606,6 +775,35 @@ mod tests {
 
         fn input_bytes(&self) -> Vec<std::ops::Range<usize>> {
             self.0.clone()
+        }
+    }
+
+    /// The driver that it holds, as one with MQTT mappings.
+    struct WithMappings<D>(D);
+
+    impl<D: IoDriver> IoDriver for WithMappings<D> {
+        fn read_inputs(&mut self, inputs: &mut [u8]) -> Result<(), RuntimeError> {
+            self.0.read_inputs(inputs)
+        }
+
+        fn write_outputs(&mut self, outputs: &[u8]) -> Result<(), RuntimeError> {
+            self.0.write_outputs(outputs)
+        }
+
+        fn write_safe_outputs(&mut self, outputs: &[u8]) -> Result<(), RuntimeError> {
+            self.0.write_safe_outputs(outputs)
+        }
+
+        fn hold_safe_outputs(&mut self, outputs: &[u8]) {
+            self.0.hold_safe_outputs(outputs);
+        }
+
+        fn input_bytes(&self) -> Vec<std::ops::Range<usize>> {
+            self.0.input_bytes()
+        }
+
+        fn exchanges_mappings(&self) -> bool {
+            true
         }
     }
 

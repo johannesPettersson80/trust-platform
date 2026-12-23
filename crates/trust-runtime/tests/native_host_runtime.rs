@@ -11,6 +11,7 @@ use smol_str::SmolStr;
 use trust_runtime::debug::DebugControl;
 use trust_runtime::harness::SourceFile;
 use trust_runtime::io::IoAddress;
+use trust_runtime::memory::IoArea;
 use trust_runtime::native::{build, Options, Target, Toolchain};
 use trust_runtime::retain::FileRetainStore;
 use trust_runtime::scheduler::{ResourceCommand, ResourceRunner, StdClock, StepRequest};
@@ -684,6 +685,10 @@ impl trust_runtime::io::IoDriver for TagDriver {
         *self.driven.lock().expect("the record") = outputs.to_vec();
         Ok(())
     }
+
+    fn exchanges_mappings(&self) -> bool {
+        true
+    }
 }
 
 /// The tag mappings of `params`, the only `mqtt` driver's, resolved against `runtime`'s program.
@@ -692,7 +697,10 @@ fn resolved_tags(
     params: &toml::Value,
 ) -> Result<trust_runtime::io::MqttTags, trust_runtime::error::RuntimeError> {
     let names = runtime.names();
-    let mut storage = trust_runtime::io::TagStorage::after(&names);
+    let mut storage = trust_runtime::io::TagStorage::past(
+        names.process_image_bytes(IoArea::Input),
+        names.process_image_bytes(IoArea::Output),
+    );
     trust_runtime::io::resolve_compiled_mqtt_tag_mappings(&names, params, &mut storage)
 }
 

@@ -81,8 +81,8 @@ struct PlannedMapping {
 }
 
 /// The process-image bytes that the next tag takes which the program does not bind: past the
-/// program's own image, and past the tags of the drivers before, so that the tags of no two
-/// variables share a byte (specification 32 §5).
+/// program's own image and the outputs that the safe state names, and past the tags of the drivers
+/// before, so that the tags of no two variables share a byte (specification 32 §5).
 #[derive(Debug, Clone)]
 pub struct TagStorage {
     /// The next byte of the input image.
@@ -94,18 +94,10 @@ pub struct TagStorage {
 }
 
 impl TagStorage {
-    /// The storage past the own process image of `program`, for its first driver.
-    #[must_use]
-    pub fn after(program: &ProgramNames<'_>) -> Self {
-        Self::past(
-            program.process_image_bytes(IoArea::Input),
-            program.process_image_bytes(IoArea::Output),
-        )
-    }
-
     /// The bytes past the first `input` of the input image and the first `output` of the output
     /// image.
-    pub(crate) fn past(input: usize, output: usize) -> Self {
+    #[must_use]
+    pub fn past(input: usize, output: usize) -> Self {
         Self {
             input,
             output,

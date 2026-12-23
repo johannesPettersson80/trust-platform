@@ -1097,7 +1097,6 @@ fn apply_resource_command(runtime: &mut CompiledRuntime, command: ResourceComman
             }
             runtime.set_socket_allow_list(allow);
         }
-        ResourceCommand::UpdateIoSafeState(state) => runtime.set_io_safe_state(state),
         ResourceCommand::ReloadBytecode {
             bytes,
             claim,

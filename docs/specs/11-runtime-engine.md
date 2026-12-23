@@ -514,7 +514,8 @@ the bytes that it declares (specification 42 §5 item 4): an input point or
 channel fills its own bytes, a Modbus/TCP block or a raw MQTT input topic fills
 the image from its start, and the `loopback` driver, which copies the output
 image over the input image, fills it from its start as far as the output image
-reaches.
+reaches. The image is the program's own: the storage of MQTT mappings past it
+belongs to the drivers with mappings alone ([32-mqtt-io.md](32-mqtt-io.md) §5).
 Where the bytes of two enabled drivers overlap, both read into them in their
 order, so the later driver overwrites what the earlier one read there. A
 composition may mean this, so it is not refused. At each program start, the

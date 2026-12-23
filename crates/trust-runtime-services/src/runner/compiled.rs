@@ -252,6 +252,11 @@ impl<'i, C: MonotonicClock, I: ProcessIo, K: ModuleCode, H: CompiledHold, R: Cyc
         &mut self.program
     }
 
+    /// The output image that the drivers last took.
+    pub fn committed_outputs(&self) -> &[u8] {
+        &self.committed
+    }
+
     /// The settings the cycle runs with: the safe outputs a stop and a fault drive.
     pub fn settings(&self) -> &CycleSettings {
         &self.settings

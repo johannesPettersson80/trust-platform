@@ -13,11 +13,13 @@
 //! The tests that run a program build it: they need the toolchain of specification 44 §4.6 at
 //! `TRUST_TOOLCHAIN`.
 
+mod beside_other_drivers;
 mod broker;
 mod example_project;
 mod incoming_overflow;
 mod input_output_health;
 mod nonfinite_case;
+mod outputs_at_a_stop;
 mod point_map_contract;
 mod program_tags;
 // The verification catalog runs these tests as `io::mqtt::tests::safe_state_cases::*`.

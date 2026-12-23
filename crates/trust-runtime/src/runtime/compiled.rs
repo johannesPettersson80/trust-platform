@@ -406,8 +406,7 @@ impl CompiledRuntime {
         let held_at_start = self.debug_watchdog_pause_elapsed();
         let simulation_only_io = self.simulation_only_io();
         let simulated_target = self.simulated_target();
-        let input_len =
-            self.process_image_bytes(IoArea::Input) + tags::lock(&self.extra).inputs.len();
+        let input_len = self.driver_input_len();
         let mut observer = observer::HostedCompiledScan {
             metrics: &self.metrics,
             debug: self.debug.clone(),
@@ -503,7 +502,7 @@ impl CompiledRuntime {
         // the alarms; then it calls the methods the commands asked for (§21.2) and publishes the alarm
         // records (specification 40 §5.2). A faulted scan does no HMI work.
         if result.is_ok() {
-            let outputs = self.driver_output_len();
+            let outputs = self.process_image_bytes(IoArea::Output);
             let drivers = process_io::lock_drivers(&self.io_drivers);
             let links: Vec<_> = super::io_subsystem::link_ios(&drivers, outputs).collect();
             let scan = super::hmi_subsystem::HmiScan {
@@ -878,7 +877,8 @@ impl CompiledRuntime {
         });
     }
 
-    /// Takes the safe outputs of `[[io.safe_state]]`.
+    /// Takes the safe outputs of `[[io.safe_state]]`, before the MQTT mappings are bound: their
+    /// storage begins after these outputs (specification 32 §5).
     pub fn set_io_safe_state(&mut self, state: IoSafeState) {
         self.cycle.settings_mut().safe_outputs = state.outputs;
     }

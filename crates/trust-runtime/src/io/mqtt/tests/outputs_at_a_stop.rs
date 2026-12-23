@@ -1,0 +1,428 @@
+//! What the broker gets for the mapped outputs of a program that stops (specification 11 §6.6 and
+//! §6.7.1; specification 32 §5): the safe state's values for the outputs that it names, and for every
+//! other output the value that the driver took last, after a failed cycle, a stepped scan and an online
+//! change too. The broker stand-in is the evidence, and each expected value is worked out by hand from
+//! the specification. The tests build programs, so they need the toolchain of specification 44 §4.6 at
+//! `TRUST_TOOLCHAIN`.
+
+use std::thread;
+use std::time::{Duration, Instant};
+
+use smol_str::SmolStr;
+use trust_runtime_services::cycle_step::StepRequest;
+
+use super::at;
+use super::broker::{Broker, PATIENCE};
+use super::program_tags::{driver, mapped, mapping, program, Plc};
+use crate::config::IoConfig;
+use crate::error::RuntimeError;
+use crate::io::{IoAddress, IoDriver, IoSafeState};
+use crate::retain::RetainStore;
+use crate::runtime::{RestartMode, RetainSnapshot};
+use crate::value::{Duration as PlcTime, Value};
+
+/// The mappings of the tests of a stop: the lamp first, so that every handoff publishes it before the
+/// valve and the gate.
+fn lamp_valve_and_gate() -> String {
+    mapped(
+        "fault",
+        &[
+            mapping("Lamp", "line/lamp", "write"),
+            mapping("Valve", "line/valve", "write"),
+            mapping("Gate", "line/gate", "write"),
+        ],
+    )
+}
+
+/// A safe state that names the lamp's output alone, `%QX0.0`, FALSE.
+fn lamp_off() -> IoSafeState {
+    IoSafeState {
+        outputs: vec![(
+            IoAddress::parse("%QX0.0").expect("an address"),
+            Value::Bool(false),
+        )],
+    }
+}
+
+/// What `broker` was given for the valve and the gate with each lamp that is off: a program that
+/// keeps the lamp on publishes `false` for it with a safe state alone.
+fn given_with_the_safe_state(broker: &Broker) -> Vec<(Vec<u8>, Vec<u8>)> {
+    broker.record(|record| {
+        let given: Vec<_> = record
+            .publishes
+            .iter()
+            .map(|publish| (publish.topic.as_str(), publish.payload.clone()))
+            .collect();
+        given
+            .chunks(3)
+            .filter(|handoff| handoff[0] == ("line/lamp", b"false".to_vec()))
+            .map(|handoff| {
+                assert_eq!((handoff[1].0, handoff[2].0), ("line/valve", "line/gate"));
+                (handoff[1].1.clone(), handoff[2].1.clone())
+            })
+            .collect()
+    })
+}
+
+/// Specification 11 §6.6 and 32 §5: a cycle that fails hands no output over, and the safe state keeps
+/// what the driver took last for the outputs that it does not name. `Valve`, without an address, and
+/// `Gate` at `%QX0.1` are FALSE in every good cycle. The fifth sets both TRUE and then divides by
+/// zero; the safe state turns the lamp off alone, so the broker gets `false` for both beside it. An
+/// online change then starts the program again, which keeps the variables' TRUE; `Gate` has no
+/// address any more, and `Lamps` makes the output image longer. A stop before the first cycle of the
+/// changed program gives `false` for both again. Catches a valve that a failed cycle opens: the
+/// value of the failed cycle published by the safe state, and by the one after the change.
+#[test]
+fn no_safe_state_publishes_what_a_failed_cycle_wrote() {
+    let lamp = "Lamp AT %QX0.0 : BOOL := TRUE; Valve : BOOL; Count : INT; Zero : INT;";
+    let broker = Broker::start();
+    let mut plc = Plc::start_with(
+        &program(
+            "",
+            &format!("{lamp} Gate AT %QX0.1 : BOOL;"),
+            "Count := Count + 1; Lamp := TRUE;
+             IF Count = 5 THEN Valve := TRUE; Gate := TRUE; Count := Count / Zero; END_IF;",
+        ),
+        &[(&broker, &lamp_valve_and_gate())],
+        lamp_off(),
+    );
+    for _ in 0..4 {
+        assert_eq!(plc.scan(), Ok(()));
+    }
+    assert!(plc.scan().is_err(), "the fifth cycle divides by zero");
+    plc.stop();
+    broker.wait_for("the safe state", |record| {
+        record.published("line/lamp").contains(&b"false".to_vec())
+    });
+    plc.harness
+        .reload_source(&program(
+            "",
+            &format!("{lamp} Gate : BOOL; Lamps AT %QB3 : BYTE;"),
+            "Lamp := TRUE;",
+        ))
+        .expect("the change fits the mappings");
+    assert_eq!(plc.get("Valve"), Value::Bool(true));
+    assert_eq!(plc.get("Gate"), Value::Bool(true));
+    plc.stop();
+    // The drop returns once the worker sent what it holds, and DISCONNECT (specification 32 §8).
+    drop(plc);
+    broker.wait_for("DISCONNECT", |record| record.disconnects == 1);
+    let closed = (b"false".to_vec(), b"false".to_vec());
+    let given = given_with_the_safe_state(&broker);
+    assert!(given.len() >= 2, "both stops published: {given:?}");
+    assert!(given.iter().all(|given| *given == closed), "{given:?}");
+}
+
+/// A retain store on a full disk.
+#[derive(Debug)]
+struct FullDisk;
+
+impl RetainStore for FullDisk {
+    fn load(&self) -> Result<RetainSnapshot, RuntimeError> {
+        Ok(RetainSnapshot::default())
+    }
+
+    fn store(&self, _snapshot: &RetainSnapshot) -> Result<(), RuntimeError> {
+        Err(RuntimeError::RetainStore("the disk is full".into()))
+    }
+}
+
+/// Specification 11 §6.6 and 32 §5 for a cycle that fails after its program has run: a save of the
+/// retained values failed, and the next cycle ends with that error before any output is driven. `Level`
+/// counts the cycles, so the cycle that failed has its last number. The broker is given that number by
+/// nobody: the safe state publishes the one before it beside the lamp that it turns off. Catches the
+/// failed cycle's outputs published by the safe state.
+#[test]
+fn no_safe_state_publishes_the_outputs_of_a_cycle_that_a_failed_save_ended() {
+    let broker = Broker::start();
+    let mut plc = Plc::start_with(
+        &program(
+            "",
+            "Lamp AT %QX0.0 : BOOL; Level : INT; END_VAR VAR RETAIN Kept : INT;",
+            "Lamp := TRUE; Level := Level + 1; Kept := Level;",
+        ),
+        &[(
+            &broker,
+            &mapped(
+                "fault",
+                &[
+                    mapping("Lamp", "line/lamp", "write"),
+                    mapping("Level", "line/level", "write"),
+                ],
+            ),
+        )],
+        lamp_off(),
+    );
+    plc.harness
+        .runtime_mut()
+        .set_retain_store(Some(Box::new(FullDisk)), Some(PlcTime::from_millis(10)))
+        .expect("the store is taken");
+    let deadline = Instant::now() + PATIENCE;
+    let error = loop {
+        if let Err(error) = plc.scan() {
+            break error;
+        }
+        assert!(Instant::now() < deadline, "no save failed");
+        thread::sleep(Duration::from_millis(1));
+    };
+    assert_eq!(error, RuntimeError::RetainStore("the disk is full".into()));
+    let Value::Int(failed) = plc.get("Level") else {
+        panic!("Level is an INT");
+    };
+    assert!(failed > 1, "a cycle ran before the save failed");
+    plc.stop();
+    // The drop returns once the worker sent what it holds, and DISCONNECT (specification 32 §8).
+    drop(plc);
+    broker.wait_for("DISCONNECT", |record| record.disconnects == 1);
+    let (lamps, levels) = broker.record(|record| {
+        (
+            record.published("line/lamp"),
+            record.published("line/level"),
+        )
+    });
+    assert_eq!(lamps.last(), Some(&b"false".to_vec()), "{lamps:?}");
+    assert_eq!(
+        levels.last(),
+        Some(&(failed - 1).to_string().into_bytes()),
+        "{levels:?}"
+    );
+    assert!(
+        !levels.contains(&failed.to_string().into_bytes()),
+        "{levels:?}"
+    );
+}
+
+/// A driver that refuses the third outputs that it gets and takes all others.
+struct RefusesTheThird {
+    taken: u8,
+}
+
+impl IoDriver for RefusesTheThird {
+    fn read_inputs(&mut self, _inputs: &mut [u8]) -> Result<(), RuntimeError> {
+        Ok(())
+    }
+
+    fn write_outputs(&mut self, _outputs: &[u8]) -> Result<(), RuntimeError> {
+        self.taken += 1;
+        if self.taken == 3 {
+            return Err(RuntimeError::IoTransport("the third outputs".into()));
+        }
+        Ok(())
+    }
+}
+
+/// Specification 11 §6.6 and 32 §5: the outputs that a safe state does not name keep the values of the
+/// last completed cycle, all of the same one, also when a driver fails while it takes the outputs of the
+/// next. `Valve`, at `%QW1`, and `Gate`, without an address, are the number of the cycle. The driver after
+/// the broker's refuses the third cycle's outputs, which the broker's has taken already: the safe state
+/// publishes 2 for both beside the lamp that it turns off. Catches a failed handoff that counts for the
+/// variables without an address, which gives `Gate` 3 beside the 2 of `Valve`.
+#[test]
+fn a_safe_state_after_a_failed_handoff_keeps_the_outputs_of_one_cycle() {
+    let broker = Broker::start();
+    let mut plc = Plc::start_with(
+        &program(
+            "",
+            "Lamp AT %QX0.0 : BOOL := TRUE; Valve AT %QW1 : INT; Gate : INT;",
+            "Gate := Gate + 1; Valve := Gate;",
+        ),
+        &[(&broker, &lamp_valve_and_gate())],
+        lamp_off(),
+    );
+    plc.harness
+        .runtime_mut()
+        .add_io_driver("refusing", Box::new(RefusesTheThird { taken: 0 }));
+    assert_eq!(plc.scan(), Ok(()));
+    assert_eq!(plc.scan(), Ok(()));
+    let refused = RuntimeError::IoTransport("the third outputs".into());
+    assert_eq!(plc.scan(), Err(refused));
+    plc.stop();
+    drop(plc);
+    broker.wait_for("DISCONNECT", |record| record.disconnects == 1);
+    let second = b"2".to_vec();
+    assert_eq!(
+        given_with_the_safe_state(&broker),
+        [(second.clone(), second)]
+    );
+}
+
+/// Specification 11 §6.7.1 and 32 §5: a stop right after an online change, before the changed
+/// program's first cycle, keeps an output that the safe state does not name at the value that the
+/// driver took last. `Valve` and `Gate` are TRUE before and after the change, and the safe state turns
+/// the lamp off alone: the broker gets `true` for both beside it. Catches the tags' bytes started at 0
+/// by the change, which published `false` and so closed the valve that nothing had told to close.
+#[test]
+fn a_stop_right_after_an_online_change_keeps_what_the_driver_took_last() {
+    let variables = "Lamp AT %QX0.0 : BOOL; Valve : BOOL := TRUE; Gate : BOOL := TRUE;";
+    let broker = Broker::start();
+    let mut plc = Plc::start_with(
+        &program("", variables, "Lamp := TRUE;"),
+        &[(&broker, &lamp_valve_and_gate())],
+        lamp_off(),
+    );
+    plc.scan_quietly();
+    broker.wait_for("the outputs", |record| record.publishes.len() >= 3);
+    plc.harness
+        .reload_source(&program(
+            "",
+            &format!("{variables} Lamps AT %QB3 : BYTE;"),
+            "Lamp := TRUE;",
+        ))
+        .expect("the change fits the mappings");
+    plc.stop();
+    drop(plc);
+    broker.wait_for("DISCONNECT", |record| record.disconnects == 1);
+    let open = (b"true".to_vec(), b"true".to_vec());
+    assert_eq!(given_with_the_safe_state(&broker), [open]);
+}
+
+/// Specification 32 §5 with 11 §6.7.1: a variable to which an online change gives another representation
+/// goes out with the value that the change gave it, also at a stop before the changed program's first
+/// cycle. The driver holds -2 for `Speed` and 7 for `Level`, both an INT. The change makes `Speed` a UINT,
+/// which does not hold -2 and so starts at its initial value 40000, and `Level` a DINT, which goes on with
+/// 7. Catches the bytes that the driver holds read as a number of the new type, 65534 for -2, and a changed
+/// variable that goes out as 0.
+#[test]
+fn a_stop_right_after_a_changed_type_publishes_what_the_change_gave_the_variable() {
+    let broker = Broker::start();
+    let mut plc = Plc::start_with(
+        &program("", "Speed : INT := -2; Level : INT := 7;", ";"),
+        &[(
+            &broker,
+            &mapped(
+                "fault",
+                &[
+                    mapping("Speed", "line/speed", "write"),
+                    mapping("Level", "line/level", "write"),
+                ],
+            ),
+        )],
+        lamp_off(),
+    );
+    plc.scan_quietly();
+    broker.wait_for("the outputs", |record| record.publishes.len() >= 2);
+    plc.harness
+        .reload_source(&program(
+            "",
+            "Speed : UINT := 40000; Level : DINT := 100000;",
+            ";",
+        ))
+        .expect("the change fits the mappings");
+    plc.stop();
+    drop(plc);
+    broker.wait_for("DISCONNECT", |record| record.disconnects == 1);
+    for (topic, first, last) in [("line/speed", "-2", "40000"), ("line/level", "7", "7")] {
+        let published = broker.record(|record| record.published(topic));
+        assert_eq!(published.first(), Some(&first.as_bytes().to_vec()));
+        assert_eq!(published.last(), Some(&last.as_bytes().to_vec()));
+    }
+}
+
+/// Specification 11 §6.7.1 and §6.8.1 with 32 §5: a stepped scan drives no output, and an online change
+/// after it hands none over either. `Valve`, without an address, and `Gate` at `%QX0.1` are FALSE while
+/// the program runs. After a stop a stepped scan sets both TRUE; the change then takes the address of
+/// `Gate` away, and a stop before the changed program's first cycle turns the lamp off alone. The broker
+/// gets `false` for both at each stop. Catches the outputs that a stepped scan left in the process image
+/// or in the mappings' storage taken for what the driver holds.
+#[test]
+fn a_stop_after_a_stepped_scan_and_a_change_keeps_what_the_driver_took_last() {
+    let variables = "Lamp AT %QX0.0 : BOOL; Open : BOOL; Valve : BOOL;";
+    let body = "Lamp := TRUE; Valve := Open; Gate := Open;";
+    let broker = Broker::start();
+    let mut plc = Plc::start_with(
+        &program("", &format!("{variables} Gate AT %QX0.1 : BOOL;"), body),
+        &[(&broker, &lamp_valve_and_gate())],
+        lamp_off(),
+    );
+    plc.scan_quietly();
+    plc.stop();
+    let step = StepRequest {
+        time: PlcTime::from_millis(10),
+        restart: Some(RestartMode::Cold),
+        inputs: vec![(SmolStr::new("P1.Open"), Value::Bool(true))],
+        direct_inputs: Vec::new(),
+        watch: vec![SmolStr::new("P1.Valve"), SmolStr::new("P1.Gate")],
+        watch_direct: Vec::new(),
+        run: None,
+        io: false,
+    };
+    let outcome = plc
+        .harness
+        .runtime_mut()
+        .step(&step, PlcTime::ZERO)
+        .expect("the step runs");
+    assert_eq!(outcome.error, None);
+    assert_eq!(
+        outcome.values,
+        [
+            (SmolStr::new("P1.Valve"), Value::Bool(true)),
+            (SmolStr::new("P1.Gate"), Value::Bool(true)),
+        ]
+    );
+    plc.harness
+        .reload_source(&program(
+            "",
+            &format!("{variables} Gate : BOOL; Lamps AT %QB3 : BYTE;"),
+            body,
+        ))
+        .expect("the change fits the mappings");
+    plc.stop();
+    // The drop returns once the worker sent what it holds, and DISCONNECT (specification 32 §8).
+    drop(plc);
+    broker.wait_for("DISCONNECT", |record| record.disconnects == 1);
+    let closed = (b"false".to_vec(), b"false".to_vec());
+    let given = given_with_the_safe_state(&broker);
+    assert!(given.len() >= 2, "both stops published: {given:?}");
+    assert!(given.iter().all(|given| *given == closed), "{given:?}");
+}
+
+/// Specification 32 §5 and 11 §6.6: a safe state that names an output that the program does not declare,
+/// as the project template's `%QX0.0 = FALSE` beside a program without outputs, leaves the mapped values
+/// as they are. `Speed` is 101 throughout, also after two online changes: the first leaves the program
+/// without outputs, the second gives it the three bytes of `Lamps` and `More`. So every scan, the stop
+/// after it and the stop right after each change publish `101`. The raw topic of a second driver carries
+/// the program's own outputs and the safe state's byte, all 0. Catches the safe state's byte put in front
+/// of the tag's two, `65 00`: the driver read `00 65` in their place and published 25856; the FALSE
+/// written into the tag's own lowest bit, 100; and the tag's first byte, 101, given to the other driver
+/// in the place of the safe state's.
+#[test]
+fn a_safe_state_of_an_output_the_program_does_not_have_moves_no_mapped_value() {
+    let speed = "Speed : INT := 101;";
+    let (broker, raw) = (Broker::start(), Broker::start());
+    let mappings = mapped("fault", &[mapping("Speed", "line/speed", "write")]);
+    let topics = "topic_in = \"raw/in\"\ntopic_out = \"raw/out\"";
+    let io = IoConfig {
+        drivers: vec![
+            driver("mqtt", &at(&broker, &mappings)),
+            driver("mqtt", &at(&raw, topics)),
+        ],
+        safe_state: lamp_off(),
+    };
+    let mut plc = Plc::start_io(&program("", speed, ";"), &io);
+    raw.wait_for("the subscription", |record| {
+        record.subscriptions == ["raw/in"]
+    });
+    assert_eq!(plc.scan(), Ok(()));
+    plc.stop();
+    for declared in ["Count : INT;", "Lamps AT %QB0 : BYTE; More AT %QW1 : WORD;"] {
+        plc.harness
+            .reload_source(&program("", &format!("{speed} {declared}"), ";"))
+            .expect("the change fits the mapping");
+        plc.stop();
+        assert_eq!(plc.scan(), Ok(()));
+        plc.stop();
+    }
+    drop(plc);
+    for ended in [&broker, &raw] {
+        ended.wait_for("DISCONNECT", |record| record.disconnects == 1);
+    }
+    let published = broker.record(|record| record.published("line/speed"));
+    assert!(published.len() >= 3, "the stops published: {published:?}");
+    assert!(
+        published.iter().all(|value| value == b"101"),
+        "{published:?}"
+    );
+    let own = raw.record(|record| record.published("raw/out"));
+    assert!(own.contains(&vec![0]), "the safe state's byte: {own:?}");
+    assert!(own.iter().flatten().all(|byte| *byte == 0), "{own:?}");
+}

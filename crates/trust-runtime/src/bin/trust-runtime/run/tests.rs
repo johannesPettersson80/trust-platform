@@ -185,6 +185,10 @@ impl IoDriver for ImageProbe {
         *self.outputs.lock().unwrap() = outputs.to_vec();
         Ok(())
     }
+
+    fn exchanges_mappings(&self) -> bool {
+        true
+    }
 }
 
 /// The enumeration value of `value`: its type, member and numeric value.
@@ -216,7 +220,10 @@ fn resolve_tag_mappings(
     params: &toml::Value,
 ) -> Result<trust_runtime::io::MqttTags, RuntimeError> {
     let names = program.names();
-    let mut storage = trust_runtime::io::TagStorage::after(&names);
+    let mut storage = trust_runtime::io::TagStorage::past(
+        names.process_image_bytes(trust_runtime::memory::IoArea::Input),
+        names.process_image_bytes(trust_runtime::memory::IoArea::Output),
+    );
     trust_runtime::io::resolve_compiled_mqtt_tag_mappings(&names, params, &mut storage)
 }
 

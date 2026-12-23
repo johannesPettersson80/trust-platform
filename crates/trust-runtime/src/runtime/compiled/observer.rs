@@ -19,7 +19,7 @@ use trust_runtime_services::runner::TaskDescriptor;
 use super::super::ads_subsystem::AdsSubsystem;
 use super::super::enip_message_subsystem::EnipMessageSubsystem;
 use super::super::enip_subsystem::EnipSubsystem;
-use super::super::io_subsystem::IoDriverEntry;
+use super::super::io_subsystem::{ImageLen, IoDriverEntry};
 use super::super::link_subsystem::{LinkSources, LinkSubsystem};
 use super::super::metrics_subsystem::MetricsSubsystem;
 use super::super::opcua_client_subsystem::OpcUaClientSubsystem;
@@ -88,8 +88,8 @@ pub(super) struct HostedCompiledScan<'a> {
     /// inputs and leave it after its scan; none in a replay, which has no network.
     pub(super) s7: Option<&'a mut S7Subsystem>,
     pub(super) drivers: &'a Mutex<Vec<IoDriverEntry>>,
-    /// The bytes of the input image, the MQTT tags' included, which a link's test reads into.
-    pub(super) input_len: usize,
+    /// The lengths of the input image, which a link's test reads into.
+    pub(super) input_len: ImageLen,
     /// The cycle trace being recorded, which the scan's phases and the writes at its start fill
     /// (specification 48 RU-59).
     pub(super) trace: Option<&'a mut TraceSession>,

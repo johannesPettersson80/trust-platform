@@ -1886,9 +1886,11 @@ each producer's outputs by their full names (`Main.Producer.ScanRecordCount`) af
 the output commit deadline is checked after it. An MQTT tag mapping
 (specification 32) binds a program instance's variable, `Instance.Variable`, by its name: a variable
 the program binds at a process-image address of the mapping's direction keeps that address, and any
-other takes the next address past the program's own process image, in bytes that the drivers read
-and drive with the image and that the scan's boundaries copy from and to the variable, a sample
-after the drivers read the inputs and an output after the scan. The bytes of a variable that a
+other takes the next address past the program's own process image, an output also past those that
+the safe state names (specification 32 §5), in bytes that the drivers with mappings read and drive
+after the image and that the scan's boundaries copy from and to the variable, a sample
+after the drivers read the inputs and an output after the scan. Every other driver gets the
+program's own image alone. The bytes of a variable that a
 driver fills hold the variable's own value when a scan starts, and the variable takes them only
 where the drivers changed them (specification 32 §5). An online change resolves the mappings again
 for the changed program, whose tags then lie past its own process image (specification 11 §6.7.1).

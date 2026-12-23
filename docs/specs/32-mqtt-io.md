@@ -238,9 +238,13 @@ hierarchical address, such as `%IX1.2.3`, names a place of its own beside the
 bytes that the drivers exchange ([44-native-execution.md](44-native-execution.md)
 §5.6), so a variable declared there is mapped as one without an address. Otherwise the
 startup adapter allocates deterministic non-overlapping process-image storage
-after the declared image. A second `mqtt` driver's storage lies after the first
-one's, so the tags of two brokers never share a byte either. The complete mapping
-set and any image growth are
+after the declared image, for the outputs also after every output that
+`[[io.safe_state]]` names, since a stop or a fault writes those whether the program
+declares them or not. A second `mqtt` driver's storage lies after the first
+one's, so the tags of two brokers never share a byte either. The drivers with
+mappings alone read and drive that storage: every other driver of the project,
+such as a Modbus/TCP block, a raw topic or `loopback`, gets the program's own
+image, as without the mappings. The complete mapping set and any image growth are
 installed as one resource-only direct-I/O binding reconfiguration
 ([34-runtime-portability.md](34-runtime-portability.md) §4.3.1): PLC storage and
 values are kept and initializers do not rerun. A reused binding keeps its
@@ -267,11 +271,14 @@ for any two drivers that fill the same input bytes, and the start reports them
 with the same event ([11-runtime-engine.md](11-runtime-engine.md) §6.5).
 
 A variable that a `write` mapping publishes is an output like any other: a cycle
-that fails hands nothing over, and a safe state that is written then keeps the
-value that the driver took last ([11-runtime-engine.md](11-runtime-engine.md)
-§6.6), also right after an online change, before the changed program's first
-cycle. Only a variable to which the change gave another representation, such as a
-`DINT` in place of an `INT`, then has the value that the change gave it.
+that fails before its outputs go to the drivers hands nothing over, and a safe
+state that is written then keeps the value of the last completed cycle
+([11-runtime-engine.md](11-runtime-engine.md) §6.6), also right after an online
+change, before the changed program's first cycle. Two kinds of variables differ
+then: one that the change declares at a `%Q` address has what the output image
+holds there, as every variable with an address does, and one to which the change
+gave another representation, such as a `DINT` in place of an `INT`, has the value
+that the change gave it.
 
 An online change resolves the mappings again for the changed program and refuses
 the change when one of them does not resolve

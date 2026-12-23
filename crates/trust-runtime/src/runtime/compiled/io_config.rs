@@ -7,11 +7,13 @@
 use smol_str::SmolStr;
 use trust_runtime_services::io_drivers::mqtt::MqttParams;
 
+use super::super::io_subsystem::bytes_before;
 use super::link_change::MqttTagDriver;
 use super::CompiledRuntime;
 use crate::config::IoConfig;
 use crate::error::RuntimeError;
 use crate::io::{InputOverlap, IoDriver, IoDriverRegistry, MqttIoDriver, TagStorage};
+use crate::memory::IoArea;
 
 /// One enabled driver of `io.toml` as the start adds it.
 struct PlannedDriver {
@@ -68,11 +70,7 @@ impl CompiledRuntime {
     /// The MQTT driver of `mqtt`, its worker started. An online change gives a driver with tag
     /// mappings the points that they have in the changed program.
     fn start_mqtt_driver(&mut self, mqtt: PlannedMqtt) -> Result<Box<dyn IoDriver>, RuntimeError> {
-        let maps = mqtt
-            .typed
-            .mappings
-            .as_ref()
-            .is_some_and(|mappings| !mappings.is_empty());
+        let maps = mqtt.typed.maps_variables();
         let driver = MqttIoDriver::from_typed(mqtt.typed)?;
         if maps {
             self.mqtt.push(MqttTagDriver {
@@ -86,8 +84,8 @@ impl CompiledRuntime {
     /// The composed drivers of `io` that would fill the same bytes of the input image, from their
     /// parameters alone, as `trust-runtime validate` reports them (specification 11 §6.5): each
     /// enabled driver's declared bytes (specification 42, §5 item 4), in their order, within the
-    /// image the drivers would see, the program's own with the bytes that the MQTT tags bind after
-    /// it. It builds no driver.
+    /// image the driver would get: the program's own, for a driver with MQTT mappings with their
+    /// storage after it. It builds no driver.
     ///
     /// # Errors
     ///
@@ -98,7 +96,8 @@ impl CompiledRuntime {
     ) -> Result<Vec<InputOverlap>, RuntimeError> {
         let planned = self.plan_io_drivers(io)?;
         let registry = IoDriverRegistry::default_registry();
-        let outputs = self.driver_output_len();
+        let inputs = self.driver_input_len();
+        let outputs = self.process_image_bytes(IoArea::Output);
         let declared = planned
             .iter()
             .map(|driver| {
@@ -113,13 +112,16 @@ impl CompiledRuntime {
                         registry.declared_inputs(driver.name.as_str(), &driver.params, outputs)?
                     }
                 };
-                Ok((name, bytes))
+                let mqtt = driver.mqtt.as_ref();
+                let reach = if mqtt.is_some_and(|mqtt| mqtt.typed.maps_variables()) {
+                    inputs.whole
+                } else {
+                    inputs.own
+                };
+                Ok((name, bytes_before(bytes, reach)))
             })
             .collect::<Result<Vec<_>, RuntimeError>>()?;
-        Ok(crate::io::input_overlaps(
-            &declared,
-            self.driver_input_len(),
-        ))
+        Ok(crate::io::input_overlaps(&declared, inputs.whole))
     }
 
     /// The enabled drivers of `io` in their order, as the start adds them. Each runs the link
@@ -130,7 +132,11 @@ impl CompiledRuntime {
     fn plan_io_drivers(&mut self, io: &IoConfig) -> Result<Vec<PlannedDriver>, RuntimeError> {
         let mut planned = Vec::new();
         // Each driver's tags lie past those of the drivers before it (specification 32 §5).
-        let mut storage = TagStorage::past(self.driver_input_len(), self.driver_output_len());
+        let outputs = self.output_tags_start(&self.names());
+        let mut storage = TagStorage::past(
+            self.driver_input_len().whole,
+            self.driver_output_len().max(outputs),
+        );
         for (position, driver) in io.drivers.iter().enumerate() {
             let link = crate::io::io_link_name(driver.name.as_str(), position);
             if !driver.enabled {
