@@ -87,7 +87,8 @@ impl DeviceLiveValues {
     /// lend none.
     pub(super) fn with_forces(&self, with: &mut ForcesLent<'_>) {
         if let Ok(queues) = self.inner.queues.try_borrow() {
-            with(&queues.forced_vars, &queues.forced_io);
+            let (vars, io) = queues.cycle_forces();
+            with(vars, io);
         }
     }
 
@@ -464,8 +465,8 @@ impl<C: MonotonicClock> CycleHooks for LiveValuesHooks<'_, '_, C> {
             // them, lent without a copy: the start state is then whole.
             CompiledAccessPoint::CycleStart => {
                 let queues = live.inner.queues.borrow();
-                self.traces
-                    .start_forces(&queues.forced_vars, &queues.forced_io, &*variables);
+                let (vars, io) = queues.cycle_forces();
+                self.traces.start_forces(vars, io, &*variables);
             }
             // The input image as the scan samples it, once everything that writes it before the
             // program has.

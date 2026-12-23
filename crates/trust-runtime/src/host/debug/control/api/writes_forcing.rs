@@ -1,8 +1,8 @@
 use trust_runtime_core::memory::IoArea;
 use trust_runtime_core::native::variables::{CompiledAccessPoint, CompiledVariables};
+use trust_runtime_core::trace::ChangeSource;
 use trust_runtime_services::live_values::apply::{self, ForceEffect, WriteSink};
 use trust_runtime_services::live_values::queues::REQUEST_QUEUE_CAPACITY;
-use trust_runtime_core::trace::ChangeSource;
 use trust_runtime_services::trace::Recordings;
 
 /// An address's force as Live Values hold it: the address and the value it is forced to.
@@ -374,13 +374,14 @@ impl DebugControl {
         self.lock().live_values.forced_snapshot()
     }
 
-    /// Lends the active forces, the variables' and the addresses', to `with` under the lock
-    /// without copying them: the flight recorder records them as a recording's start state between
-    /// two scans every `n` cycles (specification 48 RU-59), which allocates nothing (specification
-    /// 34 MEM-09).
+    /// Lends the forces that hold in the running cycle, or held in the last one, the variables' and
+    /// the addresses', to `with` under the lock without copying them: the flight recorder records
+    /// them as a recording's start state between two scans every `n` cycles (specification 48 RU-59),
+    /// which allocates nothing (specification 34 MEM-09).
     pub(crate) fn with_forces(&self, with: &mut dyn FnMut(&[ForcedVar], &[IoForce])) {
         let state = self.lock();
-        with(&state.live_values.forced_vars, &state.live_values.forced_io);
+        let (vars, io) = state.live_values.cycle_forces();
+        with(vars, io);
     }
 
     fn try_set_forced_var(
@@ -423,7 +424,11 @@ impl DebugControl {
         time: Duration,
         trace: Recordings<'_>,
     ) -> Result<(), RuntimeError> {
-        self.with_live_values(trace, |queues, sink| match point {
+        let begins = matches!(
+            point,
+            CompiledAccessPoint::CycleStart | CompiledAccessPoint::HoldEnd
+        );
+        self.with_live_values(begins, trace, |queues, sink| match point {
             CompiledAccessPoint::CycleStart | CompiledAccessPoint::HoldEnd => {
                 apply::compiled_cycle_start(queues, generation, variables, time, sink)
             }
@@ -460,15 +465,18 @@ impl DebugControl {
         variables: &mut dyn CompiledVariables,
         time: Duration,
     ) -> Result<(), RuntimeError> {
-        self.with_live_values(Recordings::default(), |queues, sink| {
+        self.with_live_values(false, Recordings::default(), |queues, sink| {
             apply::compiled_after_links(queues, generation, variables, time, sink)
         })
     }
 
     /// Runs `apply` on the queued writes and the forces, when there are any, and reports the
-    /// requests that it refused.
+    /// requests that it refused. What `begins` a cycle, or ends a hold in one, takes the forces that
+    /// were asked for since; one that changes later counts from the next time on (specification 10
+    /// §4.7).
     fn with_live_values<'r>(
         &self,
+        begins: bool,
         trace: Recordings<'r>,
         apply: impl FnOnce(&mut LiveValueQueues, &mut RejectedEvents<'r>) -> Result<(), RuntimeError>,
     ) -> Result<(), RuntimeError> {
@@ -479,6 +487,9 @@ impl DebugControl {
         let result = {
             let mut state = self.lock();
             let queues = &mut state.live_values;
+            if begins {
+                queues.begin_cycle();
+            }
             if queues.is_idle() {
                 return Ok(());
             }

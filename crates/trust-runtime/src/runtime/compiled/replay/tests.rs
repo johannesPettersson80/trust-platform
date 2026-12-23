@@ -15,7 +15,9 @@ use trust_runtime_services::simulator_replay::ReplayReport;
 
 use super::super::trace::{ended_trace, record_cycles};
 use crate::debug::DebugControl;
+use crate::error::RuntimeError;
 use crate::harness::TestHarness;
+use crate::io::IoDriver;
 use crate::value::{Duration, Value};
 
 /// A program whose 4 bytes `rx` give its first 4 located outputs, in a task of 10 ms that a
@@ -352,6 +354,94 @@ fn a_force_holds_over_a_links_write_in_a_replay_as_in_the_recording() {
         .replay_trace(&encode(&trace))
         .expect("a replay");
     assert_eq!(report.cycles, 3);
+    assert_eq!(report.first_difference, None, "{report:?}");
+    assert_eq!(report.notes, Vec::<String>::new());
+}
+
+/// A program that gives its scan's number at `%QB0` and counts its scans in `%QB1`.
+const COUNTS: &str = "
+PROGRAM Main
+VAR
+    level AT %QB0 : USINT;
+    scans AT %QB1 : USINT;
+END_VAR
+scans := scans + 1;
+level := scans;
+END_PROGRAM
+
+CONFIGURATION Plant
+RESOURCE Probe ON PLC
+    TASK Fast (INTERVAL := T#10ms, PRIORITY := 1);
+    PROGRAM P1 WITH Fast : Main;
+END_RESOURCE
+END_CONFIGURATION
+";
+
+/// A driver without channels in whose read a tool changes the force of `P1.level`, between a cycle's
+/// start and its tasks: in the third scan it forces 90, in the fifth 91, and in the sixth it releases.
+struct ForcesInACycle {
+    debug: DebugControl,
+    scan: u8,
+}
+
+impl IoDriver for ForcesInACycle {
+    fn read_inputs(&mut self, _inputs: &mut [u8]) -> Result<(), RuntimeError> {
+        self.scan += 1;
+        let force = |value| {
+            let forced = self.debug.try_force_global("P1.level", Value::USInt(value));
+            forced.expect("the force is accepted");
+        };
+        match self.scan {
+            3 => force(90),
+            5 => force(91),
+            6 => self.debug.release_global("P1.level"),
+            _ => {}
+        }
+        Ok(())
+    }
+
+    fn write_outputs(&mut self, _outputs: &[u8]) -> Result<(), RuntimeError> {
+        Ok(())
+    }
+}
+
+#[test]
+fn a_force_that_comes_while_a_cycle_runs_counts_from_the_next_one_in_the_trace_and_the_program() {
+    // Specification 10 §4.7 (checklist G889): one set of forces holds in the whole cycle, and a trace
+    // names a force at the start of the cycle in which it counts. Worked by hand, (`%QB0`, `%QB1`) of the
+    // six recorded scans 2 to 7: the force of the third counts in the fourth, the other value of the
+    // fifth in the sixth, and the release of the sixth in the seventh. Catches a force that already holds
+    // over the outputs of the cycle in which it came, (90, 3), which the replay then does not give.
+    let mut recorder = TestHarness::from_source(COUNTS).expect("compiles");
+    let debug = DebugControl::new();
+    recorder.runtime_mut().set_debug_control(debug.clone());
+    let driver = ForcesInACycle { debug, scan: 0 };
+    recorder
+        .runtime_mut()
+        .add_io_driver("tool", Box::new(driver));
+    recorder.cycle();
+    let traces = record_cycles(recorder.runtime_mut(), 6);
+    for _ in 0..6 {
+        recorder.advance_time(Duration::from_millis(10));
+        recorder.cycle();
+    }
+    let trace = ended_trace(&traces);
+    let outputs: Vec<(u8, u8)> = trace
+        .cycles
+        .iter()
+        .map(|cycle| (cycle.outputs[0], cycle.outputs[1]))
+        .collect();
+    assert_eq!(outputs, [(2, 2), (3, 3), (90, 4), (90, 5), (91, 6), (7, 7)]);
+
+    let mut replayer = TestHarness::from_source(COUNTS).expect("compiles");
+    replayer
+        .runtime_mut()
+        .set_debug_control(DebugControl::new());
+    let report = replayer
+        .runtime_mut()
+        .replay_trace(&encode(&trace))
+        .expect("a replay");
+    assert_eq!(report.cycles, 6);
     assert_eq!(report.first_difference, None, "{report:?}");
     assert_eq!(report.notes, Vec::<String>::new());
 }

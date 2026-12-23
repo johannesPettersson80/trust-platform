@@ -632,7 +632,8 @@ an address in a constant would have to be set there, in memory that a chip runs 
 texts (`const NAMES: [&str; 4]`), a table of functions, a `dyn` value and what `write!` and `format_args!`
 make are such constants. The build refuses them for each CPU and names the Rust POUs and functions that
 use one (§9.4). The forms without an address are a `match` that gives the text or calls the function, and
-the type itself in place of `dyn`. A module of the WebAssembly target has a place of its own and may hold
+the type itself in place of `dyn`; the build keeps the compiler from making a table of such a `match`
+(specification 44 §4.5). A module of the WebAssembly target has a place of its own and may hold
 such constants.
 
 ### 5.2 Faults, never panics

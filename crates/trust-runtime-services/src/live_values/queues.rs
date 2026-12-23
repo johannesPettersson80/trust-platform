@@ -117,6 +117,12 @@ pub struct LiveValueQueues {
     /// Whether force changes past [`FORCE_CHANGES_CAPACITY`] were not kept since the last cycle
     /// start.
     pub force_changes_lost: bool,
+    /// Whether a force can change while a cycle runs: [`Self::begin_cycle`] was called.
+    changes_come_in_a_cycle: bool,
+    /// The forces that the running cycle started with, once one of them changed since.
+    cycle_forces: Option<ForcedSnapshot>,
+    /// The forces of an earlier cycle, set aside as `retired_force_changes` are.
+    retired_forces: Option<ForcedSnapshot>,
 }
 
 /// The most force changes kept between two cycle starts: as many as forces can be active.
@@ -180,6 +186,77 @@ impl LiveValueQueues {
             && self.forced_io.is_empty()
             && self.force_changes.is_empty()
             && !self.force_changes_lost
+    }
+
+    /// Begins a cycle, or what follows a hold in one, for a runtime whose requests come while a cycle
+    /// runs: the forces of now hold until the next call, whatever is asked for meanwhile. So a cycle
+    /// has one set of forces from its start to its outputs, the one that a trace has for it
+    /// (specification 10 §4.7; specification 48 RU-59). A chip takes its requests between two cycles,
+    /// or in a hold, whose end takes them in, and needs no call.
+    pub fn begin_cycle(&mut self) {
+        self.changes_come_in_a_cycle = true;
+        // A scan frees no memory (specification 34 MEM-09). The change that kept these forces freed the
+        // ones set aside before them.
+        if let Some(forces) = self.cycle_forces.take() {
+            self.retired_forces = Some(forces);
+        }
+    }
+
+    /// The forces that hold in the running cycle: the variables' and the addresses'.
+    #[must_use]
+    pub fn cycle_forces(&self) -> (&[ForcedVar], &[(IoAddress, Value)]) {
+        match &self.cycle_forces {
+            Some(forces) => (&forces.vars, &forces.io),
+            None => (&self.forced_vars, &self.forced_io),
+        }
+    }
+
+    /// Whether a force was released since the running cycle started, and none is left: the cycle still
+    /// holds it, and the next one has no force.
+    #[must_use]
+    pub fn last_force_ends_with_the_cycle(&self) -> bool {
+        let (vars, io) = self.cycle_forces();
+        self.forced_vars.is_empty()
+            && self.forced_io.is_empty()
+            && !(vars.is_empty() && io.is_empty())
+    }
+
+    /// Before a force changes, outside the scan: keeps the running cycle's forces for the rest of the
+    /// cycle, unless an earlier change did.
+    fn keep_cycle_forces(&mut self) {
+        self.retired_forces = None;
+        if self.changes_come_in_a_cycle && self.cycle_forces.is_none() {
+            self.cycle_forces = Some(self.forced_snapshot());
+        }
+    }
+
+    /// Withdraws the variable force at `index` of the running cycle's forces, which the program
+    /// refused, so that it is not applied again. One that was set to another value since stays.
+    pub(super) fn withdraw_forced_var(&mut self, index: usize) {
+        match &mut self.cycle_forces {
+            None => {
+                self.forced_vars.remove(index);
+            }
+            Some(forces) => {
+                let refused = forces.vars.remove(index);
+                self.forced_vars
+                    .retain(|force| force.target != refused.target || force.value != refused.value);
+            }
+        }
+    }
+
+    /// Withdraws the address force at `index` of the running cycle's forces, as
+    /// [`Self::withdraw_forced_var`] does.
+    pub(super) fn withdraw_forced_io(&mut self, index: usize) {
+        match &mut self.cycle_forces {
+            None => {
+                self.forced_io.remove(index);
+            }
+            Some(forces) => {
+                let refused = forces.io.remove(index);
+                self.forced_io.retain(|force| *force != refused);
+            }
+        }
     }
 
     /// Keeps the force change `change` until the next cycle start reports it, and frees the changes
@@ -353,6 +430,8 @@ impl LiveValueQueues {
         self.force_changes.clear();
         self.retired_force_changes.clear();
         self.force_changes_lost = false;
+        self.cycle_forces = None;
+        self.retired_forces = None;
     }
 
     /// The value of the active variable force on `target`, when the target is forced.
@@ -367,6 +446,7 @@ impl LiveValueQueues {
     /// Put back the variable force that a failed checked write had replaced: `previous` is the
     /// value forced before the failed request, or `None` when the target was not forced.
     pub fn restore_var_force(&mut self, target: &ForcedVarTarget, previous: Option<Value>) {
+        self.keep_cycle_forces();
         if let Some(value) = previous {
             self.upsert_forced_var(target.clone(), value);
             self.note_force(ForceChange::VariableSet(target.clone()));
@@ -388,6 +468,7 @@ impl LiveValueQueues {
     /// Put back the I/O force that a failed checked write had replaced: `previous` is the value
     /// forced before the failed request, or `None` when the address was not forced.
     pub fn restore_io_force(&mut self, address: &IoAddress, previous: Option<Value>) {
+        self.keep_cycle_forces();
         if let Some(value) = previous {
             self.upsert_forced_io(address.clone(), value);
             self.note_force(ForceChange::AddressSet(address.clone()));
@@ -399,6 +480,7 @@ impl LiveValueQueues {
 
     /// Release the active I/O force on `address`, when one is set.
     pub fn release_io(&mut self, address: &IoAddress) {
+        self.keep_cycle_forces();
         let before = self.forced_io.len();
         self.forced_io.retain(|(current, _)| current != address);
         if self.forced_io.len() != before {
@@ -419,6 +501,7 @@ impl LiveValueQueues {
     /// applied again. The entry goes only while it still holds that value: a newer force on the
     /// same address survives.
     pub fn discard_rejected_io_force(&mut self, address: &IoAddress, value: &Value) {
+        self.keep_cycle_forces();
         let before = self.forced_io.len();
         self.forced_io
             .retain(|(current, current_value)| !(current == address && current_value == value));
@@ -430,6 +513,7 @@ impl LiveValueQueues {
     /// Remove the variable force that still holds the rejected `value`. As for I/O forces, the
     /// entry goes only while it still holds that value.
     pub fn discard_rejected_var_force(&mut self, target: &ForcedVarTarget, value: &Value) {
+        self.keep_cycle_forces();
         let before = self.forced_vars.len();
         self.forced_vars
             .retain(|entry| !(entry.target == *target && entry.value == *value));
@@ -453,6 +537,7 @@ impl LiveValueQueues {
         if is_new && self.forced_vars.len() >= REQUEST_QUEUE_CAPACITY {
             return Err(RequestQueueFull);
         }
+        self.keep_cycle_forces();
         self.note_force(ForceChange::VariableSet(target.clone()));
         self.upsert_forced_var(target, value);
         Ok(())
@@ -476,6 +561,7 @@ impl LiveValueQueues {
         if is_new && self.forced_io.len() >= REQUEST_QUEUE_CAPACITY {
             return Err(RequestQueueFull);
         }
+        self.keep_cycle_forces();
         self.note_force(ForceChange::AddressSet(address.clone()));
         self.upsert_forced_io(address, value);
         Ok(())
@@ -483,6 +569,7 @@ impl LiveValueQueues {
 
     /// Release every active variable force whose target matches `predicate`.
     pub fn clear_forced_vars(&mut self, predicate: impl Fn(&ForcedVarTarget) -> bool) {
+        self.keep_cycle_forces();
         self.retired_force_changes.clear();
         let (changes, lost) = (&mut self.force_changes, &mut self.force_changes_lost);
         self.forced_vars.retain(|entry| {

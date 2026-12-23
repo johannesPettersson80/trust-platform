@@ -124,7 +124,7 @@ impl DebugControl {
             let mut state = self.lock();
             if let Some(scan) = &scan {
                 let state = &mut *state;
-                let forced = &state.live_values.forced_vars;
+                let (forced, _) = state.live_values.cycle_forces();
                 state
                     .signals
                     .capture(&snapshot, scan.time, scan.program, forced, state.generation);

@@ -328,6 +328,8 @@ Fixed for every target, in the toolchain bundle's manifest, and recorded in the 
 -C relro-level=off (also for the libraries: a module has no dynamic linking)
 --cfg trust_module
 --emit=llvm-ir beside the link, for a project with Rust code (§8.5)
+-C jump-tables=no for a CPU, for a project with Rust code: the compiler would make a table of
+addresses of a `match` that chooses a text (specification 48 RU-13)
 ```
 
 No `-Z` flag is used: the build runs on stable rustc only. The module is linked as a static
@@ -3303,7 +3305,8 @@ wrote to it during the scan, every leaf of it but a `TIME` that whole unsigned 3
 cannot hold, whose output keeps what the scan published, while the input image keeps what the inputs
 and their forces gave the scan; then the forces of the marker and output images, which hold over it
 and so that a forced marker reads its forced value between scans (specification 10 §4.7, step 6;
-specification 11 §6.9.2). A
+specification 11 §6.9.2). All of these take the set of forces that held when the cycle started, or
+when a hold ended in it, whatever is asked for meanwhile. A
 write between scans or while the program runs does not reach the output image before a scan
 publishes it. A variable that the program binds to an input or a marker address (§5.6;
 IEC 61131-3 §6.5.5.3: the declared name and the address name one location) takes that address's

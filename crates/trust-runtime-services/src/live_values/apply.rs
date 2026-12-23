@@ -5,7 +5,8 @@
 //! which a scan applies them and how a refusal is handled, so a chip and trust-runtime run the
 //! same code. Applying admits every request without allocating: the write queues are drained in
 //! place (their buffers keep their capacity) and a force is applied from the queue it lives in,
-//! with no snapshot copy. A target's text is built only when a request is refused, and the
+//! with no snapshot copy. The forces of a cycle are those that it started with
+//! ([`LiveValueQueues::cycle_forces`]). A target's text is built only when a request is refused, and the
 //! composing platform turns that refusal into its own report; a refused force is withdrawn so its
 //! value is not applied again.
 
@@ -243,8 +244,7 @@ where
 {
     // Each queue holds at most one entry per target, so the refused entry is the one at `index`.
     let mut index = 0;
-    while index < queues.forced_vars.len() {
-        let force = &queues.forced_vars[index];
+    while let Some(force) = queues.cycle_forces().0.get(index) {
         let result = match &force.target {
             ForcedVarTarget::Global(name) => variables.write_named(name, &force.value),
             ForcedVarTarget::Retain(label) => compiled_retained(variables, label, &force.value),
@@ -255,10 +255,10 @@ where
         match result {
             Ok(()) => index += 1,
             Err(error) => {
-                let label = forced_var_label(&queues.forced_vars[index].target);
+                let label = forced_var_label(&force.target);
                 let operational = is_cycle_operational_error(&error);
                 if !operational {
-                    queues.forced_vars.remove(index);
+                    queues.withdraw_forced_var(index);
                 }
                 sink.refused(&label, &error, time);
                 if operational {
@@ -399,22 +399,18 @@ where
     S: WriteSink,
 {
     let mut index = 0;
-    while index < queues.forced_io.len() {
-        if !areas.contains(&queues.forced_io[index].0.area) {
+    while let Some((address, value)) = queues.cycle_forces().1.get(index) {
+        if !areas.contains(&address.area) {
             index += 1;
             continue;
         }
-        let result = variables.write_image(
-            &queues.forced_io[index].0,
-            queues.forced_io[index].1.clone(),
-        );
-        match result {
+        match variables.write_image(address, value.clone()) {
             Ok(()) => index += 1,
             Err(error) => {
-                let label = format!("{:?}", queues.forced_io[index].0);
+                let label = format!("{address:?}");
                 let operational = is_cycle_operational_error(&error);
                 if !operational {
-                    queues.forced_io.remove(index);
+                    queues.withdraw_forced_io(index);
                 }
                 sink.refused(&label, &error, time);
                 if operational {

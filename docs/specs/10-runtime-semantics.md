@@ -1511,6 +1511,13 @@ One successful scan cycle has this transaction order:
 7. publish OpenOT scan telemetry, refresh I/O health, record metrics and debug
    events, then saturating-increment the cycle number.
 
+One set of forces holds in the whole cycle, the one that held when it started. A
+force that is set, changed or released while a cycle runs counts from the next
+cycle on; in a program that a debugger holds, from the moment that it goes on.
+(Until 23 December 2026, checklist G889, it counted from the next of the steps 2
+and 6, so that a trace, which names it at the start of the next cycle, did not
+replay the outputs of the cycle in which it came.)
+
 A failure before completion records one runtime fault and does not increment
 the cycle number. Output commit is rollback-safe: if protocol capture, deadline
 checking, or any driver output write fails, the process output image is
