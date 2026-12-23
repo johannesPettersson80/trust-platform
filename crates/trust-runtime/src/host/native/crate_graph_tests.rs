@@ -5,14 +5,17 @@ use std::path::PathBuf;
 
 use serde_json::json;
 
-use super::{check, image_crates, Listed};
+use super::{check, check_compiled, image_crates, Listed};
+use crate::native::rust_messages::CompiledCrate;
 use trust_runtime_core::deployment::CrateSource;
 
 const ROOT: &str = "#![cfg_attr(not(test), no_std)]\n#![forbid(unsafe_code)]\n";
 
-/// A package of a metadata graph.
+/// A package of a metadata graph, one of crates.io when its folder is the registry's.
 fn package(id: &str, manifest: &str, kinds: &[&str], sources: &str) -> serde_json::Value {
+    let registry = "registry+https://github.com/rust-lang/crates.io-index";
     json!({
+        "source": manifest.contains("registry").then_some(registry),
         "id": id,
         "name": id,
         "version": "1.0.0",
@@ -74,7 +77,7 @@ fn the_graph_refuses_build_scripts_procedural_macros_and_unsafe_outside_the_sdk(
             { "id": "trust-plc-macros", "deps": [{ "pkg": "proc-macro2", "dep_kinds": [{ "kind": null }] }] },
         ]},
     });
-    let found = check(&metadata, &sdk, &crate_folder, None);
+    let found = check(&metadata, &sdk, None, &crate_folder, None);
     let expected = [
         "derive 1.0.0 is a procedural macro",
         "dirty 1.0.0 holds `unsafe` code at ",
@@ -85,6 +88,191 @@ fn the_graph_refuses_build_scripts_procedural_macros_and_unsafe_outside_the_sdk(
         assert!(message.starts_with(start), "{message}\n  expected: {start}");
     }
     assert!(found[1].contains("inner.rs:2"), "{}", found[1]);
+}
+
+#[test]
+fn the_files_that_the_compiler_read_are_checked_wherever_they_lie() {
+    // RU-43: the compiler lists the files of each crate beside its library. Catches `unsafe` code that a
+    // crate takes from outside the folder of its library with `#[path]` or `include!`, code that is
+    // `unsafe` without the keyword, a refusal of the SDK's own or of what the build generates, and a crate
+    // that passes because the build does not know what it holds.
+    let root = trust_test_support::unique_temp_path("rust-pou-compiled");
+    let write = |path: &str, text: &str| {
+        let path = root.join(path);
+        std::fs::create_dir_all(path.parent().expect("a folder")).expect("the folder");
+        std::fs::write(&path, text).expect("the file");
+        path.display().to_string()
+    };
+    // The crate `name` as cargo names it once it is compiled, whose list has a line for each of `files`.
+    let compiled = |name: &str, files: &[String]| {
+        let lines: String = files.iter().map(|file| format!("{file}:\n")).collect();
+        write(&format!("deps/{name}-1.d"), &lines);
+        CompiledCrate {
+            package: name.into(),
+            library: Some(root.join(format!("deps/lib{name}-1.rlib"))),
+        }
+    };
+    let unsafe_code = "pub fn read(p: *const u8) -> u8 {\n    unsafe { *p }\n}\n";
+    let crates = [
+        compiled(
+            "trust-plc",
+            &[write("sdk/trust-plc/src/lib.rs", unsafe_code)],
+        ),
+        compiled("libm", &[write("registry/libm/src/lib.rs", unsafe_code)]),
+        compiled("layer-one", &[write("bindings/src/lib.rs", unsafe_code)]),
+        compiled("module", &[write("build/module.rs", unsafe_code)]),
+        compiled(
+            "outside",
+            &[
+                write(
+                    "registry/outside/src/lib.rs",
+                    "include!(\"../more.inc\");\n",
+                ),
+                write("registry/outside/more.inc", unsafe_code),
+                write("registry/outside/README.md", "No unsafe code.\n"),
+            ],
+        ),
+        compiled(
+            "named",
+            &[write(
+                "registry/named/src/lib.rs",
+                "#[no_mangle]\npub fn memcpy() {}\n",
+            )],
+        ),
+        // The compiler may also name a file from the crate's folder.
+        compiled("relative", &["src/lib.rs".into()]),
+        compiled(
+            "unread",
+            &[write("registry/unread/src/lib.rs", "pub fn f() { \"\n")],
+        ),
+        CompiledCrate {
+            package: "unlisted".into(),
+            library: Some(root.join("deps/libunlisted-1.rlib")),
+        },
+        CompiledCrate {
+            package: "program".into(),
+            library: None,
+        },
+        compiled("stranger", &[write("elsewhere/lib.rs", unsafe_code)]),
+    ];
+    write("registry/relative/src/lib.rs", unsafe_code);
+    let listed = |name: &str, folder: &str| {
+        let manifest = root.join(folder).join("Cargo.toml").display().to_string();
+        package(
+            name,
+            &manifest,
+            &["lib"],
+            &root.join(folder).join("src").display().to_string(),
+        )
+    };
+    let metadata = json!({
+        "packages": [
+            listed("trust-plc", "sdk/trust-plc"),
+            listed("libm", "registry/libm"),
+            listed("layer-one", "bindings"),
+            listed("module", "build"),
+            listed("outside", "registry/outside"),
+            listed("named", "registry/named"),
+            listed("relative", "registry/relative"),
+            listed("unread", "registry/unread"),
+            listed("unlisted", "registry/unlisted"),
+            listed("program", "registry/program"),
+        ],
+        "resolve": { "root": "module", "nodes": [
+            { "id": "trust-plc", "deps": [{ "pkg": "libm", "dep_kinds": [{ "kind": null }] }] },
+        ]},
+    });
+    let found = check_compiled(
+        &metadata,
+        &root.join("sdk"),
+        Some(&root.join("bindings")),
+        &crates,
+    );
+    let path = |file: &str| root.join(file).display().to_string();
+    let rule = "no crate of the scan crate graph but the SDK's interface crate does (specification 48 RU-20)";
+    let unknown = |name: &str| {
+        format!("the build cannot tell whether {name} 1.0.0 holds `unsafe` code, which {rule}: ")
+    };
+    let expected = [
+        format!(
+            "outside 1.0.0 holds `unsafe` code at {}:2: {rule}",
+            path("registry/outside/more.inc")
+        ),
+        format!(
+            "named 1.0.0 holds `unsafe` code (`no_mangle`) at {}:1: {rule}",
+            path("registry/named/src/lib.rs")
+        ),
+        format!(
+            "relative 1.0.0 holds `unsafe` code at {}:2: {rule}",
+            path("registry/relative/src/lib.rs")
+        ),
+        format!(
+            "{}{}: ",
+            unknown("unread"),
+            path("registry/unread/src/lib.rs")
+        ),
+        format!("{}{}: ", unknown("unlisted"), path("deps/unlisted-1.d")),
+        format!("{}the compiler wrote no library for it", unknown("program")),
+        format!(
+            "stranger holds `unsafe` code at {}:2: {rule}",
+            path("elsewhere/lib.rs")
+        ),
+    ];
+    assert_eq!(found.len(), expected.len(), "{found:#?}");
+    for (message, start) in found.iter().zip(expected) {
+        assert!(
+            message.starts_with(&start),
+            "{message}\n  expected: {start}"
+        );
+    }
+}
+
+#[test]
+fn a_crate_that_the_sdk_is_built_from_comes_from_the_toolchain() {
+    // RU-12: cargo's list `paths` wins over the build's own patches. `libm` lies in the toolchain; the copy of
+    // `ryu` in the project replaces the toolchain's, and as a crate of the SDK it would be spared the checks
+    // of the project's crates. A project that ran `cargo vendor` pins a `syn` of its own, whose contents cargo
+    // checks. Catches a build with that copy of `ryu`, and one that refuses the toolchain's or the pinned one.
+    let root = trust_test_support::unique_temp_path("rust-pou-graph-replaced");
+    let folder = |path: &str| root.join(path);
+    let listed = |name: &str, path: &str| {
+        let manifest = folder(path).join("Cargo.toml").display().to_string();
+        let sources = folder(path).join("src").display().to_string();
+        package(name, &manifest, &["lib"], &sources)
+    };
+    let mut pinned = listed("syn", "project/rust/vendor/syn");
+    pinned["source"] = json!("registry+https://github.com/rust-lang/crates.io-index");
+    let metadata = json!({
+        "packages": [
+            listed("project", "project/rust"),
+            listed("trust-plc", "sdk/trust-plc"),
+            listed("libm", "vendor/libm"),
+            listed("ryu", "project/rust/ryu"),
+            pinned,
+        ],
+        "resolve": { "nodes": [
+            { "id": "project", "deps": [{ "pkg": "trust-plc", "dep_kinds": [{ "kind": null }] }] },
+            { "id": "trust-plc", "deps": [
+                { "pkg": "libm", "dep_kinds": [{ "kind": null }] },
+                { "pkg": "ryu", "dep_kinds": [{ "kind": null }] },
+                { "pkg": "syn", "dep_kinds": [{ "kind": null }] },
+            ]},
+        ]},
+    });
+    let (sdk, vendor, project) = (folder("sdk"), folder("vendor"), folder("project/rust"));
+    let found = check(&metadata, &sdk, Some(&vendor), &project, None);
+    let copy = folder("project/rust/ryu/Cargo.toml");
+    assert_eq!(
+        found,
+        [format!(
+            "ryu 1.0.0, which the SDK is built from, comes from {} and not from the toolchain: the \
+             project's cargo configuration names this copy (specification 48 RU-12)",
+            copy.display()
+        )]
+    );
+    // A toolchain without copies of its own takes these crates from a registry.
+    let found = check(&metadata, &sdk, None, &project, None);
+    assert_eq!(found.len(), 2, "{found:?}");
 }
 
 #[cfg(unix)]
@@ -122,6 +310,7 @@ fn a_project_named_through_a_link_is_checked_all_the_same() {
     let found = check(
         &metadata,
         &link.join("sdk"),
+        None,
         &link.join("project/rust"),
         None,
     );
@@ -184,7 +373,7 @@ fn a_crate_outside_the_sdk_depends_only_on_the_crates_the_sdk_publishes() {
             { "id": "trust-plc-lib", "deps": [{ "pkg": "libm", "dep_kinds": [{ "kind": null }] }] },
         ]},
     });
-    let found = check(&metadata, &sdk, &crate_folder, None);
+    let found = check(&metadata, &sdk, None, &crate_folder, None);
     let expected = [
         "helper 1.0.0 depends on trust-plc-lib 1.0.0, which the SDK is built from",
         "project 1.0.0 depends on trust-plc-abi 1.0.0, which the SDK is built from",
@@ -243,7 +432,7 @@ fn a_library_of_any_crate_type_is_checked() {
         "packages": packages,
         "resolve": { "nodes": [{ "id": "project", "deps": deps }] },
     });
-    let found = check(&metadata, &root.join("sdk"), &crate_folder, None);
+    let found = check(&metadata, &root.join("sdk"), None, &crate_folder, None);
     let expected: Vec<String> = kinds
         .iter()
         .flat_map(|(id, _)| {
@@ -319,7 +508,7 @@ fn no_crate_outside_the_sdk_has_the_library_name_of_one_that_the_checks_know() {
             { "id": "trust-plc", "deps": [built("trust-plc-abi"), built("libm")] },
         ]},
     });
-    let found = check(&metadata, &sdk, &crate_folder, None);
+    let found = check(&metadata, &sdk, None, &crate_folder, None);
     let expected = [
         "abi 1.0.0 is a library named `trust_plc_abi`",
         "alloc 1.0.0 is a library named `alloc`",
@@ -396,10 +585,10 @@ fn the_generated_package_in_a_rust_first_project_is_the_builds_own() {
         })
     };
     assert_eq!(
-        check(&metadata(false), &sdk, &crate_folder, None),
+        check(&metadata(false), &sdk, None, &crate_folder, None),
         Vec::<String>::new()
     );
-    let found = check(&metadata(true), &sdk, &crate_folder, None);
+    let found = check(&metadata(true), &sdk, None, &crate_folder, None);
     assert_eq!(found.len(), 1, "{found:#?}");
     assert!(
         found[0].starts_with("project 1.0.0 depends on trust-plc-abi 1.0.0"),
@@ -457,10 +646,10 @@ fn the_bindings_package_is_the_builds_own() {
         ]},
     });
     assert_eq!(
-        check(&metadata, &sdk, &crate_folder, Some(&bindings)),
+        check(&metadata, &sdk, None, &crate_folder, Some(&bindings)),
         Vec::<String>::new()
     );
-    let found = check(&metadata, &sdk, &crate_folder, None);
+    let found = check(&metadata, &sdk, None, &crate_folder, None);
     let expected = [
         "trust_st 1.0.0 depends on trust-plc-abi 1.0.0, which the SDK is built from",
         "trust_st 1.0.0 depends on trust-plc-lib 1.0.0, which the SDK is built from",
@@ -483,7 +672,7 @@ fn the_bindings_package_is_the_builds_own() {
         nodes,
         json!({ "id": "helper", "deps": [built("trust-plc-abi")] }),
     );
-    let found = check(&metadata, &sdk, &crate_folder, Some(&bindings));
+    let found = check(&metadata, &sdk, None, &crate_folder, Some(&bindings));
     assert_eq!(found.len(), 1, "{found:#?}");
     assert!(
         found[0].starts_with("helper 1.0.0 depends on trust-plc-abi 1.0.0"),

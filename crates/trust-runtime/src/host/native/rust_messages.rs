@@ -1,11 +1,14 @@
 //! The compiler's messages of a Rust POU build (specification 48 RU-44): the build's cargo writes
 //! each of the compiler's diagnostics as a JSON message (`--message-format json`), which gives the
 //! build its report, in cargo's order, and the project's crate its errors and warnings, each where
-//! it is in the crate's files.
+//! it is in the crate's files. Cargo also names each crate that it compiled and the library that the
+//! compiler wrote for it.
 //!
 //! The build gives the compiler the crate's folder as `project` (`--remap-path-prefix`), so a
 //! message names a file of the crate `project/src/lib.rs`; the report and the diagnostics name it as
 //! the project does, `rust/src/lib.rs`.
+
+use std::path::PathBuf;
 
 use serde::Deserialize;
 
@@ -63,16 +66,30 @@ pub(super) struct Messages {
     pub(super) text: String,
     /// The errors and warnings of the project's crate that have a place in its files.
     pub(super) diagnostics: Vec<RustDiagnostic>,
+    /// The crates that the compiler compiled for this build or an earlier one of the same sources.
+    pub(super) compiled: Vec<CompiledCrate>,
+}
+
+/// A crate that the compiler compiled.
+#[derive(Debug, PartialEq, Eq)]
+pub(super) struct CompiledCrate {
+    /// Its package, by the id that cargo's metadata gives it.
+    pub(super) package: String,
+    /// The library that the compiler wrote for it, to link with or to check with; none for a program.
+    pub(super) library: Option<PathBuf>,
 }
 
 /// The name the build gives the compiler for the crate's folder (`--remap-path-prefix`).
 pub(super) const REMAPPED_CRATE: &str = "project";
 
-/// One line of cargo's JSON messages, of which the build reads the compiler's.
+/// One line of cargo's JSON messages, of which the build reads the compiler's and those of the crates
+/// that it compiled.
 #[derive(Deserialize)]
 struct Line {
     reason: String,
     message: Option<Diagnostic>,
+    package_id: Option<String>,
+    filenames: Option<Vec<PathBuf>>,
 }
 
 /// A diagnostic of the compiler, as it writes it in JSON.
@@ -115,16 +132,16 @@ struct SpanLine {
 pub(super) fn read(stdout: &[u8], label: &str) -> Messages {
     let mut messages = Messages::default();
     for line in String::from_utf8_lossy(stdout).lines() {
-        let Ok(Line {
-            reason,
-            message: Some(diagnostic),
-        }) = serde_json::from_str::<Line>(line)
-        else {
+        let Ok(line) = serde_json::from_str::<Line>(line) else {
             continue;
         };
-        if reason != "compiler-message" {
+        if line.reason == "compiler-artifact" {
+            messages.compiled.extend(compiled(line));
             continue;
         }
+        let Some(diagnostic) = line.message.filter(|_| line.reason == "compiler-message") else {
+            continue;
+        };
         let rendered = in_the_project(
             diagnostic
                 .rendered
@@ -141,6 +158,19 @@ pub(super) fn read(stdout: &[u8], label: &str) -> Messages {
         }
     }
     messages
+}
+
+/// The crate that cargo's message `line` says is compiled.
+fn compiled(line: Line) -> Option<CompiledCrate> {
+    let mut files = line.filenames.unwrap_or_default().into_iter();
+    let library = files.find(|file| {
+        let ending = file.extension();
+        ending.is_some_and(|ending| ending == "rlib" || ending == "rmeta")
+    });
+    Some(CompiledCrate {
+        package: line.package_id?,
+        library,
+    })
 }
 
 /// The diagnostic `diagnostic` of the crate, rendered as `rendered`, when it is an error or a
