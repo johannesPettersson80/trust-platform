@@ -362,6 +362,7 @@ impl<'i, C: MonotonicClock, I: ProcessIo, K: ModuleCode, H: CompiledHold, R: Cyc
             let program = &self.program;
             retain.capture_with(now, &mut |capture| program.capture_retain(capture))?;
         }
+        observer.on_compiled_access(CompiledAccessPoint::LinkOutputs, now, &mut self.program)?;
         observer.on_compiled_phase(CyclePhase::AfterOutputSample, now, &self.images)?;
         // The supervisor can declare a hang at any moment, so nothing comes between this and the drivers.
         self.refuse_beside_a_hang()?;

@@ -132,6 +132,7 @@ fn library_code_exchanges_between_the_inputs_and_the_tasks() {
         "TaskStart(Some(0))",
         "TaskEnd(Some(0))",
         "BeforeOutputs",
+        "LinkOutputs",
     ];
     assert_eq!(events.seen, first);
 
@@ -305,6 +306,7 @@ fn a_replay_runs_no_library_code_and_raises_the_recorded_fault_before_the_tasks(
         "TaskStart(Some(0))",
         "TaskEnd(Some(0))",
         "BeforeOutputs",
+        "LinkOutputs",
     ];
     assert_eq!(seen, expected);
 

@@ -587,7 +587,7 @@ fn live_values_reach_a_compiled_scan_at_the_cycle_start_after_the_inputs_and_bef
     assert_eq!(driven.borrow().outputs, [vec![0], vec![0b10], vec![0b10]]);
     assert_eq!(live.1, [vec![0], vec![0b10], vec![0b10]]);
     assert_eq!(cycle.program().value("MAIN.COUNT"), Some(Value::USInt(42)));
-    let last = &live.0[live.0.len() - 15..];
+    let last = &live.0[live.0.len() - 16..];
     assert_eq!(
         last,
         [
@@ -604,6 +604,7 @@ fn live_values_reach_a_compiled_scan_at_the_cycle_start_after_the_inputs_and_bef
             "TaskEnd(0)",
             "access BeforeOutputs",
             "BeforeOutputSample",
+            "access LinkOutputs",
             "AfterOutputSample",
             "CycleEnd",
         ]
@@ -658,7 +659,7 @@ fn a_task_boundary_writes_what_the_task_reads_and_what_its_outputs_publish() {
     assert_eq!(driven.borrow().outputs, [vec![0], vec![0], vec![0]]);
     assert_eq!(cycle.program().value("MAIN.COUNT"), Some(Value::USInt(43)));
     assert_eq!(
-        &boundaries.0[..12],
+        &boundaries.0[..14],
         [
             "CycleStart",
             "AfterInputs",
@@ -666,12 +667,14 @@ fn a_task_boundary_writes_what_the_task_reads_and_what_its_outputs_publish() {
             "TaskStart(Some(0))",
             "TaskEnd(Some(0))",
             "BeforeOutputs",
+            "LinkOutputs",
             "CycleStart",
             "AfterInputs",
             "AfterExchange",
             "TaskStart(Some(0))",
             "TaskEnd(Some(0))",
             "BeforeOutputs",
+            "LinkOutputs",
         ]
     );
 }

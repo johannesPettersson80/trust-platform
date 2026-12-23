@@ -689,6 +689,10 @@ pub enum CompiledAccessPoint {
     /// bound to an output reaches its output whatever the program wrote; then the forces of the
     /// marker and output images (specification 10 §4.7, step 6; specification 11 §6.9.2).
     BeforeOutputs,
+    /// After the retained values of the scan are staged, before its outputs reach the drivers: what a
+    /// computer's links send is read here, so that a scan which an earlier save's failure ends sends
+    /// nothing (specification 10 §4.7, steps 5 and 6).
+    LinkOutputs,
     /// A debugger's hold of the scan ends, before the held statement runs: the variable writes
     /// queued during the hold and the variable forces, as at a cycle start (specification 44
     /// §13.2).

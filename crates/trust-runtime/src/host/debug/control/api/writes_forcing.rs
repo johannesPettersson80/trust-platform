@@ -442,8 +442,10 @@ impl DebugControl {
                 apply::compiled_before_outputs(queues, generation, variables, time, sink)
             }
             // Live Values reach the program at the cycle's boundaries only (specification 44
-            // §13.3); the exchange point and a task's boundaries belong to the services.
+            // §13.3); the exchange point, the links' outputs and a task's boundaries belong to the
+            // services.
             CompiledAccessPoint::AfterExchange
+            | CompiledAccessPoint::LinkOutputs
             | CompiledAccessPoint::TaskStart(_)
             | CompiledAccessPoint::TaskEnd(_) => Ok(()),
         })

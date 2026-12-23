@@ -247,7 +247,7 @@ impl CycleHooks for Hangs {
         _: Duration,
         _: &mut dyn CompiledVariables,
     ) -> Result<(), RuntimeError> {
-        self.linked |= point == CompiledAccessPoint::BeforeOutputs;
+        self.linked |= point == CompiledAccessPoint::LinkOutputs;
         Ok(())
     }
 }

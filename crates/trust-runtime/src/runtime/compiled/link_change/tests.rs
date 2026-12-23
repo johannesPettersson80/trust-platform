@@ -40,6 +40,7 @@ use crate::s7::fake::{Behaviour, FakeCpu, DATA_BLOCK};
 use crate::s7::parse_s7_toml;
 use crate::value::{Duration as PlcTime, Value};
 
+mod failed_save;
 mod points_by_type;
 mod read_and_written;
 mod unfit_points;

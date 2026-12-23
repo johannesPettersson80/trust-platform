@@ -451,8 +451,10 @@ impl<C: MonotonicClock> CycleHooks for LiveValuesHooks<'_, '_, C> {
                     CompiledAccessPoint::AfterExchange => {
                         apply::compiled_after_links(&mut queues, generation, variables, now, self)?;
                     }
-                    // The task boundaries belong to the computer's services, not to Live Values.
-                    CompiledAccessPoint::TaskStart(_) | CompiledAccessPoint::TaskEnd(_) => {}
+                    // A computer's links and the services at a task's boundaries are no Live Values.
+                    CompiledAccessPoint::LinkOutputs
+                    | CompiledAccessPoint::TaskStart(_)
+                    | CompiledAccessPoint::TaskEnd(_) => {}
                 }
             }
         }

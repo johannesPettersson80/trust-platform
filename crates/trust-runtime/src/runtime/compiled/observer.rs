@@ -303,7 +303,8 @@ impl CycleHooks for HostedCompiledScan<'_> {
 
     /// The Live Values reach the program through its symbol table (specification 44 §13.3), and
     /// after them the MQTT tags' and the clients' samples after the inputs, over which the forces
-    /// then hold, and their outputs after the scan, the clients at the logical time in milliseconds.
+    /// then hold, and their outputs once the scan's retained values are staged, the clients at the
+    /// logical time in milliseconds.
     fn on_compiled_access(
         &mut self,
         point: CompiledAccessPoint,
@@ -375,7 +376,7 @@ impl CycleHooks for HostedCompiledScan<'_> {
             }
             CompiledAccessPoint::AfterInputs => self.take_from_links(variables, now, now_ms),
             CompiledAccessPoint::AfterExchange => self.end_the_exchange(variables, now, now_ms),
-            CompiledAccessPoint::BeforeOutputs => {
+            CompiledAccessPoint::LinkOutputs => {
                 capture_output_tags(self.tags, self.extra, &*variables)?;
                 if let Some(s7) = self.s7.as_deref_mut() {
                     s7.capture_outputs(&*variables);
@@ -392,7 +393,7 @@ impl CycleHooks for HostedCompiledScan<'_> {
                 hold_input_tags(self.tags, self.extra, &*variables);
                 Ok(())
             }
-            CompiledAccessPoint::HoldEnd => Ok(()),
+            CompiledAccessPoint::BeforeOutputs | CompiledAccessPoint::HoldEnd => Ok(()),
         }
     }
 

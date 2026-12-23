@@ -1500,7 +1500,9 @@ One successful scan cycle has this transaction order:
 3. collect and deterministically sort ready tasks, then execute their programs
    and function-block references;
 4. execute each unscheduled program once in declaration order;
-5. stage retain persistence when configured;
+5. stage retain persistence when configured, a forced variable with the value
+   that step 6 gives it; the failure of an earlier save ends the cycle here, and
+   none of its outputs goes out, to a driver or over a protocol;
 6. reapply forced variable values, so that a forced variable holds its forced
    value between scans and a forced output variable reaches its output whatever
    the program wrote, then the forced output addresses; materialize
