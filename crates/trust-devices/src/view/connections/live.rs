@@ -115,7 +115,10 @@ impl Live {
     pub(super) fn device_lost(&self) -> bool {
         self.reported > 0
             && self.problems.len() == self.reported
-            && self.problems.iter().all(|(_, problem)| *problem == self.problems[0].1)
+            && self
+                .problems
+                .iter()
+                .all(|(_, problem)| *problem == self.problems[0].1)
     }
 
     /// The live values in one line, for the list.

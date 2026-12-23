@@ -572,7 +572,7 @@
           "protocol": "runtime.connect",
           "title": "Runtime you already have",
           "badge": "Computer",
-          "purpose": "Connect to it by its address.",
+          "purpose": "Shows it here by its address.",
           "action": {
             "id": "runtime.connect",
             "label": "Runtime you already have",

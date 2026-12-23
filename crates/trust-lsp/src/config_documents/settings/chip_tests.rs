@@ -55,7 +55,8 @@ fn ask(chip: &FakeChip, mut body: Value) -> Value {
     }
 }
 
-/// `mode` with the changes `(setting's key, field, value)` on what `shown` showed.
+/// `mode` with the changes `(setting's key, field, value)` on what `shown` showed; `confirmed` is a save
+/// to whose question the user said yes.
 fn change(chip: &FakeChip, mode: &str, shown: &Value, changes: &[(&str, &str, &str)]) -> Value {
     let changes: Vec<Value> = changes
         .iter()
@@ -66,7 +67,11 @@ fn change(chip: &FakeChip, mode: &str, shown: &Value, changes: &[(&str, &str, &s
             change
         })
         .collect();
-    let body = json!({ "mode": mode, "revision": shown["revision"], "changes": changes });
+    let mut body = json!({ "mode": mode, "revision": shown["revision"], "changes": changes });
+    if mode == "confirmed" {
+        body["mode"] = json!("save");
+        body["confirmed"] = json!(true);
+    }
     ask(chip, body)
 }
 
@@ -100,7 +105,10 @@ fn a_chip_shows_what_it_keeps() {
     let name = find(&shown, "device.name").expect("the name");
     assert_eq!(name["value"], "line-3");
     let text = shown.to_string();
-    assert!(!text.contains("secret words") && !text.contains(TOKEN), "{text}");
+    assert!(
+        !text.contains("secret words") && !text.contains(TOKEN),
+        "{text}"
+    );
     assert_eq!(
         shown["asks"]["text"],
         "The ESP32-C6 restarts to use the new settings. Its program stops for about 5 seconds and \
@@ -114,11 +122,29 @@ fn a_chip_shows_what_it_keeps() {
 fn a_save_restarts_a_chip_that_runs() {
     let chip = chip(true);
     let shown = ask(&chip, json!({ "mode": "open" }));
-    let preview = change(&chip, "preview", &shown, &[("device.name", "value", "line-4")]);
+    let preview = change(
+        &chip,
+        "preview",
+        &shown,
+        &[("device.name", "value", "line-4")],
+    );
     assert_eq!(preview["saved"], false);
-    assert_eq!(chip.state().settings["device"]["name"], "line-3", "a preview stores nothing");
-    let saved = change(&chip, "save", &shown, &[("device.name", "value", "line-4")]);
-    assert_eq!((&saved["saved"], &saved["problems"]), (&json!(true), &json!([])), "{saved}");
+    assert_eq!(
+        chip.state().settings["device"]["name"],
+        "line-3",
+        "a preview stores nothing"
+    );
+    let saved = change(
+        &chip,
+        "confirmed",
+        &shown,
+        &[("device.name", "value", "line-4")],
+    );
+    assert_eq!(
+        (&saved["saved"], &saved["problems"]),
+        (&json!(true), &json!([])),
+        "{saved}"
+    );
     assert_eq!(saved["next"], Value::Null, "it restarted already");
     {
         let state = chip.state();
@@ -133,7 +159,28 @@ fn a_save_restarts_a_chip_that_runs() {
         assert!(state.running);
     }
     let opened = ask(&chip, json!({ "mode": "open" }));
-    assert_eq!(opened["revision"], saved["revision"], "the next change starts from this save");
+    assert_eq!(
+        opened["revision"], saved["revision"],
+        "the next change starts from this save"
+    );
+}
+
+/// A save that would stop a program asks first, however it was asked for: by the button, by Ctrl+S, or
+/// by a page that knows no question. Catches a machine that stops because a key was pressed.
+#[test]
+fn a_save_without_a_yes_stops_nothing() {
+    let chip = chip(true);
+    let shown = ask(&chip, json!({ "mode": "open" }));
+    let asked = change(&chip, "save", &shown, &[("device.name", "value", "line-4")]);
+    assert_eq!(
+        (&asked["saved"], &asked["problems"]),
+        (&json!(false), &json!([])),
+        "{asked}"
+    );
+    assert_eq!(asked["asks"]["confirm"], "Save and restart");
+    let state = chip.state();
+    assert_eq!(state.settings["device"]["name"], "line-3");
+    assert!(state.running && !state.asked.iter().any(|asked| asked == "shutdown"));
 }
 
 /// A stopped program is not started by a save: the restart is the user's next step.
@@ -165,8 +212,16 @@ fn a_new_network_is_warned_about() {
     );
     assert_eq!(moved["problems"], json!([]));
     let question = moved["asks"]["text"].as_str().expect("a question");
-    assert!(question.ends_with("only the USB cable reaches it."), "{question}");
-    let named = change(&chip, "preview", &shown, &[("device.name", "value", "line-4")]);
+    assert!(
+        question.ends_with("only the USB cable reaches it."),
+        "{question}"
+    );
+    let named = change(
+        &chip,
+        "preview",
+        &shown,
+        &[("device.name", "value", "line-4")],
+    );
     let question = named["asks"]["text"].as_str().expect("a question");
     assert!(question.ends_with("starts again."), "{question}");
 }
@@ -177,7 +232,12 @@ fn a_new_network_is_warned_about() {
 fn a_wrong_setting_is_said_where_it_is() {
     let chip = chip(true);
     let shown = ask(&chip, json!({ "mode": "open" }));
-    let moved = change(&chip, "save", &shown, &[("network.wifi.ssid", "value", "Hall 4")]);
+    let moved = change(
+        &chip,
+        "save",
+        &shown,
+        &[("network.wifi.ssid", "value", "Hall 4")],
+    );
     assert_eq!(moved["saved"], false);
     let password = find(&shown, "network.wifi.password").expect("the password");
     assert_eq!(moved["problems"][0]["id"], password["id"]);
@@ -202,22 +262,61 @@ fn a_new_token_is_kept_by_vs_code() {
     let token = "another-token-of-its-owner";
     let saved = change(&chip, "save", &shown, &[("control.token", "secret", token)]);
     let row = find(&shown, "control.token").expect("the token");
-    assert_eq!(saved["new_token"], json!({ "endpoint": chip.endpoint(), "id": row["id"] }));
+    assert_eq!(
+        saved["new_token"],
+        json!({ "endpoint": chip.endpoint(), "id": row["id"] })
+    );
     assert!(!saved.to_string().contains(token));
     let named = change(&chip, "save", &saved, &[("device.name", "value", "line-4")]);
     assert_eq!(named["new_token"], Value::Null);
 }
 
-/// Somebody else saved in between: nothing is lost, and nothing is overwritten.
+/// Somebody else saved in between, or another chip has the address by now: nothing is lost, and nothing
+/// is overwritten. Catches a new password that looks like the earlier one, and the settings of one chip
+/// written into the next one on the same cable.
 #[test]
 fn a_chip_that_changed_meanwhile_is_not_overwritten() {
     let chip = chip(false);
-    let shown = ask(&chip, json!({ "mode": "open" }));
-    chip.state().settings["device"]["name"] = json!("line-9");
-    let saved = change(&chip, "save", &shown, &[("device.name", "value", "line-4")]);
-    assert_eq!(saved["saved"], false);
-    let text = saved["problems"][0]["text"].as_str().expect("a reason");
-    assert!(text.starts_with("The chip changed while you were editing."), "{text}");
-    assert_eq!(chip.state().next, None);
-    assert_eq!(find(&saved, "device.name").expect("the name")["value"], "line-9");
+    let refused = |change_it: &dyn Fn(&mut ChipState), another: bool| {
+        let shown = ask(&chip, json!({ "mode": "open" }));
+        change_it(&mut chip.state());
+        let saved = change(&chip, "save", &shown, &[("device.name", "value", "line-4")]);
+        assert_eq!(saved["saved"], false);
+        let (told, says) = if another {
+            (
+                &saved["taken_back"]["text"],
+                "Another chip answers here now.",
+            )
+        } else {
+            (
+                &saved["problems"][0]["text"],
+                "The chip changed while you were editing.",
+            )
+        };
+        assert!(
+            told.as_str().is_some_and(|text| text.starts_with(says)),
+            "{told}"
+        );
+        assert_eq!(chip.state().next, None);
+        saved
+    };
+    let named = refused(
+        &|state| state.settings["device"]["name"] = json!("line-9"),
+        false,
+    );
+    assert_eq!(
+        find(&named, "device.name").expect("the name")["value"],
+        "line-9"
+    );
+    refused(
+        &|state| {
+            state.settings["network"]["wifi"]["password"] = json!("another password");
+            state.sequence += 1;
+        },
+        false,
+    );
+    refused(
+        &|state| state.runtime_id = "esp32c6-another".to_owned(),
+        true,
+    );
 }

@@ -123,7 +123,7 @@ pub(crate) fn serial(port: &str) -> Value {
     )
 }
 
-/// The terminal at place `slot` of the EtherCAT bus at `adapter`.
+/// The terminal at place `slot` of the `EtherCAT` bus at `adapter`.
 pub(crate) fn terminal(adapter: &str, slot: u16, model: &str) -> Value {
     find(
         "ethercat",

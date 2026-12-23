@@ -98,7 +98,9 @@ impl<'a> Thing<'a> {
             return Kind::Computer;
         }
         match self.usb.map(|usb| usb.role) {
-            Some(UsbRole::BootLoader | UsbRole::ChipController | UsbRole::TrustRuntime) => Kind::Chip,
+            Some(UsbRole::BootLoader | UsbRole::ChipController | UsbRole::TrustRuntime) => {
+                Kind::Chip
+            }
             Some(_) => Kind::Port,
             None if self.serial.is_some() => Kind::Port,
             None => Kind::Device,
@@ -115,7 +117,10 @@ impl<'a> Thing<'a> {
     #[must_use]
     pub(super) fn name(&self) -> Option<String> {
         match self.kind() {
-            Kind::Runtime => self.runtimes.first().and_then(|runtime| text(&runtime.name)),
+            Kind::Runtime => self
+                .runtimes
+                .first()
+                .and_then(|runtime| text(&runtime.name)),
             Kind::Computer => self.computer_name(),
             Kind::Chip | Kind::Port => self.usb.map(usb::name),
             Kind::Device => self.services.iter().find_map(|find| service_name(find)),
@@ -138,10 +143,9 @@ impl<'a> Thing<'a> {
                     count => texts::with_runtimes(computer, count),
                 }
             }
-            Kind::Chip | Kind::Port => self.usb.map_or_else(
-                || texts::SERIAL_PORT.to_owned(),
-                usb::what,
-            ),
+            Kind::Chip | Kind::Port => self
+                .usb
+                .map_or_else(|| texts::SERIAL_PORT.to_owned(), usb::what),
             Kind::Device => self
                 .services
                 .first()
@@ -281,10 +285,7 @@ impl<'a> Thing<'a> {
             add(search::ROW_AMS_NET_ID, id.clone());
         }
         for find in &self.device.finds {
-            add(
-                texts::ROW_FOUND,
-                search::found_through(&find.source),
-            );
+            add(texts::ROW_FOUND, search::found_through(&find.source));
         }
         rows
     }
@@ -380,7 +381,13 @@ pub(super) fn service_word(find: &ProtocolFind) -> String {
 pub(super) fn text(said: &str) -> Option<String> {
     let plain: String = said
         .chars()
-        .map(|character| if character.is_control() { ' ' } else { character })
+        .map(|character| {
+            if character.is_control() {
+                ' '
+            } else {
+                character
+            }
+        })
         .collect();
     let plain = plain.split_whitespace().collect::<Vec<_>>().join(" ");
     let lower = plain.to_ascii_lowercase();

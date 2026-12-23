@@ -44,7 +44,10 @@ fn a_free_port_is_written_and_the_runtime_starts_with_it() {
     let [HostEffect::WriteSetting { key, value, target }, HostEffect::Managed { name, action }] =
         reply.effects.as_slice()
     else {
-        panic!("the run target follows, then the start: {:?}", reply.effects);
+        panic!(
+            "the run target follows, then the start: {:?}",
+            reply.effects
+        );
     };
     assert_eq!(
         (key.as_str(), *target),

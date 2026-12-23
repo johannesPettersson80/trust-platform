@@ -305,6 +305,7 @@ fn several_runtimes_on_one_computer() {
             control_endpoint: Some("tcp://127.0.0.1:5682".to_owned()),
             state: ManagedState::Stopped,
             ports: None,
+            retains: true,
             project: None,
         }],
         this_computer: Some("host:pi".to_owned()),

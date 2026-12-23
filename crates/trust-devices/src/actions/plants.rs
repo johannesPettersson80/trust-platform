@@ -6,9 +6,7 @@ use crate::request::ActRequest;
 use crate::session::{KnownRuntime, Session};
 use crate::settings::in_use;
 use crate::texts::plants as texts;
-use crate::view::types::{
-    ActReply, Action, Emphasis, ItemId, Op, Pane, Refresh, Tone, UiOp,
-};
+use crate::view::types::{ActReply, Action, Emphasis, ItemId, Op, Pane, Refresh, Tone, UiOp};
 
 /// The code of a change whose file somebody else changed first.
 const CONFLICT: &str = "revision_conflict";
@@ -24,7 +22,11 @@ pub(super) fn save(session: &Session, request: &ActRequest) -> ActReply {
         Ok(folder) => folder,
         Err(reason) => return error(&pane, &reason),
     };
-    let Some(plant) = request.values.get("plant").filter(|plant| plant.is_object()) else {
+    let Some(plant) = request
+        .values
+        .get("plant")
+        .filter(|plant| plant.is_object())
+    else {
         return error(&pane, texts::NOTHING_TO_SAVE);
     };
     let revision = payload_text(&request.op.payload, "revision");
@@ -94,7 +96,12 @@ fn runtime<'a>(session: &'a Session, request: &ActRequest) -> Result<&'a KnownRu
 
 /// Why the plant was not saved. After somebody else's change the window can start again from the
 /// saved plant.
-fn refusal(pane: &str, runtime: &KnownRuntime, request: &ActRequest, refused: &Refused) -> ActReply {
+fn refusal(
+    pane: &str,
+    runtime: &KnownRuntime,
+    request: &ActRequest,
+    refused: &Refused,
+) -> ActReply {
     if refused.code != CONFLICT {
         return error(pane, &refused.message);
     }

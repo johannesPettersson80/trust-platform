@@ -12,6 +12,7 @@ mod chip;
 mod documents;
 mod fields;
 mod places;
+mod revision;
 mod tree;
 
 #[cfg(test)]
@@ -23,16 +24,16 @@ use std::path::PathBuf;
 
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
-use sha2::{Digest, Sha256};
 use trust_devices::engine::{DevicesEngine, SCHEMA_VERSION};
 use trust_devices::request::HostFacts;
 use trust_devices::settings::{SettingsOwner, SettingsScope};
-use trust_devices::undo::Texts;
+use trust_devices::undo::{self, Texts};
 use trust_devices::view::types::{Action, Confirm};
 use trust_runtime::control::{with_declarations, write_project_files};
 
 use documents::Document;
 use places::Section;
+use revision::{Moved, Revision};
 use tree::Node;
 
 /// One request of the settings.
@@ -50,6 +51,9 @@ pub(crate) struct SettingsRequest {
     revision: Option<String>,
     #[serde(default)]
     changes: Vec<Change>,
+    /// Whether the user said yes to the question of the last answer.
+    #[serde(default)]
+    confirmed: bool,
     /// The folder of the package registry, which the user chose in VS Code's own dialog.
     #[serde(default)]
     registry_root: Option<PathBuf>,
@@ -144,21 +148,56 @@ struct Answer {
     problems: Vec<Problem>,
     /// Whether the changes were written.
     saved: bool,
+    /// The changes that were not made, because they would reach something else by now.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    taken_back: Option<TakenBack>,
     /// The item that these settings are of from now on, when a save gave it another name.
     #[serde(skip_serializing_if = "Option::is_none")]
     item: Option<String>,
     /// What puts the saved changes into use.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     next: Vec<Action>,
+    /// The button that takes the save back.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    undo: Option<Action>,
     /// Whether the user can choose the folder of the package registry.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     choose_registry: bool,
-    /// The question before a save that stops a program.
+    /// The question before a save that stops a program. Such a save writes nothing unless it is
+    /// `confirmed`.
     #[serde(skip_serializing_if = "Option::is_none")]
     asks: Option<Confirm>,
     /// The setting whose new value is the access token of a chip from now on, and the chip's address.
     #[serde(skip_serializing_if = "Option::is_none")]
     new_token: Option<NewToken>,
+}
+
+/// Changes that the page drops.
+#[derive(Debug, Serialize)]
+struct TakenBack {
+    /// The documents that they were made in.
+    documents: Vec<String>,
+    /// What happened, for the user.
+    text: String,
+}
+
+impl TakenBack {
+    fn of(moved: &std::collections::BTreeMap<String, Moved>) -> Self {
+        let documents: Vec<String> = moved.keys().cloned().collect();
+        let names = documents.join(", ");
+        let text = if moved.values().any(|why| *why == Moved::Document) {
+            format!(
+                "This is another {names} than the one that you edited. Your changes of that one were \
+                 taken back."
+            )
+        } else {
+            format!(
+                "{names} changed while you were editing, and what you edited has another place in it now. \
+                 Your changes were taken back. This is what it says now."
+            )
+        };
+        Self { documents, text }
+    }
 }
 
 /// The access token that a chip takes from now on. VS Code still has what was typed: no answer holds a
@@ -204,23 +243,47 @@ fn perform(
         .folder
         .canonicalize()
         .map_err(|error| format!("The project folder could not be opened. {error}"))?;
+    // A save reads the files again and writes them while nobody else changes them.
+    let _alone = (request.mode == Mode::Save).then(undo::alone);
     let (mut documents, mut problems) = open(scope, &project, request.registry_root.as_deref());
-    let read = revision(&documents);
+    let mut read = revision(&documents);
     let mut saved = false;
+    let mut undo = None;
     let mut renamed = None;
     if request.mode != Mode::Open {
-        if request.revision.as_ref() != Some(&read) {
+        let seen = Revision::named(request.revision.as_deref());
+        let moved = seen.moved(&read, &request.changes);
+        if !moved.is_empty() {
+            return Ok(Answer {
+                problems,
+                taken_back: Some(TakenBack::of(&moved)),
+                ..show(scope, &documents, &read)
+            });
+        }
+        // A preview shows the changes on the text of now; a save is of what the user saw.
+        if request.mode == Mode::Save && seen != read {
             return Ok(Answer {
                 problems: vec![Problem {
                     document: String::new(),
                     id: None,
                     text: CHANGED_MEANWHILE.to_owned(),
                 }],
-                ..show(scope, &documents, read)
+                ..show(scope, &documents, &read)
             });
         }
+        read = read.keeping(seen);
         let place = places::place_by_name(scope, &documents);
-        let edited = edit(&mut documents, &request.changes);
+        // The changes of a file that cannot be read wait until it can; its problem is said already.
+        let waits = |change: &Change| {
+            problems
+                .iter()
+                .any(|problem| problem.document == change.document)
+        };
+        let edited = if request.changes.iter().any(waits) {
+            Err(Vec::new())
+        } else {
+            edit(&mut documents, &request.changes)
+        };
         match edited {
             Err(refused) => problems.extend(refused),
             Ok(files) if request.mode == Mode::Save => {
@@ -232,9 +295,9 @@ fn perform(
                 let before = Texts::read(files.iter().map(|(path, _)| path.clone()));
                 write_project_files(&files)
                     .map_err(|reason| format!("The settings were not saved. {reason}"))?;
-                if let Some(step) = before.changed() {
-                    devices.keep_undo(&request.session, step);
-                }
+                undo = before
+                    .changed()
+                    .map(|step| devices.keep_undo(&request.session, step));
                 let (after, found) = open(scope, &project, request.registry_root.as_deref());
                 renamed = request
                     .item
@@ -252,7 +315,7 @@ fn perform(
         Some((scope, item)) => (scope, Some(item.clone())),
         None => (scope, None),
     };
-    let shown = show(scope, &documents, revision);
+    let shown = show(scope, &documents, &revision);
     for problem in &mut problems {
         problem.name_it(&shown.sections);
     }
@@ -260,6 +323,7 @@ fn perform(
         problems,
         saved,
         item,
+        undo,
         next: if saved {
             scope.next.iter().cloned().collect()
         } else {
@@ -274,7 +338,7 @@ const CHANGED_MEANWHILE: &str =
     "The file changed while you were editing. This is what it says now. Your changes are still \
      here: check them and save again.";
 
-fn show(scope: &SettingsScope, documents: &[Document], revision: String) -> Answer {
+fn show(scope: &SettingsScope, documents: &[Document], revision: &Revision) -> Answer {
     Answer {
         schema_version: SCHEMA_VERSION,
         title: scope.title.clone(),
@@ -285,12 +349,14 @@ fn show(scope: &SettingsScope, documents: &[Document], revision: String) -> Answ
             SettingsOwner::Connection { .. } => "connection",
         },
         effect: scope.effect.clone(),
-        revision,
+        revision: revision.text(),
         sections: places::sections(scope, documents),
         problems: Vec::new(),
         saved: false,
+        taken_back: None,
         item: None,
         next: Vec::new(),
+        undo: None,
         choose_registry: scope.owner == SettingsOwner::Project,
         asks: None,
         new_token: None,
@@ -323,12 +389,12 @@ fn open(
 }
 
 /// Identifies the texts that a user's changes were made on.
-fn revision(documents: &[Document]) -> String {
-    let mut hash = Sha256::new();
+fn revision(documents: &[Document]) -> Revision {
+    let mut revision = Revision::default();
     for document in documents {
-        document.identify(&mut hash);
+        document.identify(&mut revision);
     }
-    hex::encode(hash.finalize())
+    revision
 }
 
 /// Makes `changes` in the documents and answers the files with their new texts. Every file is

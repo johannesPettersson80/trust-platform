@@ -607,7 +607,8 @@
                       "payload": {
                         "connection": "trust-fleet-v1:WyJlbmRwb2ludCIsInBhbmVsIixudWxsLCJhdDp0Y3A6Ly8xOTIuMTY4Ljc3LjEwOjU2ODAiLCJlbmRwb2ludDphdDp0Y3A6Ly8xOTIuMTY4Ljc3LjEwOjU2ODA6b3BjdWEiXQ",
                         "protocol": "opcua",
-                        "runtime": "trust-fleet-v1:WyJydW50aW1lIiwicGFuZWwiLG51bGwsImF0OnRjcDovLzE5Mi4xNjguNzcuMTA6NTY4MCJd"
+                        "runtime": "trust-fleet-v1:WyJydW50aW1lIiwicGFuZWwiLG51bGwsImF0OnRjcDovLzE5Mi4xNjguNzcuMTA6NTY4MCJd",
+                        "shown": "361389861f03825c"
                       }
                     }
                   },
@@ -627,7 +628,8 @@
                       "payload": {
                         "connection": "trust-fleet-v1:WyJlbmRwb2ludCIsInBhbmVsIixudWxsLCJhdDp0Y3A6Ly8xOTIuMTY4Ljc3LjEwOjU2ODAiLCJlbmRwb2ludDphdDp0Y3A6Ly8xOTIuMTY4Ljc3LjEwOjU2ODA6b3BjdWEiXQ",
                         "protocol": "opcua",
-                        "runtime": "trust-fleet-v1:WyJydW50aW1lIiwicGFuZWwiLG51bGwsImF0OnRjcDovLzE5Mi4xNjguNzcuMTA6NTY4MCJd"
+                        "runtime": "trust-fleet-v1:WyJydW50aW1lIiwicGFuZWwiLG51bGwsImF0OnRjcDovLzE5Mi4xNjguNzcuMTA6NTY4MCJd",
+                        "shown": "361389861f03825c"
                       }
                     }
                   }
@@ -803,7 +805,8 @@
                       "payload": {
                         "connection": "trust-fleet-v1:WyJlbmRwb2ludCIsInBhbmVsIixudWxsLCJhdDp0Y3A6Ly8xOTIuMTY4Ljc3LjEwOjU2ODAiLCJlbmRwb2ludDphdDp0Y3A6Ly8xOTIuMTY4Ljc3LjEwOjU2ODA6YWRzX3NlcnZlciJd",
                         "protocol": "ads_server",
-                        "runtime": "trust-fleet-v1:WyJydW50aW1lIiwicGFuZWwiLG51bGwsImF0OnRjcDovLzE5Mi4xNjguNzcuMTA6NTY4MCJd"
+                        "runtime": "trust-fleet-v1:WyJydW50aW1lIiwicGFuZWwiLG51bGwsImF0OnRjcDovLzE5Mi4xNjguNzcuMTA6NTY4MCJd",
+                        "shown": "aaa8ebe0d9593c9b"
                       }
                     }
                   },
@@ -823,7 +826,8 @@
                       "payload": {
                         "connection": "trust-fleet-v1:WyJlbmRwb2ludCIsInBhbmVsIixudWxsLCJhdDp0Y3A6Ly8xOTIuMTY4Ljc3LjEwOjU2ODAiLCJlbmRwb2ludDphdDp0Y3A6Ly8xOTIuMTY4Ljc3LjEwOjU2ODA6YWRzX3NlcnZlciJd",
                         "protocol": "ads_server",
-                        "runtime": "trust-fleet-v1:WyJydW50aW1lIiwicGFuZWwiLG51bGwsImF0OnRjcDovLzE5Mi4xNjguNzcuMTA6NTY4MCJd"
+                        "runtime": "trust-fleet-v1:WyJydW50aW1lIiwicGFuZWwiLG51bGwsImF0OnRjcDovLzE5Mi4xNjguNzcuMTA6NTY4MCJd",
+                        "shown": "aaa8ebe0d9593c9b"
                       }
                     }
                   }
@@ -1848,7 +1852,7 @@
           "protocol": "runtime.connect",
           "title": "Runtime you already have",
           "badge": "Computer",
-          "purpose": "Connect to it by its address.",
+          "purpose": "Shows it here by its address.",
           "action": {
             "id": "runtime.connect",
             "label": "Runtime you already have",

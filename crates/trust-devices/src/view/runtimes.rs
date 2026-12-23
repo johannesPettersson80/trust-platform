@@ -21,6 +21,7 @@ use trust_runtime_client::{AuthFailure, TargetProbe, VersionAdvice};
 use super::chips;
 use super::lifecycle::{self, Contact, Owner, Subject};
 use super::list;
+use super::refused;
 use super::slots;
 use super::status::{ProgramState, RuntimeStatus};
 use super::story::{self, Trouble};
@@ -28,9 +29,10 @@ use super::types::{
     Action, Emphasis, EmptyHint, HoverCard, Inspector, ItemId, Look, Pill, Problem, Row, Runtime,
     RuntimeIcon, Section, Tone,
 };
+use super::updating;
+use crate::address;
 use crate::controller::{names, Transition};
 use crate::gather::Reach;
-use crate::address;
 use crate::inputs::Facts;
 use crate::request::RunMode;
 use crate::texts::graph as texts;
@@ -117,6 +119,10 @@ fn transition(owner: Owner<'_>, facts: &Facts) -> Option<Transition> {
 /// The card of `runtime`, drawn at `place`, whose program `owner` starts and stops it. Today's
 /// canvas names the owner itself, as a Connect refused for its token makes the runtime connected
 /// to the session's (specification 25 §5.1 and §5.15).
+#[allow(
+    clippy::too_many_lines,
+    reason = "one card in the order in which it is read; its parts share the facts that it settles first"
+)]
 pub(crate) fn card_for(
     runtime: &topology::Runtime,
     place: Place<'_>,
@@ -162,6 +168,13 @@ pub(crate) fn card_for(
         .filter(|speed| !speed.is_empty());
     let mut primary = lifecycle::primary_actions(&subject);
     let mut secondary = lifecycle::secondary_actions(&subject, runtime.run_target);
+    // The update the runtime and this tool need when their versions differ (specification 34
+    // TARGET-05).
+    let advice = status
+        .and_then(|status| status.version.as_deref())
+        .and_then(|version| VersionAdvice::for_versions(facts.tool_version, version));
+    let update = updating::offered(advice.as_ref(), status, place, &name, endpoint.as_deref());
+    secondary.splice(..0, update);
     let problem = state.trouble.map(|trouble| {
         let reason = if owner == Owner::Simulator && trouble == Trouble::NotStarted {
             facts.simulator_failure.clone()
@@ -192,6 +205,24 @@ pub(crate) fn card_for(
             &actions,
         )
     });
+    // A mistake in the project's files belongs to the runtime where it belongs to none of its devices.
+    let mistake = runtime.problems.first();
+    let problem = problem.or_else(|| {
+        let mistake = mistake?;
+        Some(refused::file(
+            mistake,
+            &id,
+            &name,
+            state.live,
+            folder.as_deref(),
+        ))
+    });
+    // The way to it is the step that comes first: a start would fail.
+    if state.trouble.is_none() && mistake.is_some() {
+        for action in &mut primary {
+            action.emphasis = Emphasis::Secondary;
+        }
+    }
     // What stopped a program on a fault is read first, in the panel.
     let next = match state.trouble {
         Some(Trouble::Faulted) => None,
@@ -213,12 +244,7 @@ pub(crate) fn card_for(
         tone: state.tone,
         live: state.live,
     };
-    // The update the runtime and this tool need when their versions differ (specification 34
-    // TARGET-05).
-    let update = status
-        .and_then(|status| status.version.as_deref())
-        .and_then(|version| VersionAdvice::for_versions(facts.tool_version, version))
-        .map(|advice| texts::update_advice(&advice));
+    let update = advice.as_ref().map(texts::update_advice);
     Runtime {
         list: list::runtime_cells(&list::RuntimeCells {
             name: &name,
@@ -284,7 +310,7 @@ pub(crate) fn card_for(
         control_endpoint: endpoint,
         answers: answered,
         runs_copy: folder.is_some() && owner == Owner::Session,
-        problems: runtime.problems.clone(),
+        mistake: mistake.map(|mistake| sentences::mistake_in(&mistake.file, None)),
         restart_to_apply: runtime.restart_to_apply,
         folder,
         run_target: runtime.run_target,
@@ -301,18 +327,23 @@ pub(crate) fn card_for(
 /// The one step that comes next, out of everything that the panel of a runtime offers. A step that
 /// asks or tells something first, such as the certificate to compare, is taken in the panel.
 fn next_step(primary: &[Action], problem: Option<&Problem>) -> Option<Action> {
-    const STEPS: [&str; 9] = [
+    const STEPS: [&str; 10] = [
         "set_auth_token",
         "use_port",
         "open_file",
+        "settings",
         "start",
         "program_start",
         "program_resume",
         "transfer",
-        "connect",
+        "add",
         "enter_address",
     ];
-    let offered = || primary.iter().chain(problem.into_iter().flat_map(|problem| &problem.fix));
+    let offered = || {
+        primary
+            .iter()
+            .chain(problem.into_iter().flat_map(|problem| &problem.fix))
+    };
     STEPS
         .iter()
         .find_map(|step| {
@@ -364,10 +395,10 @@ fn subject_of<'a>(
 
 /// The container that the runtime runs in, by the name that somebody gave it. A container without
 /// one is known by a number that says nothing to anybody.
-fn named_container<'p>(place: Place<'p>) -> Option<&'p str> {
-    place.container.map(str::trim).filter(|name| {
-        !name.is_empty() && !(name.len() >= 12 && name.chars().all(|c| c.is_ascii_hexdigit()))
-    })
+fn named_container(place: Place<'_>) -> Option<&str> {
+    let number = |name: &str| name.len() >= 12 && name.chars().all(|c| c.is_ascii_hexdigit());
+    let name = place.container.map(str::trim)?;
+    (!name.is_empty() && !number(name)).then_some(name)
 }
 
 /// The state of `runtime`, as its card shows it.
@@ -424,7 +455,7 @@ fn kind_word(icon: RuntimeIcon) -> &'static str {
 /// `No devices yet` on a runtime without connections, said only where it is certain: on the
 /// simulator, and on a runtime whose state says that its program runs (`running`). A stopped
 /// runtime, and one whose state nothing proves, may have connections that show once it runs
-/// (specification 25 §5.12).
+/// (specification 25 §5.12), and a file with a mistake may hold some that cannot be read.
 fn empty_hint(
     runtime: &topology::Runtime,
     owner: Owner<'_>,
@@ -433,7 +464,8 @@ fn empty_hint(
 ) -> Option<EmptyHint> {
     // Beside a run target the Simulator is only the way back to it.
     let simulates = owner == Owner::Simulator && facts.mode == RunMode::Simulate;
-    (runtime.endpoints.is_empty() && (simulates || running)).then(|| EmptyHint {
+    let known = runtime.endpoints.is_empty() && runtime.problems.is_empty();
+    (known && (simulates || running)).then(|| EmptyHint {
         title: texts::NO_DEVICES_YET.to_owned(),
         text: texts::NO_DEVICES_HINT.to_owned(),
     })

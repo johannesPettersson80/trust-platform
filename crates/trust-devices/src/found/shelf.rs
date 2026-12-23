@@ -82,7 +82,11 @@ pub(crate) fn shelf(canvas: Canvas<'_>, around: &Around, view: &ViewOptions) -> 
         cards,
         known_heading: texts::KNOWN_ALREADY.to_owned(),
         actions: actions(around, running),
-        close: Some(quiet("close", texts::CLOSE, search(json!({ "verb": "close" })))),
+        close: Some(quiet(
+            "close",
+            texts::CLOSE,
+            search(json!({ "verb": "close" })),
+        )),
         put_aside: texts::PUT_ASIDE.to_owned(),
     }
 }
@@ -106,9 +110,12 @@ fn looks_for_some_only(around: &Around) -> bool {
 /// beside what this computer sees by itself, and wins where both found the same.
 fn seen(around: &Around) -> Vec<Seen> {
     let nothing = Vec::new();
-    let (origin, found) = around.asked.as_ref().map_or((&Origin::Here, &nothing), |asked| {
-        (&asked.origin, &asked.status.devices)
-    });
+    let (origin, found) = around
+        .asked
+        .as_ref()
+        .map_or((&Origin::Here, &nothing), |asked| {
+            (&asked.origin, &asked.status.devices)
+        });
     if *origin == Origin::Here {
         let asked = around.asked.is_some();
         return on_one_bus(joined(around.here.iter().chain(found)))
@@ -121,9 +128,8 @@ fn seen(around: &Around) -> Vec<Seen> {
             .collect();
     }
     // What is on a port of this computer is that, although a runtime of this computer found it too.
-    let plugged_in = |device: &FoundDevice| {
-        on_a_port(device) && around.here.iter().any(|own| same(own, device))
-    };
+    let plugged_in =
+        |device: &FoundDevice| on_a_port(device) && around.here.iter().any(|own| same(own, device));
     let found: Vec<FoundDevice> = found
         .iter()
         .filter(|device| !plugged_in(device))
@@ -173,7 +179,7 @@ fn same(one: &FoundDevice, other: &FoundDevice) -> bool {
         || (one.id == other.id && on_a_port(one))
 }
 
-/// `devices` with the terminals of one EtherCAT bus as one device: the bus is what a runtime connects to.
+/// `devices` with the terminals of one `EtherCAT` bus as one device: the bus is what a runtime connects to.
 fn on_one_bus(devices: Vec<FoundDevice>) -> Vec<FoundDevice> {
     let mut all: Vec<FoundDevice> = Vec::new();
     for mut device in devices {
@@ -254,13 +260,14 @@ fn note(thing: &Thing<'_>, ignored: bool) -> Option<String> {
     if terminals > 0 {
         return Some(texts::terminals(terminals));
     }
-    if thing.kind() == Kind::Device && thing.services.iter().all(|find| is_silent_controller(find)) {
+    if thing.kind() == Kind::Device && thing.services.iter().all(|find| is_silent_controller(find))
+    {
         return Some(texts::SILENT_CONTROLLER.to_owned());
     }
     thing.usb.and_then(usb::note).map(str::to_owned)
 }
 
-/// The terminals of an EtherCAT bus, each at its place.
+/// The terminals of an `EtherCAT` bus, each at its place.
 fn terminals(thing: &Thing<'_>) -> Vec<(u16, String)> {
     let mut terminals: Vec<(u16, String)> = thing
         .services

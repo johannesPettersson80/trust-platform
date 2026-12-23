@@ -8,6 +8,7 @@ use serde_json::{json, Value};
 use trust_runtime::search::project_choices::{self, Computer};
 
 use super::config::request;
+use super::undo::button;
 use crate::actions::act;
 use crate::request::ActRequest;
 use crate::session::Sessions;
@@ -91,17 +92,34 @@ fn an_address_that_is_none_is_refused_beside_its_field() {
         ("localhost", "That is this computer"),
         ("127.0.0.1", "That is this computer"),
     ] {
-        let reply = answered(asked(&folder, "computer.save", json!({}), &[("address", typed)]));
+        let reply = answered(asked(
+            &folder,
+            "computer.save",
+            json!({}),
+            &[("address", typed)],
+        ));
         let (field, reason) = refused(&reply);
-        assert!(field == "address" && reason.starts_with(why), "{typed}: {reason}");
+        assert!(
+            field == "address" && reason.starts_with(why),
+            "{typed}: {reason}"
+        );
     }
     assert_eq!(computers(&folder), []);
 
-    let mut nowhere = asked(&folder, "computer.save", json!({}), &[("address", "10.0.0.7")]);
+    let mut nowhere = asked(
+        &folder,
+        "computer.save",
+        json!({}),
+        &[("address", "10.0.0.7")],
+    );
     nowhere.project = None;
     let reply = answered(nowhere);
     assert!(!reply.ok);
-    assert!(reply.notice.expect("a reason").text.starts_with("Open a project first."));
+    assert!(reply
+        .notice
+        .expect("a reason")
+        .text
+        .starts_with("Open a project first."));
 }
 
 /// Changing a computer keeps its runtimes and its place. Catches an edit that adds a second computer,
@@ -157,9 +175,14 @@ fn a_removed_computer_can_come_back() {
     assert_eq!(notice.text, "Filling line is off the canvas.");
     assert_eq!(notice.actions[0].label, "Undo");
     assert_eq!(computers(&folder), []);
-    assert!(fs::read_to_string(&file).expect("the file").contains("dev:10.0.0.9"));
+    assert!(fs::read_to_string(&file)
+        .expect("the file")
+        .contains("dev:10.0.0.9"));
 
-    let reply = act(session, asked(&folder, "project.undo", json!({}), &[]));
+    let reply = act(
+        session,
+        asked(&folder, "project.undo", button(Some(&notice)), &[]),
+    );
     assert!(reply.ok, "{reply:?}");
     assert_eq!(fs::read_to_string(&file).expect("the file"), before);
 }
@@ -186,7 +209,7 @@ fn a_computer_goes_with_its_runtimes() {
     );
     let notice = reply.notice.expect("what happened");
     assert_eq!(notice.text, "Computer 192.168.1.30 is off the canvas.");
-    assert!(notice.actions.is_empty());
+    assert_eq!(notice.actions.len(), 0);
     assert_eq!(computers(&folder), []);
 }
 
@@ -217,10 +240,16 @@ fn an_installation_knows_its_computer() {
         );
     }
     assert_eq!(refused(&install("192.168.1.30", "", "Filling")).0, "user");
-    assert_eq!(refused(&install("192.168.1.30", "the pi", "Filling")).0, "user");
+    assert_eq!(
+        refused(&install("192.168.1.30", "the pi", "Filling")).0,
+        "user"
+    );
     assert_eq!(
         refused(&install("192.168.1.30", "pi", "Filling line")),
-        ("name", "Use up to 32 letters, digits and _. The first one is a letter.")
+        (
+            "name",
+            "Use up to 32 letters, digits and _. The first one is a letter."
+        )
     );
 }
 
@@ -269,7 +298,10 @@ fn a_chip_joins_the_canvas_with_its_name_and_what_went_wrong() {
     assert_eq!(effects[1]["label"], json!("Oven"));
     let item = effects[2]["item"].as_str().expect("the chip is selected");
     let notice = reply.notice.expect("what went wrong");
-    assert_eq!((notice.tone, notice.text.as_str()), (Tone::Warning, refused));
+    assert_eq!(
+        (notice.tone, notice.text.as_str()),
+        (Tone::Warning, refused)
+    );
     assert_eq!(notice.pane, format!("inspector:{item}"));
     assert_eq!(computers(&folder), []);
 }
@@ -289,6 +321,14 @@ fn the_computers_of_an_earlier_release_move_into_the_project() {
           "endpoints": ["tls://127.0.0.1:19901"] },
         { "ssh": "not a computer", "name": "", "endpoints": [] },
     ] });
+    for nowhere in [None, Some(std::path::PathBuf::new())] {
+        let mut request = asked(&folder, "computer.adopt", payload.clone(), &[]);
+        request.project = nowhere;
+        assert!(
+            !answered(request).ok,
+            "they would be forgotten without being kept"
+        );
+    }
     let adopt = || answered(asked(&folder, "computer.adopt", payload.clone(), &[]));
     assert!(adopt().ok && adopt().ok);
     let builder = Computer {
@@ -324,10 +364,16 @@ fn a_computers_forms_start_with_what_is_known() {
     };
     assert_eq!(values("install"), [json!("pi"), json!("plc")]);
     assert_eq!(values("connect"), [json!("192.168.1.30"), json!("")]);
-    assert_eq!(values("computer"), [json!("192.168.1.30:2222"), json!("Filling line")]);
+    assert_eq!(
+        values("computer"),
+        [json!("192.168.1.30:2222"), json!("Filling line")]
+    );
     let install = form("install");
     assert_eq!(install.title, "Install truST");
-    assert!(install.purpose.expect("what it does").contains("Filling line"));
+    assert!(install
+        .purpose
+        .expect("what it does")
+        .contains("Filling line"));
     assert_eq!(form("computer").title, "Filling line");
     assert_eq!(form("computer").buttons[0].label, "Save");
 }

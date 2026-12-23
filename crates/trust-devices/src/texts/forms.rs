@@ -42,11 +42,11 @@ pub fn fallback_badge(protocol: &str) -> String {
 /// The entry for a runtime that runs already.
 pub const CONNECT_EXISTING_RUNTIME: &str = "Runtime you already have";
 /// What it does.
-pub const CONNECT_EXISTING_DETAIL: &str = "Connect to it by its address.";
+pub const CONNECT_EXISTING_DETAIL: &str = "Shows it here by its address.";
 /// The title of its form for a runtime that was found, whose address is filled in.
 #[must_use]
-pub fn connect_to(runtime: &str) -> String {
-    format!("Connect to {runtime}")
+pub fn add_named(runtime: &str) -> String {
+    format!("Add {runtime}")
 }
 /// The entry for one more runtime on this computer.
 pub const RUN_LOCAL_RUNTIME: &str = "Runtime on this computer";
@@ -240,7 +240,6 @@ pub fn runtime_did_not_answer(runtime: &str) -> String {
 
 // ---- the browse pane's `Create route` login form (specification 25 §5.4, its lines 387-394) ----
 
-
 // ---- list editors ----
 
 /// A list whose value is not a list.
@@ -353,6 +352,8 @@ fn listed(labels: &[&str], conjunction: &str) -> String {
 
 // ---- the forms of `Runtimes` (specification 25 §5.2) ----
 
+/// What stands in the empty field of a password or token that is saved already.
+pub const SECRET_IS_SAVED: &str = "Saved. Type a new one to replace it.";
 /// The breadcrumb of the runtime setup forms.
 pub const RUNTIME_SETUP_BREADCRUMB: &str = "Devices & Connections / Runtime setup";
 /// What connecting an existing runtime does.
@@ -386,8 +387,8 @@ pub const ADD_ANYWAY: &str = "Add it anyway";
 /// The hint to search instead.
 pub const USE_SEARCH_HINT: &str =
     "You do not know the address? Search for devices finds the runtimes in your network.";
-/// The button that shows a runtime that runs already.
-pub const CONNECT_RUNTIME: &str = "Connect";
+/// The button that shows a runtime that runs already. It opens no session, which `Connect` does.
+pub const ADD_RUNTIME: &str = "Add";
 /// The button that creates a runtime on this computer.
 pub const CREATE_RUNTIME: &str = "Create";
 /// The title of the form that runs another runtime on this computer.

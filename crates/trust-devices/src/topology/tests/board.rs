@@ -258,6 +258,7 @@ fn managed_runtimes_keep_this_computers_host_whether_or_not_the_board_answers() 
             control_endpoint: Some("tcp://127.0.0.1:9904".to_owned()),
             state: ManagedState::Stopped,
             ports: None,
+            retains: true,
             project: None,
         }],
         ..TopologyInputs::default()

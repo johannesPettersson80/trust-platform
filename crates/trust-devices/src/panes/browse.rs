@@ -174,7 +174,13 @@ pub(crate) fn view(data: &Browse<'_>) -> BrowseView {
         port: (kind == BrowseKind::AdsTags).then(|| port_input(data)),
         error: None,
         again: (!loading).then(|| {
-            read_again(data, data.resolved.port, "read_again", texts::READ_AGAIN, false)
+            read_again(
+                data,
+                data.resolved.port,
+                "read_again",
+                texts::READ_AGAIN,
+                false,
+            )
         }),
         write: (can_choose && can_change).then(|| Toggle {
             label: texts::writable(kind).to_owned(),
@@ -244,8 +250,7 @@ fn is_about_the_server(id: Option<&str>) -> bool {
 /// does.
 fn waits(nodes: &[TreeNode]) -> bool {
     nodes.iter().any(|node| {
-        (node.open.is_some() && !is_about_the_server(node.open.as_deref()))
-            || waits(&node.children)
+        (node.open.is_some() && !is_about_the_server(node.open.as_deref())) || waits(&node.children)
     })
 }
 
@@ -294,7 +299,7 @@ fn part(data: &Browse<'_>, used: &[Used], port: u16, answer: &Answer) -> BrowseP
     let Resolved { kind, name, .. } = data.resolved;
     let kind = *kind;
     let tags = kind == BrowseKind::AdsTags;
-    let mut part = BrowsePart {
+    let mut shown = BrowsePart {
         id: port.to_string(),
         title: tags.then(|| texts::port_title(port)),
         note: None,
@@ -306,38 +311,38 @@ fn part(data: &Browse<'_>, used: &[Used], port: u16, answer: &Answer) -> BrowseP
     };
     let browsed = match answer {
         None => {
-            part.empty_text = Some(if tags {
+            shown.empty_text = Some(if tags {
                 texts::READING.to_owned()
             } else {
                 texts::reading(kind, name)
             });
-            return part;
+            return shown;
         }
         Some(Err(message)) => {
-            part.error = Some(help::failed(data, port, message));
-            return part;
+            shown.error = Some(help::failed(data, port, message));
+            return shown;
         }
         Some(Ok(browsed)) => browsed,
     };
     if let Some(route) = browsed.route.as_ref().filter(|route| route.missing) {
-        part.route = Some(help::route(data, port, route.plan.as_ref()));
-        return part;
+        shown.route = Some(help::route(data, port, route.plan.as_ref()));
+        return shown;
     }
     if let Some(error) = &browsed.error {
-        part.error = Some(help::problem(data, port, error));
-        return part;
+        shown.error = Some(help::problem(data, port, error));
+        return shown;
     }
-    part.nodes = Entries { data, used, port }.of(browsed);
-    let count = entries(&part.nodes).len();
-    part.note = tags.then(|| texts::count(count));
-    part.empty_text = part
+    shown.nodes = Entries { data, used, port }.of(browsed);
+    let count = entries(&shown.nodes).len();
+    shown.note = tags.then(|| texts::count(count));
+    shown.empty_text = shown
         .nodes
         .is_empty()
         .then(|| texts::nothing_offered(kind).to_owned());
-    let more = waits(&part.nodes).then(|| texts::READ_WHEN_OPENED.to_owned());
+    let more = waits(&shown.nodes).then(|| texts::READ_WHEN_OPENED.to_owned());
     let hints: Vec<String> = browsed.warnings.iter().cloned().chain(more).collect();
-    part.hint = (!hints.is_empty()).then(|| hints.join(" "));
-    part
+    shown.hint = (!hints.is_empty()).then(|| hints.join(" "));
+    shown
 }
 
 /// What turns the device's answer into the entries of one part.

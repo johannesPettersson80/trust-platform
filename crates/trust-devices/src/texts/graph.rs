@@ -119,7 +119,7 @@ pub const REACHABLE: &str = "Reachable";
 /// A controller answered but did not accept the credentials.
 pub const LOGIN_REQUIRED: &str = "Login required";
 /// A computer that the panel could not reach.
-pub const UNREACHABLE: &str = "Unreachable";
+pub const UNREACHABLE: &str = "Not reachable";
 
 // ---- the details and issues of the topology (specification 25 §5.6) ----
 
@@ -450,6 +450,8 @@ pub fn capitalized(word: &str) -> String {
 pub const START: &str = "Start";
 /// Stops a process or a program.
 pub const STOP: &str = "Stop";
+/// Takes a runtime that only announces itself, or that another one reports, into the project.
+pub const ADD_RUNTIME: &str = "Add";
 /// Opens a session.
 pub const CONNECT: &str = "Connect";
 /// Closes the session.
@@ -471,14 +473,28 @@ pub const REMOVE_RUNTIME: &str = "Remove from the canvas";
 /// The answer that removes it.
 pub const REMOVE: &str = "Remove";
 
-/// The question before a restart.
+/// The question before a restart; `retains` is whether the RETAIN variables survive it.
 #[must_use]
-pub fn confirm_restart(name: &str) -> String {
+pub fn confirm_restart(name: &str, retains: bool) -> String {
+    let kept = if retains {
+        "RETAIN variables keep their values."
+    } else {
+        "Every variable gets its initial value, RETAIN variables too, because this runtime does not \
+         save them."
+    };
     format!(
         "Restart {name}? Its program stops and its outputs take their stop state, then it starts \
-         again with the saved settings. RETAIN variables keep their values."
+         again with the saved settings. {kept}"
     )
 }
+
+/// The question before the Simulator starts its project again.
+pub const CONFIRM_RESTART_SIMULATOR: &str = "Restart the Simulator? Its program stops, then the \
+     saved project starts from the beginning. Every variable gets its initial value.";
+
+/// The question before the Simulator, which runs another project, takes this one.
+pub const CONFIRM_SIMULATE_THIS: &str =
+    "Start this project on the Simulator? The other project that it runs now stops.";
 
 /// The question before a runtime is removed.
 #[must_use]

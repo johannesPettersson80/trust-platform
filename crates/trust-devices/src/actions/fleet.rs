@@ -46,6 +46,17 @@ impl Fleet for SystemFleet {
     }
 }
 
+/// What `trust-runtime fleet runtime` does with a managed runtime.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum FleetStep {
+    /// Starts it: every variable gets its initial value.
+    Start,
+    /// Starts it after a restart stopped it: with the RETAIN values that it saved.
+    StartAgain,
+    /// Stops it.
+    Stop,
+}
+
 /// Starts or stops the managed runtime `name` with `trust-runtime fleet runtime start|stop`, and
 /// gives the tool's answer: the state it reached and its message.
 ///
@@ -56,11 +67,15 @@ impl Fleet for SystemFleet {
 pub fn fleet_lifecycle(
     executable: &Path,
     fleet_root: &Path,
-    start: bool,
+    step: FleetStep,
     name: &str,
 ) -> Result<Value, String> {
-    let verb = if start { "start" } else { "stop" };
-    json_answer(executable, fleet_root, verb, name, &[])
+    let (verb, more): (_, &[&str]) = match step {
+        FleetStep::Start => ("start", &[]),
+        FleetStep::StartAgain => ("start", &["--restart", "warm"]),
+        FleetStep::Stop => ("stop", &[]),
+    };
+    json_answer(executable, fleet_root, verb, name, more)
 }
 
 /// The last `lines` lines of the log of the managed runtime `name`, as

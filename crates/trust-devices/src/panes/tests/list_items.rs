@@ -341,7 +341,10 @@ fn a_can_message_is_entered_as_the_manual_of_a_device_writes_it() {
     assert_eq!(property("id").kind, FieldKind::Number);
     assert_eq!(property("id").placeholder.as_deref(), Some("0x181"));
     assert_eq!(property("extended").kind, FieldKind::Boolean);
-    assert_eq!(messages.item_template["length"], "8", "nearly every message");
+    assert_eq!(
+        messages.item_template["length"], "8",
+        "nearly every message"
+    );
 
     let can = protocol(&catalog, "can");
     let submit = |message: &Value| {

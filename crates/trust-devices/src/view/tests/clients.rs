@@ -39,10 +39,18 @@ fn view(params: Value, health: &str, live: Option<Value>) -> DevicesView {
     if let Some(live) = live {
         client["live"] = live;
     }
-    peer_view(topology_of(vec![client], Vec::new(), Vec::new()), None, plain())
+    peer_view(
+        topology_of(vec![client], Vec::new(), Vec::new()),
+        None,
+        plain(),
+    )
 }
 
-fn live(connections: Value) -> Option<Value> {
+#[allow(
+    clippy::unnecessary_wraps,
+    reason = "every caller hands it on as the answer that a panel may lack"
+)]
+fn live(connections: &Value) -> Option<Value> {
     Some(json!({
         "value": { "connected": 1, "total": 2, "connections": connections },
         "last_seen_ms": 1_000,
@@ -89,7 +97,7 @@ fn each_server_is_a_device_with_its_own_state() {
             server("press", &[point("force", "REAL")]),
         ] }),
         "error",
-        live(json!([
+        live(&json!([
             { "name": "boiler", "health": "connected", "detail": "Connected.", "points": [] },
             { "name": "press", "health": "error", "detail": "No answer from the server.",
               "points": [] },
@@ -97,7 +105,10 @@ fn each_server_is_a_device_with_its_own_state() {
     );
     let boiler = connection(&view, "boiler");
     let press = connection(&view, "press");
-    assert_eq!((boiler.state.word.as_str(), boiler.dot), ("Connected", Tone::Ok));
+    assert_eq!(
+        (boiler.state.word.as_str(), boiler.dot),
+        ("Connected", Tone::Ok)
+    );
     assert_eq!(
         (press.state.word.as_str(), press.dot),
         ("No connection", Tone::Error)
@@ -151,7 +162,7 @@ fn the_variables_stand_with_their_values_and_troubles_first() {
     let view = view(
         json!({ "enabled": true, "connections": [server("boiler", &points)] }),
         "degraded",
-        live(json!([{
+        live(&json!([{
             "name": "boiler", "health": "degraded", "detail": "1 variable has no value.",
             "points": [
                 { "var": "v1", "state": "connected", "value": "42", "problem": null },
@@ -176,15 +187,14 @@ fn the_variables_stand_with_their_values_and_troubles_first() {
 fn a_lost_server_gives_its_reason_once() {
     let lost = "The server closed the connection";
     let of = |state: &str, detail: &str| {
-        let point = |name: &str| {
-            json!({ "var": name, "state": state, "value": "20.0", "problem": detail })
-        };
+        let point =
+            |name: &str| json!({ "var": name, "state": state, "value": "20.0", "problem": detail });
         view(
             json!({ "enabled": true, "connections": [
                 server("boiler", &[point_of("temperature"), point_of("level")]),
             ] }),
             "degraded",
-            live(json!([{
+            live(&json!([{
                 "name": "boiler", "health": "degraded", "state": state, "detail": detail,
                 "points": [point("temperature"), point("level")],
             }])),
@@ -227,7 +237,7 @@ fn a_server_that_does_not_know_trust_says_what_to_accept() {
     let view = view(
         json!({ "enabled": true, "connections": [server("boiler", &[point_of("temperature")])] }),
         "degraded",
-        live(json!([{
+        live(&json!([{
             "name": "boiler", "health": "degraded", "state": "reconnecting", "points": [],
             "detail": "control error: the server does not accept truST's certificate yet (BadTimeout)",
         }])),
@@ -250,7 +260,8 @@ fn a_server_that_does_not_know_trust_says_what_to_accept() {
 /// with the name of a file section, and a button that would allow another address.
 #[test]
 fn an_address_that_is_not_allowed_is_one_click_away() {
-    let refused = "not allowed: 192.0.2.20:102 (S7 communication) is not in [runtime.sockets] connect";
+    let refused =
+        "not allowed: 192.0.2.20:102 (S7 communication) is not in [runtime.sockets] connect";
     let mut press = endpoint_of("endpoint:runtime-a:s7:press", "s7", "press", "error", "");
     press["kind"] = json!("peer");
     press["role"] = json!("client");
@@ -260,7 +271,11 @@ fn an_address_that_is_not_allowed_is_one_click_away() {
         "last_error": refused, "cause": "NotAllowed",
         "check": "the entry to add to runtime.toml, which the text names",
     });
-    let view = peer_view(topology_of(vec![press], Vec::new(), Vec::new()), None, plain());
+    let view = peer_view(
+        topology_of(vec![press], Vec::new(), Vec::new()),
+        None,
+        plain(),
+    );
     let press = connection(&view, "press");
     assert_eq!(press.state.word, "No connection");
     let problem = press.inspector.problem.as_ref().expect("what is wrong");
@@ -285,7 +300,10 @@ fn an_address_that_is_not_allowed_is_one_click_away() {
         panic!("an action of truST: {allow:?}");
     };
     assert_eq!(action, "runtime.allow");
-    assert_eq!((&payload["list"], &payload["address"]), (&json!("listen"), &json!("2000")));
+    assert_eq!(
+        (&payload["list"], &payload["address"]),
+        (&json!("listen"), &json!("2000"))
+    );
 }
 
 /// Specification 25 §5.4: a client that is turned off keeps its servers on the canvas, where the
@@ -308,7 +326,7 @@ fn an_older_runtimes_client_is_read_too() {
     let view = view(
         json!({ "enabled": true, "connections": [server("boiler", &[])] }),
         "connected",
-        live(json!([{ "name": "boiler", "state": "connected", "points": [] }])),
+        live(&json!([{ "name": "boiler", "state": "connected", "points": [] }])),
     );
     assert_eq!(connection(&view, "boiler").state.word, "Connected");
 }
@@ -344,7 +362,11 @@ fn a_siemens_plc_lists_its_variables_with_their_values() {
         ] }] },
         "last_seen_ms": 1_000,
     });
-    let view = peer_view(topology_of(vec![press], Vec::new(), Vec::new()), None, plain());
+    let view = peer_view(
+        topology_of(vec![press], Vec::new(), Vec::new()),
+        None,
+        plain(),
+    );
     let press = connection(&view, "press");
     assert_eq!(press.dot, Tone::Warning);
     assert_eq!(
@@ -371,6 +393,10 @@ fn a_renamed_plc_is_followed() {
     let kiln = connection_id(&runtime, "s7:kiln").expect("the PLC of the simulator");
     assert_eq!(renamed(&press, "kiln"), Some(kiln));
     let server = connection_id(&runtime, "opcua_client:0").expect("a server");
-    assert_eq!(renamed(&server, "boiler"), None, "a server is found by its place");
+    assert_eq!(
+        renamed(&server, "boiler"),
+        None,
+        "a server is found by its place"
+    );
     assert_eq!(renamed(&runtime, "line"), None);
 }

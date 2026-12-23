@@ -41,7 +41,10 @@ fn press(role: &str) -> (Scene, String) {
     {
         status["access"]["role"] = json!(role);
     }
-    let id = runtime_named(&scene.drawn(), "Press line").id.as_str().to_owned();
+    let id = runtime_named(&scene.drawn(), "Press line")
+        .id
+        .as_str()
+        .to_owned();
     (scene, id)
 }
 
@@ -113,7 +116,7 @@ fn a_bus_is_read_only_when_the_user_confirms_it() {
     scene = scene.beside_the_press(vec![bus]);
     scene.around.choices.origin = Origin::Runtime(id.clone());
     let options = scene.options();
-    assert_eq!(kind(&options, "EtherCAT bus").checked, false, "never by itself");
+    assert!(!kind(&options, "EtherCAT bus").checked, "never by itself");
     assert_eq!(options.search.confirm, None);
     assert!(kind(&options, "Pins").checked);
     assert_eq!(
@@ -177,7 +180,12 @@ fn the_options_say_how_each_kind_ended() {
         source(SourceId::Ads, SourceState::Found, Some(1), None),
         source(SourceId::Mqtt, SourceState::Found, Some(0), None),
         source(SourceId::ModbusTcp, SourceState::TimedOut, Some(0), None),
-        source(SourceId::Gpio, SourceState::Skipped, None, Some("Not here.")),
+        source(
+            SourceId::Gpio,
+            SourceState::Skipped,
+            None,
+            Some("Not here."),
+        ),
     ];
     let options = scene.options();
     let rows: Vec<(&str, &str, Option<&str>)> = options
@@ -201,7 +209,9 @@ fn the_options_say_how_each_kind_ended() {
             ("Pins", "Not searched", Some("Not here.")),
         ]
     );
-    assert!(options.update_text.is_some_and(|text| text.contains("Update truST")));
+    assert!(options
+        .update_text
+        .is_some_and(|text| text.contains("Update truST")));
 }
 
 /// Specification 11, "Compare with the project": after a search that has looked everywhere, the devices that
@@ -220,8 +230,16 @@ fn a_finished_search_is_compared_with_the_project() {
         .searched(
             Origin::Here,
             vec![
-                device("dev:ip:192.168.50.26", &["192.168.50.26"], &[modbus("192.168.50.26:502", 1)]),
-                device("dev:ip:192.168.50.29", &["192.168.50.29"], &[modbus("192.168.50.29:502", 1)]),
+                device(
+                    "dev:ip:192.168.50.26",
+                    &["192.168.50.26"],
+                    &[modbus("192.168.50.26:502", 1)],
+                ),
+                device(
+                    "dev:ip:192.168.50.29",
+                    &["192.168.50.29"],
+                    &[modbus("192.168.50.29:502", 1)],
+                ),
             ],
         )
         .beside_the_press(vec![there, lost, unasked]);
@@ -232,9 +250,18 @@ fn a_finished_search_is_compared_with_the_project() {
         reason: None,
         warnings: Vec::new(),
     };
-    scene.around.asked.as_mut().expect("a search").status.sources = vec![ran];
+    scene
+        .around
+        .asked
+        .as_mut()
+        .expect("a search")
+        .status
+        .sources = vec![ran];
     let options = scene.options();
-    assert_eq!((options.compare_with.label.as_str(), options.compare), ("Compare with project", None));
+    assert_eq!(
+        (options.compare_with.label.as_str(), options.compare),
+        ("Compare with project", None)
+    );
 
     scene.around.choices.compare = true;
     let options = scene.options();
@@ -247,13 +274,22 @@ fn a_finished_search_is_compared_with_the_project() {
             .collect()
     };
     let row = |label: &str, value: &str| vec![(label.to_owned(), value.to_owned())];
-    assert_eq!(rows(&lists.missing), row("Modbus device", "192.168.50.27:502, unit 1"));
-    assert_eq!(rows(&lists.unused), row("Wago 750-362", "Modbus device at 192.168.50.29"));
+    assert_eq!(
+        rows(&lists.missing),
+        row("Modbus device", "192.168.50.27:502, unit 1")
+    );
+    assert_eq!(
+        rows(&lists.unused),
+        row("Wago 750-362", "Modbus device at 192.168.50.29")
+    );
     assert_eq!(rows(&lists.differs), []);
     let skipped = rows(&lists.not_compared);
     assert_eq!(skipped.len(), 1);
     assert_eq!(skipped[0].0, "MQTT broker");
-    assert!(skipped[0].1.starts_with("192.168.50.28:1883 ("), "{skipped:?}");
+    assert!(
+        skipped[0].1.starts_with("192.168.50.28:1883 ("),
+        "{skipped:?}"
+    );
 }
 
 /// Specification 11: only a search that has looked everywhere says that something is missing. Catches a
@@ -270,13 +306,20 @@ fn half_a_search_is_not_compared() {
     assert_eq!(reason(&mut none).as_deref(), Some("Search first."));
     let mut scene = Scene::with(Vec::new()).searched(
         Origin::Here,
-        vec![device("dev:x", &["192.168.50.25"], &[mqtt("192.168.50.25:1883")])],
+        vec![device(
+            "dev:x",
+            &["192.168.50.25"],
+            &[mqtt("192.168.50.25:1883")],
+        )],
     );
     let state = |scene: &mut Scene, state: SearchState| {
         scene.around.asked.as_mut().expect("a search").status.state = state;
     };
     state(&mut scene, SearchState::Running);
-    assert_eq!(reason(&mut scene).as_deref(), Some("Wait for the search to end."));
+    assert_eq!(
+        reason(&mut scene).as_deref(),
+        Some("Wait for the search to end.")
+    );
     state(&mut scene, SearchState::Cancelled);
     assert!(reason(&mut scene).is_some_and(|reason| reason.contains("cancelled")));
 }

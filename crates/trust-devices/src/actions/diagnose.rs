@@ -15,8 +15,8 @@ use crate::view::types::{ActReply, Refresh, Row, Tone};
 pub(super) fn diagnose(session: &Session, request: &ActRequest) -> ActReply {
     let pane = super::pane(request);
     let item = super::payload_text(&request.op.payload, "connection").unwrap_or_default();
-    let tested = traffic::place(session, &item)
-        .and_then(|place| traffic::test(&place, &request.host));
+    let tested =
+        traffic::place(session, &item).and_then(|place| traffic::test(&place, &request.host));
     match tested {
         Ok(diagnosis) => {
             let ok = diagnosis.ok();

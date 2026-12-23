@@ -21,6 +21,7 @@ fn managed(name: &str, endpoint: &str, state: ManagedState) -> ManagedRuntime {
         control_endpoint: Some(endpoint.to_owned()),
         state,
         ports: None,
+        retains: true,
         project: None,
     }
 }
@@ -76,10 +77,7 @@ fn unreachable_peer_is_unknown_never_green_or_stopped() {
     assert_eq!(cell.endpoints, Vec::<crate::topology::Endpoint>::new());
     assert_eq!(cell.origin, RuntimeOrigin::Unreachable);
     assert_eq!(cell.control_endpoint.as_deref(), Some("10.0.0.9:5510"));
-    assert_eq!(
-        cell.detail,
-        "Nothing answers at its address."
-    );
+    assert_eq!(cell.detail, "Nothing answers at its address.");
 
     // The added peer appears beside the stopped local simulator, which stays.
     let local = merged
@@ -112,14 +110,8 @@ fn unreachable_peer_is_unknown_never_green_or_stopped() {
 fn auth_failed_peer_is_an_error_with_missing_or_rejected_text() {
     let endpoint = "tcp://127.0.0.1:33101";
     for (failure, text) in [
-        (
-            AuthFailure::Missing,
-            "It asks for its access token.",
-        ),
-        (
-            AuthFailure::Rejected,
-            "It did not take this access token.",
-        ),
+        (AuthFailure::Missing, "It asks for its access token."),
+        (AuthFailure::Rejected, "It did not take this access token."),
     ] {
         let peer = unanswered(endpoint, "discoveredcell", TargetProbe::AuthFailed(failure));
         let merged = topology::merge(&TopologyInputs {
@@ -256,26 +248,10 @@ fn assert_managed_cell(merged: &topology::Topology, local: ManagedRuntime) {
 
 fn managed_status_overrides_reported_health() {
     for (state, health, detail) in [
-        (
-            ManagedState::Running,
-            "connected",
-            "Running.",
-        ),
-        (
-            ManagedState::Stopped,
-            "stopped",
-            "Stopped.",
-        ),
-        (
-            ManagedState::Starting,
-            "pending",
-            "Starting…",
-        ),
-        (
-            ManagedState::Stopping,
-            "pending",
-            "Stopping…",
-        ),
+        (ManagedState::Running, "connected", "Running."),
+        (ManagedState::Stopped, "stopped", "Stopped."),
+        (ManagedState::Starting, "pending", "Starting…"),
+        (ManagedState::Stopping, "pending", "Stopping…"),
         (
             ManagedState::Unavailable,
             "error",
@@ -578,12 +554,7 @@ fn simulator_follows_its_lifecycle() {
     let port = "The runtime port is already in use.";
     for (state, failure, health, detail) in [
         (SimulatorState::Running, None, "connected", "Running."),
-        (
-            SimulatorState::Starting,
-            None,
-            "pending",
-            "Starting Simulator…",
-        ),
+        (SimulatorState::Starting, None, "pending", "Starting…"),
         (SimulatorState::Running, Some(port), "error", port),
     ] {
         let simulator = drawn_simulator(&TopologyInputs {

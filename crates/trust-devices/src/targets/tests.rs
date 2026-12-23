@@ -98,7 +98,7 @@ fn panel_targets_trims_dedupes_and_drops_the_primary() {
         .iter()
         .all(|target| target.enabled && !target.events));
 
-    // In simulate mode the project's endpoint is no target, and still no peer.
+    // In simulate mode the project's endpoint is no target of its own; the user added it, so it stays.
     let simulate = panel_targets(&host(RunMode::Simulate, &additional), None, &managed, None);
     let listed = simulate
         .iter()
@@ -112,6 +112,7 @@ fn panel_targets_trims_dedupes_and_drops_the_primary() {
                 "unix:///tmp/trust-debug-ab12cd34.sock"
             ),
             (TargetOrigin::Configured, "tcp://10.0.0.7:5680"),
+            (TargetOrigin::Configured, "tcp://10.0.0.5:5680"),
             (TargetOrigin::Configured, "tcp://10.0.0.8:5680"),
         ],
         "without a fleet root nothing is managed"
@@ -124,7 +125,7 @@ fn panel_targets_trims_dedupes_and_drops_the_primary() {
         .iter()
         .map(|target| target.origin)
         .collect::<Vec<_>>();
-    assert_eq!(origins, [TargetOrigin::Configured; 3]);
+    assert_eq!(origins, [TargetOrigin::Configured; 4]);
 }
 
 /// The project's own runtime is asked where it listens and with the token of the project's files. Catches a login
@@ -164,7 +165,11 @@ fn the_projects_own_runtime_is_asked_once_with_its_own_token() {
     simulate.settings.additional_endpoints = vec![loopback.to_owned()];
     assert_eq!(
         asked(&simulate, &own(loopback)),
-        [(TargetOrigin::Configured, loopback.to_owned(), own_token.clone())]
+        [(
+            TargetOrigin::Configured,
+            loopback.to_owned(),
+            own_token.clone()
+        )]
     );
 
     // Online without an endpoint, the run target follows the project.
@@ -175,4 +180,27 @@ fn the_projects_own_runtime_is_asked_once_with_its_own_token() {
         asked(&online, &own(here)),
         [(TargetOrigin::Project, here.to_owned(), own_token)]
     );
+}
+
+/// Specification 25 §5.6: a runtime that the user put on the canvas stays there whatever runs the program.
+/// Catches the run target that left the canvas when the Simulator was chosen.
+#[test]
+fn an_added_runtime_stays_when_the_simulator_is_chosen() {
+    let press = "tcp://192.168.1.20:9901";
+    let mut chosen = host(RunMode::Simulate, &[]);
+    chosen.debug_session = None;
+    chosen.settings.control_endpoint = press.to_owned();
+    chosen.settings.additional_endpoints = vec![press.to_owned()];
+    let asked = |host: &HostFacts| {
+        panel_targets(host, None, &[], None)
+            .iter()
+            .map(|target| (target.origin, target.endpoint.clone()))
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(
+        asked(&chosen),
+        [(TargetOrigin::Configured, press.to_owned())]
+    );
+    chosen.settings.mode = RunMode::Online;
+    assert_eq!(asked(&chosen), [(TargetOrigin::Project, press.to_owned())]);
 }

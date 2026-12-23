@@ -64,16 +64,15 @@ pub fn setup_form(setup: RuntimeSetup, request: &FormRequest, site: &Site<'_>) -
         RuntimeSetup::Connect => Parts {
             title: label.map_or_else(
                 || texts::CONNECT_EXISTING_RUNTIME.to_owned(),
-                texts::connect_to,
+                texts::add_named,
             ),
             purpose: texts::CONNECT_RUNTIME_PURPOSE.to_owned(),
             fields: connect_fields(site),
             more: Vec::new(),
             action: "runtime.add_host",
             // On a computer that the user knows, its address is known too.
-            note: (name.is_none() && said("endpoint").is_none())
-                .then_some(texts::USE_SEARCH_HINT),
-            label: texts::CONNECT_RUNTIME,
+            note: (name.is_none() && said("endpoint").is_none()).then_some(texts::USE_SEARCH_HINT),
+            label: texts::ADD_RUNTIME,
         },
         RuntimeSetup::Local => Parts {
             title: texts::ADD_A_RUNTIME.to_owned(),
@@ -106,29 +105,10 @@ pub fn setup_form(setup: RuntimeSetup, request: &FormRequest, site: &Site<'_>) -
             note: None,
             label: computer_texts::INSTALL_TRUST,
         },
-        RuntimeSetup::Chip => Parts {
-            title: chip_texts::install_on(&model),
-            purpose: chip_texts::PURPOSE.to_owned(),
-            fields: chip_fields(site, said("port").is_some()),
-            more: chip_more(),
-            action: "chip.install",
-            note: None,
-            label: computer_texts::INSTALL_TRUST,
-        },
+        RuntimeSetup::Chip => chip_parts(site, label, &model, said("port").is_some()),
     };
     let id = super::form_id(request);
-    let mut payload = json!({ "form": id });
-    for key in ["chip", "port"] {
-        if let Some(value) = said(key) {
-            payload[key] = json!(value);
-        }
-    }
-    if let Some(computer) = &site.computer {
-        payload["computer"] = json!(computer.address);
-    }
-    if let Some(label) = label {
-        payload["label"] = json!(label);
-    }
+    let payload = payload(&id, request, site, label);
     Form {
         protocol: id.clone(),
         id,
@@ -161,6 +141,57 @@ pub fn setup_form(setup: RuntimeSetup, request: &FormRequest, site: &Site<'_>) -
         )],
         note: parts.note.map(str::to_owned),
     }
+}
+
+/// What the form of a chip asks for: of the chip `label`, which has truST and is updated, or of a
+/// new one of the model `model`. `plugged` says that its port is known.
+fn chip_parts(site: &Site<'_>, label: Option<&str>, model: &str, plugged: bool) -> Parts {
+    let mut fields = Vec::from_iter(which_chip(site).filter(|_| !plugged));
+    // One that is updated keeps its name and its network.
+    if label.is_none() {
+        fields.extend(chip_fields());
+    }
+    Parts {
+        title: label.map_or_else(|| chip_texts::install_on(model), chip_texts::update),
+        purpose: label.map_or_else(
+            || chip_texts::PURPOSE.to_owned(),
+            chip_texts::update_purpose,
+        ),
+        fields,
+        more: chip_more(),
+        action: "chip.install",
+        note: None,
+        label: if label.is_some() {
+            computer_texts::UPDATE_TRUST
+        } else {
+            computer_texts::INSTALL_TRUST
+        },
+    }
+}
+
+/// What the button of the form `id` sends beside the user's values.
+fn payload(id: &str, request: &FormRequest, site: &Site<'_>, label: Option<&str>) -> Value {
+    let said = |key: &str| request.prefill.as_ref()?.get(key);
+    let mut payload = json!({ "form": id });
+    for key in ["chip", "port"] {
+        if let Some(value) = said(key).filter(|value| value.is_string()) {
+            payload[key] = value.clone();
+        }
+    }
+    // An installation that failed is tried again on the same chip.
+    if let Some(updates) = said("updates") {
+        payload["updates"] = updates.clone();
+        if let [only] = &site.ports[..] {
+            payload["port"] = json!(only);
+        }
+    }
+    if let Some(computer) = &site.computer {
+        payload["computer"] = json!(computer.address);
+    }
+    if let Some(label) = label {
+        payload["label"] = json!(label);
+    }
+    payload
 }
 
 /// `fields` with what a find or an earlier answer already says.
@@ -282,28 +313,33 @@ fn install_fields(site: &Site<'_>) -> Vec<FormField> {
     ]
 }
 
-/// What the chip is called, and the network that it joins; `named` when the user chose one chip
-/// already.
-fn chip_fields(site: &Site<'_>, named: bool) -> Vec<FormField> {
-    let mut fields = Vec::new();
-    if !named && site.ports.len() > 1 {
-        let options = site.ports.iter().map(|port| FieldOption {
-            value: port.clone(),
-            label: port.clone(),
-        });
-        fields.push(FormField {
-            value: json!(site.ports[0]),
-            options: options.collect(),
-            ..field(
-                "port",
-                chip_texts::PORT,
-                FieldKind::Choice,
-                "",
-                chip_texts::PORT_HELP,
-            )
-        });
-    }
-    fields.extend([
+/// Which chip, when more than one is connected. None is chosen beforehand: the one that is loses the
+/// firmware that is on it.
+fn which_chip(site: &Site<'_>) -> Option<FormField> {
+    let option = |value: &str, label: &str| FieldOption {
+        value: value.to_owned(),
+        label: label.to_owned(),
+    };
+    let ports = site.ports.iter().map(|port| option(port, port));
+    (site.ports.len() > 1).then(|| FormField {
+        value: json!(""),
+        options: [option("", chip_texts::CHOOSE_CHIP)]
+            .into_iter()
+            .chain(ports)
+            .collect(),
+        ..field(
+            "port",
+            chip_texts::PORT,
+            FieldKind::Choice,
+            "",
+            chip_texts::PORT_HELP,
+        )
+    })
+}
+
+/// What the chip is called, and the network that it joins.
+fn chip_fields() -> [FormField; 3] {
+    [
         optional(field(
             "name",
             chip_texts::NAME,
@@ -325,8 +361,7 @@ fn chip_fields(site: &Site<'_>, named: bool) -> Vec<FormField> {
             "",
             chip_texts::WIFI_PASSWORD_HELP,
         )),
-    ]);
-    fields
+    ]
 }
 
 /// What only a new start with the chip, or a firmware of one's own, needs.

@@ -13,13 +13,13 @@ use super::effects;
 use super::fleet::Fleet;
 use super::reach::{self, reach, Reached};
 use super::write;
+use crate::address;
 use crate::request::ActRequest;
 use crate::session::Session;
 use crate::texts::forms as form_texts;
 use crate::texts::graph as texts;
 use crate::texts::story;
 use crate::topology;
-use crate::address;
 use crate::view::lifecycle::{start_managed, IDENTIFY_SECONDS};
 use crate::view::runtimes;
 use crate::view::types::{ActReply, Action, Emphasis, ItemId, Notice, Op, Refresh, Tone};
@@ -148,10 +148,10 @@ pub(crate) fn add_host(request: &ActRequest) -> ActReply {
     }
     let anyway = request.op.payload.get("anyway") == Some(&Value::Bool(true));
     let trusted = trusted(&request.op.payload);
-    if let Some((endpoint, certificate)) = &trusted {
-        if let Err(reason) = record_certificate(endpoint, certificate) {
-            return super::error(&pane, &reason);
-        }
+    if let Some((endpoint, certificate)) = &trusted
+        && let Err(reason) = record_certificate(endpoint, certificate)
+    {
+        return super::error(&pane, &reason);
     }
     let token = super::typed(request, TOKEN_FIELD);
     let reached = match &trusted {

@@ -30,7 +30,8 @@ pub fn summary(new: usize, known: usize, running: bool) -> String {
 pub const NOTHING: &str = "Nothing answered. Is the device switched on, and in the same network as this computer? If you know its address, type it under Options.";
 
 /// The same when the project looks for some kinds of things only.
-pub const NOTHING_OF_THE_CHOSEN: &str = "Nothing answered. This project looks only for some kinds of things; Options shows for which.";
+pub const NOTHING_OF_THE_CHOSEN: &str =
+    "Nothing answered. This project looks only for some kinds of things; Options shows for which.";
 
 /// Ends the search.
 pub const CANCEL: &str = super::forms::CANCEL;

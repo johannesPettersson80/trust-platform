@@ -4,7 +4,9 @@
 
 use super::branches::Between;
 use super::connections::signals;
-use super::types::{Card, Computer, ComputerKind, Device, Hit, ItemId, Section, Symbol};
+use super::types::{
+    Card, Computer, ComputerKind, Connection, Device, Hit, ItemId, Section, Symbol,
+};
 use crate::texts::cards as texts;
 use crate::texts::graph::ROW_RUNTIMES;
 
@@ -54,6 +56,18 @@ impl Needle {
     }
 }
 
+/// What a connection is found by beside its name.
+fn facts(connection: &Connection) -> Vec<(&str, Option<&str>)> {
+    let mut facts = vec![
+        (texts::PROTOCOL, Some(connection.protocol_name.as_str())),
+        (texts::ADDRESS, connection.address.as_deref()),
+        (texts::STATE, Some(connection.state.word.as_str())),
+        (texts::REASON, connection.detail.as_deref()),
+    ];
+    facts.extend(signals(connection.params.as_ref()));
+    facts
+}
+
 /// The items that answer `query`.
 pub(crate) fn find(
     computers: &[Computer],
@@ -94,13 +108,7 @@ pub(crate) fn find(
             for connection in runtime.connections.iter().filter(|item| !item.hidden) {
                 let name = card(&runtime.branches, &connection.id)
                     .map_or(connection.name.as_str(), |card| card.name.as_str());
-                let mut facts = vec![
-                    (texts::PROTOCOL, Some(connection.protocol_name.as_str())),
-                    (texts::ADDRESS, connection.address.as_deref()),
-                    (texts::STATE, Some(connection.state.word.as_str())),
-                    (texts::REASON, connection.detail.as_deref()),
-                ];
-                facts.extend(signals(connection.params.as_ref()));
+                let facts = facts(connection);
                 add(
                     needle.rank(name, &facts, &connection.inspector.sections),
                     hit(

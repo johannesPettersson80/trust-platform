@@ -4,7 +4,7 @@
   "title": "Install truST on the ESP32-C6",
   "breadcrumb": "Devices & Connections / Runtime setup",
   "owner_line": "",
-  "purpose": "Connect the chip to this computer with a USB cable. truST replaces the firmware that is on it. A truST program and settings that it already has stay.",
+  "purpose": "Connect the chip to this computer with a USB cable. truST replaces the firmware that is on it. Settings that the chip already has from truST stay.",
   "runtime_choices": [],
   "sections": [
     {

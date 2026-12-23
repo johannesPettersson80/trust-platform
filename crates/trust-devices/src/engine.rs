@@ -32,6 +32,8 @@ mod search_tests;
 mod starts_tests;
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod token_tests;
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -58,7 +60,7 @@ use crate::topology::ManagedState;
 use crate::traffic::{self, TrafficReply, TrafficRequest};
 use crate::undo::UndoStep;
 use crate::view;
-use crate::view::types::{ActReply, BrowseView, DevicesView, OperationDone, Refresh};
+use crate::view::types::{ActReply, Action, BrowseView, DevicesView, OperationDone, Refresh};
 
 pub use search::{SearchCall, SearchChange, SearchOrigin, SearchReply, SearchVerb, TypedTargets};
 
@@ -162,7 +164,10 @@ impl DevicesEngine {
             ));
         }
         let now = Instant::now();
-        request.host.failed_starts.clone_from(&lock(&self.failed_starts));
+        request
+            .host
+            .failed_starts
+            .clone_from(&lock(&self.failed_starts));
         let simulator = request.host.simulator.clone();
         let seen = if request.view.look_around {
             self.looks.seen(now)
@@ -172,17 +177,15 @@ impl DevicesEngine {
         let panel = self.panel(&request.session, now);
         let mut panel = lock(&panel);
         let around = panel.around(seen, &self.searches);
-        let reply = panel.view(request, around, &self.budget, now, now_millis());
+        let reply = panel.view(request, &around, &self.budget, now, now_millis());
         // One that runs has started since, whoever started it.
-        lock(&self.failed_starts).retain(|start| {
-            !match &start.managed {
-                Some(name) => panel
-                    .running()
-                    .any(|run| run.fleet_root == start.project && run.runtime.name == *name),
-                None => simulator
-                    .as_ref()
-                    .is_some_and(|simulator| simulator.runs(&start.project)),
-            }
+        lock(&self.failed_starts).retain(|start| !match &start.managed {
+            Some(name) => panel
+                .running()
+                .any(|run| run.fleet_root == start.project && run.runtime.name == *name),
+            None => simulator
+                .as_ref()
+                .is_some_and(|simulator| simulator.runs(&start.project)),
         });
         reply
     }
@@ -220,12 +223,12 @@ impl DevicesEngine {
     pub fn act_with(&self, request: &ActRequest, fleet: Arc<dyn Fleet + Send + Sync>) -> ActReply {
         let now = Instant::now();
         let panel = self.panel(&request.session, now);
-        let (operation, copy) = {
+        let (operation, copy, host) = {
             let mut shared = lock(&panel);
             let session = shared.session(now);
             let operation = session.begin_operation();
             let copy = session.action_copy(operation.clone());
-            (operation, copy)
+            (operation, copy, session.facts(&request.host))
         };
         // The result stays outstanding until a view delivers it, or until this request answers it
         // directly.
@@ -234,7 +237,10 @@ impl DevicesEngine {
         let job = Box::new(ActionJob {
             panel: Arc::clone(&panel),
             handoff: Arc::clone(&handoff),
-            request: request.clone(),
+            request: ActRequest {
+                host,
+                ..request.clone()
+            },
             fleet,
             copy,
             operation: operation.clone(),
@@ -250,7 +256,11 @@ impl DevicesEngine {
                 "The panel could not start the action.",
             );
         }
-        let patience = if request.wait { NO_VIEW_WAIT } else { ANSWER_WAIT };
+        let patience = if request.wait {
+            NO_VIEW_WAIT
+        } else {
+            ANSWER_WAIT
+        };
         let reply = handoff.wait(patience).unwrap_or_else(|| {
             actions::pending(
                 operation,
@@ -273,7 +283,12 @@ impl DevicesEngine {
         let now = Instant::now();
         let panel = self.panel(&request.session, now);
         let mut shared = lock(&panel);
-        browse::open(shared.session(now), request)
+        let session = shared.session(now);
+        let request = BrowseRequest {
+            host: session.facts(&request.host),
+            ..request.clone()
+        };
+        browse::open(session, &request)
     }
 
     /// Whose settings `item` shows, resolved from what the panel of `session` last showed; without an
@@ -303,9 +318,14 @@ impl DevicesEngine {
     pub fn traffic(&self, request: &TrafficRequest) -> Result<TrafficReply, ReplyError> {
         let now = Instant::now();
         let panel = self.panel(&request.session, now);
-        let place = traffic::place(lock(&panel).session(now), &request.item)
-            .map_err(|text| ReplyError::new("not_shown", text))?;
-        traffic::answer(&place, request)
+        let (place, host) = {
+            let mut shared = lock(&panel);
+            let session = shared.session(now);
+            let place = traffic::place(session, &request.item)
+                .map_err(|text| ReplyError::new("not_shown", text))?;
+            (place, session.facts(&request.host))
+        };
+        traffic::answer(&place, request, &host)
     }
 
     /// The folder of the project that `request` is about, whose program the caller compiles for its
@@ -335,13 +355,16 @@ impl DevicesEngine {
         plants::answer(&site, request, compiled)
     }
 
-    /// Keeps what a saved change of the settings replaced, so that the panel's `Undo` can put it back
+    /// Keeps what a saved change of the settings replaced, and gives the button that puts it back
     /// (specification 25 §5.9).
-    pub fn keep_undo(&self, session: &str, step: UndoStep) {
+    #[must_use]
+    pub fn keep_undo(&self, session: &str, step: UndoStep) -> Action {
+        let button = step.button();
         let now = Instant::now();
         let panel = self.panel(session, now);
         let mut shared = lock(&panel);
         shared.session(now).keep_undo(step);
+        button
     }
 
     /// The runtimes that the open panels show, each once by its control endpoint, with the name it has
@@ -519,7 +542,7 @@ impl Panel {
     fn view(
         &mut self,
         mut request: ViewRequest,
-        around: Around,
+        around: &Around,
         budget: &Budget,
         now: Instant,
         now_ms: u64,
@@ -532,8 +555,7 @@ impl Panel {
             let newest = session.accept(request.seq);
             let done = session.take_operations_done();
             let projected = gathered.map(|gathered| {
-                let mut projected =
-                    view::project_around(gathered, &request, None, now_ms, &around);
+                let mut projected = view::project_around(gathered, &request, None, now_ms, around);
                 session.remember(gathered, &projected);
                 settings::offer(session, &mut projected);
                 projected
@@ -583,8 +605,8 @@ impl Panel {
             millis(budget.period)
         };
         let next_refresh_ms = asked.map_or(normal, |delay| delay.min(normal));
-        let view = projected
-            .unwrap_or_else(|| view::project(&nothing_gathered(), &request, None, now_ms));
+        let view =
+            projected.unwrap_or_else(|| view::project(&nothing_gathered(), &request, None, now_ms));
         self.order
             .extend(found::newly_shown(&view.shelf, &self.order));
         ViewReply {

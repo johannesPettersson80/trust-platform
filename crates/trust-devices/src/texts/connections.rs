@@ -6,6 +6,10 @@ use std::path::Path;
 
 use trust_runtime::runtime_core::sockets::history::bytes;
 
+/// Somebody changed the project while a question or a menu stood open; the runtime says it the same
+/// way.
+pub const CHANGED_SINCE: &str = "This connection changed since it was shown; open it again.";
+
 /// The product name of a protocol, such as `Modbus TCP` or `ADS client`; a protocol without one
 /// reads with spaces for its underscores (specification 25 §5.7 and §5.9).
 #[must_use]
@@ -62,7 +66,8 @@ pub const ROLE_CLIENT: &str = "CLIENT";
 /// An ADS server that is on and names no client, so that it answers nobody.
 pub const NOBODY_MAY_CONNECT: &str = "Nobody may connect yet";
 /// What lets clients in.
-pub const NAME_A_CLIENT: &str = "It answers only the clients that its settings name. Add one there.";
+pub const NAME_A_CLIENT: &str =
+    "It answers only the clients that its settings name. Add one there.";
 /// What finds the clients among its settings.
 pub const FIND_CLIENTS: &str = "clients";
 

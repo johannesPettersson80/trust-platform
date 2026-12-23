@@ -316,6 +316,11 @@ pub enum HostEffect {
         /// The new runtime's name.
         name: String,
     },
+    /// Updates truST on another computer over SSH.
+    UpdateComputer {
+        /// The computer, as SSH takes it.
+        ssh: String,
+    },
     /// Installs truST on a chip on USB, by the guided command that VS Code has.
     InstallChip {
         /// What the frame of the installation is known by.
@@ -608,14 +613,18 @@ pub struct OperationDone {
 }
 
 pub use graph::{
-    ArrowAt, Banner, Column, Computer, ComputerKind, Connection, Container, Device, DeviceKind, DevicesView, EditSwitch, EmptyHint, FilterLine, FilterProtocol, FilterReport, Hit, Inspector, Issue, IssueGroup, Issues, IssuesButton, Link, ListCells, ListRow, ListView, Mark, MeshBus, MeshDrop, Network, Problem, ProjectBar, ProjectChoice, Route, Runtime, RuntimeIcon, SearchEcho, Slot, Summary, Symbol, Tile, Toolbar, ViewSwitch,
+    ArrowAt, Banner, Column, Computer, ComputerKind, Connection, Container, Device, DeviceKind,
+    DevicesView, EditSwitch, EmptyHint, FilterLine, FilterProtocol, FilterReport, Hit, Inspector,
+    Issue, IssueGroup, Issues, IssuesButton, Link, ListCells, ListRow, ListView, Mark, MeshBus,
+    MeshDrop, Network, Problem, ProjectBar, ProjectChoice, Route, Runtime, RuntimeIcon, SearchEcho,
+    Slot, Summary, Symbol, Tile, Toolbar, ViewSwitch,
 };
 pub use panes::ListProperty;
 pub use panes::{
-    AddDialog, AddEntry, AddGroup, AdvancedToggle, BrowseKind, BrowsePart, BrowseView,
-    ErrorBox, FieldKind, FieldOption, Form, FormField, FormSection, ListEditor, LoginField,
-    PortInput, QuickStart, RouteHelp, RuntimeChoice, RuntimeRef, SaveButton, SearchBox, Toggle,
-    TreeNode, VisibleWhen,
+    AddDialog, AddEntry, AddGroup, AdvancedToggle, BrowseKind, BrowsePart, BrowseView, ErrorBox,
+    FieldKind, FieldOption, Form, FormField, FormSection, ListEditor, LoginField, PortInput,
+    QuickStart, RouteHelp, RuntimeChoice, RuntimeRef, SaveButton, SearchBox, Toggle, TreeNode,
+    VisibleWhen,
 };
 pub use shelf::{
     CompareList, CompareView, FoundCard, KindChoice, KindGroup, Known, OriginChoice, SearchOptions,

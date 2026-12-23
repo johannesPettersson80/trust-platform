@@ -40,9 +40,7 @@ impl Reach {
         let mut client = ControlClient::connect(&endpoint, token, QUESTION_TIMEOUT)
             .map_err(Failure::Control)?
             .with_response_limit(RESPONSE_LINE_LIMIT);
-        client
-            .request(kind, Some(params))
-            .map_err(Failure::Control)
+        client.request(kind, Some(params)).map_err(Failure::Control)
     }
 }
 

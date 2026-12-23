@@ -19,6 +19,9 @@ pub const UNDO: &str = "Undo";
 pub const UNDONE: &str = "Your last change is undone.";
 /// `Undo` when there is nothing to take back.
 pub const NOTHING_TO_UNDO: &str = "There is no change to undo.";
+/// `Undo` of a change after which another was saved.
+pub const NOT_THE_LAST: &str =
+    "You saved another change after this one. Only the last change can be undone.";
 /// `Undo` after somebody else changed the file.
 pub const CHANGED_SINCE: &str =
     "The file changed after your save, so there is nothing left to undo.";

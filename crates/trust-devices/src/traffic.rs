@@ -88,15 +88,20 @@ pub(crate) fn place(session: &Session, item: &str) -> Result<Place, String> {
     }
 }
 
-/// Answers `request` about the connection at `place`.
+/// Answers `request` about the connection at `place`, whose runtime `host` has the token of.
 ///
 /// # Errors
 ///
 /// The runtime cannot be reached or refuses the request, or the capture cannot be written.
-pub(crate) fn answer(place: &Place, request: &TrafficRequest) -> Result<TrafficReply, ReplyError> {
-    let refused =
-        |error: trust_runtime_client::ControlError| ReplyError::new("traffic_refused", write::error_text(error));
-    let mut client = connect(place, &request.host, REQUEST_TIMEOUT)
+pub(crate) fn answer(
+    place: &Place,
+    request: &TrafficRequest,
+    host: &HostFacts,
+) -> Result<TrafficReply, ReplyError> {
+    let refused = |error: trust_runtime_client::ControlError| {
+        ReplyError::new("traffic_refused", write::error_text(error))
+    };
+    let mut client = connect(place, host, REQUEST_TIMEOUT)
         .map_err(|text| ReplyError::new("runtime_unavailable", text))?;
     let Some(file) = &request.file else {
         let part = traffic::read_kept(&mut client, &place.link, request.after).map_err(refused)?;
@@ -151,7 +156,9 @@ fn capture_name(utc_seconds: i64) -> String {
 fn now() -> i64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
-        .map_or(0, |since| i64::try_from(since.as_secs()).unwrap_or(i64::MAX))
+        .map_or(0, |since| {
+            i64::try_from(since.as_secs()).unwrap_or(i64::MAX)
+        })
 }
 
 #[cfg(test)]

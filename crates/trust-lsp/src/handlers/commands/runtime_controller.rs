@@ -30,6 +30,9 @@
 //! The bar's speed row of a target whose runtime gives no speed shows the speed that the project
 //! in `folder` saves, which its next start runs at.
 //!
+//! Each of these takes `pointedAt` too, the endpoint of the runtime that the user pointed at in
+//! Devices & Connections: a target that is another runtime is refused.
+//!
 //! A request goes to the target's `endpoint` with its `authToken`; the Simulator without an
 //! endpoint is reached at the control that the language server named for `folder` (§6.8), and a
 //! runtime that the extension does not launch with the token that Connect authenticated with.
@@ -55,7 +58,6 @@ use crate::state::ServerState;
 
 mod connection;
 mod deploy;
-pub(super) mod inspector;
 #[cfg(test)]
 mod pending_tests;
 #[cfg(test)]
@@ -117,6 +119,10 @@ struct Target {
     /// Whether the target is the project's own runtime (the selection's `projectRuntime`, §6.1).
     #[serde(default)]
     project_runtime: bool,
+    /// The control endpoint of the runtime that the user pointed at in Devices & Connections. The
+    /// selection names a managed runtime by its name alone, which another project may use as well.
+    #[serde(default)]
+    pointed_at: Option<String>,
 }
 
 /// A runtime known not to answer: `{ state, reason }`.
@@ -626,6 +632,10 @@ fn installed(endpoint: Option<&str>, token: Option<&str>) -> Installed {
 fn observe(state: &ServerState, target: &Target) -> Result<Observed, String> {
     let owner = owner(target.owner.trim())?;
     let Reach { endpoint, token } = reach(state, target);
+    let pointed_at = non_blank(target.pointed_at.as_deref());
+    if pointed_at.is_some() && pointed_at != endpoint {
+        return Err(texts::CHANGED.to_owned());
+    }
     let read = |endpoint: Option<&str>, token: Option<&str>, kind: &str| match endpoint {
         Some(endpoint) => match send(endpoint, token, kind, None, READ_TIMEOUT) {
             Outcome::Result(result) => Some(result),

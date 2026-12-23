@@ -56,5 +56,5 @@ fn a_runtime_that_matches_does_not_bring_its_devices() {
 /// Nothing typed, nothing answered.
 #[test]
 fn an_empty_search_has_no_answers() {
-    assert!(answers("  ").is_empty());
+    assert_eq!(answers("  ").len(), 0);
 }

@@ -70,16 +70,15 @@ pub async fn execute(state: &ServerState, params: &ExecuteCommandParams) -> Opti
     let command = params.command.clone();
     let arguments = params.arguments.clone();
     let program = program_of(state, &command, &arguments);
-    let reply = tokio::task::spawn_blocking(move || {
-        run(&devices, &command, &arguments, program.as_ref())
-    })
-        .await
-        .unwrap_or_else(|_| {
-            error_json(&ReplyError::new(
-                "devices_failed",
-                "The panel's work did not finish.",
-            ))
-        });
+    let reply =
+        tokio::task::spawn_blocking(move || run(&devices, &command, &arguments, program.as_ref()))
+            .await
+            .unwrap_or_else(|_| {
+                error_json(&ReplyError::new(
+                    "devices_failed",
+                    "The panel's work did not finish.",
+                ))
+            });
     Some(reply)
 }
 

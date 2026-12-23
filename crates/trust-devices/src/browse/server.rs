@@ -20,8 +20,10 @@ use crate::view::types::{ActReply, FieldError, Refresh, Tone};
 const TIMEOUT_MS: u64 = 1500;
 
 /// The login of a server, as the pane asks for it.
-pub(crate) const LOGIN: [(&str, &str); 2] =
-    [("username", texts::USER_NAME), ("password", texts::PASSWORD)];
+pub(crate) const LOGIN: [(&str, &str); 2] = [
+    ("username", texts::USER_NAME),
+    ("password", texts::PASSWORD),
+];
 
 #[must_use]
 pub(crate) fn typed(session: &Session, request: &ActRequest) -> ActReply {

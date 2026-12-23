@@ -70,6 +70,10 @@ pub(crate) enum Contact<'a> {
 
 /// What the actions of one runtime are decided from.
 #[derive(Debug, Clone, Copy)]
+#[allow(
+    clippy::struct_excessive_bools,
+    reason = "the flags are independent facts of the runtime"
+)]
 pub(crate) struct Subject<'a> {
     /// The runtime's identity.
     pub(crate) id: &'a ItemId,
@@ -251,16 +255,24 @@ fn simulator_action(subject: &Subject<'_>) -> Action {
             host(HostEffect::StartSimulator),
         );
     }
-    enabled(
-        "start",
-        texts::START,
-        Emphasis::Primary,
-        host(if subject.simulates_another {
-            HostEffect::RestartSimulator
-        } else {
-            HostEffect::StartSimulator
-        }),
-    )
+    if subject.simulates_another {
+        let start = host(HostEffect::RestartSimulator);
+        return Action {
+            confirm: Some(question(texts::CONFIRM_SIMULATE_THIS, texts::START)),
+            ..enabled("start", texts::START, Emphasis::Primary, start)
+        };
+    }
+    let start = host(HostEffect::StartSimulator);
+    enabled("start", texts::START, Emphasis::Primary, start)
+}
+
+/// The question `text`, which the button `confirm` answers with yes.
+fn question(text: &str, confirm: &str) -> Confirm {
+    Confirm {
+        text: text.to_owned(),
+        confirm: confirm.to_owned(),
+        cancel: form_texts::CANCEL.to_owned(),
+    }
 }
 
 /// What the extension does with the managed runtime by the one way that the side panel has too.
@@ -404,7 +416,7 @@ fn session_actions(subject: &Subject<'_>) -> Vec<Action> {
     }
 }
 
-/// `Connect` of a runtime that nobody connected yet: its form, with the address and the name that are known.
+/// `Add` of a runtime that nobody asked yet: its form, with the address and the name that are known.
 fn add_to_project(subject: &Subject<'_>) -> Action {
     let known = subject.endpoint.and_then(address::typed);
     let mut prefill = Map::new();
@@ -413,7 +425,7 @@ fn add_to_project(subject: &Subject<'_>) -> Action {
     }
     prefill.insert("label".to_owned(), json!(subject.name));
     let (id, label) = if known.is_some() {
-        ("connect", texts::CONNECT)
+        ("add", texts::ADD_RUNTIME)
     } else {
         ("enter_address", texts::ENTER_ADDRESS)
     };
@@ -488,23 +500,21 @@ fn restart(subject: &Subject<'_>) -> Option<Action> {
     if subject.transition.is_some() {
         return None;
     }
-    let question = |text: String| Confirm {
-        text,
-        confirm: texts::RESTART.to_owned(),
-        cancel: form_texts::CANCEL.to_owned(),
-    };
-    let ready = |op: Op, confirm: Option<Confirm>| Action {
-        confirm,
+    let ready = |op: Op, text: &str| Action {
+        confirm: Some(question(text, texts::RESTART)),
         ..enabled("restart", texts::RESTART, Emphasis::Secondary, op)
     };
     match subject.owner {
-        Owner::Simulator => subject
-            .simulator_running()
-            .then(|| ready(host(HostEffect::RestartSimulator), None)),
+        Owner::Simulator => subject.simulator_running().then(|| {
+            ready(
+                host(HostEffect::RestartSimulator),
+                texts::CONFIRM_RESTART_SIMULATOR,
+            )
+        }),
         Owner::Managed(managed) => (managed.state == ManagedState::Running).then(|| {
             ready(
                 managed_op(managed, ManagedAction::Restart),
-                Some(question(texts::confirm_restart(subject.name))),
+                &texts::confirm_restart(subject.name, managed.retains),
             )
         }),
         Owner::Session => {
@@ -519,7 +529,7 @@ fn restart(subject: &Subject<'_>) -> Option<Action> {
                             "expected": bar.expected,
                         }),
                     ),
-                    Some(question(texts::confirm_restart(subject.name))),
+                    &texts::confirm_restart(subject.name, true),
                 )
             })
         }

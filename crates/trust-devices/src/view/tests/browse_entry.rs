@@ -78,7 +78,11 @@ fn a_device_offers_the_choice_of_its_protocol() {
         let actions = &conn.inspector.primary;
         let browse = action(actions, "browse");
         assert_eq!(browse.label, label, "{name}");
-        assert_eq!((browse.emphasis, browse.enabled), (Emphasis::Secondary, true), "{name}");
+        assert_eq!(
+            (browse.emphasis, browse.enabled),
+            (Emphasis::Secondary, true),
+            "{name}"
+        );
         assert_eq!(
             actions.last().map(|last| last.id.as_str()),
             Some("browse"),
@@ -123,7 +127,11 @@ fn a_device_of_a_project_here_is_browsed_before_anything_runs() {
     ] {
         let browse = action(&connection(&view, name).inspector.primary, "browse");
         assert_eq!(
-            (browse.label.as_str(), browse.enabled, browse.reason.as_deref()),
+            (
+                browse.label.as_str(),
+                browse.enabled,
+                browse.reason.as_deref()
+            ),
             (label, true, None),
             "{name}"
         );

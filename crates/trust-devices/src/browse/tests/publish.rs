@@ -33,7 +33,10 @@ fn the_programs_variables_come_from_the_project() {
     );
     let view = bench.choose(&bench.of_connection("opcua"));
     assert_eq!(view.title, "Choose what to publish");
-    assert!(bench.questions().is_empty(), "the project knows its own variables");
+    assert!(
+        bench.questions().is_empty(),
+        "the project knows its own variables"
+    );
     let level = node(&view.parts[0].nodes, "TankLevel");
     assert_eq!((level.used, level.selectable), (true, false));
     assert_eq!(
@@ -47,7 +50,10 @@ fn the_programs_variables_come_from_the_project() {
 
     assert!(reply.ok, "{reply:?}");
     let settings = bench.file("runtime.toml");
-    assert!(settings.contains("expose = [\"Tank*\", \"Speed\"]"), "{settings}");
+    assert!(
+        settings.contains("expose = [\"Tank*\", \"Speed\"]"),
+        "{settings}"
+    );
 }
 
 /// Choosing a second channel of a bus keeps the first one, which the program uses.

@@ -134,9 +134,14 @@ fn the_simulator_starts_and_stops() {
     assert_eq!((stop.label.as_str(), stop.enabled), ("Stop", true));
     assert_eq!(stop.emphasis, Emphasis::Secondary, "Stop is outlined");
     assert_eq!(effect(stop), Some(&HostEffect::StopSimulator));
+    let restart = action(&simulator.inspector.secondary, "restart");
+    assert_eq!(effect(restart), Some(&HostEffect::RestartSimulator));
     assert_eq!(
-        effect(action(&simulator.inspector.secondary, "restart")),
-        Some(&HostEffect::RestartSimulator)
+        restart.confirm.as_ref().map(|question| question.text.as_str()),
+        Some(
+            "Restart the Simulator? Its program stops, then the saved project starts from the beginning. \
+             Every variable gets its initial value."
+        )
     );
 
     let starting = view(Vec::new(), with_simulator(simulating(), true));
@@ -227,11 +232,13 @@ fn a_managed_runtime_that_did_not_start_says_why_and_what_helps() {
             status.ports = ports;
         }
         let mut facts = host(RunMode::Simulate, "");
-        facts.failed_starts.extend(failure.map(|failure| FailedStart {
-            project: PathBuf::from(PROJECT),
-            managed: Some("cell".to_owned()),
-            failure,
-        }));
+        facts
+            .failed_starts
+            .extend(failure.map(|failure| FailedStart {
+                project: PathBuf::from(PROJECT),
+                managed: Some("cell".to_owned()),
+                failure,
+            }));
         view(vec![report], facts)
     };
     let shown = |view: &DevicesView| {
@@ -246,13 +253,19 @@ fn a_managed_runtime_that_did_not_start_says_why_and_what_helps() {
     // Another runtime answers at its address: nobody has pressed Start yet.
     let view = of(ManagedState::Unavailable, Some(clash), None);
     let (word, title, _, fixes) = shown(&view);
-    assert_eq!((word.as_str(), title.as_str()), ("Port in use", "Port 9902 is in use"));
+    assert_eq!(
+        (word.as_str(), title.as_str()),
+        ("Port in use", "Port 9902 is in use")
+    );
     assert_eq!(fixes, ["Use port 9904"]);
 
     let failure = FleetStartFailure::ports(clash);
     let view = of(ManagedState::Stopped, None, Some(failure));
     let (word, title, _, fixes) = shown(&view);
-    assert_eq!((word.as_str(), title.as_str()), ("Did not start", "Port 9902 is in use"));
+    assert_eq!(
+        (word.as_str(), title.as_str()),
+        ("Did not start", "Port 9902 is in use")
+    );
     assert_eq!(fixes, ["Use port 9904", "Start"]);
 
     let failure = FleetStartFailure {
@@ -275,7 +288,10 @@ fn a_managed_runtime_that_did_not_start_says_why_and_what_helps() {
     let view = of(ManagedState::Stopped, None, Some(failure));
     let (_, title, text, fixes) = shown(&view);
     assert_eq!(title, "It did not start");
-    assert_eq!(text.as_deref(), Some("invalid config: Speed is no variable"));
+    assert_eq!(
+        text.as_deref(),
+        Some("invalid config: Speed is no variable")
+    );
     assert_eq!(fixes, ["Start", "Logs"]);
 }
 
@@ -339,10 +355,52 @@ fn a_simulator_that_runs_another_project_says_so() {
         simulator.inspector.about.as_deref(),
         Some("It runs another project now. Start runs this one instead.")
     );
+    let start = lifecycle(simulator);
+    assert_eq!(effect(start), Some(&HostEffect::RestartSimulator));
     assert_eq!(
-        effect(lifecycle(simulator)),
-        Some(&HostEffect::RestartSimulator)
+        start
+            .confirm
+            .as_ref()
+            .map(|question| question.text.as_str()),
+        Some("Start this project on the Simulator? The other project that it runs now stops."),
+        "it ends a program that the user may need"
     );
+}
+
+/// Specification 25 §5.12 and specification 10 (RETAIN). Catches a question that promises kept values for a
+/// runtime that saves none.
+#[test]
+fn a_restart_says_what_becomes_of_the_values() {
+    for (retains, promise) in [
+        (true, "RETAIN variables keep their values"),
+        (
+            false,
+            "RETAIN variables too, because this runtime does not save them",
+        ),
+    ] {
+        let mut report = managed(
+            "cell",
+            "tcp://127.0.0.1:9902",
+            ManagedState::Running,
+            Some((
+                status("running", "admin"),
+                report(
+                    "host:pi",
+                    "pi",
+                    &["127.0.0.1"],
+                    vec![runtime("cell", "cell", "connected", Vec::new())],
+                ),
+            )),
+        );
+        if let Reach::Managed(status) = &mut report.reach {
+            status.retains = retains;
+        }
+        let view = view(vec![report], host(RunMode::Online, ""));
+        let cell = runtime_named(&view, "cell");
+        let restart = action(&cell.inspector.secondary, "restart");
+        let question = &restart.confirm.as_ref().expect("a question").text;
+        assert!(question.contains(promise), "{question}");
+    }
 }
 
 /// Specification 25 §5.12: a runtime that answers shows the one of Start and Stop that applies, then
@@ -462,10 +520,7 @@ fn a_broken_device_never_hides_that_the_program_runs() {
         (trouble.title.as_str(), trouble.tone),
         ("Conveyor drive needs attention", Tone::Error)
     );
-    assert_eq!(
-        trouble.text.as_deref(),
-        Some("The device does not answer")
-    );
+    assert_eq!(trouble.text.as_deref(), Some("The device does not answer"));
     assert_eq!(
         trouble.fix[0].op,
         Op::Ui {
@@ -509,7 +564,7 @@ fn a_runtime_that_does_not_answer_says_what_to_check() {
             computer.reachability.word.as_str(),
             computer.reachability.tone
         ),
-        ("Unreachable", Tone::Warning)
+        ("Not reachable", Tone::Warning)
     );
 }
 
@@ -560,14 +615,14 @@ fn a_runtime_that_asks_for_its_token_offers_to_enter_it() {
 }
 
 /// Specification 25 §5.12: a runtime that nobody has given an address asks for the address; one with
-/// an address that nobody has asked yet offers Connect. Catches a greyed Connect.
+/// an address that nobody has asked yet offers Add. Catches a greyed Add.
 #[test]
 fn a_runtime_that_was_never_asked_offers_the_next_step() {
     let view = cell_naming_press(status("running", "admin"), "connected");
     let press = runtime_named(&view, "press");
-    let connect = lifecycle(press);
-    assert_eq!((connect.id.as_str(), connect.enabled), ("connect", true));
-    assert_eq!(connect.emphasis, Emphasis::Primary);
+    let add = lifecycle(press);
+    assert_eq!((add.id.as_str(), add.enabled), ("add", true));
+    assert_eq!(add.emphasis, Emphasis::Primary);
 
     let mut topology = report(
         "host:cell",
@@ -646,7 +701,10 @@ fn the_card_offers_the_step_that_comes_next() {
     }
     let certificate = UnknownCertificate::new(&"ab".repeat(32), false).expect("a sum");
     for (probe, step) in [
-        (TargetProbe::AuthFailed(AuthFailure::Missing), Some("Enter token")),
+        (
+            TargetProbe::AuthFailed(AuthFailure::Missing),
+            Some("Enter token"),
+        ),
         (TargetProbe::UnknownCertificate(certificate), None),
         (TargetProbe::Unreachable, None),
     ] {
@@ -654,7 +712,7 @@ fn the_card_offers_the_step_that_comes_next() {
         assert_eq!(next(&view, "cell").as_deref(), step, "{probe:?}");
     }
     let named = cell_naming_press(status("running", "admin"), "connected");
-    assert_eq!(next(&named, "press").as_deref(), Some("Connect"));
+    assert_eq!(next(&named, "press").as_deref(), Some("Add"));
 }
 
 /// Specification 25 §5.12 and specification 11, "Identify": Identify is offered for a runtime that
@@ -946,7 +1004,11 @@ fn a_stopped_program_has_no_cycle_and_no_time() {
         tiles.iter().map(|tile| tile.label.clone()).collect()
     };
     for state in ["running", "paused", "faulted"] {
-        assert_eq!(labels(state), ["Cycle", "Up for", "truST version"], "{state}");
+        assert_eq!(
+            labels(state),
+            ["Cycle", "Up for", "truST version"],
+            "{state}"
+        );
     }
     for state in ["stopped", "ready", "boot"] {
         assert_eq!(labels(state), ["truST version"], "{state}");

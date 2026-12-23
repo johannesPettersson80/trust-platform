@@ -1,9 +1,17 @@
 //! The check that keeps a form's secret from travelling over plain TCP to another computer
 //! (specification 25 §5.9).
 
+use std::time::Instant;
+
 use serde_json::json;
 
+use super::config::{
+    applied, named, project_target_with, request, script, seen, topology_of, TOKEN,
+};
+use crate::actions::act;
 use crate::actions::write::secret_refusal;
+use crate::fake_runtime::FakeRuntime;
+use crate::request::Token;
 
 /// Specification 25 §5.9 and specification 11, communication apply mutation and security: over
 /// plain TCP to another computer, a `comm.apply` of an `io.toml` connection whose password is the
@@ -51,5 +59,87 @@ fn the_marker_of_a_stored_secret_is_no_secret_in_an_apply_to_another_computer() 
     }
     for local in ["tcp://127.0.0.1:9901", "unix:///run/trust/control.sock"] {
         assert_eq!(secret_refusal(local, "comm.apply", &typed), None, "{local}");
+    }
+}
+
+/// Specification 25 §5.9: the form never shows a password, so that an empty one is the saved one, and a
+/// runtime on another computer has it alone. Catches the changed topic that erases the broker's password.
+/// A login whose user name is taken out goes with its password.
+#[test]
+fn an_edit_on_another_computer_keeps_the_password_that_the_form_does_not_show() {
+    let mut topology = topology_of("host:line-pc", "line", "line");
+    topology["hosts"][0]["runtimes"][0]["endpoints"] = json!([{
+        "id": "endpoint:line:mqtt", "kind": "broker", "protocol": "mqtt", "name": "Broker",
+        "role": "client", "health": "connected", "detail": "", "owned": true, "supports_test": true,
+        "source": "self",
+        "params": {
+            "broker": "10.0.0.7:1883", "client_id": "line", "topic_in": "line/in", "topic_out": "line/out",
+            "username": "operator", "password": "<redacted>",
+        },
+    }]);
+    let runtime = FakeRuntime::start(script(topology.clone()));
+    let (mut panel, view) = seen(None, vec![project_target_with(&runtime, topology)]);
+    let session = panel.session("dc-test", Instant::now());
+    let line = named(&view, "line");
+    let broker = &line.connections[0];
+
+    let payload = json!({
+        "protocol": "mqtt", "runtime": line.id.as_str(), "connection": broker.id.as_str(),
+    });
+    let mut open = request("form.open", payload.clone());
+    open.host
+        .tokens
+        .insert(runtime.endpoint.clone(), Token::new(TOKEN));
+    let form = act(session, open).form.expect("the form of the broker");
+    let password = form
+        .sections
+        .iter()
+        .flat_map(|section| &section.fields)
+        .find(|field| field.id == "password")
+        .expect("the password's field");
+    assert!(
+        password.value.is_null(),
+        "no page gets it: {}",
+        password.value
+    );
+    assert_eq!(
+        password.placeholder.as_deref(),
+        Some("Saved. Type a new one to replace it.")
+    );
+
+    for (user, typed, sent) in [
+        ("operator", "", json!("<redacted>")),
+        ("operator", "EXAMPLE", json!("EXAMPLE")),
+        ("", "", json!("")),
+    ] {
+        let mut save = request("connection.save", payload.clone());
+        save.op.payload["form"] = json!(form.id);
+        for (key, value) in [
+            ("broker", "10.0.0.7:1883"),
+            ("client_id", "line"),
+            ("topic_in", "line/new"),
+            ("topic_out", "line/out"),
+            ("username", user),
+            ("password", typed),
+        ] {
+            save.values.insert(key.to_owned(), json!(value));
+        }
+        save.host
+            .tokens
+            .insert(runtime.endpoint.clone(), Token::new(TOKEN));
+
+        let answer = act(session, save);
+        assert!(answer.ok, "{answer:?}");
+
+        let applied = applied(&runtime)
+            .pop()
+            .expect("the change reached the runtime");
+        let params = &applied["params"]["params"];
+        assert_eq!(params["topic_in"], "line/new");
+        assert_eq!(
+            params.get("password").unwrap_or(&json!("")),
+            &sent,
+            "{user} {typed}"
+        );
     }
 }

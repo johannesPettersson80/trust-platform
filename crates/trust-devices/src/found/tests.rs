@@ -10,8 +10,8 @@ use trust_runtime::search::project_choices::Computer as KeptComputer;
 use trust_runtime::search::{FoundDevice, SearchState};
 
 use super::samples::{
-    computer, controller, device, modbus, mqtt, opcua, pin, runtime, runtime_on_chip, serial, terminal,
-    usb, ESP32_C6, FTDI, STM32_BOOT_LOADER,
+    computer, controller, device, modbus, mqtt, opcua, pin, runtime, runtime_on_chip, serial,
+    terminal, usb, ESP32_C6, FTDI, STM32_BOOT_LOADER,
 };
 use super::{newly_shown, Around, Asked, Origin, Status};
 use crate::gather::{ProjectInputs, TargetReport};
@@ -19,8 +19,8 @@ use crate::request::{RunMode, ViewOptions};
 use crate::targets::TargetOrigin;
 use crate::view::project_around;
 use crate::view::tests::fixtures::{
-    answered, endpoint, gathered, host, no_project, open_project, report, request, runtime as reported,
-    runtime_named, status, NOW_MS,
+    answered, endpoint, gathered, host, no_project, open_project, report, request,
+    runtime as reported, runtime_named, status, NOW_MS,
 };
 use crate::view::types::{Action, DevicesView, FoundCard, Op, Pane, RuntimeIcon, Symbol, UiOp};
 
@@ -101,7 +101,11 @@ impl Scene {
 }
 
 fn titles(view: &DevicesView) -> Vec<&str> {
-    view.shelf.cards.iter().map(|card| card.title.as_str()).collect()
+    view.shelf
+        .cards
+        .iter()
+        .map(|card| card.title.as_str())
+        .collect()
 }
 
 fn card<'a>(view: &'a DevicesView, title: &str) -> &'a FoundCard {
@@ -144,20 +148,65 @@ fn chooses(action: &Action) -> &Value {
 /// Everything that a desk with a small plant beside it can hold.
 fn everything() -> Vec<FoundDevice> {
     vec![
-        device("dev:usb:ftdi", &[], &[usb("serial_adapter", FTDI, "FT232R USB UART", &["/dev/ttyUSB0"])]),
-        device("dev:ip:192.168.50.21", &["192.168.50.21"], &[runtime("Press line", "rt-press", Some(PRESS))]),
-        device("dev:ip:192.168.50.25", &["192.168.50.25"], &[mqtt("192.168.50.25:1883")]),
-        device("dev:usb:c6", &[], &[usb("chip_controller", ESP32_C6, "USB JTAG", &["/dev/ttyACM0"])]),
-        device("dev:usb:dfu", &[], &[usb("boot_loader", STM32_BOOT_LOADER, "STM32 boot loader (DFU)", &[])]),
+        device(
+            "dev:usb:ftdi",
+            &[],
+            &[usb(
+                "serial_adapter",
+                FTDI,
+                "FT232R USB UART",
+                &["/dev/ttyUSB0"],
+            )],
+        ),
+        device(
+            "dev:ip:192.168.50.21",
+            &["192.168.50.21"],
+            &[runtime("Press line", "rt-press", Some(PRESS))],
+        ),
+        device(
+            "dev:ip:192.168.50.25",
+            &["192.168.50.25"],
+            &[mqtt("192.168.50.25:1883")],
+        ),
+        device(
+            "dev:usb:c6",
+            &[],
+            &[usb(
+                "chip_controller",
+                ESP32_C6,
+                "USB JTAG",
+                &["/dev/ttyACM0"],
+            )],
+        ),
+        device(
+            "dev:usb:dfu",
+            &[],
+            &[usb(
+                "boot_loader",
+                STM32_BOOT_LOADER,
+                "STM32 boot loader (DFU)",
+                &[],
+            )],
+        ),
         device(
             "dev:ip:192.168.7.2",
             &["192.168.7.2"],
-            &[computer("BeagleBoneBlack", "192.168.7.2", "usb_network", None)],
+            &[computer(
+                "BeagleBoneBlack",
+                "192.168.7.2",
+                "usb_network",
+                None,
+            )],
         ),
         device(
             "dev:ip:192.168.50.30",
             &["192.168.50.30"],
-            &[computer("raspberrypi", "192.168.50.30", "mdns", Some("SSH-2.0-OpenSSH_9.2p1 Raspbian-2"))],
+            &[computer(
+                "raspberrypi",
+                "192.168.50.30",
+                "mdns",
+                Some("SSH-2.0-OpenSSH_9.2p1 Raspbian-2"),
+            )],
         ),
     ]
 }
@@ -171,7 +220,10 @@ fn only_what_the_user_wants_to_know_comes_by_itself() {
     let quiet = Scene::with(everything()).drawn();
     assert!(quiet.shelf.open);
     assert_eq!(quiet.shelf.title, "Found around this computer");
-    assert_eq!(titles(&quiet), ["Press line", "ESP32-C6", "BeagleBoneBlack"]);
+    assert_eq!(
+        titles(&quiet),
+        ["Press line", "ESP32-C6", "BeagleBoneBlack"]
+    );
     assert_eq!(quiet.shelf.summary.as_deref(), Some("3 new"));
     assert_eq!(labels(&quiet.shelf.actions), ["Options"]);
 
@@ -202,22 +254,51 @@ fn only_what_the_user_wants_to_know_comes_by_itself() {
 #[test]
 fn a_card_says_what_it_is_and_how_it_is_connected() {
     let view = Scene::with(everything())
-        .searched(Origin::Here, vec![device("dev:serial:/dev/ttyS0", &[], &[serial("/dev/ttyS0")])])
+        .searched(
+            Origin::Here,
+            vec![device(
+                "dev:serial:/dev/ttyS0",
+                &[],
+                &[serial("/dev/ttyS0")],
+            )],
+        )
         .drawn();
     let said = |title: &str| {
         let card = card(&view, title);
-        (card.what.as_deref(), card.place.as_deref(), card.via.as_str())
+        (
+            card.what.as_deref(),
+            card.place.as_deref(),
+            card.via.as_str(),
+        )
     };
-    assert_eq!(said("Press line"), (Some("truST runtime"), Some("192.168.50.21"), "Network"));
-    assert_eq!(said("ESP32-C6"), (Some("Chip that can run truST"), Some("/dev/ttyACM0"), "USB"));
+    assert_eq!(
+        said("Press line"),
+        (Some("truST runtime"), Some("192.168.50.21"), "Network")
+    );
+    assert_eq!(
+        said("ESP32-C6"),
+        (Some("Chip that can run truST"), Some("/dev/ttyACM0"), "USB")
+    );
     assert_eq!(
         said("STM32 boot loader (DFU)"),
         (Some("Chip that waits for its firmware"), None, "USB")
     );
-    assert_eq!(said("BeagleBoneBlack"), (Some("Computer"), Some("192.168.7.2"), "USB network"));
-    assert_eq!(said("raspberrypi"), (Some("Raspberry Pi"), Some("192.168.50.30"), "Network"));
-    assert_eq!(said("MQTT broker"), (None, Some("192.168.50.25"), "Network"));
-    assert_eq!(said("FT232R USB UART"), (Some("USB serial adapter"), Some("/dev/ttyUSB0"), "USB"));
+    assert_eq!(
+        said("BeagleBoneBlack"),
+        (Some("Computer"), Some("192.168.7.2"), "USB network")
+    );
+    assert_eq!(
+        said("raspberrypi"),
+        (Some("Raspberry Pi"), Some("192.168.50.30"), "Network")
+    );
+    assert_eq!(
+        said("MQTT broker"),
+        (None, Some("192.168.50.25"), "Network")
+    );
+    assert_eq!(
+        said("FT232R USB UART"),
+        (Some("USB serial adapter"), Some("/dev/ttyUSB0"), "USB")
+    );
     assert_eq!(said("Serial port"), (None, Some("/dev/ttyS0"), "Serial"));
     assert_eq!(
         card(&view, "ESP32-C6").symbol,
@@ -227,12 +308,21 @@ fn a_card_says_what_it_is_and_how_it_is_connected() {
     let sensor = Scene::with(vec![device(
         "dev:ip:192.168.50.40",
         &["192.168.50.40"],
-        &[runtime_on_chip("Sensor hub", "rt-hub", "tcp://192.168.50.40:9901")],
+        &[runtime_on_chip(
+            "Sensor hub",
+            "rt-hub",
+            "tcp://192.168.50.40:9901",
+        )],
     )])
     .drawn();
     let hub = card(&sensor, "Sensor hub");
     assert_eq!(hub.what.as_deref(), Some("truST runtime on a chip"));
-    assert_eq!(hub.symbol, Symbol::Runtime { icon: RuntimeIcon::Chip });
+    assert_eq!(
+        hub.symbol,
+        Symbol::Runtime {
+            icon: RuntimeIcon::Chip
+        }
+    );
 }
 
 /// Specification 25 §5.2: `Add` on a runtime opens its form with its address and its name, and connects to
@@ -241,12 +331,23 @@ fn a_card_says_what_it_is_and_how_it_is_connected() {
 #[test]
 fn add_on_a_runtime_opens_its_form() {
     let view = Scene::with(vec![
-        device("dev:ip:192.168.50.21", &["192.168.50.21"], &[runtime("Press line", "rt-press", Some(PRESS))]),
-        device("dev:ip:192.168.50.22", &["fe80::1", "192.168.50.22"], &[runtime("Packer", "rt-pack", None)]),
+        device(
+            "dev:ip:192.168.50.21",
+            &["192.168.50.21"],
+            &[runtime("Press line", "rt-press", Some(PRESS))],
+        ),
+        device(
+            "dev:ip:192.168.50.22",
+            &["fe80::1", "192.168.50.22"],
+            &[runtime("Packer", "rt-pack", None)],
+        ),
     ])
     .drawn();
     let add = card(&view, "Press line").add.as_ref().expect("a plus");
-    assert_eq!((add.word.as_str(), add.label.as_str()), ("Add", "Add Press line to the canvas"));
+    assert_eq!(
+        (add.word.as_str(), add.label.as_str()),
+        ("Add", "Add Press line to the canvas")
+    );
     let form = |title: &str| asks(&offers(card(&view, title))[0]).1.clone();
     assert_eq!(asks(&add.actions[0]).0, "form.open");
     assert_eq!(
@@ -267,18 +368,30 @@ fn add_on_a_runtime_opens_its_form() {
 #[test]
 fn what_the_canvas_shows_is_not_offered_again() {
     let press = || {
-        vec![device("dev:ip:192.168.50.21", &["192.168.50.21"], &[runtime("Press line", "rt-press", None)])]
+        vec![device(
+            "dev:ip:192.168.50.21",
+            &["192.168.50.21"],
+            &[runtime("Press line", "rt-press", None)],
+        )]
     };
     let quiet = Scene::with(press()).beside_the_press(Vec::new()).drawn();
     assert!(!quiet.shelf.open, "nothing new: {:?}", titles(&quiet));
 
     let mut found = press();
-    found.push(device("dev:ip:192.168.50.25", &["192.168.50.25"], &[mqtt("192.168.50.25:1883")]));
+    found.push(device(
+        "dev:ip:192.168.50.25",
+        &["192.168.50.25"],
+        &[mqtt("192.168.50.25:1883")],
+    ));
     let view = Scene::with(Vec::new())
         .searched(Origin::Here, found)
         .beside_the_press(Vec::new())
         .drawn();
-    assert_eq!(titles(&view), ["MQTT broker", "Press line"], "the news stand first");
+    assert_eq!(
+        titles(&view),
+        ["MQTT broker", "Press line"],
+        "the news stand first"
+    );
     assert_eq!(
         view.shelf.summary.as_deref(),
         Some("1 new, 1 on the canvas already")
@@ -325,7 +438,10 @@ fn add_keeps_a_computer_at_once() {
     let view = nowhere.drawn();
     let card = card(&view, "raspberrypi");
     assert_eq!(card.add, None);
-    assert!(card.reason.as_deref().is_some_and(|reason| reason.contains("project")));
+    assert!(card
+        .reason
+        .as_deref()
+        .is_some_and(|reason| reason.contains("project")));
 
     // One that the project keeps already is only shown.
     let mut kept = Scene::with(Vec::new()).searched(Origin::Here, vec![raspberry()]);
@@ -340,7 +456,7 @@ fn add_keeps_a_computer_at_once() {
 
 /// Specification 25 §5.2 and §11.2: a server and a controller go straight to the choice of their variables,
 /// each once, however many ways lead into it, and through the safest of them. A controller of which no port
-/// answered is offered too: `Add` leads to the route that it needs. Catches the TwinCAT controller of a first
+/// answered is offered too: `Add` leads to the route that it needs. Catches the `TwinCAT` controller of a first
 /// visit, which knows nobody yet and which a search used to hide.
 #[test]
 fn add_on_a_server_opens_the_choice_of_its_variables() {
@@ -375,7 +491,10 @@ fn add_on_a_server_opens_the_choice_of_its_variables() {
         Some("Add Boiler house to the Simulator")
     );
     let choice = chooses(&offers(boiler)[0]);
-    assert_eq!(choice["source"]["target"]["security_mode"], "sign_and_encrypt");
+    assert_eq!(
+        choice["source"]["target"]["security_mode"],
+        "sign_and_encrypt"
+    );
     assert_eq!(choice["source"]["runtime"], json!(simulator.as_str()));
 
     let twincat = card(&view, "CX-23A");
@@ -399,14 +518,20 @@ fn every_unit_behind_a_gateway_can_be_added() {
         device(
             "dev:ip:192.168.50.26",
             &["192.168.50.26"],
-            &[modbus("192.168.50.26:502", 1), modbus("192.168.50.26:502", 5)],
+            &[
+                modbus("192.168.50.26:502", 1),
+                modbus("192.168.50.26:502", 5),
+            ],
         )
     };
     let view = Scene::with(Vec::new())
         .searched(Origin::Here, vec![gateway()])
         .drawn();
     let wago = card(&view, "Wago 750-362");
-    assert_eq!(labels(offers(wago)), ["Use it over Modbus", "Use unit 5 over Modbus"]);
+    assert_eq!(
+        labels(offers(wago)),
+        ["Use it over Modbus", "Use unit 5 over Modbus"]
+    );
     let (action, payload) = asks(&offers(wago)[1]);
     assert_eq!(action, "form.open");
     assert_eq!(payload["protocol"], "modbus_tcp");
@@ -418,7 +543,10 @@ fn every_unit_behind_a_gateway_can_be_added() {
     // One without a name of its own is called what its card on the canvas is headed.
     for (name, text) in [
         ("Gateway", "On the canvas as Gateway"),
-        ("Modbus TCP 192.168.50.26:502", "On the canvas as Modbus device"),
+        (
+            "Modbus TCP 192.168.50.26:502",
+            "On the canvas as Modbus device",
+        ),
     ] {
         let mut first = endpoint("rt", "modbus_tcp", name, "connected");
         first["address"] = json!("192.168.50.26:502");
@@ -428,7 +556,10 @@ fn every_unit_behind_a_gateway_can_be_added() {
             .beside_the_press(vec![first])
             .drawn();
         let wago = card(&view, "Wago 750-362");
-        assert_eq!(wago.known.as_ref().map(|known| known.text.as_str()), Some(text));
+        assert_eq!(
+            wago.known.as_ref().map(|known| known.text.as_str()),
+            Some(text)
+        );
         assert_eq!(labels(offers(wago)), ["Use unit 5 over Modbus"]);
     }
 }
@@ -439,9 +570,8 @@ fn every_unit_behind_a_gateway_can_be_added() {
 #[test]
 fn a_find_goes_to_the_runtime_that_reaches_it() {
     let broker = || device("dev:ip:10.0.0.5", &["10.0.0.5"], &[mqtt("10.0.0.5:1883")]);
-    let runtime_of = |view: &DevicesView| {
-        asks(&offers(card(view, "MQTT broker"))[0]).1["runtime"].clone()
-    };
+    let runtime_of =
+        |view: &DevicesView| asks(&offers(card(view, "MQTT broker"))[0]).1["runtime"].clone();
     let canvas = Scene::with(Vec::new()).beside_the_press(Vec::new()).drawn();
     let press = runtime_named(&canvas, "Press line").id.clone();
     let simulator = runtime_named(&canvas, "Simulator").id.clone();
@@ -471,7 +601,12 @@ fn a_port_of_another_computer_is_not_opened_here() {
         let mut found = device(
             &format!("dev:usb:{serial}"),
             &[],
-            &[usb("serial_adapter", FTDI, "FT232R USB UART", &["/dev/ttyUSB0"])],
+            &[usb(
+                "serial_adapter",
+                FTDI,
+                "FT232R USB UART",
+                &["/dev/ttyUSB0"],
+            )],
         );
         found.usb_serials = vec![serial.to_owned()];
         found
@@ -496,7 +631,10 @@ fn a_port_of_another_computer_is_not_opened_here() {
         .beside_the_press(Vec::new())
         .searched(inside(), vec![adapter("A1")])
         .drawn();
-    assert!(titles(&ours).is_empty(), "this computer's own adapter is no find of that search");
+    assert!(
+        titles(&ours).is_empty(),
+        "this computer's own adapter is no find of that search"
+    );
     let ours = Scene::with(vec![adapter("A1")])
         .searched(Origin::Here, Vec::new())
         .drawn();
@@ -513,7 +651,10 @@ fn a_chip_is_connected_or_gets_trust() {
         .searched(Origin::Here, Vec::new())
         .drawn();
     let chip = card(&view, "ESP32-C6");
-    assert_eq!(labels(offers(chip)), ["It runs truST already", "Install truST on it"]);
+    assert_eq!(
+        labels(offers(chip)),
+        ["It runs truST already", "Install truST on it"]
+    );
     assert_eq!(
         asks(&offers(chip)[0]).1["prefill"],
         json!({ "endpoint": "serial:///dev/ttyACM0", "label": "ESP32-C6" })
@@ -537,7 +678,11 @@ fn a_bus_and_the_pins_are_one_card_each() {
         vec![
             device("dev:eth1:2", &[], &[terminal("eth1", 2, "EL2008")]),
             device("dev:eth1:1", &[], &[terminal("eth1", 1, "EL1008")]),
-            device("dev:gpiochip0", &[], &[pin("gpiochip0", 4), pin("gpiochip0", 17)]),
+            device(
+                "dev:gpiochip0",
+                &[],
+                &[pin("gpiochip0", 4), pin("gpiochip0", 17)],
+            ),
         ]
     };
     let scene = |endpoints: Vec<Value>| {
@@ -556,7 +701,10 @@ fn a_bus_and_the_pins_are_one_card_each() {
         .map(|row| (row.label.as_str(), row.value.as_str()))
         .collect();
     assert_eq!(rows, [("Terminal 1", "EL1008"), ("Terminal 2", "EL2008")]);
-    assert_eq!(asks(&offers(bus)[0]).1["prefill"], json!({ "adapter": "eth1" }));
+    assert_eq!(
+        asks(&offers(bus)[0]).1["prefill"],
+        json!({ "adapter": "eth1" })
+    );
     assert_eq!(
         asks(&offers(&view.shelf.cards[1])[0]).1["prefill"],
         json!({ "chip": "/dev/gpiochip0" })
@@ -584,7 +732,11 @@ fn a_bus_and_the_pins_are_one_card_each() {
 fn a_device_needs_a_runtime_first() {
     let mut scene = Scene::with(Vec::new()).searched(
         Origin::Here,
-        vec![device("dev:ip:192.168.50.25", &["192.168.50.25"], &[mqtt("192.168.50.25:1883")])],
+        vec![device(
+            "dev:ip:192.168.50.25",
+            &["192.168.50.25"],
+            &[mqtt("192.168.50.25:1883")],
+        )],
     );
     scene.project = no_project();
     let view = scene.drawn();
@@ -608,7 +760,10 @@ fn cards_keep_their_place_and_go_when_told() {
     let mut scene = Scene::with(everything());
     let first = scene.drawn();
     let order = newly_shown(&first.shelf, &[]);
-    assert_eq!(order, ["dev:ip:192.168.50.21", "dev:usb:c6", "dev:ip:192.168.7.2"]);
+    assert_eq!(
+        order,
+        ["dev:ip:192.168.50.21", "dev:usb:c6", "dev:ip:192.168.7.2"]
+    );
 
     scene.around.order = order.clone();
     let mut scene = scene.searched(Origin::Here, Vec::new());

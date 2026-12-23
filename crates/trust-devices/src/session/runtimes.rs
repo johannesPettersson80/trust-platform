@@ -143,6 +143,20 @@ impl KnownChip {
     }
 }
 
+/// Tells one configuration of a connection from another. A button carries that of the connection it was
+/// shown for: a driver is known by its place in the file, where another one may stand by now.
+#[must_use]
+pub(crate) fn fingerprint(params: &Map<String, Value>) -> String {
+    // FNV-1a, which is the same in every build: the views are compared with stored ones.
+    let hash = serde_json::to_string(params)
+        .unwrap_or_default()
+        .bytes()
+        .fold(0xcbf2_9ce4_8422_2325_u64, |hash, byte| {
+            (hash ^ u64::from(byte)).wrapping_mul(0x0100_0000_01b3)
+        });
+    format!("{hash:016x}")
+}
+
 /// One connection of a runtime, as the last view showed it.
 #[derive(Debug, Clone, PartialEq)]
 pub struct KnownConnection {

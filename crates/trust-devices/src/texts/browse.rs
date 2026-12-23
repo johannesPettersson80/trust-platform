@@ -129,7 +129,10 @@ pub fn add(kind: BrowseKind) -> [String; 2] {
         BrowseKind::Channels => ("Add", "channel", "channels"),
         BrowseKind::Expose => ("Publish", "variable", "variables"),
     };
-    [format!("{verb} 1 {one}"), format!("{verb} {{count}} {many}")]
+    [
+        format!("{verb} 1 {one}"),
+        format!("{verb} {{count}} {many}"),
+    ]
 }
 
 #[must_use]
@@ -139,7 +142,10 @@ pub fn remove(kind: BrowseKind) -> [String; 2] {
         BrowseKind::Channels => ("Remove", "channel", "channels"),
         BrowseKind::Expose => ("Stop publishing", "variable", "variables"),
     };
-    [format!("{verb} 1 {one}"), format!("{verb} {{count}} {many}")]
+    [
+        format!("{verb} 1 {one}"),
+        format!("{verb} {{count}} {many}"),
+    ]
 }
 
 /// The text of the button that does both, where `{add}` and `{remove}` stand for the numbers.
@@ -269,7 +275,11 @@ pub const OPEN_SETTINGS: &str = "Settings";
 /// An error with its title, what helps, and whether the settings of the device are the place.
 #[must_use]
 pub fn problem(code: &str, device: &str) -> Option<(String, &'static str)> {
-    let device = if device.is_empty() { "The device" } else { device };
+    let device = if device.is_empty() {
+        "The device"
+    } else {
+        device
+    };
     Some(match code {
         "cert_untrusted" => (
             format!("{device} is not trusted yet"),
@@ -375,16 +385,18 @@ pub fn no_server(protocol: &str, address: &str) -> String {
 // ---- the ports and the route of a TwinCAT controller ----
 
 /// The ports that a controller usually has, each with what runs there.
-pub const PORTS: [(u16, &str); 4] = [(301, "I/O"), (501, "Motion"), (851, "PLC 1"), (852, "PLC 2")];
+pub const PORTS: [(u16, &str); 4] = [
+    (301, "I/O"),
+    (501, "Motion"),
+    (851, "PLC 1"),
+    (852, "PLC 2"),
+];
 #[must_use]
 pub fn port_title(port: u16) -> String {
-    PORTS
-        .iter()
-        .find(|(known, _)| *known == port)
-        .map_or_else(
-            || format!("Port {port}"),
-            |(_, name)| format!("{name} (port {port})"),
-        )
+    PORTS.iter().find(|(known, _)| *known == port).map_or_else(
+        || format!("Port {port}"),
+        |(_, name)| format!("{name} (port {port})"),
+    )
 }
 #[must_use]
 pub fn count(count: usize) -> String {

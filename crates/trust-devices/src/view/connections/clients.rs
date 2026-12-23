@@ -135,9 +135,10 @@ fn plc(params: &Value) -> Vec<Row> {
     let mut rows = Vec::new();
     if let Some(slot) = params["slot"].as_u64() {
         rows.push(row(texts::ROW_SLOT, slot.to_string()));
-    } else if let (Some(local), Some(remote)) =
-        (params["local_tsap"].as_u64(), params["remote_tsap"].as_u64())
-    {
+    } else if let (Some(local), Some(remote)) = (
+        params["local_tsap"].as_u64(),
+        params["remote_tsap"].as_u64(),
+    ) {
         // As the tools of Siemens write them: two bytes, such as `10.02`.
         let tsap = |tsap: u64| format!("{:02X}.{:02X}", tsap >> 8 & 0xFF, tsap & 0xFF);
         rows.push(row(

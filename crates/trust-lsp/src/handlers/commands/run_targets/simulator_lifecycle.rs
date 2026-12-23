@@ -216,9 +216,7 @@ impl State {
                     ));
                 }
                 if timed_out && !installing {
-                    return self.fail(classify(
-                        "The Simulator did not start in time.",
-                    ));
+                    return self.fail(classify("The Simulator did not start in time."));
                 }
                 return json!({"operation":"wait"});
             }

@@ -8,8 +8,8 @@ use super::fixtures::{
     answered, endpoint, gathered, host, open_project, report, request, runtime, status, NOW_MS,
 };
 use crate::found::samples::{
-    computer, controller, device, modbus, mqtt, opcua, runtime as found_runtime, runtime_on_chip, usb,
-    ESP32_C6, FTDI, STM32_BOOT_LOADER,
+    computer, controller, device, modbus, mqtt, opcua, runtime as found_runtime, runtime_on_chip,
+    usb, ESP32_C6, FTDI, STM32_BOOT_LOADER,
 };
 use crate::found::{Around, Asked, Origin, Status};
 use crate::request::{RunMode, ViewOptions};
@@ -26,27 +26,50 @@ fn here() -> Vec<FoundDevice> {
         device(
             "dev:ip:192.168.1.40",
             &["192.168.1.40"],
-            &[found_runtime("Press line", "rt-press", Some("tls://192.168.1.40:9901"))],
+            &[found_runtime(
+                "Press line",
+                "rt-press",
+                Some("tls://192.168.1.40:9901"),
+            )],
         ),
         device(
             "dev:ip:192.168.1.41",
             &["192.168.1.41"],
-            &[runtime_on_chip("Sensor hub", "rt-hub", "tcp://192.168.1.41:9901")],
+            &[runtime_on_chip(
+                "Sensor hub",
+                "rt-hub",
+                "tcp://192.168.1.41:9901",
+            )],
         ),
         device(
             "dev:usb:c6",
             &[],
-            &[usb("chip_controller", ESP32_C6, "USB JTAG/serial", &["/dev/ttyACM0"])],
+            &[usb(
+                "chip_controller",
+                ESP32_C6,
+                "USB JTAG/serial",
+                &["/dev/ttyACM0"],
+            )],
         ),
         device(
             "dev:ip:192.168.7.2",
             &["192.168.7.2"],
-            &[computer("BeagleBoneBlack", "192.168.7.2", "usb_network", None)],
+            &[computer(
+                "BeagleBoneBlack",
+                "192.168.7.2",
+                "usb_network",
+                None,
+            )],
         ),
         device(
             "dev:usb:ftdi",
             &[],
-            &[usb("serial_adapter", FTDI, "FT232R USB UART", &["/dev/ttyUSB0"])],
+            &[usb(
+                "serial_adapter",
+                FTDI,
+                "FT232R USB UART",
+                &["/dev/ttyUSB0"],
+            )],
         ),
     ]
 }
@@ -68,12 +91,22 @@ fn found() -> Vec<FoundDevice> {
         device(
             "dev:ip:192.168.1.23",
             &["192.168.1.23"],
-            &[opcua(boiler, "Boiler house", "basic256_sha256", "sign_and_encrypt")],
+            &[opcua(
+                boiler,
+                "Boiler house",
+                "basic256_sha256",
+                "sign_and_encrypt",
+            )],
         ),
         device(
             "dev:ip:192.168.1.24",
             &["192.168.1.24"],
-            &[controller("CX-23A5B7", "5.35.165.183.1.1", "192.168.1.24", &[])],
+            &[controller(
+                "CX-23A5B7",
+                "5.35.165.183.1.1",
+                "192.168.1.24",
+                &[],
+            )],
         ),
         device(
             "dev:ip:192.168.1.26",
@@ -88,7 +121,12 @@ fn found() -> Vec<FoundDevice> {
         device(
             "dev:usb:dfu",
             &[],
-            &[usb("boot_loader", STM32_BOOT_LOADER, "STM32 boot loader (DFU)", &[])],
+            &[usb(
+                "boot_loader",
+                STM32_BOOT_LOADER,
+                "STM32 boot loader (DFU)",
+                &[],
+            )],
         ),
     ]
 }
@@ -113,7 +151,12 @@ fn view(around: Around, options: ViewOptions) -> DevicesView {
             "host:raspberrypi",
             "raspberrypi",
             &["192.168.1.30"],
-            vec![runtime("Filling", "Filling", "connected", vec![gateway, lost, broker])],
+            vec![runtime(
+                "Filling",
+                "Filling",
+                "connected",
+                vec![gateway, lost, broker],
+            )],
         ),
     );
     let mut request = request(facts);
@@ -184,7 +227,10 @@ pub(super) fn after_a_search() -> DevicesView {
             ran(SourceId::ModbusTcp, 2),
             ran(SourceId::Mqtt, 1),
             ran(SourceId::Opcua, 1),
-            skipped(SourceId::Ethercat, "Only a runtime reaches an EtherCAT bus."),
+            skipped(
+                SourceId::Ethercat,
+                "Only a runtime reaches an EtherCAT bus.",
+            ),
             ran(SourceId::Usb, 3),
             ran(SourceId::Computer, 2),
         ],

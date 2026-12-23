@@ -139,17 +139,16 @@ impl<'a> Index<'a> {
             let own = |protocol: &str, key: &str, default: &str, place: &str| {
                 *origin == Origin::Runtime(runtime.id.as_str().to_owned())
                     && connection.protocol == protocol
-                    && connection.params.as_ref().is_some_and(|params| {
-                        params[key].as_str().unwrap_or(default) == place
-                    })
+                    && connection
+                        .params
+                        .as_ref()
+                        .is_some_and(|params| params[key].as_str().unwrap_or(default) == place)
             };
             match &find.identity {
                 Identity::Ethercat(module) => {
                     own("ethercat", "adapter", DEFAULT_ADAPTER, &module.adapter)
                 }
-                Identity::Gpio(line) => {
-                    own("gpio", "chip", DEFAULT_CHIP, &device_file(&line.chip))
-                }
+                Identity::Gpio(line) => own("gpio", "chip", DEFAULT_CHIP, &device_file(&line.chip)),
                 _ => names(devices, device, find),
             }
         };
@@ -168,7 +167,7 @@ impl<'a> Index<'a> {
     }
 }
 
-/// The adapter of an EtherCAT connection that names none.
+/// The adapter of an `EtherCAT` connection that names none.
 const DEFAULT_ADAPTER: &str = "mock";
 /// The chip of a connection to the pins that names none.
 const DEFAULT_CHIP: &str = "/dev/gpiochip0";
@@ -203,9 +202,7 @@ pub(super) fn in_project(canvas: Canvas<'_>) -> Vec<ConfiguredDevice> {
         .iter()
         .flat_map(|computer| &computer.runtimes)
         .flat_map(|runtime| &runtime.connections)
-        .filter(|connection| {
-            !connection.marks.contains(&Mark::Disabled)
-        })
+        .filter(|connection| !connection.marks.contains(&Mark::Disabled))
         .flat_map(devices_of)
         .collect()
 }

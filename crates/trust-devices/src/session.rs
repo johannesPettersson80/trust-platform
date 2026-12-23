@@ -7,6 +7,7 @@
 
 mod runtimes;
 
+pub(crate) use runtimes::fingerprint;
 pub use runtimes::{KnownChip, KnownConnection, KnownRuntime};
 
 use std::collections::HashMap;
@@ -15,6 +16,8 @@ use std::time::{Duration, Instant};
 
 use crate::browse::BrowseCache;
 use crate::gather::{Cache, Gathered};
+use crate::request::{HostFacts, Token};
+use crate::texts::settings as texts;
 use crate::undo::UndoStep;
 use crate::view::types::{DevicesView, OperationDone};
 
@@ -32,12 +35,17 @@ pub struct Session {
     runtimes: Vec<KnownRuntime>,
     /// The chips of the last view that keep settings of their own.
     chips: Vec<KnownChip>,
+    /// The tokens of the projects' own files, with which the panel reaches their runtimes, by
+    /// control endpoint.
+    tokens: Vec<(String, Token)>,
     /// The open project's folder, which the offline browse reads.
     project: Option<PathBuf>,
     /// The browse answers, filled by the background runs.
     browse: BrowseCache,
     /// What the last saved change replaced, which `Undo` puts back (specification 25 §5.9).
     undo: Option<UndoStep>,
+    /// The change that an action on this copy of the session took back.
+    undone: Option<u64>,
 }
 
 /// The slow actions a session started, and the results that a later request delivers.
@@ -61,9 +69,11 @@ impl Session {
             operations: Operations::default(),
             runtimes: Vec::new(),
             chips: Vec::new(),
+            tokens: Vec::new(),
             project: None,
             browse: BrowseCache::default(),
             undo: None,
+            undone: None,
         }
     }
 
@@ -80,6 +90,28 @@ impl Session {
             .map(|runtime| KnownRuntime::of(gathered, runtime))
             .collect();
         self.chips = view.computers.iter().filter_map(KnownChip::of).collect();
+        self.tokens = gathered
+            .targets
+            .iter()
+            .filter_map(|report| {
+                let token = report
+                    .live
+                    .token
+                    .as_ref()
+                    .or(report.target.token.as_ref())?;
+                Some((report.target.endpoint.trim().to_owned(), token.clone()))
+            })
+            .collect();
+    }
+
+    /// What VS Code knows, with the tokens that the panel found in the projects' own files, so that
+    /// each request reaches a runtime with the token with which the panel reads it.
+    pub(crate) fn facts(&self, host: &HostFacts) -> HostFacts {
+        let mut facts = host.clone();
+        for (endpoint, token) in &self.tokens {
+            facts.learn(endpoint, token);
+        }
+        facts
     }
 
     /// The open project's folder, as the last view gathered it: the offline
@@ -165,16 +197,25 @@ impl Session {
             },
             runtimes: self.runtimes.clone(),
             chips: self.chips.clone(),
+            tokens: self.tokens.clone(),
             project: self.project.clone(),
             browse: self.browse.clone(),
             undo: self.undo.clone(),
+            undone: None,
         }
     }
 
     /// Keeps what an action queued on its copy of this session.
     pub(crate) fn absorb_action(&mut self, action: &mut Self) {
         self.operations.done.append(&mut action.operations.done);
-        self.undo = action.undo.take();
+        let number = |undo: &Option<UndoStep>| undo.as_ref().map(UndoStep::number);
+        if number(&self.undo) == action.undone {
+            self.undo = None;
+        }
+        // A slow action can end after a later change was saved: that one stays the last.
+        if number(&action.undo) > number(&self.undo) {
+            self.undo = action.undo.take();
+        }
     }
 
     /// Keeps what a saved change replaced; the change before it can no longer be undone.
@@ -182,9 +223,18 @@ impl Session {
         self.undo = Some(step);
     }
 
-    /// What the last saved change replaced, handed out once.
-    pub(crate) fn take_undo(&mut self) -> Option<UndoStep> {
-        self.undo.take()
+    /// What the saved change with the number `change` replaced, handed out once.
+    ///
+    /// # Errors
+    ///
+    /// Nothing is left to undo, or another change was saved after it.
+    pub(crate) fn take_undo(&mut self, change: Option<u64>) -> Result<UndoStep, &'static str> {
+        let last = self.undo.as_ref().ok_or(texts::NOTHING_TO_UNDO)?.number();
+        if change != Some(last) {
+            return Err(texts::NOT_THE_LAST);
+        }
+        self.undone = change;
+        self.undo.take().ok_or(texts::NOTHING_TO_UNDO)
     }
 
     /// Keeps the result of a finished operation until the next request delivers it.

@@ -219,7 +219,9 @@ fn read_in_turn(waiting: &Mutex<HashMap<String, Turns>>, device: &str) {
     loop {
         let next = {
             let mut waiting = lock(waiting);
-            let next = waiting.get_mut(device).and_then(|turns| turns.0.pop_front());
+            let next = waiting
+                .get_mut(device)
+                .and_then(|turns| turns.0.pop_front());
             if next.is_none() {
                 waiting.remove(device);
             }
@@ -242,16 +244,17 @@ fn fill(nodes: &mut [BrowsedNode], groups: &HashMap<&str, &Answer>) {
             node.below = match answer {
                 None => Below::Reading,
                 Some(Err(reason)) => Below::Refused(reason.clone()),
-                Some(Ok(browsed)) => match &browsed.error {
-                    Some(error) => Below::Refused(error.message.clone()),
-                    None => {
+                Some(Ok(browsed)) => {
+                    if let Some(error) = &browsed.error {
+                        Below::Refused(error.message.clone())
+                    } else {
                         node.children = browsed.tree.clone();
                         for child in &mut node.children {
                             child.move_below(&node.path);
                         }
                         Below::Read
                     }
-                },
+                }
             };
         }
         fill(&mut node.children, groups);

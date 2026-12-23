@@ -1,20 +1,27 @@
 //! `Undo` of a saved change (specification 25 §5.9). The panel keeps the texts of the files that its
 //! last change replaced, for as long as it is open, and puts them back while nobody else has
-//! changed the files since. The texts can hold credentials, so they stay in this process.
+//! changed the files since. The button names the change it takes back, so that one of an earlier
+//! change never touches a later one. The texts can hold credentials, so they stay in this process.
 
-use std::collections::BTreeSet;
+use std::cell::RefCell;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
+use std::fs::{self, File, Permissions};
 use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Mutex, MutexGuard, PoisonError};
 
-use trust_runtime::bundle_builder::device_variables::WITHOUT_DEVICE;
+use serde_json::json;
+use trust_runtime::bundle_builder::device_variables::{own_file, WITHOUT_DEVICE};
 use trust_runtime::control::write_project_files;
 
 use crate::texts::settings as texts;
+use crate::view::types::{Action, Emphasis, Op};
 
 /// The files that a change of a connection can touch: the settings, and the variables that truST
 /// declares in the program for the devices.
-const CONNECTION_FILES: [&str; 12] = [
+const CONNECTION_FILES: [&str; 9] = [
     "runtime.toml",
     "io.toml",
     "ads.toml",
@@ -23,27 +30,67 @@ const CONNECTION_FILES: [&str; 12] = [
     "enip.toml",
     crate::plants::FILE,
     trust_runtime::control::ADS_DECLARATIONS,
+    WITHOUT_DEVICE,
+];
+
+/// Where the clients declare their variables, unless a file of the user has that name.
+const DECLARATIONS: [&str; 3] = [
     trust_runtime::opcua::CLIENT_DECLARATIONS,
     trust_runtime::s7::S7_DECLARATIONS,
     trust_runtime::enip::ENIP_DECLARATIONS,
-    WITHOUT_DEVICE,
 ];
 
 /// Where a project keeps what its `TwinCAT` controllers offered.
 const SNAPSHOTS: &str = "ads/snapshots";
+
+static CHANGES: Mutex<()> = Mutex::new(());
+
+/// The number of the next change.
+static NUMBER: AtomicU64 = AtomicU64::new(1);
+
+thread_local! {
+    /// What the change that this thread makes wrote in the project, kept before the change goes on to
+    /// a runtime. That can take seconds, in which the user can save one of the files.
+    static WRITTEN: RefCell<Option<Texts>> = const { RefCell::new(None) };
+}
+
+/// Keeps what the change of this thread wrote in the connections of `folder`, before a runtime gets it
+/// too.
+pub(crate) fn written(folder: &Path) {
+    WRITTEN.set(Some(Texts::of_connections(folder)));
+}
+
+/// Forgets what an earlier change of this thread wrote.
+pub(crate) fn begin() {
+    WRITTEN.set(None);
+}
+
+/// Waits until nobody else in this process changes files of a project. Whoever changes some holds
+/// this from the reading of what it replaces on: then no change writes over another, and what it
+/// replaced is its own.
+pub fn alone() -> MutexGuard<'static, ()> {
+    CHANGES.lock().unwrap_or_else(PoisonError::into_inner)
+}
 
 /// The texts of files at one moment.
 #[derive(Clone, PartialEq, Eq, Default)]
 pub struct Texts {
     /// Each file with its text, or `None` when it was not there.
     read: Vec<(PathBuf, Option<String>)>,
+    /// Who may read and write each file that was there.
+    rights: BTreeMap<PathBuf, Rights>,
     /// The files that could not be read: what was not read is never written back.
     unread: Vec<PathBuf>,
 }
 
+/// The permissions of a file.
+type Rights = Permissions;
+
 /// What a change replaced, and what it wrote.
 #[derive(Clone, PartialEq, Eq)]
 pub struct UndoStep {
+    /// The change's number in this process; a later change has a greater one.
+    number: u64,
     before: Texts,
     after: Texts,
 }
@@ -70,8 +117,13 @@ impl Texts {
     pub fn read(paths: impl IntoIterator<Item = PathBuf>) -> Self {
         let mut texts = Self::default();
         for path in paths {
-            match std::fs::read_to_string(&path) {
-                Ok(text) => texts.read.push((path, Some(text))),
+            match fs::read_to_string(&path) {
+                Ok(text) => {
+                    if let Ok(file) = fs::metadata(&path) {
+                        texts.rights.insert(path.clone(), file.permissions());
+                    }
+                    texts.read.push((path, Some(text)));
+                }
                 Err(error) if error.kind() == ErrorKind::NotFound => texts.read.push((path, None)),
                 Err(_) => texts.unread.push(path),
             }
@@ -99,7 +151,10 @@ impl Texts {
     /// What changed since these texts were read; `None` when nothing did.
     #[must_use]
     pub fn changed(self) -> Option<UndoStep> {
-        let now = Self::read(self.read.iter().map(|(path, _)| path.clone()));
+        let now = WRITTEN
+            .take()
+            .unwrap_or_else(|| Self::read(self.read.iter().map(|(path, _)| path.clone())));
+        let rights = self.rights;
         let (before, after): (Vec<_>, Vec<_>) = self
             .read
             .into_iter()
@@ -108,13 +163,15 @@ impl Texts {
                 (old != new.1).then(|| ((path, old), new.clone()))
             })
             .unzip();
-        let texts = |read| Self {
+        let texts = |read, rights| Self {
             read,
+            rights,
             unread: Vec::new(),
         };
-        (!before.is_empty()).then_some(UndoStep {
-            before: texts(before),
-            after: texts(after),
+        (!before.is_empty()).then(|| UndoStep {
+            number: NUMBER.fetch_add(1, Ordering::Relaxed),
+            before: texts(before, rights),
+            after: texts(after, BTreeMap::new()),
         })
     }
 }
@@ -126,7 +183,8 @@ fn connection_files(folder: &Path) -> BTreeSet<PathBuf> {
         .iter()
         .map(|name| folder.join(name))
         .collect();
-    let configured = std::fs::read_to_string(folder.join("runtime.toml"))
+    paths.extend(DECLARATIONS.map(|path| folder.join(own_file(folder, path))));
+    let configured = fs::read_to_string(folder.join("runtime.toml"))
         .ok()
         .and_then(|text| text.parse::<toml::Table>().ok());
     if let Some(sections) = configured
@@ -141,7 +199,7 @@ fn connection_files(folder: &Path) -> BTreeSet<PathBuf> {
                 .map(|path| folder.join(path)),
         );
     }
-    let snapshots = std::fs::read_dir(folder.join(SNAPSHOTS));
+    let snapshots = fs::read_dir(folder.join(SNAPSHOTS));
     paths.extend(
         snapshots
             .into_iter()
@@ -153,6 +211,29 @@ fn connection_files(folder: &Path) -> BTreeSet<PathBuf> {
 }
 
 impl UndoStep {
+    /// The change's number.
+    #[must_use]
+    pub fn number(&self) -> u64 {
+        self.number
+    }
+
+    /// The button that takes this change back.
+    #[must_use]
+    pub fn button(&self) -> Action {
+        Action {
+            id: "undo".to_owned(),
+            label: texts::UNDO.to_owned(),
+            enabled: true,
+            reason: None,
+            emphasis: Emphasis::Quiet,
+            confirm: None,
+            op: Op::Rust {
+                action: "project.undo".to_owned(),
+                payload: json!({ "change": self.number }),
+            },
+        }
+    }
+
     /// Puts the earlier texts back.
     ///
     /// # Errors
@@ -160,17 +241,36 @@ impl UndoStep {
     /// One of the files changed after the change that this step undoes, or it could not be
     /// written. Then every file stays as it is.
     pub fn restore(&self) -> Result<(), String> {
-        if Texts::read(self.after.read.iter().map(|(path, _)| path.clone())) != self.after {
+        let now = Texts::read(self.after.read.iter().map(|(path, _)| path.clone()));
+        if now.read != self.after.read || !now.unread.is_empty() {
             return Err(texts::CHANGED_SINCE.to_owned());
         }
-        write_project_files(&self.before.read)
+        let created = self.created_with_their_rights();
+        write_project_files(&self.before.read).inspect_err(|_| {
+            for path in created {
+                let _ = fs::remove_file(path);
+            }
+        })
+    }
+
+    /// The files that the change removed, empty again and with the rights that they had: a file that held
+    /// a password is not readable for everybody when its text is back.
+    fn created_with_their_rights(&self) -> Vec<&PathBuf> {
+        let gone = self.before.read.iter().filter(|(_, text)| text.is_some());
+        gone.filter_map(|(path, _)| {
+            let rights = self.before.rights.get(path)?;
+            fs::create_dir_all(path.parent()?).ok()?;
+            File::create_new(path).ok()?;
+            let _ = fs::set_permissions(path, rights.clone());
+            Some(path)
+        })
+        .collect()
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::fs;
 
     /// A folder with the given files.
     fn project(files: &[(&str, &str)]) -> PathBuf {
@@ -222,7 +322,11 @@ mod tests {
         let declared = trust_runtime::control::ADS_DECLARATIONS;
         let folder = project(&[(declared, "VAR_GLOBAL\nEND_VAR\n")]);
         let before = Texts::of_connections(&folder);
-        fs::write(folder.join(declared), "VAR_GLOBAL\n  level : REAL;\nEND_VAR\n").expect("write");
+        fs::write(
+            folder.join(declared),
+            "VAR_GLOBAL\n  level : REAL;\nEND_VAR\n",
+        )
+        .expect("write");
         fs::write(folder.join("ads.toml"), "# plc\n").expect("write");
         let snapshot = folder.join("ads/snapshots/line1.symbols.json");
         fs::create_dir_all(folder.join("ads/snapshots")).expect("folder");
@@ -251,6 +355,57 @@ mod tests {
         fs::write(folder.join("io.toml"), "[io]\n# saved\n").expect("write");
         let step = before.changed().expect("one file changed");
         fs::write(folder.join("io.toml"), "[io]\n# by hand\n").expect("write");
+
+        assert_eq!(step.restore(), Err(texts::CHANGED_SINCE.to_owned()));
+        assert_eq!(
+            fs::read_to_string(folder.join("io.toml")).expect("read"),
+            "[io]\n# by hand\n"
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_private_file_comes_back_private() {
+        // Specification 25 §5.9. A client file with a password that only its owner reads is removed with
+        // its last connection. An undo that wrote it anew would let everybody on the computer read it.
+        use std::os::unix::fs::PermissionsExt;
+
+        let folder = project(&[("s7.toml", "password = \"EXAMPLE\"\n")]);
+        let file = folder.join("s7.toml");
+        fs::set_permissions(&file, Permissions::from_mode(0o600)).expect("private");
+        let before = Texts::of_connections(&folder);
+        fs::remove_file(&file).expect("the last connection goes");
+
+        before
+            .changed()
+            .expect("one file changed")
+            .restore()
+            .expect("undo");
+
+        assert_eq!(
+            fs::read_to_string(&file).expect("read"),
+            "password = \"EXAMPLE\"\n"
+        );
+        let mode = fs::metadata(&file)
+            .expect("its rights")
+            .permissions()
+            .mode();
+        assert_eq!(mode & 0o777, 0o600);
+    }
+
+    #[test]
+    fn a_save_in_the_editor_during_the_change_stays() {
+        // Specification 25 §5.9. The change went on to a runtime, and meanwhile the user saved the file.
+        // An undo that took that text for its own would throw it away.
+        let folder = project(&[("io.toml", "[io]\n")]);
+        let before = Texts::of_connections(&folder);
+        fs::write(folder.join("io.toml"), "[io]\n# saved\n").expect("write");
+        written(&folder);
+        fs::write(folder.join("io.toml"), "[io]\n# by hand\n").expect("write");
+
+        let step = before
+            .connections_changed(&folder)
+            .expect("one file changed");
 
         assert_eq!(step.restore(), Err(texts::CHANGED_SINCE.to_owned()));
         assert_eq!(

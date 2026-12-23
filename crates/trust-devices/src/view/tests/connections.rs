@@ -2,9 +2,12 @@
 
 use serde_json::{json, Value};
 
+use super::fixtures::host;
 use super::peers::{
-    connection, connector_answer, endpoint_of, peer_view, plain, topology_of, value,
+    connection, connector_answer, endpoint_of, peer, peer_view, plain, topology_of, value, view_of,
+    PEER,
 };
+use crate::request::RunMode;
 use crate::texts::connections::protocol_name;
 use crate::topology::tests::fixtures::fleet_topology;
 use crate::view::types::{DevicesView, Op, Tone, UiOp};
@@ -220,7 +223,7 @@ fn an_opcua_server_without_patterns_publishes_every_variable() {
 /// green server that refuses everybody, and a hint on a server that is off or names a client.
 #[test]
 fn an_ads_server_that_lets_nobody_in_says_so() {
-    let view_of = |enabled: bool, clients: Value, health: &str, runtime_health: &str| {
+    let drawn = |enabled: bool, clients: Value, health: &str, state: &str| {
         let mut ads = server(
             "endpoint:runtime-a:ads_server",
             "ads_server",
@@ -229,11 +232,14 @@ fn an_ads_server_that_lets_nobody_in_says_so() {
             None,
         );
         ads["health"] = json!(health);
-        let mut topology = topology_of(vec![ads], Vec::new(), Vec::new());
-        topology["hosts"][0]["runtimes"][0]["health"] = json!(runtime_health);
-        peer_view(topology, None, plain())
+        let topology = topology_of(vec![ads], Vec::new(), Vec::new());
+        view_of(
+            vec![peer(PEER, state, topology, None)],
+            host(RunMode::Simulate, ""),
+            plain(),
+        )
     };
-    let nobody = view_of(true, json!([]), "connected", "connected");
+    let nobody = drawn(true, json!([]), "connected", "running");
     let shown = connection(&nobody, "ADS server");
     assert_eq!(
         (shown.state.word.as_str(), shown.state.tone, shown.live),
@@ -253,10 +259,10 @@ fn an_ads_server_that_lets_nobody_in_says_so() {
     };
     assert_eq!(
         (item.as_str(), find.as_deref()),
-        ("endpoint:runtime-a:ads_server", Some("clients"))
+        (shown.id.as_str(), Some("clients"))
     );
 
-    let stopped = view_of(true, json!([]), "configured_policy", "stopped");
+    let stopped = drawn(true, json!([]), "configured_policy", "stopped");
     let shown = connection(&stopped, "ADS server");
     assert_eq!(shown.state.word, "Off");
     assert!(shown.inspector.problem.is_some(), "also before it starts");
@@ -266,7 +272,7 @@ fn an_ads_server_that_lets_nobody_in_says_so() {
         (true, named, "connected"),
         (false, json!([]), "not_configured"),
     ] {
-        let view = view_of(enabled, clients, health, "connected");
+        let view = drawn(enabled, clients, health, "running");
         let shown = connection(&view, "ADS server");
         assert_eq!(shown.inspector.problem, None, "{health}");
     }
@@ -458,7 +464,11 @@ fn meter(health: &str, detail: &str) -> DevicesView {
     );
     meter["address"] = json!("10.0.0.5:502");
     meter["params"] = json!({ "address": "10.0.0.5:502", "unit_id": 1 });
-    peer_view(topology_of(vec![meter], Vec::new(), Vec::new()), None, plain())
+    peer_view(
+        topology_of(vec![meter], Vec::new(), Vec::new()),
+        None,
+        plain(),
+    )
 }
 
 /// What the panel of the connection `name` says about its problem: the state, the title, what to
@@ -542,7 +552,11 @@ fn a_plc_tells_its_loss_as_every_device_does() {
         press["address"] = json!("10.0.0.7:102");
         press["params"] = json!({ "name": "press", "host": "10.0.0.7", "slot": 1, "points": [] });
         press["live"] = json!({ "last_error": error, "cause": cause, "check": "its power supply" });
-        let view = peer_view(topology_of(vec![press], Vec::new(), Vec::new()), None, plain());
+        let view = peer_view(
+            topology_of(vec![press], Vec::new(), Vec::new()),
+            None,
+            plain(),
+        );
         told(&view, "press")
     };
     let (state, _, title, text, words) = press(
@@ -581,7 +595,11 @@ fn a_card_shows_an_address_without_its_scheme() {
     boiler["kind"] = json!("client");
     boiler["role"] = json!("client");
     boiler["address"] = json!("opc.tcp://10.0.0.9:4840/");
-    let view = peer_view(topology_of(vec![boiler], Vec::new(), Vec::new()), None, plain());
+    let view = peer_view(
+        topology_of(vec![boiler], Vec::new(), Vec::new()),
+        None,
+        plain(),
+    );
     let card = view
         .computers
         .iter()

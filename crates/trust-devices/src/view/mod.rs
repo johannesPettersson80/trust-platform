@@ -40,6 +40,7 @@ pub(crate) mod states;
 pub(crate) mod status;
 pub(crate) mod story;
 pub mod types;
+mod updating;
 
 use std::path::{Path, PathBuf};
 
@@ -161,9 +162,10 @@ fn render(
         computers: &computers,
     };
     let shelf = found::shelf(canvas, around, &request.view);
-    let search_options = request.view.search_options.then(|| {
-        found::options(canvas, around, &request.host.settings.ads_discovery_ports)
-    });
+    let search_options = request
+        .view
+        .search_options
+        .then(|| found::options(canvas, around, &request.host.settings.ads_discovery_ports));
     let [add, discover] = lifecycle::toolbar_actions();
     DevicesView {
         schema_version: SCHEMA_VERSION,

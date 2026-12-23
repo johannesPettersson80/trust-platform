@@ -117,8 +117,9 @@ pub const UNAVAILABLE: &str = "Status unavailable";
 #[must_use]
 pub fn about(state: &str, runtime: &str) -> Option<String> {
     Some(match state {
-        RUNNING => "It takes the program's command and gives back what a sensor would measure."
-            .to_owned(),
+        RUNNING => {
+            "It takes the program's command and gives back what a sensor would measure.".to_owned()
+        }
         WAITING => "It runs, and its first values are on their way.".to_owned(),
         CONFIGURED => format!("It runs as soon as {runtime} runs the program."),
         DISABLED => "It does not run with the program. Turn it on in its settings.".to_owned(),

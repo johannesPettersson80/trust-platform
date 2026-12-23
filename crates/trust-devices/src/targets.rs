@@ -189,7 +189,10 @@ pub fn panel_targets(
             targets.push(target);
         }
     }
-    let mut covered = BTreeSet::from([primary]);
+    let mut covered = BTreeSet::new();
+    if settings.mode == RunMode::Online {
+        covered.insert(primary);
+    }
     if let Some(simulator) = simulator {
         covered.insert(simulator.endpoint.trim());
     }
@@ -207,7 +210,12 @@ pub fn panel_targets(
     if let Some(own) = own.filter(|own| address::on_this_computer(&own.endpoint)) {
         let endpoint = own.endpoint.trim();
         if !targets.iter().any(|target| target.endpoint == endpoint) {
-            targets.push(Target::at(TargetOrigin::Own, endpoint, token(endpoint), host));
+            targets.push(Target::at(
+                TargetOrigin::Own,
+                endpoint,
+                token(endpoint),
+                host,
+            ));
         }
     }
     targets

@@ -8,8 +8,8 @@ use serde_json::Value;
 
 use super::wire::{self, ConnectorReport};
 use super::{
-    clients, identity, Container, Endpoint, Host, Runtime, RuntimeOrigin, RuntimeReport, Topology,
-    TopologyIssue,
+    clients, identity, Container, Endpoint, Host, HostOrigin, Runtime, RuntimeOrigin,
+    RuntimeReport, Topology, TopologyIssue,
 };
 use crate::texts::graph as texts;
 
@@ -38,11 +38,25 @@ pub(super) fn merge_snapshots(snapshots: &[Topology]) -> Topology {
     for snapshot in snapshots {
         let snapshot = identity::normalize(snapshot);
         merged.schema_version = merged.schema_version.max(snapshot.schema_version);
+        let mut moved = BTreeMap::new();
         for host in snapshot.hosts {
-            merge_host(&mut merged.hosts, host);
+            merge_host(&mut merged.hosts, host, &mut moved);
+        }
+        for link in &mut merged.links {
+            for end in [&mut link.from, &mut link.to] {
+                if let Some(id) = moved.get(end) {
+                    end.clone_from(id);
+                }
+            }
         }
         for link in snapshot.links {
-            if !merged.links.iter().any(|known| known.id == link.id) {
+            // The files name the line of a connection that moved by its new place.
+            let is_moved = |end: &String| moved.values().any(|id| id == end);
+            let known = merged.links.iter().any(|known| {
+                known.id == link.id
+                    || (known.from == link.from && known.to == link.to && is_moved(&link.from))
+            });
+            if !known {
                 merged.links.push(link);
             }
         }
@@ -141,6 +155,7 @@ pub(super) fn answered_snapshot(
         });
     }
     let mut snapshot = decoded.and_then(Result::ok).map(|mut snapshot| {
+        let mut saved = None;
         if let Some(own) = snapshot.own_runtime_mut() {
             own.origin = origin;
             own.control_endpoint = Some(report.endpoint.clone());
@@ -151,8 +166,20 @@ pub(super) fn answered_snapshot(
                     .filter(|stable_id| !stable_id.trim().is_empty())
                     .unwrap_or_else(|| report.endpoint.clone()),
             );
+            saved = own.take_saved();
         }
-        identity::normalize(&snapshot)
+        let Some(saved) = saved else {
+            return identity::normalize(&snapshot);
+        };
+        // What its files got since its start joins it as the project's configuration does.
+        let mut host = Host::drawn("", "", HostOrigin::Reported);
+        host.runtimes.push(saved);
+        let mut files = Topology {
+            hosts: vec![host],
+            ..Topology::default()
+        };
+        join_live_runtime(&mut files, &snapshot);
+        merge_snapshots(&[snapshot, files])
     });
     let own = snapshot
         .as_mut()
@@ -254,19 +281,24 @@ fn targets_match(endpoint: &Endpoint, report: &ConnectorReport) -> bool {
         .any(|candidate| target.contains(candidate) || candidate.contains(target))
 }
 
-fn merge_host(hosts: &mut Vec<Host>, host: Host) {
+/// The new identities of connections that the files of a project know by another name or place than
+/// the program that runs, by their earlier ones.
+type Moved = BTreeMap<String, String>;
+
+fn merge_host(hosts: &mut Vec<Host>, host: Host, moved: &mut Moved) {
     let Some(known) = hosts.iter_mut().find(|candidate| candidate.id == host.id) else {
         hosts.push(host);
         return;
     };
-    merge_runtimes(&mut known.runtimes, host.runtimes);
+    known.silent &= host.silent;
+    merge_runtimes(&mut known.runtimes, host.runtimes, moved);
     for container in host.containers {
         let same = known
             .containers
             .iter_mut()
             .find(|candidate| candidate.id == container.id);
         match same {
-            Some(same) => merge_runtimes(&mut same.runtimes, container.runtimes),
+            Some(same) => merge_runtimes(&mut same.runtimes, container.runtimes, moved),
             None => known.containers.push(container),
         }
     }
@@ -275,7 +307,7 @@ fn merge_host(hosts: &mut Vec<Host>, host: Host) {
 /// Unions runtimes by identity. The project's configured runtime also folds into the live runtime
 /// it describes, so that the live runtime replaces the stopped overlay instead of becoming its
 /// twin.
-fn merge_runtimes(known: &mut Vec<Runtime>, extra: Vec<Runtime>) {
+fn merge_runtimes(known: &mut Vec<Runtime>, extra: Vec<Runtime>, moved: &mut Moved) {
     for runtime in extra {
         let found = known
             .iter()
@@ -286,7 +318,7 @@ fn merge_runtimes(known: &mut Vec<Runtime>, extra: Vec<Runtime>) {
                     .position(|candidate| describes(&runtime, candidate))
             });
         match found {
-            Some(index) => merge_endpoints(&mut known[index], runtime),
+            Some(index) => merge_endpoints(&mut known[index], runtime, moved),
             None => known.push(runtime),
         }
     }
@@ -314,7 +346,7 @@ fn describes(configured: &Runtime, live: &Runtime) -> bool {
 /// configures, so that no live endpoint appears twice. A configured endpoint that a running
 /// runtime does not run yet stays on it and says that a restart applies it; the runtime keeps its
 /// live state.
-fn merge_endpoints(runtime: &mut Runtime, extra: Runtime) {
+fn merge_endpoints(runtime: &mut Runtime, extra: Runtime, moved: &mut Moved) {
     let from_configuration = matches!(
         extra.origin,
         RuntimeOrigin::Configured | RuntimeOrigin::Managed
@@ -327,6 +359,14 @@ fn merge_endpoints(runtime: &mut Runtime, extra: Runtime) {
     for problem in extra.problems {
         if !runtime.problems.contains(&problem) {
             runtime.problems.push(problem);
+        }
+    }
+    if from_configuration {
+        for (index, place) in moved_servers(&runtime.endpoints, &extra.endpoints) {
+            let known = &mut runtime.endpoints[index];
+            if let Some(id) = identity::at_place(&known.id, place).filter(|id| *id != known.id) {
+                moved.insert(std::mem::replace(&mut known.id, id.clone()), id);
+            }
         }
     }
     let mut taken = BTreeSet::new();
@@ -360,7 +400,7 @@ fn merge_endpoints(runtime: &mut Runtime, extra: Runtime) {
             if let Some(id) = identity::connection_key(&endpoint.id)
                 .and_then(|key| identity::renamed(&known.id, key.split_once(':')?.1))
             {
-                known.id = id;
+                moved.insert(std::mem::replace(&mut known.id, id.clone()), id);
             }
             known.name.clone_from(&endpoint.name);
             fill(known, endpoint);
@@ -371,6 +411,60 @@ fn merge_endpoints(runtime: &mut Runtime, extra: Runtime) {
         }
         runtime.endpoints.push(endpoint);
     }
+}
+
+/// The places that the live servers among `known` have in the project's files, whose connections are
+/// `configured`. A client that numbers its servers runs those that it started with, while its file can
+/// have got one before them or lost one. A server is the one with its name and its address, then the one
+/// with its name, then the one at its address. One that the files do not hold any more gets a place after
+/// all of theirs, so that nothing else is taken for it.
+fn moved_servers(known: &[Endpoint], configured: &[Endpoint]) -> Vec<(usize, usize)> {
+    type Rule = fn(&Endpoint, &Endpoint) -> bool;
+    let rules: [Rule; 3] = [
+        |live, saved| live.name == saved.name && live.address == saved.address,
+        |live, saved| live.name == saved.name,
+        |live, saved| live.address == saved.address,
+    ];
+    let mut places = Vec::new();
+    let protocols: BTreeSet<&str> = configured
+        .iter()
+        .map(|endpoint| endpoint.protocol.as_str())
+        .filter(|protocol| clients::is_numbered(protocol))
+        .collect();
+    for protocol in protocols {
+        let mut saved: Vec<(usize, &Endpoint)> = configured
+            .iter()
+            .filter(|endpoint| endpoint.protocol == protocol && endpoint.address.is_some())
+            .filter_map(|endpoint| Some((identity::place(&endpoint.id)?, endpoint)))
+            .collect();
+        let mut live: Vec<usize> = (0..known.len())
+            .filter(|index| known[*index].protocol == protocol && known[*index].address.is_some())
+            .collect();
+        if saved.is_empty() {
+            continue;
+        }
+        let mut free = saved
+            .iter()
+            .map(|(place, _)| place + 1)
+            .max()
+            .unwrap_or_default();
+        for rule in rules {
+            live.retain(|index| {
+                let found = saved
+                    .iter()
+                    .position(|(_, saved)| rule(&known[*index], saved));
+                if let Some(found) = found {
+                    places.push((*index, saved.swap_remove(found).0));
+                }
+                found.is_none()
+            });
+        }
+        for index in live {
+            places.push((index, free));
+            free += 1;
+        }
+    }
+    places
 }
 
 /// Which of the connections `left` of the project's files is which of the live ones `known` under a
@@ -401,10 +495,12 @@ fn renamed_connections(
     }
     configured
         .iter()
-        .filter_map(|(place, left)| match (left.as_slice(), live.get(place)?.as_slice()) {
-            ([left], [known]) => Some((*left, *known)),
-            _ => None,
-        })
+        .filter_map(
+            |(place, left)| match (left.as_slice(), live.get(place)?.as_slice()) {
+                ([left], [known]) => Some((*left, *known)),
+                _ => None,
+            },
+        )
         .collect()
 }
 

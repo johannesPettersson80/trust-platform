@@ -127,9 +127,9 @@ pub fn note(tone: Tone, detail: Option<&str>, name: &str) -> Option<String> {
     matches!(tone, Tone::Error | Tone::Warning).then_some(detail)
 }
 
-/// What several devices of one protocol say together.
+/// What several devices of one protocol say together; `state` is the word that all of them have.
 #[must_use]
-pub fn summary(devices: usize, connected: usize, problems: usize) -> String {
+pub fn summary(devices: usize, connected: usize, problems: usize, state: Option<&str>) -> String {
     let problem = |count: usize| {
         if count == 1 {
             "1 problem".to_owned()
@@ -138,6 +138,7 @@ pub fn summary(devices: usize, connected: usize, problems: usize) -> String {
         }
     };
     match (connected, problems) {
+        (0, 0) if state.is_some() => state.unwrap_or_default().to_owned(),
         (0, 0) if devices == 1 => "1 device".to_owned(),
         (0, 0) => format!("{devices} devices"),
         (_, 0) if connected == devices => format!("{connected} connected"),

@@ -163,7 +163,7 @@
           "kind": "text",
           "value": "1.7.2",
           "options": [],
-          "help": "Expected zenohd version for managed deployments.",
+          "help": "The version of Zenoh that you deploy. The mesh starts only with a 1.7 version.",
           "forget_after_post": false
         },
         {
@@ -173,7 +173,7 @@
           "kind": "object",
           "value": {},
           "options": [],
-          "help": "Optional plugin version pins.",
+          "help": "The Zenoh plugins that you deploy with a router, each with its version. A router needs at least one.",
           "forget_after_post": false
         }
       ]

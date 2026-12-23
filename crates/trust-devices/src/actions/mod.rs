@@ -43,7 +43,7 @@ use crate::session::Session;
 use crate::view::types::{ActReply, FieldError, HostEffect, Notice, PendingAction, Refresh, Tone};
 
 pub use effects::managed_label;
-pub use fleet::{fleet_lifecycle, fleet_logs, Fleet, SystemFleet};
+pub use fleet::{fleet_lifecycle, fleet_logs, Fleet, FleetStep, SystemFleet};
 pub use runtimes::lifecycle_reached;
 
 /// The closed set of actions a view may offer.

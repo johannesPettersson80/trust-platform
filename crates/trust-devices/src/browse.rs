@@ -2,13 +2,13 @@
 //! of an OPC UA server or a `TwinCAT` controller, the channels of an `EtherCAT` bus, and the
 //! program's own variables that a server publishes.
 //!
-//! - [`run`]: finds the device that a request names and reads it, from where the program reaches it.
-//! - [`cache`]: what the devices answered, so that the pane opens at once.
-//! - [`used`]: what the project uses already, which starts ticked.
-//! - [`save`]: what the user ticked and unticked becomes one change of the project.
-//! - [`server`] and [`route`]: a server by its address, its login, and the route to a controller.
+//! - `run`: finds the device that a request names and reads it, from where the program reaches it.
+//! - `cache`: what the devices answered, so that the pane opens at once.
+//! - `used`: what the project uses already, which starts ticked.
+//! - `save`: what the user ticked and unticked becomes one change of the project.
+//! - `server` and `route`: a server by its address, its login, and the route to a controller.
 //!
-//! The pane itself is [`panes::browse`](crate::panes::browse).
+//! The pane itself is `panes::browse`.
 
 mod cache;
 pub(crate) mod port;

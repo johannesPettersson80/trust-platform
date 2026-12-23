@@ -235,7 +235,7 @@ fn a_server_is_a_service_of_its_runtime() {
     let mut server = endpoint("line", "opcua", "OPC UA server", "connected");
     server["role"] = json!("server");
     let view = plant(vec![server]);
-    assert!(branches(&view).is_empty());
+    assert_eq!(branches(&view).len(), 0);
     let runtime = view
         .computers
         .iter()
@@ -307,7 +307,7 @@ fn a_system_that_two_runtimes_use_is_drawn_once() {
         "connected",
         vec![endpoint("packaging", "mqtt", "Plant broker", "connected")],
     );
-    let link = |runtime: &str| {
+    let to_broker = |runtime: &str| {
         json!({
             "id": format!("link:{runtime}:mqtt"), "from": format!("endpoint:{runtime}:mqtt"),
             "to": "shared:mqtt:broker", "protocol": "mqtt", "role": "publish_subscribe",
@@ -323,7 +323,7 @@ fn a_system_that_two_runtimes_use_is_drawn_once() {
     );
     answer["shared"] = json!([{ "id": "shared:mqtt:broker", "kind": "broker",
         "name": "Plant broker", "address": "192.168.10.5:1883", "used_by": ["line", "packaging"] }]);
-    answer["links"] = json!([link("line"), link("packaging")]);
+    answer["links"] = json!([to_broker("line"), to_broker("packaging")]);
     let view = view_of(answer);
     assert!(
         branches(&view).is_empty(),
@@ -376,7 +376,7 @@ fn two_runtimes_that_talk_have_a_line_between_them() {
         "detail": "",
     }]);
     let view = view_of(answer);
-    assert!(branches(&view).is_empty());
+    assert_eq!(branches(&view).len(), 0);
     assert_eq!(view.peers.len(), 1);
     let peer = &view.peers[0];
     let name = |id: &str| {

@@ -598,7 +598,10 @@ fn form_identity_follows_protocol_runtime_and_prefill() {
 #[test]
 fn a_server_is_added_by_its_address() {
     let catalog = catalog();
-    for (protocol, example) in [("opcua_client", "192.168.0.10:4840"), ("ads", "192.168.0.10")] {
+    for (protocol, example) in [
+        ("opcua_client", "192.168.0.10:4840"),
+        ("ads", "192.168.0.10"),
+    ] {
         let form = new_form(&catalog, protocol, true);
         assert_eq!(ids(&form, 0), ["address"], "{protocol}");
         let address = field(&form, "address");

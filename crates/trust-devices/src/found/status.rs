@@ -4,7 +4,9 @@
 
 use serde_json::Value;
 use trust_runtime::search::compare::read_status;
-use trust_runtime::search::{FoundDevice, SearchState, SearchStatus, SourceId, SourceProgress, SourceState};
+use trust_runtime::search::{
+    FoundDevice, SearchState, SearchStatus, SourceId, SourceProgress, SourceState,
+};
 
 /// How a search stands.
 #[derive(Debug, Clone)]
@@ -55,14 +57,23 @@ impl Status {
     #[must_use]
     pub(crate) fn read(answer: &Value) -> Self {
         let (_, mut devices) = read_status(answer);
-        let listed = |key: &str| answer[key].as_array().map(Vec::as_slice).unwrap_or_default();
+        let listed = |key: &str| {
+            answer[key]
+                .as_array()
+                .map(Vec::as_slice)
+                .unwrap_or_default()
+        };
         let sources: Vec<SourceProgress> = listed("sources").iter().filter_map(source).collect();
         let finds: usize = listed("devices")
             .iter()
             .map(|device| device["finds"].as_array().map_or(0, Vec::len))
             .sum();
         let unknown = sources.len() < listed("sources").len()
-            || devices.iter().map(|device| device.finds.len()).sum::<usize>() < finds;
+            || devices
+                .iter()
+                .map(|device| device.finds.len())
+                .sum::<usize>()
+                < finds;
         devices.retain(|device| !device.finds.is_empty());
         Self {
             state: match answer["state"].as_str() {

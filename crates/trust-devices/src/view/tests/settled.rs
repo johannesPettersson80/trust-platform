@@ -154,6 +154,24 @@ fn a_lost_run_target_keeps_its_devices_and_claims_nothing() {
             "{network}"
         );
         assert_eq!(view.summary.running, 0, "{network}");
+        let computer = view
+            .computers
+            .iter()
+            .find(|computer| {
+                computer
+                    .runtimes
+                    .iter()
+                    .any(|runtime| runtime.name == "Line PLC")
+            })
+            .expect("the computer of the PLC");
+        assert_eq!(
+            (
+                computer.reachability.word.as_str(),
+                computer.reachability.tone
+            ),
+            ("Not reachable", Tone::Warning),
+            "{network}: what it said before is no contact now"
+        );
         assert_eq!(
             view.issues.groups.len(),
             1,
@@ -426,7 +444,12 @@ fn a_service_that_the_simulator_leaves_out_says_what_runs_it() {
     let service = |runtime: &str| endpoint(runtime, "opcua", "OPC UA server", "configured_policy");
     let mut configured = configured_project();
     configured["hosts"][0]["runtimes"][0]["endpoints"] = json!([service("RESOURCE")]);
-    let mut answer = runtime("RESOURCE", "RESOURCE", "connected", vec![service("RESOURCE")]);
+    let mut answer = runtime(
+        "RESOURCE",
+        "RESOURCE",
+        "connected",
+        vec![service("RESOURCE")],
+    );
     answer["control_endpoint"] = json!(SIMULATOR);
     let simulator = answered(
         TargetOrigin::Simulator,

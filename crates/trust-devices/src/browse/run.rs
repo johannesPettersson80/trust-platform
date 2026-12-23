@@ -1,7 +1,7 @@
 //! Reading what a device offers (specification 25 §5.4 and §11.2). This module holds the I/O: it
 //! finds the runtime and the device that the request names in what the session last showed, asks
 //! from where the program will reach the device, and returns typed facts. The labels and the
-//! decisions are in [`panes::browse`](crate::panes::browse).
+//! decisions are in `panes::browse`.
 
 use std::path::{Path, PathBuf};
 use std::time::Duration;
@@ -99,7 +99,9 @@ impl BrowsedNode {
     /// variable can hold variables itself, and an object without any is no variable.
     pub(crate) fn is_entry(&self, kind: BrowseKind) -> bool {
         if kind == BrowseKind::Nodes {
-            self.data_type.as_deref().is_some_and(|kind| kind != "object")
+            self.data_type
+                .as_deref()
+                .is_some_and(|kind| kind != "object")
         } else {
             self.children.is_empty()
         }
@@ -160,7 +162,10 @@ impl Browsed {
     /// accept truST's certificate.
     fn keeps_out(&self) -> bool {
         self.error.as_ref().is_some_and(|error| {
-            matches!(error.code.as_str(), "client_cert_refused" | "endpoint_unreachable")
+            matches!(
+                error.code.as_str(),
+                "client_cert_refused" | "endpoint_unreachable"
+            )
         })
     }
 }
@@ -273,6 +278,20 @@ pub(crate) struct Run {
     token: Option<Token>,
 }
 
+/// The connections of `runtime` to the controller that `params` reach: one for each of its ports.
+fn to_controller(
+    runtime: &KnownRuntime,
+    protocol: &str,
+    params: &Map<String, Value>,
+) -> Vec<KnownConnection> {
+    runtime
+        .connections
+        .iter()
+        .filter(|other| other.protocol == protocol && twincat::same_device(&other.params, params))
+        .cloned()
+        .collect()
+}
+
 /// Finds the device that `request` names in what the session last showed, and what one browse of it
 /// needs.
 ///
@@ -337,14 +356,7 @@ pub(crate) fn resolve(
     };
     let device = device_of(source.connection().or(source.found()), runtime, capability);
     let connections = match runtime {
-        Some(runtime) if tags => runtime
-            .connections
-            .iter()
-            .filter(|other| {
-                other.protocol == protocol && twincat::same_device(&other.params, &params)
-            })
-            .cloned()
-            .collect(),
+        Some(runtime) if tags => to_controller(runtime, &protocol, &params),
         _ => named.cloned().into_iter().collect(),
     };
     let of_program = matches!(capability.kind, BrowseKind::Nodes | BrowseKind::AdsTags);

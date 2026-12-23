@@ -6,9 +6,7 @@ use serde_json::{json, Value};
 use super::{read_again, Browse, PANE};
 use crate::browse::{route, server, twincat, BrowsedError};
 use crate::texts::browse as texts;
-use crate::view::types::{
-    Action, Emphasis, ErrorBox, HostEffect, LoginField, Op, RouteHelp, UiOp,
-};
+use crate::view::types::{Action, Emphasis, ErrorBox, HostEffect, LoginField, Op, RouteHelp, UiOp};
 
 /// Nobody could be asked, or the answer made no sense.
 pub(super) fn failed(data: &Browse<'_>, port: u16, message: &str) -> ErrorBox {
@@ -146,12 +144,14 @@ fn followed(data: &Browse<'_>, port: u16, id: &str, label: &str, first: Op) -> A
 /// A controller that does not know this computer: its administrator signs in once and the route is
 /// there, or takes the files that create it.
 pub(super) fn route(data: &Browse<'_>, port: u16, plan: Option<&Value>) -> RouteHelp {
-    let part = |key: &str| plan.and_then(|plan| plan.get(key));
+    let said = |key: &str| plan.and_then(|plan| plan.get(key));
     let create = (|| {
         let runtime = data.resolved.runtime.as_ref()?;
-        let name = part("route_name")?.as_str().filter(|name| !name.is_empty())?;
-        let target = part("target").filter(|part| part.is_object())?;
-        let local = part("local").filter(|part| part.is_object())?;
+        let name = said("route_name")?
+            .as_str()
+            .filter(|name| !name.is_empty())?;
+        let target = said("target").filter(|part| part.is_object())?;
+        let local = said("local").filter(|part| part.is_object())?;
         let first = Op::Rust {
             action: "ads.route_add".to_owned(),
             payload: json!({
@@ -184,7 +184,7 @@ pub(super) fn route(data: &Browse<'_>, port: u16, plan: Option<&Value>) -> Route
             .unwrap_or_default(),
         create,
         by_hand: texts::ROUTE_BY_HAND.to_owned(),
-        files: part("artifacts")
+        files: said("artifacts")
             .and_then(Value::as_array)
             .into_iter()
             .flatten()

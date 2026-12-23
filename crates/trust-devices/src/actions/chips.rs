@@ -6,7 +6,7 @@ use trust_runtime::config::validate_device_settings;
 
 use super::{payload_text, typed};
 use crate::chip;
-use crate::request::{ActRequest, ChipInstall};
+use crate::request::{ActRequest, ChipInstall, HostFacts};
 use crate::session::Session;
 use crate::texts::chips as texts;
 use crate::texts::settings::NOT_SHOWN;
@@ -34,6 +34,14 @@ pub(crate) fn install(request: &ActRequest) -> ActReply {
         folder: typed(request, "folder"),
         reset: request.values.get("reset") == Some(&Value::Bool(true)),
     };
+    if chip.port.is_none() && request.values.contains_key("port") {
+        return super::field_error(&pane, "port", texts::PORT_MISSING);
+    }
+    if let Some(updates) = request.op.payload.get("updates")
+        && let Err(reason) = is_on_the_cable(updates, chip.port.as_deref(), &request.host)
+    {
+        return super::error(&pane, &reason);
+    }
     let password = exactly("password");
     if let Some((field, reason)) = wrong(&chip, password.as_deref()) {
         return super::field_error(&pane, field, reason);
@@ -46,12 +54,28 @@ pub(crate) fn install(request: &ActRequest) -> ActReply {
     super::reply(true, None, effects, true, Refresh::Now)
 }
 
+/// Whether the chip at `port` is the one that `updates` names: the canvas reaches that one over its
+/// network, and any chip can be on the cable.
+fn is_on_the_cable(updates: &Value, port: Option<&str>, host: &HostFacts) -> Result<(), String> {
+    let said = |key: &str| updates[key].as_str().unwrap_or_default();
+    let name = said("name");
+    let port = port.ok_or_else(|| texts::connect_first(name))?;
+    match chip::is_the_one(
+        &format!("serial://{port}"),
+        said("id"),
+        said("endpoint"),
+        host,
+    ) {
+        Ok(true) => Ok(()),
+        Ok(false) => Err(texts::another_chip(name)),
+        Err(_) => Err(texts::says_nothing(name)),
+    }
+}
+
 /// The field that the chip would refuse, and why.
 fn wrong(chip: &ChipInstall, password: Option<&str>) -> Option<(&'static str, &'static str)> {
     let takes = |settings: Value| validate_device_settings(&settings).is_ok();
-    let network = |ssid: &str, password: &str| {
-        json!({ "network": { "wifi": { "ssid": ssid, "password": password } } })
-    };
+    let network = |ssid: &str, password: &str| json!({ "network": { "wifi": { "ssid": ssid, "password": password } } });
     if let Some(name) = &chip.name
         && !takes(json!({ "device": { "name": name } }))
     {

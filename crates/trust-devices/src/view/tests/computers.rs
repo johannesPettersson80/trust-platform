@@ -140,7 +140,7 @@ fn a_silent_computer_is_headed_by_what_is_known_of_it() {
     // session or identify the controller's platform.
     assert_eq!(refused.reachability.word, "Login required");
     assert!(!refused.reachability.live);
-    assert_eq!(unreachable.reachability.word, "Unreachable");
+    assert_eq!(unreachable.reachability.word, "Not reachable");
     assert_eq!(refused.platform, None);
     assert_eq!(unreachable.platform, None);
     let this_computer: Vec<&str> = view

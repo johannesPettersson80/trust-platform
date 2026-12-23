@@ -39,7 +39,7 @@
   "buttons": [
     {
       "id": "add_runtime",
-      "label": "Connect",
+      "label": "Add",
       "enabled": true,
       "emphasis": "primary",
       "op": {

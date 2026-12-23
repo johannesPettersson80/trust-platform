@@ -4,8 +4,8 @@
 //! device names unique, and two targets of one name are each followed by where they run, so that
 //! they can be told apart.
 
-use crate::texts::graph as texts;
 use crate::address;
+use crate::texts::graph as texts;
 
 /// The name that Devices & Connections gives the runtime at `endpoint`, among `names`, the runtimes
 /// its open panels show by control endpoint (`DevicesEngine::runtime_names`).

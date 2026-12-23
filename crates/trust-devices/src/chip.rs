@@ -25,8 +25,12 @@ const CREDENTIALS: [(&str, &str, &str); 2] = [
 /// The settings of a chip, as the user sees them.
 #[derive(Debug, Clone, PartialEq)]
 pub struct ChipSettings {
+    /// Which chip it is.
+    pub runtime_id: String,
     /// Whether its program is stopped, so that a save need not stop it.
     pub stopped: bool,
+    /// The number of the settings, which tells a new password from the earlier one.
+    pub sequence: Option<u64>,
     /// The settings without what is empty; a credential is the marker of one.
     pub values: Value,
 }
@@ -37,9 +41,15 @@ pub struct ChipSettings {
 ///
 /// The chip does not answer, or keeps no settings.
 pub fn read(endpoint: &str, host: &HostFacts) -> Result<ChipSettings, String> {
-    let stored = device::read(&mut connect(endpoint, host)?).map_err(refusal)?;
+    read_with(&mut connect(endpoint, host)?)
+}
+
+fn read_with(client: &mut ControlClient) -> Result<ChipSettings, String> {
+    let stored = device::read(client).map_err(refusal)?;
     Ok(ChipSettings {
+        runtime_id: stored.runtime_id,
         stopped: stored.stopped,
+        sequence: stored.sequence,
         values: shown(stored.settings),
     })
 }
@@ -49,26 +59,30 @@ pub fn read(endpoint: &str, host: &HostFacts) -> Result<ChipSettings, String> {
 pub enum Refusal {
     /// The reader's words, which name the setting by its key.
     Reader(String),
-    /// The chip has only the password of its current network: what to do about it.
-    PasswordMissing(String),
+    /// A credential that cannot be stored this way: its setting's key, and what to do about it.
+    Credential(&'static str, String),
 }
 
 /// The setting that holds the password of the Wi-Fi network.
-pub const PASSWORD: &str = "network.wifi.password";
+const PASSWORD: &str = "network.wifi.password";
+/// The setting that holds the token of the control connection.
+const CONTROL_TOKEN: &str = "control.token";
 
-/// Whether the chip takes `values` in the place of `stored`.
+/// Whether the chip at `endpoint` takes `values` in the place of `stored`. A chip has no encrypted
+/// connection, so a new credential goes to it over the cable only (specification 25 §5.9).
 ///
 /// # Errors
 ///
 /// The first setting that is wrong.
-pub fn check(values: &Value, stored: &ChipSettings) -> Result<(), Refusal> {
+pub fn check(endpoint: &str, values: &Value, stored: &ChipSettings) -> Result<(), Refusal> {
     let network = |values: &Value| values.pointer("/network/wifi/ssid").cloned();
     let kept = values.pointer("/network/wifi/password") == Some(&json!(SECRET_MARKER));
     if kept && network(values) != network(&stored.values) {
         let name = network(values).unwrap_or_default();
-        return Err(Refusal::PasswordMissing(texts::password_of_another_network(
-            name.as_str().unwrap_or_default(),
-        )));
+        return Err(Refusal::Credential(
+            PASSWORD,
+            texts::password_of_another_network(name.as_str().unwrap_or_default()),
+        ));
     }
     // A credential that the chip keeps passed this check when it was stored.
     let mut checked = values.clone();
@@ -79,23 +93,73 @@ pub fn check(values: &Value, stored: &ChipSettings) -> Result<(), Refusal> {
             section.remove(key);
         }
     }
-    validate_device_settings(&checked).map_err(Refusal::Reader)
+    validate_device_settings(&checked).map_err(Refusal::Reader)?;
+    let typed = |(section, key, _): (&str, &str, &str)| {
+        let credential = checked
+            .pointer(section)
+            .and_then(|section| section[key].as_str());
+        credential.is_some_and(|text| !text.is_empty())
+    };
+    if write::travels_open(endpoint) {
+        for (credential, setting) in CREDENTIALS.into_iter().zip([PASSWORD, CONTROL_TOKEN]) {
+            if typed(credential) {
+                return Err(Refusal::Credential(
+                    setting,
+                    texts::NEEDS_THE_CABLE.to_owned(),
+                ));
+            }
+        }
+    }
+    Ok(())
 }
 
-/// Stores `values` in the chip. A program that runs stops for it, and starts again with the chip,
-/// which uses the settings from then on; a chip whose program is stopped uses them once it restarts.
+/// Stores `values` in the chip whose settings were `stored`, and gives the settings that it has then. A
+/// program that runs stops for it, and starts again with the chip, which uses the settings from then
+/// on; a chip whose program is stopped uses them once it restarts.
 ///
 /// # Errors
 ///
-/// The chip does not answer or refuses the settings.
-pub fn save(endpoint: &str, host: &HostFacts, values: &Value, stopped: bool) -> Result<(), String> {
+/// The chip does not answer or refuses the settings, another chip answers by now, or its settings or its
+/// program's state changed. Then nothing is stored and nothing stops.
+pub fn save(
+    endpoint: &str,
+    host: &HostFacts,
+    values: &Value,
+    stored: &ChipSettings,
+) -> Result<ChipSettings, String> {
     let mut client = connect(endpoint, host)?;
-    let settings = sent(values.clone());
-    if stopped {
-        device::store(&mut client, &settings).map_err(refusal)
-    } else {
-        device::store_and_restart(&mut client, &settings).map_err(refusal)
+    if read_with(&mut client)? != *stored {
+        return Err(texts::CHANGED_MEANWHILE.to_owned());
     }
+    let settings = sent(values.clone());
+    let sequence = if stored.stopped {
+        device::store(&mut client, &settings)
+    } else {
+        device::store_and_restart(&mut client, &settings)
+    };
+    Ok(ChipSettings {
+        sequence: sequence.map_err(refusal)?,
+        values: without_credentials(values.clone()),
+        ..stored.clone()
+    })
+}
+
+/// Whether the chip on the cable at the serial `port` is the one with the identity `runtime_id`, whose
+/// runtime is known at `endpoint`: a chip has one token for all its connections.
+///
+/// # Errors
+///
+/// The chip on the cable does not say which one it is.
+pub(crate) fn is_the_one(
+    port: &str,
+    runtime_id: &str,
+    endpoint: &str,
+    host: &HostFacts,
+) -> Result<bool, String> {
+    let token = host.token(endpoint).map(Token::secret);
+    let mut client = write::connect_with_token(port, token, REPLY_WAIT)?;
+    let status = client.request("status", None).map_err(write::error_text)?;
+    Ok(status["runtime_id"] == runtime_id)
 }
 
 /// Restarts the chip at `endpoint`, whose program is stopped.
@@ -104,7 +168,11 @@ pub(crate) fn restart(endpoint: &str, host: &HostFacts) -> Result<(), String> {
 }
 
 fn connect(endpoint: &str, host: &HostFacts) -> Result<ControlClient, String> {
-    write::connect_with_token(endpoint, host.token(endpoint).map(Token::secret), REPLY_WAIT)
+    write::connect_with_token(
+        endpoint,
+        host.token(endpoint).map(Token::secret),
+        REPLY_WAIT,
+    )
 }
 
 fn refusal(error: ControlError) -> String {
@@ -136,15 +204,13 @@ fn shown(mut settings: Value) -> Value {
 }
 
 /// `values` with the marker in the place of every credential, as the chip reports them from now on.
-#[must_use]
-pub fn without_credentials(mut values: Value) -> Value {
+fn without_credentials(mut values: Value) -> Value {
     for (section, key, _) in CREDENTIALS {
         if let Some(section) = values.pointer_mut(section).and_then(Value::as_object_mut)
             && let Some(credential) = section.get_mut(key)
+            && credential.as_str().is_some_and(|text| !text.is_empty())
         {
-            if credential.as_str().is_some_and(|text| !text.is_empty()) {
-                *credential = json!(SECRET_MARKER);
-            }
+            *credential = json!(SECRET_MARKER);
         }
     }
     without_empty(values)

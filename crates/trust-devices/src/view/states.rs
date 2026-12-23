@@ -117,11 +117,13 @@ pub(crate) fn connection(reported: Reported<'_>) -> Pill {
         },
         "error" => Pill {
             tone: Tone::Error,
-            ..quiet(if reported.lost || loses_its_connection(reported.protocol) {
-                texts::NO_CONNECTION
-            } else {
-                texts::FAULT
-            })
+            ..quiet(
+                if reported.lost || loses_its_connection(reported.protocol) {
+                    texts::NO_CONNECTION
+                } else {
+                    texts::FAULT
+                },
+            )
         },
         "runtime_unreachable" => quiet(texts::RUNTIME_NOT_REACHABLE),
         "auth_failed" => Pill {

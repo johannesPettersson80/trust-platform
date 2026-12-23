@@ -5,12 +5,12 @@
 use std::path::{Component, Path, PathBuf};
 
 use serde_json::{json, Value};
-use sha2::{Digest, Sha256};
 use trust_runtime::config::{edit_project_lists, fleet_manifest};
 use trust_runtime::security::SECRET_MARKER;
 
 use super::super::FILES;
 use super::fields::{self, Field};
+use super::revision::Revision;
 use super::{Change, Problem};
 use trust_devices::words;
 
@@ -127,13 +127,12 @@ impl Document {
         fields::fields(&self.schema, &self.values)
     }
 
-    /// Adds what identifies its text to `hash`, so that a save refuses a text that is no longer the
-    /// one that the user saw.
-    pub(super) fn identify(&self, hash: &mut Sha256) {
-        hash.update(self.path.as_os_str().as_encoded_bytes());
-        hash.update([0, u8::from(self.stored.is_some())]);
-        hash.update(self.stored.as_deref().unwrap_or_default());
-        hash.update([0]);
+    /// Adds it to `revision`, so that a save refuses a text that is no longer the one that the user saw.
+    pub(super) fn identify(&self, revision: &mut Revision) {
+        let mut text = vec![u8::from(self.stored.is_some())];
+        text.extend(self.stored.as_deref().unwrap_or_default().bytes());
+        let file = self.path.as_os_str().as_encoded_bytes();
+        revision.add(self.name, file, &text, &self.values);
     }
 
     /// Makes `changes` in its values. Nothing is written.

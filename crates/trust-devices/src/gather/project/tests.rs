@@ -73,7 +73,10 @@ fn a_managed_runtime_is_no_project_of_its_own() {
     assert_eq!(list(std::slice::from_ref(&plant.path)), own);
     // Its folder opened by itself is a project.
     let line = plant.join("line1");
-    assert_eq!(list(std::slice::from_ref(&line)), std::slice::from_ref(&line));
+    assert_eq!(
+        list(std::slice::from_ref(&line)),
+        std::slice::from_ref(&line)
+    );
 }
 
 #[test]

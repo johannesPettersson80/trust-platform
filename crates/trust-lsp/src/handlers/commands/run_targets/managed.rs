@@ -31,7 +31,9 @@ use std::path::{Path, PathBuf};
 use serde::de::{Deserializer, MapAccess, Visitor};
 use serde::Deserialize;
 use serde_json::{json, Value};
-use trust_devices::actions::{fleet_lifecycle, fleet_logs, lifecycle_reached, managed_label};
+use trust_devices::actions::{
+    fleet_lifecycle, fleet_logs, lifecycle_reached, managed_label, FleetStep,
+};
 use trust_devices::engine::DevicesEngine;
 use trust_devices::topology::ManagedState;
 use trust_runtime::config::fleet_manifest::{
@@ -133,7 +135,9 @@ fn first_error(check: &Value) -> Option<FleetStartFailure> {
         .iter()
         .find(|issue| issue["severity"] == "error")?;
     let reason = non_blank(error["message"].as_str())?;
-    let line = error["line"].as_u64().and_then(|line| u32::try_from(line).ok());
+    let line = error["line"]
+        .as_u64()
+        .and_then(|line| u32::try_from(line).ok());
     let place = error["file"].as_str().zip(line);
     Some(FleetStartFailure {
         place: place.map(|(file, line)| SourcePlace {
@@ -248,13 +252,14 @@ fn project_path(fleet_root: &Path, path: &str) -> Option<String> {
     Some(runtime_project_path(fleet_root, path).display().to_string())
 }
 
-/// Starts, stops or restarts the runtime, and what that reached. One that did not stop is not
-/// started a second time. Why a start failed stays with the runtime's card in Devices &
+/// Starts, stops or restarts the runtime, and what that reached. A restart keeps the RETAIN values
+/// that the runtime saves, and one that did not stop is not started a second time. Why a start failed stays with the runtime's card in Devices &
 /// Connections.
 fn lifecycle(devices: &DevicesEngine, args: &RuntimeArgs) -> Result<Value, String> {
-    let run = |start: bool| {
+    let run = |step: FleetStep| {
+        let start = step != FleetStep::Stop;
         let (mut answer, failure) =
-            match fleet_lifecycle(&args.runtime, &args.fleet_root, start, &args.name) {
+            match fleet_lifecycle(&args.runtime, &args.fleet_root, step, &args.name) {
                 Ok(response) => (
                     outcome(start, &args.fleet_root, &response),
                     FleetStartFailure::deserialize(&response["failure"]).ok(),
@@ -269,12 +274,12 @@ fn lifecycle(devices: &DevicesEngine, args: &RuntimeArgs) -> Result<Value, Strin
         answer
     };
     match args.lifecycle.as_str() {
-        "start" => Ok(run(true)),
-        "stop" => Ok(run(false)),
+        "start" => Ok(run(FleetStep::Start)),
+        "stop" => Ok(run(FleetStep::Stop)),
         "restart" => {
-            let stopped = run(false);
+            let stopped = run(FleetStep::Stop);
             Ok(if stopped["success"] == json!(true) {
-                run(true)
+                run(FleetStep::StartAgain)
             } else {
                 stopped
             })

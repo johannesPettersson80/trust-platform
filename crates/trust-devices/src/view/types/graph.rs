@@ -7,7 +7,6 @@ use std::path::PathBuf;
 
 use serde::Serialize;
 use serde_json::Value;
-use trust_runtime::fleet_topology::FleetProblem;
 
 use super::{
     Action, AddDialog, Branch, HoverCard, ItemId, Look, Notice, PeerWire, Pill, SearchOptions,
@@ -441,10 +440,9 @@ pub struct Runtime {
     /// the view's JSON.
     #[serde(skip)]
     pub runs_copy: bool,
-    /// The mistakes of its project's files that belong to no single device. Not part of the view's
-    /// JSON.
-    #[serde(skip)]
-    pub problems: Vec<FleetProblem>,
+    /// Which file of its project has a mistake that belongs to no single device.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub mistake: Option<String>,
     /// Whether its program still runs a device that its files do not hold any more.
     #[serde(skip)]
     pub restart_to_apply: bool,

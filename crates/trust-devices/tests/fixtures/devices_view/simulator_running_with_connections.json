@@ -607,6 +607,11 @@
                 "label": "Restart",
                 "enabled": true,
                 "emphasis": "secondary",
+                "confirm": {
+                  "text": "Restart the Simulator? Its program stops, then the saved project starts from the beginning. Every variable gets its initial value.",
+                  "confirm": "Restart",
+                  "cancel": "Cancel"
+                },
                 "op": {
                   "kind": "host",
                   "effect": {
@@ -957,7 +962,7 @@
           "protocol": "runtime.connect",
           "title": "Runtime you already have",
           "badge": "Computer",
-          "purpose": "Connect to it by its address.",
+          "purpose": "Shows it here by its address.",
           "action": {
             "id": "runtime.connect",
             "label": "Runtime you already have",

@@ -95,7 +95,7 @@
           "kind": "boolean",
           "value": false,
           "options": [],
-          "help": "Encrypts the connection with TLS. The broker must offer it, most often at port 8883.",
+          "help": "Encrypts the connection with TLS. The broker must offer it, most often at port 8883, and its CA certificate is needed.",
           "forget_after_post": false
         },
         {
@@ -177,7 +177,7 @@
           "kind": "text",
           "value": "",
           "options": [],
-          "help": "The file that proves who the broker is. Left empty, the certificates of the computer do.",
+          "help": "The PEM file that proves who the broker is. Needed for Encrypt. A relative path starts in the project folder.",
           "forget_after_post": false
         },
         {

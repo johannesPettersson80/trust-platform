@@ -22,7 +22,10 @@ const RECIPES: &str = "tls://127.0.0.1:19901";
 pub(super) fn computers_of_the_user() -> DevicesView {
     let kept = |address: &str, name: &str, runtimes: &[&str]| KeptComputer {
         name: name.to_owned(),
-        runtimes: runtimes.iter().map(|&endpoint| endpoint.to_owned()).collect(),
+        runtimes: runtimes
+            .iter()
+            .map(|&endpoint| endpoint.to_owned())
+            .collect(),
         ..KeptComputer::at(address).expect("an address")
     };
     let computers = vec![

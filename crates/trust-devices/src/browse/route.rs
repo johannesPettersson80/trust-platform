@@ -45,11 +45,8 @@ pub(crate) fn add(session: &Session, request: &ActRequest) -> ActReply {
         Some(Asker::Here(_)) => {
             route(request, &login, "trusted_same_host").and_then(offline_ads_route_add_json)
         }
-        Some(Asker::Runtime(endpoint)) => {
-            route(request, &login, credential_channel(&endpoint)).and_then(|route| {
-                write::send_control(request, &endpoint, "ads.route_add", &route)
-            })
-        }
+        Some(Asker::Runtime(endpoint)) => route(request, &login, credential_channel(&endpoint))
+            .and_then(|route| write::send_control(request, &endpoint, "ads.route_add", &route)),
     };
     match answer {
         Ok(_) => actions::reply(

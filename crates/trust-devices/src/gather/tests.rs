@@ -232,7 +232,7 @@ fn unanswered_target_is_status_unavailable_never_stopped() {
 fn simulate_mode_does_not_probe_the_primary() {
     let listener = TcpListener::bind("127.0.0.1:0").expect("bind a local port");
     let endpoint = format!("tcp://{}", listener.local_addr().expect("local address"));
-    let host = host(RunMode::Simulate, &endpoint, &[endpoint.as_str()]);
+    let host = host(RunMode::Simulate, &endpoint, &[]);
 
     let gathered = gather(
         &view(host, GatherMode::Now),

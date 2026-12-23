@@ -8,11 +8,47 @@ pub fn install_on(chip: &str) -> String {
 }
 /// What installing does.
 pub const PURPOSE: &str = "Connect the chip to this computer with a USB cable. truST replaces the \
-    firmware that is on it. A truST program and settings that it already has stay.";
+    firmware that is on it. Settings that the chip already has from truST stay.";
+/// The title of the form that updates the chip that the canvas calls `name`.
+#[must_use]
+pub fn update(name: &str) -> String {
+    format!("Update truST on {name}")
+}
+/// What updating does.
+#[must_use]
+pub fn update_purpose(name: &str) -> String {
+    format!(
+        "Connect {name} to this computer with a USB cable. truST replaces its firmware, and its \
+         program stops. Its settings stay. Download your program again afterwards."
+    )
+}
+/// The update of the chip `name`, which no cable connects to this computer.
+#[must_use]
+pub fn connect_first(name: &str) -> String {
+    format!("Connect {name} to this computer with a USB cable that carries data, then try again.")
+}
+/// The chip on the cable is another one than `name`.
+#[must_use]
+pub fn another_chip(name: &str) -> String {
+    format!("The chip on the USB cable is another one. Connect {name} instead, then try again.")
+}
+/// The chip on the cable says nothing, so it could be another one than `name`.
+#[must_use]
+pub fn says_nothing(name: &str) -> String {
+    format!(
+        "The chip on the USB cable does not say whether it is {name}. Press its RESET button, wait \
+         a few seconds, then try again."
+    )
+}
 /// Which of two chips.
 pub const PORT: &str = "Which chip";
+/// What stands there before the user chose one.
+pub const CHOOSE_CHIP: &str = "Choose the chip";
+/// The refusal of an installation without that choice.
+pub const PORT_MISSING: &str = "Choose which chip gets this truST.";
 /// Its help.
-pub const PORT_HELP: &str = "More than one chip is connected. Unplug the others if you are not sure.";
+pub const PORT_HELP: &str =
+    "More than one chip is connected. Unplug the others if you are not sure.";
 /// The chip's name.
 pub const NAME: &str = "Name";
 /// Its example.
@@ -39,7 +75,8 @@ pub const WIFI_PASSWORD_WRONG: &str = "A Wi-Fi password has 8 to 63 characters."
 /// A chip that starts new.
 pub const RESET: &str = "Forget what the chip has stored";
 /// Its help.
-pub const RESET_HELP: &str = "Its settings, its access token and its pairings. Use it when the token \
+pub const RESET_HELP: &str =
+    "Its settings, its access token and its pairings. Use it when the token \
     is lost. The program stays.";
 /// A firmware of one's own.
 pub const FOLDER: &str = "Firmware folder";
@@ -73,7 +110,8 @@ pub fn restart_question(chip: &str) -> String {
     )
 }
 /// What to know before the network that carries the connection changes.
-pub const NETWORK_WARNING: &str = "You reach the chip over this network. If the new network settings \
+pub const NETWORK_WARNING: &str =
+    "You reach the chip over this network. If the new network settings \
     are wrong, only the USB cable reaches it.";
 /// The button that says yes to it.
 pub const SAVE_AND_RESTART: &str = "Save and restart";
@@ -94,6 +132,18 @@ pub fn restarts(chip: &str) -> String {
 pub fn password_of_another_network(network: &str) -> String {
     format!("Type the password of the network {network}. The chip has only the one of its current network.")
 }
+/// A new password or token for a chip that is reached over its network.
+pub const NEEDS_THE_CABLE: &str =
+    "It would travel over the network without encryption. Connect the \
+    chip to this computer with a USB cable to change it.";
+/// Somebody else changed the settings, the program started or stopped, or another chip answers.
+pub const CHANGED_MEANWHILE: &str =
+    "The chip changed while you were editing. This is what it says \
+    now. Your changes are still here: check them and save again.";
+/// Another chip has the address of the one whose settings were edited.
+pub const ANOTHER_ANSWERS: &str =
+    "Another chip answers here now. Your changes were for the one before, so \
+    they were taken back. These are the settings of the chip that answers.";
 /// A chip whose token VS Code does not have.
 pub const WANTS_TOKEN: &str =
     "The chip asks for its access token. Enter it on the chip's card, then try again.";

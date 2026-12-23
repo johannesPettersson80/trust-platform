@@ -45,7 +45,11 @@ fn issues_list_every_fault_once_grouped_by_item() {
         listed,
         [
             ("Simulator", "It did not start", Severity::Error),
-            ("Modbus meter", "The device does not answer", Severity::Error),
+            (
+                "Modbus meter",
+                "The device does not answer",
+                Severity::Error
+            ),
             (
                 "MQTT broker",
                 "The broker refuses the connection",
@@ -130,7 +134,11 @@ fn issue_severity_has_its_word_and_tone() {
         [
             ("It did not start", "Fault", Tone::Error),
             ("The device does not answer", "Fault", Tone::Error),
-            ("The broker refuses the connection", "Warning", Tone::Warning),
+            (
+                "The broker refuses the connection",
+                "Warning",
+                Tone::Warning
+            ),
             ("One configured peer", "Warning", Tone::Warning),
         ],
         "each issue carries the word and tone of its own severity"

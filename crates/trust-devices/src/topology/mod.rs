@@ -24,10 +24,10 @@ mod wire;
 pub use announced::{Announced, AnnouncedRuntime};
 pub(crate) use clients::{is_client, is_named, lists_variables};
 pub(crate) use computers::{stands_at, title as computer_title};
-pub(crate) use synthetic::PROJECT_RUN_TARGET;
 pub(crate) use identity::{
     connection_id, connection_instance_id, encode, renamed, settle, settled_id,
 };
+pub(crate) use synthetic::PROJECT_RUN_TARGET;
 
 use serde_json::Value;
 use trust_runtime::config::fleet_manifest::PortClash;
@@ -168,6 +168,8 @@ pub struct ManagedRuntime {
     pub state: ManagedState,
     /// Its ports that another program holds, while another runtime answers at its endpoint.
     pub ports: Option<PortClash>,
+    /// Whether it saves its RETAIN variables, so that they survive a restart.
+    pub retains: bool,
     /// The configured topology of its own project, when that is another than the open one.
     pub project: Option<Value>,
 }
@@ -263,6 +265,8 @@ pub struct Host {
     pub last_seen_ms: Option<u64>,
     /// Whether a report gives the host or the panel draws it.
     pub origin: HostOrigin,
+    /// Whether that report is an earlier one of a runtime that does not answer now.
+    pub silent: bool,
     /// The computer that the user put on the canvas, when the host is one.
     pub kept: Option<Computer>,
     /// The containers that run a runtime.
@@ -343,6 +347,9 @@ pub struct Runtime {
     pub last_seen_ms: Option<u64>,
     /// The runtime's connections and services.
     pub endpoints: Vec<Endpoint>,
+    /// The connections of its clients as its own files hold them, while its program does not use all
+    /// of them yet (specification 11 §6.8.1a). The picture joins them with `endpoints`.
+    saved: Vec<Endpoint>,
     /// What tells the runtime apart from another runtime of its host with the same runtime ID:
     /// the stable runtime ID it reports, else the control endpoint the panel reached it through.
     /// `None` for a runtime that no target reached, which its runtime ID identifies.
@@ -698,6 +705,7 @@ impl Host {
             source: None,
             last_seen_ms: None,
             origin,
+            silent: false,
             kept: None,
             containers: Vec::new(),
             runtimes: Vec::new(),
@@ -723,6 +731,7 @@ impl Runtime {
             source: None,
             last_seen_ms: None,
             endpoints: Vec::new(),
+            saved: Vec::new(),
             instance: None,
             origin,
             announced: None,
@@ -730,6 +739,21 @@ impl Runtime {
             attached: false,
             run_target: false,
         }
+    }
+
+    /// The runtime as its own files configure its clients, taken out of its report; `None` while its
+    /// program uses all of that.
+    fn take_saved(&mut self) -> Option<Self> {
+        let endpoints = std::mem::take(&mut self.saved);
+        (!endpoints.is_empty()).then(|| Self {
+            endpoints,
+            instance: self.instance.clone(),
+            ..Self::drawn(
+                self.id.clone(),
+                self.name.clone(),
+                RuntimeOrigin::Configured,
+            )
+        })
     }
 }
 

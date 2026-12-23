@@ -513,9 +513,7 @@ fn a_renamed_plc_stays_one_connection() {
             .collect();
         shown
     };
-    let row = |name: &str, health: &str| {
-        (format!("s7:{name}"), name.to_owned(), health.to_owned())
-    };
+    let row = |name: &str, health: &str| (format!("s7:{name}"), name.to_owned(), health.to_owned());
     let waiting = "configured_policy";
     assert_eq!(
         shown(json!([

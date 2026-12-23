@@ -16,7 +16,7 @@ use crate::fake_runtime::FakeRuntime;
 use crate::request::{ActRequest, Token};
 use crate::session::Session;
 use crate::test_project::TempFolder;
-use crate::view::types::{FieldError, Form, Op};
+use crate::view::types::{DevicesView, FieldError, Form, Op};
 
 /// The project's two Modbus TCP couplers: the first is the connection that the configured topology
 /// shows (`10.0.0.5:502`, unit 2); the second takes its place in `io.toml` once it is removed.
@@ -116,6 +116,44 @@ fn a_forms_actions_after_its_connection_was_removed_change_no_other_connection()
             "the stale {id} wrote io.toml"
         );
     }
+}
+
+/// The panel and the menu of the first coupler are open while somebody removes it, and the view behind
+/// them now has the second coupler in its place. Their buttons are refused, those of the new view are
+/// not. Wrong behaviour caught: the question `Remove 10.0.0.5:502?` that removes `10.0.0.6:502`.
+#[test]
+fn a_panels_buttons_never_reach_the_connection_that_took_the_place() {
+    let project = TempFolder::new("stale-panel-remove");
+    project.write("io.toml", TWO_COUPLERS);
+    let button = |view: &DevicesView, id: &str| {
+        let secondary = &modbus(named(view, "line")).inspector.secondary;
+        let button = secondary
+            .iter()
+            .find(|button| button.id == id)
+            .expect("the button");
+        match &button.op {
+            Op::Rust { action, payload } => request(action, payload.clone()),
+            other => panic!("{id} does {other:?}"),
+        }
+    };
+    let (_, before) = seen_in(&project, Some(configured_topology(false)), Vec::new());
+    let mut moved = configured_topology(false);
+    let params = moved.pointer_mut("/hosts/0/runtimes/0/endpoints/0/params");
+    *params.expect("the coupler's settings") = json!({ "address": "10.0.0.6:502", "unit_id": 3 });
+    project.write(
+        "io.toml",
+        TWO_COUPLERS.split_once("\n\n").expect("two couplers").1,
+    );
+    let (mut panel, now) = seen_in(&project, Some(moved), Vec::new());
+    let session = panel.session("dc-test", Instant::now());
+
+    for id in ["remove", "disable"] {
+        let refused = act(session, button(&before, id));
+        assert_eq!(refused.notice.expect("a reason").text, CHANGED, "{id}");
+        assert_eq!(couplers(&project), ["10.0.0.6:502"], "{id}");
+    }
+    let removed = act(session, button(&now, "remove"));
+    assert!(removed.ok, "{removed:?}");
 }
 
 /// Save of a connection's form sends a runtime whose project is not here the parameters that the

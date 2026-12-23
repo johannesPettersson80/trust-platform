@@ -2,6 +2,8 @@
 //! `trust-runtime fleet runtime status` reads it, and a status that cannot be read is
 //! `Status unavailable`, never `Stopped` (specification 25 §5.10 and §6.5).
 
+use serde_json::json;
+
 use super::tests::{closed_endpoint, view};
 use super::{gather, Budget, Cache, ManagedState, Reach};
 use crate::fake_runtime::{FakeRuntime, Reply, Script};
@@ -73,7 +75,10 @@ fn managed_status_unavailable_on_malformed_status() {
         .is_some_and(|error| error.contains("not a control response")));
     // Neither program is the runtime that this project would start there: its port is in use, and a
     // free one is offered. Catches a card that only says `No answer`.
-    for (name, endpoint) in [("garbled", &garbled.endpoint), ("refused", &refused.endpoint)] {
+    for (name, endpoint) in [
+        ("garbled", &garbled.endpoint),
+        ("refused", &refused.endpoint),
+    ] {
         let Reach::Managed(status) = &managed(name).reach else {
             panic!("a managed status");
         };
@@ -81,7 +86,10 @@ fn managed_status_unavailable_on_malformed_status() {
             .ports
             .and_then(|ports| ports.control)
             .expect("the port of its control endpoint");
-        assert!(endpoint.ends_with(&format!(":{}", port.taken)), "{endpoint}");
+        assert!(
+            endpoint.ends_with(&format!(":{}", port.taken)),
+            "{endpoint}"
+        );
         assert_ne!(port.free, port.taken);
     }
 
@@ -104,4 +112,40 @@ fn managed_status_unavailable_on_malformed_status() {
         Some(plant.path.as_path())
     );
     assert!(managed("down").live.topology.is_none());
+}
+
+/// Specification 25 §5.10: a managed runtime that keeps running with its program stopped is asked which
+/// program it holds, as any other runtime is. Catches a `Start` where the runtime has no program, and a
+/// question that a running one gets for nothing.
+#[test]
+fn a_stopped_program_of_a_managed_runtime_is_asked_for() {
+    let status = |state: &str| {
+        Reply::Result(json!({
+            "state": state,
+            "resource": state,
+            "program_control": "keeps_control"
+        }))
+    };
+    let stopped = FakeRuntime::start(Script::running().answer("status", status("stopped")));
+    let running = FakeRuntime::start(Script::running().answer("status", status("running")));
+    let runtimes = [
+        ("stopped", stopped.endpoint.as_str(), 10_005),
+        ("running", running.endpoint.as_str(), 10_006),
+    ];
+    let plant = TempFolder::new("managed-program");
+    plant.write(
+        "runtime.toml",
+        &runtime_toml("line", "unix:///tmp/trust-devices-program.sock", None),
+    );
+    plant.write("fleet.toml", &fleet_toml(&runtimes));
+    for (name, endpoint, _) in runtimes {
+        managed_runtime(&plant.path, name, endpoint);
+    }
+    let mut request = view(HostFacts::default(), GatherMode::Now);
+    request.workspace_folders = vec![plant.path.clone()];
+
+    gather(&request, None, &mut Cache::default(), &Budget::default());
+
+    assert_eq!(stopped.count("program.active"), 1);
+    assert_eq!(running.count("program.active"), 0);
 }

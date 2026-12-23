@@ -89,7 +89,11 @@ fn golden_views_match_the_fixtures() {
 fn golden_views_are_deterministic_and_show_no_secret_or_socket_path() {
     for ((name, first), (_, second)) in scenarios::all().iter().zip(scenarios::all()) {
         let everything = text(first);
-        assert_eq!(everything, text(&second), "{name} is the same view every time");
+        assert_eq!(
+            everything,
+            text(&second),
+            "{name} is the same view every time"
+        );
         assert!(
             !everything.contains(STORED_TOKEN),
             "{name} shows an access token"

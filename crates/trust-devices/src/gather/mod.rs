@@ -17,7 +17,7 @@ use serde_json::Value;
 use trust_runtime::config::fleet_manifest::{FleetRuntimeLifecycleResponse, PortClash};
 use trust_runtime_client::{ControlError, ProbeTimeouts, TargetProbe};
 
-use crate::request::{GatherMode, ViewRequest};
+use crate::request::{GatherMode, Token, ViewRequest};
 use crate::targets::{live_primary, panel_targets, OwnRuntime, Target, TargetKey, TargetOrigin};
 
 pub use plants::Plants;
@@ -151,6 +151,8 @@ pub struct ManagedStatus {
     /// The runtime's ports that another program holds, while another runtime answers at its
     /// endpoint.
     pub ports: Option<PortClash>,
+    /// Whether it saves its RETAIN variables. Read while it runs.
+    pub retains: bool,
 }
 
 /// What a reachable runtime answered after its status. A request that was not sent is `None`.
@@ -171,6 +173,8 @@ pub struct LiveData {
     pub events: Option<Reply>,
     /// `plant.status`, read from a runtime whose project has simulated plants.
     pub plants: Option<Value>,
+    /// The token that a managed runtime's own files name, with which it answered.
+    pub token: Option<Token>,
     /// How long ago the target answered, for one that does not answer now.
     pub silent_for: Option<Duration>,
 }

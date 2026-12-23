@@ -143,6 +143,7 @@ const NAMED: [(&str, &str); 40] = [
 ];
 
 /// The label of the setting `key`, and the unit of its value.
+#[must_use]
 pub fn label(key: &str) -> (String, Option<&'static str>) {
     let (stem, unit) = UNITS
         .iter()
@@ -181,12 +182,10 @@ pub fn noun(key: &str) -> String {
         "input_points" | "inputs" => "input".into(),
         "output_points" | "outputs" => "output".into(),
         "safe_state" => "safe output".into(),
-        "points" => "variable".into(),
         "user" => "user".into(),
         "write" => "writable variable".into(),
-        "expose" | "writable" | "include" | "publish" => "variable".into(),
-        "connect" => "address".into(),
-        "listen" => "address".into(),
+        "points" | "expose" | "writable" | "include" | "publish" => "variable".into(),
+        "connect" | "listen" => "address".into(),
         "subscribe" => "subscription".into(),
         "cpu_affinity" => "core".into(),
         "dns" => "server".into(),
@@ -197,8 +196,7 @@ pub fn noun(key: &str) -> String {
         "flags" => "flag".into(),
         "parameters" => "parameter".into(),
         "equipment" => "equipment".into(),
-        "dependencies" => "library".into(),
-        "libraries" => "library".into(),
+        "dependencies" | "libraries" => "library".into(),
         "severity_overrides" => "rule".into(),
         _ => {
             let words = sentence(key);
@@ -240,19 +238,22 @@ pub fn choice(value: &str) -> String {
 
 /// The word of `message` that names the setting `key`. A reader may write only the end of its path,
 /// and an entry as `points[0].address`. A name in the middle of another path is not a match.
+#[must_use]
 pub fn naming<'a>(message: &'a str, key: &str) -> Option<&'a str> {
     message
         .split(|c: char| !c.is_alphanumeric() && !matches!(c, '_' | '.' | '[' | ']'))
         .map(|word| word.trim_end_matches('.'))
         .filter(|word| !word.is_empty())
         .find(|word| {
-            let path = word.replace('[', ".").replace(']', "");
+            // A sentence can start with it.
+            let path = word.replace('[', ".").replace(']', "").to_lowercase();
             key.strip_suffix(&path)
                 .is_some_and(|prefix| prefix.is_empty() || prefix.ends_with('.'))
         })
 }
 
 /// `message` with the label of the setting `key` in place of its path in the file.
+#[must_use]
 pub fn with_name(message: &str, key: &str, label: &str) -> String {
     let label = if label.is_empty() { "The value" } else { label };
     match naming(message, key) {
@@ -271,7 +272,80 @@ const LIMITS: [(&str, &str); 4] = [
     ("must be < ", "must be less than "),
 ];
 
+/// The kinds of values as the reader of TOML names them, and what the user has to write.
+const KINDS: [(&str, &str); 17] = [
+    ("u8", "a whole number"),
+    ("u16", "a whole number"),
+    ("u32", "a whole number"),
+    ("u64", "a whole number"),
+    ("usize", "a whole number"),
+    ("i8", "a whole number"),
+    ("i16", "a whole number"),
+    ("i32", "a whole number"),
+    ("i64", "a whole number"),
+    ("isize", "a whole number"),
+    ("f32", "a number"),
+    ("f64", "a number"),
+    ("a boolean", "true or false"),
+    ("a string", "a text"),
+    ("a sequence", "a list"),
+    ("sequence", "a list"),
+    ("map", "a table"),
+];
+
+/// What the reader of TOML says of a value of the wrong kind, as a rule about the setting:
+/// ``invalid type: string "fast", expected u64`` is `must be a whole number, not "fast"`.
+fn of_kind(message: &str) -> Option<String> {
+    let said = |name: &str| {
+        KINDS
+            .iter()
+            .find(|(known, _)| *known == name)
+            .map(|(_, said)| *said)
+    };
+    if let Some(rest) = message.strip_prefix("unknown variant ") {
+        let (found, choices) = rest.split_once(", expected ")?;
+        return Some(format!("must be {choices}, not {found}"));
+    }
+    let rest = ["invalid type: ", "invalid value: "]
+        .iter()
+        .find_map(|start| message.strip_prefix(start))?;
+    let (found, expected) = rest.rsplit_once(", expected ")?;
+    // The value stands behind its kind: `string "fast"`, ``integer `5` ``.
+    let value = match found.split_once(['"', '`']) {
+        Some((_, value)) => &found[found.len() - value.len() - 1..],
+        None => said(found)?,
+    };
+    let number = value.trim_matches('`');
+    if number.starts_with('-') && expected.starts_with('u') {
+        return Some(format!("must be 0 or more, not {number}"));
+    }
+    Some(format!("must be {}, not {number}", said(expected)?))
+}
+
+/// `message` as a rule about the setting that it names. A driver writes `modbus-tcp: address: must
+/// be …`: which driver it is, the user sees on the card.
+fn rule(message: &str) -> String {
+    let key = |word: &str| {
+        !word.is_empty()
+            && word
+                .chars()
+                .all(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '-' | '.' | '[' | ']'))
+    };
+    let (mut named, mut rest) = (None, message);
+    while let Some((word, after)) = rest.split_once(": ").filter(|(word, _)| key(word)) {
+        (named, rest) = (Some(word), after);
+    }
+    let said = of_kind(rest).unwrap_or_else(|| rest.to_owned());
+    match named {
+        None => said,
+        Some(named) if said.starts_with("must ") => format!("{named} {said}"),
+        // Without a rule about it, the word can be more than a setting: it stays.
+        Some(_) => message.to_owned(),
+    }
+}
+
 /// A reader's reason in words for someone who does not know the reader.
+#[must_use]
 pub fn reason(message: &str) -> String {
     let message = message.trim();
     // The runtime's errors stand in quotes after their kind.
@@ -279,6 +353,7 @@ pub fn reason(message: &str) -> String {
         .strip_prefix("invalid config '")
         .and_then(|rest| rest.strip_suffix('\''))
         .unwrap_or(message);
+    let message = &rule(message);
     let named = |start: &str| {
         let rest = message.strip_prefix(start)?;
         rest.split('`').next().map(str::to_owned)
@@ -293,11 +368,7 @@ pub fn reason(message: &str) -> String {
     for (written, said) in LIMITS {
         text = text.replace(written, said);
     }
-    if let Some(first) = text
-        .chars()
-        .next()
-        .filter(|first| first.is_ascii_lowercase())
-    {
+    if let Some(first) = text.chars().next().filter(char::is_ascii_lowercase) {
         // A sentence that starts with a setting's key keeps the key as it is.
         let word: String = text.chars().take_while(|c| !c.is_whitespace()).collect();
         if !word.contains(['_', '.', '[', '=']) {
@@ -312,6 +383,7 @@ pub fn reason(message: &str) -> String {
 }
 
 /// A description of the reader as plain text: its first paragraph without Markdown.
+#[must_use]
 pub fn plain(description: &str) -> String {
     let paragraph = description.split("\n\n").next().unwrap_or_default();
     let mut text = String::with_capacity(paragraph.len());
@@ -322,20 +394,17 @@ pub fn plain(description: &str) -> String {
             break;
         };
         text.push_str(&rest[..start]);
-        match after
+        let link = after
             .strip_prefix('(')
-            .and_then(|link| link.split_once(')'))
-        {
-            Some((_, behind)) => {
-                text.push_str(inside);
-                rest = behind;
-            }
-            None => {
-                text.push('[');
-                text.push_str(inside);
-                text.push(']');
-                rest = after;
-            }
+            .and_then(|link| link.split_once(')'));
+        if let Some((_, behind)) = link {
+            text.push_str(inside);
+            rest = behind;
+        } else {
+            text.push('[');
+            text.push_str(inside);
+            text.push(']');
+            rest = after;
         }
     }
     text.push_str(rest);
@@ -387,6 +456,32 @@ mod tests {
                 "input_points[0].address must be <= 65535",
                 "input_points[0].address must be at most 65535.",
             ),
+            (
+                "modbus-tcp: address: must be an IPv4 address, not \"plc\"",
+                "Address must be an IPv4 address, not \"plc\".",
+            ),
+            (
+                "resource.cycle_interval_ms: invalid type: string \"fast\", expected u64",
+                "resource.cycle_interval_ms must be a whole number, not \"fast\".",
+            ),
+            (
+                "invalid value: integer `-5`, expected u16",
+                "Must be 0 or more, not -5.",
+            ),
+            (
+                "invalid type: integer `1`, expected a boolean",
+                "Must be true or false, not 1.",
+            ),
+            (
+                "invalid type: map, expected a string",
+                "Must be a text, not a table.",
+            ),
+            (
+                "policy: unknown variant `stop`, expected one of `halt`, `safe_halt`",
+                "Policy must be one of \"halt\", \"safe_halt\", not \"stop\".",
+            ),
+            // What is no rule about a setting keeps every word.
+            ("mqtt: the broker: closed", "Mqtt: the broker: closed."),
         ] {
             assert_eq!(reason(said), read);
         }
@@ -414,6 +509,13 @@ mod tests {
                 "runtime.opcua.password",
                 "Password",
                 "Give Password too.",
+            ),
+            // The word stands a second time in the rule.
+            (
+                "Address must be an IPv4 address.",
+                "io.params.address",
+                "Host",
+                "Host must be an IPv4 address.",
             ),
             // Another setting whose path only contains the name is not the one that is meant.
             (

@@ -18,6 +18,11 @@ use super::REFUSED;
 /// The clients that report their servers in one endpoint, by their place in the client's file.
 const NUMBERED: [&str; 2] = ["ads", "opcua_client"];
 
+/// Whether the servers of the client `protocol` are known by their places in its file.
+pub(super) fn is_numbered(protocol: &str) -> bool {
+    NUMBERED.contains(&protocol)
+}
+
 /// The clients that report each of their PLCs, by its name.
 const NAMED: [&str; 2] = ["s7", "enip"];
 
@@ -51,6 +56,10 @@ pub(super) fn split(report: &mut FleetTopology) {
             runtime.endpoints = std::mem::take(&mut runtime.endpoints)
                 .into_iter()
                 .flat_map(|endpoint| servers(endpoint, &mut links))
+                .collect();
+            runtime.saved = std::mem::take(&mut runtime.saved)
+                .into_iter()
+                .flat_map(|endpoint| servers(endpoint, &mut Vec::new()))
                 .collect();
         }
     }

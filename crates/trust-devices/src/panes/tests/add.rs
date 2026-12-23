@@ -5,7 +5,7 @@ use serde_json::{json, Value};
 use trust_runtime::control::offline_comm_schema_json;
 
 use crate::gather::{ManagedState, ProjectInputs, TargetReport};
-use crate::panes::forms::{setup_form, FormRequest, RuntimeSetup, Site};
+use crate::panes::forms::{self, setup_form, FormRequest, RuntimeSetup, Site};
 use crate::request::{RunMode, ViewRequest};
 use crate::targets::TargetOrigin;
 use crate::view::project as project_view;
@@ -85,12 +85,6 @@ const ENTRIES: [(&str, &str, &str, &str); 22] = [
         "Read and write tags of a TwinCAT PLC.",
     ),
     (
-        "own_protocol",
-        "Your own protocol",
-        "TCP",
-        "Scales, scanners and all else that talks TCP or UDP. Opens the examples.",
-    ),
-    (
         "s7",
         "Siemens S7",
         "S7",
@@ -101,6 +95,12 @@ const ENTRIES: [(&str, &str, &str, &str); 22] = [
         "EtherNet/IP",
         "EIP",
         "Read and write tags of a Rockwell Logix controller.",
+    ),
+    (
+        "own_protocol",
+        "Your own protocol",
+        "TCP",
+        "Scales, scanners and all else that talks TCP or UDP. Opens the examples.",
     ),
     (
         "opcua",
@@ -170,7 +170,7 @@ const RUNTIME_ENTRIES: [(&str, &str, &str); 4] = [
     (
         "Runtime you already have",
         "Computer",
-        "Connect to it by its address.",
+        "Shows it here by its address.",
     ),
 ];
 
@@ -383,7 +383,9 @@ fn picker_entries_word_for_word() {
     assert_eq!(target.name, "Simulator");
     assert_eq!(
         entry(&dialog, "own_protocol").action.op,
-        Op::Host { effect: HostEffect::OpenExample },
+        Op::Host {
+            effect: HostEffect::OpenExample
+        },
         "a protocol that truST has no form for leads to the examples of the program's own blocks"
     );
     let modbus = entry(&dialog, "modbus_tcp");
@@ -630,11 +632,12 @@ fn the_runtime_forms_ask_for_an_address_or_a_name() {
     );
     assert_eq!(
         connect.note.as_deref(),
-        Some(
-            "You do not know the address? Search for devices finds the runtimes in your network."
-        )
+        Some("You do not know the address? Search for devices finds the runtimes in your network.")
     );
-    assert_eq!(connect.buttons[0].label, "Connect");
+    assert_eq!(
+        connect.buttons[0].label, "Add",
+        "it opens no session, which Connect does"
+    );
 
     let local = form(RuntimeSetup::Local);
     assert_eq!(local.title, "Runtime on this computer");
@@ -699,17 +702,88 @@ fn the_chip_form_asks_for_nothing_that_must_be_typed() {
     assert_eq!(
         shown(&one, 1),
         [
-            ("Forget what the chip has stored".to_owned(), false, FieldKind::Boolean),
+            (
+                "Forget what the chip has stored".to_owned(),
+                false,
+                FieldKind::Boolean
+            ),
             ("Firmware folder".to_owned(), false, FieldKind::Text),
         ]
     );
 
     let two = form(None, &["/dev/ttyACM0", "/dev/ttyACM1"]);
     let which = &two.sections[0].fields[0];
-    assert_eq!((which.label.as_str(), which.kind), ("Which chip", FieldKind::Choice));
-    assert_eq!(which.options.len(), 2);
+    assert_eq!(
+        (which.label.as_str(), which.kind),
+        ("Which chip", FieldKind::Choice)
+    );
+    let options: Vec<&str> = which
+        .options
+        .iter()
+        .map(|option| option.label.as_str())
+        .collect();
+    assert_eq!(options, ["Choose the chip", "/dev/ttyACM0", "/dev/ttyACM1"]);
+    assert_eq!(which.value, "", "the form chooses none itself");
     let chosen = form(Some("/dev/ttyACM1"), &["/dev/ttyACM0", "/dev/ttyACM1"]);
     assert_eq!(shown(&chosen, 0).len(), 3, "the user chose it in the shelf");
+}
+
+/// Specification 25 §5.12: the update of a chip on the canvas says which chip has to be on the cable, and
+/// asks for nothing that the chip has already. Catches a form that sounds as if the chip forgot its
+/// network, and an update of the runtime `Mixer` that writes the chip on the desk.
+#[test]
+fn an_update_names_its_chip() {
+    let network = "tcp://192.168.1.30:9901";
+    let form = |endpoint: &str, connected: &[&str]| {
+        let Op::Rust { payload, .. } = forms::update_chip("esp32c6", "Mixer", endpoint, "0a1b2c")
+        else {
+            panic!("the update opens a form");
+        };
+        let request: FormRequest = serde_json::from_value(payload).expect("the form's request");
+        let site = Site {
+            ports: connected.iter().map(|&port| port.to_owned()).collect(),
+            ..Site::default()
+        };
+        setup_form(RuntimeSetup::Chip, &request, &site)
+    };
+    let one = form(network, &["/dev/ttyACM0"]);
+    let Op::Rust { payload, .. } = &one.buttons[0].op else {
+        panic!("the update goes to the engine");
+    };
+    assert_eq!(
+        (&payload["port"], &payload["updates"]),
+        (
+            &json!("/dev/ttyACM0"),
+            &json!({ "endpoint": network, "id": "0a1b2c", "name": "Mixer" })
+        ),
+        "the chip on the cable is asked which one it is"
+    );
+    assert_eq!(
+        (one.title.as_str(), one.buttons[0].label.as_str()),
+        ("Update truST on Mixer", "Update truST")
+    );
+    assert_eq!(
+        one.purpose.as_deref(),
+        Some(
+            "Connect Mixer to this computer with a USB cable. truST replaces its firmware, and its \
+             program stops. Its settings stay. Download your program again afterwards."
+        )
+    );
+    let asked = |form: &Form| -> Vec<String> {
+        let open = form.sections.iter().filter(|section| !section.collapsed);
+        open.flat_map(|section| &section.fields)
+            .map(|field| field.label.clone())
+            .collect()
+    };
+    assert_eq!(asked(&one), Vec::<String>::new());
+    let two = ["/dev/ttyACM0", "/dev/ttyACM1"];
+    assert_eq!(asked(&form(network, &two)), ["Which chip"]);
+    let cable = form("serial:///dev/ttyACM1", &two);
+    assert_eq!(
+        asked(&cable),
+        Vec::<String>::new(),
+        "the canvas reaches it there"
+    );
 }
 
 #[test]

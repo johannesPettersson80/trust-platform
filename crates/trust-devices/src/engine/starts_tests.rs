@@ -61,7 +61,10 @@ fn a_failed_start_of_the_simulator_stays_until_it_runs() {
 
     let failure = FleetStartFailure::because("undefined identifier 'Cuont'");
     engine.start_ended(&project.path, None, Some(failure));
-    assert_eq!(word(&engine, &project.path, &idle, &mut seq), "Did not start");
+    assert_eq!(
+        word(&engine, &project.path, &idle, &mut seq),
+        "Did not start"
+    );
     assert_eq!(word(&engine, &other.path, &idle, &mut seq), "Stopped");
 
     let runs = HostFacts {

@@ -22,6 +22,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Map, Value};
+use trust_runtime::security::SECRET_MARKER;
 
 pub use catalog::{
     Catalog, CatalogField, CatalogProtocol, ItemField, ListTexts, OneOf, PickerGroup, PickerText,
@@ -35,11 +36,11 @@ use crate::texts::connections as connection_texts;
 use crate::texts::forms as texts;
 use crate::topology;
 use crate::view::states;
-use crate::words;
 use crate::view::types::{
-    Action, Confirm, Emphasis, FieldKind, FieldOption, Form, FormField, FormSection,
-    ItemId, ListEditor, ListProperty, Op, RuntimeChoice, RuntimeRef, UiOp,
+    Action, Confirm, Emphasis, FieldKind, FieldOption, Form, FormField, FormSection, ItemId,
+    ListEditor, ListProperty, Op, RuntimeChoice, RuntimeRef, UiOp,
 };
+use crate::words;
 
 // ---- opening a form ----
 
@@ -82,6 +83,29 @@ pub(crate) fn install_on(chip: &str, port: Option<&str>) -> Op {
         chip: chip.to_owned(),
         port: port.map(str::to_owned),
         ..ChipInstall::default()
+    })
+}
+
+/// The action that opens the form that updates the truST of the chip that the canvas calls `name`, whose
+/// runtime `runtime_id` answers at `endpoint`. One that the canvas reaches over its network has to be on
+/// a cable for it, and is known there by its identity.
+pub(crate) fn update_chip(chip: &str, name: &str, endpoint: &str, runtime_id: &str) -> Op {
+    let mut prefill = Map::from_iter([
+        ("chip".to_owned(), json!(chip)),
+        ("label".to_owned(), json!(name)),
+    ]);
+    if let Some(port) = endpoint.trim().strip_prefix("serial://") {
+        prefill.insert("port".to_owned(), json!(port));
+    } else {
+        prefill.insert(
+            "updates".to_owned(),
+            json!({ "endpoint": endpoint, "id": runtime_id, "name": name }),
+        );
+    }
+    opened(&FormRequest {
+        setup: Some(RuntimeSetup::Chip),
+        prefill: Some(prefill),
+        ..FormRequest::default()
     })
 }
 
@@ -234,7 +258,10 @@ pub fn connection_form(protocol: &str, inputs: &FormInputs<'_>) -> Result<Form, 
         collapsed: heading.is_some(),
         fields: fields
             .into_iter()
-            .map(|field| form_field(field, current_value(field, inputs)))
+            .map(|field| FormField {
+                placeholder: kept_secret(field, inputs).or_else(|| field.example.clone()),
+                ..form_field(field, current_value(field, inputs))
+            })
             .collect(),
     };
     let sections = if by_address {
@@ -385,6 +412,12 @@ fn current_value(field: &CatalogField, inputs: &FormInputs<'_>) -> Value {
             field.default.clone()
         }
     })
+}
+
+/// What stands in the empty field of a secret that the edited connection has.
+fn kept_secret(field: &CatalogField, inputs: &FormInputs<'_>) -> Option<String> {
+    let stored = inputs.connection?.params.get(&field.id)?;
+    (field.secret && stored == SECRET_MARKER).then(|| texts::SECRET_IS_SAVED.to_owned())
 }
 
 fn field_kind(field: &CatalogField) -> FieldKind {

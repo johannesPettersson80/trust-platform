@@ -505,7 +505,7 @@
       "caption": "",
       "short": "Computer 10.0.0.9",
       "reachability": {
-        "word": "Unreachable",
+        "word": "Not reachable",
         "tone": "warning",
         "live": false
       },
@@ -705,7 +705,7 @@
         "rows": [
           {
             "label": "State",
-            "value": "Unreachable",
+            "value": "Not reachable",
             "wide": false
           },
           {
@@ -720,7 +720,7 @@
         "kind": "Computer",
         "title": "Computer 10.0.0.9",
         "health": {
-          "word": "Unreachable",
+          "word": "Not reachable",
           "tone": "warning",
           "live": false
         },
@@ -807,7 +807,7 @@
           "belongs_to": "Network · 10.0.0.0/24",
           "kind": "Computer",
           "name": "Computer 10.0.0.9",
-          "state": "Unreachable"
+          "state": "Not reachable"
         }
       }
     }
@@ -938,7 +938,7 @@
           "protocol": "runtime.connect",
           "title": "Runtime you already have",
           "badge": "Computer",
-          "purpose": "Connect to it by its address.",
+          "purpose": "Shows it here by its address.",
           "action": {
             "id": "runtime.connect",
             "label": "Runtime you already have",

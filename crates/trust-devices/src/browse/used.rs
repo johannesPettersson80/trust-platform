@@ -93,11 +93,7 @@ pub(crate) fn is_rule(name: &str) -> bool {
     name.contains(['*', '?', '['])
 }
 
-fn points(
-    params: &Map<String, Value>,
-    source: &str,
-    key: impl Fn(&str) -> String,
-) -> Vec<Used> {
+fn points(params: &Map<String, Value>, source: &str, key: impl Fn(&str) -> String) -> Vec<Used> {
     params
         .get("points")
         .and_then(Value::as_array)

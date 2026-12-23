@@ -53,6 +53,7 @@ fn host(host: FleetHost, origin: RuntimeOrigin) -> Host {
         source: host.source,
         last_seen_ms: host.last_seen_ms,
         origin: HostOrigin::Reported,
+        silent: false,
         kept: None,
         containers: host
             .containers
@@ -105,6 +106,11 @@ fn runtime(runtime: FleetRuntime, origin: RuntimeOrigin) -> Runtime {
             .endpoints
             .into_iter()
             .map(|reported| endpoint(reported, origin))
+            .collect(),
+        saved: runtime
+            .saved
+            .into_iter()
+            .map(|reported| endpoint(reported, RuntimeOrigin::Configured))
             .collect(),
         instance: None,
         origin,

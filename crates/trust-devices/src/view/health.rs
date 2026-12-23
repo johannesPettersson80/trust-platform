@@ -173,14 +173,17 @@ pub fn needs_attention(word: &str) -> bool {
 /// A refusal is a reply, even without access to the computer's topology, and so is a certificate.
 #[must_use]
 pub fn host_health(host: &Host, runtimes_running: bool) -> &'static str {
-    let any = |is: fn(&RuntimeOrigin) -> bool| host.all_runtimes().any(|runtime| is(&runtime.origin));
+    let any =
+        |is: fn(&RuntimeOrigin) -> bool| host.all_runtimes().any(|runtime| is(&runtime.origin));
     match host.origin {
         HostOrigin::ThisComputer => "connected",
         // A runtime that only announces itself is there, and nobody has asked it anything.
         HostOrigin::Kept if host.all_runtimes().next().is_some() => "not_asked",
         HostOrigin::Kept => "no_runtime",
+        // What a runtime said before it went silent is no contact now.
         HostOrigin::Reported
-            if !host.arch.trim().is_empty() || !host.ips.is_empty() || runtimes_running =>
+            if !host.silent
+                && (!host.arch.trim().is_empty() || !host.ips.is_empty() || runtimes_running) =>
         {
             "connected"
         }

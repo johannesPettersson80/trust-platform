@@ -25,8 +25,9 @@ pub(super) fn place(topology: &mut Topology, kept: &[Computer]) {
         .iter()
         .map(|host| owner(host, kept, &topology.hosts))
         .collect();
-    let is_this =
-        |host: &Host| host.origin == HostOrigin::ThisComputer || this_computer.as_ref() == Some(&host.id);
+    let is_this = |host: &Host| {
+        host.origin == HostOrigin::ThisComputer || this_computer.as_ref() == Some(&host.id)
+    };
     for (position, computer) in kept.iter().enumerate() {
         let mut hosts = topology.hosts.iter().zip(&owners);
         // The computer that the user sits at is on the canvas already, under its own heading.
@@ -92,25 +93,25 @@ fn owner(host: &Host, kept: &[Computer], hosts: &[Host]) -> Option<usize> {
     };
     let at = |computer: &Computer| {
         let reached = endpoints().filter_map(address::endpoint_host);
-        host.ips.iter().any(|ip| computer.is_at(ip)) || reached.into_iter().any(|name| computer.is_at(&name))
+        host.ips.iter().any(|ip| computer.is_at(ip))
+            || reached.into_iter().any(|name| computer.is_at(&name))
     };
     let named = |computer: &Computer| {
-        let of_that_name = |host: &&Host| {
-            host.origin == HostOrigin::Reported && computer.is_at(&host.hostname)
-        };
+        let of_that_name =
+            |host: &&Host| host.origin == HostOrigin::Reported && computer.is_at(&host.hostname);
         of_that_name(&host) && hosts.iter().filter(of_that_name).count() == 1
     };
     let first = |is: &dyn Fn(&Computer) -> bool| kept.iter().position(is);
-    first(&added).or_else(|| first(&at)).or_else(|| first(&named))
+    first(&added)
+        .or_else(|| first(&at))
+        .or_else(|| first(&named))
 }
 
 /// Whether `host` is the computer at `address`: the user put it on the canvas with that address, it reports
 /// the address, or one of its runtimes is reached there.
 #[must_use]
 pub fn stands_at(host: &Host, address: &str) -> bool {
-    host.kept
-        .as_ref()
-        .is_some_and(|kept| kept.is_at(address))
+    host.kept.as_ref().is_some_and(|kept| kept.is_at(address))
         || host.ips.iter().any(|own| own == address)
         || host
             .all_runtimes()

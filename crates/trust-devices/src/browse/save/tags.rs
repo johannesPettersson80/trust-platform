@@ -23,7 +23,7 @@ pub(super) fn save(choice: &Choice<'_>) -> Result<Saved, Refused> {
         return Err(Refused::Last);
     }
     let mut saved = Saved {
-        declared: Some(ADS_DECLARATIONS),
+        declared: Some(ADS_DECLARATIONS.to_owned()),
         ..Saved::default()
     };
     let mut new_connections = 0;
@@ -63,7 +63,9 @@ pub(super) fn save(choice: &Choice<'_>) -> Result<Saved, Refused> {
                     .filter(|used| choice.remove.contains(&used.key))
                     .map(|used| variable(used)),
             );
-            saved.item = connection.map(|connection| connection.id.clone()).or(saved.item);
+            saved.item = connection
+                .map(|connection| connection.id.clone())
+                .or(saved.item);
             continue;
         }
         let mut symbols = added;
@@ -72,13 +74,12 @@ pub(super) fn save(choice: &Choice<'_>) -> Result<Saved, Refused> {
                 .filter(|used| stays(&used.key))
                 .map(|used| used.source.clone()),
         );
-        let (name, item) = match connection {
-            Some(connection) => (connection.name.clone(), Some(connection.id.clone())),
-            None => {
-                let place = connections(choice).count() + new_connections;
-                new_connections += 1;
-                (new_name(choice, port), place_of(choice, place))
-            }
+        let (name, item) = if let Some(connection) = connection {
+            (connection.name.clone(), Some(connection.id.clone()))
+        } else {
+            let place = connections(choice).count() + new_connections;
+            new_connections += 1;
+            (new_name(choice, port), place_of(choice, place))
         };
         let answer = answered(offline_ads_import_symbols_json(
             folder,
@@ -118,11 +119,7 @@ fn connection<'a>(choice: &'a Choice<'_>, port: u16) -> Option<&'a KnownConnecti
 }
 
 fn place_of(choice: &Choice<'_>, place: usize) -> Option<ItemId> {
-    topology::connection_id(
-        choice.runtime.id.as_str(),
-        &format!("{PROTOCOL}:{place}"),
-    )
-    .map(ItemId)
+    topology::connection_id(choice.runtime.id.as_str(), &format!("{PROTOCOL}:{place}")).map(ItemId)
 }
 
 fn new_name(choice: &Choice<'_>, port: u16) -> String {

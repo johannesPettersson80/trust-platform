@@ -19,11 +19,11 @@ use serde_json::Value;
 use trust_runtime::control::offline_comm_apply_json;
 use trust_runtime_client::{ControlClient, ControlEndpoint, ControlError, RESPONSE_LINE_LIMIT};
 
+use crate::address;
 use crate::request::{ActRequest, Token};
 use crate::session::{KnownRuntime, Session};
 use crate::texts::forms as texts;
 use crate::topology;
-use crate::address;
 
 /// The wait for one `comm.apply` on a runtime.
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(2);
@@ -186,6 +186,9 @@ pub(crate) fn apply(
         }),
         Writes::Project { folder, copy } => {
             let answer = offline_comm_apply_json(folder, params.clone())?;
+            if copy.is_some() {
+                crate::undo::written(folder);
+            }
             let copy = copy
                 .as_deref()
                 .filter(|_| answer["applied"] == true)
@@ -320,10 +323,7 @@ pub(crate) fn error_text(error: ControlError) -> String {
 /// computer.
 #[must_use]
 pub(crate) fn secret_refusal(endpoint: &str, entry: &str, request: &Value) -> Option<String> {
-    let endpoint = endpoint.trim();
-    let remote = endpoint.starts_with("tcp://")
-        && address::endpoint_host(endpoint).is_some_and(|host| !address::is_loopback(&host));
-    if remote {
+    if travels_open(endpoint) {
         let protocol = request
             .get("protocol")
             .and_then(Value::as_str)
@@ -334,6 +334,13 @@ pub(crate) fn secret_refusal(endpoint: &str, entry: &str, request: &Value) -> Op
     } else {
         None
     }
+}
+
+/// Whether what is sent to `endpoint` leaves this computer without encryption.
+pub(crate) fn travels_open(endpoint: &str) -> bool {
+    let endpoint = endpoint.trim();
+    endpoint.starts_with("tcp://")
+        && address::endpoint_host(endpoint).is_some_and(|host| !address::is_loopback(&host))
 }
 
 /// The first key that holds a secret text that is not blank, at any depth of `params`; the marker

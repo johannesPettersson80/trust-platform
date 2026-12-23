@@ -64,7 +64,9 @@ pub(super) fn what(usb: &UsbIdentity) -> String {
 
 /// The chip that truST's firmware can be installed on from here, when it can be one.
 pub(super) fn installable(usb: &UsbIdentity) -> Option<&'static ChipFile> {
-    chips_of(usb).into_iter().find(|chip| chips::installable(chip))
+    chips_of(usb)
+        .into_iter()
+        .find(|chip| chips::installable(chip))
 }
 
 /// What the user should know of it before anything else.

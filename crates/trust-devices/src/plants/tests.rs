@@ -115,7 +115,9 @@ fn a_model_has_its_product_name() {
     assert_eq!(model_name("first_order"), "First order");
     assert_eq!(model_name("gravity_tank"), "Gravity-drained tank");
     assert_eq!(model_name("some_new_model"), "some new model");
-    assert!(tables()["models"].as_array().is_some_and(|models| models.len() >= 10));
+    assert!(tables()["models"]
+        .as_array()
+        .is_some_and(|models| models.len() >= 10));
 }
 
 /// Catches a window that opens another plant, one that loses a saved value, and one that offers no
@@ -204,7 +206,10 @@ fn a_save_keeps_what_the_project_has_and_refuses_an_old_state() {
     let opened = before.plants[0].saved_configuration_revision.clone();
     save(&folder.path, &heater(), None).expect("a save");
     let text = std::fs::read_to_string(folder.join(FILE)).expect("the file");
-    assert!(text.starts_with("# The tank of the filling line."), "{text}");
+    assert!(
+        text.starts_with("# The tank of the filling line."),
+        "{text}"
+    );
     let after = read_stopped(&folder.path).expect("the plants");
     let names: Vec<&str> = after
         .plants

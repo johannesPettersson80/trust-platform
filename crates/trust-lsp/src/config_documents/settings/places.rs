@@ -373,7 +373,11 @@ const PROJECT_PLACES: [Place; 12] = [
 
 /// The sections of a chip's own settings.
 const CHIP_PLACES: [Place; 8] = [
-    chip("Name", "What the chip is called in its network.", &["device"]),
+    chip(
+        "Name",
+        "What the chip is called in its network.",
+        &["device"],
+    ),
     chip(
         "Wi-Fi",
         "The wireless network that the chip joins.",

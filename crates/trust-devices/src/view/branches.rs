@@ -61,7 +61,7 @@ pub(crate) fn fill(
         .map(|runtime| {
             (
                 runtime.id.clone(),
-                (drawn.branches(runtime), drawn.services(runtime)),
+                (drawn.branches(runtime), Drawing::services(runtime)),
             )
         })
         .collect();
@@ -274,7 +274,7 @@ impl<'a> Drawing<'a> {
             .collect()
     }
 
-    fn services(&self, runtime: &Runtime) -> Vec<Service> {
+    fn services(runtime: &Runtime) -> Vec<Service> {
         runtime
             .connections
             .iter()
@@ -490,8 +490,12 @@ fn summary(cards: &[Card]) -> Pill {
             .count()
     };
     let (connected, problems) = (count(&[Tone::Ok]), count(&[Tone::Error, Tone::Warning]));
+    let mut words = cards.iter().map(|card| card.state.word.as_str());
+    let state = words
+        .next()
+        .filter(|first| words.all(|word| word == *first));
     Pill {
-        word: texts::summary(cards.len(), connected, problems),
+        word: texts::summary(cards.len(), connected, problems, state),
         tone: cards
             .iter()
             .map(|card| card.state.tone)

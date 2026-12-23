@@ -243,7 +243,10 @@ fn described_value(property: &ItemField, value: &Value) -> Result<Option<Value>,
         ("number", Some(text)) => text
             .strip_prefix("0x")
             .or_else(|| text.strip_prefix("0X"))
-            .map_or_else(|| text.parse().ok(), |digits| i64::from_str_radix(digits, 16).ok())
+            .map_or_else(
+                || text.parse().ok(),
+                |digits| i64::from_str_radix(digits, 16).ok(),
+            )
             .map(|number| Some(Value::from(number)))
             .ok_or_else(|| texts::item_number(&property.label)),
         ("number", None) => value

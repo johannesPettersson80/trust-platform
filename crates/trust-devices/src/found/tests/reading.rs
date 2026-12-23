@@ -28,7 +28,11 @@ fn a_newer_answer_is_read_as_far_as_it_is_known() {
     assert_eq!(status.state, SearchState::Running);
     assert_eq!(status.progress(), Some(25));
     assert!(status.unknown);
-    let ids: Vec<&str> = status.devices.iter().map(|device| device.id.as_str()).collect();
+    let ids: Vec<&str> = status
+        .devices
+        .iter()
+        .map(|device| device.id.as_str())
+        .collect();
     assert_eq!(ids, ["dev:a"]);
     let sources: Vec<(SourceId, SourceState)> = status
         .sources
@@ -37,9 +41,16 @@ fn a_newer_answer_is_read_as_far_as_it_is_known() {
         .collect();
     assert_eq!(
         sources,
-        [(SourceId::Mqtt, SourceState::Found), (SourceId::Gpio, SourceState::Skipped)]
+        [
+            (SourceId::Mqtt, SourceState::Found),
+            (SourceId::Gpio, SourceState::Skipped)
+        ]
     );
-    assert_eq!(status.searched(), [SourceId::Mqtt], "a skipped kind was not searched for");
+    assert_eq!(
+        status.searched(),
+        [SourceId::Mqtt],
+        "a skipped kind was not searched for"
+    );
 
     let same = Status::read(&json!({ "state": "done", "sources": [], "devices": [] }));
     assert!(!same.unknown);
@@ -61,7 +72,12 @@ fn the_shelf_says_how_the_search_stands() {
     set(&mut scene, SearchState::Running, None);
     let shelf = scene.drawn().shelf;
     assert_eq!(
-        (shelf.open, shelf.summary.as_deref(), shelf.progress, shelf.empty_text),
+        (
+            shelf.open,
+            shelf.summary.as_deref(),
+            shelf.progress,
+            shelf.empty_text
+        ),
         (true, Some("Looking…"), Some(40), None)
     );
     assert_eq!(shelf.actions[0].label, "Cancel");
@@ -69,7 +85,10 @@ fn the_shelf_says_how_the_search_stands() {
     set(&mut scene, SearchState::Done, None);
     let shelf = scene.drawn().shelf;
     let empty = shelf.empty_text.expect("what to check");
-    assert!(empty.contains("switched on") && empty.contains("address"), "{empty}");
+    assert!(
+        empty.contains("switched on") && empty.contains("address"),
+        "{empty}"
+    );
     assert_eq!((shelf.summary, shelf.progress), (None, None));
 
     // The ticks that a project remembers may leave out what the user looks for.
@@ -78,13 +97,20 @@ fn the_shelf_says_how_the_search_stands() {
     assert!(empty.contains("only for some kinds"), "{empty}");
     scene.around.choices.kinds = None;
 
-    set(&mut scene, SearchState::Running, Some("Press line does not answer, so it cannot search."));
+    set(
+        &mut scene,
+        SearchState::Running,
+        Some("Press line does not answer, so it cannot search."),
+    );
     let shelf = scene.drawn().shelf;
     assert_eq!(
         shelf.error_text.as_deref(),
         Some("Press line does not answer, so it cannot search.")
     );
-    assert_eq!((shelf.summary, shelf.progress, shelf.empty_text), (None, None, None));
+    assert_eq!(
+        (shelf.summary, shelf.progress, shelf.empty_text),
+        (None, None, None)
+    );
     assert_eq!(shelf.actions[0].label, "Search again");
 }
 
@@ -98,7 +124,10 @@ fn a_thing_that_is_found_twice_is_one_card() {
         .drawn();
     assert_eq!(view.shelf.cards.len(), 1);
     let elsewhere = Scene::with(vec![broker("dev:ip:192.168.50.25")])
-        .searched(Origin::Runtime("gone".to_owned()), vec![broker("dev:other")])
+        .searched(
+            Origin::Runtime("gone".to_owned()),
+            vec![broker("dev:other")],
+        )
         .drawn();
     assert_eq!(elsewhere.shelf.cards.len(), 1);
 }

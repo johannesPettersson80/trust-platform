@@ -38,14 +38,16 @@ impl Bench {
         let settings = runtime_toml("line", "unix:///tmp/trust-line.sock", None);
         project.write("runtime.toml", &format!("{settings}{more}"));
         project.write("io.toml", "[io]\ndriver = \"simulated\"\n");
-        project.write("src/main.st", "PROGRAM Main\nVAR\n    ready : BOOL;\nEND_VAR\nready := TRUE;\nEND_PROGRAM\n");
+        project.write(
+            "src/main.st",
+            "PROGRAM Main\nVAR\n    ready : BOOL;\nEND_VAR\nready := TRUE;\nEND_PROGRAM\n",
+        );
         for (name, text) in files {
             project.write(name, text);
         }
         let topology = offline_fleet_topology_json(&project.path).expect("the project's topology");
-        let runtime = FakeRuntime::start(
-            script.answer("fleet.topology", Reply::Result(topology.clone())),
-        );
+        let runtime =
+            FakeRuntime::start(script.answer("fleet.topology", Reply::Result(topology.clone())));
         let target = fx::answered(
             TargetOrigin::Project,
             &runtime.endpoint,
@@ -201,10 +203,9 @@ pub(super) fn then(action: &Action) -> &Value {
     };
     match last {
         Op::Ui {
-            ui:
-                UiOp::Open {
-                    pane: Pane::Browse { request },
-                },
+            ui: UiOp::Open {
+                pane: Pane::Browse { request },
+            },
         } => request,
         op => panic!("an action that reads the device again, not {op:?}"),
     }

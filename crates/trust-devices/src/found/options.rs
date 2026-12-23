@@ -31,17 +31,11 @@ const GROUPS: [(&str, &[SourceId]); 3] = [
             SourceId::ModbusTcp,
         ],
     ),
-    (
-        texts::ON_THE_COMPUTER,
-        &[SourceId::Usb, SourceId::Serial],
-    ),
-    (
-        texts::AT_A_RUNTIME,
-        &[SourceId::Ethercat, SourceId::Gpio],
-    ),
+    (texts::ON_THE_COMPUTER, &[SourceId::Usb, SourceId::Serial]),
+    (texts::AT_A_RUNTIME, &[SourceId::Ethercat, SourceId::Gpio]),
 ];
 
-/// Whether a search from `origin` can look for `kind` at all. EtherCAT and the pins belong to a runtime,
+/// Whether a search from `origin` can look for `kind` at all. `EtherCAT` and the pins belong to a runtime,
 /// other computers are reached from this one alone, and no version of truST reads Bluetooth yet.
 #[must_use]
 pub(crate) fn reaches(origin: &Origin, kind: SourceId) -> bool {
@@ -163,12 +157,7 @@ fn role(canvas: Canvas<'_>, runtime: &Runtime) -> Option<AccessRole> {
 }
 
 /// One kind with its tick, or why it has none.
-fn choice(
-    kind: SourceId,
-    around: &Around,
-    place: Option<&Place<'_>>,
-    nobody: bool,
-) -> KindChoice {
+fn choice(kind: SourceId, around: &Around, place: Option<&Place<'_>>, nobody: bool) -> KindChoice {
     let choices = &around.choices;
     let blocked = blocked(kind, &choices.origin, place, nobody);
     let ticked = choices.kinds.as_ref().map_or_else(
@@ -298,7 +287,7 @@ fn start(origin: &Origin, place: Option<&Place<'_>>, groups: &[KindGroup]) -> Ac
     }
 }
 
-/// The port of the runtime's own EtherCAT connection.
+/// The port of the runtime's own `EtherCAT` connection.
 fn adapter(place: &Place<'_>) -> Option<String> {
     place
         .runtime
@@ -383,12 +372,9 @@ fn comparing(asked: Option<&Asked>, shown: bool) -> Action {
 
 /// An action that changes one of the choices.
 fn change(id: &str, label: &str, change: Value) -> Action {
-    action(
-        id,
-        label,
-        Emphasis::Quiet,
-        json!({ "verb": "choose", "change": change }),
-    )
+    let mut request = json!({ "verb": "choose" });
+    request["change"] = change;
+    action(id, label, Emphasis::Quiet, request)
 }
 
 fn action(id: &str, label: &str, emphasis: Emphasis, request: Value) -> Action {

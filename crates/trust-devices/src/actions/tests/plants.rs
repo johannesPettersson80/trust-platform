@@ -6,6 +6,7 @@ use std::time::Instant;
 use serde_json::{json, Value};
 
 use super::config::{named, request};
+use super::undo::button;
 use crate::actions::act;
 use crate::plants::{read_stopped, FILE};
 use crate::request::{ActRequest, RunMode};
@@ -81,8 +82,7 @@ fn a_saved_plant_is_selected_and_can_be_undone() {
     assert_eq!(reply.effects, [HostEffect::Select { item }]);
     assert_eq!(names(&folder), ["Buffer tank", "Heater"]);
 
-    assert!(notice.actions.iter().any(|action| action.id == "undo"));
-    let undone = act(session, request("project.undo", json!({})));
+    let undone = act(session, request("project.undo", button(Some(&notice))));
     assert!(undone.ok, "{undone:?}");
     assert_eq!(names(&folder), ["Buffer tank"]);
 }
@@ -154,9 +154,10 @@ fn a_removed_plant_leaves_the_project_and_comes_back_with_undo() {
     );
 
     assert!(reply.ok, "{reply:?}");
-    assert_eq!(reply.notice.expect("a notice").text, "Buffer tank is removed");
+    let notice = reply.notice.expect("a notice");
+    assert_eq!(notice.text, "Buffer tank is removed");
     assert_eq!(names(&folder), Vec::<String>::new());
-    let undone = act(session, request("project.undo", json!({})));
+    let undone = act(session, request("project.undo", button(Some(&notice))));
     assert!(undone.ok, "{undone:?}");
     assert_eq!(names(&folder), ["Buffer tank"]);
 }

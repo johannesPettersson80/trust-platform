@@ -14,6 +14,18 @@ pub const INSTALL_FAILED: &str = "truST was not installed";
 
 /// Installs truST on the computer.
 pub const INSTALL_TRUST: &str = "Install truST";
+/// Updates truST on a computer or a chip whose truST is older.
+pub const UPDATE_TRUST: &str = "Update truST";
+/// The question before the truST of another computer is updated: a program belongs to the release that
+/// built it (specification 34 TARGET-11).
+#[must_use]
+pub fn update_question(computer: &str) -> String {
+    format!(
+        "Update truST on {}? Every program that runs there stops. Download each one again afterwards: \
+         a program of the older truST does not start on the new one. RETAIN variables keep their values.",
+        super::graph::spoken_computer(computer)
+    )
+}
 /// Changes the computer's address or name.
 pub const EDIT: &str = "Edit";
 /// Takes the computer off the canvas.
@@ -25,9 +37,7 @@ pub fn remove_question(computer: &str, runtimes: usize) -> String {
         1 => "its runtime".to_owned(),
         count => format!("its {count} runtimes"),
     };
-    format!(
-        "Take {computer} and {what} off the canvas? Nothing changes on the computer itself."
-    )
+    format!("Take {computer} and {what} off the canvas? Nothing changes on the computer itself.")
 }
 /// A computer that was taken off the canvas.
 #[must_use]
@@ -76,7 +86,10 @@ pub fn connect_a_device(runtime: &str) -> String {
 /// The free place on another computer.
 #[must_use]
 pub fn add_runtime(computer: &str) -> String {
-    format!("Add a runtime on {}", super::graph::spoken_computer(computer))
+    format!(
+        "Add a runtime on {}",
+        super::graph::spoken_computer(computer)
+    )
 }
 /// The switch that shows the free places.
 pub const EDIT_CANVAS: &str = "Edit";
@@ -88,7 +101,8 @@ pub const EDIT_CANVAS_HELP: &str = "Show where you can add something";
 // ---- the form of a computer ----
 
 /// What putting a computer on the canvas does.
-pub const COMPUTER_PURPOSE: &str = "Puts the computer on the canvas. Then you install truST on it, \
+pub const COMPUTER_PURPOSE: &str =
+    "Puts the computer on the canvas. Then you install truST on it, \
     or connect a runtime that it already has.";
 /// The computer's address.
 pub const ADDRESS: &str = "Address";
@@ -126,7 +140,8 @@ pub const USER: &str = "User name";
 /// Its example.
 pub const USER_PLACEHOLDER: &str = "pi";
 /// Its help.
-pub const USER_HELP: &str = "The user you sign in with on that computer. It must be allowed to use sudo.";
+pub const USER_HELP: &str =
+    "The user you sign in with on that computer. It must be allowed to use sudo.";
 /// The refusal of a user name.
 pub const USER_WRONG: &str = "Type the user name that you sign in with on that computer.";
 /// The runtime's name.

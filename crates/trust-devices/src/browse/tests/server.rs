@@ -27,10 +27,12 @@ fn found(more: &Value) -> Value {
 }
 
 fn group(name: &str, path: &str, children: Value) -> Value {
-    json!({
+    let mut group = json!({
         "id": path, "name": name, "path": path, "node_id": format!("ns=2;s={path}"),
-        "data_type": "object", "children": children,
-    })
+        "data_type": "object",
+    });
+    group["children"] = children;
+    group
 }
 
 fn variable(path: &str, data_type: &str, writable: bool) -> Value {
@@ -42,7 +44,9 @@ fn variable(path: &str, data_type: &str, writable: bool) -> Value {
 }
 
 fn tree(nodes: Value) -> Value {
-    json!({ "schema_version": 1, "protocol": "opcua_client", "kind": "nodes", "tree": nodes })
+    let mut answer = json!({ "schema_version": 1, "protocol": "opcua_client", "kind": "nodes" });
+    answer["tree"] = nodes;
+    answer
 }
 
 fn failure(code: &str) -> Value {
@@ -72,7 +76,10 @@ fn the_pane_opens_at_once_and_fills_when_the_device_answers() {
 
     let first = bench.ask(&found(&json!({})), 1);
 
-    assert_eq!((first.title.as_str(), first.loading), ("Choose variables", true));
+    assert_eq!(
+        (first.title.as_str(), first.loading),
+        ("Choose variables", true)
+    );
     assert_eq!(first.subtitle, "Boiler house");
     assert_eq!(
         first.parts[0].empty_text.as_deref(),
@@ -90,7 +97,10 @@ fn the_pane_opens_at_once_and_fills_when_the_device_answers() {
     assert_eq!((temperature.selectable, temperature.used), (true, false));
     let history = node(&view.parts[0].nodes, "Boiler/History");
     assert!(!history.selectable);
-    assert_eq!(history.reason.as_deref(), Some("truST cannot read this type."));
+    assert_eq!(
+        history.reason.as_deref(),
+        Some("truST cannot read this type.")
+    );
 }
 
 /// Specification 25 §5.4: the pane starts at the machine. A server lists its own state and
@@ -113,7 +123,11 @@ fn the_pane_starts_at_the_machine_and_not_at_the_server() {
                 variable("Plant/Boiler/Setpoint", "float", true),
             ])
         ),
-        group("Pump", "Plant/Pump", json!([variable("Plant/Pump/Speed", "float", true)])),
+        group(
+            "Pump",
+            "Plant/Pump",
+            json!([variable("Plant/Pump/Speed", "float", true)])
+        ),
     ]);
     let answer = tree(json!([
         about("Aliases", "i=23470"),
@@ -161,7 +175,10 @@ fn one_request_reads_the_device_once() {
     }
     assert_eq!(bench.questions().len(), 1);
 
-    assert!(bench.ask(&found(&json!({})), 6).loading, "Read again reads again");
+    assert!(
+        bench.ask(&found(&json!({})), 6).loading,
+        "Read again reads again"
+    );
     bench.settle();
     assert_eq!(bench.questions().len(), 2);
 }
@@ -216,7 +233,10 @@ fn a_server_that_wants_a_login_gets_it_in_the_pane() {
         }]
     );
 
-    let reply = bench.press(sign_in, json!({ "username": "operator", "password": "pw-7" }));
+    let reply = bench.press(
+        sign_in,
+        json!({ "username": "operator", "password": "pw-7" }),
+    );
     assert!(reply.ok && !reply.close_pane, "{reply:?}");
     bench.ask(then(sign_in), 2);
     bench.settle();
@@ -224,7 +244,10 @@ fn a_server_that_wants_a_login_gets_it_in_the_pane() {
     assert!(view.parts[0].error.is_none(), "{view:?}");
     let target = &bench.questions()[1]["target"];
     assert_eq!(target["auth"], "username");
-    assert_eq!((&target["username"], &target["password"]), (&json!("operator"), &json!("pw-7")));
+    assert_eq!(
+        (&target["username"], &target["password"]),
+        (&json!("operator"), &json!("pw-7"))
+    );
     let shown = serde_json::to_string(&(&view, &reply)).expect("JSON");
     assert!(!shown.contains("pw-7"), "{shown}");
 }
@@ -238,7 +261,11 @@ fn trusting_a_server_records_its_certificate_before_the_login_goes_out() {
         "pane-trust",
         "",
         &[],
-        answering_in_turn(vec![failure("cert_untrusted"), failure("auth_required"), boiler()]),
+        answering_in_turn(vec![
+            failure("cert_untrusted"),
+            failure("auth_required"),
+            boiler(),
+        ]),
     );
     let open = found(&json!({}));
     let view = bench.choose(&open);
@@ -275,7 +302,10 @@ fn the_certificate_comes_before_the_login() {
 
     let view = bench.choose(&closed);
     let error = view.parts[0].error.as_ref().expect("the certificate");
-    assert_eq!((error.actions[0].id.as_str(), error.fields.len()), ("trust_certificate", 0));
+    assert_eq!(
+        (error.actions[0].id.as_str(), error.fields.len()),
+        ("trust_certificate", 0)
+    );
     let trust = error.actions[0].clone();
     bench.ask(then(&trust), 2);
     bench.settle();
@@ -285,8 +315,14 @@ fn the_certificate_comes_before_the_login() {
     let sign_in = error.actions[0].clone();
     assert_eq!((sign_in.id.as_str(), error.fields.len()), ("sign_in", 2));
     let sent = Value::Array(bench.questions()).to_string();
-    assert!(!sent.contains("username"), "nobody was asked for a login yet: {sent}");
-    bench.press(&sign_in, json!({ "username": "operator", "password": "pw-7" }));
+    assert!(
+        !sent.contains("username"),
+        "nobody was asked for a login yet: {sent}"
+    );
+    bench.press(
+        &sign_in,
+        json!({ "username": "operator", "password": "pw-7" }),
+    );
     bench.ask(then(&sign_in), 3);
     bench.settle();
     assert!(bench.ask(then(&sign_in), 3).parts[0].error.is_none());
@@ -304,13 +340,22 @@ fn a_server_that_does_not_know_trust_yet_says_what_to_accept() {
     let script = answering_in_turn(vec![failure("cert_untrusted"), refusal, boiler()]);
     let mut bench = Bench::new("pane-refused", "", &[], script);
     let view = bench.choose(&found(&json!({ "auth": "username" })));
-    let trust = view.parts[0].error.as_ref().expect("the certificate").actions[0].clone();
+    let trust = view.parts[0]
+        .error
+        .as_ref()
+        .expect("the certificate")
+        .actions[0]
+        .clone();
 
     bench.ask(then(&trust), 2);
     bench.settle();
     let view = bench.ask(then(&trust), 2);
 
-    assert_eq!(bench.questions().len(), 2, "a refusal can take ten seconds: once is enough");
+    assert_eq!(
+        bench.questions().len(),
+        2,
+        "a refusal can take ten seconds: once is enough"
+    );
     let error = view.parts[0].error.as_ref().expect("the refusal");
     assert_eq!(error.title, "Boiler house does not accept truST yet");
     assert_eq!(
@@ -319,7 +364,11 @@ fn a_server_that_does_not_know_trust_yet_says_what_to_accept() {
          certificates, some want it as a file. Its name is \u{201c}truST OPC UA client\u{201d}, \
          its thumbprint AB12 CD34 EF."
     );
-    let labels: Vec<&str> = error.actions.iter().map(|action| action.label.as_str()).collect();
+    let labels: Vec<&str> = error
+        .actions
+        .iter()
+        .map(|action| action.label.as_str())
+        .collect();
     assert_eq!(labels, ["Read again", "Save the certificate"]);
     assert_eq!(
         serde_json::to_value(&error.actions[1].op).expect("JSON")["effect"],
@@ -332,7 +381,10 @@ fn a_server_that_does_not_know_trust_yet_says_what_to_accept() {
     let again = then(&error.actions[0]).clone();
     bench.ask(&again, 3);
     bench.settle();
-    assert!(bench.ask(&again, 3).parts[0].error.is_none(), "the administrator accepted it");
+    assert!(
+        bench.ask(&again, 3).parts[0].error.is_none(),
+        "the administrator accepted it"
+    );
 }
 
 /// Specification 11, "Symbol browsing": a server with more than one answer holds gives a closed
@@ -364,12 +416,21 @@ fn a_closed_group_is_read_when_the_user_opens_it() {
 
     request["open"] = json!([open]);
     let reading = bench.ask(&request, 1);
-    assert_eq!(node(&reading.parts[0].nodes, "Plant").note.as_deref(), Some("Reading…"));
-    assert!(reading.loading, "the pane asks again until the group is there");
+    assert_eq!(
+        node(&reading.parts[0].nodes, "Plant").note.as_deref(),
+        Some("Reading…")
+    );
+    assert!(
+        reading.loading,
+        "the pane asks again until the group is there"
+    );
     bench.settle();
     let view = bench.ask(&request, 1);
 
-    assert_eq!(bench.questions()[1]["target"]["start_node_id"], "ns=2;s=Plant");
+    assert_eq!(
+        bench.questions()[1]["target"]["start_node_id"],
+        "ns=2;s=Plant"
+    );
     let speed = node(&view.parts[0].nodes, "Plant/Pump1/Speed");
     assert_eq!(speed.path, "Plant/Pump1/Speed");
     assert_eq!(node(&view.parts[0].nodes, "Plant").open, None);
@@ -380,7 +441,9 @@ fn a_closed_group_is_read_when_the_user_opens_it() {
 
     let reply = bench.save(&view, json!({ "add": ["ns=2;s=Pump1/Speed"] }));
     assert!(reply.ok, "{reply:?}");
-    assert!(bench.file("opcua_client.toml").contains("var = \"Pump1_Speed\""));
+    assert!(bench
+        .file("opcua_client.toml")
+        .contains("var = \"Pump1_Speed\""));
 }
 
 /// A group that the server does not let anybody see says so in its place, and the rest stays.
@@ -403,7 +466,10 @@ fn a_group_that_cannot_be_read_says_why() {
     bench.settle();
     let view = bench.ask(&request, 1);
     let plant = node(&view.parts[0].nodes, "Plant");
-    assert_eq!((plant.open.as_deref(), plant.note.as_deref()), (None, Some("BadSecurityChecksFailed")));
+    assert_eq!(
+        (plant.open.as_deref(), plant.note.as_deref()),
+        (None, Some("BadSecurityChecksFailed"))
+    );
     assert!(node(&view.parts[0].nodes, "Hours").selectable);
 }
 
@@ -441,14 +507,16 @@ fn ticked_variables_become_the_servers_points_and_the_programs_variables() {
     );
     assert!(!client.contains("ab12cd34"), "{client}");
     let declared = bench.file("src/generated/opcua_client.st");
-    assert!(declared.contains("Boiler_Temperature : REAL;"), "{declared}");
-    assert!(declared.contains("Boiler_Running : BOOL;"), "{declared}");
-    assert!(bench.file("runtime.toml").contains("[runtime.opcua_client]"));
-    let notice = reply.notice.expect("what was saved");
-    assert_eq!(
-        notice.text,
-        "Added Boiler_Temperature and Boiler_Running."
+    assert!(
+        declared.contains("Boiler_Temperature : REAL;"),
+        "{declared}"
     );
+    assert!(declared.contains("Boiler_Running : BOOL;"), "{declared}");
+    assert!(bench
+        .file("runtime.toml")
+        .contains("[runtime.opcua_client]"));
+    let notice = reply.notice.expect("what was saved");
+    assert_eq!(notice.text, "Added Boiler_Temperature and Boiler_Running.");
 }
 
 /// The names of the variables: the end of the server's path, and as much of it as tells them
@@ -457,14 +525,24 @@ fn ticked_variables_become_the_servers_points_and_the_programs_variables() {
 fn a_variables_name_is_the_end_of_its_path() {
     let motor = |pump: &str| {
         let path = format!("Controller/Resources/Plc/{pump}/Motor");
-        group("Motor", &path, json!([variable(&format!("{path}/Speed"), "double", false)]))
+        group(
+            "Motor",
+            &path,
+            json!([variable(&format!("{path}/Speed"), "double", false)]),
+        )
     };
     let answer = tree(json!([
         motor("Pump1"),
         motor("Pump2"),
-        group("Tank", "Controller/Resources/Plc/Tank", json!([
-            variable("Controller/Resources/Plc/Tank/Level", "float", false)
-        ])),
+        group(
+            "Tank",
+            "Controller/Resources/Plc/Tank",
+            json!([variable(
+                "Controller/Resources/Plc/Tank/Level",
+                "float",
+                false
+            )])
+        ),
         variable("Hours", "uint32", false),
     ]));
     let mut bench = Bench::new("pick-names", "", &[], answering(answer));
@@ -506,7 +584,8 @@ fn a_value_of_one_byte_gets_a_type_of_one_byte() {
     assert!(declared.contains("Offset : SINT;"), "{declared}");
 }
 
-const CLIENT: &str = "[runtime.opcua_client]\nenabled = true\nconfig_path = \"opcua_client.toml\"\n";
+const CLIENT: &str =
+    "[runtime.opcua_client]\nenabled = true\nconfig_path = \"opcua_client.toml\"\n";
 const SAVED: &str = r#"# The boiler house, agreed with the supplier.
 [[connections]]
 name = "Boiler house"
@@ -526,11 +605,15 @@ access = "read"
 "#;
 
 fn saved(label: &str, script: Script) -> Bench {
-    let declared = "VAR_GLOBAL\n    burner : BOOL;\n    old_value : BOOL;\nEND_VAR\n";
+    let declared = "(* The variables that this project's OPC UA client fills. *)\n\
+        VAR_GLOBAL\n    burner : BOOL;\n    old_value : BOOL;\nEND_VAR\n";
     Bench::new(
         label,
         CLIENT,
-        &[("opcua_client.toml", SAVED), ("src/generated/opcua_client.st", declared)],
+        &[
+            ("opcua_client.toml", SAVED),
+            ("src/generated/opcua_client.st", declared),
+        ],
         script,
     )
 }
@@ -542,7 +625,10 @@ fn what_the_program_uses_is_ticked() {
     let mut bench = saved("pick-used", answering(boiler()));
     let view = bench.choose(&bench.of_connection("opcua_client"));
     let running = node(&view.parts[0].nodes, "Boiler/Running");
-    assert_eq!((running.used, running.variable.as_deref()), (true, Some("burner")));
+    assert_eq!(
+        (running.used, running.variable.as_deref()),
+        (true, Some("burner"))
+    );
     assert!(!node(&view.parts[0].nodes, "Boiler/Temperature").used);
     let gone = &node(&view.parts[0].nodes, "In use, but not found on the device").children[0];
     assert_eq!(gone.name, "ns=2;s=Boiler/Old");
@@ -589,6 +675,8 @@ fn the_last_variable_goes_with_the_device() {
     assert!(!reply.ok);
     let remove = &reply.notice.expect("what to do instead").actions[0];
     assert_eq!(remove.label, "Remove Boiler house");
+    let question = &remove.confirm.as_ref().expect("a question").text;
+    assert!(question.contains("Boiler house"), "{question}");
     assert_eq!(bench.file("opcua_client.toml"), SAVED);
 
     let reply = bench.press(remove, json!({}));

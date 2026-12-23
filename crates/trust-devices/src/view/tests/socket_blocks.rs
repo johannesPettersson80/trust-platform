@@ -342,7 +342,7 @@ fn a_server_that_waits_for_a_client_needs_no_attention() {
     );
 }
 
-/// The endpoint of a socket that a CODESYS program opened through the SysSocket layer, in the block
+/// The endpoint of a socket that a CODESYS program opened through the `SysSocket` layer, in the block
 /// `slot` of its table (specification 11 §6.8.1a).
 fn of_the_library(protocol: &str, slot: &str, address: &str, health: &str, live: Value) -> Value {
     let mut endpoint = block(protocol, slot, health, "", live, None);
@@ -367,10 +367,35 @@ fn a_socket_of_a_codesys_program_is_named_by_what_it_reaches() {
     });
     let topology = topology_of(
         vec![
-            of_the_library("tcp", "SysSocket.Tcp[1]", "10.0.0.5:44818", "connected", counters.clone()),
-            of_the_library("tcp", "SysSocket.Tcp[2]", "10.0.0.6:44818", "closed", counters.clone()),
-            of_the_library("tcp_server", "SysSocket.Srv[2]", "0.0.0.0:2000", "connected", served),
-            block("tcp", "Main.Scale.Client", "disabled", "switched off", counters, None),
+            of_the_library(
+                "tcp",
+                "SysSocket.Tcp[1]",
+                "10.0.0.5:44818",
+                "connected",
+                counters.clone(),
+            ),
+            of_the_library(
+                "tcp",
+                "SysSocket.Tcp[2]",
+                "10.0.0.6:44818",
+                "closed",
+                counters.clone(),
+            ),
+            of_the_library(
+                "tcp_server",
+                "SysSocket.Srv[2]",
+                "0.0.0.0:2000",
+                "connected",
+                served,
+            ),
+            block(
+                "tcp",
+                "Main.Scale.Client",
+                "disabled",
+                "switched off",
+                counters,
+                None,
+            ),
         ],
         Vec::new(),
         Vec::new(),
@@ -396,7 +421,12 @@ fn a_socket_of_a_codesys_program_is_named_by_what_it_reaches() {
     assert_eq!(
         said,
         [
-            ("TCP connection 10.0.0.5:44818", "TCP connection", "Connected", ""),
+            (
+                "TCP connection 10.0.0.5:44818",
+                "TCP connection",
+                "Connected",
+                ""
+            ),
             (
                 "TCP connection 10.0.0.6:44818",
                 "TCP connection",

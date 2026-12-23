@@ -14,7 +14,9 @@ use crate::plants::ProjectPlants;
 use crate::request::RunMode;
 use crate::targets::TargetOrigin;
 use crate::view::project as project_view;
-use crate::view::types::{Connection, DevicesView, HostEffect, Mark, Op, Pane, Runtime, Tone, UiOp};
+use crate::view::types::{
+    Connection, DevicesView, HostEffect, Mark, Op, Pane, Runtime, Tone, UiOp,
+};
 
 /// A plant as `plant.topology` answers it.
 fn plant(id: &str, name: &str, model: &str, states: &[&str]) -> Value {
@@ -29,7 +31,7 @@ fn plant(id: &str, name: &str, model: &str, states: &[&str]) -> Value {
     })
 }
 
-fn plants(plants: Vec<Value>) -> ProjectPlants {
+fn plants(plants: &[Value]) -> ProjectPlants {
     serde_json::from_value(json!({"project_id": "project:sha256:01", "plants": plants}))
         .expect("plants")
 }
@@ -39,9 +41,14 @@ fn running() -> ProjectPlants {
     let mut tank = plant("tank", "Buffer tank", "gravity_tank", &["Running"]);
     tank["activeConfigurationRevision"] = tank["savedConfigurationRevision"].clone();
     tank["liveSample"] = json!({"command": [0.5], "feedback": [1.25]});
-    plants(vec![
+    plants(&[
         tank,
-        plant("oven", "Oven", "first_order", &["Restart required", "Running"]),
+        plant(
+            "oven",
+            "Oven",
+            "first_order",
+            &["Restart required", "Running"],
+        ),
         plant("pump", "Pump", "second_order", &["Faulted"]),
         plant("mixer", "Mixer", "integrator", &["Disabled"]),
     ])
@@ -56,7 +63,12 @@ fn simulator(plants: Plants) -> Gathered {
             "RESOURCE",
             "RESOURCE",
             "connected",
-            vec![endpoint("RESOURCE", "modbus_tcp", "Level meter", "connected")],
+            vec![endpoint(
+                "RESOURCE",
+                "modbus_tcp",
+                "Level meter",
+                "connected",
+            )],
         )],
     );
     let targets = vec![answered(
@@ -98,7 +110,10 @@ fn issues(view: &DevicesView) -> Vec<(&str, &str)> {
         .iter()
         .flat_map(|group| {
             let whose = group.item_name.as_str();
-            group.issues.iter().map(move |issue| (whose, issue.text.as_str()))
+            group
+                .issues
+                .iter()
+                .map(move |issue| (whose, issue.text.as_str()))
         })
         .collect()
 }
@@ -223,7 +238,7 @@ fn a_plants_panel_opens_its_window_and_control_studio() {
 /// Catches a stopped project without its plants, and a broken file that nobody hears of.
 #[test]
 fn a_stopped_project_shows_what_it_has_saved() {
-    let saved = plants(vec![plant(
+    let saved = plants(&[plant(
         "tank",
         "Buffer tank",
         "gravity_tank",

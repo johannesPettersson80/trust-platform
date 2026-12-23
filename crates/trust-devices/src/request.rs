@@ -216,10 +216,22 @@ impl HostFacts {
             .is_some_and(|(simulator, project)| !simulator.runs(project))
     }
 
-    /// The stored token of `endpoint`.
+    /// The token for `endpoint`: the running simulator's own, which the extension made for this
+    /// debug session, else the stored one.
     #[must_use]
     pub fn token(&self, endpoint: &str) -> Option<&Token> {
-        self.tokens.get(endpoint)
+        self.simulator
+            .as_ref()
+            .filter(|simulator| simulator.endpoint.trim() == endpoint.trim())
+            .and_then(|simulator| simulator.token.as_ref())
+            .or_else(|| self.tokens.get(endpoint))
+    }
+
+    /// Keeps `token` for `endpoint` when VS Code has none for it.
+    pub(crate) fn learn(&mut self, endpoint: &str, token: &Token) {
+        self.tokens
+            .entry(endpoint.to_owned())
+            .or_insert_with(|| token.clone());
     }
 
     /// The name that the user gave `endpoint`.

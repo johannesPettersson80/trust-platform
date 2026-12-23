@@ -72,7 +72,10 @@ const SIGNS: [(Loss, &[&str]); 6] = [
             "(os error 10060)",
         ],
     ),
-    (Loss::Closed, &["closed the connection", "badconnectionclosed"]),
+    (
+        Loss::Closed,
+        &["closed the connection", "badconnectionclosed"],
+    ),
     (
         Loss::BrokenOff,
         &[
@@ -223,24 +226,48 @@ mod tests {
     #[test]
     fn the_words_of_drivers_and_systems_tell_the_loss() {
         for (words, loss) in [
-            ("Driver is degraded: modbus input refresh pending", Loss::NoAnswer),
-            ("modbus tcp 10.0.0.9:502: no response within 500 ms", Loss::NoAnswer),
-            ("modbus tcp connect 10.0.0.9:502: Connection refused (os error 111)", Loss::Refused),
-            ("modbus tcp connect 10.0.0.9:502: Connection refused (os error 61)", Loss::Refused),
+            (
+                "Driver is degraded: modbus input refresh pending",
+                Loss::NoAnswer,
+            ),
+            (
+                "modbus tcp 10.0.0.9:502: no response within 500 ms",
+                Loss::NoAnswer,
+            ),
+            (
+                "modbus tcp connect 10.0.0.9:502: Connection refused (os error 111)",
+                Loss::Refused,
+            ),
+            (
+                "modbus tcp connect 10.0.0.9:502: Connection refused (os error 61)",
+                Loss::Refused,
+            ),
             (
                 "modbus tcp connect 10.0.0.9:502: Es konnte keine Verbindung hergestellt werden, \
                  da der Zielcomputer die Verbindung verweigerte. (os error 10061)",
                 Loss::Refused,
             ),
-            ("modbus tcp connect 10.0.0.9:502: No route to host (os error 113)", Loss::NoWay),
-            ("modbus tcp 10.0.0.9:502: the server closed the connection", Loss::Closed),
-            ("modbus tcp 10.0.0.9:502: Connection reset by peer (os error 104)", Loss::BrokenOff),
+            (
+                "modbus tcp connect 10.0.0.9:502: No route to host (os error 113)",
+                Loss::NoWay,
+            ),
+            (
+                "modbus tcp 10.0.0.9:502: the server closed the connection",
+                Loss::Closed,
+            ),
+            (
+                "modbus tcp 10.0.0.9:502: Connection reset by peer (os error 104)",
+                Loss::BrokenOff,
+            ),
             (
                 "mqtt reconnect backoff active (Connection refused (os error 111))",
                 Loss::Refused,
             ),
             ("the broker closed the connection", Loss::Closed),
-            ("The server closed the connection: BadConnectionClosed", Loss::Closed),
+            (
+                "The server closed the connection: BadConnectionClosed",
+                Loss::Closed,
+            ),
             (
                 "failed to lookup address information: Name or service not known",
                 Loss::UnknownName,
@@ -289,9 +316,18 @@ mod tests {
     #[test]
     fn every_protocol_says_the_same_event_alike() {
         assert_eq!(Loss::Closed.title("s7"), "The PLC closed the connection");
-        assert_eq!(Loss::Closed.title("opcua_client"), "The server closed the connection");
-        assert_eq!(Loss::NoAnswer.title("modbus_tcp"), "The device does not answer");
-        assert_eq!(Loss::Refused.title("mqtt"), "The broker refuses the connection");
+        assert_eq!(
+            Loss::Closed.title("opcua_client"),
+            "The server closed the connection"
+        );
+        assert_eq!(
+            Loss::NoAnswer.title("modbus_tcp"),
+            "The device does not answer"
+        );
+        assert_eq!(
+            Loss::Refused.title("mqtt"),
+            "The broker refuses the connection"
+        );
         assert_eq!(
             Loss::Refused.what_helps("opcua_client", Some("opc.tcp://10.0.0.5:4840/boiler")),
             "The address exists, but nothing listens on port 4840 there. Check that the address is \

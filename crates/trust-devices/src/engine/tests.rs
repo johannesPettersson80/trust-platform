@@ -215,7 +215,10 @@ fn a_caller_without_a_view_gets_the_result_itself() {
 
     assert_eq!(reply.pending, None);
     assert!(reply.ok, "{reply:?}");
-    assert!(matches!(reply.effects.as_slice(), [HostEffect::Select { .. }]));
+    assert!(matches!(
+        reply.effects.as_slice(),
+        [HostEffect::Select { .. }]
+    ));
 }
 
 #[test]
@@ -327,7 +330,7 @@ fn a_view_answers_while_a_slow_action_runs() {
 
 /// One view request of the project `project` in the folder `folder`, as the extension sends it: the
 /// workspace folder it has open, the project the user chose and the host's settings.
-fn project_view(
+pub(super) fn project_view(
     seq: u64,
     gather: GatherMode,
     folder: &Path,

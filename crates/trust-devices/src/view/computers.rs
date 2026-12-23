@@ -93,6 +93,10 @@ fn chip_model(host: &Host, facts: &Facts) -> Option<String> {
         .find_map(chips::model)
 }
 
+#[allow(
+    clippy::too_many_lines,
+    reason = "one card in the order in which it is read; its parts share the facts that it settles first"
+)]
 fn computer(
     host: &Host,
     this_computer: Option<&str>,
@@ -126,6 +130,8 @@ fn computer(
         pill(computer_texts::NOT_INSTALLED, Tone::Error, false)
     } else if host.origin == HostOrigin::Unanswered && late(host, facts) {
         pill(states::NO_ANSWER, Tone::Neutral, false)
+    } else if here {
+        health::reachability_pill("connected")
     } else {
         health::reachability_pill(health::host_health(host, running))
     };
@@ -152,7 +158,10 @@ fn computer(
         ])
     };
     let short = {
-        let named = host.kept.as_ref().is_some_and(|kept| !kept.name.trim().is_empty());
+        let named = host
+            .kept
+            .as_ref()
+            .is_some_and(|kept| !kept.name.trim().is_empty());
         let heading = (named || platform.is_none()).then_some(heading.as_str());
         texts::joined(&[
             heading.unwrap_or_default(),
@@ -215,10 +224,11 @@ fn computer(
                     .unwrap_or_default(),
             }),
             tiles: Vec::new(),
-            primary: cards
-                .is_empty()
-                .then(|| offered(slot.as_ref()))
-                .unwrap_or_default(),
+            primary: if cards.is_empty() {
+                offered(slot.as_ref())
+            } else {
+                Vec::new()
+            },
             secondary: site
                 .as_deref()
                 .filter(|_| !busy)
@@ -287,13 +297,7 @@ fn offered(slot: Option<&Slot>) -> Vec<Action> {
 }
 
 /// What the user can do with a computer of their own at `site`: change it or take it off the canvas.
-fn own_actions(
-    host: &Host,
-    id: &ItemId,
-    heading: &str,
-    site: &str,
-    facts: &Facts,
-) -> Vec<Action> {
+fn own_actions(host: &Host, id: &ItemId, heading: &str, site: &str, facts: &Facts) -> Vec<Action> {
     let added: Vec<&str> = host
         .all_runtimes()
         .filter_map(|runtime| runtime.control_endpoint.as_deref())

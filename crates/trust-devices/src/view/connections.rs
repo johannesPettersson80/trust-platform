@@ -43,6 +43,7 @@ use crate::inputs::Facts;
 use crate::panes::browse as browse_pane;
 use crate::panes::forms::{self, Catalog, CatalogProtocol, FormRequest, RuntimeSetup};
 use crate::request::IoValue;
+use crate::session;
 use crate::texts::browse as browse_texts;
 use crate::texts::cards;
 use crate::texts::connections as texts;
@@ -90,6 +91,10 @@ impl<'a> Context<'a> {
 }
 
 /// The runtime that a connection belongs to.
+#[allow(
+    clippy::struct_excessive_bools,
+    reason = "the flags are independent facts of the runtime"
+)]
 pub(crate) struct Owning {
     /// The runtime's identity.
     id: ItemId,
@@ -452,6 +457,10 @@ fn hover_rows(shown: &Shown, connector: &[Row], detail: &str) -> Vec<Row> {
 
 /// The connection's inspector: what its state means here, what is wrong and what helps, its
 /// actions, the facts that matter most, and the summary of its settings.
+#[allow(
+    clippy::too_many_lines,
+    reason = "one panel in the order in which it is read; its parts share the facts that it settles first"
+)]
 fn inspector(
     endpoint: &Endpoint,
     owning: &Owning,
@@ -500,7 +509,8 @@ fn inspector(
         .map(str::trim)
         .filter(|address| !address.is_empty());
     let mut facts = with_address(facts, address, states::is_service(protocol));
-    if let (Some(first), Some(words)) = (facts.first_mut(), lost.and_then(|_| exact_words(endpoint)))
+    if let (Some(first), Some(words)) =
+        (facts.first_mut(), lost.and_then(|_| exact_words(endpoint)))
     {
         first.rows.push(words);
     }
@@ -542,14 +552,8 @@ fn inspector(
             fix: &["diagnose", "test"],
         },
     };
-    let problem = story::connection_problem(
-        reported,
-        &state,
-        evidence,
-        address,
-        &owning.name,
-        &helps,
-    );
+    let problem =
+        story::connection_problem(reported, &state, evidence, address, &owning.name, &helps);
     let problem = problem.map(|problem| Problem {
         text: if owning.faulted && fields::stops_the_program(endpoint, schema) {
             Some(story_texts::and_stops_the_program(problem.text.as_deref()))
@@ -571,7 +575,9 @@ fn inspector(
     });
     let barred =
         !states::left_out(reported) && servers::lets_nobody_in(protocol, endpoint.params.as_ref());
-    let problem = problem.or_else(|| barred.then(|| refused::nobody_in(&shown.id)));
+    let problem = problem
+        .filter(|_| shown.state_word != texts::NOBODY_MAY_CONNECT)
+        .or_else(|| barred.then(|| refused::nobody_in(&shown.id)));
     // What the problem offers is not offered a second time below it.
     if let Some(problem) = &problem {
         primary.retain(|action| !problem.fix.iter().any(|fix| fix.id == action.id));
@@ -612,7 +618,7 @@ fn inspector(
             schema.filter(|_| editable),
             &shown.id,
             &shown.name,
-            protocol,
+            endpoint,
             reported,
         ),
         sections,
@@ -625,12 +631,7 @@ fn inspector(
 /// What to check about a device that is `lost`, and that nobody has to connect it again. A program
 /// that the loss stopped connects nothing, and one that opens its sockets through a library
 /// decides itself.
-fn what_helps(
-    lost: Loss,
-    endpoint: &Endpoint,
-    address: Option<&str>,
-    owning: &Owning,
-) -> String {
+fn what_helps(lost: Loss, endpoint: &Endpoint, address: Option<&str>, owning: &Owning) -> String {
     let check = lost.what_helps(endpoint.protocol.trim(), address.map(without_scheme));
     if owning.faulted || sockets::name(endpoint).is_some() {
         check
@@ -715,17 +716,21 @@ fn more(
     schema: Option<&CatalogProtocol>,
     id: &ItemId,
     name: &str,
-    protocol: &str,
+    endpoint: &Endpoint,
     reported: Reported<'_>,
 ) -> Vec<Action> {
     let Some(schema) = schema else {
         return Vec::new();
     };
-    let payload = json!({
+    let protocol = endpoint.protocol.trim();
+    let mut payload = json!({
         "runtime": owning.id.as_str(),
         "connection": id.as_str(),
         "protocol": protocol,
     });
+    if let Some(Value::Object(params)) = &endpoint.params {
+        payload["shown"] = Value::String(session::fingerprint(params));
+    }
     // The servers of a client are on or off together.
     let (turn_on, turn_off) = match owning.servers.get(protocol) {
         Some(2..) => texts::turn_all(protocol),

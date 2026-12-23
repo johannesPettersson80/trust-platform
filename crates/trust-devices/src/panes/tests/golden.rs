@@ -94,7 +94,9 @@ fn all() -> Vec<(&'static str, Form)> {
 fn chip_install() -> Form {
     let request = FormRequest {
         setup: Some(RuntimeSetup::Chip),
-        prefill: json!({ "chip": "esp32c6", "port": "/dev/ttyACM0" }).as_object().cloned(),
+        prefill: json!({ "chip": "esp32c6", "port": "/dev/ttyACM0" })
+            .as_object()
+            .cloned(),
         ..FormRequest::default()
     };
     setup_form(RuntimeSetup::Chip, &request, &Site::default())

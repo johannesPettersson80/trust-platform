@@ -68,6 +68,7 @@ fn a_read_answers_what_followed_the_last_piece() {
             after: Some(3),
             ..request()
         },
+        &HostFacts::default(),
     )
     .expect("the traffic");
     let mut read = serde_json::to_value(read).expect("its JSON");
@@ -108,7 +109,8 @@ fn a_refusal_keeps_the_runtimes_words() {
             r#"{"id":1,"ok":false,"error":"no traffic for 'tcp:Main.Scale': no TCP or UDP block has this link"}"#,
         ),
     ));
-    let refused = answer(&place(&runtime), &request()).expect_err("a refusal");
+    let refused =
+        answer(&place(&runtime), &request(), &HostFacts::default()).expect_err("a refusal");
     assert_eq!(refused.code, "traffic_refused");
     assert_eq!(
         refused.message,
@@ -138,6 +140,7 @@ fn a_capture_is_written_to_the_file_that_the_user_chose() {
             file: Some(file.clone()),
             ..request()
         },
+        &HostFacts::default(),
     )
     .expect("the capture");
     assert_eq!(
@@ -159,6 +162,7 @@ fn a_capture_needs_an_absolute_file() {
             file: Some("scale.pcapng".into()),
             ..request()
         },
+        &HostFacts::default(),
     )
     .expect_err("no absolute file");
     assert_eq!(refused.code, "invalid_file");
@@ -169,9 +173,9 @@ fn a_capture_needs_an_absolute_file() {
 #[test]
 fn a_runtime_that_is_gone_is_said_to_be_unavailable() {
     let gone = place(&FakeRuntime::start(Script::default()));
-    let refused = answer(&gone, &request()).expect_err("no runtime");
+    let refused = answer(&gone, &request(), &HostFacts::default()).expect_err("no runtime");
     assert_eq!(refused.code, "runtime_unavailable");
-    assert!(!refused.message.is_empty());
+    assert_ne!(refused.message, "");
 }
 
 /// Catches a capture's default name in another form than `ctl traffic --pcapng` gives it:

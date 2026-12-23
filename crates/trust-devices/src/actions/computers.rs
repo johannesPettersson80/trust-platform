@@ -2,7 +2,6 @@
 //! off again, and truST installed on them. The project remembers them; nothing on the computer itself
 //! changes but by the installation.
 
-use std::net::Ipv6Addr;
 use std::path::Path;
 
 use serde_json::Value;
@@ -69,13 +68,7 @@ pub(crate) fn save(request: &ActRequest) -> ActReply {
         (None, None) => computers.push(computer),
     }
     match project_choices::save_computers(project, &computers) {
-        Ok(()) => super::reply(
-            true,
-            None,
-            vec![effects::select(item)],
-            true,
-            Refresh::Now,
-        ),
+        Ok(()) => super::reply(true, None, vec![effects::select(item)], true, Refresh::Now),
         Err(reason) => super::error(&pane, &reason),
     }
 }
@@ -136,10 +129,7 @@ pub(crate) fn install(request: &ActRequest) -> ActReply {
     let Some(computer) = payload_text(&request.op.payload, "computer") else {
         return super::error(&pane, form_texts::NO_RUNTIME);
     };
-    let place = match computer.parse::<Ipv6Addr>() {
-        Ok(address) => format!("[{address}]"),
-        Err(_) => computer.clone(),
-    };
+    let place = address::for_ssh(&computer);
     let ssh = format!("{}@{place}", said(request, "user").unwrap_or_default());
     if SshTarget::parse(&ssh).is_err() {
         return super::field_error(&pane, "user", texts::USER_WRONG);
@@ -191,7 +181,9 @@ pub(crate) fn installed(request: &ActRequest) -> ActReply {
 #[must_use]
 pub(crate) fn adopt(request: &ActRequest) -> ActReply {
     let pane = super::pane(request);
-    let Some(project) = request.project.as_deref() else {
+    // They are forgotten in the editor once this succeeded, so no project is a failure.
+    let project = request.project.as_deref();
+    let Some(project) = project.filter(|project| !project.as_os_str().is_empty()) else {
         return super::error(&pane, texts::NO_PROJECT);
     };
     let mut computers = match project_choices::computers(project) {
@@ -199,7 +191,11 @@ pub(crate) fn adopt(request: &ActRequest) -> ActReply {
         Err(reason) => return super::error(&pane, &reason),
     };
     let known = computers.len();
-    let rows = request.op.payload.get("computers").and_then(Value::as_array);
+    let rows = request
+        .op
+        .payload
+        .get("computers")
+        .and_then(Value::as_array);
     for row in rows.into_iter().flatten() {
         let ssh = payload_text(row, "ssh").unwrap_or_default();
         let Ok(mut computer) = Computer::at(&ssh) else {
@@ -218,10 +214,10 @@ pub(crate) fn adopt(request: &ActRequest) -> ActReply {
             .collect();
         computers.push(computer);
     }
-    if computers.len() > known {
-        if let Err(reason) = project_choices::save_computers(project, &computers) {
-            return super::error(&pane, &reason);
-        }
+    if computers.len() > known
+        && let Err(reason) = project_choices::save_computers(project, &computers)
+    {
+        return super::error(&pane, &reason);
     }
     super::reply(true, None, Vec::new(), false, Refresh::Now)
 }
@@ -249,13 +245,11 @@ pub(super) fn keep_runtime(request: &ActRequest, endpoint: &str) -> Result<(), S
     for kept in &mut computers {
         kept.runtimes.retain(|known| known != endpoint);
     }
-    let own = match computers.iter().position(|kept| kept.is_same(&computer)) {
-        Some(own) => own,
-        None => {
-            computers.push(computer);
-            computers.len() - 1
-        }
-    };
+    let own = computers.iter().position(|kept| kept.is_same(&computer));
+    let own = own.unwrap_or_else(|| {
+        computers.push(computer);
+        computers.len() - 1
+    });
     computers[own].runtimes.push(endpoint.to_owned());
     project_choices::save_computers(project, &computers)
 }

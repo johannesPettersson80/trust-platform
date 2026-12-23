@@ -16,7 +16,8 @@ use crate::session::KnownConnection;
 use crate::view::types::{BrowseKind, ItemId};
 
 const WRITE: &str = "TRUST_WRITE_DEVICES_BROWSE_FIXTURES";
-const WRITE_COMMAND: &str = "TRUST_WRITE_DEVICES_BROWSE_FIXTURES=1 cargo test -p trust-devices --lib golden_browse";
+const WRITE_COMMAND: &str =
+    "TRUST_WRITE_DEVICES_BROWSE_FIXTURES=1 cargo test -p trust-devices --lib golden_browse";
 
 fn directory() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/devices_browse")
@@ -123,7 +124,10 @@ fn server() -> Value {
             "data_type": "object", "unread": true,
         },
     ] });
-    pane(&device("opcua_client", "Boiler house", &params, true), &[(0, Some(answer))])
+    pane(
+        &device("opcua_client", "Boiler house", &params, true),
+        &[(0, Some(answer))],
+    )
 }
 
 fn failed(code: &str, saved: bool) -> Value {
@@ -133,7 +137,10 @@ fn failed(code: &str, saved: bool) -> Value {
     let answer = json!({
         "tree": [], "error": { "code": code, "message": "The server refused." },
     });
-    pane(&device("opcua_client", "Boiler house", &params, saved), &[(0, Some(answer))])
+    pane(
+        &device("opcua_client", "Boiler house", &params, saved),
+        &[(0, Some(answer))],
+    )
 }
 
 fn channels() -> Value {
@@ -146,18 +153,22 @@ fn channels() -> Value {
         "id": "slot1", "name": "EL2008", "path": "ethercat.slot1",
         "children": (1..=8).map(channel).collect::<Vec<_>>(),
     }] });
-    pane(&device("ethercat", "EtherCAT bus", &params, true), &[(0, Some(answer))])
+    pane(
+        &device("ethercat", "EtherCAT bus", &params, true),
+        &[(0, Some(answer))],
+    )
 }
 
 fn globals() -> Value {
     let params = json!({ "expose": ["Tank*", "Mode"] });
-    let global = |name: &str, data_type: &str| {
-        json!({ "id": name, "name": name, "path": format!("global.{name}"), "type": data_type })
-    };
+    let global = |name: &str, data_type: &str| json!({ "id": name, "name": name, "path": format!("global.{name}"), "type": data_type });
     let answer = json!({ "tree": [
         global("Mode", "INT"), global("Speed", "REAL"), global("TankLevel", "REAL"),
     ] });
-    pane(&device("opcua", "OPC UA server", &params, true), &[(0, Some(answer))])
+    pane(
+        &device("opcua", "OPC UA server", &params, true),
+        &[(0, Some(answer))],
+    )
 }
 
 fn press() -> Value {
@@ -171,7 +182,10 @@ fn controller() -> Value {
         { "id": "b", "name": "MAIN.Count", "path": "MAIN.Count", "type": "DINT", "writable": false },
     ] });
     let params = press();
-    pane(&device("ads", "Press", &params, false), &[(851, Some(answer)), (852, None)])
+    pane(
+        &device("ads", "Press", &params, false),
+        &[(851, Some(answer)), (852, None)],
+    )
 }
 
 fn no_route() -> Value {
@@ -187,12 +201,18 @@ fn no_route() -> Value {
             ],
         } },
     });
-    pane(&device("ads", "Press", &press(), false), &[(851, Some(answer))])
+    pane(
+        &device("ads", "Press", &press(), false),
+        &[(851, Some(answer))],
+    )
 }
 
 fn reading() -> Value {
     let params = json!({ "endpoint_url": "opc.tcp://192.168.10.5:4840" });
-    pane(&device("opcua_client", "Boiler house", &params, false), &[(0, None)])
+    pane(
+        &device("opcua_client", "Boiler house", &params, false),
+        &[(0, None)],
+    )
 }
 
 fn all() -> Vec<(&'static str, Value)> {

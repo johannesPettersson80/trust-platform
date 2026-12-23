@@ -315,9 +315,7 @@ fn remove(card: &Runtime, plant: &Plant, id: &ItemId) -> Action {
             "remove",
             connection_texts::REMOVE_CONNECTION,
             Emphasis::Danger,
-            card.folder
-                .is_none()
-                .then_some(texts::PROJECT_ELSEWHERE),
+            card.folder.is_none().then_some(texts::PROJECT_ELSEWHERE),
             Op::Rust {
                 action: "plant.remove".to_owned(),
                 payload: json!({ "runtime": card.id, "connection": id }),

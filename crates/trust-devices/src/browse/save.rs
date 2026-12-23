@@ -18,11 +18,12 @@ use super::used;
 use crate::actions::write::{self, Writes, Written};
 use crate::actions::{self, effects};
 use crate::request::{ActRequest, BrowseRequest};
-use crate::session::{KnownConnection, KnownRuntime, Session};
+use crate::session::{self, KnownConnection, KnownRuntime, Session};
 use crate::settings;
-use crate::texts::browse as texts;
+use crate::texts::forms::CANCEL;
+use crate::texts::{browse as texts, connections};
 use crate::view::types::{
-    ActReply, Action, BrowseKind, Emphasis, HostEffect, ItemId, Op, Refresh, Tone,
+    ActReply, Action, BrowseKind, Confirm, Emphasis, HostEffect, ItemId, Op, Refresh, Tone,
 };
 
 /// What the user chose of one device.
@@ -51,7 +52,7 @@ struct Saved {
     /// The entries that are gone.
     removed: Vec<String>,
     /// The file with the declarations of the new variables, seen from the project's folder.
-    declared: Option<&'static str>,
+    declared: Option<String>,
     /// Whether a run target that runs a copy of the project took the change too.
     copy: Option<Result<(), String>>,
 }
@@ -209,11 +210,7 @@ impl<'a> Choice<'a> {
 }
 
 /// Hands every entry in `nodes` to `each`.
-fn entries<'a>(
-    kind: BrowseKind,
-    nodes: &'a [BrowsedNode],
-    each: &mut impl FnMut(&'a BrowsedNode),
-) {
+fn entries<'a>(kind: BrowseKind, nodes: &'a [BrowsedNode], each: &mut impl FnMut(&'a BrowsedNode)) {
     for node in nodes {
         if node.is_entry(kind) {
             each(node);
@@ -243,9 +240,7 @@ fn changed(now: Vec<String>, choice: &Choice<'_>, added: &[String]) -> Vec<Strin
 
 /// The channels of an `EtherCAT` bus.
 fn channels(choice: &Choice<'_>) -> Result<Saved, Refused> {
-    let connection = choice
-        .known()
-        .ok_or_else(|| texts::NO_BUS.to_owned())?;
+    let connection = choice.known().ok_or_else(|| texts::NO_BUS.to_owned())?;
     let added: Vec<String> = choice
         .leaves()
         .into_iter()
@@ -333,7 +328,9 @@ fn done(choice: &Choice<'_>, saved: &Saved) -> ActReply {
     );
     notice.actions.extend(next);
     notice.until_start = Some(runtime.id.clone());
-    if let (Some(folder), Some(file), false) = (folder, saved.declared, saved.added.is_empty()) {
+    if let (Some(folder), Some(file), false) =
+        (folder, saved.declared.as_deref(), saved.added.is_empty())
+    {
         notice.actions.push(show_in_program(folder, file));
     }
     actions::reply(
@@ -355,7 +352,11 @@ fn last(pane: &str, choice: &Choice<'_>) -> ActReply {
         enabled: true,
         reason: None,
         emphasis: Emphasis::Secondary,
-        confirm: None,
+        confirm: Some(Confirm {
+            text: connections::confirm_remove(name),
+            confirm: connections::REMOVE.to_owned(),
+            cancel: CANCEL.to_owned(),
+        }),
         op: Op::Rust {
             action: "connection.remove".to_owned(),
             payload: json!({
@@ -363,6 +364,7 @@ fn last(pane: &str, choice: &Choice<'_>) -> ActReply {
                 "runtime": choice.runtime.id.as_str(),
                 "connection": connection.id.as_str(),
                 "protocol": choice.resolved.protocol,
+                "shown": session::fingerprint(&connection.params),
             }),
         },
     });

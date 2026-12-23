@@ -6,6 +6,8 @@ use serde_json::Value;
 use trust_runtime::config::fleet_manifest::{
     managed_status, port_clash, read_control_auth_token, runtime_project_path, AnotherProgram,
 };
+use trust_runtime::config::RuntimeConfig;
+use trust_runtime::watchdog::RetainMode;
 use trust_runtime_client::{
     probe, ControlClient, ControlEndpoint, ControlError, TargetProbe, RESPONSE_LINE_LIMIT,
 };
@@ -39,12 +41,14 @@ pub(super) fn ask_target(target: &Target, budget: &Budget) -> (Reach, LiveData) 
 /// reads it. A status that cannot be read is `Unavailable`, never `Stopped` (specification 25
 /// §5.10).
 fn ask_managed(target: &Target, managed: &ManagedTarget, budget: &Budget) -> (Reach, LiveData) {
-    let status = match managed_status(&managed.fleet_root, &managed.runtime) {
+    let project = runtime_project_path(&managed.fleet_root, &managed.runtime.path);
+    let mut status = match managed_status(&managed.fleet_root, &managed.runtime) {
         Ok(report) => ManagedStatus {
             state: ManagedState::from_status(Some(report.status.as_str())),
             report: Some(report),
             error: None,
             ports: None,
+            retains: false,
         },
         Err(error) => ManagedStatus {
             state: ManagedState::Unavailable,
@@ -52,15 +56,29 @@ fn ask_managed(target: &Target, managed: &ManagedTarget, budget: &Budget) -> (Re
             error: Some(format!("{error:#}")),
             ports: error
                 .is::<AnotherProgram>()
-                .then(|| port_clash(&managed.fleet_root, &managed.runtime).ok().flatten())
+                .then(|| {
+                    port_clash(&managed.fleet_root, &managed.runtime)
+                        .ok()
+                        .flatten()
+                })
                 .flatten(),
+            retains: false,
         },
     };
     let live = if status.state == ManagedState::Running {
-        let project = runtime_project_path(&managed.fleet_root, &managed.runtime.path);
+        status.retains = RuntimeConfig::load(project.join("runtime.toml"))
+            .is_ok_and(|config| config.retain_mode == RetainMode::File);
+        let program = status
+            .report
+            .as_ref()
+            .and_then(|report| report.control_status.as_ref())
+            .is_some_and(|status| RuntimeStatus::read(status).needs_program());
         read_control_auth_token(&project).map_or_else(
             |_| LiveData::default(),
-            |token| read_live(target, token.as_deref(), budget, false),
+            |token| LiveData {
+                token: token.as_deref().map(Token::new),
+                ..read_live(target, token.as_deref(), budget, program)
+            },
         )
     } else {
         LiveData::default()
@@ -98,6 +116,7 @@ fn read_live(target: &Target, token: Option<&str>, budget: &Budget, program: boo
         schema,
         events,
         plants,
+        token: None,
         silent_for: None,
     }
 }

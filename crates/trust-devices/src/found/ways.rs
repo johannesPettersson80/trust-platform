@@ -72,7 +72,7 @@ pub(super) fn ways(
     let title = thing.title();
     let services = services(thing, &title, goal, used);
     match thing.kind() {
-        Kind::Runtime if known => Ways {
+        Kind::Runtime | Kind::Computer if known => Ways {
             more: services,
             ..Ways::default()
         },
@@ -80,10 +80,6 @@ pub(super) fn ways(
             add: slot(texts::add_to_canvas(&title), vec![runtime(thing, &title)]),
             reason: None,
             more: services,
-        },
-        Kind::Computer if known => Ways {
-            more: services,
-            ..Ways::default()
         },
         Kind::Computer if !goal.project => Ways {
             reason: Some(texts::OPEN_A_PROJECT.to_owned()),
@@ -173,10 +169,14 @@ fn runtime(thing: &Thing<'_>, title: &str) -> Action {
 
 /// Puts the computer on the canvas.
 fn computer(thing: &Thing<'_>) -> Option<Action> {
-    let ssh = thing.device.finds.iter().find_map(|find| match &find.identity {
-        Identity::Computer(_) => find.params["ssh"].as_str().map(str::to_owned),
-        _ => None,
-    });
+    let ssh = thing
+        .device
+        .finds
+        .iter()
+        .find_map(|find| match &find.identity {
+            Identity::Computer(_) => find.params["ssh"].as_str().map(str::to_owned),
+            _ => None,
+        });
     let address = ssh.or_else(|| thing.place())?;
     Some(action(
         "add_computer",
@@ -255,7 +255,9 @@ fn services(
                     other.protocol == find.protocol && server(other) == server(find)
                 });
                 let ways: Vec<&ProtocolFind> = ways.collect();
-                let best = safest(ways.iter(), |way| &way.params).copied().unwrap_or(find);
+                let best = safest(ways.iter(), |way| &way.params)
+                    .copied()
+                    .unwrap_or(find);
                 let found = Found {
                     id: &thing.device.id,
                     name: title,
@@ -288,9 +290,7 @@ fn server(find: &ProtocolFind) -> String {
         Identity::Modbus(device) => {
             format!("{}#{}", find.params["address"], device.unit_id)
         }
-        Identity::Opcua(server) => {
-            address::host_and_port(&server.endpoint_url).unwrap_or_default()
-        }
+        Identity::Opcua(server) => address::host_and_port(&server.endpoint_url).unwrap_or_default(),
         Identity::Mqtt(_) => find.params["broker"].to_string(),
         Identity::Ethercat(module) => module.adapter.clone(),
         Identity::Gpio(line) => line.chip.clone(),

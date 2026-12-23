@@ -5,8 +5,8 @@ use serde_json::json;
 use trust_runtime_client::TargetProbe;
 
 use super::fixtures::{
-    action, computer_headed, configured_project, gathered, host, managed, open_project, probed, project, request,
-    runtime_named, unanswered, with_failed_start, NOW_MS,
+    action, computer_headed, configured_project, gathered, host, managed, open_project, probed,
+    project, request, runtime_named, unanswered, with_failed_start, NOW_MS,
 };
 use crate::gather::{ManagedState, Reach};
 use crate::request::{DebugFailure, RunMode};

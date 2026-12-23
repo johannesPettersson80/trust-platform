@@ -49,7 +49,12 @@ fn canvas(
 /// Catches a minute in which nothing on the canvas says that a chip is being written.
 #[test]
 fn a_chip_that_gets_trust_stands_on_the_canvas() {
-    let view = canvas(Some("line-3"), "Installing truST on the ESP32-C6", None, Vec::new());
+    let view = canvas(
+        Some("line-3"),
+        "Installing truST on the ESP32-C6",
+        None,
+        Vec::new(),
+    );
     let chip = computer_headed(&view, "line-3");
     assert_eq!(chip.kind, ComputerKind::Chip);
     assert_eq!(chip.caption, "ESP32-C6 · USB, /dev/ttyACM0");
@@ -64,7 +69,10 @@ fn a_chip_that_gets_trust_stands_on_the_canvas() {
     assert!(chip.slot.is_none() && chip.runtimes.is_empty());
 
     let nameless = canvas(None, "", None, Vec::new());
-    assert_eq!(computer_headed(&nameless, "ESP32-C6").caption, "USB, /dev/ttyACM0");
+    assert_eq!(
+        computer_headed(&nameless, "ESP32-C6").caption,
+        "USB, /dev/ttyACM0"
+    );
 }
 
 /// A chip that the canvas shows already, because it runs an older truST, is one chip while it gets a
@@ -109,7 +117,10 @@ fn a_failed_installation_can_be_tried_again() {
     let [again, remove] = &problem.fix[..] else {
         panic!("two ways on: {:?}", problem.fix);
     };
-    assert_eq!((again.label.as_str(), remove.label.as_str()), ("Try again", "Remove"));
+    assert_eq!(
+        (again.label.as_str(), remove.label.as_str()),
+        ("Try again", "Remove")
+    );
     assert_eq!(
         again.op,
         Op::Rust {

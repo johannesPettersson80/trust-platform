@@ -9,7 +9,9 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Map, Value};
-use trust_runtime::control::{offline_comm_schema_json, offline_fleet_topology_json, OfflinePlantSession};
+use trust_runtime::control::{
+    offline_comm_schema_json, offline_fleet_topology_json, OfflinePlantSession,
+};
 
 use crate::engine::ReplyError;
 use crate::request::{HostFacts, IoValue};
@@ -142,8 +144,12 @@ pub(crate) fn read_stopped(folder: &Path) -> Result<ProjectPlants, String> {
         return Ok(saved);
     }
     // A stopped project answers that no runtime runs its plants, which is no failure.
-    let status = ask(folder, "plant.status", json!({ "project_id": saved.project_id }))
-        .unwrap_or_else(|refused| refused.result);
+    let status = ask(
+        folder,
+        "plant.status",
+        json!({ "project_id": saved.project_id }),
+    )
+    .unwrap_or_else(|refused| refused.result);
     read(folder, &status)
 }
 
@@ -312,9 +318,7 @@ pub(crate) fn answer(
             serde_json::to_value(opened)
                 .map_err(|error| ReplyError::new("plant_failed", error.to_string()))
         }
-        PlantOperation::Signals => {
-            signals(site, compiled, &request.host.io_state).map_err(refused)
-        }
+        PlantOperation::Signals => signals(site, compiled, &request.host.io_state).map_err(refused),
         PlantOperation::Edit => {
             let mut params = json!({
                 "project_id": project_id(&site.folder).map_err(refused)?,
@@ -333,7 +337,10 @@ pub(crate) fn answer(
 /// What `Save` does in the window that `request` opens: the plant goes over the state `revision`.
 fn save_action(request: &PlantRequest, revision: &Value) -> Action {
     let mut payload = json!({ "runtime": request.runtime, "pane": PANE });
-    for (key, value) in [("plant", json!(request.plant)), ("revision", revision.clone())] {
+    for (key, value) in [
+        ("plant", json!(request.plant)),
+        ("revision", revision.clone()),
+    ] {
         if !value.is_null() {
             payload[key] = value;
         }
@@ -429,7 +436,10 @@ fn draft(site: &Site) -> Result<Value, ReplyError> {
         ("modelValuesTouched", json!(false)),
         ("commandSources", json!(plant.command_sources)),
         ("feedbackTargets", json!(plant.feedback_targets)),
-        ("savedConfigurationRevision", json!(plant.saved_configuration_revision)),
+        (
+            "savedConfigurationRevision",
+            json!(plant.saved_configuration_revision),
+        ),
         ("dirty", json!(false)),
         ("persisted", json!(true)),
     ] {
@@ -468,8 +478,10 @@ fn change(
 ) -> Result<Value, Refused> {
     let mut now = ask(folder, "plant.read", json!({}))?;
     params["project_id"] = now["project_id"].take();
-    params["expected_revision"] =
-        revision.map_or_else(|| now["configuration_revision"].take(), |known| json!(known));
+    params["expected_revision"] = revision.map_or_else(
+        || now["configuration_revision"].take(),
+        |known| json!(known),
+    );
     params["operation_id"] = json!(operation_id());
     ask(folder, operation, params)
 }

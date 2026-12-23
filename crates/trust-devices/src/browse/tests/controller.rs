@@ -42,7 +42,11 @@ fn tags(tags: &[(&str, &str, bool)]) -> Value {
         .iter()
         .enumerate()
         .map(|(place, (path, data_type, writable))| {
-            let flags: &[&str] = if *writable { &["read", "write"] } else { &["read"] };
+            let flags: &[&str] = if *writable {
+                &["read", "write"]
+            } else {
+                &["read"]
+            };
             json!({
                 "name": path, "data_type": { "source_name": data_type, "iec_type": data_type },
                 "index_group": 0x4040, "index_offset": place * 8, "byte_size": 4, "flags": flags,
@@ -106,14 +110,23 @@ fn the_ports_of_a_controller_are_read_one_after_the_other() {
 fn a_reading_that_breaks_off_ends_and_the_next_one_runs() {
     let cache = BrowseCache::default();
     cache.open(&super::resolved_port(851), 1, || panic!("a defect"));
-    cache.open(&super::resolved_port(852), 1, || Err("no answer".to_owned()));
+    cache.open(
+        &super::resolved_port(852),
+        1,
+        || Err("no answer".to_owned()),
+    );
     while cache.asking() {
         thread::sleep(Duration::from_millis(5));
     }
     let answers = cache.answers(&super::resolved_port(851));
     let reasons: Vec<_> = answers
         .iter()
-        .map(|(port, answer)| (*port, answer.as_ref().and_then(|answer| answer.as_ref().err())))
+        .map(|(port, answer)| {
+            (
+                *port,
+                answer.as_ref().and_then(|answer| answer.as_ref().err()),
+            )
+        })
         .collect();
     assert_eq!(
         reasons,
@@ -150,7 +163,10 @@ fn each_port_of_the_controller_has_its_own_tags() {
 
     let port = view.port.as_ref().expect("a field for another port");
     let refused = bench.press(&port.read, json!({ "port": "0" }));
-    assert_eq!(refused.notice.expect("the refusal").field_errors[0].field, "port");
+    assert_eq!(
+        refused.notice.expect("the refusal").field_errors[0].field,
+        "port"
+    );
     assert!(bench.press(&port.read, json!({ "port": "501" })).ok);
     bench.settle();
     let view = bench.ask(&found(&[851, 852]), 1);
@@ -179,9 +195,12 @@ fn a_missing_route_is_created_in_place() {
 
     let missing = bench.press(create, json!({ "username": "Administrator" }));
     assert!(!missing.ok);
-    assert!(bench.asked("ads.route_add").is_empty());
+    assert_eq!(bench.asked("ads.route_add").len(), 0);
 
-    let reply = bench.press(create, json!({ "username": "Administrator", "password": "pw-9" }));
+    let reply = bench.press(
+        create,
+        json!({ "username": "Administrator", "password": "pw-9" }),
+    );
     assert!(reply.ok, "{reply:?}");
     let sent = &bench.asked("ads.route_add")[0];
     assert_eq!(sent["route_name"], "trust-line");
@@ -205,12 +224,20 @@ fn chosen_tags_become_a_connection_and_variables() {
     let reply = bench.save(&view, json!({ "add": ["851:MAIN.Speed"] }));
     assert!(reply.ok && reply.close_pane, "{reply:?}");
     let ads = bench.file("ads.toml");
-    for line in ["name = \"Press\"", "symbol = \"MAIN.Speed\"", "access = \"read\""] {
+    for line in [
+        "name = \"Press\"",
+        "symbol = \"MAIN.Speed\"",
+        "access = \"read\"",
+    ] {
         assert!(ads.contains(line), "{line} in\n{ads}");
     }
     let declared = bench.file("src/generated/ads_generated.st");
     assert!(declared.contains(": REAL"), "{declared}");
-    assert_eq!(bench.questions().len(), 1, "nobody reads the controller again to save");
+    assert_eq!(
+        bench.questions().len(),
+        1,
+        "nobody reads the controller again to save"
+    );
 }
 
 fn asks_nobody() -> Script {
@@ -225,6 +252,9 @@ fn a_failed_reading_can_be_repeated() {
     let view = bench.choose(&found(&[]));
     assert!(!view.loading);
     let error = view.parts[0].error.as_ref().expect("the reason");
-    let again = error.actions.iter().find(|action| action.id == "read_again");
+    let again = error
+        .actions
+        .iter()
+        .find(|action| action.id == "read_again");
     assert_eq!(then(again.expect("Read again"))["port"], json!(851));
 }

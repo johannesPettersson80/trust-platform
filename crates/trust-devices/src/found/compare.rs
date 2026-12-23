@@ -56,7 +56,10 @@ fn lists(comparison: &Comparison, devices: &[FoundDevice]) -> CompareView {
             .map(|protocol| texts::one_of(protocol.as_str()))
             .collect();
         let place = device(id).and_then(|device| place(device, &title));
-        row(title, texts::unused_device(&kinds.join(", "), place.as_deref()))
+        row(
+            title,
+            texts::unused_device(&kinds.join(", "), place.as_deref()),
+        )
     });
     let differs = comparison.differs().flat_map(|(id, difference)| {
         let title = title(id);
@@ -79,9 +82,17 @@ fn lists(comparison: &Comparison, devices: &[FoundDevice]) -> CompareView {
     });
     CompareView {
         heading: texts::COMPARED.to_owned(),
-        missing: list(texts::HEADING_MISSING, texts::EMPTY_MISSING, missing.collect()),
+        missing: list(
+            texts::HEADING_MISSING,
+            texts::EMPTY_MISSING,
+            missing.collect(),
+        ),
         unused: list(texts::HEADING_UNUSED, texts::EMPTY_UNUSED, unused.collect()),
-        differs: list(texts::HEADING_DIFFERS, texts::EMPTY_DIFFERS, differs.collect()),
+        differs: list(
+            texts::HEADING_DIFFERS,
+            texts::EMPTY_DIFFERS,
+            differs.collect(),
+        ),
         not_compared: list(
             texts::HEADING_NOT_COMPARED,
             texts::EMPTY_NOT_COMPARED,
@@ -143,9 +154,7 @@ fn place(device: &FoundDevice, title: &str) -> Option<String> {
         .finds
         .iter()
         .find_map(|find| match &find.identity {
-            Identity::Ethercat(module) => {
-                Some(texts::ethercat_place(module.slot, &module.adapter))
-            }
+            Identity::Ethercat(module) => Some(texts::ethercat_place(module.slot, &module.adapter)),
             _ => None,
         })
         .or_else(|| address_of(device).filter(|address| address != title))

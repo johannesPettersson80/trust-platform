@@ -74,6 +74,9 @@ pub(super) fn last_picture(report: &RuntimeReport) -> Option<Topology> {
     let (state, detail, origin) = silence(&report.probe)?;
     let last = report.topology.as_ref()?.as_ref().ok()?;
     let mut snapshot = wire::topology(last, RuntimeOrigin::Discovered).ok()?;
+    for host in &mut snapshot.hosts {
+        host.silent = true;
+    }
     let own = snapshot.own_runtime_mut()?;
     own.origin = origin;
     own.control_endpoint = Some(report.endpoint.clone());

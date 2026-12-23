@@ -1,9 +1,11 @@
 //! What an item says when the runtime would not start with what the project's files hold for it
 //! (specification 25 §5.5 and §5.9): which setting is wrong, what follows, and the way to it.
 
+use std::path::Path;
+
 use trust_runtime::fleet_topology::FleetProblem;
 
-use super::types::{Action, Emphasis, HostEffect, ItemId, Op, Problem, Runtime, Tone, UiOp};
+use super::types::{Action, Emphasis, HostEffect, ItemId, Op, Problem, Tone, UiOp};
 use crate::panes::forms::CatalogProtocol;
 use crate::texts::connections;
 use crate::texts::story as texts;
@@ -35,69 +37,80 @@ pub(crate) fn connection(
         tone: Tone::Error,
         title: reason,
         text: Some(texts::would_not_start(runtime, runs == Some(true))),
-        fix: vec![settings(item)],
+        fix: vec![settings(item, None)],
     }
 }
 
 /// The problem of the server `item`, whose settings name nobody who may connect.
 pub(crate) fn nobody_in(item: &ItemId) -> Problem {
-    let mut settings = settings(item);
-    settings.op = Op::Ui {
-        ui: UiOp::Settings {
-            item: item.clone(),
-            find: Some(connections::FIND_CLIENTS.to_owned()),
-        },
-    };
     Problem {
         tone: Tone::Warning,
         title: connections::NOBODY_MAY_CONNECT.to_owned(),
         text: Some(connections::NAME_A_CLIENT.to_owned()),
-        fix: vec![settings],
+        fix: vec![settings(item, Some(connections::FIND_CLIENTS))],
     }
 }
 
-/// The problem of a runtime with a mistake in a file that belongs to none of its devices.
-pub(crate) fn runtime(runtime: &Runtime) -> Option<Problem> {
-    let FleetProblem {
+/// The problem of a runtime with a mistake in a file of its project `folder` that belongs to none of
+/// its devices. The way to it comes before the start, which would fail.
+pub(crate) fn file(
+    FleetProblem {
         file,
         line,
         message,
-    } = runtime.problems.first()?;
-    let running = runtime.state.live;
-    let path = runtime
-        .folder
-        .as_ref()
-        .map(|folder| folder.join(file).display().to_string());
-    let open = path.map(|path| Action {
-        id: "open_file".to_owned(),
-        label: texts::open_file(file),
-        enabled: true,
-        reason: None,
-        emphasis: Emphasis::Secondary,
-        confirm: None,
-        op: Op::Host {
-            effect: HostEffect::OpenDocument { path, line: *line },
-        },
-    });
+    }: &FleetProblem,
+    item: &ItemId,
+    runtime: &str,
+    running: bool,
+    folder: Option<&Path>,
+) -> Problem {
+    let (said, setting) = said(message);
     // The settings of a text that cannot be read cannot be shown either.
-    let fix = if line.is_some() {
-        open.into_iter().collect()
+    let mut fix = if line.is_some() {
+        folder.map(|folder| Action {
+            id: "open_file".to_owned(),
+            label: texts::open_file(file),
+            op: Op::Host {
+                effect: HostEffect::OpenDocument {
+                    path: folder.join(file).display().to_string(),
+                    line: *line,
+                },
+            },
+            ..settings(item, None)
+        })
     } else {
-        vec![settings(&runtime.id)]
+        Some(settings(item, setting.as_deref()))
     };
-    Some(Problem {
+    if let Some(fix) = fix.as_mut().filter(|_| !running) {
+        fix.emphasis = Emphasis::Primary;
+    }
+    Problem {
         tone: Tone::Error,
         title: texts::mistake_in(file, *line),
         text: Some(format!(
-            "{} {}",
-            words::reason(message),
-            texts::would_not_start(&runtime.name, running)
+            "{said} {}",
+            texts::would_not_start(runtime, running)
         )),
-        fix,
-    })
+        fix: fix.into_iter().collect(),
+    }
 }
 
-fn settings(item: &ItemId) -> Action {
+/// The reader's reason, and the name that the settings give to the one that it names first, as
+/// `resource.cycle_interval_ms`.
+fn said(message: &str) -> (String, Option<String>) {
+    let said = words::reason(message);
+    let path = said.split(' ').next().unwrap_or_default();
+    match path.rsplit_once('.') {
+        Some((table, key)) if !table.is_empty() && !key.is_empty() => {
+            let (name, _) = words::label(key);
+            (words::with_name(&said, path, &name), Some(name))
+        }
+        _ => (said, None),
+    }
+}
+
+/// The way to the settings of `item`, to those that `find` finds.
+fn settings(item: &ItemId, find: Option<&str>) -> Action {
     Action {
         id: "settings".to_owned(),
         label: connections::SETTINGS.to_owned(),
@@ -108,7 +121,7 @@ fn settings(item: &ItemId) -> Action {
         op: Op::Ui {
             ui: UiOp::Settings {
                 item: item.clone(),
-                find: None,
+                find: find.map(str::to_owned),
             },
         },
     }

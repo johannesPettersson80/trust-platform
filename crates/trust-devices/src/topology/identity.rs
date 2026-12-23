@@ -128,6 +128,28 @@ pub(crate) fn renamed(connection: &str, name: &str) -> Option<String> {
     Some(encode(&parts))
 }
 
+/// The identity that the server `connection` of a client that numbers its servers has at `place`.
+pub(super) fn at_place(connection: &str, place: usize) -> Option<String> {
+    let key = connection_key(connection)?;
+    let client = key.split(':').next()?;
+    let mut parts = decode(connection)?;
+    let raw = parts.get_mut(4)?.as_mut()?;
+    let owner = raw.strip_suffix(key.as_str())?;
+    *raw = match place {
+        0 => format!("{owner}{client}"),
+        place => format!("{owner}{client}:{place}"),
+    };
+    let parts: Vec<Option<&str>> = parts.iter().map(Option::as_deref).collect();
+    Some(encode(&parts))
+}
+
+/// The place that the server `connection` has among those of its client ([`at_place`]).
+pub(super) fn place(connection: &str) -> Option<usize> {
+    let key = connection_key(connection)?;
+    key.split_once(':')
+        .map_or(Some(0), |(_, place)| place.parse().ok())
+}
+
 /// The raw endpoint ID of the connection `instance_id` (specification 11, "Offline communication
 /// operation and fleet-topology truth"). `{protocol}:{index}` is the connection at that position:
 /// `endpoint:<runtime ID>:<protocol>` for the first one and

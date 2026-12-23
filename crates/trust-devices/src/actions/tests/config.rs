@@ -352,7 +352,10 @@ fn a_run_target_with_its_own_copy_of_the_project_stores_the_change_too() {
     assert_eq!(notice.text, "Saved.");
     assert_eq!(
         (notice.tone, notice.detail.as_deref()),
-        (Tone::Ok, Some("line uses a saved change the next time it starts."))
+        (
+            Tone::Ok,
+            Some("line uses a saved change the next time it starts.")
+        )
     );
     let io = std::fs::read_to_string(project.join("io.toml")).expect("the io.toml was written");
     assert!(io.contains("10.0.0.9:502"), "{io}");

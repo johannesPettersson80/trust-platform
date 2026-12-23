@@ -186,24 +186,28 @@ fn the_first_error_of_a_check_is_why_the_simulator_did_not_start() {
         "file": "src/main.st", "line": 15, "column": 3,
     });
     let warning = json!({ "severity": "warning", "message": "Speed is never read" });
-    let failure = first_error(&json!({ "ok": false, "issues": [warning, error, error] }))
-        .expect("a failure");
+    let failure =
+        first_error(&json!({ "ok": false, "issues": [warning, error, error] })).expect("a failure");
     assert_eq!(failure.reason, "undefined identifier 'Cuont'");
     let place = failure.place.expect("its place");
     assert_eq!((place.file.as_str(), place.line), ("src/main.st", 15));
 
     let checked = |issues: Value| {
         let check = json!({ "ok": false, "issues": issues });
-        answer("simulatorChecked", json!({ "project": "/plant", "check": check }))
-            .expect("an answer")["told"]
+        answer(
+            "simulatorChecked",
+            json!({ "project": "/plant", "check": check }),
+        )
+        .expect("an answer")["told"]
             .clone()
     };
     assert_eq!(checked(json!([warning, error])), true);
     assert_eq!(checked(json!([warning])), false);
 }
 
-/// Specification 25 §5.1: Restart stops the runtime and then starts it; one that did not stop is not
-/// started a second time. Catches a second process beside the first, and a Restart that only starts.
+/// Specification 25 §5.1 and §5.12: Restart stops the runtime and then starts it with its RETAIN
+/// values; one that did not stop is not started a second time. Catches a second process beside the
+/// first, a Restart that only starts, and one that sets the RETAIN variables back.
 #[cfg(unix)]
 #[test]
 fn a_restart_starts_only_what_stopped() {
@@ -215,6 +219,20 @@ fn a_restart_starts_only_what_stopped() {
     );
     assert_eq!(tool.lifecycle("restart")["status"], "running");
     assert_eq!(tool.verbs(), ["stop", "start"]);
+    let started = |tool: &Tool| {
+        let calls = std::fs::read_to_string(tool.root.join("calls")).expect("the calls");
+        calls.lines().last().expect("a start").to_owned()
+    };
+    assert!(
+        started(&tool).contains(" --restart warm"),
+        "{}",
+        started(&tool)
+    );
+    tool.lifecycle("start");
+    assert!(
+        !started(&tool).contains("--restart"),
+        "a Start is a new one"
+    );
 
     let held = Tool::new(
         "held",

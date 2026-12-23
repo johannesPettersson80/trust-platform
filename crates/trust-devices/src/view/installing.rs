@@ -86,10 +86,7 @@ fn frame(install: &Installation, chip: &ChipInstall) -> Computer {
         tone,
         live: failure.is_none(),
     };
-    let caption = graph::joined(&[
-        if heading == model { "" } else { &model },
-        &place,
-    ]);
+    let caption = graph::joined(&[if heading == model { "" } else { &model }, &place]);
     Computer {
         list: list::computer_cells(&ComputerCells {
             chip: true,

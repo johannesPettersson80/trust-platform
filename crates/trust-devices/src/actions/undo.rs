@@ -2,16 +2,17 @@
 //! it, and a change that wrote the project offers to put it back.
 
 use std::path::PathBuf;
+use std::sync::MutexGuard;
 
-use serde_json::json;
+use serde_json::Value;
 use trust_runtime::search::project_choices;
 
 use super::{computers, error, notice, pane, payload_text, reply};
 use crate::request::ActRequest;
 use crate::session::Session;
 use crate::texts::settings as texts;
-use crate::undo::Texts;
-use crate::view::types::{ActReply, Action, Emphasis, Op, Refresh, Tone};
+use crate::undo::{self, alone, Texts};
+use crate::view::types::{ActReply, Refresh, Tone};
 
 /// The actions that change the connections of a runtime's project, with the variables that truST
 /// declares for them and what the project allows its program.
@@ -31,6 +32,8 @@ const COMPUTERS: [&str; 2] = ["computer.save", "computer.remove"];
 
 /// The files of a project before an action changes them.
 pub(super) struct Before {
+    /// Nobody else changes a project until this action has.
+    _alone: MutexGuard<'static, ()>,
     texts: Texts,
     /// The project whose connections change, which can also get new files.
     connections_of: Option<PathBuf>,
@@ -39,10 +42,13 @@ pub(super) struct Before {
 /// The files that the action may write, as they are before it; `None` for an action that `Undo` does
 /// not cover or a runtime whose project is not on this computer.
 pub(super) fn before(session: &Session, request: &ActRequest) -> Option<Before> {
+    undo::begin();
     let action = request.op.action.as_str();
     if COMPUTERS.contains(&action) && !computers::takes_runtimes(request) {
+        let file = project_choices::path(request.project.as_deref()?);
         return Some(Before {
-            texts: Texts::read([project_choices::path(request.project.as_deref()?)]),
+            _alone: alone(),
+            texts: Texts::read([file]),
             connections_of: None,
         });
     }
@@ -52,6 +58,7 @@ pub(super) fn before(session: &Session, request: &ActRequest) -> Option<Before> 
     let runtime = session.runtime(&payload_text(&request.op.payload, "runtime")?)?;
     let folder = runtime.folder.clone()?;
     Some(Before {
+        _alone: alone(),
         texts: Texts::of_connections(&folder),
         connections_of: Some(folder),
     })
@@ -68,36 +75,23 @@ pub(super) fn offered(
         None => before.texts.changed(),
     });
     if let Some(step) = step {
-        session.keep_undo(step);
         if let Some(notice) = &mut answered.notice {
-            notice.actions.push(action());
+            notice.actions.push(step.button());
         }
+        session.keep_undo(step);
     }
     answered
 }
 
-/// The button of `Undo`.
-#[must_use]
-pub fn action() -> Action {
-    Action {
-        id: "undo".to_owned(),
-        label: texts::UNDO.to_owned(),
-        enabled: true,
-        reason: None,
-        emphasis: Emphasis::Quiet,
-        confirm: None,
-        op: Op::Rust {
-            action: "project.undo".to_owned(),
-            payload: json!({}),
-        },
-    }
-}
-
-/// `project.undo`: the files that the last change replaced get their earlier texts back.
+/// `project.undo`: the files that the change of the button replaced get their earlier texts back,
+/// while it is the last change of the panel.
 pub(super) fn undo(session: &mut Session, request: &ActRequest) -> ActReply {
-    let Some(step) = session.take_undo() else {
-        return error(&pane(request), texts::NOTHING_TO_UNDO);
+    let change = request.op.payload.get("change").and_then(Value::as_u64);
+    let step = match session.take_undo(change) {
+        Ok(step) => step,
+        Err(reason) => return error(&pane(request), reason),
     };
+    let _alone = alone();
     match step.restore() {
         Ok(()) => reply(
             true,

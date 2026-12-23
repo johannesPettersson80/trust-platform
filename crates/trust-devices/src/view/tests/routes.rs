@@ -28,7 +28,10 @@ fn route_to(
 ) -> Option<Route> {
     let kept = |&(address, name, runtimes): &(&str, &str, &[&str])| KeptComputer {
         name: name.to_owned(),
-        runtimes: runtimes.iter().map(|&endpoint| endpoint.to_owned()).collect(),
+        runtimes: runtimes
+            .iter()
+            .map(|&endpoint| endpoint.to_owned())
+            .collect(),
         ..KeptComputer::at(address).expect("an address")
     };
     let inputs = ProjectInputs {
@@ -75,7 +78,14 @@ fn line(
     [proven, live, secure]: [bool; 3],
     tone: Tone,
 ) -> (String, String, bool, bool, bool, Tone) {
-    (label.to_owned(), word.to_owned(), proven, live, secure, tone)
+    (
+        label.to_owned(),
+        word.to_owned(),
+        proven,
+        live,
+        secure,
+        tone,
+    )
 }
 
 const PLACE: &[(&str, &str, &[&str])] = &[("192.168.1.30", "Line", &[])];
@@ -109,7 +119,10 @@ fn a_computer_that_nobody_asked_has_no_line() {
 fn a_line_that_fails_says_why() {
     let to_line = |probe| route_to("Line", PLACE, vec![silent(FILLING, probe)], None);
     let failed = |word| line("TLS", word, [false, false, true], Tone::Warning);
-    assert_eq!(told(to_line(TargetProbe::Unreachable)), failed("Unreachable"));
+    assert_eq!(
+        told(to_line(TargetProbe::Unreachable)),
+        failed("Not reachable")
+    );
     assert_eq!(
         told(to_line(TargetProbe::AuthFailed(AuthFailure::Missing))),
         failed("Login required")
@@ -151,9 +164,19 @@ fn a_line_names_what_carries_it() {
     assert_eq!(told(to_builder).0, "TLS, forwarded port");
 
     let chip: &[(&str, &str, &[&str])] = &[("chip.example", "Chip", &[CHIP])];
-    let to_chip = route_to("Chip", chip, vec![silent(CHIP, TargetProbe::Unreachable)], None);
+    let to_chip = route_to(
+        "Chip",
+        chip,
+        vec![silent(CHIP, TargetProbe::Unreachable)],
+        None,
+    );
     assert_eq!(
         told(to_chip),
-        line("USB serial", "Unreachable", [false, false, false], Tone::Warning)
+        line(
+            "USB serial",
+            "Not reachable",
+            [false, false, false],
+            Tone::Warning
+        )
     );
 }

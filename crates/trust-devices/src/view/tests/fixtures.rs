@@ -220,6 +220,7 @@ pub(crate) fn managed(
             report: None,
             error: None,
             ports: None,
+            retains: true,
         })),
         live: LiveData::default(),
     };
@@ -240,6 +241,7 @@ pub(crate) fn managed(
             }),
             error: None,
             ports: None,
+            retains: true,
         }));
         report.live.topology = Some(Ok(topology));
     }

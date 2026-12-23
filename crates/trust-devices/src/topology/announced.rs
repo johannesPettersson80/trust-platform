@@ -61,12 +61,10 @@ pub(super) fn place(topology: &mut Topology, inputs: &TopologyInputs) {
             )
         };
         if here {
-            home(topology, this_computer.as_deref()).runtimes.push(drawn);
-        } else if let Some(host) = topology
-            .hosts
-            .iter_mut()
-            .find(|host| is_on(host, runtime))
-        {
+            home(topology, this_computer.as_deref())
+                .runtimes
+                .push(drawn);
+        } else if let Some(host) = topology.hosts.iter_mut().find(|host| is_on(host, runtime)) {
             host.runtimes.push(drawn);
         }
     }
@@ -147,7 +145,10 @@ fn is_on(host: &Host, runtime: &AnnouncedRuntime) -> bool {
 
 /// Whether `host` names this computer, whose addresses are `own`.
 fn is_own(host: &str, own: &[IpAddr]) -> bool {
-    address::is_loopback(host) || host.parse::<IpAddr>().is_ok_and(|address| own.contains(&address))
+    address::is_loopback(host)
+        || host
+            .parse::<IpAddr>()
+            .is_ok_and(|address| own.contains(&address))
 }
 
 /// The host and the port of a network endpoint.

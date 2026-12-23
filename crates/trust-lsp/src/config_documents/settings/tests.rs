@@ -200,10 +200,15 @@ fn one_changed_register_changes_one_number_of_the_file() {
     assert_eq!(project.read("io.toml"), expected);
     assert_eq!(setting(&saved, key)["value"], "30");
 
-    // The first answer is of a text that is no longer there: a save on it is refused, shows the
+    // The first answer is of a driver that is another one by now: a save on it is taken back, shows the
     // text of now, and writes nothing.
     let stale = project.change(&device, "save", &shown, &[("io.toml", key, "set", "11")]);
-    assert!(refusal(&stale).contains("changed while you were editing"));
+    assert_eq!(
+        stale["taken_back"]["documents"],
+        json!(["io.toml"]),
+        "{stale}"
+    );
+    assert_eq!(stale["saved"], false);
     assert_eq!(setting(&stale, key)["value"], "30");
     assert_eq!(project.read("io.toml"), expected);
 }
@@ -850,7 +855,11 @@ fn a_renamed_plc_stays_open_under_its_new_name() {
             }),
         )
     };
-    for needed in ["connections.1.name", "connections.1.host", "connections.1.slot"] {
+    for needed in [
+        "connections.1.name",
+        "connections.1.host",
+        "connections.1.slot",
+    ] {
         let node = setting(&shown, needed);
         assert_eq!(
             (&node["required"], &node["removable"]),
@@ -869,6 +878,79 @@ fn a_renamed_plc_stays_open_under_its_new_name() {
         "trust-fleet-v1:WyJlbmRwb2ludCIsInBhbmVsIixudWxsLCJzaW11bGF0b3IiLCJlbmRwb2ludDpzaW11bGF0b3I6czc6a2lsbiJd"
     );
     assert_eq!(renamed["title"], "kiln");
-    assert_eq!(setting(&renamed, "connections.1.host")["value"], "192.0.2.22");
-    assert!(project.read("s7.toml").contains("# Line 1.\n[[connections]]\nname = \"kiln\""));
+    assert_eq!(
+        setting(&renamed, "connections.1.host")["value"],
+        "192.0.2.22"
+    );
+    assert!(project
+        .read("s7.toml")
+        .contains("# Line 1.\n[[connections]]\nname = \"kiln\""));
+}
+
+/// Two PLCs of the S7 client.
+const PLCS: &str =
+    "[[connections]]\nname = \"press\"\nhost = \"192.0.2.20\"\nrack = 0\nslot = 1\n\n\
+    [[connections]]\nname = \"oven\"\nhost = \"192.0.2.21\"\nrack = 0\nslot = 2\n";
+
+#[test]
+fn an_unsaved_change_never_reaches_another_connection() {
+    // The user typed an address for the oven. Meanwhile somebody put a PLC before the two, so that the
+    // press has the place of the oven. The address saved there would send the press's program to another
+    // machine.
+    let project = Project::with("s7.toml", PLCS);
+    let oven = connection("s7.toml", 1);
+    let shown = project.open(&oven);
+    let host = [("s7.toml", "connections.1.host", "set", "192.0.2.99")];
+    let moved = format!(
+        "[[connections]]\nname = \"kiln\"\nhost = \"192.0.2.22\"\nrack = 0\nslot = 1\n\n{PLCS}"
+    );
+    project.write("s7.toml", &moved);
+    for mode in ["preview", "save"] {
+        let answer = project.change(&oven, mode, &shown, &host);
+        assert_eq!(
+            answer["taken_back"]["documents"],
+            json!(["s7.toml"]),
+            "{answer}"
+        );
+        assert_eq!(
+            answer["taken_back"]["text"],
+            "s7.toml changed while you were editing, and what you edited has another place in it now. Your \
+             changes were taken back. This is what it says now."
+        );
+        assert_eq!(answer["saved"], false);
+        assert_eq!(
+            setting(&answer, "connections.1.host")["value"],
+            "192.0.2.20"
+        );
+        assert_eq!(project.read("s7.toml"), moved);
+    }
+
+    // Somebody types in the file: the change waits, and only the file's mistake is said.
+    project.write("s7.toml", &format!("{PLCS}host ="));
+    let waiting = project.change(&oven, "preview", &shown, &host);
+    assert_eq!(waiting["taken_back"], Value::Null, "{waiting}");
+    let said = waiting["problems"].as_array().expect("problems");
+    assert_eq!(said.len(), 1, "{waiting}");
+    assert_eq!(said[0]["document"], "s7.toml");
+
+    // A change elsewhere in the file takes nothing back: the user sees the new text once and saves.
+    let after = PLCS.replace("192.0.2.20", "192.0.2.30");
+    project.write("s7.toml", &after);
+    let refused = project.change(&oven, "save", &shown, &host);
+    assert!(
+        refusal(&refused).contains("changed while you were editing"),
+        "{refused}"
+    );
+    let preview = project.change_since(&oven, "preview", &waiting, &shown, &host);
+    assert_eq!(preview["taken_back"], Value::Null, "{preview}");
+    assert_eq!(
+        setting(&preview, "connections.1.host")["value"],
+        "192.0.2.99"
+    );
+    let saved = project.change(&oven, "save", &preview, &host);
+    assert_eq!(saved["saved"], true, "{saved}");
+    assert_eq!(
+        project.read("s7.toml"),
+        after.replace("192.0.2.21", "192.0.2.99")
+    );
 }

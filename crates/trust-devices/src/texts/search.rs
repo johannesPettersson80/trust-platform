@@ -155,7 +155,7 @@ pub fn does_not_answer(runtime: &str) -> String {
     format!("{} does not answer.", super::spoken_first(runtime))
 }
 
-/// The question before a search that reads an EtherCAT bus: the bus, its adapter when the runtime's own
+/// The question before a search that reads an `EtherCAT` bus: the bus, its adapter when the runtime's own
 /// connection names one, and what the search does to it.
 #[must_use]
 pub fn ethercat_confirmation(adapter: Option<&str>) -> String {
@@ -210,7 +210,8 @@ pub fn silent_controllers(ports: &[u16]) -> String {
 }
 
 /// A runtime found something that this version of truST has no name for.
-pub const UPDATE_TRUST: &str = "The runtime found something that this version of truST does not know. Update truST to see it.";
+pub const UPDATE_TRUST: &str =
+    "The runtime found something that this version of truST does not know. Update truST to see it.";
 
 // ---- a search that cannot run ----
 
@@ -236,7 +237,8 @@ pub fn cannot_start(reason: &str) -> String {
 pub const NOT_STARTED: &str = "The search did not start. Try again.";
 
 /// The runtime is not on the canvas any more, or has no address.
-pub const RUNTIME_GONE: &str = "That runtime is not on the canvas any more. Search from another place.";
+pub const RUNTIME_GONE: &str =
+    "That runtime is not on the canvas any more. Search from another place.";
 
 /// The runtime wants a token, or another one.
 #[must_use]
@@ -250,10 +252,7 @@ pub fn wants_token(runtime: &str) -> String {
 /// The runtime refused the search, and said why.
 #[must_use]
 pub fn refused(runtime: &str, reason: &str) -> String {
-    format!(
-        "{} does not search: {reason}",
-        super::spoken_first(runtime)
-    )
+    format!("{} does not search: {reason}", super::spoken_first(runtime))
 }
 
 /// The runtime did not answer.
@@ -302,7 +301,8 @@ pub const COMPARE_RUNNING: &str = "Wait for the search to end.";
 /// Why there is nothing to compare.
 pub const COMPARE_NO_SEARCH: &str = "Search first.";
 /// Why a cancelled search cannot be compared.
-pub const COMPARE_CANCELLED: &str = "The last search was cancelled before it had looked everywhere.";
+pub const COMPARE_CANCELLED: &str =
+    "The last search was cancelled before it had looked everywhere.";
 /// The heading of the four lists.
 pub const COMPARED: &str = "Compared with the project";
 /// The devices of the project that did not answer.
@@ -347,13 +347,13 @@ pub fn modbus_device(address: &str, unit_id: u8) -> String {
     format!("{address}, unit {unit_id}")
 }
 
-/// An EtherCAT terminal of the project, such as `EL2008 at position 2 on eth1`.
+/// An `EtherCAT` terminal of the project, such as `EL2008 at position 2 on eth1`.
 #[must_use]
 pub fn ethercat_module(model: &str, position: u16, adapter: &str) -> String {
     format!("{model} at {}", ethercat_place(position, adapter))
 }
 
-/// Where an EtherCAT terminal is, such as `position 2 on eth1`.
+/// Where an `EtherCAT` terminal is, such as `position 2 on eth1`.
 #[must_use]
 pub fn ethercat_place(position: u16, adapter: &str) -> String {
     format!("position {position} on {adapter}")

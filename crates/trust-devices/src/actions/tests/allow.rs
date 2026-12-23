@@ -6,7 +6,8 @@ use std::time::Instant;
 use serde_json::json;
 
 use super::config::{
-    configured_topology, named, project_target, request, script, seen_in, topology_of, RUNTIME, TOKEN,
+    configured_topology, named, project_target, request, script, seen_in, topology_of, RUNTIME,
+    TOKEN,
 };
 use crate::actions::act;
 use crate::fake_runtime::{FakeRuntime, Reply};
@@ -34,9 +35,14 @@ fn the_project_keeps_the_address_and_the_program_gets_it_at_once() {
         script(topology_of("host:line-pc", "line", "line"))
             .answer(
                 "config.get",
-                Reply::Result(json!({ "sockets.connect": ["10.0.0.5:4001"], "sockets.listen": [] })),
+                Reply::Result(
+                    json!({ "sockets.connect": ["10.0.0.5:4001"], "sockets.listen": [] }),
+                ),
             )
-            .answer("config.set", Reply::Result(json!({ "updated": ["sockets.connect"] }))),
+            .answer(
+                "config.set",
+                Reply::Result(json!({ "updated": ["sockets.connect"] })),
+            ),
     );
     let (mut panel, view) = seen_in(
         &project,
@@ -54,7 +60,10 @@ fn the_project_keeps_the_address_and_the_program_gets_it_at_once() {
     let notice = reply.notice.expect("a notice");
     assert!(reply.ok, "{notice:?}");
     assert_eq!(notice.text, "Allowed.");
-    assert_eq!(notice.detail.as_deref(), Some("Line tries it again by itself."));
+    assert_eq!(
+        notice.detail.as_deref(),
+        Some("Line tries it again by itself.")
+    );
     assert!(notice.actions.iter().any(|action| action.id == "undo"));
     let kept = std::fs::read_to_string(project.join("runtime.toml")).expect("runtime.toml");
     assert!(kept.contains(PRESS), "{kept}");

@@ -115,6 +115,10 @@ pub(crate) struct ProjectTarget {
 /// computer's runtimes report, when the caller knows it; without it, the host of the project's
 /// configuration and else the simulator's own report stand for this computer
 /// (`topology::merge`).
+#[allow(
+    clippy::too_many_lines,
+    reason = "one reading of the gather, fact after fact; nothing of it is used before the end"
+)]
 pub(crate) fn read(
     gathered: &Gathered,
     host: &HostFacts,
@@ -137,7 +141,12 @@ pub(crate) fn read(
         issues.push(project_issue(texts::computers_unavailable(&error)));
         Vec::new()
     });
-    for error in gathered.plants.saved.values().filter_map(|plants| plants.as_ref().err()) {
+    for error in gathered
+        .plants
+        .saved
+        .values()
+        .filter_map(|plants| plants.as_ref().err())
+    {
         issues.push(project_issue(crate::texts::plants::unreadable(error)));
     }
     let live = gathered.live_primary();
@@ -169,12 +178,17 @@ pub(crate) fn read(
         peers: beside
             .into_iter()
             .chain(unseen)
-            .chain(gathered.targets.iter().filter(|report| match report.target.origin {
-                TargetOrigin::Managed | TargetOrigin::Configured => true,
-                // Nobody asked for it to be there: it is while it runs.
-                TargetOrigin::Own => report.reach.answered(),
-                TargetOrigin::Project | TargetOrigin::Simulator => false,
-            }))
+            .chain(
+                gathered
+                    .targets
+                    .iter()
+                    .filter(|report| match report.target.origin {
+                        TargetOrigin::Managed | TargetOrigin::Configured => true,
+                        // Nobody asked for it to be there: it is while it runs.
+                        TargetOrigin::Own => report.reach.answered(),
+                        TargetOrigin::Project | TargetOrigin::Simulator => false,
+                    }),
+            )
             .filter_map(runtime_report)
             .collect(),
         managed: gathered
@@ -338,6 +352,7 @@ fn managed_runtime(gathered: &Gathered, report: &TargetReport) -> Option<Managed
             Reach::Managed(status) => status.ports,
             Reach::Probe(_) | Reach::Unanswered => None,
         },
+        retains: matches!(&report.reach, Reach::Managed(status) if status.retains),
         project: gathered
             .project
             .managed_topologies

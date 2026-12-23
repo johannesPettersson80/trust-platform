@@ -13,8 +13,8 @@ use trust_runtime::search::{SearchState, SourceId};
 use super::looks::Seen;
 use super::tests::{answering_card, online, SLACK};
 use super::{
-    lock, DevicesEngine, SearchCall, SearchChange, SearchOrigin, SearchReply, SearchVerb, TypedTargets,
-    SEARCHING_REFRESH_MS,
+    lock, DevicesEngine, SearchCall, SearchChange, SearchOrigin, SearchReply, SearchVerb,
+    TypedTargets, SEARCHING_REFRESH_MS,
 };
 use crate::fake_runtime::{FakeRuntime, Reply, Script};
 use crate::found::samples;
@@ -78,11 +78,11 @@ impl Bench {
     fn until(&mut self, what: &str, holds: impl Fn(&Shelf) -> bool) -> Shelf {
         let end = Instant::now() + SLACK;
         loop {
-            let shelf = self.view().0.shelf;
-            if holds(&shelf) {
-                return shelf;
+            let seen = self.view().0.shelf;
+            if holds(&seen) {
+                return seen;
             }
-            assert!(Instant::now() < end, "{what}; the shelf is {shelf:?}");
+            assert!(Instant::now() < end, "{what}; the shelf is {seen:?}");
             thread::sleep(Duration::from_millis(5));
         }
     }
@@ -132,10 +132,12 @@ fn asked(runtime: &FakeRuntime, kind: &str) -> Vec<Value> {
 }
 
 fn found(state: &str, devices: Value) -> Reply {
-    Reply::Result(json!({
+    let mut answer = json!({
         "search_id": "s-7", "state": state, "elapsed_ms": 100, "deadline_ms": 10_000,
-        "sources": [{ "id": "mqtt", "state": "found", "count": 1 }], "devices": devices,
-    }))
+        "sources": [{ "id": "mqtt", "state": "found", "count": 1 }],
+    });
+    answer["devices"] = devices;
+    Reply::Result(answer)
 }
 
 fn broker() -> Value {
@@ -165,7 +167,10 @@ fn silent_port() -> String {
 fn a_search_inside_a_runtime_fills_the_shelf() {
     let runtime = FakeRuntime::start(
         Script::running()
-            .answer("comm.search.start", Reply::Result(json!({ "search_id": "s-7" })))
+            .answer(
+                "comm.search.start",
+                Reply::Result(json!({ "search_id": "s-7" })),
+            )
             .answer_in_turn(
                 "comm.search.status",
                 vec![found("running", broker()), found("done", broker())],
@@ -175,7 +180,10 @@ fn a_search_inside_a_runtime_fills_the_shelf() {
     assert!(!bench.view().0.shelf.open, "nobody has searched");
     let started = Instant::now();
     assert_eq!(bench.start_inside(), SearchReply::default());
-    assert!(started.elapsed() < Duration::from_millis(500), "nothing waits for the runtime");
+    assert!(
+        started.elapsed() < Duration::from_millis(500),
+        "nothing waits for the runtime"
+    );
     let (view, next) = bench.view();
     assert_eq!(view.shelf.summary.as_deref(), Some("Looking…"));
     assert_eq!(next, SEARCHING_REFRESH_MS, "finds appear as they are made");
@@ -235,12 +243,18 @@ fn the_shelf_says_why_a_runtime_cannot_search() {
 fn a_search_ends_when_the_user_says_so() {
     let runtime = FakeRuntime::start(
         Script::running()
-            .answer("comm.search.start", Reply::Result(json!({ "search_id": "s-7" })))
+            .answer(
+                "comm.search.start",
+                Reply::Result(json!({ "search_id": "s-7" })),
+            )
             .answer_in_turn(
                 "comm.search.status",
                 vec![found("running", broker()), found("cancelled", broker())],
             )
-            .answer("comm.search.cancel", Reply::Result(json!({ "state": "cancelled" }))),
+            .answer(
+                "comm.search.cancel",
+                Reply::Result(json!({ "state": "cancelled" })),
+            ),
     );
     let mut bench = Bench::beside(&runtime, "search-ends");
     let _ = bench.start_inside();
@@ -252,7 +266,10 @@ fn a_search_ends_when_the_user_says_so() {
     assert_eq!(bench.call(verb(SearchVerb::Cancel)), SearchReply::default());
     let shelf = bench.until("the end", |shelf| shelf.progress.is_none());
     assert_eq!(shelf.cards.len(), 1, "what it found stays");
-    assert_eq!(asked(&runtime, "comm.search.cancel"), [json!({ "search_id": "s-7" })]);
+    assert_eq!(
+        asked(&runtime, "comm.search.cancel"),
+        [json!({ "search_id": "s-7" })]
+    );
 
     assert_eq!(bench.call(verb(SearchVerb::Close)), SearchReply::default());
     assert!(!bench.view().0.shelf.open);
@@ -291,28 +308,44 @@ fn this_computer_searches_by_itself() {
     let stands = || {
         let panel = engine.panel(SESSION, now);
         let mut panel = lock(&panel);
-        let asked = panel.asked.as_mut().map(|asked| asked.stands(&engine.searches));
+        let asked = panel
+            .asked
+            .as_mut()
+            .map(|asked| asked.stands(&engine.searches));
         asked.map(|asked| (asked.status.state, asked.status.searched()))
     };
     assert_eq!(stands(), None);
-    assert_eq!(engine.search(&call(SearchVerb::Start)), SearchReply::default());
-    assert_eq!(stands(), Some((SearchState::Running, vec![SourceId::ModbusTcp])));
-    assert_eq!(engine.search(&call(SearchVerb::Cancel)), SearchReply::default());
+    assert_eq!(
+        engine.search(&call(SearchVerb::Start)),
+        SearchReply::default()
+    );
+    assert_eq!(
+        stands(),
+        Some((SearchState::Running, vec![SourceId::ModbusTcp]))
+    );
+    assert_eq!(
+        engine.search(&call(SearchVerb::Cancel)),
+        SearchReply::default()
+    );
     let end = Instant::now() + SLACK;
     while stands().is_some_and(|(state, _)| state == SearchState::Running) {
         assert!(Instant::now() < end, "the search ends");
         thread::sleep(Duration::from_millis(5));
     }
-    assert_eq!(stands().map(|(state, _)| state), Some(SearchState::Cancelled));
+    assert_eq!(
+        stands().map(|(state, _)| state),
+        Some(SearchState::Cancelled)
+    );
 }
 
 /// Specification 25 §2: an address may be a name or a number, alone or with others; what is none is refused
 /// beside the field, and no search starts. Catches a typing mistake that ends in an empty result.
 #[test]
 fn a_typed_address_is_checked_before_the_search() {
-    let runtime = FakeRuntime::start(
-        Script::running().answer("comm.search.start", Reply::Result(json!({ "search_id": "s-7" }))),
-    );
+    let runtime = FakeRuntime::start(Script::running().answer(
+        "comm.search.start",
+        Reply::Result(json!({ "search_id": "s-7" })),
+    ));
     let bench = Bench::beside(&runtime, "search-typed");
     let start = |hosts: &str, cidr: &str| {
         bench.call(SearchCall {
@@ -330,10 +363,19 @@ fn a_typed_address_is_checked_before_the_search() {
     assert!(refused
         .error
         .is_some_and(|error| error.message.contains("192.168.0.10:99999")));
-    assert_eq!(code(&start("", "192.168.0.0/8")).as_deref(), Some("invalid_network"));
-    assert!(asked(&runtime, "comm.search.start").is_empty());
+    assert_eq!(
+        code(&start("", "192.168.0.0/8")).as_deref(),
+        Some("invalid_network")
+    );
+    assert_eq!(asked(&runtime, "comm.search.start").len(), 0);
 
-    assert_eq!(code(&start(" plc.local:502, 10.0.0.5;10.0.0.6 ", " 10.0.0.0/24 ")), None);
+    assert_eq!(
+        code(&start(
+            " plc.local:502, 10.0.0.5;10.0.0.6 ",
+            " 10.0.0.0/24 "
+        )),
+        None
+    );
     let end = Instant::now() + SLACK;
     while asked(&runtime, "comm.search.start").is_empty() {
         assert!(Instant::now() < end, "the search starts");
@@ -352,7 +394,10 @@ fn a_typed_address_is_checked_before_the_search() {
 fn the_project_remembers_the_choices() {
     let runtime = FakeRuntime::start(
         Script::running()
-            .answer("comm.search.start", Reply::Result(json!({ "search_id": "s-7" })))
+            .answer(
+                "comm.search.start",
+                Reply::Result(json!({ "search_id": "s-7" })),
+            )
             .answer("comm.search.status", found("done", json!([]))),
     );
     let bench = Bench::beside(&runtime, "search-choices");
@@ -374,8 +419,14 @@ fn the_project_remembers_the_choices() {
     assert_eq!(ignore, SearchReply::default());
     let text = bench.choices();
     assert!(text.starts_with("# Our choices\n"), "{text}");
-    assert!(text.contains("[[computers]]\naddress = \"192.168.1.30\""), "{text}");
-    assert!(text.contains("\"mqtt\"") && text.contains("\"ethercat\""), "{text}");
+    assert!(
+        text.contains("[[computers]]\naddress = \"192.168.1.30\""),
+        "{text}"
+    );
+    assert!(
+        text.contains("\"mqtt\"") && text.contains("\"ethercat\""),
+        "{text}"
+    );
     assert!(text.contains("dev:ip:10.0.0.9"), "{text}");
 
     let kinds = |count: usize| {
@@ -385,7 +436,10 @@ fn the_project_remembers_the_choices() {
             thread::sleep(Duration::from_millis(5));
         }
         let start = asked(&runtime, "comm.search.start")[count - 1].clone();
-        (start["only"].clone(), start["confirm_fieldbus_scan"].clone())
+        (
+            start["only"].clone(),
+            start["confirm_fieldbus_scan"].clone(),
+        )
     };
     let _ = bench.start_inside();
     assert_eq!(kinds(1), (json!(["mqtt"]), json!(false)));
@@ -425,7 +479,10 @@ fn a_choice_without_a_project_is_refused_or_kept_by_the_panel() {
         device: "dev:x".to_owned(),
         ignored: true,
     });
-    assert_eq!(refused.error.map(|error| error.code).as_deref(), Some("no_project"));
+    assert_eq!(
+        refused.error.map(|error| error.code).as_deref(),
+        Some("no_project")
+    );
     let kept = choose(SearchChange::Select {
         source: "mqtt".to_owned(),
         checked: false,
@@ -437,7 +494,10 @@ fn a_choice_without_a_project_is_refused_or_kept_by_the_panel() {
         .expect("the kinds");
     assert!(!kinds.contains(&"mqtt".to_owned()));
     assert!(kinds.contains(&"trust_runtime".to_owned()));
-    assert!(!kinds.contains(&"ethercat".to_owned()), "nobody ticked the bus");
+    assert!(
+        !kinds.contains(&"ethercat".to_owned()),
+        "nobody ticked the bus"
+    );
 }
 
 /// Specification 25 §2: what announces itself appears on the shelf without a search, and only for a panel that
@@ -500,7 +560,10 @@ fn the_engine_understands_every_request_that_a_view_offers() {
     }
     let runtime = FakeRuntime::start(
         Script::running()
-            .answer("comm.search.start", Reply::Result(json!({ "search_id": "s-7" })))
+            .answer(
+                "comm.search.start",
+                Reply::Result(json!({ "search_id": "s-7" })),
+            )
             .answer("comm.search.status", found("done", broker())),
     );
     let mut bench = Bench::beside(&runtime, "search-requests");
@@ -521,7 +584,10 @@ fn the_engine_understands_every_request_that_a_view_offers() {
     });
     let mut offered = Vec::new();
     requests(&serde_json::to_value(&view).expect("JSON"), &mut offered);
-    assert!(offered.len() > 12, "the ticks, the places and the buttons: {offered:?}");
+    assert!(
+        offered.len() > 12,
+        "the ticks, the places and the buttons: {offered:?}"
+    );
     for request in offered {
         let mut call = request.clone();
         call["session"] = json!(SESSION);

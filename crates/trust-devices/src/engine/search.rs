@@ -384,7 +384,9 @@ impl Panel {
 
     /// How the runtime that the canvas shows under `item` is reached.
     fn reach(&mut self, item: &str, host: &HostFacts, now: Instant) -> Option<Reach> {
-        let runtime = self.session(now).runtime(item)?;
+        let session = self.session(now);
+        let host = session.facts(host);
+        let runtime = session.runtime(item)?;
         let endpoint = runtime.control_endpoint.as_deref()?.trim();
         (!endpoint.is_empty()).then(|| Reach {
             name: runtime.name.clone(),

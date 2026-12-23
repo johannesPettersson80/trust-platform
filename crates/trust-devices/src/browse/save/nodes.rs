@@ -5,7 +5,7 @@
 use std::collections::BTreeSet;
 
 use serde_json::{json, Map, Value};
-use trust_runtime::bundle_builder::device_variables::ProjectNames;
+use trust_runtime::bundle_builder::device_variables::{own_file, ProjectNames};
 use trust_runtime::opcua::CLIENT_DECLARATIONS;
 
 use super::{Choice, Refused, Saved};
@@ -28,12 +28,13 @@ pub(super) fn save(session: &Session, choice: &Choice<'_>) -> Result<Saved, Refu
         .connections
         .iter()
         .filter(|connection| connection.protocol == choice.resolved.protocol)
-        .flat_map(|connection| connection.params.get("points")?.as_array())
+        .filter_map(|connection| connection.params.get("points")?.as_array())
         .flatten()
         .filter_map(|point| point["var"].as_str())
         .map(|name| used::global_name(name).to_ascii_uppercase())
         .collect();
-    let names = ProjectNames::of(folder, CLIENT_DECLARATIONS);
+    let declared = own_file(folder, CLIENT_DECLARATIONS);
+    let names = ProjectNames::of(folder, &declared);
     let mut added = Vec::new();
     let leaves: Vec<&BrowsedNode> = choice.leaves().into_iter().map(|(_, node)| node).collect();
     let new: Vec<Value> = leaves
@@ -58,59 +59,56 @@ pub(super) fn save(session: &Session, choice: &Choice<'_>) -> Result<Saved, Refu
         .filter(|used| choice.remove.contains(&used.key))
         .map(|used| used.variable.unwrap_or(used.source))
         .collect();
-    let item = match choice.known() {
-        Some(connection) => {
-            let mut points: Vec<Value> = connection
-                .params
-                .get("points")
-                .and_then(Value::as_array)
-                .into_iter()
-                .flatten()
-                .filter(|point| {
-                    let node = point["node_id"].as_str().unwrap_or_default();
-                    !choice.remove.iter().any(|gone| gone == node)
-                })
-                .cloned()
-                .collect();
-            points.extend(new);
-            if points.is_empty() {
-                return Err(Refused::Last);
-            }
-            choice.edit(&writes, connection, |params| {
-                params.insert("points".to_owned(), Value::Array(points));
-            })?;
-            Some(connection.id.clone())
+    let item = if let Some(connection) = choice.known() {
+        let mut points: Vec<Value> = connection
+            .params
+            .get("points")
+            .and_then(Value::as_array)
+            .into_iter()
+            .flatten()
+            .filter(|point| {
+                let node = point["node_id"].as_str().unwrap_or_default();
+                !choice.remove.iter().any(|gone| gone == node)
+            })
+            .cloned()
+            .collect();
+        points.extend(new);
+        if points.is_empty() {
+            return Err(Refused::Last);
         }
-        None => {
-            choice.apply(
-                &writes,
-                &json!({
-                    "protocol": choice.resolved.protocol,
-                    "action": "add",
-                    "params": {
-                        "enabled": true,
-                        "connections": [server(session, choice, new)],
-                    },
-                }),
-            )?;
-            let place = choice
-                .runtime
-                .connections
-                .iter()
-                .filter(|connection| connection.protocol == choice.resolved.protocol)
-                .count();
-            topology::connection_id(
-                choice.runtime.id.as_str(),
-                &format!("{}:{place}", choice.resolved.protocol),
-            )
-            .map(ItemId)
-        }
+        choice.edit(&writes, connection, |params| {
+            params.insert("points".to_owned(), Value::Array(points));
+        })?;
+        Some(connection.id.clone())
+    } else {
+        choice.apply(
+            &writes,
+            &json!({
+                "protocol": choice.resolved.protocol,
+                "action": "add",
+                "params": {
+                    "enabled": true,
+                    "connections": [server(session, choice, new)],
+                },
+            }),
+        )?;
+        let place = choice
+            .runtime
+            .connections
+            .iter()
+            .filter(|connection| connection.protocol == choice.resolved.protocol)
+            .count();
+        topology::connection_id(
+            choice.runtime.id.as_str(),
+            &format!("{}:{place}", choice.resolved.protocol),
+        )
+        .map(ItemId)
     };
     Ok(Saved {
         item,
         added,
         removed,
-        declared: Some(CLIENT_DECLARATIONS),
+        declared: Some(declared),
         copy: None,
     })
 }

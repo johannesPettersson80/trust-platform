@@ -54,10 +54,7 @@ pub(super) fn all() -> Vec<(&'static str, DevicesView)> {
             super::plant_scenario::computers_of_the_user(),
         ),
         ("simulated_plants", super::plants::simulated_plants()),
-        (
-            "shelf_by_itself",
-            super::shelf_scenario::by_itself(),
-        ),
+        ("shelf_by_itself", super::shelf_scenario::by_itself()),
         (
             "shelf_while_searching",
             super::shelf_scenario::while_searching(),

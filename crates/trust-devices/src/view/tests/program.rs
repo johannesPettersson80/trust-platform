@@ -67,7 +67,10 @@ fn stopped_with(answer: Reply, role: &str) -> (FakeRuntime, DevicesView) {
     let topology = super::fixtures::report("host:cell", "cell", &["127.0.0.1"], vec![cell]);
     let runtime = FakeRuntime::start(
         Script::running()
-            .answer("status", Reply::Result(keeps_control(status("stopped", role))))
+            .answer(
+                "status",
+                Reply::Result(keeps_control(status("stopped", role))),
+            )
             .answer("fleet.topology", Reply::Result(topology))
             .answer("program.active", answer),
     );
@@ -86,8 +89,14 @@ fn a_runtime_without_a_program_offers_the_download() {
     let empty = || Reply::Result(json!({ "active": null }));
     let (_runtime, shown) = stopped_with(empty(), "admin");
     let cell = runtime_named(&shown, "cell");
-    assert_eq!((cell.state.word.as_str(), cell.state.tone), ("No program", Tone::Neutral));
-    assert_eq!(cell.next.as_ref().map(|next| next.id.as_str()), Some("transfer"));
+    assert_eq!(
+        (cell.state.word.as_str(), cell.state.tone),
+        ("No program", Tone::Neutral)
+    );
+    assert_eq!(
+        cell.next.as_ref().map(|next| next.id.as_str()),
+        Some("transfer")
+    );
     assert!(!cell.started);
     assert_eq!(
         cell.inspector.about.as_deref(),
@@ -104,7 +113,10 @@ fn a_runtime_without_a_program_offers_the_download() {
     // Who may not download reads why, and the button does not look like the way on.
     let (_runtime, shown) = stopped_with(empty(), "viewer");
     let download = &runtime_named(&shown, "cell").inspector.primary[0];
-    assert!(!download.enabled && download.reason.is_some(), "{download:?}");
+    assert!(
+        !download.enabled && download.reason.is_some(),
+        "{download:?}"
+    );
     assert_ne!(download.emphasis, Emphasis::Primary);
 }
 
@@ -359,8 +371,9 @@ fn a_program_that_a_device_stopped_leads_to_the_device() {
     meter["address"] = json!("10.0.0.5:502");
     meter["params"] = json!({ "address": "10.0.0.5:502", "unit_id": 1 });
     let mut topology = topology_of(vec![meter], Vec::new(), Vec::new());
-    topology["hosts"][0]["runtimes"][0]["detail"] =
-        json!(format!("Runtime reported a fault: i/o driver error '{why}'"));
+    topology["hosts"][0]["runtimes"][0]["detail"] = json!(format!(
+        "Runtime reported a fault: i/o driver error '{why}'"
+    ));
     let view = view_of(
         vec![peer(PEER, "faulted", topology, None)],
         host(RunMode::Online, ""),

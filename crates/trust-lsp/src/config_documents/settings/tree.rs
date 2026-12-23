@@ -203,6 +203,8 @@ pub(super) fn below(
             describe(node, words);
         }
         nodes.sort_by_key(|node| position(node, words));
+    } else {
+        nodes.sort_by_key(first);
     }
     finish(&mut nodes);
     nodes
@@ -230,13 +232,24 @@ fn insert(nodes: &mut Vec<Node>, depth: usize, node: Node) {
     insert(&mut nodes[at].nodes, depth + 1, node);
 }
 
-/// Where the form of the protocol has `node`: what the form does not have comes first when every
-/// user sets it, else last.
+/// Where the form of the protocol has `node`. What the form does not have comes before it when every
+/// user sets it, such as whether the device is used; its lists and what hardly anybody sets come last.
 fn position(node: &Node, words: &CatalogProtocol) -> (u8, usize) {
     let key = node.path.last().map_or("", String::as_str);
     match words.fields.iter().position(|field| field.id == key) {
         Some(index) => (1, index),
-        None => (if node.advanced { 2 } else { 0 }, 0),
+        None if node.advanced => (3, 0),
+        None if node.holds_others() => (2, 0),
+        None => (0, 0),
+    }
+}
+
+/// A wireless network is its name and its password; what else it has comes after them.
+fn first(node: &Node) -> u8 {
+    match node.path.last().map_or("", String::as_str) {
+        "ssid" => 0,
+        "password" if node.path.len() > 1 && node.path[node.path.len() - 2] == "wifi" => 1,
+        _ => 2,
     }
 }
 

@@ -10,7 +10,6 @@ use std::time::Duration;
 use serde_json::json;
 use trust_runtime::config::fleet_manifest::{FleetStartFailure, PortClash};
 
-use super::refused;
 use super::states::{self, Reported};
 use super::status::RuntimeStatus;
 use super::types::{
@@ -292,7 +291,11 @@ pub(crate) fn connection_about(reported: Reported<'_>, runtime: &str) -> Option<
     let health = reported.health.trim().to_ascii_lowercase();
     if health == "disabled" {
         let of_program = states::is_socket(reported.protocol);
-        let about = if of_program { texts::SWITCHED_OFF } else { texts::TURNED_OFF };
+        let about = if of_program {
+            texts::SWITCHED_OFF
+        } else {
+            texts::TURNED_OFF
+        };
         return Some(about.to_owned());
     }
     if health == "closed" {
@@ -442,9 +445,7 @@ pub(crate) fn devices_in_trouble(computers: &mut [Computer]) {
             }
             (Some(_), None) => {}
             (None, _) => {
-                runtime.inspector.problem = refused::runtime(runtime)
-                    .or_else(|| attention(runtime))
-                    .or_else(|| earlier_devices(runtime));
+                runtime.inspector.problem = attention(runtime).or_else(|| earlier_devices(runtime));
             }
         }
     }

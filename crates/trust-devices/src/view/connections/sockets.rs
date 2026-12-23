@@ -62,7 +62,8 @@ pub(super) fn reason(endpoint: &Endpoint) -> Option<String> {
 
 /// What to check then, as the runtime gives it.
 pub(super) fn check(endpoint: &Endpoint) -> Option<String> {
-    non_empty(scalar(endpoint.live.as_ref()?.get("check"))).map(|check| story::what_to_check(&check))
+    non_empty(scalar(endpoint.live.as_ref()?.get("check")))
+        .map(|check| story::what_to_check(&check))
 }
 
 /// What the program may not do yet (specification 49 §3): the list of `[runtime.sockets]`,

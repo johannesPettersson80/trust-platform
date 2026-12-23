@@ -13,7 +13,7 @@ pub const SIMULATOR: &str = "Runs your program on this computer. No hardware nee
 /// The simulator while it runs another project of the workspace.
 pub const SIMULATES_ANOTHER: &str = "It runs another project now. Start runs this one instead.";
 /// A runtime that nobody has connected yet.
-pub const ANNOUNCED: &str = "It announces itself in the network. Connect to see what it runs.";
+pub const ANNOUNCED: &str = "It announces itself in the network. Add it to see what it runs.";
 /// A runtime that only another runtime has reported.
 pub const SEEN_BY_ANOTHER: &str = "Another runtime sees it in the network.";
 /// A runtime whose address nobody has given.
@@ -26,7 +26,8 @@ pub const PAUSED: &str = "The program is held. Its outputs keep their values.";
 pub const READY: &str = "The program is loaded and waits for Start.";
 
 /// A runtime that waits for its first program.
-pub const NO_PROGRAM: &str = "It has no program yet. Download puts the program of this project on it.";
+pub const NO_PROGRAM: &str =
+    "It has no program yet. Download puts the program of this project on it.";
 
 /// A runtime that asks for a token.
 pub const TOKEN_MISSING: &str = "This runtime asks for its access token";
@@ -468,9 +469,15 @@ mod tests {
     fn the_steps_of_a_driver_are_said_in_plain_words() {
         for (step, words) in [
             ("modbus input refresh pending", "The device does not answer"),
-            ("modbus output handoff pending", "The device does not answer"),
+            (
+                "modbus output handoff pending",
+                "The device does not answer",
+            ),
             ("modbus worker initializing", "Connecting"),
-            ("mqtt output handoff pending", "The broker does not take the messages in time"),
+            (
+                "mqtt output handoff pending",
+                "The broker does not take the messages in time",
+            ),
             ("mqtt worker initializing", "Connecting"),
             ("ethercat discovery pending", "Looking for the terminals"),
         ] {
@@ -496,7 +503,10 @@ mod tests {
                 "Driver is degraded: connection refused (os error 111)",
                 "Connection refused",
             ),
-            ("10.0.0.5:502 does not answer", "10.0.0.5:502 does not answer"),
+            (
+                "10.0.0.5:502 does not answer",
+                "10.0.0.5:502 does not answer",
+            ),
         ] {
             assert_eq!(sentence(reported).as_deref(), Some(words));
         }

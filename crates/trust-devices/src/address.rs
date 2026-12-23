@@ -65,6 +65,14 @@ pub(crate) fn endpoint_host(endpoint: &str) -> Option<String> {
     (!host.is_empty()).then(|| host.to_owned())
 }
 
+/// The computer at `address` as SSH takes it, before `:<port>`: an IPv6 address in brackets.
+pub(crate) fn for_ssh(address: &str) -> String {
+    match address.parse::<std::net::Ipv6Addr>() {
+        Ok(address) => format!("[{address}]"),
+        Err(_) => address.to_owned(),
+    }
+}
+
 /// Whether an address names this computer only: `localhost`, a loopback address or the
 /// unspecified address.
 pub(crate) fn is_loopback(address: &str) -> bool {

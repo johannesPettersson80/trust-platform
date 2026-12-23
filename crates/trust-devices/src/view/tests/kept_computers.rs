@@ -87,13 +87,20 @@ fn payload(action: &Action) -> (&str, &Value) {
 #[test]
 fn a_new_computer_says_what_it_needs() {
     let view = view_of(
-        vec![kept("192.168.1.30", "Filling line"), kept("builder.example:2222", "")],
+        vec![
+            kept("192.168.1.30", "Filling line"),
+            kept("builder.example:2222", ""),
+        ],
         Vec::new(),
         plain(),
     );
     let line = computer_headed(&view, "Filling line");
     assert_eq!(
-        (line.reachability.word.as_str(), line.reachability.tone, line.reachability.live),
+        (
+            line.reachability.word.as_str(),
+            line.reachability.tone,
+            line.reachability.live
+        ),
         ("No runtime yet", Tone::Neutral, false)
     );
     assert_eq!(slot(line).label, "Add a runtime on Filling line");
@@ -102,19 +109,33 @@ fn a_new_computer_says_what_it_needs() {
     assert_eq!(labels(&line.inspector.primary), both);
     assert_eq!(
         payload(&slot(line).actions[0]),
-        ("form.open", &json!({ "setup": "install", "computer": "192.168.1.30" }))
+        (
+            "form.open",
+            &json!({ "setup": "install", "computer": "192.168.1.30" })
+        )
     );
     assert_eq!(
         payload(&slot(line).actions[1]),
-        ("form.open", &json!({ "setup": "connect", "computer": "192.168.1.30" }))
+        (
+            "form.open",
+            &json!({ "setup": "connect", "computer": "192.168.1.30" })
+        )
     );
     assert_eq!(
         labels(&line.inspector.secondary)[..2],
         ["Edit", "Remove"],
         "what the user added, the user can change and remove"
     );
-    assert_eq!(line.inspector.secondary[1].confirm, None, "Undo brings it back");
-    assert!(line.inspector.about.as_deref().unwrap_or_default().contains("Install truST"));
+    assert_eq!(
+        line.inspector.secondary[1].confirm, None,
+        "Undo brings it back"
+    );
+    assert!(line
+        .inspector
+        .about
+        .as_deref()
+        .unwrap_or_default()
+        .contains("Install truST"));
 
     // Without a name it is called by its address, and the port of its SSH server is no part of that.
     let builder = computer_headed(&view, "Computer builder.example");
@@ -125,7 +146,7 @@ fn a_new_computer_says_what_it_needs() {
     // The computers of one network stand in one frame, with or without a runtime.
     assert_eq!(view.networks.len(), 1);
     assert_eq!(view.networks[0].label, "Network · 192.168.1.0/24");
-    assert_eq!(view.networks[0].computers, [line.id.clone()]);
+    assert_eq!(view.networks[0].computers, std::slice::from_ref(&line.id));
 }
 
 /// Specification 25 §5.12: the panel of a computer names what runs on it. Catches a list of counts that
@@ -164,7 +185,11 @@ fn a_computer_stays_itself_when_its_runtime_answers() {
     assert_eq!(line.runtimes[0].name, "Filling");
     assert_eq!(line.inspector.about, None);
     assert_eq!(labels(&line.inspector.primary), Vec::<&str>::new());
-    assert_eq!(labels(&slot(line).actions).len(), 2, "one more runtime fits there");
+    assert_eq!(
+        labels(&slot(line).actions).len(),
+        2,
+        "one more runtime fits there"
+    );
     let remove = &line.inspector.secondary[1];
     assert_eq!(remove.label, "Remove");
     assert_eq!(payload(remove).1["endpoints"], json!([FILLING]));
@@ -190,9 +215,17 @@ fn a_computer_that_nobody_kept_has_a_place_too() {
     let computer = view
         .computers
         .iter()
-        .find(|computer| computer.runtimes.iter().any(|runtime| runtime.name == "Filling"))
+        .find(|computer| {
+            computer
+                .runtimes
+                .iter()
+                .any(|runtime| runtime.name == "Filling")
+        })
         .expect("the computer of the filling line");
-    assert_eq!(payload(&slot(computer).actions[0]).1["computer"], "192.168.1.30");
+    assert_eq!(
+        payload(&slot(computer).actions[0]).1["computer"],
+        "192.168.1.30"
+    );
     assert_eq!(labels(&computer.inspector.secondary)[0], "Remove");
 }
 
@@ -202,7 +235,11 @@ fn a_computer_that_nobody_kept_has_a_place_too() {
 /// what does not go there.
 #[test]
 fn every_place_offers_only_what_goes_there() {
-    let view = view_of(vec![kept("192.168.1.30", "")], vec![filling()], with_added(plain(), FILLING));
+    let view = view_of(
+        vec![kept("192.168.1.30", "")],
+        vec![filling()],
+        with_added(plain(), FILLING),
+    );
     let here = computer_headed(&view, "This computer");
     assert_eq!(slot(here).label, "Add a runtime on this computer");
     assert_eq!(labels(&slot(here).actions), ["Runtime on this computer"]);
@@ -249,8 +286,17 @@ fn an_installation_shows_on_its_computer() {
         }],
         ..plain()
     };
-    let computers = || vec![kept("192.168.1.30", "Filling line"), kept("192.168.1.31", "Capping")];
-    let view = view_of(computers(), Vec::new(), installing("Sending the package", None));
+    let computers = || {
+        vec![
+            kept("192.168.1.30", "Filling line"),
+            kept("192.168.1.31", "Capping"),
+        ]
+    };
+    let view = view_of(
+        computers(),
+        Vec::new(),
+        installing("Sending the package", None),
+    );
     let line = computer_headed(&view, "Filling line");
     assert_eq!(
         (line.reachability.word.as_str(), line.reachability.live),
@@ -258,7 +304,7 @@ fn an_installation_shows_on_its_computer() {
     );
     assert_eq!(line.inspector.about.as_deref(), Some("Sending the package"));
     assert_eq!(line.slot, None);
-    assert!(line.inspector.primary.is_empty());
+    assert_eq!(line.inspector.primary.len(), 0);
     let other = computer_headed(&view, "Capping");
     assert_eq!(other.reachability.word, "No runtime yet");
 
@@ -274,7 +320,11 @@ fn an_installation_shows_on_its_computer() {
         (problem.title.as_str(), problem.text.as_deref()),
         ("truST was not installed", Some(why))
     );
-    assert_eq!(labels(&line.inspector.primary)[0], "Install truST", "try again");
+    assert_eq!(
+        labels(&line.inspector.primary)[0],
+        "Install truST",
+        "try again"
+    );
 }
 
 /// Specification 25 §5.2: a list of computers with a mistake hides nothing else. Catches an empty

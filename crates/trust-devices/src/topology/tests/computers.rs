@@ -10,7 +10,10 @@ use crate::topology::{self, HostOrigin, RuntimeReport, Topology, TopologyInputs}
 fn kept(address: &str, name: &str, runtimes: &[&str]) -> Computer {
     Computer {
         name: name.to_owned(),
-        runtimes: runtimes.iter().map(|&endpoint| endpoint.to_owned()).collect(),
+        runtimes: runtimes
+            .iter()
+            .map(|&endpoint| endpoint.to_owned())
+            .collect(),
         ..Computer::at(address).expect("an address")
     }
 }
@@ -77,10 +80,21 @@ fn a_computer_without_a_runtime_is_shown() {
 #[test]
 fn a_computer_becomes_one_with_the_machine_that_answers() {
     let endpoint = "tls://192.168.1.30:9901";
-    let machine = || answers(endpoint, "Filling", "raspberrypi", &["10.8.0.2", "192.168.1.30"]);
+    let machine = || {
+        answers(
+            endpoint,
+            "Filling",
+            "raspberrypi",
+            &["10.8.0.2", "192.168.1.30"],
+        )
+    };
     for address in ["192.168.1.30", "10.8.0.2:2222", "raspberrypi.local"] {
         let plant = merged(vec![machine()], vec![kept(address, "", &[])]);
-        assert_eq!(others(&plant), [(Some(address), vec!["Filling"])], "{address}");
+        assert_eq!(
+            others(&plant),
+            [(Some(address), vec!["Filling"])],
+            "{address}"
+        );
         let host = plant.hosts.last().expect("the computer");
         assert_eq!(host.origin, HostOrigin::Reported, "its own facts stay");
         assert_eq!(host.hostname, "raspberrypi");
@@ -119,7 +133,12 @@ fn a_computer_keeps_its_silent_runtimes() {
     let plant = merged(
         vec![
             silent("tls://192.168.1.30:9902", "Capping"),
-            answers("tls://192.168.1.30:9901", "Filling", "line", &["192.168.1.30"]),
+            answers(
+                "tls://192.168.1.30:9901",
+                "Filling",
+                "line",
+                &["192.168.1.30"],
+            ),
         ],
         vec![kept("192.168.1.30", "", &[])],
     );

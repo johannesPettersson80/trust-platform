@@ -3,7 +3,7 @@
 //! which resolves the runtime it writes to from what the session last showed and sends the matching
 //! `comm.apply` (specification 25 §5.4, §5.9 and §5.14).
 //!
-//! - `form.open`: the form that [`panes::forms`](crate::panes::forms) builds from the session's
+//! - `form.open`: the form that [`panes::forms`] builds from the session's
 //!   runtime, or an error naming the protocol.
 //! - `form.validate`: `comm.apply` `validate`, whose field errors are the notice's, and nothing is
 //!   written.
@@ -17,18 +17,19 @@
 //! Every notice names the pane that started the action (specification 25 §5.13).
 
 use serde_json::{json, Map, Value};
-use trust_runtime::control::offline_comm_test_json;
+use trust_runtime::control::{comm_apply_keeps_stored_secrets, offline_comm_test_json};
+use trust_runtime::security::SECRET_MARKER;
 
 use super::computers;
 use super::effects;
 use super::write::{self, Asker, Target, Writes, Written};
-use crate::panes::forms::{
-    self, coerce_submission, Catalog, CatalogProtocol, EditedConnection, FormInputs, FormRequest,
-    Site,
-};
 use crate::found::usb;
+use crate::panes::forms::{
+    self, coerce_submission, visible, Catalog, CatalogProtocol, EditedConnection, FormInputs,
+    FormRequest, Site,
+};
 use crate::request::ActRequest;
-use crate::session::{KnownRuntime, Session};
+use crate::session::{self, KnownRuntime, Session};
 use crate::settings;
 use crate::texts::connections as connection_texts;
 use crate::texts::forms as texts;
@@ -42,7 +43,7 @@ const NO_CONNECTION: &str = "The action did not name the connection.";
 /// A form that edits a connection whose instance ID cannot be read.
 const NO_INSTANCE: &str = "The action did not name the connection to edit.";
 
-/// `form.open`: the form that the payload describes, built by [`panes::forms`](crate::panes::forms)
+/// `form.open`: the form that the payload describes, built by [`panes::forms`]
 /// from the runtime that the session last showed (specification 25 §5.4
 /// and §5.14). The form names that runtime, whether it answers, the runtimes a new connection can
 /// be saved to, and the catalog it serves; an edit shows the connection's current values. A
@@ -241,7 +242,7 @@ pub(crate) fn save(session: &Session, request: &ActRequest) -> ActReply {
         Ok(schema) => schema,
         Err(message) => return super::error(&pane, &message),
     };
-    let params = match coerce_submission(&schema, &request.values) {
+    let mut params = match coerce_submission(&schema, &request.values) {
         Ok(params) => params,
         Err(errors) => return field_errors(&pane, errors),
     };
@@ -256,6 +257,9 @@ pub(crate) fn save(session: &Session, request: &ActRequest) -> ActReply {
         return super::error(&pane, NO_INSTANCE);
     }
     let shown = shown_params(target.runtime, request);
+    if let Some(shown) = shown.as_ref().filter(|_| action == "edit") {
+        keep_secrets(&schema, &request.values, shown, &mut params);
+    }
     match send(
         request,
         &target,
@@ -284,6 +288,42 @@ pub(crate) fn save(session: &Session, request: &ActRequest) -> ActReply {
         }
         Sent::Fields(errors) => field_errors(&pane, errors),
         Sent::Refused(message) => failure(&pane, message),
+    }
+}
+
+/// Keeps in `params`, which the form's `values` give an edited connection, each secret that the user left
+/// alone (specification 25 §5.9): the form shows none, so an empty one means the stored one, as `shown`
+/// says that there is one. The settings of an I/O driver are replaced as a whole, so the runtime gets
+/// the marker that keeps it; a client keeps what a change does not name. A login whose user name is
+/// taken out goes with its password.
+fn keep_secrets(
+    schema: &CatalogProtocol,
+    values: &Map<String, Value>,
+    shown: &Value,
+    params: &mut Map<String, Value>,
+) {
+    let empty = |params: &Map<String, Value>, key: &str| {
+        let text = params.get(key).and_then(Value::as_str);
+        text.is_none_or(|text| text.trim().is_empty())
+    };
+    let secrets = schema.fields.iter().filter(|field| field.secret);
+    if !comm_apply_keeps_stored_secrets(&schema.id) {
+        let user = (shown.get("username_set") == Some(&Value::Bool(true))).then_some("username");
+        for key in secrets.map(|field| field.id.as_str()).chain(user) {
+            if empty(params, key) {
+                params.remove(key);
+            }
+        }
+        return;
+    }
+    if shown.get("username").is_some() && empty(params, "username") {
+        return;
+    }
+    for field in secrets {
+        let stored = shown.get(&field.id).and_then(Value::as_str) == Some(SECRET_MARKER);
+        if stored && visible(schema, field, values) && empty(params, &field.id) {
+            params.insert(field.id.clone(), Value::String(SECRET_MARKER.to_owned()));
+        }
     }
 }
 
@@ -435,9 +475,12 @@ fn change(session: &Session, request: &ActRequest, action: &str, with_values: bo
     let Some(instance_id) = instance_id(target.runtime, request) else {
         return super::error(&pane, NO_CONNECTION);
     };
+    if is_another(target.runtime, request) {
+        return super::error(&pane, connection_texts::CHANGED_SINCE);
+    }
     // The servers of a client are turned on and off together, by the client's own switch.
     let whole_client = action != "remove" && topology::is_client(&protocol);
-    let instance_id = Some(instance_id).filter(|_| !whole_client);
+    let instance_id = (!whole_client).then_some(instance_id);
     let shown = shown_params(target.runtime, request).filter(|_| !whole_client);
     let params = match (&shown, with_values) {
         (_, false) => Map::new(),
@@ -637,6 +680,17 @@ fn no_schema(protocol: &str) -> String {
 /// The payload's protocol, if it named one.
 fn protocol_of(request: &ActRequest) -> Option<String> {
     super::payload_text(&request.op.payload, "protocol")
+}
+
+/// Whether another connection stands by now where the one stood whose button was pressed.
+fn is_another(runtime: &KnownRuntime, request: &ActRequest) -> bool {
+    let said = |key| super::payload_text(&request.op.payload, key);
+    said("shown")
+        .zip(said("connection"))
+        .and_then(|(shown, connection)| Some((shown, runtime.connection(&connection)?)))
+        .is_some_and(|(shown, known)| {
+            known.params_known && session::fingerprint(&known.params) != shown
+        })
 }
 
 /// The `instance_id` of the connection the payload names: the session's own entry for that
