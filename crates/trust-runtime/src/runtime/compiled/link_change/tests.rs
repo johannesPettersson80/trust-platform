@@ -711,7 +711,9 @@ fn replays(globals: &str, trace: &Trace) {
 
 /// Specification 48 RU-59: a trace keeps what the points of an ADS connection write into the program,
 /// each once, when the value changes. The device's speed 10 gives `speed` the bytes 10, 0, 0, 0 and
-/// `speed_quality` `Good` = 1; the point that is only written, `setpoint`, gives its quality alone.
+/// `speed_quality` `Good` = 1; the point that is only written, `setpoint`, gives its quality alone:
+/// `Good`, and `Stale` = 0 in the scans that begin while a new setpoint is on its way to the device
+/// (specification 11, "ADS client configuration and activation"), which a fast computer has none of.
 /// A replay without the device shows 10 from the same cycle on. Catches checklist G886: no trace of
 /// the points, so that the replay shows 0, and the quality of the written point missing, which the
 /// runtime wrote after the scan where no recording takes it; and that quality turned to `Error` because
@@ -728,10 +730,20 @@ fn a_trace_holds_what_the_ads_points_write() {
         changes.iter().filter(of_the_global).cloned().collect()
     };
     assert_eq!(of("speed"), [written("speed", "DINT", &[10, 0, 0, 0])]);
-    for quality in ["speed_quality", "setpoint_quality"] {
-        let good = written(quality, "ADS_QUALITY", &[1, 0]);
-        assert_eq!(of(quality), [good]);
-    }
+    let quality = |global: &str, state: u8| written(global, "ADS_QUALITY", &[state, 0]);
+    assert_eq!(of("speed_quality"), [quality("speed_quality", 1)]);
+    let (on_its_way, good) = (
+        quality("setpoint_quality", 0),
+        quality("setpoint_quality", 1),
+    );
+    let of_the_setpoint = of("setpoint_quality");
+    assert_eq!(of_the_setpoint.first(), Some(&good));
+    assert!(
+        of_the_setpoint
+            .iter()
+            .all(|change| *change == good || *change == on_its_way),
+        "{of_the_setpoint:?}"
+    );
     assert_eq!(of("setpoint"), [], "the program itself wrote the setpoint");
     replays(globals, &trace);
 }
