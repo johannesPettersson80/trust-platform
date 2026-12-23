@@ -10,7 +10,7 @@
 pub(crate) mod calls;
 pub(crate) mod members;
 
-pub use calls::{Buffer, Convert, Exchange, Form, Operation, Reason, Renumber, Retire, Stop};
+pub use calls::{Buffer, Convert, Exchange, Operation, Reason, Renumber, Retire, Stop};
 pub use members::{Buf, In, Named, Optional, Out};
 pub use trust_plc_abi::library::Handle;
 pub use trust_plc_abi::module::library::{BufferError, Id, Previous};
@@ -237,8 +237,8 @@ pub const fn queued(len: u32) -> u64 {
 pub mod prelude {
     pub use super::{
         members, queued, trust_family, Buf, Buffer, BufferError, Convert, Converts, Exchange,
-        Family, Form, Handle, Id, In, Operation, Optional, Out, Previous, Reason, Records,
-        RecordsMut, Renumber, Retire, State, Stop,
+        Family, Handle, Id, In, Operation, Optional, Out, Previous, Reason, Records, RecordsMut,
+        Renumber, Retire, State, Stop,
     };
     pub use crate::{
         Byte, Char, Date, Dt, Dword, Fault, FaultCode, LDate, LTime, LTod, Ldt, Lword, Str, Time,

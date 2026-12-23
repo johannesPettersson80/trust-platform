@@ -15,8 +15,8 @@ use trust_runtime::config::{IoConfig, RuntimeConfig};
 use trust_runtime::control::ControlEndpoint;
 use trust_runtime::harness::SourceFile;
 use trust_runtime::native::{
-    build_project_with_language, debug_hooks, triple, NativeError, Options, RustDiagnostic,
-    RustSeverity, Target, Toolchain,
+    build_project_with_language, debug_hooks, lock_project_build, triple, NativeError, Options,
+    RustDiagnostic, RustSeverity, Target, Toolchain,
 };
 use trust_runtime::scheduler::{
     ResourceHandle, ResourceRunner, SimulationSpeed, StartGate, StdClock,
@@ -82,7 +82,8 @@ pub(super) struct BuildFailure {
 /// `language` of the project's `vendor_profile`, which the session resolved with the sources
 /// (docs/specs/07-standard-functions.md 2.10), in the project's build folder, with the toolchain
 /// of §4.6, and with the project's Rust crate when it has one (specification 48 RU-76, §9.1);
-/// with the crate's warnings, which the build's event reports (specification 25 §6.10).
+/// with the crate's warnings, which the build's event reports (specification 25 §6.10). It waits
+/// for another build of the project to end (specification 11 §6.8.1d).
 ///
 /// # Errors
 ///
@@ -101,6 +102,8 @@ pub(super) fn build_reporting(
     let target = Target::this_cpu()
         .ok_or_else(|| failed(String::from("this computer's CPU runs no compiled program")))?;
     let hooks = debug_hooks(root).map_err(|error| failed(error.to_string()))?;
+    let _lock = lock_project_build(root)
+        .map_err(|error| failed(format!("the project's build lock: {error}")))?;
     let work = root.join("build").join("simulator").join(triple(target));
     match build_project_with_language(
         root,

@@ -85,7 +85,7 @@ impl ImageSizes {
         }
         let functions: u64 = parts.values().sum();
         let figure = &built.figure;
-        let (code, rodata, init) = (figure.code.into(), figure.rodata.into(), figure.init.into());
+        let [code, rodata, init] = [figure.code, figure.rodata, figure.init].map(u64::from);
         let image = built.image.len() as u64;
         parts.insert(
             Owner::Constants,

@@ -29,6 +29,8 @@ use trust_runtime::scheduler::{
 use trust_runtime::value::{Duration, Value};
 use trust_runtime::{CompiledRuntime, RestartMode};
 use trust_runtime_core::fault::{FaultSite, LibraryPart};
+use trust_runtime_services::live_values::io_requests::IoSnapshotRead;
+use trust_runtime_services::protocol::ControlRequest;
 
 const WAIT: WallDuration = WallDuration::from_secs(20);
 
@@ -157,6 +159,11 @@ impl Line {
         assert_eq!(count, Value::UDInt(scans - 1));
         assert_eq!(wrong, Value::UDInt(0));
         scans
+    }
+
+    /// [`Self::runs`] for five cycles from now on.
+    fn goes_on(&self) {
+        self.runs(self.number("Scans").expect("the cycles so far"), 5);
     }
 
     fn change(&self, image: Vec<u8>) -> Result<(), RuntimeError> {
@@ -301,14 +308,14 @@ fn an_online_change_keeps_the_librarys_records() {
         return;
     };
     let line = Line::start(first);
-    let mut scans = line.runs(0, 5);
+    line.runs(0, 5);
     let changed = |version, changes| image(version, changes).expect("the changed program");
     let has = |line: &Line, change: i16| {
         line.values([format!("Change{change}").as_str()]) == Some([Value::Int(change)])
     };
 
     assert_eq!(line.change(changed(1, 1)), Ok(()));
-    scans = line.runs(scans, 5);
+    line.goes_on();
     assert!(has(&line, 1));
 
     let refused = line
@@ -319,15 +326,15 @@ fn an_online_change_keeps_the_librarys_records() {
         "invalid config 'the family 'pulses' of the library 'Pulse' refuses the change: \
          it does not convert its state from the version 1 to the version 3'"
     );
-    scans = line.runs(scans, 5);
+    line.goes_on();
     assert!(has(&line, 1) && !has(&line, 2));
 
     assert_eq!(line.change(changed(2, 2)), Ok(()));
-    scans = line.runs(scans, 5);
+    line.goes_on();
     assert!(has(&line, 2));
 
     assert_eq!(line.change(changed(3, 3)), Ok(()));
-    line.runs(scans, 5);
+    line.goes_on();
     assert!(has(&line, 3));
     assert_eq!(line.handle.last_error(), None);
     line.end();
@@ -335,8 +342,9 @@ fn an_online_change_keeps_the_librarys_records() {
 
 /// NX-27: the operation runs on while the debugger holds the program, and what it did shows at the next
 /// exchange. The operation asks for its next call after a millisecond, so that a hold of 100 ms leaves
-/// the cycle after it some hundred calls to show, where cycles of 2 ms show a few. Catches connections
-/// that die at every breakpoint, since nobody serves them.
+/// the cycle after it some hundred calls to show, where cycles of 2 ms show a few. A computer that is
+/// late with a cycle before the hold tells nothing, and the hold is tried again. Catches connections that
+/// die at every breakpoint, since nobody serves them.
 #[test]
 fn the_operation_runs_on_while_the_debugger_holds_the_program() {
     let Some(image) = image(1, 0) else {
@@ -346,14 +354,36 @@ fn the_operation_runs_on_while_the_debugger_holds_the_program() {
     line.runs(0, 5);
     let debugger = line.debug.compiled().expect("the program's debugger");
 
+    let held = || {
+        let state = ControlRequest {
+            id: 1,
+            r#type: "debug.state".into(),
+            params: None,
+            auth: None,
+            request_id: None,
+        };
+        let answer = debugger.answer(&state, IoSnapshotRead::Missing);
+        serde_json::to_value(answer).expect("an answer")["result"]["paused"] == true
+    };
+
     let deadline = Instant::now() + WAIT;
-    while line.number("Jump").is_none_or(|calls| calls < 20) {
-        assert!(Instant::now() < deadline, "{:?}", line.number("Jump"));
+    loop {
+        line.debug
+            .try_enqueue_global_write("Jump", Value::UDInt(0))
+            .expect("the write is queued");
+        line.goes_on();
+        let before = line.number("Jump");
         debugger.pause();
+        line.wait("the debugger holds the program", |_| held());
         thread::sleep(WallDuration::from_millis(100));
+        assert!(held(), "the program is still held");
         debugger.resume();
-        let scans = line.number("Scans").unwrap_or(0);
-        line.runs(scans, 2);
+        line.goes_on();
+        let after = line.number("Jump");
+        if before < Some(20) && after >= Some(20) {
+            break;
+        }
+        assert!(Instant::now() < deadline, "{before:?}, then {after:?}");
     }
     line.end();
 }

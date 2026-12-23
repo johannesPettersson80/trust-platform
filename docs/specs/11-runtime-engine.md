@@ -7507,8 +7507,10 @@ directory is the final fallback. The default source root is `<project>/src`;
 as for `trust-runtime check` (section 6.8.1c). A relative `--sources` folder is
 resolved from the project root, including when the command is launched from
 another working directory. Local package
-dependencies are resolved and compiled with the selected project sources. The
-build installs the toolchain on the first build that needs it once the person agrees, never
+dependencies are resolved and compiled with the selected project sources; one
+name with two sources, as when two libraries each bring their own `Driver`, is
+refused with both folders, as the editor reports it (specification 14, `L003`).
+The build installs the toolchain on the first build that needs it once the person agrees, never
 silently: it asks in a terminal and otherwise fails with the advice to run `trust-runtime
 toolchain install`, unless `--install-toolchain` gives the consent (specification 44 §4.6,
 NX-08). The project's `[build] debug` chooses a debug or a release image

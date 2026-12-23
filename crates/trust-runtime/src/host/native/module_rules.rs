@@ -28,12 +28,17 @@ pub(super) struct RustCode<'c> {
 
 impl RustCode<'_> {
     /// The function or `static` `name` as a message names it: with its library, when it is of a
-    /// library's crate.
-    fn named(&self, name: &str) -> String {
-        match self.libraries.iter().find(|krate| is_of(name, &krate.name)) {
-            Some(krate) => format!("{name} of the library {}", krate.library),
-            None => name.to_string(),
+    /// library's crate, or with each that it can be of when their crates have one name.
+    pub(super) fn named(&self, name: &str) -> String {
+        let krates = self
+            .libraries
+            .iter()
+            .filter(|krate| is_of(name, &krate.name));
+        let libraries: Vec<_> = krates.map(|krate| krate.library.as_str()).collect();
+        if libraries.is_empty() {
+            return name.to_string();
         }
+        format!("{name} of the library {}", libraries.join(" or "))
     }
 }
 
@@ -225,8 +230,8 @@ fn changing_statics(elf: &[u8]) -> Result<Vec<(String, String)>, NativeError> {
     Ok(found)
 }
 
-/// The cycles of `graph` that pass through a function that is not the generated code's, each as
-/// its functions' names in their addresses' order, the cycles in the order of their first
+/// The cycles of `graph` that pass through a function that is neither the generated code's nor the
+/// one that counts its call depth, each as its functions' names in their addresses' order, the cycles in the order of their first
 /// functions; and the names of those that call another one of the cycle only through a pointer.
 fn rust_cycles(graph: &CallGraph) -> Vec<(Vec<String>, Vec<String>)> {
     let names = |functions: &[usize]| {
@@ -238,9 +243,8 @@ fn rust_cycles(graph: &CallGraph) -> Vec<(Vec<String>, Vec<String>)> {
     super::call_graph::cycles(graph)
         .into_iter()
         .filter(|cycle| {
-            cycle
-                .iter()
-                .any(|function| !is_generated(&graph.functions[*function]))
+            let mut functions = cycle.iter().map(|function| &graph.functions[*function]);
+            functions.any(|function| !is_generated(function) && !function.takes_call_depth())
         })
         .map(|cycle| {
             let by_pointer: Vec<usize> = cycle

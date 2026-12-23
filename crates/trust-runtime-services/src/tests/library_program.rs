@@ -178,9 +178,8 @@ impl StandIn for Stops {
     }
 }
 
-/// The program of `bytes`, [`image`]'s, calling the kernel functions `api`. Its tables are checked
-/// as the admission checks them, which still refuses a program with library code (specification 44
-/// §10.2, step 5).
+/// The program of `bytes`, [`image`]'s, calling the kernel functions `api`. Its tables are checked as the
+/// admission checks them (specification 44 §10.2, step 5).
 pub fn program<'i>(bytes: &'i [u8], api: &'static KernelApi) -> NativeProgram<'i, Module> {
     let image = Image::parse(bytes).expect("the image reads");
     assert_eq!(image.check_tables(), Ok(()));

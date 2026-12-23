@@ -75,6 +75,32 @@ fn each_piece_counts_for_the_part_that_its_symbol_names() {
 }
 
 #[test]
+fn what_the_layout_sets_aside_is_no_parts() {
+    // The heap is a variable of the ESP32-C6's firmware, whatever the compiler writes behind its name, and
+    // a region without a section on the STM32U5A9: 1 MiB of heap and 78 KiB of stack, whose addresses its linker
+    // script gives. Catches a heap that counts for the code beside it, RAM that is in no line of the report,
+    // and a stack that counts twice because it has a section and symbols.
+    let heap = "trust_esp32c6[4c0f]::memory::HEAP_MEMORY";
+    assert!(parts::is_set_aside(".bss", Some(heap)));
+    assert!(parts::is_set_aside(".stack", None));
+    let other = "trust_esp32c6::memory::HEAP";
+    assert!(!parts::is_set_aside(".bss", Some(other)));
+    assert!(!parts::is_set_aside(".bss", None));
+
+    let symbols = BTreeMap::from([
+        ("_stack_end", 0x2025_C800),
+        ("_stack_start", 0x2027_0000),
+        ("_heap_start", 0x2000_0000),
+        ("_heap_end", 0x2010_0000),
+    ]);
+    let data = (0x2010_0000, 0x800);
+    assert_eq!(regions(&symbols, &[data]), 1_048_576 + 79_872);
+    let stack = (0x2025_C800, 0x13800);
+    assert_eq!(regions(&symbols, &[data, stack]), 1_048_576);
+    assert_eq!(regions(&BTreeMap::new(), &[data]), 0);
+}
+
+#[test]
 fn a_map_that_is_not_the_images_is_refused() {
     // Catches a report of another build's map, which gives a section another size or no piece at all.
     let mut other = sections();

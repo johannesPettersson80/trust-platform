@@ -200,6 +200,86 @@ fn a_part_write_the_build_does_not_take_is_noted_once_and_skipped() {
     );
 }
 
+/// A program that gives at `%QX0.0` whether `level` is a number, at `%QX0.1` whether `mode` is `Manual`, in `%QB1`
+/// the length of `name` and in `%QB2` `step`, and counts its scans in `%QB3`. `modes` are the values of the
+/// enumeration `Mode` and `last` is the upper bound of `step`.
+fn linked(modes: &str, last: i16) -> String {
+    format!(
+        "
+TYPE Mode : ({modes}); END_TYPE
+PROGRAM Main
+VAR
+    level : REAL := 1.0;
+    name : STRING[4] := 'abc';
+    mode : Mode := Mode#Auto;
+    step : INT (0..{last}) := 1;
+    valid AT %QX0.0 : BOOL;
+    manual AT %QX0.1 : BOOL;
+    length AT %QB1 : USINT;
+    steps AT %QB2 : USINT;
+    scans AT %QB3 : USINT;
+END_VAR
+valid := IS_VALID(level);
+manual := mode = Mode#Manual;
+length := INT_TO_USINT(LEN(name));
+steps := INT_TO_USINT(step);
+scans := scans + 1;
+END_PROGRAM
+CONFIGURATION Plant
+RESOURCE Probe ON PLC
+    TASK Fast (INTERVAL := T#10ms, PRIORITY := 1);
+    PROGRAM P1 WITH Fast : Main;
+END_RESOURCE
+END_CONFIGURATION
+"
+    )
+}
+
+/// A link's write of the whole variable `path` of the type `type_name`.
+fn whole_write(path: &str, type_name: &str, value: &[u8]) -> Change {
+    Change {
+        source: ChangeSource::Link,
+        kind: ChangeKind::VariableWrite {
+            path: path.into(),
+            type_name: type_name.into(),
+            value: value.to_vec(),
+        },
+    }
+}
+
+#[test]
+fn a_links_value_is_replayed_byte_for_byte_and_a_changed_types_by_what_it_means() {
+    // Specification 48 RU-60, "Each cycle": what a link or library code wrote comes back as its bytes when the build
+    // declares the variable with the recorded type. Before the second cycle the link gave `level` a NaN, which no
+    // checked write takes, and `name` the 2 bytes FF FE, which are no UTF-8; the program then gives FALSE for
+    // `IS_VALID` and the length 2 in place of TRUE and 3. A value of an enumeration or a subrange goes through the
+    // checked write: `mode` got the number 1, `Manual` in the recorded program and `Auto` in the build, which must
+    // take it by its name, and `step` 50, past the build's bound of 10, so that it stays 1 and the report says so. The
+    // outputs of that cycle are written into the trace by hand. Catches a value that a replay skips though the device
+    // had it, and a number that means something else in the build.
+    let mut trace = recorded(&linked("Auto, Manual", 100), 2, |_, _| {});
+    assert_eq!(outputs(&trace), [[1, 3, 1, 2], [1, 3, 1, 3]]);
+    trace.cycles[1].changes = vec![
+        whole_write("P1.level", "REAL", &f32::NAN.to_le_bytes()),
+        whole_write("P1.name", "STRING[4]", &[2, 0, 0xFF, 0xFE, 0, 0]),
+        whole_write("P1.mode", "Mode", &[1, 0]),
+        whole_write("P1.step", "INT (0..100)", &[50, 0]),
+    ];
+    trace.cycles[1].outputs[..4].copy_from_slice(&[0b10, 2, 1, 3]);
+
+    let mut replayer = TestHarness::from_source(&linked("Manual, Auto", 10)).unwrap();
+    let report = replayer.runtime_mut().replay_trace(&encode(&trace));
+    let report = report.expect("a replay");
+    assert_eq!(report.cycles, 2);
+    assert_eq!(report.first_difference, None, "{report:?}");
+    let changed = |path| format!("{path}: declaration changed: the trace's value converted to it");
+    let refused = "the build refuses a write of P1.step".to_owned();
+    assert_eq!(
+        report.notes,
+        [changed("P1.mode"), changed("P1.step"), refused]
+    );
+}
+
 const ALARM: &str = include_str!("../../../../../../libraries/alarm/src/alarm.st");
 const COMM: &str = include_str!("../../../../../../libraries/comm/src/comm.st");
 

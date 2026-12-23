@@ -104,6 +104,37 @@ fn a_crate_past_the_limits_is_refused() {
 }
 
 #[test]
+fn the_workspaces_lock_comes_with_a_crate_that_has_none() {
+    // Specification 48 RU-10: cargo writes the lock of a crate in a workspace beside the workspace's manifest, whose
+    // settings the crate may take. A crate with a lock of its own needs neither. Catches a run without the pins
+    // of the project's build.
+    let root = project("crate-files-workspace");
+    file(&root, "Cargo.toml", b"[workspace]\nmembers = [\"rust\"]\n");
+    file(&root, "Cargo.lock", b"version = 4\n");
+    let paths = || {
+        let files = read(&root).expect("the crate's files read");
+        let paths: Vec<String> = files.into_iter().map(|file| file.path).collect();
+        ["Cargo.lock", "Cargo.toml", "rust/Cargo.lock"]
+            .map(|path| paths.iter().any(|own| own == path))
+    };
+    assert_eq!(paths(), [false, false, true]);
+    std::fs::remove_file(root.join("rust/Cargo.lock")).expect("the crate's own lock");
+    assert_eq!(paths(), [true, true, false]);
+}
+
+/// A file of 64 GiB that takes no room on the disk.
+#[cfg(unix)]
+#[test]
+fn no_more_of_a_file_is_read_than_the_copy_holds() {
+    // E8.2: the limit is one on what the runtime reads too, since a tool asks for the readiness again and again.
+    // Catches a request that takes the computer's memory for a file it then refuses.
+    let root = project("crate-files-endless");
+    let endless = std::fs::File::create(root.join("rust/src/endless.bin")).expect("the file");
+    endless.set_len(64 << 30).expect("its length");
+    assert_eq!(read(&root), Err(TOO_LARGE.to_string()));
+}
+
+#[test]
 fn a_dependency_outside_the_crates_folder_is_refused_with_its_path() {
     // E8.2: a dependency whose `path` leaves the crate's folder is not in the copy, so the project
     // is not ready, naming it; one inside (`helper`) is copied. Catches a run whose build would find

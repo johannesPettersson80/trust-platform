@@ -235,6 +235,16 @@ struct Carried {
     folder: PathBuf,
 }
 
+impl Toolchain {
+    /// The names of the crates that a build always takes from this toolchain (RU-91): the SDK's and those of
+    /// crates.io that it carries. A folder that does not read gives none, and a build says why.
+    pub(crate) fn own_crates(&self) -> Vec<String> {
+        let folders = self.sdk.iter().chain(&self.vendor);
+        let crates = folders.filter_map(|folder| crates_in(folder).ok());
+        crates.flatten().map(|krate| krate.name).collect()
+    }
+}
+
 /// The crates in the toolchain's folder `folder`, in the order of their names.
 ///
 /// # Errors

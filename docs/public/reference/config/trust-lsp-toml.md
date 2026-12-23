@@ -126,7 +126,7 @@ crate = "native"
 
 | Key | Type | Required | Notes |
 | --- | --- | --- | --- |
-| `crate` | string | yes | The folder of the library's Rust crate, inside the library's folder. |
+| `crate` | string | no | The folder of the library's Rust crate, inside the library's folder. Without it, the library has no Rust code. |
 
 A project needs no setting of its own: a build of a project that selects the library under
 `[dependencies]` compiles the crate into the program, with the code of the blocks that the program uses

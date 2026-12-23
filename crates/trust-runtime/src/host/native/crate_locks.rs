@@ -9,11 +9,14 @@ use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::fmt::{self, Write as _};
 use std::path::{Path, PathBuf};
 
-use semver::Version;
+use semver::{Version, VersionReq};
 use serde::Deserialize;
 
 /// The newest format of a `Cargo.lock` that the toolchain's cargo reads.
 const FORMAT: u32 = 4;
+
+/// The registry crates.io as a lock writes it.
+pub(super) const CRATES_IO: &str = "registry+https://github.com/rust-lang/crates.io-index";
 
 /// A crate of a registry or a git repository as a lock pins it.
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
@@ -57,8 +60,8 @@ pub(super) struct Own {
     pub(super) name: String,
     /// Its version there.
     pub(super) version: Version,
-    /// Whether it stands for every version of the crate, as the SDK's do; else for those that cargo treats as
-    /// its own.
+    /// Whether it stands for every version of the crate, as the SDK's do; else for those of crates.io that
+    /// cargo treats as its own.
     pub(super) every: bool,
 }
 
@@ -96,16 +99,21 @@ pub(super) fn join(owners: &[Owner], bundle: &[Own]) -> Result<Joined, Vec<Strin
         project: BTreeMap::new(),
         graph: BTreeMap::new(),
         pinned: BTreeMap::new(),
+        replaced: BTreeMap::new(),
         folders: BTreeMap::new(),
         settled: BTreeSet::new(),
+        split: BTreeSet::new(),
     };
     for (holder, owned) in locks.iter().enumerate() {
         if let Some(root) = owned.root {
             join.take((holder, root));
         }
     }
-    let disagree = |(group, pins)| disagreement(group, pins, owners);
-    errors.extend(join.pinned.iter().filter_map(disagree));
+    errors.extend(join.two_contents(owners));
+    for (group, pins) in &join.pinned {
+        errors.extend(disagreement(group, pins, owners).filter(|error| !errors.contains(error)));
+    }
+    errors.extend(std::mem::take(&mut join.split));
     if !errors.is_empty() {
         return Err(errors);
     }
@@ -267,6 +275,9 @@ impl Lock {
             version: Option<u32>,
             #[serde(default)]
             package: Vec<Package>,
+            /// Where the oldest format keeps the checksums: `checksum foo 1.2.0 (registry+https://…)`.
+            #[serde(default)]
+            metadata: HashMap<String, String>,
         }
         #[derive(Deserialize)]
         struct Package {
@@ -311,7 +322,9 @@ impl Lock {
                     let (source, commit) = Source::read(written).ok_or_else(|| {
                         format!("{named} comes from an unknown source: {written}")
                     })?;
-                    let content = commit.or(package.checksum.as_deref());
+                    let apart = file.metadata.get(&format!("checksum {named} ({written})"));
+                    let checksum = package.checksum.as_ref().or(apart);
+                    let content = commit.or(checksum.map(String::as_str));
                     let content = content.ok_or_else(|| {
                         format!(
                             "it pins no checksum or commit for {named} (specification 48 RU-10)"
@@ -344,17 +357,30 @@ struct Owned<'o> {
     lock: Lock,
     /// The place of the owner's crate in the lock; none without a lock.
     root: Option<usize>,
-    /// What the manifests of its crates in folders say, by the packages' names.
-    local: HashMap<String, Local>,
+    /// What the manifests of its crates in folders say.
+    local: Vec<Local>,
 }
 
 /// A crate in a folder, with what its manifest says.
 struct Local {
+    name: String,
     folder: PathBuf,
     /// None for a crate that leaves its version to its workspace.
     version: Option<Version>,
-    /// The packages that its tests alone use, by their names.
+    /// The packages that it is built with, by their names, and the versions of each that it takes.
+    built: Vec<(String, VersionReq)>,
+    /// The packages that its tests use, by their names.
     tested: HashSet<String>,
+}
+
+impl Local {
+    /// Whether its tests alone use the crate `used`.
+    fn only_tests(&self, used: &Locked) -> bool {
+        let takes = |(name, versions): &(String, VersionReq)| {
+            *name == used.name && versions.matches(&used.version)
+        };
+        self.tested.contains(&used.name) && !self.built.iter().any(takes)
+    }
 }
 
 impl<'o> Owned<'o> {
@@ -362,7 +388,10 @@ impl<'o> Owned<'o> {
     ///
     /// Why the lock of `owner` does not read, naming the file.
     fn read(owner: &'o Owner) -> Result<Self, String> {
-        let file = owner.folder.join("Cargo.lock");
+        let file = match owner.library {
+            Some(_) => owner.folder.join("Cargo.lock"),
+            None => lock_of(&owner.folder),
+        };
         let mut lock = if file.is_file() {
             let text = std::fs::read_to_string(&file).map_err(|error| error.to_string());
             let lock = text.and_then(|text| Lock::read(&text));
@@ -373,9 +402,15 @@ impl<'o> Owned<'o> {
         // Cargo knows a crate again by its version too, which its author may have raised since the lock was
         // written.
         let local = local(&owner.folder);
-        for krate in lock.crates.iter_mut().filter(|krate| krate.pin.is_none()) {
-            let version = local.get(&krate.name).and_then(|own| own.version.clone());
-            krate.version = version.unwrap_or(krate.version.clone());
+        for own in &local {
+            let others = local.iter().filter(|other| other.name == own.name).count();
+            let is_it = |krate: &&mut Locked| krate.pin.is_none() && krate.name == own.name;
+            let mut locked = lock.crates.iter_mut().filter(is_it);
+            if let (1, Some(krate), None, Some(version)) =
+                (others, locked.next(), locked.next(), &own.version)
+            {
+                krate.version = version.clone();
+            }
         }
         let is_root = |krate: &Locked| krate.pin.is_none() && krate.name == owner.package;
         Ok(Self {
@@ -385,52 +420,86 @@ impl<'o> Owned<'o> {
             lock,
         })
     }
+
+    /// What the manifest of `krate`, a crate of the lock, says when it lies in a folder: that of its name, and of
+    /// several the one of its version.
+    fn manifest(&self, krate: &Locked) -> Option<&Local> {
+        let named = |own: &&Local| krate.pin.is_none() && own.name == krate.name;
+        let mut named = self.local.iter().filter(named);
+        match (named.next(), named.next()) {
+            (Some(own), None) => Some(own),
+            (own, other) => {
+                let mut all = own.into_iter().chain(other).chain(named);
+                all.find(|own| own.version.as_ref() == Some(&krate.version))
+            }
+        }
+    }
 }
 
-/// What the manifests of the crate in `folder` and of each crate in a folder that it is built from say, by the
-/// packages' names. One that does not read says nothing here: cargo says why it does not.
-fn local(folder: &Path) -> HashMap<String, Local> {
-    let mut found = HashMap::new();
+/// The lock of the project's crate in `folder`: beside its manifest or, for a crate of a cargo workspace without one
+/// there, beside the workspace's, where cargo writes it (RU-10).
+pub(crate) fn lock_of(folder: &Path) -> PathBuf {
+    let own = folder.join("Cargo.lock");
+    if own.is_file() {
+        return own;
+    }
+    let workspace = folder.ancestors().skip(1).find(|folder| {
+        let text = std::fs::read_to_string(folder.join("Cargo.toml")).unwrap_or_default();
+        toml::from_str::<toml::Table>(&text)
+            .is_ok_and(|manifest| manifest.contains_key("workspace"))
+    });
+    let lock = workspace.map(|folder| folder.join("Cargo.lock"));
+    lock.filter(|lock| lock.is_file()).unwrap_or(own)
+}
+
+/// What the manifests of the crate in `folder` and of each crate in a folder that it is built from say. One that
+/// does not read says nothing here: cargo says why it does not.
+fn local(folder: &Path) -> Vec<Local> {
+    let (mut found, mut read) = (Vec::new(), HashSet::new());
     let mut folders = vec![folder.to_path_buf()];
     while let Some(folder) = folders.pop() {
+        if !read.insert(folder.canonicalize().unwrap_or(folder.clone())) {
+            continue;
+        }
         let text = std::fs::read_to_string(folder.join("Cargo.toml")).unwrap_or_default();
         let manifest: toml::Table = toml::from_str(&text).unwrap_or_default();
         let own = |key: &str| manifest.get("package")?.get(key)?.as_str();
-        let Some(package) = own("name") else {
+        let Some(name) = own("name") else {
             continue;
         };
-        let version = own("version").and_then(|version| Version::parse(version).ok());
-        if found.contains_key(package) {
-            continue;
-        }
         // The sections of the manifest, and those of each `[target.…]`.
         let targets = manifest.get("target").and_then(toml::Value::as_table);
         let targets = targets
             .into_iter()
             .flatten()
             .filter_map(|(_, target)| target.as_table());
-        let (mut built, mut tested) = (HashSet::new(), HashSet::new());
+        let (mut built, mut tested) = (Vec::new(), HashSet::new());
         for (section, uses) in std::iter::once(&manifest).chain(targets).flatten() {
-            let names = match section.as_str() {
-                "dependencies" | "build-dependencies" => &mut built,
-                "dev-dependencies" => &mut tested,
-                _ => continue,
-            };
+            let for_tests = section == "dev-dependencies";
+            if !for_tests && !["dependencies", "build-dependencies"].contains(&section.as_str()) {
+                continue;
+            }
             for (name, used) in uses.as_table().into_iter().flatten() {
                 let given = |key: &str| used.get(key).and_then(toml::Value::as_str);
-                names.insert(given("package").unwrap_or(name).to_owned());
-                if section != "dev-dependencies" {
-                    folders.extend(given("path").map(|path| folder.join(path)));
+                let package = given("package").unwrap_or(name).to_owned();
+                if for_tests {
+                    tested.insert(package);
+                    continue;
                 }
+                // One without a version of its own, such as a workspace's, may be any.
+                let versions = used.as_str().or(given("version"));
+                let versions = versions.and_then(|versions| VersionReq::parse(versions).ok());
+                built.push((package, versions.unwrap_or(VersionReq::STAR)));
+                folders.extend(given("path").map(|path| folder.join(path)));
             }
         }
-        tested.retain(|name| !built.contains(name));
-        let own = Local {
-            folder: folder.clone(),
-            version,
+        found.push(Local {
+            name: name.to_owned(),
+            version: own("version").and_then(|version| Version::parse(version).ok()),
+            folder,
+            built,
             tested,
-        };
-        found.insert(package.to_owned(), own);
+        });
     }
     found
 }
@@ -444,8 +513,12 @@ struct Join<'l> {
     graph: Graph<'l>,
     /// The chosen pins, each with the places of the owners whose locks give it.
     pinned: BTreeMap<Group<'l>, BTreeMap<&'l Pin, BTreeSet<usize>>>,
+    /// The libraries' pins that the project's replace, each with the places of these libraries.
+    replaced: BTreeMap<&'l Pin, BTreeSet<usize>>,
     folders: Folders<'l>,
     settled: BTreeSet<String>,
+    /// The messages that refuse a crate for which two libraries' locks select otherwise.
+    split: BTreeSet<String>,
 }
 
 /// The crates in folders by their names and versions: the place of each folder on the disk, with the folder as
@@ -455,8 +528,9 @@ type Folders<'l> = BTreeMap<(&'l str, &'l Version), BTreeMap<PathBuf, (&'l Path,
 /// A crate in one of the owners' locks: the place of the lock and its own in that lock.
 type At = (usize, usize);
 
-/// Each crate of the joined lock with those that it is built with.
-type Graph<'l> = BTreeMap<Node<'l>, BTreeSet<Node<'l>>>;
+/// Each crate of the joined lock with those that it is built with, each of these with the places of the owners
+/// whose locks select it.
+type Graph<'l> = BTreeMap<Node<'l>, BTreeMap<Node<'l>, BTreeSet<usize>>>;
 
 /// A crate of the joined lock: its name, its version and its pin.
 type Node<'l> = (&'l str, &'l Version, Option<&'l Pin>);
@@ -484,22 +558,33 @@ impl<'l> Join<'l> {
                 continue;
             }
             let krate = self.at(at);
-            let Owned { owner, local, .. } = &self.locks[at.0];
-            let own = local.get(&krate.name).filter(|_| krate.pin.is_none());
+            let Owned { owner, .. } = &self.locks[at.0];
+            let own = self.locks[at.0].manifest(krate);
             let mut uses = Vec::new();
             for used in krate.uses.iter().map(|place| (at.0, *place)) {
-                let name = &self.at(used).name;
-                if !self.is_the_bundles(used) && !own.is_some_and(|own| own.tested.contains(name)) {
+                let tests = own.is_some_and(|own| own.only_tests(self.at(used)));
+                if !tests && !self.is_the_bundles(used) {
                     uses.push(self.settle(used));
                 }
             }
-            let nodes: Vec<Node> = uses.iter().map(|used| self.at(*used).node()).collect();
-            self.graph.entry(krate.node()).or_default().extend(nodes);
+            // The folders of the crates that have this one's name and version. Two are refused for that
+            // ([`alike`]), not for what the locks select for them.
+            let mut folders = 0;
             if let Some(Local { folder, .. }) = own {
                 let place = folder.canonicalize().unwrap_or(folder.clone());
-                let folders = self.folders.entry((&krate.name, &krate.version));
-                let owners = folders.or_default().entry(place);
-                owners.or_insert((folder, BTreeSet::new())).1.insert(at.0);
+                let same = self.folders.entry((&krate.name, &krate.version));
+                let same = same.or_default();
+                let owners = same.entry(place).or_insert((folder, BTreeSet::new()));
+                owners.1.insert(at.0);
+                folders = same.len();
+            }
+            if folders < 2 {
+                self.keep_selected(at, &mut uses);
+            }
+            let nodes: Vec<Node> = uses.iter().map(|used| self.at(*used).node()).collect();
+            let selected = self.graph.entry(krate.node()).or_default();
+            for node in nodes {
+                selected.entry(node).or_default().insert(at.0);
             }
             if let Some(pin) = &krate.pin {
                 if owner.library.is_none() {
@@ -513,10 +598,86 @@ impl<'l> Join<'l> {
         }
     }
 
+    /// Leaves in `uses`, what the lock of `at` selects for the crate there, what goes together with the selections of
+    /// the locks before it. A crate that takes several versions of another may have another one of them in each
+    /// lock: then the project's counts, and two libraries' have no answer.
+    fn keep_selected(&mut self, at: At, uses: &mut Vec<At>) {
+        let krate = self.at(at);
+        let Some(selected) = self.graph.get(&krate.node()) else {
+            return;
+        };
+        let names: BTreeSet<&str> = uses
+            .iter()
+            .map(|used| self.at(*used).name.as_str())
+            .collect();
+        for name in names {
+            let own = uses.iter().map(|used| self.at(*used).node());
+            let own: BTreeSet<Node> = own.filter(|node| node.0 == name).collect();
+            let others = selected.iter().filter(|(node, _)| node.0 == name);
+            let others: BTreeMap<&Node, &BTreeSet<usize>> = others.collect();
+            if own.iter().all(|node| others.contains_key(node))
+                || others.keys().all(|node| own.contains(*node))
+            {
+                continue;
+            }
+            let versions = |nodes: &mut dyn Iterator<Item = &Node>| {
+                let versions: Vec<String> = nodes.map(|node| node.1.to_string()).collect();
+                versions.join(" and ")
+            };
+            let (theirs, mine) = (
+                versions(&mut others.keys().copied()),
+                versions(&mut own.iter()),
+            );
+            let owner = self.locks[at.0].owner;
+            let mut places = others.values().flat_map(|places| places.iter());
+            let the_projects = places
+                .clone()
+                .any(|place| self.locks[*place].owner.library.is_none());
+            let user = format!("{} {}", krate.name, krate.version);
+            if the_projects {
+                self.settled.insert(format!(
+                    "The project's `Cargo.lock` gives {user} the crate {name} {theirs}, which counts for {owner} \
+                     too, whose own gives it {mine}."
+                ));
+                let locks = self.locks;
+                uses.retain(|used| locks[used.0].lock.crates[used.1].name != name);
+            } else if let Some(place) = places.next() {
+                self.split.insert(format!(
+                    "the `Cargo.lock` files give the crate {user} the crate {name} at {theirs} ({}) and {mine} \
+                     ({owner}): a dependency of the project's crate on {} settles which one counts \
+                     (specification 48 RU-92)",
+                    self.locks[*place].owner, krate.name
+                ));
+            }
+        }
+    }
+
     fn is_the_bundles(&self, at: At) -> bool {
-        let Locked { name, version, .. } = self.at(at);
-        let mut bundle = self.bundle.iter();
-        bundle.any(|own| own.name == *name && (own.every || range(&own.version) == range(version)))
+        let Locked {
+            name, version, pin, ..
+        } = self.at(at);
+        let source = pin.as_ref().map(|pin| &pin.source);
+        let of_crates_io =
+            matches!(source, Some(Source::Registry(address)) if address == CRATES_IO);
+        let of_it = |own: &Own| own.every || of_crates_io && range(&own.version) == range(version);
+        self.bundle
+            .iter()
+            .any(|own| own.name == *name && of_it(own))
+    }
+
+    /// The messages that refuse each crate of a registry for which two locks give one version two checksums,
+    /// among them the pins that the project's replace (RU-92).
+    fn two_contents(&self, owners: &[Owner]) -> Vec<String> {
+        let mut versions = BTreeMap::<_, BTreeMap<&Pin, BTreeSet<usize>>>::new();
+        let pinned = self.pinned.values().flatten().chain(&self.replaced);
+        for (pin, places) in pinned {
+            if let group @ Group::Versions(..) = pin.group() {
+                let pins = versions.entry((group, &pin.version)).or_default();
+                pins.entry(pin).or_default().extend(places);
+            }
+        }
+        let disagree = |((group, _), pins): (&(Group, _), _)| disagreement(group, pins, owners);
+        versions.iter().filter_map(disagree).collect()
     }
 
     /// The crate that stands in the joined lock for the one at `at`: the project's, when the project pins it
@@ -541,6 +702,7 @@ impl<'l> Join<'l> {
                 "The project's `Cargo.lock` pins {other}, which counts for {owner} too, whose own pins {pin}."
             ));
         }
+        self.replaced.entry(pin).or_default().insert(at.0);
         chosen
     }
 }
@@ -686,11 +848,12 @@ fn text(graph: &Graph<'_>, bundle: &[Own]) -> String {
             continue;
         }
         text.push_str("dependencies = [\n");
-        for (name, version, pin) in uses {
+        for (name, version, pin) in uses.keys() {
             // As much as tells it from the other crates of the lock, as cargo writes it.
             let named = graph.keys().filter(|other| other.0 == *name);
-            let same = named.clone().filter(|other| other.1 == *version).count();
             let own = bundle.iter().filter(|own| own.name == *name);
+            let same = named.clone().filter(|other| other.1 == *version).count()
+                + own.clone().filter(|own| own.version == **version).count();
             let _ = write!(text, " \"{name}");
             if named.count() + own.count() > 1 {
                 let _ = write!(text, " {version}");

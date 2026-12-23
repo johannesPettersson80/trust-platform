@@ -8,7 +8,8 @@ use core::ops::Range;
 use super::places::Place;
 use super::records::u32_at;
 use super::{
-    record, type_kind, EntryKind, EntryRecord, Image, ImageError, Record, SectionId, Table, NONE,
+    record, type_kind, EntryKind, EntryRecord, Image, ImageError, Record, SectionId, Table, Target,
+    NONE,
 };
 use crate::native::values::Types;
 
@@ -371,6 +372,26 @@ impl<'a> Image<'a> {
         let bounds = families
             .iter()
             .map(|family| family.exchange_stack.max(family.operation_stack));
+        Ok(bounds.max().unwrap_or(0))
+    }
+
+    /// The bytes that a debugger's hold takes on the program's stack beyond the stack bound (NX-27,
+    /// NX-33): a chip and a WebAssembly host run the operations of the library code in their loop,
+    /// which waits on the held program's stack, so the largest operation bound. Zero on a computer,
+    /// whose communication worker has a stack of its own, for a release image, which no debugger
+    /// holds, and without library code.
+    ///
+    /// # Errors
+    ///
+    /// The table's.
+    pub fn held_stack(&self) -> Result<u32, ImageError> {
+        let header = self.header();
+        let own_stack = Target::from_raw(header.target).is_some_and(Target::is_computer);
+        if own_stack || header.is_release() || !self.has_library_code() {
+            return Ok(0);
+        }
+        let families = self.table::<FamilyRecord>()?;
+        let bounds = families.iter().map(|family| family.operation_stack);
         Ok(bounds.max().unwrap_or(0))
     }
 

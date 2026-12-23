@@ -3,12 +3,22 @@ use anyhow::{ensure, Result};
 use trust_chips::{Component, Part};
 
 /// The sections that the layout sets aside: the stack, the program's code, the heap and the retained data.
-pub(super) const MEMORY: [&str; 4] = [
+const MEMORY: [&str; 4] = [
     ".stack",
     ".trust_code",
     ".dram2_uninit",
     ".rtc_fast.persistent",
 ];
+
+/// The variable of a firmware that is its heap, among the others in RAM.
+const HEAP: &str = "HEAP_MEMORY";
+
+/// Whether the layout sets aside what a piece of the section `section` takes, whose first name of its own is
+/// `symbol`.
+pub(super) fn is_set_aside(section: &str, symbol: Option<&str>) -> bool {
+    MEMORY.contains(&section)
+        || symbol.is_some_and(|symbol| symbol.split("::").any(|name| name == HEAP))
+}
 
 /// Rust's own library: a function of it that is written for another crate's type counts for that crate.
 const RUST: [&str; 5] = ["core", "alloc", "std", "compiler_builtins", "__rustc"];

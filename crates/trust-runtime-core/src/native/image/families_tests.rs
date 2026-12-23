@@ -25,7 +25,7 @@ pub(in crate::native) struct LibraryType {
     pub size: u32,
     /// The members of a structure, function block or class: each name, type, offset and flags.
     pub members: Vec<(&'static str, u32, u32, u32)>,
-    /// An array's dimensions.
+    /// An array's dimensions, a subrange's bounds or an enumeration's values.
     pub bounds: Vec<(i64, i64)>,
 }
 
@@ -93,9 +93,12 @@ impl Library {
                 words.extend([strings.add(name), type_index, offset, flags]);
             }
             match ty.kind {
-                type_kind::STRUCT => {}
+                // An enumeration's values are its `bounds`: each the place of its name in the strings
+                // and its number.
+                type_kind::STRUCT | type_kind::ENUM => {}
                 type_kind::ALIAS => words.push(ty.base),
-                // A block's base and its number of interfaces; an array's element and a word kept.
+                // A block's base and its number of interfaces; an array's element, or a subrange's
+                // elementary kind, and a word kept.
                 _ => words.extend([ty.base, 0]),
             }
             let mut detail: Vec<u8> = words.iter().flat_map(|word| word.to_le_bytes()).collect();

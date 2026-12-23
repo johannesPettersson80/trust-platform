@@ -319,8 +319,8 @@ the build refuses a folder outside the library's, and one without a `Cargo.toml`
   block family in a project's. RU-09 holds for its dependencies.
 - **The order:** the project's dependencies list the libraries (specification 44 NX-23) in the order
   of their names in lower case, compared byte by byte, each library once, whether the project names
-  it or another library depends on it. Two libraries with crates whose names differ in case alone
-  have no order, and the build refuses them.
+  it or another library depends on it. Two libraries whose names differ in case alone would have no
+  order: they are two sources of one dependency, which the build refuses (specification 14).
 
 **RU-91. Sources.** A build needs no network for a library's crate (RU-75). Its folder holds,
 beside the crate's `Cargo.toml`, the crate's `Cargo.lock` and, in `vendor/`, the sources of every
@@ -462,7 +462,10 @@ impl Family for Sockets {
   type of the member's IEC type (§6.2), and `Buf<F>` for an in-out member `ARRAY[*] OF BYTE`, such as
   Comm's buffers (specification 49 §2 item 5). For a member of an enumeration or a subrange, `T` is
   the Rust type of its base type, and for an array of several dimensions an array of arrays, the
-  first dimension outermost. `Optional<...>` around one of them names a member that
+  first dimension outermost. A number that the exchange writes to such a member is checked first: one
+  that the enumeration does not declare or that lies outside the subrange ends the call as a mistake
+  of the library, and nothing is written (specification 44 NX-26). `Optional<...>` around one of them
+  names a member that
   only a type derived from the kind has, as SysSocket's blocks have `SockResult` beside Comm's
   members (specification 52 RC-23): the compiler refuses its use before the code has asked whether
   the instance has it (RU-95). The build
@@ -521,11 +524,11 @@ gives the instance back, or none for a number that no instance has.
 
 | Method | The kernel's call | Its records | Its context also gives |
 |---|---|---|---|
-| `exchange` | the exchange (NX-26), `call` bits 0 and 1 | to read and write | `read` of a member and `write` of an `Out`; `member` (below); `buffer`, which binds an instance's `Buf` for the call to a token with its length, and `buffer_read` and `buffer_write` of its bytes from an offset; `stage`; `wake`; `continues`, the number of the running program's instance that an online change continued in an instance, or none; `first_since_start` and `first_since_change`; `logical_ns`, the cycle's logical time |
+| `exchange` | the exchange (NX-26), `call` bits 0 and 1 | to read and write | `read` of a member and `write` of an `Out`; `member` (below); `buffer`, which binds an instance's `Buf` for the call to a token with its length, and `buffer_read` and `buffer_write` of its bytes from an offset; `stage` (below); `wake`; `continues`, the number of the running program's instance that an online change continued in an instance, or none; `first_since_start` and `first_since_change`; `logical_ns`, the cycle's logical time |
 | `renumber` | the exchange with `call` bit 2 (NX-26, NX-29) | the new program's, to read and write | `continues`; `close`, which stages a handle of the family's own in form 4 |
 | `operation` | the operation (NX-27) | to read and write | `called_for`, whether a reason holds for the call; `run_at`, when it must run next: of the times that one call names, for several instances, the earliest; `more`; the system families |
-| `stop` | the lifecycle's Stop (NX-29) | to read | `stage`; at a stop, a restart or a removal, the system families |
-| `retire` | the lifecycle's Retire (NX-29) | to read | `retired`, the instance it retires; `stage` |
+| `stop` | the lifecycle's Stop (NX-29) | to read | `stage` (below); at a stop, a restart or a removal, the system families |
+| `retire` | the lifecycle's Retire (NX-29) | to read | `retired`, the instance it retires; `stage` (below) |
 | `convert`, of `Converts` | the lifecycle's Convert (NX-29) | the new program's, to read and write | `previous`, the running program's records as the types that they had in its version, found by an instance's number; `previous_version`; `continues` |
 
 - **The order across kinds:** the exchange serves its instances in their order, whatever their kinds
@@ -534,6 +537,10 @@ gives the instance back, or none for a number that no instance has.
 - **Optional members:** `member` gives an optional member as an instance has it, for `read` or
   `write`, or `None` when the instance's own type does not have it, which is neither a fault nor a
   misuse.
+- **Staging:** `stage` puts a link's state, an event or a link's removal into the family's queue
+  (NX-28), for an instance or for the family. Step 3 of specification 52 adds it, with a type for the
+  record of each form: until then a runtime has nowhere to show one, and code that stages does not
+  compile.
 - **Records beside calls:** a method receives its records and its context apart, so that a call of the
   kernel passes the bytes of a record on without a copy. The records lend one record at a time to
   write, and none beside it.
@@ -599,8 +606,10 @@ gives the instance back, or none for a number that no instance has.
 (RU-56): `trust_plc::family::test`, with `std`, holds a kernel of its own that runs the family's
 methods on instances that the test declares, with their kinds, members and buffers, and keeps what
 they stage, under specification 44 §8.11's rules. It refuses what the build refuses and ends a call
-with a misuse as the kernel does, naming the function, the argument and the member. Step 3 of specification
-52 adds a `net` of its own for the operation.
+with a misuse as the kernel does, naming the function, the argument and the member. Step 3 of
+specification 52 provides it, with a `net` of its own for the operation. Until then the SDK has no such
+module: the author tests a family's own functions with `cargo test`, and the family as a whole in a
+program that instantiates its blocks.
 
 ## 5. The rules of Rust in the scan
 
@@ -1656,7 +1665,12 @@ cycle's output image with the trace's (specification 11 §6.8.1, `simulator.repl
         bytes at their offset and leaves the rest of the variable as it is, when the build declares
         the variable with the type the trace names, compared without case. A build that declares
         another type, or bytes that reach past the variable's end, is reported once and the write
-        skipped: bytes laid out for one type would mean something else in another.
+        skipped: bytes laid out for one type would mean something else in another. A whole value that
+        a link or library code wrote (C.6, kind 1 from source 8) comes back as its bytes too when the
+        build declares the variable with that type, so that a `NaN` and a text of any bytes are what
+        they were. A build that declares another type, and a value of an enumeration or a
+        subrange, takes it as it takes a tool's: converted, an enumeration's by its name, and refused
+        when the type does not hold it, which is reported once.
     - It gives the scan the trace's input image, the bytes both images have at the same offsets,
         and the trace's wall-clock readings in order, the last one again when the build reads the
         clock more often.

@@ -436,7 +436,7 @@ pub fn bench_case(args: TokenStream, item: TokenStream) -> TokenStream {
 /// #[trust_family(name = "counters", version = 1)]
 /// #[kinds(Counter = "Tally.Counter")]
 /// #[budget(exchange = "5us", operation = "1us", lifecycle = "100us")]
-/// #[stages(largest = 4, exchange(Counter = 16))]
+/// #[stages(largest = 1)]
 /// pub struct Counters;
 ///
 /// /// The members of `Tally.Counter`.
@@ -467,7 +467,6 @@ pub fn bench_case(args: TokenStream, item: TokenStream) -> TokenStream {
 ///             if cx.read(id, Counter::ACTIVE)? {
 ///                 let seen = records.record_mut(id);
 ///                 seen.count = seen.count.saturating_add(1);
-///                 cx.stage(Some(id), Form::LinkState, seen.as_bytes())?;
 ///                 cx.write(id, Counter::COUNT, seen.count)?;
 ///             }
 ///         }

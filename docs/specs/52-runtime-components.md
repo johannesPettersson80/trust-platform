@@ -554,7 +554,9 @@ reviewed pull request that says why.
   - `unnamed`: the constants to which the compiler gives no name of their own, and the gaps between
     the pieces;
   - `memory`: the RAM that the firmware's layout sets aside, for the stack, the heap, the program and
-    its retained data. Specification 34 D.2 and D.6 hold its rules, so it has no limit here.
+    its retained data, whether it is a section, the variable that is the heap, or a region that the
+    linker script names by its symbols alone. Specification 34 D.2 and D.6 hold its rules, so it has no
+    limit here.
 - **Whose a piece is.** The map names each piece of the firmware by its symbol. A piece belongs to
   the part of the first crate in that name that is not Rust's own library, so a function that Rust's
   library writes for a type of truST's counts for that type's part. A table beside the reader
@@ -585,7 +587,8 @@ The parts add up to the image's size:
   statements, the texts of its sources when it holds them, and its signature.
 
 A function is the part of whoever wrote it: Structured Text goes by the file that declares it, Rust
-code by the first crate in its name that is not Rust's own. The compiler may put a small function
+code by the first crate in its name that is not Rust's own. When the crates of two libraries, or of a
+library and the project, have one name in Rust, one line names both, such as `Comm and Radio`. The compiler may put a small function
 into its caller, and it counts for the caller then. So the exact cost of a library is the difference
 between two images. From step 3 on, CI reports these, and a library's cost is seen on every change:
 - a program without Comm;
@@ -668,7 +671,8 @@ and that step, so that no specification contradicts this one until the step land
 - **44:** §5, §5.4 and §8.2, interface version 11 (step 2); §5.15 and §10.2 step 5, the needs
   (step 2, written).
 - **48:** RU-06, RU-41 to RU-44, RU-79 and RU-90 to RU-92, the libraries' crates, their sources and
-  their lock; RU-93 to RU-97, library code in Rust (step 2, written).
+  their lock; RU-93 to RU-97, library code in Rust (step 2, written), of which `stage` (RU-95) and the
+  test kernel (RU-97) come with step 3.
 - **49:**
   - the status's "The runtime" bullet, §2 item 2 and §10 items 1 and 2 (steps 3 and 4);
   - §14, SysSocket's mapping (step 3).

@@ -179,11 +179,9 @@ pub(super) fn unbounded_cycles(graph: &CallGraph) -> Vec<Vec<String>> {
     super::call_graph::cycles(graph)
         .into_iter()
         .filter(|cycle| {
-            !cycle.iter().any(|function| {
-                graph.functions[*function]
-                    .name
-                    .starts_with("trust_plc_abi::module::recurse")
-            })
+            !cycle
+                .iter()
+                .any(|function| graph.functions[*function].takes_call_depth())
         })
         .map(|cycle| {
             cycle

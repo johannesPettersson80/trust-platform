@@ -61,13 +61,15 @@ fn the_build_takes_where_crates_come_from_and_nothing_else() {
 #[test]
 fn the_local_crates_of_a_configuration_are_those_of_its_patches_and_paths() {
     // Protocol annex E8.2: a crate that `[patch]` puts in the place of one of any registry or repository, and those of
-    // `paths`, by their folders seen from the configuration's. A crate of a repository lies in no folder. Catches a
-    // local crate whose changes a controller search does not see.
+    // `paths`, by their folders seen from the configuration's. A crate of a repository lies in no folder, and the
+    // SDK's own crates the build takes from the toolchain, whatever a patch says (RU-12). Catches a local crate whose
+    // changes a controller search does not see, and one refused for a crate that no build takes.
     let text = "paths = [\"../shared\"]\n\
         [patch.crates-io]\nfilter = { git = \"https://example.test/filter\" }\ngain = { path = \"local/gain\" }\n\
+        trust-plc = { path = \"local/sdk\" }\n\
         [patch.\"https://example.test/plant\"]\npump = { path = \"local/pump\" }\n";
-    let folder = std::env::temp_dir().join("line");
-    let crates = local_crates(text, &folder).expect("a configuration");
+    let folder = trust_test_support::unique_temp_path("local-crates");
+    let crates = local_crates(text, &folder, &["trust-plc"]).expect("a configuration");
     let expected = ["local/gain", "local/pump", "../shared"].map(|path| folder.join(path));
     assert_eq!(crates, expected);
 }
@@ -76,19 +78,21 @@ fn the_local_crates_of_a_configuration_are_those_of_its_patches_and_paths() {
 fn the_configurations_go_to_cargo_in_the_order_in_which_the_nearer_wins() {
     // RU-75: the crate's settings win over the project's, and for cargo a later `--config` wins over an
     // earlier one. A configuration that says nothing for cargo is no file. The folders with downloaded crates
-    // the build reads itself (RU-91), in the same order. Catches the project's word over the crate's, a
-    // `[source]` that cargo reads beside the build's own, and a build that goes on without a configuration
-    // that does not read.
+    // the build reads itself (RU-91), and of a source that two configurations describe the nearer folder's
+    // counts, as for cargo: the crate's `own` in the place of the project's `vendor`, beside the third's
+    // source of another name. Catches the project's word over the crate's, a crate taken from the folder that
+    // the crate's own configuration replaces, a `[source]` that cargo reads beside the build's own, and a
+    // build that goes on without a configuration that does not read.
     let patch = |name: &str| format!("[patch.house.gain]\nversion = \"{name}\"\n");
-    let source = |folder: &str| {
+    let source = |name: &str, folder: &str| {
         format!(
-            "[source.crates-io]\nreplace-with = \"vendored-sources\"\n\
-             [source.vendored-sources]\ndirectory = \"{folder}\"\n"
+            "[source.crates-io]\nreplace-with = \"{name}\"\n\
+             [source.{name}]\ndirectory = \"{folder}\"\n"
         )
     };
-    let project = folder(&(source("vendor") + &patch("1.0")));
-    let own = folder(&(source("own") + &patch("2.0")));
-    let vendored = folder(&source("third"));
+    let project = folder(&(source("vendored-sources", "vendor") + &patch("1.0")));
+    let own = folder(&(source("vendored-sources", "own") + &patch("2.0")));
+    let vendored = folder(&source("third-sources", "third"));
     let profile = folder("[profile.release]\nopt-level = 1\n");
     let none = trust_test_support::unique_temp_path("cargo-config-none");
     let work = trust_test_support::unique_temp_path("cargo-config-work");
@@ -106,11 +110,7 @@ fn the_configurations_go_to_cargo_in_the_order_in_which_the_nearer_wins() {
         .collect();
     assert_eq!(texts, [patch("1.0"), patch("2.0")]);
     assert!(files.iter().all(|file| file.starts_with(&work)));
-    let expected = [
-        &project.join("vendor"),
-        &vendored.join("third"),
-        &own.join("own"),
-    ];
+    let expected = [&vendored.join("third"), &own.join("own")];
     assert_eq!(downloaded.iter().collect::<Vec<_>>(), expected);
 
     let wrong = folder("[source");

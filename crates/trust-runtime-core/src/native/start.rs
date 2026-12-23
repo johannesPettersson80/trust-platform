@@ -13,9 +13,8 @@ use trust_plc_abi::{Cx, KernelApi, RustTime};
 
 use super::admission::{Device, Refusal};
 use super::image::{
-    AreaRecord, EntryKind, EntryRecord, Image, ImageError, IoBindRecord, MemoryFigure,
-    RustPouRecord, SectionId, Shape, StmtRecord, SymbolRecord, TaskRecord, AREA_HAS_INIT,
-    BIND_OFFSET_SHIFT, NONE,
+    AreaRecord, EntryKind, EntryRecord, Image, ImageError, IoBindRecord, RustPouRecord, SectionId,
+    Shape, StmtRecord, SymbolRecord, TaskRecord, AREA_HAS_INIT, BIND_OFFSET_SHIFT, NONE,
 };
 use super::library_code::LibraryCode;
 use super::program::{
@@ -174,7 +173,7 @@ impl<'i, C: ModuleCode> NativeProgram<'i, C> {
         }
         let inputs = vec![0; lengths[0]];
         let outputs = vec![0; lengths[1]];
-        let depth = call_depth(device, &image.memory_figure());
+        let depth = call_depth(device, &image).map_err(table_error)?;
         let statements = image.table::<StmtRecord>().map_err(table_error)?.len();
         let breakpoints = (0..statements.div_ceil(8)).map(|_| Cell::new(0)).collect();
         // A debug image's Rust POUs, each with its budget and no call yet (specification 44 §5.13).
@@ -512,13 +511,20 @@ fn bound_float(types: &Types<'_>, symbol: &SymbolRecord, binding: &IoBindRecord)
     0
 }
 
-/// The recursive calls an activation of a program with memory figure `figure` may make on `device`:
-/// the task stack beyond the stack bound, in call levels (specification 44 §8.5). A program without
-/// a recursion makes no recursive call, and its depth is never taken.
-fn call_depth(device: &Device, figure: &MemoryFigure) -> u32 {
+/// The recursive calls an activation of the program of `image` may make on `device`: the task stack
+/// beyond the stack bound, and beyond what the library's operations take on it while a debugger holds
+/// the program ([`Image::held_stack`]), in call levels (specification 44 §8.5). A program without a
+/// recursion makes no recursive call, and its depth is never taken.
+///
+/// # Errors
+///
+/// The family table's.
+pub(super) fn call_depth(device: &Device, image: &Image<'_>) -> Result<u32, ImageError> {
+    let figure = image.memory_figure();
     if figure.call_level == 0 {
-        return u32::MAX;
+        return Ok(u32::MAX);
     }
-    let spare = device.task_stack.saturating_sub(figure.stack);
-    u32::try_from(spare / figure.call_level).unwrap_or(u32::MAX)
+    let taken = figure.stack.saturating_add(image.held_stack()?.into());
+    let spare = device.task_stack.saturating_sub(taken);
+    Ok(u32::try_from(spare / figure.call_level).unwrap_or(u32::MAX))
 }

@@ -84,14 +84,19 @@ pub(crate) fn sources(text: &str, folder: &Path) -> Result<toml::Table, String> 
     Ok(configuration)
 }
 
-/// The folders of the local crates that the configuration `text` of the folder `folder` names in `[patch]` and
-/// in `paths`, as [`sources`] gives them.
+/// The folders of the local crates that a build takes from the configuration `text` of the folder `folder`: those in
+/// its `[patch]`, without the patches of the crates `own` ([`leave_out`]), and in its `paths`.
 ///
 /// # Errors
 ///
 /// Why `text` is no configuration.
-pub(crate) fn local_crates(text: &str, folder: &Path) -> Result<Vec<PathBuf>, String> {
+pub(crate) fn local_crates(
+    text: &str,
+    folder: &Path,
+    own: &[&str],
+) -> Result<Vec<PathBuf>, String> {
     let mut taken = sources(text, folder)?;
+    leave_out(&mut taken, own);
     let mut crates = Vec::new();
     for (_, patches) in tables_of(taken.get_mut("patch")) {
         let paths = patches
@@ -103,6 +108,19 @@ pub(crate) fn local_crates(text: &str, folder: &Path) -> Result<Vec<PathBuf>, St
     let paths = paths.into_iter().flatten().filter_map(toml::Value::as_str);
     crates.extend(paths.map(PathBuf::from));
     Ok(crates)
+}
+
+/// Takes out of the configuration `taken` the patches of the crates.io crates `own`, which the build takes from
+/// the toolchain (RU-12): for cargo they would win over the build's.
+fn leave_out(taken: &mut toml::Table, own: &[&str]) {
+    for (registry, patches) in tables_of(taken.get_mut("patch")) {
+        if CRATES_IO.contains(&registry.trim_end_matches('/')) {
+            patches.retain(|name, patch| {
+                let package = patch.get("package").and_then(toml::Value::as_str);
+                !own.contains(&package.unwrap_or(name))
+            });
+        }
+    }
 }
 
 /// The tables in the table `value`, by their names.
@@ -126,9 +144,8 @@ pub(super) struct Configured {
 }
 
 /// Reads what the configurations of `folders`, the project's and its crate's, say about where crates come
-/// from ([`sources`]), and writes what cargo itself reads of it into the build's folder `work`. A patch of one
-/// of the crates.io crates `own`, which the build takes from the toolchain (RU-12), is left out: for cargo it
-/// would win over the build's.
+/// from ([`sources`]), and writes what cargo itself reads of it into the build's folder `work`, without the patches
+/// of the crates `own` ([`leave_out`]).
 ///
 /// # Errors
 ///
@@ -140,6 +157,8 @@ pub(super) fn write_sources(
     work: &Path,
 ) -> Result<Configured, NativeError> {
     let mut configured = Configured::default();
+    // The sources by their names; what the nearer folder says of one wins, as for cargo.
+    let mut downloaded = toml::Table::new();
     for folder in folders {
         let Some(file) = configuration_of(folder) else {
             continue;
@@ -147,18 +166,14 @@ pub(super) fn write_sources(
         let unread = |error: String| NativeError::Compile(format!("{}: {error}", file.display()));
         let text = std::fs::read_to_string(&file).map_err(|error| unread(error.to_string()))?;
         let mut table = sources(&text, folder).map_err(unread)?;
-        for (registry, patches) in tables_of(table.get_mut("patch")) {
-            if CRATES_IO.contains(&registry.trim_end_matches('/')) {
-                patches.retain(|name, patch| {
-                    let package = patch.get("package").and_then(toml::Value::as_str);
-                    !own.contains(&package.unwrap_or(name))
-                });
+        leave_out(&mut table, own);
+        for (name, source) in tables_of(table.remove("source").as_mut()) {
+            let empty = || toml::Table::new().into();
+            let named = downloaded.entry(name).or_insert_with(empty);
+            if let Some(named) = named.as_table_mut() {
+                named.extend(std::mem::take(source));
             }
         }
-        let mut downloaded = table.remove("source");
-        let folders = tables_of(downloaded.as_mut())
-            .filter_map(|(_, source)| source.get("directory").and_then(toml::Value::as_str));
-        configured.vendored.extend(folders.map(PathBuf::from));
         if table.is_empty() {
             continue;
         }
@@ -168,6 +183,10 @@ pub(super) fn write_sources(
         std::fs::write(&copy, text).map_err(|error| failed(error.to_string()))?;
         configured.files.push(copy);
     }
+    let folders = downloaded
+        .values()
+        .filter_map(|source| source.get("directory")?.as_str());
+    configured.vendored.extend(folders.map(PathBuf::from));
     Ok(configured)
 }
 

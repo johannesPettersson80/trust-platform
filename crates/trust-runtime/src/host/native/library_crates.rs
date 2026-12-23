@@ -54,28 +54,11 @@ impl LibraryCrate {
 pub(super) fn read(project: &Path) -> Result<Vec<LibraryCrate>, NativeError> {
     // The libraries' folders and the labels of the sources are canonical paths.
     let project = &canonical(project);
-    let mut libraries = crate::bundle_builder::libraries(project)
-        .map_err(|error| NativeError::Compile(format!("{error:#}")))?;
-    libraries.sort_by_cached_key(|library| library.name.to_lowercase());
     let mut crates: Vec<LibraryCrate> = Vec::new();
     let mut refused = Vec::new();
-    for library in &libraries {
-        let Some((settings, folder)) = settings::library_crate(&library.folder)? else {
-            continue;
-        };
+    for (library, settings, folder) in &with_crates(project)? {
         let name = &library.name;
-        if let Some(other) = crates
-            .last()
-            .filter(|other| other.library.to_lowercase() == name.to_lowercase())
-        {
-            refused.push(format!(
-                "the libraries {} and {name} differ in case alone, and a project selects each library \
-                 once (specification 48 RU-90)",
-                other.library
-            ));
-            continue;
-        }
-        match read_crate(project, library, &settings, &folder) {
+        match read_crate(project, library, settings, folder) {
             Ok(found) => crates.push(found),
             Err(errors) => {
                 refused.extend(
@@ -93,17 +76,35 @@ pub(super) fn read(project: &Path) -> Result<Vec<LibraryCrate>, NativeError> {
     }
 }
 
-/// The name and the crate's folder of each library with Rust code of the project in folder `project`,
-/// in the order of [`read`].
+/// The libraries of the project in folder `project` whose settings files name a crate, each with that file
+/// and the crate's folder as it names it, in the order of the libraries' names in lower case.
 ///
 /// # Errors
 ///
-/// Those of [`read`].
+/// [`NativeError::Settings`] for a settings file that does not read.
+fn with_crates(project: &Path) -> Result<Vec<(Library, PathBuf, String)>, NativeError> {
+    let mut libraries = crate::bundle_builder::libraries(project)
+        .map_err(|error| NativeError::Compile(format!("{error:#}")))?;
+    libraries.sort_by_cached_key(|library| library.name.to_lowercase());
+    let mut found = Vec::new();
+    for library in libraries {
+        if let Some((settings, folder)) = settings::library_crate(&library.folder)? {
+            found.push((library, settings, folder));
+        }
+    }
+    Ok(found)
+}
+
+/// The name and the crate's folder of each library with Rust code of the project in folder `project`, in the order
+/// of [`read`]. The crates themselves are not read: a build refuses one that breaks a rule.
+///
+/// # Errors
+///
+/// [`NativeError::Settings`] for a settings file that does not read.
 pub(crate) fn folders(project: &Path) -> Result<Vec<(String, PathBuf)>, NativeError> {
-    let crates = read(project)?;
-    Ok(crates
-        .into_iter()
-        .map(|found| (found.library, found.folder))
+    let libraries = with_crates(&canonical(project))?.into_iter();
+    Ok(libraries
+        .map(|(library, _, folder)| (library.name, library.folder.join(folder)))
         .collect())
 }
 

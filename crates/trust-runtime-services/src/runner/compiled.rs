@@ -562,17 +562,20 @@ impl<C: MonotonicClock, I: ProcessIo, K: ModuleCode, H: CompiledHold, R: CycleRe
         self.last_allocations
     }
 
-    /// The image's memory figure (specification 44 §10.4) in the parts `status` reports: the areas
-    /// as the persistent block, the stack bound as the activation stack and the kernel's bookkeeping
-    /// as the engine; the module's code is not part of the figure (specification 44 §10.3). The
+    /// The image's memory figure (specification 44 §10.4) in the parts `status` reports: the areas,
+    /// that of the library code among them, as the persistent block, the stack bound as the activation
+    /// stack and the kernel's bookkeeping as the engine; the module's code is not part of the figure (specification 44 §10.3). The
     /// capture of the retained values counts when the cycle has a store that persists them.
     fn program_memory(&self) -> Option<ProgramMemory> {
-        let figure = self.program.image().memory_figure();
+        let image = self.program.image();
+        let figure = image.memory_figure();
+        // The admission has computed the library area, so it is known here.
+        let library = image.library_area().map_or(0, u64::from);
         let bytes = |value: u64| usize::try_from(value).unwrap_or(usize::MAX);
         Some(ProgramMemory {
             figure: MemoryFigure {
                 program: 0,
-                persistent_block: bytes(figure.areas),
+                persistent_block: bytes(figure.areas.saturating_add(library)),
                 activation_stack: bytes(figure.stack),
                 operand_stack: 0,
                 engine: bytes(figure.bookkeeping),

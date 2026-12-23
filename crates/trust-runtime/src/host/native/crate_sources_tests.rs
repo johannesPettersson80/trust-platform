@@ -62,7 +62,8 @@ fn pins(owners: &[Owner]) -> Pins {
     join(owners, &[]).expect("the owners agree").pins
 }
 
-/// The files below `folder` with their texts, without the listings.
+/// The files below `folder` with their texts, without the listings and the manifests, and without what each crate's
+/// folder is named after its version ([`content`]).
 fn files(folder: &Path) -> BTreeMap<String, String> {
     fn below(folder: &Path, root: &Path, found: &mut BTreeMap<String, String>) {
         for entry in std::fs::read_dir(folder).expect("a folder") {
@@ -70,13 +71,14 @@ fn files(folder: &Path) -> BTreeMap<String, String> {
             if path.is_dir() {
                 below(&path, root, found);
             } else if !path.ends_with(".cargo-checksum.json") {
-                let name = path
-                    .strip_prefix(root)
-                    .expect("a file below")
-                    .display()
-                    .to_string();
+                let name = path.strip_prefix(root).expect("a file below");
+                let name = name.display().to_string().replace('\\', "/");
+                let [source, krate, file] = name.splitn(3, '/').collect::<Vec<_>>()[..] else {
+                    panic!("{name} lies in no crate");
+                };
+                let (krate, _) = krate.rsplit_once('-').expect("the name of its content");
                 let text = std::fs::read_to_string(&path).expect("a text");
-                found.insert(name.replace('\\', "/"), text);
+                found.insert(format!("{source}/{krate}/{file}"), text);
             }
         }
     }
@@ -84,6 +86,15 @@ fn files(folder: &Path) -> BTreeMap<String, String> {
     below(folder, folder, &mut found);
     found.retain(|name, _| !name.ends_with("Cargo.toml"));
     found
+}
+
+/// What the folder of the one crate of the build's folder `build` is named after its version.
+fn content(build: &Path) -> String {
+    let mut crates = std::fs::read_dir(build.join("0")).expect("the crates of the first source");
+    let krate = crates.next().expect("a crate").expect("an entry");
+    assert!(crates.next().is_none(), "one crate");
+    let name = krate.file_name().into_string().expect("a name");
+    name.rsplit_once('-').expect("three parts").1.to_owned()
 }
 
 fn build_folder() -> PathBuf {
@@ -339,8 +350,11 @@ fn a_file_that_is_not_the_vendored_one_is_named() {
 
 #[test]
 fn a_crate_that_was_vendored_anew_is_laid_out_anew() {
-    // A repository's crate keeps its version from commit to commit; the new one has a file less. Catches a build that
-    // goes on compiling the files of the earlier commit, or keeps one of them beside the new ones.
+    // RU-91. A repository's crate keeps its version from commit to commit; the new one has a file less. Cargo compiles
+    // the crate of such a folder anew only when that folder has another name, which the same files keep, and a file
+    // that is missing from the build's folder is laid out again. Catches a build that goes on with the code of the
+    // earlier commit, one that keeps one of its files beside the new ones, a crate that each build compiles anew, and
+    // a folder that an interrupted build left taken for whole.
     let own = [owner(
         None,
         &[("one", "1.0.0", "git+https://example.test/a#c1", "")],
@@ -350,11 +364,17 @@ fn a_crate_that_was_vendored_anew_is_laid_out_anew() {
     let laid = |files: &[(&str, &str)]| {
         vendor(&folder, "one", "1.0.0", None, files);
         lay_out(&pins(&own), &own, &build).expect("it is vendored");
-        self::files(&build)
+        (self::files(&build), content(&build))
     };
-    assert_eq!(laid(&[("build.rs", "b"), ("src/lib.rs", "x")]).len(), 2);
+    let (earlier, first) = laid(&[("build.rs", "b"), ("src/lib.rs", "x")]);
+    assert_eq!(earlier.len(), 2);
     let new = BTreeMap::from([("0/one-1.0.0/src/lib.rs".to_owned(), "y".to_owned())]);
-    assert_eq!(laid(&[("src/lib.rs", "y")]), new);
+    let (files, second) = laid(&[("src/lib.rs", "y")]);
+    assert_eq!(files, new);
+    assert_ne!(second, first);
+    let copy = build.join(format!("0/one-1.0.0-{second}/src/lib.rs"));
+    std::fs::remove_file(copy).expect("a file goes");
+    assert_eq!(laid(&[("src/lib.rs", "y")]), (new, second));
 }
 
 #[test]

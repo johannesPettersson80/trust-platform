@@ -28,6 +28,14 @@ pub(super) struct Function {
     pub(super) thumb: bool,
 }
 
+impl Function {
+    /// Whether it is an instance of the interface crate's `recurse`, through which every turn of a
+    /// recursion of Structured Text passes (specification 44 §6.4).
+    pub(super) fn takes_call_depth(&self) -> bool {
+        self.name.starts_with("trust_plc_abi::module::recurse")
+    }
+}
+
 /// The functions of a module, by their addresses, and the calls between them, each once.
 #[derive(Clone, Debug, Default)]
 pub(super) struct CallGraph {

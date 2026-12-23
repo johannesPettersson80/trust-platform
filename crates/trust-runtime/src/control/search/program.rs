@@ -14,7 +14,7 @@ use super::worker::BuildSetting;
 
 use crate::harness::SourceFile;
 use crate::io::IoAddress;
-use crate::native::{build_isolated_run, Options, Target, Toolchain};
+use crate::native::{build_isolated_run, IsolatedRun, Options, Target, Toolchain};
 use crate::runtime::program_access::{Located, ProgramRead};
 use crate::value::{Duration, Value};
 use crate::{CompiledRuntime, RestartMode};
@@ -70,7 +70,7 @@ impl IsolatedProgram {
             hooks: true,
         };
         let project = Path::new(&snapshot.project_identity);
-        let libraries_of = (!snapshot.crates_in_place.is_empty()).then_some(project);
+        let in_place = &snapshot.crates_in_place;
         let copy = if snapshot.crate_files.is_empty() {
             None
         } else {
@@ -82,20 +82,17 @@ impl IsolatedProgram {
             Some(copy) => copy.join("build").join("native"),
             None => work.clone(),
         };
-        let built = build_isolated_run(
-            copy.as_deref(),
-            libraries_of,
-            sources,
-            &options,
-            profile,
-            &toolchain,
-            &output,
-        );
+        let run = IsolatedRun {
+            project,
+            copy: copy.as_deref(),
+            libraries: !in_place.is_empty(),
+        };
+        let built = build_isolated_run(&run, sources, &options, profile, &toolchain, &output);
         // A folder that cannot be removed stays in the temporary folder.
         let _ = std::fs::remove_dir_all(&work);
         let built = built.map_err(|error| error.to_string())?;
-        if let Some(project) = libraries_of {
-            super::crates_in_place::check_unchanged(project, &snapshot.crates_in_place)?;
+        if !snapshot.crate_files.is_empty() || !in_place.is_empty() {
+            super::crates_in_place::check_unchanged(project, in_place)?;
         }
         let resource = built.resource.unwrap_or_else(|| RESOURCE_NAME.into());
         let mut runtime =

@@ -94,6 +94,14 @@ pub enum Refusal {
         /// The task stack.
         has: u64,
     },
+    /// The program's stack bound and that of the operations which run on its stack while the debugger
+    /// holds it exceed the task stack together (§8.11 NX-33).
+    HeldStack {
+        /// The two bounds together.
+        needs: u64,
+        /// The task stack.
+        has: u64,
+    },
     /// An entry point the platform cannot reach.
     Entry(u32),
 }
@@ -150,6 +158,11 @@ impl fmt::Display for Refusal {
             Self::LibraryStack { needs, has } => write!(
                 f,
                 "insufficient stack: the program's library code needs {needs} bytes, the task stack has {has}"
+            ),
+            Self::HeldStack { needs, has } => write!(
+                f,
+                "insufficient stack: the program and its library's operations, which run on while a \
+                 debugger holds it, need {needs} bytes together, the task stack has {has}"
             ),
             Self::Entry(offset) => write!(f, "the entry point at code offset {offset} cannot be reached"),
         }
@@ -232,9 +245,12 @@ pub(super) fn admit_with<'i>(
         return Err(Refusal::WallClock);
     }
     let figure = image.memory_figure();
-    if figure.total > device.program_memory {
+    // The kernel gives the program's library code an area of its own beside the figure's (§8.11 NX-34).
+    let library = image.library_area().map_err(Refusal::Image)?;
+    let needs = figure.total.saturating_add(library.into());
+    if needs > device.program_memory {
         return Err(Refusal::Memory {
-            needs: figure.total,
+            needs,
             has: device.program_memory,
         });
     }
@@ -250,6 +266,14 @@ pub(super) fn admit_with<'i>(
     if library > device.task_stack {
         return Err(Refusal::LibraryStack {
             needs: library,
+            has: device.task_stack,
+        });
+    }
+    let held = image.held_stack().map_err(Refusal::Image)?;
+    let together = figure.stack.saturating_add(held.into());
+    if held > 0 && together > device.task_stack {
+        return Err(Refusal::HeldStack {
+            needs: together,
             has: device.task_stack,
         });
     }

@@ -181,6 +181,179 @@ fn one_version_with_two_checksums_is_refused_whatever_the_project_pins() {
 }
 
 #[test]
+fn a_checksum_that_two_libraries_do_not_agree_about_is_refused_beside_another_pin_of_the_projects()
+{
+    // RU-92: two pins of one version with two checksums are refused whatever the project pins. Its 1.4.0 replaces both
+    // libraries' 1.2.0, one of which is not the registry's. Catches a build that no longer sees the two that it
+    // replaced.
+    let library = |name: &str, checksum: &str| {
+        let package = name.to_lowercase();
+        let lock = [
+            registry("gain", "1.2.0", checksum, &[]),
+            local(&package, &["gain"]),
+        ];
+        library(name, &lock)
+    };
+    let own = [
+        registry("gain", "1.4.0", "14", &[]),
+        local("rules", &["gain"]),
+    ];
+    let owners = [project(&own), library("Pulse", "aa"), library("Wave", "bb")];
+    assert_eq!(
+        refusal(&owners),
+        "the `Cargo.lock` files pin the crate gain 1.2.0 with the checksums aa (the library Pulse) and bb (the library \
+         Wave): one of them is not the registry's crate (specification 48 RU-91)"
+    );
+}
+
+#[test]
+fn one_crate_built_with_two_versions_of_another_is_settled_by_the_project_alone() {
+    // RU-92: each lock's selections are kept. `bridge` takes any `gain`, so one library locked 1.0.0 for it and the
+    // other 2.0.0, and cargo would choose one of them for both. Without the project's word the build refuses it;
+    // the project's lock, which gives `bridge` 1.0.0, counts for both. A lock that gives it both, through two of its
+    // dependencies, agrees with either. Catches a library that is built with another crate than its author's.
+    let library = |name: &str, gains: &[&str]| {
+        let package = name.to_lowercase();
+        let uses: Vec<String> = gains.iter().map(|gain| format!("gain {gain}")).collect();
+        let uses: Vec<&str> = uses.iter().map(String::as_str).collect();
+        let mut lock = vec![
+            registry("bridge", "1.0.0", "b0", &uses),
+            local(&package, &["bridge"]),
+        ];
+        lock.extend(gains.iter().map(|gain| registry("gain", gain, gain, &[])));
+        library(name, &lock)
+    };
+    let (pulse, wave) = (library("Pulse", &["1.0.0"]), library("Wave", &["2.0.0"]));
+    assert_eq!(
+        refusal(&[pulse.clone(), wave.clone()]),
+        "the `Cargo.lock` files give the crate bridge 1.0.0 the crate gain at 1.0.0 (the library Pulse) and 2.0.0 (the \
+         library Wave): a dependency of the project's crate on bridge settles which one counts (specification 48 \
+         RU-92)"
+    );
+    let own = [
+        registry("bridge", "1.0.0", "b0", &["gain"]),
+        registry("gain", "1.0.0", "1.0.0", &[]),
+        local("rules", &["bridge"]),
+    ];
+    let joined = join(&[project(&own), pulse.clone(), wave], &[]).expect("the project settles it");
+    let pins: Vec<String> = joined.pins.keys().map(ToString::to_string).collect();
+    assert_eq!(pins, ["bridge 1.0.0", "gain 1.0.0"]);
+    let settled: Vec<&str> = joined.settled.iter().map(String::as_str).collect();
+    assert_eq!(
+        settled,
+        ["The project's `Cargo.lock` gives bridge 1.0.0 the crate gain 1.0.0, which counts for the library Wave too, \
+          whose own gives it 2.0.0."]
+    );
+    let both = library("Wave", &["1.0.0", "2.0.0"]);
+    assert_eq!(
+        pinned(&[pulse, both]),
+        ["bridge 1.0.0", "gain 1.0.0", "gain 2.0.0"]
+    );
+}
+
+#[test]
+fn a_version_that_tests_alone_use_settles_nothing() {
+    // RU-92 leaves development dependencies out. The project is built with gain 1.x and tested against 2.x, by another
+    // name; the library is built with 2.1.0. Catches a build that gives the library the version of the project's
+    // tests, and one that leaves out what the project is built with because its tests use it too.
+    let manifest = "[dependencies]\ngain = \"1.0\"\n[dev-dependencies]\n\
+                    next = { package = \"gain\", version = \"2\" }\n";
+    let own = [
+        registry("gain", "1.4.0", "14", &[]),
+        registry("gain", "2.4.0", "24", &[]),
+        local("rules", &["gain 1.4.0", "gain 2.4.0"]),
+    ];
+    let own = owner(None, "rules", manifest, &own);
+    let pulse = [
+        registry("gain", "2.1.0", "21", &[]),
+        local("pulse", &["gain"]),
+    ];
+    assert_eq!(
+        pinned(&[own, library("Pulse", &pulse)]),
+        ["gain 1.4.0", "gain 2.1.0"]
+    );
+}
+
+#[test]
+fn a_crate_without_a_lock_has_that_of_its_workspace() {
+    // RU-10: cargo writes one lock for a workspace, beside its manifest. A library brings its own (RU-91), so a workspace
+    // above it says nothing for it. Catches a project whose vendored crates the build does not find because its
+    // crate is a member of a workspace.
+    let lock = [
+        registry("gain", "1.4.0", "14", &[]),
+        local("rules", &["gain"]),
+    ];
+    let member = owner(None, "rules", "", &[]);
+    let workspace = member.folder.parent().expect("a folder above");
+    std::fs::write(
+        workspace.join("Cargo.toml"),
+        "[workspace]\nmembers = [\"rules\"]\n",
+    )
+    .expect("the workspace");
+    let text = format!("version = 4\n{}", lock.concat());
+    std::fs::write(workspace.join("Cargo.lock"), text).expect("its lock");
+    assert_eq!(pinned(&[member.clone()]), Vec::<String>::new());
+    std::fs::remove_file(member.folder.join("Cargo.lock")).expect("the crate's own lock");
+    assert_eq!(pinned(&[member.clone()]), ["gain 1.4.0"]);
+    let library = Owner {
+        library: Some("Rules".to_owned()),
+        ..member
+    };
+    assert_eq!(pinned(&[library]), Vec::<String>::new());
+}
+
+#[test]
+fn two_crates_in_folders_with_one_name_keep_their_versions() {
+    // A crate may be built from two of one name, each in a folder of its own and with crates of its own. Catches a build
+    // that takes the one's manifest for both, and so loses what the other is built from.
+    let helper = |version: &str, uses: &str| {
+        format!("\n[[package]]\nname = \"helper\"\nversion = \"{version}\"\ndependencies = [\"{uses}\"]\n")
+    };
+    let lock = [
+        helper("1.0.0", "one"),
+        helper("2.0.0", "two"),
+        registry("one", "1.1.0", "11", &[]),
+        registry("two", "2.2.0", "22", &[]),
+        local("rules", &["helper 1.0.0", "helper 2.0.0"]),
+    ];
+    let manifest = "[dependencies]\nold = { package = \"helper\", path = \"old\" }\n\
+                    new = { package = \"helper\", path = \"new\" }\n";
+    let own = owner(None, "rules", manifest, &lock);
+    for (folder, version) in [("old", "1.0.0"), ("new", "2.0.0")] {
+        let folder = own.folder.join(folder);
+        std::fs::create_dir_all(&folder).expect("the helper's folder");
+        let manifest = format!("[package]\nname = \"helper\"\nversion = \"{version}\"\n");
+        std::fs::write(folder.join("Cargo.toml"), manifest).expect("its manifest");
+    }
+    let joined = join(&[own], &[]).expect("one owner agrees with itself");
+    let pins: Vec<String> = joined.pins.keys().map(ToString::to_string).collect();
+    assert_eq!(pins, ["one 1.1.0", "two 2.2.0"]);
+    for (version, uses) in [("1.0.0", "one"), ("2.0.0", "two")] {
+        assert!(
+            joined.text.contains(&format!(
+                "name = \"helper\"\nversion = \"{version}\"\ndependencies = [\n \"{uses}\",\n]"
+            )),
+            "{}",
+            joined.text
+        );
+    }
+}
+
+#[test]
+fn the_checksums_of_the_oldest_format_are_read() {
+    // Cargo still reads a lock that keeps its checksums apart from its packages. Catches a project of that age that the
+    // build refuses for checksums which its lock holds.
+    let own = [
+        sourced("gain", "1.4.0", REGISTRY),
+        local("rules", &["gain"]),
+        format!("\n[metadata]\n\"checksum gain 1.4.0 ({REGISTRY})\" = \"14\"\n"),
+    ];
+    let joined = join(&[project(&own)], &[]).expect("the lock reads");
+    let contents: Vec<&str> = joined.pins.keys().map(|pin| pin.content.as_str()).collect();
+    assert_eq!(contents, ["14"]);
+}
+
+#[test]
 fn the_crates_of_one_repository_come_from_one_commit() {
     // RU-92: the libraries take two crates of one repository at one tag from two commits. GitHub's address is the same
     // with `.git`, a `/` and capitals. The project settles it when its lock has each crate that the graph takes from
@@ -291,6 +464,16 @@ fn two_crates_in_folders_with_one_name_and_version_are_refused() {
     };
     let libraries = [of("Pulse", &shared), of("Wave", &shared.join("../shared"))];
     join(&libraries, &[]).expect("one shared crate");
+
+    // They are two crates also when their locks select other versions of a third one, about which they need not
+    // agree. Catches a message that sends the user to a pin when a name is wrong.
+    let using = |library: &str, version, checksum| {
+        let gain = registry("gain", version, checksum, &[]);
+        let lock = [local("native", &["gain"]), gain];
+        owner(Some(library), "native", "", &lock)
+    };
+    let refused = refusal(&[using("Pulse", "0.4.7", "47"), using("Wave", "1.2.0", "12")]);
+    assert!(refused.starts_with(first), "{refused}");
 }
 
 #[test]
@@ -356,8 +539,10 @@ fn the_toolchains_crates_are_left_out() {
     // RU-91: the SDK's crates in every version, and a crate that the SDK is built from in the versions that cargo
     // treats as the toolchain's: 0.2.20 of `libm` beside the toolchain's 0.2.16, not 0.1.4. The toolchain's stand in
     // the lock as cargo writes a crate in a folder, so a crate that needs `libm` 0.1.4 names it with its version.
-    // Catches a program that is compiled with a library's copy of the SDK's crates, a refusal of a crate that needs
-    // another `libm`, and a lock without the toolchain's crates, whose other pins cargo passes over.
+    // A crate `libm` of a private registry is another crate, whatever its version. Catches a program that is
+    // compiled with a library's copy of the SDK's crates, a refusal of a crate that needs another `libm`, a private
+    // crate that is dropped for its name, and a lock without the toolchain's crates, whose other pins cargo passes
+    // over.
     let lock = [
         registry("libm", "0.1.4", "14", &[]),
         registry("libm", "0.2.20", "20", &[]),
@@ -385,6 +570,12 @@ fn the_toolchains_crates_are_left_out() {
         sourced("libm", "0.1.4", REGISTRY)
     );
     assert_eq!(joined.text, expected);
+
+    let private = sourced("libm", "0.2.16", "sparse+https://example.test/index/");
+    let lock = [local("pulse", &["libm"]), private + "checksum = \"16\"\n"];
+    let joined = join(&[library("Pulse", &lock)], &bundle).expect("one library");
+    let pins: Vec<String> = joined.pins.keys().map(ToString::to_string).collect();
+    assert_eq!(pins, ["libm 0.2.16"]);
 }
 
 #[test]

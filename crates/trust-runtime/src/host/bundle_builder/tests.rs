@@ -430,6 +430,63 @@ LibA = { path = "../lib-a" }
     fs::remove_dir_all(root).ok();
 }
 
+/// Specification 14: one name has one source, compared without case. The project depends on `Pump` and
+/// `Valve`, and each brings a `Driver` 1.0.0 of its own. Catches a build that compiles the first of them
+/// into both, and one that takes the same folder, named with other letters, for a second source.
+#[test]
+fn build_fails_for_two_sources_of_one_dependency() {
+    let root = temp_dir("trust-runtime-build-conflict");
+    let manifest = |dependencies: &str| {
+        format!("[package]\nversion = \"1.0.0\"\n[dependencies]\n{dependencies}")
+    };
+    write_root_source(&root);
+    write_file(
+        &root.join("trust-lsp.toml"),
+        &manifest("Pump = \"deps/pump\"\nValve = \"deps/valve\"\n"),
+    );
+    for (library, function, driver) in [
+        ("pump", "DepDouble", "Driver = \"driver\"\n"),
+        ("valve", "DepTriple", "driver = \"driver\"\n"),
+    ] {
+        let folder = root.join("deps").join(library);
+        write_dependency_source(&folder, function);
+        write_file(&folder.join("trust-lsp.toml"), &manifest(driver));
+        write_dependency_source(&folder.join("driver"), "Drive");
+        write_file(&folder.join("driver/trust-lsp.toml"), &manifest(""));
+    }
+
+    let refused = resolve_local_dependencies(&root).expect_err("two sources");
+    let driver = |library: &str| {
+        let folder = root.join("deps").join(library).join("driver");
+        folder
+            .canonicalize()
+            .expect("the driver")
+            .display()
+            .to_string()
+    };
+    assert_eq!(
+        refused.to_string(),
+        format!(
+            "dependency 'driver' resolves to conflicting sources: {} and {}",
+            driver("pump"),
+            driver("valve")
+        )
+    );
+
+    write_file(
+        &root.join("deps/valve/trust-lsp.toml"),
+        &manifest("driver = \"../pump/driver\"\n"),
+    );
+    let names = |found: Vec<ResolvedDependency>| {
+        let names = found.into_iter().map(|dependency| dependency.name);
+        names.collect::<Vec<_>>()
+    };
+    let resolved = resolve_local_dependencies(&root).expect("one source");
+    assert_eq!(names(resolved), ["Driver", "Pump", "Valve"]);
+
+    fs::remove_dir_all(root).ok();
+}
+
 #[test]
 fn build_fails_for_version_mismatch() {
     let root = temp_dir("trust-runtime-build-version");
@@ -545,7 +602,11 @@ fn find_project_manifest_finds_the_manifest_under_each_name() {
     assert_eq!(find_project_manifest(&root), None);
     for name in PROJECT_SETTINGS_FILES {
         write_file(&root.join(name), "[project]\n");
-        assert_eq!(find_project_manifest(&root), Some(root.join(name)), "{name}");
+        assert_eq!(
+            find_project_manifest(&root),
+            Some(root.join(name)),
+            "{name}"
+        );
         let _ = fs::remove_file(root.join(name));
     }
     let _ = fs::remove_dir_all(root);

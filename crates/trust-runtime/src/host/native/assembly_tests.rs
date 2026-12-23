@@ -1,9 +1,9 @@
 //! What a build takes from a project beyond its Structured Text.
 
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 
 use super::ProjectParts;
-use crate::native::{Options, Target};
+use crate::native::{IsolatedRun, Options, Target};
 
 /// A new folder with `files`.
 fn folder(files: &[(&str, &str)]) -> PathBuf {
@@ -18,7 +18,9 @@ fn folder(files: &[(&str, &str)]) -> PathBuf {
 
 /// Protocol annex E8.2 and specification 48 RU-92: an isolated run takes the project's crate, from its copy,
 /// as the project's own build does. One without a Rust POU counts when a library has a crate, whose pins it
-/// may settle, and not without one. Catches a controller search that is refused where the project builds.
+/// may settle, and not without one. The measured times that its budgets take are those of the project's
+/// code, since the copy leaves files out (RU-48). Catches a controller search that is refused where the
+/// project builds, and one that checks its budgets with estimates though the project has measured them.
 #[test]
 fn an_isolated_run_takes_the_projects_crate_as_its_build_does() {
     let manifest = |name: &str| {
@@ -63,11 +65,17 @@ impl Pipe { pub const DATA: Buf<Pipes> = Buf::new(\"Data\"); }
         target: Target::Wasm,
         hooks: true,
     };
-    let taken = |libraries_of: Option<&Path>| {
-        let parts = ProjectParts::of_isolated_run(Some(&copy), libraries_of, &options);
+    let taken = |libraries| {
+        let run = IsolatedRun {
+            project: &project,
+            copy: Some(&copy),
+            libraries,
+        };
+        let parts = ProjectParts::of_isolated_run(&run, &options);
         let parts = parts.unwrap_or_else(|error| panic!("the crates read: {error}"));
-        (parts.crate_build.is_some(), parts.libraries.len())
+        let measured = parts.crate_build.map(|found| found.root);
+        (measured, parts.libraries.len())
     };
-    assert_eq!(taken(Some(&project)), (true, 1));
-    assert_eq!(taken(None), (false, 0));
+    assert_eq!(taken(true), (Some(project.clone()), 1));
+    assert_eq!(taken(false), (None, 0));
 }

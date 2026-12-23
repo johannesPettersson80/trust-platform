@@ -6,12 +6,15 @@
 //! folders are made absolute into the project ([`write`]), and `Cargo.lock` pins those dependencies by the
 //! checksums cargo checks.
 
+use std::collections::HashSet;
+use std::io::Read as _;
 use std::path::{Component, Path, PathBuf};
 
 use base64::Engine as _;
 use serde::{Deserialize, Serialize};
 
 use crate::native::cargo_config::{configuration_of, local_crates, sources};
+use crate::native::{lock_of, Toolchain};
 
 /// The most files the crate's copy holds.
 pub(super) const MAX_FILES: usize = 256;
@@ -59,6 +62,11 @@ pub(super) fn read(root: &Path) -> Result<Vec<CrateFile>, String> {
     let mut beside = vec![root.join("trust.toml")];
     beside.retain(|path| path.is_file());
     beside.extend([root, &folder].into_iter().filter_map(configuration_of));
+    // The lock of a cargo workspace in the project, with the manifest whose settings its crates take.
+    let lock = lock_of(&folder);
+    if lock.starts_with(root) && !lock.starts_with(&folder) && lock.is_file() {
+        beside.extend([lock.with_file_name("Cargo.toml"), lock]);
+    }
     let found = contents(root, &folder, &beside).map_err(|unread| match unread {
         Unread::TooLarge => TOO_LARGE.to_owned(),
         Unread::File(message) => message,
@@ -66,9 +74,10 @@ pub(super) fn read(root: &Path) -> Result<Vec<CrateFile>, String> {
     let mut files = Vec::with_capacity(found.len());
     for (path, bytes) in found {
         let manifest = root.join(&path);
-        if manifest
-            .file_name()
-            .is_some_and(|name| name == "Cargo.toml")
+        if manifest.starts_with(&folder)
+            && manifest
+                .file_name()
+                .is_some_and(|name| name == "Cargo.toml")
         {
             check_paths_inside(&manifest, &bytes, &folder)?;
         }
@@ -100,13 +109,17 @@ pub(super) fn configured_crates(root: &Path) -> Result<Vec<PathBuf>, String> {
         return Ok(Vec::new());
     };
     let mut crates = Vec::new();
+    // The build leaves out what they say of the toolchain's own crates; without a toolchain there is no build.
+    let own = Toolchain::find().map(|toolchain| toolchain.own_crates());
+    let own = own.unwrap_or_default();
+    let own: Vec<&str> = own.iter().map(String::as_str).collect();
     for place in [root, &folder] {
         let Some(file) = configuration_of(place) else {
             continue;
         };
         let failed = |error: String| format!("{}: {error}", file.display());
         let text = std::fs::read_to_string(&file).map_err(|error| failed(error.to_string()))?;
-        let named = local_crates(&text, place).map_err(failed)?;
+        let named = local_crates(&text, place, &own).map_err(failed)?;
         crates.extend(named.iter().filter_map(|path| path.canonicalize().ok()));
     }
     crates.sort();
@@ -126,7 +139,7 @@ pub(super) fn contents(
     beside: &[PathBuf],
 ) -> Result<Vec<(String, Vec<u8>)>, Unread> {
     let mut paths = Vec::new();
-    collect(folder, &mut paths)?;
+    collect(folder, &mut paths, &mut HashSet::new())?;
     paths.extend_from_slice(beside);
     paths.sort();
     paths.dedup();
@@ -134,13 +147,15 @@ pub(super) fn contents(
         return Err(Unread::TooLarge);
     }
     let mut files = Vec::with_capacity(paths.len());
-    let mut total = 0usize;
+    let mut room = MAX_BYTES;
     for path in &paths {
-        let bytes = std::fs::read(path).map_err(|error| unread(path, &error))?;
-        total = total.saturating_add(bytes.len());
-        if total > MAX_BYTES {
-            return Err(Unread::TooLarge);
-        }
+        // No more of a file than fits, however large it is.
+        let mut bytes = Vec::new();
+        let file = std::fs::File::open(path).map_err(|error| unread(path, &error))?;
+        let mut file = file.take(room as u64 + 1);
+        file.read_to_end(&mut bytes)
+            .map_err(|error| unread(path, &error))?;
+        room = room.checked_sub(bytes.len()).ok_or(Unread::TooLarge)?;
         let relative = path
             .strip_prefix(root)
             .map_err(|_| Unread::File(format!("{} lies outside the project", path.display())))?;
@@ -196,20 +211,33 @@ pub(super) fn write(files: &[CrateFile], folder: &Path, project: &Path) -> Resul
     Ok(())
 }
 
-/// Every file below `folder`, without the [`SKIPPED`] folders.
-fn collect(folder: &Path, paths: &mut Vec<PathBuf>) -> Result<(), Unread> {
+/// Every file below `folder`, without the [`SKIPPED`] folders and with what a link names, as the compiler reads it.
+/// A folder of `read` is not read again: a link may lead back to one.
+fn collect(
+    folder: &Path,
+    paths: &mut Vec<PathBuf>,
+    read: &mut HashSet<PathBuf>,
+) -> Result<(), Unread> {
+    let place = folder
+        .canonicalize()
+        .map_err(|error| unread(folder, &error))?;
+    if !read.insert(place) {
+        return Ok(());
+    }
     let entries = std::fs::read_dir(folder).map_err(|error| unread(folder, &error))?;
     for entry in entries {
-        let entry = entry.map_err(|error| unread(folder, &error))?;
-        let path = entry.path();
-        let kind = entry.file_type().map_err(|error| unread(&path, &error))?;
+        let path = entry.map_err(|error| unread(folder, &error))?.path();
+        // A link to nothing, such as an editor's lock, is none of the crate's files.
+        let Ok(kind) = std::fs::metadata(&path) else {
+            continue;
+        };
         if kind.is_dir() {
             let skipped = path
                 .file_name()
                 .and_then(|name| name.to_str())
                 .is_some_and(|name| SKIPPED.contains(&name));
             if !skipped {
-                collect(&path, paths)?;
+                collect(&path, paths, read)?;
             }
         } else if kind.is_file() {
             paths.push(path);

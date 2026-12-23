@@ -19,7 +19,8 @@ pub fn build_program_image(
     for_this_computer: bool,
 ) -> anyhow::Result<BundleBuildReport> {
     use crate::native::{
-        build_project_with_language, language_profile, debug_hooks, project_key, sign, triple, Options,
+        build_project_with_language, debug_hooks, language_profile, project_key, sign, triple,
+        Options,
     };
     // Held to the end of the build: another build of the project waits (specification 11 §6.8.1d).
     let _lock = crate::native::lock_project_build(bundle_root)
@@ -140,6 +141,7 @@ pub fn build_program_image(
         debug,
         image_bytes: built.image.len(),
         figure,
+        library_area: built.library_area,
         sizes,
         signer,
         openot_definition_path,
@@ -250,10 +252,7 @@ fn write_openot_definition(
 /// build reads it and the toolchain's `cargo check` in the build's work folder, where cargo keeps
 /// what it checked (specification 11 §6.8.1c). The report names the resource the program declares,
 /// which `trust-runtime check` compares with the project's `runtime.toml`, and the crate's warnings.
-pub fn check_program(
-    bundle_root: &Path,
-    sources: &[PathBuf],
-) -> anyhow::Result<BundleCheckReport> {
+pub fn check_program(bundle_root: &Path, sources: &[PathBuf]) -> anyhow::Result<BundleCheckReport> {
     let layout = inspect_project_layout(bundle_root, sources)?;
     let files = collect_project_sources_labelled(bundle_root, sources)?;
     if files.is_empty() {

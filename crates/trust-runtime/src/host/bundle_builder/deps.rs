@@ -39,7 +39,17 @@ fn resolve_dependency_recursive(
         );
     }
 
-    if let Some(existing) = resolved.get(&dependency.name) {
+    // A dependency's name has one source, whatever its letters' case (specification 14).
+    let same = |found: &&ResolvedDependency| found.name.eq_ignore_ascii_case(&dependency.name);
+    if let Some(existing) = resolved.values().find(same) {
+        if existing.path != path {
+            anyhow::bail!(
+                "dependency '{}' resolves to conflicting sources: {} and {}",
+                dependency.name,
+                existing.path.display(),
+                path.display()
+            );
+        }
         ensure_dependency_version(
             dependency.name.as_str(),
             dependency.version.as_deref(),

@@ -12,10 +12,7 @@ use sha2::{Digest as _, Sha256};
 
 use super::cargo_build::cargo_path;
 use super::cargo_config::how_to_vendor;
-use super::crate_locks::{Owner, Pin, Pins, Source};
-
-/// The registry crates.io as a lock writes it.
-const CRATES_IO: &str = "registry+https://github.com/rust-lang/crates.io-index";
+use super::crate_locks::{Owner, Pin, Pins, Source, CRATES_IO};
 
 /// The file with which cargo lists a vendored crate's files.
 const LISTING: &str = ".cargo-checksum.json";
@@ -178,9 +175,12 @@ fn copies(folders: &[PathBuf]) -> Result<Vec<Copy>, String> {
 }
 
 impl Copy {
-    /// The name of the crate's folder in the build's.
+    /// The name of the crate's folder in the build's. Cargo compiles a crate of such a folder anew only for another
+    /// version or another folder, and a repository's crate can change without another version, so the
+    /// name says what its files are too.
     fn name(&self) -> String {
-        format!("{}-{}", self.package.name, self.package.version)
+        let files = hex::encode(&Sha256::digest(&self.text)[..8]);
+        format!("{}-{}-{files}", self.package.name, self.package.version)
     }
 
     fn is_of(&self, pin: &Pin) -> bool {
@@ -211,12 +211,6 @@ impl Copy {
             let empty = format!("it does not list the crate's files: {CHANGED}");
             return Err(about(&self.folder.join(LISTING), empty));
         }
-        // Written last, so what lies beside it is whole.
-        let listing = to.join(LISTING);
-        let there = std::fs::read_to_string(&listing).is_ok_and(|text| text == self.text);
-        if !there && to.exists() {
-            std::fs::remove_dir_all(to).map_err(|error| about(to, error))?;
-        }
         for (name, sum) in &self.listing.files {
             let (file, copy) = (self.folder.join(name), to.join(name));
             let mut parts = Path::new(name).components();
@@ -231,15 +225,9 @@ impl Copy {
                 let changed = format!("it is not the file that was vendored: {CHANGED}");
                 return Err(about(&file, changed));
             }
-            if !there {
-                write(&copy, &bytes)?;
-            }
+            write(&copy, &bytes)?;
         }
-        if there {
-            Ok(())
-        } else {
-            write(&listing, self.text.as_bytes())
-        }
+        write(&to.join(LISTING), self.text.as_bytes())
     }
 }
 
@@ -260,7 +248,11 @@ fn read(file: &Path) -> Result<String, String> {
     std::fs::read_to_string(file).map_err(|error| about(file, error))
 }
 
+/// Makes `file` hold `bytes`, and leaves it as it is when it does.
 fn write(file: &Path, bytes: &[u8]) -> Result<(), String> {
+    if std::fs::read(file).is_ok_and(|there| there == bytes) {
+        return Ok(());
+    }
     let folder = file.parent().unwrap_or(file);
     let written = std::fs::create_dir_all(folder).and_then(|()| std::fs::write(file, bytes));
     written.map_err(|error| about(file, error))

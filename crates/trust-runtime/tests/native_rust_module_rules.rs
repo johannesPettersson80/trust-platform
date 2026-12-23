@@ -473,6 +473,41 @@ impl Body for Station {
 }
 
 #[test]
+fn a_structured_text_function_may_call_itself_beside_rust_code() {
+    // RU-18: "Structured Text's bounded recursion stays Structured Text's". Its calls of itself pass through the
+    // interface crate's `recurse`, which is Rust code but not the project's. Catches a project whose recursive
+    // function no longer compiles as soon as it uses a crate.
+    let crate_text = "#![cfg_attr(not(test), no_std)]
+#![forbid(unsafe_code)]
+
+use trust_plc::prelude::*;
+
+#[trust_function(name = \"TWICE\")]
+#[budget(\"1us\")]
+pub fn twice(_cx: &mut Cx, n: i32) -> Result<i32, Fault> {
+    Ok(n.wrapping_mul(2))
+}
+";
+    let root = custom_project(
+        "rust-pous-beside-recursion",
+        &[("Cargo.toml", &manifest("")), ("src/lib.rs", crate_text)],
+        "NAMESPACE Demo\nFUNCTION SumTo : DINT\nVAR_INPUT\n    n : DINT;\nEND_VAR\nIF n > 0 THEN\n    \
+         SumTo := n + Demo.SumTo(n := n - 1);\nEND_IF;\nEND_FUNCTION\nEND_NAMESPACE\n\n\
+         PROGRAM Line\nVAR\n    n : DINT;\n    sum : DINT;\nEND_VAR\nn := n + 1;\n\
+         sum := TWICE(n := Demo.SumTo(n := n));\nEND_PROGRAM\n",
+    );
+    for target in TARGETS {
+        let Some(result) = build_for(&root, target) else {
+            return;
+        };
+        match result {
+            Ok(built) => assert!(built.figure.call_level > 0, "{target:?}"),
+            Err(error) => panic!("{target:?}: {error}"),
+        }
+    }
+}
+
+#[test]
 fn a_function_that_hands_on_an_address_does_not_call_it() {
     // RU-18, specification 44 §8.5: `rule` gives the address of `double` or of `triple`, and
     // `double` asks `rule` for one that it never calls. So nothing calls itself. On x86-64 an

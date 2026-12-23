@@ -80,6 +80,7 @@ pub use conversion_api::{
     build_project, build_with_conversions, check_project, generate_source_with_conversions,
     write_bindings,
 };
+pub(crate) use crate_locks::lock_of;
 pub use declared_shape::declared_shape;
 pub(crate) use library_crates::folders as library_crate_folders;
 pub use run::{load, load_kept, read_wall_clock_from, HostCode};
@@ -651,23 +652,30 @@ pub fn build_project_with_language(
     build_sources(sources, tests, options, language, toolchain, work, parts)
 }
 
-/// Builds the program of an isolated run (protocol annex E8.2) from `sources` as
-/// [`build_project_with_language`] does, with the Rust crate of the project in `copy` and the crates of
-/// the libraries of the project in `libraries_of`; without either, from the Structured Text alone.
+/// Where the build of an isolated run finds the project's Rust code (protocol annex E8.2).
+pub(crate) struct IsolatedRun<'p> {
+    /// The project's folder.
+    pub(crate) project: &'p Path,
+    /// The folder with the files of its crate; none for a project without one.
+    pub(crate) copy: Option<&'p Path>,
+    /// Whether its libraries have crates, which are read where they lie.
+    pub(crate) libraries: bool,
+}
+
+/// Builds the program of the isolated run `run` from `sources` as [`build_project_with_language`] does.
 ///
 /// # Errors
 ///
 /// Those of [`build_project_with_language`].
 pub(crate) fn build_isolated_run(
-    copy: Option<&Path>,
-    libraries_of: Option<&Path>,
+    run: &IsolatedRun<'_>,
     sources: &[SourceFile],
     options: &Options,
     language: Dialect,
     toolchain: &Toolchain,
     work: &Path,
 ) -> Result<Build, NativeError> {
-    let parts = ProjectParts::of_isolated_run(copy, libraries_of, options)?;
+    let parts = ProjectParts::of_isolated_run(run, options)?;
     build_sources(sources, &[], options, language, toolchain, work, parts)
 }
 

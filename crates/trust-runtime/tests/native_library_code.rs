@@ -105,7 +105,6 @@ fn count(
     if cx.read(id, Counter::ACTIVE)? {{
         let seen = records.record_mut(id);
         seen.count = seen.count.saturating_add(1);
-        cx.stage(Some(id), Form::LinkState, seen.as_bytes())?;
         cx.write(id, Counter::COUNT, seen.count)?;
     }}
     Ok(())
@@ -159,11 +158,10 @@ impl Family for Counters {{
     }}
 
     fn stop<const KINDS: u64>(
-        records: &Records<'_, Self>,
-        cx: &mut Stop<'_, Self>,
+        _records: &Records<'_, Self>,
+        _cx: &mut Stop<'_, Self>,
     ) -> Result<(), Fault> {{
-        let cycles = records.shared().cycles.to_le_bytes();
-        cx.stage(None, Form::LinkState, &[cycles[0], cycles[1], cycles[2], cycles[3]])
+        Ok(())
     }}
 
     fn retire<const KINDS: u64>(

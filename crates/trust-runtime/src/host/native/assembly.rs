@@ -24,8 +24,8 @@ use super::prepare::Generation;
 use super::stack::Chains;
 use super::{
     cargo_build, emit, front, init, module, prepare, rust_budget, rust_pous, service_table,
-    settings, sources_hash, stack_frames, tables, triple, wasm, Build, BuiltFamily, NativeError,
-    Options, Target, Toolchain,
+    settings, sources_hash, stack_frames, tables, triple, wasm, Build, BuiltFamily, IsolatedRun,
+    NativeError, Options, Target, Toolchain,
 };
 
 /// What a build takes from the project beyond its Structured Text; nothing of a project without a
@@ -94,33 +94,39 @@ impl ProjectParts {
         })
     }
 
-    /// What the build of an isolated run takes (protocol annex E8.2): the Rust crate of the project in
-    /// `copy`, the folder that holds the files of the project's crate, and the crates of the libraries
-    /// of the project in `libraries_of`, where they lie. A project without a crate has no copy, one
-    /// without libraries that have crates names no folder.
+    /// What the build of the isolated run `run` takes.
     ///
     /// # Errors
     ///
     /// Those of [`Self::read`].
     pub(super) fn of_isolated_run(
-        copy: Option<&Path>,
-        libraries_of: Option<&Path>,
+        run: &IsolatedRun<'_>,
         options: &Options,
     ) -> Result<Self, NativeError> {
-        let libraries = match libraries_of {
-            Some(project) => library_crates::read(project)?,
-            None => Vec::new(),
+        let libraries = if run.libraries {
+            library_crates::read(run.project)?
+        } else {
+            Vec::new()
         };
-        match (copy, libraries_of) {
-            (Some(copy), _) => Self::with_libraries(copy, options, libraries),
-            (None, Some(project)) => Ok(Self {
-                timing: rust_pous::timing(project, triple(options.target), None)
-                    .map_err(NativeError::Compile)?,
+        let Some(copy) = run.copy else {
+            let timing = if run.libraries {
+                rust_pous::timing(run.project, triple(options.target), None)
+                    .map_err(NativeError::Compile)?
+            } else {
+                rust_pous::Timing::default()
+            };
+            return Ok(Self {
+                timing,
                 libraries,
                 ..Self::default()
-            }),
-            (None, None) => Ok(Self::default()),
+            });
+        };
+        let mut parts = Self::with_libraries(copy, options, libraries)?;
+        // The measured times are those of the project's code, all of which the copy does not hold.
+        if let Some(found) = &mut parts.crate_build {
+            found.root = run.project.to_path_buf();
         }
+        Ok(parts)
     }
 }
 
@@ -311,6 +317,11 @@ pub(super) fn build_sources(
     let program = symbols.iter().take(program_entries).map(String::as_str);
     let stack = linked.chains.figure(program)?;
     let figures = library_layer::figures(&linked.records, &linked.chains, families.len())?;
+    let code_owners = {
+        let files = &prepared.model.function_files;
+        let file = |function: &str| Some(front.sources[*files.get(function)?].label.clone());
+        code_owners::of(&linked.functions, file, rust)
+    };
     let families: Vec<_> = families.into_iter().zip(figures).collect();
     let mut writer = image_writer(options, toolchain, sources, &prepared.model)?;
     writer.module(linked.module.code.clone());
@@ -345,9 +356,6 @@ pub(super) fn build_sources(
         .map_err(|error| NativeError::Image(format!("{error:?}")))?;
     let library_area = check_image(&image, &parts.services)?;
     let (instances, instance_types) = instance_names(&prepared.model);
-    let files = &prepared.model.function_files;
-    let file = |function: &str| Some(front.sources[*files.get(function)?].label.clone());
-    let code_owners = code_owners::of(&linked.functions, file, rust);
     Ok(Build {
         image,
         instances,

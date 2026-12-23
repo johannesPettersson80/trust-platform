@@ -7,11 +7,9 @@ use std::path::{Path, PathBuf};
 use trust_hir::Dialect;
 
 use super::super::program::IsolatedProgram;
-use super::super::snapshot::{load, project_revision, Snapshot, Source};
+use super::super::snapshot::{project_revision, Snapshot, Source};
 use super::super::worker::{program_revision, BuildSetting};
 use super::{check_unchanged, read, CrateInPlace, Whose};
-use crate::control::tests::search_fixture_with;
-use crate::debug::DebugControl;
 use crate::harness::SourceFile;
 use crate::native::Toolchain;
 use crate::value::{Duration, Value};
@@ -228,9 +226,18 @@ fn a_run_is_built_with_the_rust_code_of_the_projects_libraries() {
     }
     let seen = program.runtime().read_variable("Main.Seen");
     assert_eq!(seen, Ok(Value::UDInt(3)));
+    #[cfg(target_os = "linux")]
+    is_ready_with_its_library(program, root, &requested);
+}
 
-    let (mut state, plant) = search_fixture_with("PROGRAM Main\nEND_PROGRAM");
-    state.debug = DebugControl::new();
+/// The second half of the test before: what a runtime that has loaded `program`, that of the project at `root`,
+/// is ready for. Isolated runs of a test program work on Linux alone (E8.1).
+#[cfg(target_os = "linux")]
+fn is_ready_with_its_library(mut program: IsolatedProgram, root: PathBuf, requested: &Snapshot) {
+    use super::super::snapshot::load;
+    let (mut state, plant) =
+        crate::control::tests::search_fixture_with("PROGRAM Main\nEND_PROGRAM");
+    state.debug = crate::debug::DebugControl::new();
     program.runtime_mut().set_debug_control(state.debug.clone());
     assert_eq!(
         load(&state).err(),
@@ -356,6 +363,80 @@ fn a_library_past_the_limits_is_named() {
     assert_eq!(
         read(&root),
         Err("the Rust crate of the library Tally holds more than 256 files or 4 MiB, which an isolated run does not read".to_owned())
+    );
+}
+
+/// E8.2: the limits hold for each crate: one with 150 files that is built from another with as many, which lies
+/// beside it, is read. Catches a count that goes on from crate to crate.
+#[test]
+fn each_crate_has_the_limits_of_its_own() {
+    let root = project("isolated-library-two-crates");
+    let tally = root.join("../tally");
+    write(
+        &tally,
+        "native/helper/Cargo.toml",
+        "[package]\nname = \"helper\"\n\n[dependencies]\nshared = { path = \"../../shared\" }\n",
+    );
+    write(
+        &tally,
+        "shared/Cargo.toml",
+        "[package]\nname = \"shared\"\n",
+    );
+    let few = read(&root).expect("both crates are read");
+    for index in 0..150 {
+        write(&tally, &format!("native/data/{index}.txt"), "1");
+        write(&tally, &format!("shared/data/{index}.txt"), "1");
+    }
+    let many = read(&root).expect("each crate is within the limits");
+    assert_ne!(many, few);
+}
+
+/// E8.2: a crate that came after the request changes what the run executes as much as one that changed: the
+/// library Gauge gets Rust code between the request and the build. Catches a comparison that looks only
+/// for the crates of the request.
+#[test]
+fn a_library_that_got_a_crate_after_the_request_is_named() {
+    let root = project("isolated-library-added");
+    let gauge = root.join("../gauge");
+    write(&gauge, "src/gauge.st", "NAMESPACE Gauge\nEND_NAMESPACE\n");
+    write(&gauge, "trust-lsp.toml", "");
+    write(
+        &root,
+        "trust-lsp.toml",
+        "[dependencies]\nTally = \"../tally\"\nGauge = \"../gauge\"\n",
+    );
+    let requested = read(&root).expect("the crates are read");
+    assert_eq!(requested.len(), 1);
+    assert_eq!(check_unchanged(&root, &requested), Ok(()));
+    write(&gauge, "trust-lsp.toml", "[native]\ncrate = \"native\"\n");
+    write(&gauge, "native/Cargo.toml", "[package]\nname = \"gauge\"\n");
+    assert_eq!(
+        check_unchanged(&root, &requested),
+        Err("the Rust code of the library Gauge changed after the run was requested".to_owned())
+    );
+}
+
+/// E8.2: the compiler reads a module through a link, so the module's text belongs to the crate's files. Catches a
+/// crate whose linked code changes without another hash, and one that a link back to its own folder never ends.
+#[cfg(unix)]
+#[test]
+fn a_linked_module_belongs_to_the_crates_files() {
+    let root = project("isolated-library-linked");
+    let tally = root.join("../tally");
+    write(&tally, "shared/count.rs", "pub const START: u32 = 1;\n");
+    let link = |from: &str, to: &str| {
+        std::os::unix::fs::symlink(tally.join(from), tally.join(to)).expect("a link");
+    };
+    link("shared/count.rs", "native/src/count.rs");
+    link("shared", "native/shared");
+    link("native", "native/again");
+    link("nowhere", "native/.#lib.rs");
+    let requested = read(&root).expect("the crate is read");
+    assert_eq!(check_unchanged(&root, &requested), Ok(()));
+    write(&tally, "shared/count.rs", "pub const START: u32 = 2;\n");
+    assert_eq!(
+        check_unchanged(&root, &requested),
+        Err("the Rust code of the library Tally changed after the run was requested".to_owned())
     );
 }
 

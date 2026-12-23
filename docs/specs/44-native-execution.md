@@ -1845,7 +1845,9 @@ until the next recursive call, so the bytes of one call level are the largest su
 frames, plus 25%, and 0 for a program without a cycle. The image's `MEMFIG` carries the bound and
 the call level; the kernel refuses an image whose bound exceeds its task stack (specification 34
 MEM-03: the C6's main stack window), with both numbers, and gives each activation the depth (task
-stack − bound) / call level, the recursive calls its task stack holds beyond the bound. A computer's
+stack − bound) / call level, the recursive calls its task stack holds beyond the bound. Where a
+debugger's hold runs the library's operations on the held program's stack (NX-33), their largest
+bound is taken off as well, so that a held recursion leaves them their bytes. A computer's
 kernel gives as its task stack no more than the stack of the thread it runs a module on. The kernel
 fills the stack with a pattern at start and checks the high-water mark after every scan; a mark
 inside the margin is the fault `StackOverflow`. §10.5 adds a hardware guard.
@@ -2216,7 +2218,7 @@ an array. An instance inside another of the family is not listed: the block that
 The build refuses an instance of the family that lies deeper, naming it; today's engines leave such a
 block without effect. A derived block may declare a variable with the name of a private one of its
 base (specification 09 §5.4): two instances then have one path, and their links one name, as with
-today's engines. The instances come in the order in which today's engines find their blocks:
+today's engines, and a replay gives what either received to the derived block's own, which the path names. The instances come in the order in which today's engines find their blocks:
 - those of the program instances in the order of their symbols (§5.7), and then those of the globals;
 - those of one program instance, and those of the globals, by area and then by offset.
 
@@ -2308,8 +2310,9 @@ pub struct LibApi {
 - **Misuse:** `0xFFFF_FFFF` means misuse and nothing else. It answers a call that only faulty library
   code makes: one that names an instance, a member, a form, a `Buffer` or a handle that the calling
   family or call does not have (a record of form 4 excepted, NX-30); gives a length other than the member's, or bytes past a `Buffer`'s
-  end; writes an input, an in-out member or a constant; asks for the buffer of a member that is no
-  in-out `ARRAY[*] OF BYTE`; calls a function that its part may not call
+  end; writes an input, an in-out member or a constant, or a number that the member's type does not
+  take, outside a subrange or not declared by an enumeration (NX-26); asks for the buffer of a member
+  that is no in-out `ARRAY[*] OF BYTE`; calls a function that its part may not call
   (the table above); stages a record that its form refuses or that does not fit its
   queue (NX-28); or passes a null pointer, other than one with a length of 0. The kernel then ends the
   entry's call with the fault `ModuleInternal`, whatever the entry returns, its detail naming the
@@ -2322,13 +2325,15 @@ pub struct LibApi {
   2. the wrong argument: its place after the context, from 1; 0 when the part may not call the
      function;
   3. that argument's value when it is a number (an instance, a member, a form, an offset or a
-     length) or a `Buffer`, whose member's number it is; 0 for another pointer.
+     length) or a `Buffer`, whose member's number it is; for the bytes of a `write`, the first number
+     in them that the member's type does not take; 0 for another pointer.
 
   The kernel checks first whether the part may call the function, and then the arguments in their
   order, so the first wrong one is named. A null pointer is the pointer's argument. A length that is
   not the member's, that passes a `Buffer`'s end, that a record's form does not have, or for which
-  the queue has no room is the length's; a record whose bytes its form refuses is the record's. The
-  fault concerns the instance that the call names, when the family has it, and none otherwise
+  the queue has no room is the length's; a record whose bytes its form refuses is the record's, and
+  a number that the member's type does not take is the bytes', which the kernel reads once their
+  length is right. The fault concerns the instance that the call names, when the family has it, and none otherwise
   (NX-32).
 - **Pointers:** a pointer with a length of 0 may be null, and the kernel reads and writes nothing
   through it. What the kernel gives in `LibCx` (the context, `kinds`, `state`, `previous`, `request`
@@ -2365,7 +2370,9 @@ to close at the swap (NX-29). In that call every function of `LibApi` but `conti
 in form 4, is misuse. The exchange works on the blocks only through
 `LibApi`:
 - **Writes.** `write` writes an output or an internal variable of the instance, never an input, an
-  in-out member or a constant. When it changes the member's bytes, the kernel records the change
+  in-out member or a constant. A number outside the member's subrange, or one that its enumeration
+  does not declare, in an array one of any element, is misuse, and nothing of the value is written: no
+  other code of the program can give the member such a number (specification 10 §2.4). When it changes the member's bytes, the kernel records the change
   while a trace records (specification 48 RU-59): a change of kind 1 from source 8, with the
   member's path, its type's name and its bytes. A write that leaves the bytes as they were is not
   recorded (specification 49 §11). A `TIME` that the member's address cannot hold (§5.6) is not
@@ -2436,7 +2443,8 @@ engine keeps its connections through them (specification 49 §4 item 7).
   specification 52 RC-15); 2 an event, for the event store (specification 11; specification 52
   RC-16); 3 the removal of a link; 4, staged only by the renumbering call of an online change, a handle
   of the family's own that the kernel closes at the swap: its number, 4 bytes (NX-26, NX-29). The step that first stages a form writes its layout here before
-  its code: for Comm, step 3 of specification 52. The traffic is `net`'s, which queues it beside the
+  its code: for Comm, step 3 of specification 52. Until then no form of a link or an event has a layout, the runtime publishes none, and
+  the SDK offers no call that stages one (specification 48 RU-95), so that no library loses a record. The traffic is `net`'s, which queues it beside the
   records, with its pieces' own times and its order among the events, as that step specifies
   (specification 52 RC-14).
 - **The queue:** the kernel keeps a family's records in its staging queue in the order they were
@@ -2480,32 +2488,32 @@ engine keeps its connections through them (specification 49 §4 item 7).
 its number in this list. A program's start calls none: its library area is zero, every family's
 starting state, and the operations' first calls do what a start needs (NX-27).
 1. **Stop:** the resource stops or restarts the program, also a faulted one, or an online change ends
-   a family that the new program does not have (below). A run of the program ends once: a program
-   that no exchange point has reached since it started gets no Stop, nor does one that has stopped
-   already, when it is restarted, replaced or removed.
-   - **At a stop,** the outputs take their safe state first (specification 11 §6.6), so that no wait
-     for an operation delays it. The kernel then quiesces the operations (NX-27), decides the faults
-     that it holds (NX-32) and calls the families' Stop in the order of `FAMILIES`.
-   - **At a restart,** the kernel quiesces the operations and decides the faults that it holds before
-     the restart changes anything, since they are the program's that ran. It stops the families only
-     once the program has started again, since a restart that fails leaves the program as it was, and
-     its operations then run on. The next exchange is the first since the start (NX-26).
-   - **What it ends:** the family ends what its specification says for a stop (for Comm,
-     specification 49 §4 item 7, §5 item 6, §6 item 5 and §8 item 2). While S7's engine is the
-     runtime's (until step 6 of specification 52), the families stop after it learned of the stop and
-     before it closes its connections, as today's runtime does (specification 51 §5 item 7).
-   - **After the last Stop** of a stop or a restart, the kernel closes every handle that the families
-     still own (NX-30), drains (NX-28) and zeroes the library area. A driver's handles follow the
-     drivers' contract instead (specification 52 RC-31).
+    a family that the new program does not have (below). A run of the program ends once: a program
+    that no exchange point has reached since it started gets no Stop, nor does one that has stopped
+    already, when it is restarted, replaced or removed.
+    - **At a stop,** the outputs take their safe state first (specification 11 §6.6), so that no wait
+      for an operation delays it. The kernel then quiesces the operations (NX-27), decides the faults
+      that it holds (NX-32) and calls the families' Stop in the order of `FAMILIES`.
+    - **At a restart,** the kernel quiesces the operations and decides the faults that it holds before
+      the restart changes anything, since they are the program's that ran. It stops the families only
+      once the program has started again, since a restart that fails leaves the program as it was, and
+      its operations then run on. The next exchange is the first since the start (NX-26).
+    - **What it ends:** the family ends what its specification says for a stop (for Comm,
+      specification 49 §4 item 7, §5 item 6, §6 item 5 and §8 item 2). While S7's engine is the
+      runtime's (until step 6 of specification 52), the families stop after it learned of the stop and
+      before it closes its connections, as today's runtime does (specification 51 §5 item 7).
+    - **After the last Stop** of a stop or a restart, the kernel closes every handle that the families
+      still own (NX-30), drains (NX-28) and zeroes the library area. A driver's handles follow the
+      drivers' contract instead (specification 52 RC-31).
 2. **Retire:** while an online change is prepared, once for each instance of the running program
-   that no instance of the new program continues, with `instance` naming it (below). It stages what
-   its specification says an instance that an online change removes ends with (specification 49 §8
-   item 2), and the removal of its link (form 3). For a connection that the swap closes, it stages
-   the connection's opening time and what its last record needs, and the kernel completes the
-   closing time and the duration at the swap, with one instant for the event and its traffic
-   (NX-28); step 3 of specification 52 writes that record's layout.
+    that no instance of the new program continues, with `instance` naming it (below). It stages what
+    its specification says an instance that an online change removes ends with (specification 49 §8
+    item 2), and the removal of its link (form 3). For a connection that the swap closes, it stages
+    the connection's opening time and what its last record needs, and the kernel completes the
+    closing time and the duration at the swap, with one instant for the event and its traffic
+    (NX-28); step 3 of specification 52 writes that record's layout.
 3. **Convert:** while an online change is prepared, for a family of the new program whose state has
-   another version than the running program's (below).
+    another version than the running program's (below).
 
 A fault of the program calls no lifecycle: its scans end, and the operations keep their connections
 until the resource stops or restarts, as today. Nor does the debugger's hold, during which the
@@ -2703,7 +2711,10 @@ lifecycle call outside an online change is the program's fault (specification 11
   operation, as §8.5 computes a task's, and writes them in its record (NX-23). The
   kernel refuses an image whose exchange or lifecycle bound exceeds the stack of the thread that runs
   the cycle, or whose operation bound exceeds the communication worker's (on a chip,
-  the main stack: specification 34 MEM-03), naming both numbers. It checks each stack's high-water
+  the main stack: specification 34 MEM-03), naming both numbers. A chip and a WebAssembly host run
+  the operations through a debugger's hold (NX-27), and then on top of the held program: there the
+  kernel also refuses a debug image whose program's bound and largest operation bound exceed the
+  stack together. It checks each stack's high-water
   mark after every call, as after a scan (§8.5).
 
 **NX-34. The checks.** Step 5 of §10.2 also checks:
@@ -2842,9 +2853,13 @@ Before an image runs, on every device, in this order, and the first failure name
 6. The memory figure (§10.4), with the library area (§8.11), against the device's program memory, and the stack bound (§8.5)
    against the task stack, with library code each family's two bounds (NX-33) too: a computer's
    communication worker has a stack as large as the scan thread's, and a chip and a WebAssembly host
-   run the operations on the stack of the cycle (NX-27). The refusals are `insufficient stack: the
-   program needs <n> bytes, the task stack has <m>` and `insufficient stack: the program's library
-   code needs <n> bytes, the task stack has <m>`.
+   run the operations on the stack of the cycle (NX-27), for a debug image also on that of a program
+   that a debugger holds, so that there the program's bound and the largest operation bound fit
+   together. The refusals are `insufficient stack: the
+   program needs <n> bytes, the task stack has <m>`, `insufficient stack: the program's library
+   code needs <n> bytes, the task stack has <m>` and `insufficient stack: the program and its
+   library's operations, which run on while a debugger holds it, need <n> bytes together, the task
+   stack has <m>`.
 7. For an install while a program is held: the retained-value check of specification 34 §11.2
    (decision G13), which now compares the new image's retain map with the checkpoint's keys and
    types by name, without building the program.
@@ -2930,13 +2945,13 @@ the depth the kernel gives an activation spends the task stack beyond the bound,
 programs. It is written to `MEMFIG` and `build.json` (`call_level`), shown by the tools before
 deploy, and checked by the device against the program memory it measures at boot (specification 34
 Appendix D.2 and D.5 define that measurement; it changes only by no longer subtracting a prepared
-program). `status` and `capabilities` report it as today, in the parts they have: the areas as the
-persistent block, the stack bound as the activation stack, the bookkeeping as the engine and no
-program bytes. A module the device copies into RAM (§10.3) takes the device's program code region,
-not the memory it has for programs, so the figure does not hold it. With library code, the figure
-counts the library area (§8.11, NX-23): each family's state block, its staging queue and the
-kernel's records of it, as `FAMILIES` gives them. `MEMFIG` keeps its fields: the device adds the library area from `FAMILIES`, and
-`build.json` gives it as `library_area`.
+program). `status` and `capabilities` report it as today, in the parts they have: the areas, the
+library area among them, as the persistent block, the stack bound as the activation stack, the
+bookkeeping as the engine and no program bytes. A module the device copies into RAM (§10.3) takes the device's program code region,
+not the memory it has for programs, so the figure does not hold it. With library code, a program
+needs the library area beside the figure (§8.11, NX-23): each family's state block, its staging queue
+and the kernel's records of it. `MEMFIG` keeps its fields: the device adds the area, whose size
+`FAMILIES` gives, to the total before it compares, and `build.json` gives it as `library_area`.
 
 ### 10.5 Hardware protection (milestone M5)
 

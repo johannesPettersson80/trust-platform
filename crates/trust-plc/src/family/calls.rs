@@ -163,7 +163,9 @@ impl<F> Exchange<'_, F> {
     ///
     /// # Errors
     ///
-    /// Misuse: a member of another kind than the instance's.
+    /// Misuse: a member of another kind than the instance's, and a number that the member's type does
+    /// not take, one outside its subrange or one that its enumeration does not declare; a value that
+    /// comes from a device is therefore checked first.
     #[inline]
     pub fn write<T>(&mut self, id: Id, member: Out<F, T>, value: T) -> Result<(), Fault>
     where
@@ -230,35 +232,6 @@ impl<F> Exchange<'_, F> {
         self.members.number(id, self.facts.kind(id), member)
     }
 }
-
-/// What a record that a family stages is (specification 44 NX-28).
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-#[repr(u32)]
-pub enum Form {
-    /// The state of a block's link, as Live Values and `ctl` show it.
-    LinkState = form::LINK_STATE,
-    /// An event for the event store.
-    Event = form::EVENT,
-    /// A link that is no more.
-    LinkRemoval = form::LINK_REMOVAL,
-}
-
-macro_rules! stages {
-    ($($name:ident),*) => {$(
-        impl<F> $name<'_, F> {
-            /// Stages a record of an instance, or of the family for `None`, which the kernel
-            /// publishes in the order of these calls once every family has had its call.
-            ///
-            /// # Errors
-            ///
-            /// Misuse: a record that the bounds of `#[stages]` leave no room for.
-            pub fn stage(&mut self, id: Option<Id>, form: Form, record: &[u8]) -> Result<(), Fault> {
-                self.kernel.stage(id, form as u32, record)
-            }
-        }
-    )*};
-}
-stages!(Exchange, Stop, Retire);
 
 macro_rules! continues {
     ($($name:ident),*) => {$(

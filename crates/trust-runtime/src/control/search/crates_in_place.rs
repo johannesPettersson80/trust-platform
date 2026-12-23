@@ -10,7 +10,7 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use trust_runtime_core::native::image::{FamilyRecord, Image};
 
-use super::crate_files::{self, Unread, MAX_BYTES, MAX_FILES};
+use super::crate_files::{self, Unread};
 
 /// A crate that a run is built with and that its snapshot has no copy of.
 #[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
@@ -75,7 +75,6 @@ pub(super) fn read(root: &Path) -> Result<Vec<CrateInPlace>, String> {
 /// name: of each file its path in its folder, its length and its bytes.
 fn revision(folder: &Path) -> Result<String, Unread> {
     let mut hash = Sha256::new();
-    let (mut count, mut size) = (0, 0);
     let (mut folders, mut hashed) = (vec![folder.to_path_buf()], HashSet::new());
     while let Some(folder) = folders.pop() {
         let folder = folder.canonicalize().unwrap_or(folder);
@@ -85,10 +84,6 @@ fn revision(folder: &Path) -> Result<String, Unread> {
         let files = crate_files::contents(&folder, &folder, &[])?;
         hash.update((files.len() as u64).to_le_bytes());
         for (path, bytes) in files {
-            (count, size) = (count + 1, size + bytes.len());
-            if count > MAX_FILES || size > MAX_BYTES {
-                return Err(Unread::TooLarge);
-            }
             for part in [path.as_bytes(), &bytes] {
                 hash.update((part.len() as u64).to_le_bytes());
                 hash.update(part);
@@ -100,14 +95,16 @@ fn revision(folder: &Path) -> Result<String, Unread> {
     Ok(format!("sha256:{}", hex::encode(hash.finalize())))
 }
 
-/// Checks that the crates `built`, with which a run was requested, are still those of the project at `root`.
+/// Checks that the crates `built`, with which a run was requested, are still those of the project at `root`, and
+/// all of them.
 ///
 /// # Errors
 ///
-/// The first crate whose code differs, and those of [`read`].
+/// The first crate whose code differs or that came or went, and those of [`read`].
 pub(super) fn check_unchanged(root: &Path, built: &[CrateInPlace]) -> Result<(), String> {
     let now = read(root)?;
-    match built.iter().find(|krate| !now.contains(krate)) {
+    let gone = built.iter().find(|krate| !now.contains(krate));
+    match gone.or_else(|| now.iter().find(|krate| !built.contains(krate))) {
         Some(CrateInPlace { whose, .. }) => Err(format!(
             "the Rust code {whose} changed after the run was requested"
         )),

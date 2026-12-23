@@ -12,7 +12,8 @@ pub enum CodeOwner {
     File(String),
     /// The project's Rust crate.
     ProjectCrate,
-    /// The Rust crate of the library with this name.
+    /// The Rust crate of the library with this name, or those of all that it names (`Comm and Radio`,
+    /// `Comm and the project`) when their crates have one name, which is all that a function's name says.
     LibraryCrate(String),
     /// truST: its standard functions and blocks, and what the build writes around the program's own code.
     Trust,
@@ -72,13 +73,18 @@ fn owner(
             .and_then(files)
             .map_or(CodeOwner::Trust, CodeOwner::File);
     }
+    let libraries = rust.into_iter().flat_map(|rust| rust.libraries);
+    let named = libraries.filter(|library| library.name == krate);
+    let mut named: Vec<_> = named.map(|library| library.library.as_str()).collect();
     let project = rust.and_then(|rust| rust.project);
     if project.is_some_and(|project| project.name == krate) {
-        return CodeOwner::ProjectCrate;
+        if named.is_empty() {
+            return CodeOwner::ProjectCrate;
+        }
+        named.push("the project");
     }
-    let mut libraries = rust.into_iter().flat_map(|rust| rust.libraries);
-    if let Some(library) = libraries.find(|library| library.name == krate) {
-        return CodeOwner::LibraryCrate(library.library.clone());
+    if !named.is_empty() {
+        return CodeOwner::LibraryCrate(named.join(" and "));
     }
     if krate.starts_with("trust_plc") {
         CodeOwner::Trust

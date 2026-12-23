@@ -10,7 +10,9 @@ use super::super::families::tests::Library;
 use super::super::tests::sample_with_library;
 use super::*;
 use crate::native::admission::{admit, Device, Refusal};
-use crate::native::image::{Target, HEADER_BYTES, SECTION_ENTRY_BYTES};
+use crate::native::image::{Target, FLAG_RELEASE, HEADER_BYTES, SECTION_ENTRY_BYTES};
+use crate::native::library::{library_hash, PROGRAM_LIBRARY};
+use crate::native::start::call_depth;
 use trust_plc_abi::INTERFACE_VERSION;
 
 /// Gives the sample the needs `needs`, each a name and a version.
@@ -25,9 +27,17 @@ fn set(library: &mut Library, needs: &[(&str, u32)]) {
 /// The sample with the library's tables as `change` leaves them, as a build for this kernel writes it:
 /// with the kernel's interface version, for which the sample has 1, and the header's checksum over it.
 fn for_this_kernel(change: fn(&mut Library)) -> Vec<u8> {
+    for_a_device(change, Target::X86_64, 0)
+}
+
+/// As [`for_this_kernel`], for a device of the CPU `target`, with the header's flags `flags`.
+fn for_a_device(change: fn(&mut Library), target: Target, flags: u32) -> Vec<u8> {
     let mut image = sample_with_library(change, None);
     let version = u16::try_from(INTERFACE_VERSION).unwrap();
     image[18..20].copy_from_slice(&version.to_le_bytes());
+    image[20..24].copy_from_slice(&(target as u32).to_le_bytes());
+    image[96..112].copy_from_slice(&library_hash(PROGRAM_LIBRARY, target));
+    image[120..124].copy_from_slice(&flags.to_le_bytes());
     let sections = u32::from_le_bytes(image[112..116].try_into().unwrap());
     let end = HEADER_BYTES + usize::try_from(sections).unwrap() * SECTION_ENTRY_BYTES;
     let checksum = crate::crc32::checksum(&image[12..end]);
@@ -223,5 +233,71 @@ fn a_device_refuses_library_code_that_needs_more_stack_than_it_has() {
     assert_eq!(
         refusal.expect("the image is refused").to_string(),
         "insufficient stack: the program's library code needs 40000 bytes, the task stack has 39999"
+    );
+}
+
+/// §8.5, §8.11 NX-33 and §10.2, step 6: a chip and a WebAssembly host run the operations on the stack of
+/// the program that a debugger holds, so there the program's bound and the largest operation bound fit
+/// the stack together, and the calls that a recursion may make leave the operations their bytes. The
+/// sample's bound is 512 bytes and its call level 40: with operations of 3,000 bytes the program takes
+/// 3,512, and on a stack of 4,000 an activation makes (4,000 - 3,512) / 40 = 12 recursive calls. A
+/// release image is never held and a computer's operations have a stack of their own: both run on 3,000
+/// bytes, and a recursion makes (4,000 - 512) / 40 = 87 calls. Catches a held program whose library
+/// overwrites the memory below the stack.
+#[test]
+fn a_held_program_and_its_librarys_operations_fit_the_stack_together() {
+    let operations = |library: &mut Library| {
+        library.families[0].exchange_stack = 100;
+        library.families[0].operation_stack = 3_000;
+    };
+    let on = |target, task_stack| Device {
+        target,
+        task_stack,
+        ..device(&Component::ALL)
+    };
+    for target in [Target::Rv32imac, Target::ThumbV8mMainHf, Target::Wasm] {
+        let debug = for_a_device(operations, target, 0);
+        let held = Image::parse(&debug).unwrap();
+        assert_eq!(call_depth(&on(target, 4_000), &held), Ok(12));
+        if target == Target::Wasm {
+            // The sample's entry points are places in code, not the module's table: no host admits them.
+            continue;
+        }
+        assert_eq!(admit(&debug, &on(target, 3_512)).err(), None);
+        let refusal = admit(&debug, &on(target, 3_511))
+            .err()
+            .expect("the image is refused");
+        assert_eq!(
+            refusal.to_string(),
+            "insufficient stack: the program and its library's operations, which run on while a \
+             debugger holds it, need 3512 bytes together, the task stack has 3511"
+        );
+    }
+    for (target, flags) in [(Target::Rv32imac, FLAG_RELEASE), (Target::X86_64, 0)] {
+        let never_held = for_a_device(operations, target, flags);
+        assert_eq!(admit(&never_held, &on(target, 3_000)).err(), None);
+        let image = Image::parse(&never_held).unwrap();
+        assert_eq!(call_depth(&on(target, 4_000), &image), Ok(87));
+    }
+}
+
+/// §10.2, step 6, §8.11 NX-34 and §10.4: a device counts the library area beside the figure of `MEMFIG`, which
+/// does not hold it. The sample's figure is 592 bytes; with instance records of 100,000 bytes its area is the shared
+/// record of 16 and two of these, 200,016 bytes, the queue of 24 and the kernel's records of 80: 200,120 bytes,
+/// together 200,712. Catches a device that admits a program for whose area it then has no memory.
+#[test]
+fn a_device_counts_the_library_area_in_the_programs_memory() {
+    let image = for_this_kernel(|library| library.families[0].instance_bytes = 100_000);
+    let with_memory = |program_memory| Device {
+        program_memory,
+        ..device(&Component::ALL)
+    };
+    assert_eq!(admit(&image, &with_memory(200_712)).err(), None);
+    assert_eq!(
+        admit(&image, &with_memory(200_711)).err(),
+        Some(Refusal::Memory {
+            needs: 200_712,
+            has: 200_711
+        })
     );
 }

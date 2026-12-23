@@ -2,7 +2,7 @@
 //! map names each piece of the firmware by its symbol; the linked image says which of its sections the
 //! flash holds, and the chip's file where its RAM is and how much each part may take.
 use anyhow::{ensure, Context, Result};
-use object::{Object, ObjectSection, SectionFlags};
+use object::{Object, ObjectSection, ObjectSymbol, SectionFlags};
 use serde_json::{json, Value};
 use std::{collections::BTreeMap, fmt::Write as _};
 use trust_chips::{Part, RamRegion, Size};
@@ -71,6 +71,26 @@ fn sections(image: &[u8], ram: &[RamRegion]) -> Result<BTreeMap<String, Section>
     Ok(sections)
 }
 
+/// The first and the last address of the regions that a linker script sets aside for the stack and the heap, by
+/// their symbols.
+const REGIONS: [[&str; 2]; 2] = [["_stack_end", "_stack_start"], ["_heap_start", "_heap_end"]];
+
+/// The bytes of the regions that `symbols`, a linked image's, name and that none of its `sections` covers, each
+/// with its address and size: such a region counts by its section.
+fn regions(symbols: &BTreeMap<&str, u64>, sections: &[(u64, u64)]) -> u64 {
+    REGIONS
+        .iter()
+        .filter_map(|names| {
+            let [start, end] = names.map(|name| symbols.get(name).copied());
+            let region = start?..end?;
+            let covered = |&(address, bytes): &(u64, u64)| {
+                address < region.end && region.start < address + bytes
+            };
+            (!sections.iter().any(covered)).then(|| region.end.saturating_sub(region.start))
+        })
+        .sum()
+}
+
 /// A line of the map: a size, and what has it.
 #[derive(Debug, PartialEq, Eq)]
 enum Line<'m> {
@@ -115,7 +135,18 @@ impl Sizes {
     /// An image that does not read, a map of another link, and code of truST's or a chip maker's library
     /// that belongs to no part.
     pub(super) fn read(map: &str, image: &[u8], ram: &[RamRegion]) -> Result<Self> {
-        Self::count(map, &sections(image, ram)?)
+        let mut sizes = Self::count(map, &sections(image, ram)?)?;
+        let file = object::File::parse(image).context("decode firmware ELF")?;
+        let symbols = file
+            .symbols()
+            .filter_map(|symbol| Some((symbol.name().ok()?, symbol.address())))
+            .collect();
+        let sections: Vec<_> = super::elf::allocated_sections(image)?
+            .iter()
+            .map(|(_, address, bytes)| (*address, *bytes))
+            .collect();
+        sizes.memory.ram += regions(&symbols, &sections);
+        Ok(sizes)
     }
 
     fn count(map: &str, sections: &BTreeMap<String, Section>) -> Result<Self> {
@@ -170,7 +201,8 @@ impl Sizes {
                 bytes < section.bytes,
                 "the linker's map holds no piece of the section {name}: it is another link's"
             );
-            sizes.count_in(name, None, section.taken(bytes));
+            let set_aside = parts::is_set_aside(name, None);
+            sizes.count_in(set_aside, None, section.taken(bytes));
         }
         Ok(sizes)
     }
@@ -192,12 +224,13 @@ impl Sizes {
             format!("the pieces of the section {name} in the linker's map are larger than it is")
         })?;
         let part = parts::part_of(piece.object, piece.symbol)?;
-        self.count_in(name, Some(part), section.taken(piece.bytes));
+        let set_aside = parts::is_set_aside(name, piece.symbol);
+        self.count_in(set_aside, Some(part), section.taken(piece.bytes));
         Ok(())
     }
 
-    fn count_in(&mut self, section: &str, part: Option<Part>, taken: Taken) {
-        let counted = if parts::MEMORY.contains(&section) {
+    fn count_in(&mut self, set_aside: bool, part: Option<Part>, taken: Taken) {
+        let counted = if set_aside {
             &mut self.memory
         } else if taken == Taken::default() {
             return;

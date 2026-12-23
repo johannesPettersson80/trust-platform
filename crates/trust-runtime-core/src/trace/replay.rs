@@ -14,8 +14,8 @@ use crate::error::RuntimeError;
 use crate::io_address::IoAddress;
 use crate::native::fault_place::{recorded_library_fault, RaisedFault};
 use crate::native::image::{
-    EntryRecord, FileRecord, Image, ImageWriter, MemoryFigure, Record, RetainRecord, SectionId,
-    StmtRecord, Target, TaskRecord, TABLE_PREFIX_BYTES,
+    type_kind, EntryRecord, FileRecord, Image, ImageWriter, MemoryFigure, Record, RetainRecord,
+    SectionId, StmtRecord, Target, TaskRecord, TABLE_PREFIX_BYTES,
 };
 use crate::native::memory::{type_name, unaliased_type, Place, ProgramMemory};
 use crate::native::reflect::resolve_path;
@@ -265,6 +265,28 @@ pub fn part_place(
         Some(end) if end <= size => Ok((area, start as usize + offset as usize)),
         _ => Err(PartRefusal::PastEnd),
     }
+}
+
+/// Where the build whose image is `image` takes the `len` bytes that a link or library code wrote to
+/// the whole variable `path` of the type `traced_type` as they are (RU-60, "Each cycle"), so that a
+/// `NaN` and a text of any bytes come back: the area and the offset in it. `None` when the checked
+/// write converts the value instead: for a variable that the build lacks or declares with another
+/// type, and for the numbers of an enumeration or a subrange, whose names or bounds may have changed.
+#[must_use]
+pub fn whole_place(
+    image: &Image<'_>,
+    path: &str,
+    traced_type: &str,
+    len: usize,
+) -> Option<(u8, usize)> {
+    let located = resolve_path(image, path).ok()?;
+    let types = Types::of(image).ok()?;
+    let (_, declared) = types.resolved(located.type_index)?;
+    let numbers = types.innermost(located.type_index)?;
+    let as_it_is = !matches!(numbers.kind, type_kind::ENUM | type_kind::SUBRANGE);
+    (as_it_is && usize::try_from(declared.size) == Ok(len))
+        .then(|| part_place(image, path, traced_type, 0, len).ok())
+        .flatten()
 }
 
 /// A recorded value as a request gave it to the runtime: an integer or a bit string as the integer

@@ -191,9 +191,9 @@ fn the_crates_come_in_the_order_of_the_libraries_names_in_lower_case() {
     assert_eq!(names, ["Alpha", "beta", "Comm"]);
 }
 
-/// RU-90: the libraries come in the order of their names in lower case, so two whose names differ in case
-/// alone have none, and the build refuses them by name. Catches a program whose families run in an order
-/// that depends on which dependency was read first.
+/// RU-90, specification 14: the libraries come in the order of their names in lower case, so two whose names
+/// differ in case alone have none, and the build refuses them as two sources of one dependency. Catches a
+/// program whose families run in an order that depends on which dependency was read first.
 #[test]
 fn two_libraries_whose_names_differ_in_case_alone_are_refused() {
     let sdk = manifest(&format!("trust-plc = \"{}\"", series()));
@@ -218,11 +218,13 @@ fn two_libraries_whose_names_differ_in_case_alone_are_refused() {
     let message = read(&folder.join("line"))
         .expect_err("two libraries of one name")
         .to_string();
-    assert!(message.contains("differ in case alone"), "{message}");
-    assert!(
-        message.contains("COMM") && message.contains("Comm"),
-        "{message}"
+    let [comm, other] = ["comm", "other"].map(|name| folder.join(name).canonicalize().unwrap());
+    let refused = format!(
+        "dependency 'Comm' resolves to conflicting sources: {} and {}",
+        other.display(),
+        comm.display()
     );
+    assert_eq!(message, refused);
 }
 
 /// RU-90: a library's crate asks for a version of the SDK that this release meets, so that a patch

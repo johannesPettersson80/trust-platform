@@ -52,10 +52,11 @@ fn only_the_targets_inexact_functions_are_target_math() {
 #[test]
 fn a_cycle_through_rust_is_named_and_structured_texts_own_is_not() {
     // RU-18: a cycle through a Rust function is refused with its functions; a cycle of the
-    // generated code alone is Structured Text's bounded recursion (specification 44 §6.4). Catches
-    // a check that misses a function calling itself or two calling each other, that refuses
-    // Structured Text's recursion, or that takes a crate for the entry points because its name
-    // begins like theirs.
+    // generated code and of `recurse`, through which its calls of itself pass, is Structured Text's
+    // bounded recursion (specification 44 §6.4). Catches a check that misses a function calling
+    // itself or two calling each other, that refuses Structured Text's recursion, that takes a Rust
+    // function's for one because it counts its depth too, or that takes a crate for the entry
+    // points because its name begins like theirs.
     let found = rust_cycles(&graph(
         &[
             ("trust_entry_p0", "trust_entry_p0"),
@@ -65,10 +66,16 @@ fn a_cycle_through_rust_is_named_and_structured_texts_own_is_not() {
             ("d", "rules::pong"),
             ("e", "rules::leaf"),
             ("f", "trust_entry_rules::fib"),
+            ("g", "trust_plc_abi::module::recurse::<i32>"),
+            ("h", "rules::deep"),
+            ("i", "trust_plc_abi::module::recurse::<u8>"),
         ],
         &[
             (0, 1),
-            (1, 1),
+            (1, 7),
+            (7, 1),
+            (8, 9),
+            (9, 8),
             (0, 2),
             (2, 2),
             (0, 3),
@@ -87,6 +94,13 @@ fn a_cycle_through_rust_is_named_and_structured_texts_own_is_not() {
                 vec![]
             ),
             (vec!["trust_entry_rules::fib".to_string()], vec![]),
+            (
+                vec![
+                    "rules::deep".to_string(),
+                    "trust_plc_abi::module::recurse::<u8>".to_string()
+                ],
+                vec![]
+            ),
         ]
     );
 }

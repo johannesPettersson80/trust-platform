@@ -15,7 +15,7 @@ use super::tests::{
 };
 use super::*;
 use crate::fault::Misuse;
-use crate::native::image::{sample_with_library, Library};
+use crate::native::image::{sample_with_library, type_kind, Library, LibraryType};
 
 /// A call, and the misuse that it is: the function's place, the wrong argument, its value and the
 /// instance.
@@ -189,6 +189,73 @@ fn a_buffer_is_an_in_out_array_of_bytes_with_open_bounds() {
         let expected = misuse(3, 2, 3, Some(1));
         assert_eq!((answer, misused), (result::MISUSE, expected));
     }
+}
+
+/// The program of `tests` with members of an enumeration and of subranges: `Count` (4) is an
+/// `INT (-5..20)` by an alias's name, `Received` (2) an `ARRAY[0..0] OF ARRAY[0..1]` of it, and the
+/// logger's `Mode` (10) an enumeration of the numbers 0 and 7.
+fn bounded(library: &mut Library) {
+    blocks(library);
+    let first = TCP_CLIENT + u32::try_from(library.types.len()).unwrap();
+    let [level, alias, pair, pairs, mode] = [0, 1, 2, 3, 4].map(|place| first + place);
+    let values = ["Auto", "Manual"].map(|name| i64::from(library.strings.add(name)));
+    let ty = |kind, base, size, bounds| LibraryType {
+        kind,
+        base,
+        size,
+        bounds,
+        ..LibraryType::default()
+    };
+    library.types.extend([
+        ty(type_kind::SUBRANGE, type_kind::INT, 2, vec![(-5, 20)]),
+        ty(type_kind::ALIAS, level, 2, vec![]),
+        ty(type_kind::ARRAY, alias, 4, vec![(0, 1)]),
+        ty(type_kind::ARRAY, pair, 4, vec![(0, 0)]),
+        ty(type_kind::ENUM, 0, 2, vec![(values[0], 0), (values[1], 7)]),
+    ]);
+    for block in &mut library.types[..2] {
+        block.members[4].1 = alias;
+        block.members[2].1 = pairs;
+    }
+    library.types[1].members.insert(10, ("Mode", mode, 68, 0));
+}
+
+/// NX-25, NX-26 and specification 10 §2.4: a number that its member's type does not take, outside a
+/// subrange or not declared by an enumeration, is misuse of the bytes, argument 3, whose detail is the
+/// number; nothing is written or recorded. One that it takes is written, the bounds themselves
+/// included. Catches a value in the program that Structured Text can never store there, which a replay
+/// then refuses, a check of an array's first element only, and one that reads a negative number as a
+/// large one.
+#[test]
+fn a_number_that_the_members_type_does_not_take_is_misuse() {
+    let numbers = |numbers: [i16; 2]| {
+        let [first, second] = numbers.map(i16::to_le_bytes);
+        [first[0], first[1], second[0], second[1]]
+    };
+    let written = |member, bytes: &[u8]| {
+        let mut memory = Memory::new();
+        memory.image = sample_with_library(bounded, None);
+        let image = Image::parse(&memory.image).unwrap();
+        assert_eq!(image.check_tables(), Ok(()), "a kernel admits the image");
+        let before = memory.globals.clone();
+        let (_, misused, changes) = exchange(&mut memory, |api| api.write(1, member, Some(bytes)));
+        if misused.is_some() {
+            assert_eq!((&memory.globals, changes.len()), (&before, 0));
+        }
+        misused
+    };
+    let single = |number: i16| number.to_le_bytes();
+    for (member, taken, refused) in [(4, [-5, 20], [-6, 21]), (10, [0, 7], [-1, 3])] {
+        for number in taken {
+            assert_eq!(written(member, &single(number)), None, "{number}");
+        }
+        for number in refused {
+            let expected = misuse(2, 3, number.into(), Some(1));
+            assert_eq!(written(member, &single(number)), expected);
+        }
+    }
+    assert_eq!(written(2, &numbers([20, -5])), None);
+    assert_eq!(written(2, &numbers([20, 21])), misuse(2, 3, 21, Some(1)));
 }
 
 /// A part that calls `read` for an instance that its family does not have, and then ends with a fault

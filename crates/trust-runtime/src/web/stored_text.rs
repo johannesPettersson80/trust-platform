@@ -72,10 +72,11 @@ fn takes_gzip(headers: &[Header]) -> bool {
                 let (name, weight) = coding.split_once(';').unwrap_or((coding, "q=1"));
                 let weight = weight.trim().to_ascii_lowercase();
                 let weight = weight.strip_prefix("q=").map(str::parse::<f32>);
+                let takes = matches!(weight, Some(Ok(weight)) if weight > 0.0 && weight <= 1.0);
                 names
                     .iter()
                     .any(|wanted| name.trim().eq_ignore_ascii_case(wanted))
-                    .then(|| matches!(weight, Some(Ok(weight)) if weight > 0.0 && weight <= 1.0))
+                    .then_some(takes)
             })
     };
     named(&["gzip", "x-gzip"])

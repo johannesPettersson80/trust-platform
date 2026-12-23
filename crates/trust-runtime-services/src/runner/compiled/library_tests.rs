@@ -412,3 +412,15 @@ fn a_recording_keeps_the_library_codes_changes_and_the_fault_that_ended_its_last
     assert!(last.activations.is_empty(), "no task ran: {last:?}");
     assert_eq!((last.inputs.len(), last.outputs.len()), (0, 0));
 }
+
+/// §10.4: `status` counts the library area with the persistent block. The program's figure is 208 bytes, 120 of
+/// them areas; its family has 24 bytes of records, a queue of 24 and the kernel's 72, another 120. Catches a
+/// status that says a program needs less memory than its device keeps for it.
+#[test]
+fn the_status_counts_the_library_area() {
+    let bytes = image();
+    let (cycle, _) = cycle(&bytes);
+    let memory = cycle.program_memory().expect("the cycle knows its figure");
+    assert_eq!(memory.figure.persistent_block, 240);
+    assert_eq!(memory.bytes(), 328);
+}

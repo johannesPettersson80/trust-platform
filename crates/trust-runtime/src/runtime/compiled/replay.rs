@@ -13,15 +13,16 @@ use trust_runtime_core::native::fault_place::{
     fault_code_text, fault_place, library_fault_text, FaultPlace,
 };
 use trust_runtime_core::native::image::{Image, TaskRecord};
-use trust_runtime_core::native::memory::pou_symbol;
+use trust_runtime_core::native::memory::{enum_value, pou_symbol};
 use trust_runtime_core::native::variables::CompiledVariables;
 use trust_runtime_core::trace::replay::{
     as_requested, differing_outputs, located_address, located_bytes, located_value, names_variable,
-    part_place, path_value, recorded_image, replayed_fault, same_layout, task_names, PartRefusal,
-    RecordedMemory, ReplayedFault,
+    part_place, path_value, recorded_image, replayed_fault, same_layout, task_names, whole_place,
+    PartRefusal, RecordedMemory, ReplayedFault,
 };
 use trust_runtime_core::trace::{
-    decode, readings, Change, ChangeKind, Cycle, CycleFault, CycleFaultSite, IoArea, Located,
+    decode, readings, Change, ChangeKind, ChangeSource, Cycle, CycleFault, CycleFaultSite, IoArea,
+    Located,
 };
 use trust_runtime_core::value::{Duration, Value};
 use trust_runtime_services::method_call::{typed_call, ALLOWANCE};
@@ -202,7 +203,9 @@ impl CompiledRuntime {
     }
 
     /// Applies a change from outside as the runtime applied it before the recorded cycle (RU-60,
-    /// "Each cycle"): a variable's write through the checked write; a force set or released through
+    /// "Each cycle"): a variable's write through the checked write, and a link's or library code's as
+    /// the bytes that it wrote, when the build declares the variable with the recorded type
+    /// ([`whole_place`]); a force set or released through
     /// Live Values, which holds it from the cycle's start on; an address's write into the process
     /// image; a method call between the scans; a write of part of a variable as its bytes at their
     /// offset in it, the rest of it as it is, when the build declares the variable with the recorded
@@ -220,7 +223,21 @@ impl CompiledRuntime {
             format!("the build has no {what} {path}: its changes are skipped")
         };
         match &change.kind {
-            ChangeKind::VariableWrite { path, value, .. } => {
+            ChangeKind::VariableWrite {
+                path,
+                type_name,
+                value,
+            } => {
+                // A link's and library code's value comes back byte for byte where the build takes it so.
+                if change.source == ChangeSource::Link
+                    && let Some((area, at)) = whole_place(&image, path, type_name, value.len())
+                {
+                    let program = self.cycle.program_mut();
+                    if !CompiledVariables::write_area_bytes(program, area, at, value) {
+                        note_once(notes, &format!("the build refuses a write of {path}"));
+                    }
+                    return;
+                }
                 let Some(value) = self.requested(traced, path, value, notes) else {
                     return;
                 };
@@ -382,6 +399,14 @@ impl CompiledRuntime {
             );
             return None;
         };
+        // An enumeration's value is the build's value of that name, whose number may be another one, as an
+        // online change carries it (specification 44 §12.2).
+        if let Value::Enum(named) = &value
+            && let Some(declared) =
+                enum_value(&self.image.image(), named.type_name(), named.variant_name())
+        {
+            return Some(declared);
+        }
         Some(as_requested(value))
     }
 

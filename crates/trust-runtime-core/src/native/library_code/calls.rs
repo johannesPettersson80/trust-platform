@@ -15,7 +15,7 @@ use crate::native::image::{
     SYMBOL_INPUT, SYMBOL_IN_OUT,
 };
 use crate::native::memory::ProgramMemory;
-use crate::native::values::{u32_at, Types};
+use crate::native::values::{u32_at, undeclared_number, Types};
 use crate::sockets::buffer::{self, OutOfReach, IN_OUT_SIZE};
 use crate::trace::ChangeRef;
 
@@ -181,6 +181,16 @@ impl<'a, 'p> Calls<'a, 'p> {
         member().ok_or(wrong(2, number))
     }
 
+    /// Checks that the type of `member` takes each number in `bytes`, argument 3, as every write of a
+    /// subrange or an enumeration is checked before it changes anything (specification 10 §2.4).
+    fn takes(&mut self, member: &Member, bytes: &[u8]) -> Result<(), Wrong> {
+        let image = self.program()?.memory.image();
+        let refused = Types::of(&image)
+            .ok()
+            .and_then(|types| undeclared_number(&types, member.detail.type_index, bytes));
+        refused.map_or(Ok(()), |value| Err(Wrong { argument: 3, value }))
+    }
+
     /// The variable that the in-out member `member` names, when its reference passes the checks of a
     /// dereference (NX-26).
     fn named(&self, member: &Member) -> Result<buffer::Buffer, OutOfReach> {
@@ -244,6 +254,7 @@ impl LibrarySink for Calls<'_, '_> {
             if bytes.len() != found.size as usize {
                 return Err(wrong_length(4, bytes));
             }
+            calls.takes(&found, bytes)?;
             let Program {
                 memory,
                 names,

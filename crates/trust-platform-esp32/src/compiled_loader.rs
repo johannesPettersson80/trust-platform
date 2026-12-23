@@ -364,9 +364,12 @@ where
         .map_err(|refusal| format!("the change cannot be loaded: {refusal}"))?;
         platform.feed();
         let figure = admitted.memory_figure();
-        if let Some(refusal) = budget.held_figure_refusal(
-            usize::try_from(figure.total.saturating_sub(figure.stack)).unwrap_or(usize::MAX),
-        ) {
+        // The admission has computed the library area, so its size is known here.
+        let library = admitted.library_area().map_or(u64::MAX, u64::from);
+        let held = (figure.total.saturating_sub(figure.stack)).saturating_add(library);
+        if let Some(refusal) =
+            budget.held_figure_refusal(usize::try_from(held).unwrap_or(usize::MAX))
+        {
             return Err(refusal);
         }
         let (bindings, names) = io_bindings(&admitted)

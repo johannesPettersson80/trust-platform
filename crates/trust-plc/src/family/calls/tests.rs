@@ -306,17 +306,13 @@ fn a_call_asks_for_the_operations_next_call() {
     assert_eq!(left(&scene), (i64::MAX, 0, 1));
 }
 
-/// NX-28: a record's form is 1 for a link's state, 2 for an event and 3 for a link's removal, of an
-/// instance or, with `0xFFFF_FFFF`, of the family. A handle to close is form 4, its number in 4 bytes,
-/// and the family's. Bytes go to a buffer from their offset.
+/// NX-28: a handle to close is a record of form 4, its number in 4 bytes, and the family's, which
+/// `0xFFFF_FFFF` stands for. Bytes go to a buffer from their offset.
 #[test]
-fn records_handles_and_bytes_reach_the_kernel() {
+fn handles_and_bytes_reach_the_kernel() {
     let mut scene = Scene::new(part::EXCHANGE, 0, &KINDS);
     exchange(&mut scene, |cx| {
         let id = numbered(2, cx);
-        cx.stage(Some(id), Form::LinkState, &[1])?;
-        cx.stage(None, Form::Event, &[2, 3])?;
-        cx.stage(Some(id), Form::LinkRemoval, &[])?;
         let buffer = cx.buffer(id, Client::RX)?.unwrap();
         assert_eq!(buffer.len(), 12);
         cx.buffer_read(&buffer, 4, &mut [0; 3])?;
@@ -332,9 +328,6 @@ fn records_handles_and_bytes_reach_the_kernel() {
     assert_eq!(
         scene.notes.calls,
         [
-            "stage 2 1 [1]",
-            "stage 4294967295 2 [2, 3]",
-            "stage 2 3 []",
             "buffer 2 10",
             "buffer_read 10 4 3",
             "buffer_write 10 5 [6, 7]",

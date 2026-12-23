@@ -55,8 +55,9 @@ END_CONFIGURATION
 /// RU-60 and RC-50: worked by hand, the exchange of the first cycle sees no block active and no buffer
 /// connected, which gives `level` 0. From the second on the count goes up by one, and the text's last
 /// letter `e` is 101: with the factor 10, `level` is 111, 121 and 131. The recorder waits between its
-/// cycles, while the library's operation runs every millisecond; the replay does not, so that only the
-/// trace can give it the recorded number of these calls. A program with the factor 20 differs first in
+/// cycles, while the library's operation runs every millisecond, and longer each time on a computer that
+/// is too busy for it; the replay does not wait, so that only the trace can give it the recorded number
+/// of these calls. A program with the factor 20 differs first in
 /// the second cycle, with 121, and in the two after it. Catches a replay in which the blocks stay empty,
 /// one that runs the library's code beside the trace, and a change of a buffer that nobody recorded.
 #[test]
@@ -65,15 +66,21 @@ fn a_trace_replays_what_a_librarys_code_wrote_without_running_it() {
         return;
     }
     let same_build = project(10);
-    let mut recorder = Simulator::start(&same_build);
-    let started = recorder.request(1, "trace.record", json!({"cycles": 4}));
-    for cycle in 0..4 {
-        std::thread::sleep(Duration::from_millis(30));
-        recorder.advance(2 + cycle, 1);
-    }
-    assert_eq!(recorder.read(6, "level"), json!(131));
-    let calls = recorder.read(7, "P1.First.Timed");
-    assert!(calls.as_u64() >= Some(5), "{calls}");
+    let recorded = |pause: u64| {
+        let mut recorder = Simulator::start(&same_build);
+        let started = recorder.request(1, "trace.record", json!({"cycles": 4}));
+        for cycle in 0..4 {
+            std::thread::sleep(Duration::from_millis(pause));
+            recorder.advance(2 + cycle, 1);
+        }
+        assert_eq!(recorder.read(6, "level"), json!(131));
+        let calls = recorder.read(7, "P1.First.Timed");
+        (calls.as_u64() >= Some(5)).then_some((recorder, started, calls))
+    };
+    let mut pauses = [30, 100, 300, 1_000, 3_000].into_iter();
+    let (mut recorder, started, calls) = pauses
+        .find_map(recorded)
+        .expect("the operation runs between the cycles");
     let (_, file) = recorder.trace(10, started["trace"].as_u64().expect("a recording's id"));
 
     let mut same = Simulator::start(&same_build);
