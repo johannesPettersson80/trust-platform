@@ -2418,6 +2418,9 @@ is exactly when someone needs to find it.
     of the runner's loop does it, whether or not a scan is due (specification 34,
     SERVICE-07).
 
+  A device whose link the program switched off gets no outputs (specification 42
+  §4 item 6) and so no blink.
+
   The first of those points after the request turns the output on and starts the
   count of 250 ms; each later point changes the output when a 250 ms edge has
   passed, and at most once. With a cycle interval of 250 ms or less every edge
@@ -2633,7 +2636,9 @@ Overrun policy (default): if a periodic task misses its deadline, the missed act
   runtime restores the last physically committed output image before applying
   configured safe values. A partial safe-state map overrides only its named
   addresses; every unconfigured output therefore retains its last committed
-  value and cannot leak the failed scan's pending value.
+  value and cannot leak the failed scan's pending value. A device whose link the
+  program switched off keeps the values that its driver took last
+  (specification 42 §4 item 6).
 - Each `[[io.safe_state]]` entry names one output: its `address` is in the
   output area, `%Q`, and is no wildcard (IEC 61131-3 Ed.3 §6.5.5.1, Table 16,
   location prefix `Q`). Loading `io.toml` refuses any other entry, naming its
@@ -3363,7 +3368,8 @@ complete commit succeeds.
 The replacement installs the next generation of the running program's lineage, so
 a reference or an instance identity taken before it is refused as stale after it
 (specification 34 §11.3, UPDATE-04), and it carries the process images and the
-logical time.
+logical time. The drivers' images get no shorter, and an output that the candidate
+no longer has keeps its level (specification 44 §12.2).
 
 The candidate's variables take the values that the running program holds in
 memory at the boundary, on every runtime, retained or not, as CODESYS and

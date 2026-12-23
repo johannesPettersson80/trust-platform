@@ -45,7 +45,7 @@ fn a_connection_gives_the_address_it_reached_how_long_it_is_open_and_its_bytes()
     };
     let now = 1_000 + 7_980_000 + 59_999;
     assert_eq!(
-        history.detail(LinkState::Connected, now, carried, None),
+        history.detail(LinkState::Connected, now, carried, None, 0),
         "10.0.0.5:44818, open 2 h 13 min, 1.2 MB in, 380 kB out"
     );
 }
@@ -60,7 +60,7 @@ fn a_failing_block_gives_its_attempts_and_when_the_next_comes() {
     for attempt in 1..=37 {
         history.note(&refused(), attempt * 4_000, utc(attempt * 4_000));
     }
-    let detail = |now| history.detail(LinkState::Failed, now, Carried::default(), Some(152_000));
+    let detail = |now| history.detail(LinkState::Failed, now, Carried::default(), Some(152_000), 0);
     assert_eq!(detail(148_000), "plc.local:44818, attempt 37, next in 4 s");
     assert_eq!(detail(148_001), "plc.local:44818, attempt 37, next in 4 s");
     assert_eq!(detail(151_001), "plc.local:44818, attempt 37, next in 1 s");
@@ -86,14 +86,45 @@ fn after_a_lost_connection_the_attempts_count_anew_from_the_first_that_fails() {
         utc(50_000),
     );
     assert_eq!(
-        history.detail(LinkState::Failed, 50_000, Carried::default(), Some(55_000)),
+        history.detail(
+            LinkState::Failed,
+            50_000,
+            Carried::default(),
+            Some(55_000),
+            0
+        ),
         "plc.local:44818, next in 5 s"
     );
     history.note(&refused(), 55_000, utc(55_000));
     assert_eq!(
-        history.detail(LinkState::Failed, 55_000, Carried::default(), Some(60_000)),
+        history.detail(
+            LinkState::Failed,
+            55_000,
+            Carried::default(),
+            Some(60_000),
+            0
+        ),
         "plc.local:44818, attempt 1, next in 5 s"
     );
+}
+
+/// §4 item 3 and §9 (checklist G878): the next attempt, due at 55 s, waits for the program to take the 1,234
+/// bytes that the lost connection left. Catches a link that says `trying again` while nothing is tried,
+/// which hides that the program does not take its bytes, one that says so before the attempt is due, and one
+/// that goes on saying so once the bytes are taken.
+#[test]
+fn an_attempt_that_waits_for_the_program_says_what_waits() {
+    let history = enabled();
+    let detail = |now, left| {
+        let quiet = Carried::default();
+        history.detail(LinkState::Failed, now, quiet, Some(55_000), left)
+    };
+    assert_eq!(detail(50_000, 1_234), "plc.local:44818, next in 5 s");
+    assert_eq!(
+        detail(55_000, 1_234),
+        "plc.local:44818, 1.2 kB of the last connection wait for the program"
+    );
+    assert_eq!(detail(55_000, 0), "plc.local:44818, trying again");
 }
 
 /// Catches a connecting block without the address it tries, the old address kept after `Host`
@@ -102,17 +133,17 @@ fn after_a_lost_connection_the_attempts_count_anew_from_the_first_that_fails() {
 fn a_connecting_block_gives_its_address_and_a_switched_off_one_nothing() {
     let mut history = enabled();
     assert_eq!(
-        history.detail(LinkState::Connecting, 10, Carried::default(), None),
+        history.detail(LinkState::Connecting, 10, Carried::default(), None, 0),
         "plc.local:44818"
     );
     history.order(&connect("10.0.0.6"), 20, utc(20), Carried::default());
     assert_eq!(
-        history.detail(LinkState::Connecting, 20, Carried::default(), None),
+        history.detail(LinkState::Connecting, 20, Carried::default(), None, 0),
         "10.0.0.6:44818"
     );
     history.order(&Order::Close, 30, utc(30), Carried::default());
     assert_eq!(
-        history.detail(LinkState::Disabled, 30, Carried::default(), None),
+        history.detail(LinkState::Disabled, 30, Carried::default(), None, 0),
         ""
     );
 }

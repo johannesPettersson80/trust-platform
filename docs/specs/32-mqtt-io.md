@@ -240,8 +240,11 @@ bytes that the drivers exchange ([44-native-execution.md](44-native-execution.md
 startup adapter allocates deterministic non-overlapping process-image storage
 after the declared image, for the outputs also after every output that
 `[[io.safe_state]]` names, since a stop or a fault writes those whether the program
-declares them or not. A second `mqtt` driver's storage lies after the first
-one's, so the tags of two brokers never share a byte either. The drivers with
+declares them or not, and after an online change also after the image that the
+drivers had before it, which gets no shorter
+([44-native-execution.md](44-native-execution.md) §12.2). A second `mqtt` driver's
+storage lies after the first one's, so the tags of two brokers never share a byte
+either. The drivers with
 mappings alone read and drive that storage: every other driver of the project,
 such as a Modbus/TCP block, a raw topic or `loopback`, gets the program's own
 image, as without the mappings. The complete mapping set and any image growth are

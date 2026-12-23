@@ -551,8 +551,10 @@ function-block methods and resolves the self-calls against them. The textual
 file grammar accepts `METHOD ... END_METHOD` declarations inside the program
 body — like `ACTION ... END_ACTION`, at any position between the var sections
 and `END_PROGRAM` — with access modifiers, return type, and var sections per
-the §7 method grammar. `PROPERTY` declarations remain rejected in program
-bodies. The runtime build compiles a program's method as a function on the
+the §7 method grammar. A `PRIVATE` or a `PROTECTED` method of a program is
+called in the program alone, by its body, its actions and its methods; one
+without an access specifier is `PUBLIC`. `PROPERTY` declarations remain rejected
+in program bodies. The runtime build compiles a program's method as a function on the
 variables of the program instance it is called on: a bare-name call in the
 program's body runs it on the instance that runs the body, and
 `ProgramName.method_name(...)` on the program instance of that name, which

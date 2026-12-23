@@ -336,6 +336,21 @@ impl Shared {
         }
     }
 
+    /// Ends once the block has taken the last bytes of the connection that ended, or once the scan
+    /// closed the connection: only then does another begin (§4 item 3).
+    async fn emptied(&self) {
+        loop {
+            {
+                let state = self.lock();
+                if state.closing || state.incoming.is_empty() {
+                    return;
+                }
+            }
+            // A wake between the read and this wait is kept for it (`Notify::notify_one`).
+            self.wake.notified().await;
+        }
+    }
+
     /// Waits until what the connection did since the scan last took it has room for more
     /// ([`State::waiting_full`]): true, or false once the scan closed the connection.
     async fn room(&self) -> bool {
@@ -553,6 +568,28 @@ impl Connection {
         self.shared.wake.notify_one();
         count
     }
+
+    /// How many bytes of the connection that ended the block has not taken, for which the next one
+    /// waits (§4 item 3); 0 while a connection is open.
+    pub(super) fn left(&self) -> usize {
+        let state = self.shared.lock();
+        if state.open {
+            0
+        } else {
+            state.incoming.len()
+        }
+    }
+
+    /// Drops the bytes of the connection that ended, as the block's `RxBuffer` is out of reach: the
+    /// next one does not wait for a block that takes none (§4 item 5).
+    pub(super) fn drop_left(&self) {
+        let mut state = self.shared.lock();
+        if !state.open {
+            state.incoming.clear();
+            drop(state);
+            self.shared.wake.notify_one();
+        }
+    }
 }
 
 impl Drop for Connection {
@@ -608,6 +645,7 @@ async fn run(shared: Arc<Shared>, host: String, port: u16, allow: Arc<AllowList>
             () = shared.closed() => return,
             () = tokio::time::sleep_until(Instant::from_std(next)) => {}
         }
+        shared.emptied().await;
     }
 }
 
@@ -762,9 +800,9 @@ struct Begun<'a> {
 }
 
 /// Begins the connection `stream`, which reached `peer`, for the block of `shared`: the block shows
-/// it open at once, and the bytes of its last connection that the program has not taken are
-/// dropped (§4 item 3). A client's connection comes with the `attempt` that opened it. None when
-/// the scan closed the block.
+/// it open at once, and has taken the last bytes of the one before ([`Shared::emptied`]), as a write
+/// never gives the bytes of two connections (§4 item 3). A client's connection comes with the
+/// `attempt` that opened it. None when the scan closed the block.
 fn begin<'a>(
     shared: &Shared,
     stream: TcpStream,
@@ -785,9 +823,6 @@ fn begin<'a>(
         return None;
     }
     state.open = true;
-    // A write never gives the bytes of two connections: those of the last one that the block has
-    // not taken are dropped (§4 item 3).
-    state.incoming.clear();
     state.carried = Carried::default();
     shared.opened(&mut state, Event::Connected(ends));
     drop(state);

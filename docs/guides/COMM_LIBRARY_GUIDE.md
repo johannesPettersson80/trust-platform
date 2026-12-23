@@ -217,6 +217,9 @@ How the block works:
   because it tries again itself, so on Windows a `Timeout` shorter than that gives `NoAnswer`.
 - `Received` counts the bytes of the latest write only, so a program that keeps them copies them
   before the next scan. A message longer than `RxBuffer` arrives over several scans.
+- A connection that ends keeps the bytes that the program has not received, and the block connects
+  again only once the program has the last of them. The link's `Detail` says so when that takes
+  longer than `RetryTime`: `10.0.1.7:4001, 120 B of the last connection wait for the program`.
 - One send at a time: a rising edge of `Send` while `Busy` fails with `SendBusy`.
 - The end of a connection shows before the next one, even when the block has connected again by the
   next scan: `Connected` is FALSE for at least one scan, with the cause in `ErrorID`. So a program
@@ -478,6 +481,11 @@ How the block works:
   the runtime listens once and gives each new client to the first block, in the program's order,
   that has none, so three blocks serve three clients at once. A client that finds every block
   busy is closed at once, and the first block's link records it as `turned_away`.
+- A device may open a connection for each telegram, send it and close, as many scanners and scales
+  do. The program receives every telegram, however soon the device is back: while the block has yet
+  to take the last bytes of one connection, the next one waits, connected. So a program that stops
+  calling its server, or takes few bytes a scan, makes the next client wait, which the link's
+  `Detail` says.
 - A client that closes its connection, or whose connection is lost, frees the block for the
   next. `Error` then says how the connection ended, `ClosedByPeer`, `ConnectionLost` or
   `PeerSilent`, with the client's address and port, until the next client connects or a send is

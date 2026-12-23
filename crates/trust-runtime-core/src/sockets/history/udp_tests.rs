@@ -181,7 +181,7 @@ fn a_dropped_datagram_is_counted_and_turned_away() {
 fn a_sockets_detail_says_where_it_receives() {
     let mut history = switched_on("", 0, 0);
     assert_eq!(
-        history.detail(LinkState::Connecting, 0, Carried::default(), None),
+        history.detail(LinkState::Connecting, 0, Carried::default(), None, 0),
         "every interface, port 0"
     );
     history.note(&Event::Opened(CHOSEN), 0, utc(0));
@@ -190,7 +190,7 @@ fn a_sockets_detail_says_where_it_receives() {
         bytes_out: 40,
     };
     assert_eq!(
-        history.detail(LinkState::Connected, 5_000, carried, None),
+        history.detail(LinkState::Connected, 5_000, carried, None, 0),
         "every interface, port 50312, open 5 s, 120 B in, 40 B out"
     );
     let ends = Ends {
@@ -199,19 +199,19 @@ fn a_sockets_detail_says_where_it_receives() {
     };
     history.dropped(ends, 5_000, utc(5_000));
     assert_eq!(
-        history.detail(LinkState::Connected, 5_000, carried, None),
+        history.detail(LinkState::Connected, 5_000, carried, None, 0),
         "every interface, port 50312, open 5 s, 120 B in, 40 B out, 1 datagram dropped"
     );
     history.dropped(ends, 5_000, utc(5_000));
     history.dropped(ends, 5_000, utc(5_000));
     assert_eq!(
-        history.detail(LinkState::Connected, 5_000, carried, None),
+        history.detail(LinkState::Connected, 5_000, carried, None, 0),
         "every interface, port 50312, open 5 s, 120 B in, 40 B out, 3 datagrams dropped"
     );
     let mut failing = switched_on("192.168.10.5", 5005, 0);
     failing.note(&Event::Failed(Failure::port_in_use(5005)), 0, utc(0));
     assert_eq!(
-        failing.detail(LinkState::Failed, 1_000, Carried::default(), Some(5_000)),
+        failing.detail(LinkState::Failed, 1_000, Carried::default(), Some(5_000), 0),
         "192.168.10.5, port 5005, attempt 1, next in 4 s"
     );
 }

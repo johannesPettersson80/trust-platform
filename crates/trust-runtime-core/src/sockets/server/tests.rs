@@ -2,6 +2,7 @@
 //! for blocks `A`, `B` and `C` that the walk meets in that order. Each test names the wrong
 //! behaviour it catches.
 
+use super::NewClient::{Served, TurnedAway, Waits};
 use super::*;
 
 const FIVE_SECONDS: Duration = Duration::from_secs(5);
@@ -19,18 +20,46 @@ fn port(blocks: &[&'static str]) -> Port<&'static str> {
 #[test]
 fn a_client_goes_to_the_first_block_in_the_walk_that_has_none() {
     let mut port = port(&["A", "B", "C"]);
-    assert_eq!(port.hand_over(), Some(&"A"));
-    assert_eq!(port.hand_over(), Some(&"B"));
+    assert_eq!(port.hand_over(), Served(&"A"));
+    assert_eq!(port.hand_over(), Served(&"B"));
     port.free(&"A");
     assert_eq!(
         port.hand_over(),
-        Some(&"A"),
+        Served(&"A"),
         "A is free again, and before C"
     );
-    assert_eq!(port.hand_over(), Some(&"C"));
-    assert_eq!(port.hand_over(), None, "every block serves a client");
+    assert_eq!(port.hand_over(), Served(&"C"));
+    assert_eq!(port.hand_over(), TurnedAway, "every block serves a client");
     port.free(&"B");
-    assert_eq!(port.hand_over(), Some(&"B"));
+    assert_eq!(port.hand_over(), Served(&"B"));
+}
+
+/// §5 item 1 (checklist G878): a client that finds no free block waits for one whose client has left, until
+/// the block has taken the last of its bytes, and is turned away only while every block's client is
+/// connected. Worked by hand: with A's client gone, a new client goes to C, which is free; the next waits,
+/// also after the blocks are set again, gets A once it is free, and the one after it is turned away. A
+/// block whose client leaves and which then goes off the port holds up nobody. Catches the next client
+/// turned away, or given to the block at once, so that the last bytes of the one before are lost, and a
+/// client that waits beside a free block or for one that is gone.
+#[test]
+fn a_client_waits_for_a_block_whose_client_has_left_unless_another_is_free() {
+    let all = ["A", "B", "C"].map(|block| (block, FIVE_SECONDS, false));
+    let mut port = port(&["A", "B", "C"]);
+    assert_eq!(port.hand_over(), Served(&"A"));
+    assert_eq!(port.hand_over(), Served(&"B"));
+    assert!(port.left(&"A"));
+    assert_eq!(port.hand_over(), Served(&"C"));
+    assert_eq!(port.hand_over(), Waits);
+    port.set(all);
+    assert_eq!(port.hand_over(), Waits);
+    port.free(&"A");
+    assert_eq!(port.hand_over(), Served(&"A"));
+    assert_eq!(port.hand_over(), TurnedAway);
+
+    assert!(port.left(&"A"));
+    assert_eq!(port.hand_over(), Waits);
+    port.set([("B", FIVE_SECONDS, false), ("C", FIVE_SECONDS, false)]);
+    assert_eq!(port.hand_over(), TurnedAway);
 }
 
 /// Catches a port that forgets its clients when the blocks enabled on it change, so that a block
@@ -39,22 +68,26 @@ fn a_client_goes_to_the_first_block_in_the_walk_that_has_none() {
 #[test]
 fn a_block_that_stays_keeps_its_client_and_one_that_left_has_none() {
     let mut port = port(&["A", "B"]);
-    assert_eq!(port.hand_over(), Some(&"A"));
+    assert_eq!(port.hand_over(), Served(&"A"));
     port.set([
         ("B", FIVE_SECONDS, false),
         ("A", FIVE_SECONDS, false),
         ("C", FIVE_SECONDS, false),
     ]);
-    assert_eq!(port.hand_over(), Some(&"B"));
-    assert_eq!(port.hand_over(), Some(&"C"));
-    assert_eq!(port.hand_over(), None, "A still serves its client");
+    assert_eq!(port.hand_over(), Served(&"B"));
+    assert_eq!(port.hand_over(), Served(&"C"));
+    assert_eq!(port.hand_over(), TurnedAway, "A still serves its client");
     port.set([("B", FIVE_SECONDS, false), ("C", FIVE_SECONDS, false)]);
     port.set([
         ("A", FIVE_SECONDS, false),
         ("B", FIVE_SECONDS, false),
         ("C", FIVE_SECONDS, false),
     ]);
-    assert_eq!(port.hand_over(), Some(&"A"), "A came back without a client");
+    assert_eq!(
+        port.hand_over(),
+        Served(&"A"),
+        "A came back without a client"
+    );
 }
 
 /// Catches the clients a port turns away recorded by the block that served last, by a block that
@@ -124,19 +157,20 @@ fn a_block_that_serves_one_client_only_does_not_take_a_second() {
         ("B", FIVE_SECONDS, true),
         ("C", FIVE_SECONDS, true),
     ]);
-    assert_eq!(port.hand_over(), Some(&"A"));
+    assert_eq!(port.hand_over(), Served(&"A"));
+    assert!(!port.left(&"A"));
     port.free(&"A");
     assert_eq!(
         port.hand_over(),
-        Some(&"B"),
+        Served(&"B"),
         "A keeps its client's place though the client is gone"
     );
     port.free(&"B");
-    assert_eq!(port.hand_over(), Some(&"C"));
-    port.free(&"C");
+    assert_eq!(port.hand_over(), Served(&"C"));
+    assert!(!port.left(&"C"));
     assert_eq!(
         port.hand_over(),
-        None,
+        TurnedAway,
         "no block is free: the client is turned away"
     );
 }
@@ -149,11 +183,15 @@ fn a_block_that_serves_one_client_only_does_not_take_a_second() {
 fn a_block_that_serves_one_client_only_has_none_once_it_left_the_port_and_came_back() {
     let mut port = Port::default();
     port.set([("A", FIVE_SECONDS, true), ("B", FIVE_SECONDS, true)]);
-    assert_eq!(port.hand_over(), Some(&"A"));
+    assert_eq!(port.hand_over(), Served(&"A"));
     port.free(&"A");
     port.set([("B", FIVE_SECONDS, true)]);
     port.set([("A", FIVE_SECONDS, true), ("B", FIVE_SECONDS, true)]);
-    assert_eq!(port.hand_over(), Some(&"A"), "A came back without a client");
+    assert_eq!(
+        port.hand_over(),
+        Served(&"A"),
+        "A came back without a client"
+    );
 }
 
 /// Specification 49 §5 item 2 and §14 item 8: next to a block that serves one client only, a block
@@ -163,18 +201,18 @@ fn a_block_that_serves_one_client_only_has_none_once_it_left_the_port_and_came_b
 fn a_block_that_serves_one_client_after_another_stays_free_next_to_one_that_serves_one_only() {
     let mut port = Port::default();
     port.set([("A", FIVE_SECONDS, false), ("B", FIVE_SECONDS, true)]);
-    assert_eq!(port.hand_over(), Some(&"A"));
-    assert_eq!(port.hand_over(), Some(&"B"));
+    assert_eq!(port.hand_over(), Served(&"A"));
+    assert_eq!(port.hand_over(), Served(&"B"));
     port.free(&"A");
     port.free(&"B");
     assert_eq!(
         port.hand_over(),
-        Some(&"A"),
+        Served(&"A"),
         "A, which serves one client after another, is free again"
     );
     assert_eq!(
         port.hand_over(),
-        None,
+        TurnedAway,
         "B keeps its client's place, so no block is free"
     );
 }
@@ -195,19 +233,19 @@ fn a_block_that_has_had_its_one_client_follows_its_port_no_further() {
     let mut port = Port::default();
     port.set(all);
     assert_eq!(followers(&port), ["A", "B", "C"], "each waits for a client");
-    assert_eq!(port.hand_over(), Some(&"A"));
+    assert_eq!(port.hand_over(), Served(&"A"));
     assert_eq!(followers(&port), ["B", "C"], "A is its client's socket");
-    assert!(!port.free(&"A"), "A follows the port no further");
+    assert!(!port.left(&"A"), "A follows the port no further");
     port.set(all);
     assert_eq!(followers(&port), ["B", "C"], "A had its client before");
-    assert_eq!(port.hand_over(), Some(&"B"));
-    assert_eq!(port.hand_over(), Some(&"C"));
+    assert_eq!(port.hand_over(), Served(&"B"));
+    assert_eq!(port.hand_over(), Served(&"C"));
     assert_eq!(followers(&port), ["C"]);
-    assert!(port.free(&"C"), "C is free for the next client");
+    assert!(port.left(&"C"), "C follows the port for the next client");
     assert_eq!(port.blocks().copied().collect::<Vec<_>>(), ["A", "B", "C"]);
 
     port.set([("B", FIVE_SECONDS, true), ("C", FIVE_SECONDS, false)]);
-    assert!(!port.free(&"A"), "A is not on the port");
+    assert!(!port.left(&"A"), "A is not on the port");
     port.set(all);
     assert_eq!(followers(&port), ["A", "C"], "A came back and waits again");
 }
@@ -220,11 +258,12 @@ fn a_block_that_has_had_its_one_client_follows_its_port_no_further() {
 fn a_block_that_becomes_the_programs_own_serves_the_next_client() {
     let mut port = Port::default();
     port.set([("A", FIVE_SECONDS, true), ("B", FIVE_SECONDS, true)]);
-    assert_eq!(port.hand_over(), Some(&"A"));
-    assert_eq!(port.hand_over(), Some(&"B"));
+    assert_eq!(port.hand_over(), Served(&"A"));
+    assert_eq!(port.hand_over(), Served(&"B"));
     port.free(&"A");
     port.set([("A", FIVE_SECONDS, false), ("B", FIVE_SECONDS, false)]);
-    assert_eq!(port.hand_over(), Some(&"A"));
-    assert!(port.free(&"B"));
-    assert_eq!(port.hand_over(), Some(&"B"));
+    assert_eq!(port.hand_over(), Served(&"A"));
+    assert!(port.left(&"B"));
+    port.free(&"B");
+    assert_eq!(port.hand_over(), Served(&"B"));
 }

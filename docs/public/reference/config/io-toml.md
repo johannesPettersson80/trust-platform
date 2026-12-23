@@ -312,7 +312,9 @@ every driver; an output without an entry keeps the last value the program wrote,
 and without any entry a stop or a fault writes nothing. A driver that sends its
 outputs at periods of its own, the `can` driver, sends all of them at once and
 then keeps sending them at their periods while the runtime stays stopped or
-faulted.
+faulted. A device whose link the program switched off (`Enable` FALSE at its
+`Comm.Link`) gets the outputs that it took last with these values over them, not
+those that the program set while the link was off.
 
 ## Validation Rules
 

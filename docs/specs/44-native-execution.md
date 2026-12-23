@@ -3066,6 +3066,14 @@ The rules are those of specification 11 §6.7.1, applied to the areas:
   `%M` from their images and writes those bound to `%Q` and `%M` into theirs (specification 11
   §6.4), and the change publishes each variable located at `%M` into the marker image before the
   first scan (specification 11 §6.7.1), so the variable, not the carried image, decides a marker.
+- **The drivers' images** of the inputs and the outputs get no shorter: they keep the bytes that the
+  running program's have past the end of the new program's. A driver of `io.toml` and a line of a chip
+  that is configured for such a byte so goes on, and an output that the new program no longer has keeps
+  its level there, as it does within the bytes that both programs have, until a safe state names it
+  (specification 11 §6.6) or the program is started anew. (Until 23 December 2026, checklist G891, the
+  images were as long as the new program's: a change that removed the last input or output of a project
+  with GPIO, EtherCAT or a chip's lines faulted at its first scan, and a safe state switched such an
+  output off without naming it.)
 - **The variables** are carried by name, names compared without regard to case: each global of the
   new program (a symbol without a parent in the globals or retain area) from the running program's
   global of the same name, and each variable of a program instance (a symbol whose parent is a

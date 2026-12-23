@@ -119,6 +119,13 @@ The Comm library (`libraries/comm`) holds the block:
    writes that driver, from the next scan on: the program keeps the last input values, the device
    the last outputs. The link reads `Disabled` and raises no alarm. ADS and OPC UA client
    connections are switched in their configuration; `Enable` does not reach them.
+   A stop or a fault still gives the device its safe state (specification 11 §6.6): the outputs that
+   the driver took last, with the values of `[[io.safe_state]]` over them. An output that the safe
+   state does not name keeps the level that the device has, whatever the program gave it while the link
+   was off; one that the driver never took is FALSE, or 0. `identify` leaves the device alone
+   (specification 11, "Identify"). (Until 23 December 2026, checklist G888, the device got the program's
+   present outputs then: a program that had started a pump behind a link that was off started it at the
+   stop.)
 7. **Testing a link:** on a rising edge of `Test`, the runtime reads the driver once into a spare
    image, which the process image does not take, and writes the outcome to `TestResult`. A
    client connection is not tested this way, nor is a TCP or UDP block (specification 49 §9);

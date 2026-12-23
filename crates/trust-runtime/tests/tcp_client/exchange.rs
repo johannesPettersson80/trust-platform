@@ -4,10 +4,11 @@
 use std::io::{Read, Write};
 use std::net::TcpListener;
 use std::sync::mpsc;
+use std::thread;
 use std::time::Duration;
 
 use smol_str::SmolStr;
-use trust_runtime::value::Value;
+use trust_runtime::value::{Duration as PlcTime, Value};
 
 use super::{echo, entry, hold, Plc, Server};
 
@@ -57,6 +58,93 @@ fn a_block_not_called_keeps_its_bytes_and_a_4_byte_buffer_takes_10_as_4_4_and_2(
     assert_eq!(bytes, [1, 2, 3, 4, 5, 6, 7, 8, 9, 10]);
     assert_eq!(counts, [4, 4, 2]);
     assert_eq!(server.connections(), 1, "the same connection");
+}
+
+/// §4 item 3 (checklist G878), worked by hand: the server sends ten bytes to each connection, the tens being
+/// the connection's number, and closes it at once. The block's buffer takes 4, `RetryTime` is 100 ms, and
+/// the program runs every 150 ms, so an attempt is due before each write. Each connection's ten bytes come
+/// in writes of 4, 4 and 2, and the next begins only then. Catches a connection that begins while bytes of the
+/// last one wait, which dropped them without a word.
+#[test]
+fn a_client_connects_again_only_once_it_has_the_last_connections_bytes() {
+    let mut number = 0;
+    let server = Server::start(move |mut stream| {
+        let bytes: Vec<u8> = (number + 1..=number + 10).collect();
+        number += 10;
+        stream.write_all(&bytes).expect("send the 10 bytes");
+    });
+    let mut plc = Plc::new(&[entry(server.port)]);
+    plc.set("small", Value::Bool(true));
+    plc.set("retry", Value::Time(PlcTime::from_millis(100)));
+    plc.set("port", Value::UInt(server.port));
+    plc.set("enable", Value::Bool(true));
+    let (mut bytes, mut counts) = (Vec::new(), Vec::new());
+    for _ in 0..100 {
+        plc.scan();
+        let received = plc.count("c.Received");
+        if received > 0 {
+            counts.push(received);
+            bytes.extend(plc.bytes("Main.rx4", usize::try_from(received).expect("a count")));
+        }
+        if bytes.len() >= 30 {
+            break;
+        }
+        thread::sleep(Duration::from_millis(150));
+    }
+    let sent: Vec<u8> = (1..=30).collect();
+    assert_eq!((bytes, counts), (sent, vec![4, 4, 2, 4, 4, 2, 4, 4, 2]));
+}
+
+/// §4 items 1 and 3 and §9: a block that the program stops calling keeps the bytes that its connection left,
+/// and does not connect again before it has taken them, which its link says; once it is called again, it
+/// receives them and connects. `RetryTime` is 100 ms, and the block goes uncalled for five of them. Catches
+/// bytes that wait for a call and are dropped all the same, and a link that says that it tries again.
+#[test]
+fn a_block_not_called_keeps_the_bytes_that_its_connection_left() {
+    const LINKED: &str = "
+PROGRAM Main
+VAR
+    c : Comm.TcpClient;
+    l : Comm.Link;
+    call : BOOL := TRUE;
+    enable : BOOL;
+    port : UINT;
+    rx : ARRAY[0..15] OF BYTE;
+    tx : ARRAY[0..15] OF BYTE;
+END_VAR
+    IF call THEN
+        c(Enable := enable, Host := '127.0.0.1', Port := port, RetryTime := T#100ms,
+          RxBuffer := rx, TxBuffer := tx);
+    END_IF;
+    l(Name := 'tcp:Main.c');
+END_PROGRAM
+";
+    let (go, going) = mpsc::channel::<()>();
+    let server = Server::start(move |mut stream| {
+        if going.recv().is_ok() {
+            stream.write_all(&[7, 8, 9]).expect("send the 3 bytes");
+        }
+    });
+    let mut plc = Plc::with_program(LINKED, &[entry(server.port)]);
+    plc.connect(server.port);
+    plc.set("call", Value::Bool(false));
+    // The runtime writes the block once more, for the program's last call.
+    plc.scan();
+    plc.scan();
+    go.send(()).expect("the server waits");
+    plc.scan_until("the link says what waits", |plc| {
+        plc.text("l.Detail")
+            == format!(
+                "127.0.0.1:{}, 3 B of the last connection wait for the program",
+                server.port
+            )
+    });
+    plc.scan_for(Duration::from_millis(500));
+    assert_eq!(server.connections(), 1);
+    plc.set("call", Value::Bool(true));
+    let (bytes, _) = plc.receive("Main.rx", 3);
+    assert_eq!(bytes, [7, 8, 9]);
+    plc.scan_until("it connects again", |plc| plc.bool("c.Connected"));
 }
 
 /// Catches a block that connects before the program ever called it, from inputs written from
