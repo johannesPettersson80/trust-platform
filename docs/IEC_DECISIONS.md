@@ -822,6 +822,7 @@ This file tracks implementation decisions made where IEC 61131-3 leaves room for
 - Decision:
   - Overlapping located declarations stay legal. truST warns about them (W017, specification 28 §11), on each declaration, unless the two are the same item (the same area, offset and size).
   - A flat address is a byte offset of its area (specification 11 §6.4), so `%IW0` and `%IW1` share byte 1.
+  - They hold one value in the bits that they share (specification 03 §5): a write of one is read in the others by the next statement. Until this was added (checklist G947) each kept its own value until the end of the scan, and the one declared last decided the output.
 - Reason:
   - Writing one changes the other, which examples did by mistake (checklist G235), while a status word read whole and by its bits can be meant. CODESYS Static Analysis reports the same case as "Overlapping memory areas" (rule SA0028) and does not refuse it.
 

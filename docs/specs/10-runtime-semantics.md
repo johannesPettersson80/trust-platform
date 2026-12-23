@@ -1517,6 +1517,14 @@ cycle on; in a program that a debugger holds, from the moment that it goes on.
 and 6, so that a trace, which names it at the start of the next cycle, did not
 replay the outputs of the cycle in which it came.)
 
+Variables whose addresses overlap hold one value in the bits that they share at
+every one of these steps (specification 03 §5). Step 2 gives each its bits of the
+images; what a program, a tool or a link writes to one of them is the others'
+value at once; and step 6 so publishes the same bits whichever of them it takes
+first. (Checklist G947: each kept what was written to it by its own name, so
+that a program read an old value in the others, and the one declared last decided
+the output.)
+
 A failure before completion records one runtime fault and does not increment
 the cycle number. Output commit is rollback-safe: if protocol capture, deadline
 checking, or any driver output write fails, the process output image is

@@ -574,6 +574,46 @@ components. Later lowering may normalize the address into process-image
 coordinates, but it must not silently change the source-level binding retained
 by HIR.
 
+### Variables at Overlapping Addresses
+
+Two variables may lie at addresses that overlap: two variables `AT` one address, in one program or in
+two; `%QX0.3` inside `%QB0`; a direct address that a body names beside a variable `AT` it; two
+variables at one hierarchical address. IEC 61131-3 Ed.3 §6.5.5 permits it (`docs/IEC_DECISIONS.md`),
+and W017 points to it where it may be a mistake (specification 28 §11).
+
+Such variables hold one value in the bits that they have in common, as the overlapping fields of a
+`STRUCT OVERLAP` do (specification 02 §3.6). A process image lies in little-endian order
+(`11-runtime-engine.md` §6.4):
+
+```
+VAR
+  Status AT %QW0:   WORD;
+  Fault  AT %QX0.3: BOOL;   // bit 3 of Status
+END_VAR
+Status := 16#0008;          // Fault is TRUE from here on
+Fault  := FALSE;            // Status is 16#0000, its other bits as they were
+```
+
+**Rules**:
+- What is written to one of them, the next statement reads in the others: in every program of the
+  resource, and whether a statement writes it by its name or by its address, through a reference, a
+  pointer or a `VAR_IN_OUT`, as the output of a call, or in a function block, a method or a library.
+  What a Rust function or method writes through an in-out reaches the others when its call has ended
+  (`48-rust-pous.md` RU-29). What a debugger, Live Values, the HMI, a service or a link of the runtime
+  writes reaches them too.
+- A variable keeps its bits that the written one does not cover.
+- A variable takes the bits as its type reads them, and no check stops it there, as a field of a
+  `STRUCT OVERLAP` does: two statements that put a value together pass through values that are none. An
+  enumeration may so hold a number that it does not declare. What the inputs, the markers and the
+  outputs refuse at the start and the end of a scan stays refused there (`11-runtime-engine.md` §6.4).
+- A value that its address cannot hold, such as a `TIME` past the milliseconds of a double word, has no
+  bits there: the others keep theirs, and the scan ends with the fault that such a value has at any
+  address.
+- At a start and a restart, a value that the restart keeps counts over an initial value, an initial
+  value that is declared over the default of a variable without one, and of two such values the one
+  whose variable is declared last (`11-runtime-engine.md`, "Directly represented variables at
+  restart").
+
 ### Incomplete Address Specification
 
 ```

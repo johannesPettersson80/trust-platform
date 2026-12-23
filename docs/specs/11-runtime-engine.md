@@ -3295,6 +3295,22 @@ meet the variables again at the next scan:
   initialization of system inputs to the implementer; truST lets the input image
   win.
 
+Variables whose addresses overlap start with one value in the bits that they share
+(specification 03 §5). Each of them has an initial value or a value that the restart
+keeps, and where these differ, the later one of this order counts:
+1. the default value of a variable that is declared without an initial value;
+2. a declared initial value;
+3. a value that the restart keeps: a retained one, or that of a variable marked
+   `noinit` (specification 10 §4.8).
+
+Within each of the three the variable declared last counts. At an online change the
+values of the variables that the new program adds take their places 1 and 2, and every
+value carried from the running program place 3. The bits are settled before the first
+scan, and before anything of the program runs that could read them: `FB_init` finds the
+values of 1 to 3, but for a `noinit` one, which returns after it (specification 10
+§4.8), and `FB_reinit` finds the carried ones. This initializes the variables alone: it
+writes no byte of a process image.
+
 The only initializers that write a process image are the ordered configuration
 actions whose target is a direct address, such as process-image contents seeded
 through the hosted builder (specification 34 §10). They run after the
