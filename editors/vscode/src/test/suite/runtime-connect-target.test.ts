@@ -1392,23 +1392,37 @@ suite("Connect and the run target (spec 25 section 5.1)", function () {
     assert.notStrictEqual(rendered.state, "Connected", "the window is no longer connected");
   });
 
+  /**
+   * Changes the folders of the workspace. VS Code shows a change to its extensions at once, but it takes the settings of a
+   * folder, and the next change, only after it has said that this one is done.
+   */
+  async function changeFolders(what: string, start: number, remove: number, ...add: { uri: vscode.Uri }[]): Promise<void> {
+    let done = false;
+    const listener = vscode.workspace.onDidChangeWorkspaceFolders(() => {
+      done = true;
+    });
+    try {
+      assert.ok(vscode.workspace.updateWorkspaceFolders(start, remove, ...add), `VS Code refuses: ${what}`);
+      await waitFor(what, () => done || undefined);
+    } finally {
+      listener.dispose();
+    }
+  }
+
   /** Adds a second folder after the first, which keeps the extension host running, and edits a source of it. */
   async function editSecondFolder(): Promise<vscode.Uri> {
     const second = vscode.Uri.file(fs.mkdtempSync(path.join(os.tmpdir(), "trust-connect-second-")));
     const source = vscode.Uri.joinPath(second, "src", "Main.st");
     fs.mkdirSync(path.dirname(source.fsPath));
     fs.writeFileSync(source.fsPath, "PROGRAM Main\nEND_PROGRAM\n");
-    const index = vscode.workspace.workspaceFolders?.length ?? 1;
-    assert.ok(vscode.workspace.updateWorkspaceFolders(index, 0, { uri: second }), "the second folder is added");
     cleanups.push(async () => {
       const added = vscode.workspace.workspaceFolders?.findIndex((candidate) => candidate.uri.fsPath === second.fsPath);
       if (added !== undefined && added >= 0) {
-        vscode.workspace.updateWorkspaceFolders(added, 1);
-        await waitFor("the second folder to go", () => !vscode.workspace.getWorkspaceFolder(second) || undefined);
+        await changeFolders("the second folder to go", added, 1);
       }
       fs.rmSync(second.fsPath, { recursive: true, force: true });
     });
-    await waitFor("the second folder", () => vscode.workspace.getWorkspaceFolder(second));
+    await changeFolders("the second folder", vscode.workspace.workspaceFolders?.length ?? 1, 0, { uri: second });
     await vscode.window.showTextDocument(await vscode.workspace.openTextDocument(source));
     assert.strictEqual(runtimeLifecycleService.runtimeConfigTarget()?.fsPath, second.fsPath, "the editor's folder is the target");
     return second;

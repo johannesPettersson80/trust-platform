@@ -12,6 +12,7 @@
 //! (specification 44 §10.2, steps 2, 3 and 5); neither copies or allocates.
 
 mod crates;
+mod families;
 mod records;
 mod rust_pous;
 mod services;
@@ -28,6 +29,7 @@ use crate::error::RuntimeError;
 use crate::stdlib::conversions::ConversionProfile;
 
 pub use crates::{CrateRecord, CrateSource};
+pub use families::{FamilyRecord, InstanceRecord, KindRecord};
 pub use records::{
     type_kind, AreaRecord, EntryKind, EntryRecord, FileRecord, IoBindRecord, MemberDetail,
     MemoryFigure, Record, RetainRecord, StmtRecord, SymbolRecord, TaskRecord, TypeRecord,
@@ -117,6 +119,12 @@ pub enum SectionId {
     /// The services that may write variables, with the paths of those variables, optional, before
     /// the signature (specification 44 §5.14).
     Services = 19,
+    /// The family table of library code (§8.11, NX-23).
+    Families = 20,
+    /// The kinds of the block families (§8.11, NX-24).
+    Kinds = 21,
+    /// The instances of the block families (§8.11, NX-24).
+    Instances = 22,
 }
 
 /// The number of sections an image can have.
@@ -124,7 +132,7 @@ const SECTION_KINDS: usize = SectionId::ALL.len();
 
 impl SectionId {
     /// Every section, in the order of their ids.
-    pub const ALL: [Self; 19] = [
+    pub const ALL: [Self; 22] = [
         Self::Code,
         Self::Rodata,
         Self::Entry,
@@ -144,6 +152,9 @@ impl SectionId {
         Self::Crates,
         Self::RustPous,
         Self::Services,
+        Self::Families,
+        Self::Kinds,
+        Self::Instances,
     ];
 
     /// The section numbered `raw`.
@@ -157,7 +168,14 @@ impl SectionId {
     pub fn required(self) -> bool {
         !matches!(
             self,
-            Self::Source | Self::Sign | Self::Crates | Self::RustPous | Self::Services
+            Self::Source
+                | Self::Sign
+                | Self::Crates
+                | Self::RustPous
+                | Self::Services
+                | Self::Families
+                | Self::Kinds
+                | Self::Instances
         )
     }
 
@@ -184,6 +202,9 @@ impl SectionId {
             Self::Crates => "CRATES",
             Self::RustPous => "RUSTPOUS",
             Self::Services => "SERVICES",
+            Self::Families => "FAMILIES",
+            Self::Kinds => "KINDS",
+            Self::Instances => "INSTANCES",
         }
     }
 
@@ -306,6 +327,59 @@ pub struct Header {
 }
 
 impl Header {
+    /// The header of the image in `bytes`, checked as specification 44 §10.2 step 2 checks it
+    /// without the device's own numbers: the image's length and magic, the length it declares, the
+    /// format version, the bounds of its section table and the CRC over the header and that table.
+    /// The table's entries are step 3's, which [`Image::parse`] checks, so that a device names the
+    /// header's reason (another target, interface or program library) before any section's.
+    ///
+    /// # Errors
+    ///
+    /// The first [`ImageError`] of the checks.
+    pub fn parse(bytes: &[u8]) -> Result<Self, ImageError> {
+        if bytes.len() < HEADER_BYTES {
+            return Err(ImageError::TooShort {
+                length: bytes.len(),
+            });
+        }
+        if bytes.get(..8) != Some(&MAGIC[..]) {
+            return Err(ImageError::Magic);
+        }
+        let header = Self::read(bytes);
+        if usize::try_from(header.length).ok() != Some(bytes.len()) {
+            return Err(ImageError::Length {
+                declared: header.length,
+                actual: bytes.len(),
+            });
+        }
+        if header.format_version != FORMAT_VERSION {
+            return Err(ImageError::FormatVersion(header.format_version));
+        }
+        let table = header.table(bytes.len())?;
+        let computed = crate::crc32::checksum(bytes.get(12..table.end).unwrap_or(&[]));
+        if computed != header.crc {
+            return Err(ImageError::Crc {
+                stored: header.crc,
+                computed,
+            });
+        }
+        Ok(header)
+    }
+
+    /// The bytes of the section table, past the header and inside an image of `length` bytes.
+    fn table(&self, length: usize) -> Result<core::ops::Range<usize>, ImageError> {
+        let start = usize::try_from(self.section_table).map_err(|_| ImageError::SectionTable)?;
+        let end = usize::try_from(self.section_count)
+            .ok()
+            .and_then(|count| count.checked_mul(SECTION_ENTRY_BYTES))
+            .and_then(|bytes| bytes.checked_add(start))
+            .ok_or(ImageError::SectionTable)?;
+        if start < HEADER_BYTES || end > length {
+            return Err(ImageError::SectionTable);
+        }
+        Ok(start..end)
+    }
+
     fn read(bytes: &[u8]) -> Self {
         let array = |at: usize| {
             let mut out = [0u8; 32];
@@ -594,41 +668,11 @@ impl<'a> Image<'a> {
     ///
     /// The first [`ImageError`] of the checks.
     pub fn parse(bytes: &'a [u8]) -> Result<Self, ImageError> {
-        if bytes.len() < HEADER_BYTES {
-            return Err(ImageError::TooShort {
-                length: bytes.len(),
-            });
-        }
-        if bytes.get(..8) != Some(&MAGIC[..]) {
-            return Err(ImageError::Magic);
-        }
-        let header = Header::read(bytes);
-        if usize::try_from(header.length).ok() != Some(bytes.len()) {
-            return Err(ImageError::Length {
-                declared: header.length,
-                actual: bytes.len(),
-            });
-        }
-        if header.format_version != FORMAT_VERSION {
-            return Err(ImageError::FormatVersion(header.format_version));
-        }
-        let table_start =
-            usize::try_from(header.section_table).map_err(|_| ImageError::SectionTable)?;
-        let table_end = usize::try_from(header.section_count)
-            .ok()
-            .and_then(|count| count.checked_mul(SECTION_ENTRY_BYTES))
-            .and_then(|bytes| bytes.checked_add(table_start))
-            .ok_or(ImageError::SectionTable)?;
-        if table_start < HEADER_BYTES || table_end > bytes.len() {
-            return Err(ImageError::SectionTable);
-        }
-        let computed = crate::crc32::checksum(bytes.get(12..table_end).unwrap_or(&[]));
-        if computed != header.crc {
-            return Err(ImageError::Crc {
-                stored: header.crc,
-                computed,
-            });
-        }
+        let header = Header::parse(bytes)?;
+        let core::ops::Range {
+            start: table_start,
+            end: table_end,
+        } = header.table(bytes.len())?;
         let mut sections = [None; SECTION_KINDS];
         for entry in bytes
             .get(table_start..table_end)
@@ -871,6 +915,7 @@ impl<'a> Image<'a> {
         self.check_crates()?;
         self.check_rust_pous()?;
         self.check_services()?;
+        self.check_families()?;
         if self.section_bytes(SectionId::MemFig).len() < MemoryFigure::BYTES {
             return Err(ImageError::Table(SectionId::MemFig));
         }

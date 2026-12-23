@@ -4126,7 +4126,10 @@ on a chip and on a computer alike (specification 34, §11.2 and PORT-05). On bot
 runs with the project's configuration that the container's record carries: a computer writes it
 into its project's `runtime.toml` and `io.toml` and keeps its own endpoint, token and services
 (specification 34 §11.2, "A computer takes the project's configuration"). `<container>` is a
-file that holds a `TRSTA002` container. The command sends `transfer.begin {bytes, sha256}` with
+file that holds a `TRSTA002` container. Before it begins the upload, the command reads the device's
+`capabilities` and checks the program's needs against them with the shared core (specification 34
+§5.1.1, section 11), so that a program that those checks refuse is refused before `transfer.begin`
+and erases no slot. The command then sends `transfer.begin {bytes, sha256}` with
 the file's length and SHA-256; one `transfer.part {transfer, offset, data, crc32}` for each
 part of the `part_bytes` that begin's reply names (4,096 bytes, and the last part is the rest),
 in order, with the part as standard base64 and its CRC-32 as 8 hexadecimal digits, each checked
@@ -5064,6 +5067,7 @@ on every runtime, a computer or a device without an operating system:
 | `numeric_contracts` | array of strings | The numeric contracts the device implements (specification 34 §12.1) |
 | `timing_evidence` | string | `unqualified`, `measured-qualified` or `analytically supported` (specification 34 §4.4) |
 | `capabilities` | array of strings | The platform capabilities the device supplies, by name: bit 0, the platform wall clock (specification 34 §5.2), is `wall_clock`; any other set bit `n` that the specification does not name is `capability_bit_<n>` |
+| `components` | array of objects | The components compiled into the runtime (specification 34 Appendix H.3; specification 52 RC-41), ordered by name, each `{ "name": <string>, "version": <integer> }`. The list comes from the running build, so a runtime built with fewer components (specification 52 RC-45) reports exactly those it holds: the released computer runtime holds every component that has landed, and a released chip firmware the list of its chip file. The install tools compare a program's needs with them before an upload (specification 34 §5.1.1, section 11) |
 | `maxima` | object | The largest request the device admits for each preparation limit, under that `PreparationLimits` field's name (for example `validation.max_scratch_bytes`): an integer where the device bounds the limit, and `null` (no maximum) where it bounds nothing. A limit at or above `usize::MAX`, the largest value the platform holds, is no maximum: a chip writes it as `u64::MAX`, a computer as `usize::MAX`. |
 | `event_store_default` | integer | The newest events the device's event store keeps when a project sets none |
 | `event_store_max` | integer | The most a project may set for the device's event store |
@@ -8545,10 +8549,11 @@ deployment to the same runtime. The task:
    `build/build.json`, names: every build of the project rewrites the report,
    so a build that runs after the task's own (a Build in the IDE or a build
    from a command line, for this computer or for another target) names its own
-   image there. It sends no sources and no configuration, as
-   `trust-runtime ctl install` sends none:
+   image there. It sends no separate sources and no project configuration:
    the runtime keeps the files of its project folder, and the image holds the
-   texts of the program's files (specification 44 §5.3). A deployment whose
+   texts of the program's files (specification 44 §5.3). `trust-runtime ctl
+   install`, by contrast, carries the project's configuration in the
+   container's record (specification 34 §11.2). A deployment whose
    answer does not come (the connection fails, or 30 seconds pass) ends the
    task with the error and the state that the runtime then reports, and
    nothing is started again, as the runtime may have installed the program;
