@@ -488,8 +488,20 @@ button.project:hover {
   position: relative;
 }
 
+/* As wide as its longest name. */
 .filter-list {
-  width: 260px;
+  width: max-content;
+  min-width: 260px;
+}
+
+/* Near the edge of a narrow page the lists open towards the other side. */
+@media (max-width: 1000px) {
+  .find .hits,
+  .filter-list {
+    right: 0;
+    left: auto;
+    max-width: calc(100vw - 76px);
+  }
 }
 
 .filter-list .hit .card-name {
