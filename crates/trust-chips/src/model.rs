@@ -2,6 +2,7 @@
 //! the format does not define, and every closed list of words is an enum.
 
 use core::fmt;
+use std::collections::BTreeMap;
 
 use serde::de::Error as _;
 use serde::{Deserialize, Deserializer};
@@ -420,6 +421,9 @@ pub struct Firmware {
     /// The runtime components the firmware holds.
     #[serde(deserialize_with = "components")]
     pub components: Vec<Component>,
+    /// The most that each part of the firmware may take.
+    #[serde(deserialize_with = "sizes")]
+    pub sizes: BTreeMap<Part, Size>,
 }
 
 /// Reads the runtime components of a chip file by their names in the catalogue (specification 34,
@@ -430,6 +434,75 @@ fn components<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Vec<Componen
         .map(|name| {
             Component::from_name(name)
                 .ok_or_else(|| D::Error::custom(format!("`{name}` is no component of a runtime")))
+        })
+        .collect()
+}
+
+/// A part of a firmware in the report of its sizes (specification 52 RC-60): a component of the
+/// runtime, or code that is no component's.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Part {
+    /// A component of the runtime.
+    Component(Component),
+    /// The chip's adapter, the firmware's start and loop, and the libraries that drive the chip.
+    Platform,
+    /// The chip's network with its manufacturer's radio code.
+    Network,
+    /// The drivers of `io.toml` that are no board I/O.
+    Drivers,
+    /// The code of others that more than one part uses.
+    Shared,
+    /// What the compiler gives no name of its own, and the gaps between the pieces.
+    Unnamed,
+}
+
+impl Part {
+    /// The part's name, as a chip file and the report write it.
+    #[must_use]
+    pub const fn name(self) -> &'static str {
+        match self {
+            Self::Component(component) => component.name(),
+            Self::Platform => "platform",
+            Self::Network => "network",
+            Self::Drivers => "drivers",
+            Self::Shared => "shared",
+            Self::Unnamed => "unnamed",
+        }
+    }
+
+    /// The part with the name `name`.
+    #[must_use]
+    pub fn from_name(name: &str) -> Option<Self> {
+        let others = [
+            Self::Platform,
+            Self::Network,
+            Self::Drivers,
+            Self::Shared,
+            Self::Unnamed,
+        ];
+        let other = others.into_iter().find(|part| part.name() == name);
+        other.or_else(|| Component::from_name(name).map(Self::Component))
+    }
+}
+
+/// The most that a part of the firmware may take.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Size {
+    /// Of the flash, in KiB.
+    pub flash_kib: u32,
+    /// Of the RAM, in KiB.
+    pub ram_kib: u32,
+}
+
+/// Reads `[firmware.sizes]`, whose keys are the names of parts.
+fn sizes<'de, D: Deserializer<'de>>(deserializer: D) -> Result<BTreeMap<Part, Size>, D::Error> {
+    BTreeMap::<String, Size>::deserialize(deserializer)?
+        .into_iter()
+        .map(|(name, size)| {
+            let part = Part::from_name(&name)
+                .ok_or_else(|| D::Error::custom(format!("`{name}` is no part of a firmware")))?;
+            Ok((part, size))
         })
         .collect()
 }

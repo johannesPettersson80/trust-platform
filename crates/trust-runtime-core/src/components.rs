@@ -6,7 +6,7 @@
 use core::fmt;
 
 /// A component of a runtime, in the order of specification 34 Appendix H.3.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Component {
     /// The engine, this crate: the kernel that runs the program image, its tasks and cycles, and the
     /// process image.

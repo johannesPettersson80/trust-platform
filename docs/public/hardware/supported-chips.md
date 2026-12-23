@@ -37,7 +37,7 @@ The chip file also lists the chip's UARTs, CAN (TWAI), SPI, I2C, ADC and PWM, an
 | Wi-Fi | a chip whose `device.toml` names a Wi-Fi network takes 56 KiB for the radio driver and 38,588 bytes for the network's sockets, link and tasks, 95,932 bytes in all, at boot and before it measures the memory for programs. A chip without Wi-Fi settings starts no radio and keeps the whole heap. |
 | Event store | 200 events, the default and the most a project may set in `[runtime.events] capacity` |
 | Retained values | `[runtime.retain] mode = "file"` saves them into two checkpoint slots of 16 KiB in flash, at most 16,300 bytes of payload; `path` is not used on a chip |
-| Program slots | two of 2,060 KiB; a program and its record must fit one |
+| Program slots | two of 2,060 KiB; a program and its record must fit one, or the build refuses it and says what takes the room ([What A Program's Size Is Made Of](../operate/build-validate-test.md#what-a-programs-size-is-made-of)) |
 
 `trust-runtime build` prints a program's memory figure. The chip reports its memory for programs
 as `program_memory_bytes` in its `capabilities` reply, and it refuses a program whose memory figure

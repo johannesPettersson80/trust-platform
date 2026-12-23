@@ -4937,6 +4937,7 @@ KiB.
 | `[firmware]` | `crate` | The firmware crate's directory, under `firmware/`. |
 | | `bin` | Its binary. |
 | | `components` | The runtime components the firmware holds (H.3). |
+| `[firmware.sizes]` | a part of the firmware | `{ flash_kib, ram_kib }`: the most that this part may take of the flash and of the RAM (specification 52 RC-60). The parts are those of the firmware's size report: the components of `components`, a component of which the firmware has only a part and which it therefore does not list (H.3), and `platform`, `network`, `drivers`, `shared` and `unnamed`. |
 | `[sources]` | `documents`, `measured`, `measured_on`, `unchecked` | Where the values come from (H.4). |
 
 Layout regions are `{ start, kib }`. Their addresses are bus addresses in `memory.flash` and flash
@@ -5000,8 +5001,8 @@ needs, §5.1.1 section 11).
 ### H.4 Measured and data-sheet values
 
 A value is the manufacturer's, from the documents in `sources.documents`, or truST's own choice
-(the layout, the firmware clock, the firmware and its components, and the `[events]` default and
-maximum), unless `[sources]` says otherwise. `measured` lists the values that were read on a chip,
+(the layout, the firmware clock, the firmware with its components and sizes, and the `[events]`
+default and maximum), unless `[sources]` says otherwise. `measured` lists the values that were read on a chip,
 and `measured_on` says on which device and when. `unchecked` lists manufacturer values that the
 repository's records do not yet confirm; a reviewer checks them against the documents before a tool
 relies on them. An entry is a key path such as `identity.device_id`. A path through an array of
@@ -5039,6 +5040,7 @@ The reader refuses a file that breaks one of these rules:
    1 to 16 pins each, and no `pins`; `esp32` has `pins` and no `ports`. A reserved pin is named in
    its family's form and is a pin of the chip.
 9. `firmware.crate` is a directory under `firmware/`, and the components include `engine`.
+   `[firmware.sizes]` gives each of them its limits.
 10. `sources.documents` is not empty. Every path in `measured` and `unchecked` names a key outside
     `[sources]`, and no path is listed twice or inside another listed path. `measured_on` is given,
     and not empty, exactly when `measured` is not empty.

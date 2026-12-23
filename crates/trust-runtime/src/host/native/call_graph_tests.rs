@@ -353,8 +353,8 @@ define i32 @caller() {
     let calls = pointer_calls::read(code, Target::Armv7).expect("the code reads");
     let frames = [("caller", 16), ("body", 40_000), ("callee", 8)]
         .map(|(name, bytes)| (name.to_owned(), bytes));
-    let chains = Chains::of_elf(&module(10), Target::Armv7, Some(&calls), &frames)
-        .expect("the module reads");
+    let graph = read(&module(10), Target::Armv7, Some(&calls)).expect("the module reads");
+    let chains = Chains::of_graph(graph, Target::Armv7, &frames).expect("the module has code");
     assert_eq!(chains.bound(["caller"]).expect("the entry"), 55_140);
 }
 

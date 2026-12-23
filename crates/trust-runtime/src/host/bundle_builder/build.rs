@@ -6,7 +6,8 @@
 /// conversion rules (specification 07 §2.10), the image is signed with the
 /// project's key or the user's own (§5.11) before its record names its bytes (§10.1), and
 /// `build/build.json` gets the report. A project that needs a component that the runtimes of `target`
-/// do not implement is refused, and neither file is written (specification 34 §5.1.1). The generated
+/// do not implement is refused, and neither file is written (specification 34 §5.1.1), and so is a
+/// program that is too large for the chips of `target` (specification 52 RC-61). The generated
 /// crate stays in the build folder with `emit_source`. A source set that declares OpenOT data gets its hash-bound
 /// `openot-definition.json` too.
 pub fn build_program_image(
@@ -68,9 +69,6 @@ pub fn build_program_image(
     };
     let record_bytes = crate::deployment::image_record(bundle_root, &built.image)?;
     needs::check(&record_bytes, target, toolchain)?;
-    fs::create_dir_all(&build_folder)?;
-    write_replacing(&image, &built.image)?;
-    write_replacing(&record, &record_bytes)?;
     // The container `trust-runtime ctl install` installs, the image with its record, packed as every
     // image container is (specification 34 §5.1 and §11.2; specification 44 §4.1).
     let install = build_folder.join(format!("install.{}.bin", triple(target)));
@@ -80,6 +78,11 @@ pub fn build_program_image(
         &record_bytes,
     )
     .map_err(|error| anyhow::anyhow!("pack {}: {error}", install.display()))?;
+    let sizes = ImageSizes::of(&built, bundle_root)?;
+    sizes.check_slot(container.len(), target)?;
+    fs::create_dir_all(&build_folder)?;
+    write_replacing(&image, &built.image)?;
+    write_replacing(&record, &record_bytes)?;
     write_replacing(&install, &container)?;
     if !emit_source {
         let _ = fs::remove_file(work.join("module.rs"));
@@ -124,6 +127,7 @@ pub fn build_program_image(
         "crates": crates_json(&built.crates),
         "library_area": built.library_area,
         "block_families": families_json(&built.families),
+        "sizes": sizes.json(),
     });
     fs::write(
         build_folder.join("build.json"),
@@ -136,6 +140,7 @@ pub fn build_program_image(
         debug,
         image_bytes: built.image.len(),
         figure,
+        sizes,
         signer,
         openot_definition_path,
         sources: layout.sources,

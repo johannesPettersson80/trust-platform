@@ -10,7 +10,9 @@ use trust_runtime_core::native::image::{Image, ImageWriter, SectionId};
 
 use crate::harness::SourceFile;
 
+use super::call_graph::{self, Function};
 use super::cargo_build::{Compiled, Crates, ProjectCrate};
+use super::code_owners::{self, SizedFunction};
 use super::emit::Generated;
 use super::library_crates::{self, LibraryCrate};
 use super::library_families::{self, ProgramFamily};
@@ -343,6 +345,9 @@ pub(super) fn build_sources(
         .map_err(|error| NativeError::Image(format!("{error:?}")))?;
     let library_area = check_image(&image, &parts.services)?;
     let (instances, instance_types) = instance_names(&prepared.model);
+    let files = &prepared.model.function_files;
+    let file = |function: &str| Some(front.sources[*files.get(function)?].label.clone());
+    let code_owners = code_owners::of(&linked.functions, file, rust);
     Ok(Build {
         image,
         instances,
@@ -363,6 +368,7 @@ pub(super) fn build_sources(
             .iter()
             .map(|(family, _)| BuiltFamily::of(family))
             .collect(),
+        code_owners,
     })
 }
 
@@ -413,6 +419,8 @@ pub(super) struct Linked {
     pub(super) chains: Chains,
     /// What it says of its block families' records (`library_layer`).
     pub(super) records: Vec<u8>,
+    /// Its functions with their sizes.
+    pub(super) functions: Vec<SizedFunction>,
 }
 
 /// Compiles the generated crate `generated` for `target` in folder `work` with `crates`, whose code the
@@ -465,9 +473,15 @@ fn link(
         if let Some(rust) = rust {
             module_rules::check_elf(&elf, target, calls, rust)?;
         }
+        let graph = call_graph::read(&elf, target, calls)?;
+        let sized = |function: &Function| SizedFunction {
+            name: function.name.clone(),
+            bytes: function.end - function.start,
+        };
         Linked {
             module: module::extract(&elf, target, symbols)?,
-            chains: Chains::of_elf(&elf, target, calls, &stack_frames(&remarks))?,
+            functions: graph.functions.iter().map(sized).collect(),
+            chains: Chains::of_graph(graph, target, &stack_frames(&remarks))?,
             records: library_layer::records_of(&elf)?,
         }
     };

@@ -2,7 +2,7 @@
 //! chip file and checks that the edit is refused with the problem of the broken rule, or that an
 //! edit within the rules is accepted.
 
-use trust_chips::{ChipFile, Family, Problem};
+use trust_chips::{ChipFile, Component, Family, Part, Problem, Size};
 
 const C6: &str = include_str!("../../../chips/esp32c6.toml");
 const U5: &str = include_str!("../../../chips/stm32u5a9.toml");
@@ -794,6 +794,48 @@ fn the_firmware_is_a_crate_under_firmware_that_holds_the_engine() {
             entry: "engine".to_owned()
         })
     );
+}
+
+#[test]
+fn each_component_of_the_firmware_has_limits_for_its_size() {
+    // Appendix H.2 and H.5 rule 9. Catches a component that nobody limits, a part that no report has, and
+    // limits of which one is missing. The limits of a component that the firmware does not list stay: a
+    // firmware may have a part of one.
+    assert_eq!(
+        u5(|file| remove(file, "firmware.sizes", "debug")),
+        Err(Problem::NoSize { component: "debug" })
+    );
+    let size = |keys: &[&str]| {
+        let keys = keys.iter().map(|key| ((*key).to_owned(), 4_i64.into()));
+        toml::Table::from_iter(keys)
+    };
+    let whole = ["flash_kib", "ram_kib"];
+    let checked = |part: &str, keys: &[&str]| {
+        u5(|file| set(file, "firmware.sizes", part, size(keys))).map(|chip| chip.firmware.sizes)
+    };
+    for (part, keys, problem) in [
+        ("printer", &whole[..], "`printer` is no part of a firmware"),
+        ("debug", &whole[..1], "missing field `ram_kib`"),
+        (
+            "debug",
+            &["flash_kib", "ram_kib", "rom_kib"],
+            "unknown field `rom_kib`",
+        ),
+    ] {
+        let error = checked(part, keys).expect_err(problem).to_string();
+        assert!(error.contains(problem), "{error}");
+    }
+    let limits = Size {
+        flash_kib: 4,
+        ram_kib: 4,
+    };
+    for (name, part) in [
+        ("mesh", Part::Component(Component::Mesh)),
+        ("network", Part::Network),
+    ] {
+        let sizes = checked(name, &whole).expect("a part of a firmware");
+        assert_eq!(sizes.get(&part), Some(&limits), "{name}");
+    }
 }
 
 #[test]

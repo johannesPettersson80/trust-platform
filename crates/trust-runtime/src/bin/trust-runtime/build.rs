@@ -152,6 +152,10 @@ pub fn run_native_build(
         figure.rodata,
         figure.init
     );
+    // Whose they are (specification 52 RC-61).
+    for line in built.sizes.lines() {
+        outln!("{line}");
+    }
     outln!(
         "Memory figure: {} bytes (areas {}, stack {}, bookkeeping {}, retain capture {})",
         figure.total,

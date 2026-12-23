@@ -11,7 +11,6 @@ use std::collections::HashMap;
 use trust_runtime_core::native::image::Target;
 
 use super::call_graph::CallGraph;
-use super::pointer_calls::PointerCalls;
 use super::NativeError;
 
 /// The stack a kernel function may take on the task's stack when a module calls it: a stop of
@@ -71,23 +70,8 @@ pub(super) struct Chains {
 }
 
 impl Chains {
-    /// The chains of the linked module `elf` built for `target`, with the calls `pointer_calls` of its LLVM
-    /// code and the compiler's frames `frames`.
-    ///
-    /// # Errors
-    ///
-    /// [`NativeError::Module`] for a module the chains cannot be read from.
-    pub(super) fn of_elf(
-        elf: &[u8],
-        target: Target,
-        pointer_calls: Option<&PointerCalls>,
-        frames: &[(String, u64)],
-    ) -> Result<Self, NativeError> {
-        let graph = super::call_graph::read(elf, target, pointer_calls)?;
-        Self::of_graph(graph, target, frames)
-    }
-
-    /// The chains of the calls `graph` of a module built for `target`, irrespective of its format.
+    /// The chains of the calls `graph` of a module built for `target`, whose frames the compiler gives as
+    /// `frames`.
     ///
     /// # Errors
     ///

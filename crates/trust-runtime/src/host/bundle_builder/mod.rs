@@ -9,6 +9,9 @@ use std::path::{Path, PathBuf};
 use crate::harness::SourceFile;
 
 mod needs;
+mod sizes;
+
+pub use sizes::ImageSizes;
 
 include!("contracts.rs");
 include!("build.rs");

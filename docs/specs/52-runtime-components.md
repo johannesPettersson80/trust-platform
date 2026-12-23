@@ -543,15 +543,61 @@ network and sends nothing.
 from the linker's map: the flash and RAM of each component. A chip file gives a limit for each of
 its firmware's components, and CI refuses a firmware that passes one. A limit changes only in a
 reviewed pull request that says why.
+- **The parts of a report** are the components of RC-41 and these, for code that is no component's:
+  - `platform`: the chip's adapter, the firmware's start and its loop, and the libraries that drive
+    the chip;
+  - `network`: the chip's network with its manufacturer's radio code, until step 4 makes it `net`;
+  - `drivers`: the drivers of `io.toml` that are no board I/O, until step 7 moves the chips' into the
+    programs that use them;
+  - `shared`: the code of others that more than one part uses, such as Rust's library, the readers
+    of JSON and TOML, the checksums and the signatures;
+  - `unnamed`: the constants to which the compiler gives no name of their own, and the gaps between
+    the pieces;
+  - `memory`: the RAM that the firmware's layout sets aside, for the stack, the heap, the program and
+    its retained data. Specification 34 D.2 and D.6 hold its rules, so it has no limit here.
+- **Whose a piece is.** The map names each piece of the firmware by its symbol. A piece belongs to
+  the part of the first crate in that name that is not Rust's own library, so a function that Rust's
+  library writes for a type of truST's counts for that type's part. A table beside the reader
+  assigns the crates and, within truST's, the modules. A module of truST that the table does not
+  assign fails the report: whoever adds code says which part it is.
+- **Flash and RAM.** Flash is what the image holds, RAM what a piece takes of the chip's RAM. Code
+  that runs in RAM and a variable's initial value lie in both and count in both.
+- **The limits** are `[firmware.sizes]` of the chip file (specification 34 Appendix H). Besides a
+  part that takes more than its limit, the build refuses one without limits, and limits of a part
+  that the firmware no longer has. It names all of them at once. A firmware built for a bench, with
+  its bench features, is reported and not held to them.
+- **Where the report is.** `xtask portability build-firmware` prints it and writes it into its
+  `build.json`, which CI keeps with the firmware.
 
-**RC-61. Every program's size by library.** The build reports an image's size by library and by
-driver. It refuses an image that does not fit its target's program slot, naming each one's share.
-CI reports these images, so a library's cost is seen on every change:
+**RC-61. Every program's size by library.** The build divides the bytes of its image among their
+owners, in `build/build.json` (specification 11 §6.8.1d) and in what `trust-runtime build` prints.
+The parts add up to the image's size:
+- **the project:** its Structured Text and its Rust crate;
+- **each library** by its name: its Structured Text and its Rust crate. A driver that is library code
+  (RC-31) is such a library;
+- **`trust`:** truST's standard functions and blocks, and the code that the build writes around the
+  program's own, such as its entry points;
+- **`crates`:** Rust's own library and the crates of others;
+- **`constants`:** the read-only data and the gaps between the functions, to which the compiler gives
+  no name of an owner;
+- **`starting_values`:** the values with which the program's variables start;
+- **`tables`:** what the image says of itself: the names and types of its variables, the places of its
+  statements, the texts of its sources when it holds them, and its signature.
+
+A function is the part of whoever wrote it: Structured Text goes by the file that declares it, Rust
+code by the first crate in its name that is not Rust's own. The compiler may put a small function
+into its caller, and it counts for the caller then. So the exact cost of a library is the difference
+between two images. From step 3 on, CI reports these, and a library's cost is seen on every change:
 - a program without Comm;
 - a program with `Comm.Link` alone;
 - a program with a TCP client alone;
 - a program with SysSocket;
 - the examples.
+
+**A program that is too large.** A chip keeps the installed program, its image with its deployment
+record, in a program slot, whose size the chip file gives (specification 34 Appendix H). The build
+refuses a program that fits the slot of no chip of its target, with both sizes and the parts, the
+largest first. The device checks it again, as it checks the needs (RC-43). A computer has no slot.
 
 **RC-62. Where a module runs on a chip.** A module runs as specification 44 §10.3 says today: whole,
 in the program region, or from its slot when the region has no room for it. Splitting a module, its

@@ -7537,7 +7537,10 @@ code; then `library_area`, the bytes of the library area (specification 44
 the image holds in the order in which the kernel runs them (specification 44
 §8.11), each with its `library`, its `name`, its number of `instances` and its
 budgets in nanoseconds, `budget_ns` with `exchange`, `operation` and `lifecycle`
-(specification 48 RU-96), an empty list without library code;
+(specification 48 RU-96), an empty list without library code; and `sizes`, which
+divides the image's bytes among their owners (specification 52 RC-61): a list of
+`part` (`project`, `library`, `trust`, `crates`, `constants`, `starting_values`,
+`tables`) and `bytes`, a library with its name as `library`, the largest first;
 `source_count` equals the number of reported source paths. `--ci` and `--json` print the same object with
 the `warnings` count and the `issues`: first one per call of a socket block whose literal address
 the project's `runtime.toml` does not allow (specification 49 §8 item 5), with the code `sockets`,

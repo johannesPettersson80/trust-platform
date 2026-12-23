@@ -213,6 +213,12 @@ pub enum Problem {
     /// The firmware does not hold the engine.
     #[error("firmware.components does not list engine")]
     NoEngine,
+    /// The sizes give a component of the firmware no limits.
+    #[error("firmware.sizes gives {component} no limits")]
+    NoSize {
+        /// The component.
+        component: &'static str,
+    },
     /// No document is named.
     #[error("sources.documents is empty")]
     NoDocuments,

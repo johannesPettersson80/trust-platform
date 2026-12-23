@@ -5,6 +5,8 @@
 //! every retained variable, global or of a program, in `R` (§7.1): a program type is laid out as two
 //! structures, its variables and its retained variables, and each instance has one of each.
 
+use std::collections::HashMap;
+
 use smol_str::SmolStr;
 use trust_hir::TypeId;
 
@@ -217,6 +219,9 @@ pub(super) struct Model<'a> {
     /// The structures of the project's crate that a Rust POU's value reaches, each the place of its
     /// Rust struct (`trust_plc::Place`, specification 48 RU-29) that the generated code writes.
     pub(super) rust_places: std::collections::BTreeSet<Ty>,
+    /// The source file of each function that the generator wrote from Structured Text, its number in
+    /// the build's front, by the function's name in the generated code.
+    pub(super) function_files: HashMap<String, usize>,
 }
 
 impl<'a> Model<'a> {
@@ -316,6 +321,7 @@ impl<'a> Model<'a> {
             program_access: lowered.program_access.clone(),
             refused: Vec::new(),
             rust_places: std::collections::BTreeSet::new(),
+            function_files: HashMap::new(),
         })
     }
 

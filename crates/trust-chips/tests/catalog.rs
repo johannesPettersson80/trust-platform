@@ -296,10 +296,17 @@ fn the_component_words_are_the_closed_list_of_appendix_h3() {
         ]
     );
     // Each word reads back as its component in a chip file.
+    let (before, _) = U5A9.split_once("[firmware.sizes]").expect("the sizes");
+    let (_, after) = U5A9.split_once("[sources]").expect("the sources");
     for component in Component::ALL.into_iter().skip(1) {
-        let text = U5A9.replace(
+        let name = component.name();
+        let listed = before.replace(
             "components = [\"engine\", \"gpio\", \"control\", \"live-values\", \"debug\", \"traces\"]",
-            &format!("components = [\"engine\", \"{}\"]", component.name()),
+            &format!("components = [\"engine\", \"{name}\"]"),
+        );
+        let limits = "{ flash_kib = 1, ram_kib = 1 }";
+        let text = format!(
+            "{listed}[firmware.sizes]\nengine = {limits}\n{name} = {limits}\n\n[sources]{after}"
         );
         let chip = ChipFile::parse("stm32u5a9", &text).expect("a valid file");
         assert_eq!(chip.firmware.components, [Component::Engine, component]);

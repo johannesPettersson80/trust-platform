@@ -11,6 +11,7 @@ use wasmparser::{ExternalKind, KnownCustom, Name, Operator, Parser, Payload, Typ
 use super::{
     assembly::Linked,
     call_graph::{demangled, CallGraph, Function},
+    code_owners::SizedFunction,
     library_layer::RECORDS_SECTION,
     module::Module,
     module_rules::{self, RustCode},
@@ -46,6 +47,7 @@ pub(super) fn linked(
         names,
         records,
         data,
+        sizes,
     } = read(&bytes)?;
     // A function's position is its index, by its own name and by those it is exported under: of two
     // entries with one body, the name section has one name.
@@ -86,6 +88,12 @@ pub(super) fn linked(
             .ok_or_else(|| NativeError::Module(format!("missing WebAssembly export {entry}")))?;
         entered.push((symbol, *index as usize));
     }
+    let functions = graph.functions.iter().zip(sizes);
+    let functions = functions.map(|(function, bytes)| SizedFunction {
+        name: function.name.clone(),
+        bytes,
+    });
+    let functions = functions.collect();
     let mut chains = Chains::of_graph(graph, Target::Wasm, &stack_frames(remarks))?;
     // The kernel calls the exported function, which calls the entry.
     for (symbol, function) in entered {
@@ -127,6 +135,7 @@ pub(super) fn linked(
         module: Module { code, entries },
         chains,
         records,
+        functions,
     })
 }
 
@@ -167,6 +176,8 @@ struct Read {
     records: Option<(Range<usize>, Range<usize>)>,
     /// Whether it has data.
     data: bool,
+    /// The bytes of each function's code, by its index.
+    sizes: Vec<u64>,
 }
 
 fn read(bytes: &[u8]) -> Result<Read, NativeError> {
@@ -175,7 +186,7 @@ fn read(bytes: &[u8]) -> Result<Read, NativeError> {
     let mut previous_end = 8;
     let mut symbols = None;
     let mut records = None;
-    let mut count = 0;
+    let mut sizes = Vec::new();
     let mut data = false;
     for payload in Parser::new(0).parse_all(bytes) {
         let payload = payload.map_err(malformed)?;
@@ -207,10 +218,10 @@ fn read(bytes: &[u8]) -> Result<Read, NativeError> {
             Payload::CodeSectionEntry(body) => {
                 for op in body.get_operators_reader().map_err(malformed)? {
                     if let Operator::Call { function_index } = op.map_err(malformed)? {
-                        graph.edges.push((count, function_index as usize));
+                        graph.edges.push((sizes.len(), function_index as usize));
                     }
                 }
-                count += 1;
+                sizes.push(body.range().len() as u64);
             }
             Payload::CustomSection(custom) if custom.name() == RECORDS_SECTION => {
                 records = Some((start..previous_end, custom.data_offset()..previous_end));
@@ -241,6 +252,7 @@ fn read(bytes: &[u8]) -> Result<Read, NativeError> {
     }
     let symbols =
         symbols.ok_or_else(|| NativeError::Module("missing WebAssembly name section".into()))?;
+    let count = sizes.len();
     if graph.functions.len() != count
         || graph
             .functions
@@ -259,6 +271,7 @@ fn read(bytes: &[u8]) -> Result<Read, NativeError> {
         names: symbols,
         records,
         data,
+        sizes,
     })
 }
 

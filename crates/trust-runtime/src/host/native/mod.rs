@@ -18,6 +18,7 @@ mod cargo_build;
 pub(crate) mod cargo_config;
 mod check;
 mod classes;
+mod code_owners;
 mod conversion_api;
 mod crate_graph;
 mod crate_locks;
@@ -74,6 +75,7 @@ use assembly::{build_sources, ProjectParts};
 pub use bindings::write_bindings_with_language;
 pub use build_lock::{lock_project_build, BUILD_LOCK_FILE};
 pub use check::check_project_with_language;
+pub use code_owners::CodeOwner;
 pub use conversion_api::{
     build_project, build_with_conversions, check_project, generate_source_with_conversions,
     write_bindings,
@@ -418,6 +420,8 @@ pub struct Build {
     /// The block families that the image holds, in the order in which the kernel runs them
     /// (specification 44 §8.11).
     pub families: Vec<BuiltFamily>,
+    /// The bytes of the functions in the image's code, by their owners (specification 52 RC-61).
+    pub code_owners: std::collections::BTreeMap<CodeOwner, u64>,
 }
 
 /// A block family of a library that a built image holds (specification 44 NX-23).

@@ -26,8 +26,8 @@ pub use catalog::Catalog;
 pub use error::{ChipFileError, Problem};
 pub use model::{
     ChipFile, Clock, Events, Family, Firmware, Flash, Fpu, Gpio, Identity, Interfaces, Layout,
-    Memory, PinReason, PortPins, Processor, RamRegion, Region, ReservedPin, SectorRun, Sources,
-    SpiFlash, UsbId,
+    Memory, Part, PinReason, PortPins, Processor, RamRegion, Region, ReservedPin, SectorRun, Size,
+    Sources, SpiFlash, UsbId,
 };
 /// A component of a runtime, from the core's catalogue (specification 34, Appendix H.3).
 pub use trust_runtime_core::components::Component;

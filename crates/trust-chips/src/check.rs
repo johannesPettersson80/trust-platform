@@ -4,7 +4,7 @@ use trust_runtime_core::components::Component;
 
 use crate::model::{
     ChipFile, Clock, Events, Family, Firmware, Flash, Fpu, Gpio, Identity, Interfaces, Layout,
-    Memory, PortPins, Processor, RamRegion, Region, SectorRun,
+    Memory, Part, PortPins, Processor, RamRegion, Region, SectorRun,
 };
 use crate::{sources, ChipFileError, Problem};
 
@@ -694,8 +694,8 @@ fn gpio(family: Family, gpio: &Gpio) -> Result<(), Problem> {
     Ok(())
 }
 
-/// Rule 9: the firmware crate is under `firmware/`, and the firmware holds the engine and lists
-/// each component once.
+/// Rule 9: the firmware crate is under `firmware/`, and the firmware holds the engine, lists each
+/// component once and limits its size.
 fn firmware(firmware: &Firmware) -> Result<(), Problem> {
     let under_firmware = firmware
         .crate_dir
@@ -721,6 +721,11 @@ fn firmware(firmware: &Firmware) -> Result<(), Problem> {
             return Err(Problem::Duplicate {
                 list: "firmware.components",
                 entry: component.name().to_owned(),
+            });
+        }
+        if !firmware.sizes.contains_key(&Part::Component(*component)) {
+            return Err(Problem::NoSize {
+                component: component.name(),
             });
         }
     }

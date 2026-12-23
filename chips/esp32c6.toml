@@ -148,6 +148,26 @@ components = [
     "traces",
 ]
 
+# The most that each part of the firmware may take, in KiB (specification 52 RC-60): `build-firmware`
+# reports what they take and refuses more. A limit changes only in a reviewed pull request that says why.
+[firmware.sizes]
+engine = { flash_kib = 357, ram_kib = 31 }
+gpio = { flash_kib = 4, ram_kib = 1 }
+analog = { flash_kib = 5, ram_kib = 1 }
+counter = { flash_kib = 6, ram_kib = 1 }
+pwm = { flash_kib = 5, ram_kib = 1 }
+control = { flash_kib = 160, ram_kib = 1 }
+live-values = { flash_kib = 42, ram_kib = 4 }
+debug = { flash_kib = 88, ram_kib = 1 }
+deploy = { flash_kib = 80, ram_kib = 1 }
+access = { flash_kib = 5, ram_kib = 1 }
+traces = { flash_kib = 34, ram_kib = 3 }
+platform = { flash_kib = 98, ram_kib = 125 }
+network = { flash_kib = 514, ram_kib = 80 }
+drivers = { flash_kib = 99, ram_kib = 1 }
+shared = { flash_kib = 335, ram_kib = 2 }
+unnamed = { flash_kib = 201, ram_kib = 9 }
+
 [sources]
 documents = [
     "ESP32-C6 Series Datasheet v1.5",
