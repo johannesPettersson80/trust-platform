@@ -805,7 +805,7 @@ Five rules hold everywhere:
 - **Installing truST on a computer** over SSH (specification 34 TARGET-11) starts at the computer's place, where its
   address is known. The form asks for the user who signs in and the name of the runtime. VS Code asks for the
   password, and to trust a computer that it does not know yet. The place on the canvas shows each step while it runs.
-  Then the runtime stands in its computer, connected, with its token kept. A failure says why, at the same place,
+  Then the runtime stands in its computer, with its token kept. A failure says why, at the same place,
   with `Try again`; the computer stays. The palette's `Install truST on a Computer over SSH…` opens this window.
   `Update truST on a Computer over SSH…` and `Remove truST from a Computer over SSH…` ask for the computer's address,
   and the removal whether the projects go too.
@@ -823,7 +823,9 @@ Five rules hold everywhere:
   off`. `Turn on` uses it again with the same settings.
 - `Remove from the project` asks first and says what goes with it: `Its settings are deleted from the project's files.`
 - After each of them the item's panel stays, or its runtime's when the item is gone, and says when the change is used.
-- **`Undo`** puts back what the save changed, as long as the file did not change since. A chip has no `Undo`.
+- **`Undo`** puts back every file that the last change of the project's files changed or made, with its earlier rights, as long
+  as none of them changed since. A button takes back its own change: when a newer one followed, it says `You saved another
+  change after this one. Only the last change can be undone.` A chip has no `Undo`.
 - A change of a connection names it by its place in its file and by the settings that were shown. When the file changed
   since, so that the place holds another connection, nothing is written: `This connection changed since it was shown; open
   it again.`
@@ -841,7 +843,8 @@ Five rules hold everywhere:
   project of this computer.
 - The choice is written into the project of the connection and nowhere else, whatever the run target is. truST declares
   each chosen variable for the program in a file that it keeps, `src/generated/opcua_client.st` or `src/generated/
-  ads_generated.st`, and offers `Show in the program`. A variable that the program still uses stays declared when it is
+  ads_generated.st`, and offers `Show in the program`. A file of that name that truST did not write stays as it is; the
+  variables then go into `opcua_client_devices.st` beside it. A variable that the program still uses stays declared when it is
   unticked, and the window says so. A device keeps at least one variable; to stop using it, it is removed.
 - Every way in which a server can refuse has its own step in the same window:
   - it wants a **login**: user name and password, kept for this server only;
@@ -867,7 +870,7 @@ Five rules hold everywhere:
   `Warning`, `Fault`, `Runtime not reachable`, `Login required`, `Turned off`, `Closed`, `Not finished`, `Not set up` or
   `Not in this runtime's build`. It reads `Connected` only after its runtime reports values or a session. The state
   of a device never colours its runtime or its computer green.
-- A computer reads `Reachable`, `Unreachable`, `Login required`, `Not trusted yet`, `No answer`, `No runtime yet`,
+- A computer reads `Reachable`, `Not reachable`, `Login required`, `Not trusted yet`, `No answer`, `No runtime yet`,
   `Not connected`, `Installing truST` or `Not installed`. An answering route is `Reachable`; `Connected` is kept for a
   session that the editor holds.
 - This computer is headed `This computer`, another by the name that the user gave it with its address, else by its
@@ -924,13 +927,17 @@ files. No answer holds back the others.
   computer, on another or on a chip, and the Simulator while it runs the project. A connection then carries both: what the
   files say, which the settings edit, and what the program runs with. When they differ, the panel says that the saved
   settings are not in use yet. When another program answers at the runtime, the files' connections are not drawn as its
-  own.
+  own. What a running runtime reports of its own files (specification 11, "Connections that wait for a restart") joins it
+  in the same way, on every computer.
 - **A managed runtime is drawn once,** from its own project, whether it runs or not, also when another runtime reports it.
+- A server of the OPC UA or the ADS client is the same server for as long as its name and its address are, whatever place
+  its file gives it. One that the running program uses and the files do not hold any more keeps a card of its own until the
+  restart, and never lends its state to the one that took its place.
 - Each report of a connector belongs to one connection of the same protocol: the one of the same name, else of the same
   address, else the first without a report. A connection that is turned off takes none. A report that cannot be
   understood is a fault of its connection, not a guess (specification 11, "Connector status and discovery truth contract").
-- A runtime that does not answer keeps its place, its name and its last known devices, marked as not reachable. A
-  runtime that refuses the login keeps its place too; nothing about its program is guessed.
+- A runtime that does not answer keeps its place, its name and its last known devices, marked as not reachable. A computer
+  that nothing answers from is `Not reachable` too; this computer never is. A runtime that refuses the login keeps its place too; nothing about its program is guessed.
 - A project without a runtime shows the Simulator, stopped. The Simulator has the name `Simulator`, whatever its resource
   is called.
 - A runtime that runs truST but does not know `fleet.topology` is drawn with what its `status` says.
@@ -1000,17 +1007,29 @@ hidden or says why.
   time it starts.` `Filling line keeps running with its current settings until you restart it.` It offers that step.
 - A save is refused, and the settings are read again, when the file or its item changed since they were shown. A draft
   that the user is typing is never replaced by a refresh.
+- **Unsaved changes reach what they were made for, or nothing.** They are remembered with the text that they were made on. When
+  the file changes meanwhile, a change stays while the connection, driver or entry that it was made in stays the same at the
+  same place, and the user sees it on the new text before it is saved. Adding and removing an entry needs the whole list
+  as it was. Otherwise the changes in that file are taken back, and the panel says so: `s7.toml changed while you were
+  editing, and what you edited has another place in it now. Your changes were taken back. This is what it says now.`
+  The same holds for another package registry and for another chip at the same address.
 - A password, token or key never leaves Rust for the page: a stored one shows as set, stays as it is when it is not
-  touched, and can be removed. It stays only while the address and the user that it belongs to stay the same: another server
-  never gets a stored password. A secret is never sent to another computer without encryption.
+  touched, and can be removed. A form shows it as `Saved. Type a new one to replace it.`, also for a runtime on another computer.
+  It stays only while the address and the user that it belongs to stay the same: another server never gets a stored
+  password. A secret is never sent to another computer without encryption. An address that holds a login is shown without it.
 - A file with a mistake is shown at the item it belongs to: `runtime.toml has a mistake in line 12`, with `Open
-  runtime.toml`. What can still be read is still drawn, and nothing is written into the broken file.
+  runtime.toml`. What can still be read is still drawn, and nothing is written into the broken file. A mistake that belongs
+  to no single device stands on the card of the runtime, and is a fault in the list of issues and in the count (§5.11). The
+  card's next step then leads to the line or to the setting that is wrong, because a start would fail, and the canvas does
+  not say `No devices yet` of a file that it cannot read. The reason is a sentence about the setting by its name:
+  `Cycle time must be a whole number, not "fast".`
 - **A chip's settings** are read from the chip and written to it, checked against the schema that it is built from. Before
   a write the panel says what will happen, and asks: `The ESP32-C6 restarts to use the new settings. Its program stops for
-  about 5 seconds and then starts again.` Only `Save and restart` does it. The write goes to the same chip, over the same
+  about 5 seconds and then starts again.` Only `Save and restart` does it, for the button and for Ctrl+S or Cmd+S alike. The write goes to the same chip, over the same
   connection, on which its identity, its stored revision and its state were just checked. A chip is never stopped or
   restarted without that question. When the change could cut the connection over which it is made, the question says so.
-  Without a change nothing is asked and nothing is sent. The chip's stored passwords stay on it.
+  Without a change nothing is asked and nothing is sent. The chip's stored passwords stay on it. A new Wi-Fi password or
+  access token goes to a chip over the USB cable only, because its network connection is not encrypted.
 - Which settings exist, their names, defaults, limits and texts come from Rust, from the readers' own schemas; a test walks
   the readers and fails for a setting that the canvas does not offer (§5.16).
 
@@ -1098,12 +1117,18 @@ several (owner, 17 October 2026).
   Values`, `Download`, `Debug` as the controller bar decides them (§6.1), then cycle time, up time, version and the facts,
   then `More`: `Set as run target`, `Restart`, `Identify`, `Connect` or `Disconnect`, `Logs`, `Remove from the canvas`.
 - `Restart` asks first and says what it does: `Its program stops and its outputs take their stop state, then it starts again
-  with the saved settings. RETAIN variables keep their values.`
+  with the saved settings. RETAIN variables keep their values.` A runtime that saves no
+  RETAIN values says instead that every variable gets its initial value. The Simulator starts new each time and says so;
+  it also asks before it leaves another project that it runs.
 - `Remove from the canvas` changes nothing on the runtime. A managed runtime is not removed from here.
 - `Identify` makes the runtime blink its identify output for ten seconds (specification 11, "Identify"). It needs the
   Operator role and a runtime that answers. A runtime without that output answers what to set.
 - A runtime without a program reads `No program`. Its first step is `Download`, which then has nothing to ask.
-- A runtime of another truST version says which side to update (specification 34 TARGET-05).
+- A runtime of another truST version says which side to update (specification 34 TARGET-05). `Update truST` under `More`
+  updates an older one: a chip by the form that installs truST on it (§5.2), another Linux computer over SSH, for which
+  VS Code asks who signs in. It asks first and says that every program there stops and has to be downloaded again, because
+  a program belongs to the release that built it. A chip that the canvas reaches over its network has to be on this
+  computer's USB for it: the chip there is asked which one it is, and another one is never written.
 - A computer's panel shows its address, how it is reached, its system, board, temperature, up time and load as far as a
   runtime reports them, and its runtimes with their states. A chip's shows its model, clock, flash and memory and the parts
   that its firmware holds. A container with one runtime is a line on that runtime; one with several is a frame.
@@ -1318,18 +1343,18 @@ attention line (`trust-lsp.runTargets`, `controller`); the extension draws its a
 forwards the user's choice. Devices & Connections' runtime inspector (§5.12) names the actions it
 offers with the same words.
 
-**Shared controller state.** The active inspector opened by
-`trust-lsp.networkCanvas.open`, the sidebar, Live Values, HMI Live and
+**Shared controller state.** Devices & Connections, the sidebar, Live Values, HMI Live and
 the status bar refer to the same selected controller. Reachability, selection,
 connection, program state and debugger attachment are separate facts.
-For the same endpoint and controller ID, both control surfaces report the
-same connection even without a debugger. The inspector shows both program
+For the same endpoint and controller ID, every surface reports the
+same connection even without a debugger. The canvas shows both program
 controls for an external runtime that reports `keeps_control`. Until connected
 they are disabled. Once connected, Start or Resume and Stop use the bar's
-permissions, reasons, confirmation and recheck. The language server compares
-the inspector's original selection with the current selection before preparing
-the action and again after preparation and any confirmation. A changed target invalidates
-the pending choice. Reconnecting to the same controller invalidates any
+permissions, reasons, confirmation and recheck. A control chosen on the canvas acts on
+the runtime that the user pointed at, and `Download` and `Online Change` build the project
+that the canvas shows, whichever editor is active. When the selected target is another
+runtime by then, nothing is sent: `The target or its program changed since this was shown.
+Check it and try again.` Reconnecting to the same controller invalidates any
 choice from the previous connection. Disconnect ends only the matching connection and its
 debug session. End Debug leaves the connection and PLC state intact.
 

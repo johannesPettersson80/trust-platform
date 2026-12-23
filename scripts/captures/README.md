@@ -17,17 +17,19 @@ the public docs.
   capture genuinely depends on native desktop debugger chrome or OS dialogs.
 
 The code-server lane captures command-palette proof for the current public
-`truST` commands, Devices & Connections of the shipped project
-`examples/memory_marker_counter` (`vscode/devices-overview.spec.mjs`), and the
-editor pictures of "Program In VS Code" (highlighting, hover, completion, an IEC
-rule in the Problems panel and a rename across files) in a copy of the shipped
-project `examples/filling_line` (`vscode/editor-language.spec.mjs`). Runtime
+`truST` commands and the editor pictures of "Program In VS Code" (highlighting,
+hover, completion, an IEC rule in the Problems panel and a rename across files)
+in a copy of the shipped project `examples/filling_line`
+(`vscode/editor-language.spec.mjs`). Runtime
 lifecycle, Live Values, and test execution remain on their dedicated product
 surfaces rather than leaking into the palette.
 
-The add flow of Devices & Connections, its choices and the Modbus TCP form of
-"Add A Device", is captured on a copy of the same project
-(`vscode/devices-add.spec.mjs`).
+How a device is added in Devices & Connections, the Add window and the form of a
+Modbus device of "Add A Device", is captured on a copy of the shipped project
+`examples/memory_marker_counter` (`vscode/devices-add.spec.mjs`). The two
+pictures of "Devices & Connections" show other computers and devices, which this
+lane does not have: they are taken in desktop VS Code in an isolated test
+network and replaced by hand.
 
 The pictures of "Create A New Project", the truST view of a window without a
 folder and the project that `+ Create project` makes in it, are captured by

@@ -8,12 +8,17 @@
   the canvas until you choose **Add**. Runtimes that announce themselves and chips that you plug in appear by themselves.
 - **Edit** shows a plus wherever something can be added: a computer, a chip or a runtime on the canvas, a runtime in a
   computer, a device at a runtime. A form asks only what truST cannot know.
-- Every setting of the project's files can be changed on the canvas, found by its name or its key, with **Undo**. A save writes
-  only what you changed and keeps comments and order.
+- Every setting of the project's files can be changed on the canvas, found by its name or its key, with **Undo** for the last
+  change. A save writes only what you changed and keeps comments and order. When somebody else changes the file while you are
+  editing, your change never reaches another device.
+- A mistake in a project file stands on the canvas with the setting or the line that is wrong and a button that leads to it.
+  Everything that can still be read stays in place.
 - Install truST on an ESP32-C6 from the canvas, with a name and a Wi-Fi network. The VS Code extension and the runtime packages
   carry the chip's firmware. `trust-runtime firmware install` needs no folder any more, and takes `--name`, `--wifi` and
   `--json`.
-- Change a chip's settings on the canvas. It asks before it restarts the chip.
+- Change a chip's settings on the canvas. It asks before it restarts the chip. A new Wi-Fi password or access token goes to the
+  chip over the USB cable only.
+- Update an older truST on a chip or on another Linux computer from its panel.
 - Add Siemens S7, EtherNet/IP, CAN, analog, PWM and counter devices from the canvas, and choose the variables of OPC UA,
   TwinCAT, S7 and EtherNet/IP controllers. For a TwinCAT controller that does not know your computer yet, truST creates the
   route.
@@ -29,6 +34,9 @@
   error.
 - **truST: Install truST on a Computer over SSH…** opens the canvas, where each step shows on the computer. The commands to
   update and to remove truST ask for the computer's address.
+- **Restart** of a runtime that this computer runs keeps the `RETAIN` values. Every **Restart** asks first and says what becomes of
+  the values. `trust-runtime fleet runtime start` takes `--restart warm`.
+- The Simulator asks before it leaves another project that it runs.
 - A simulated plant is added with the plus at its runtime. Dragging it from a list is gone.
 - Adding, changing or removing a device keeps the list of allowed addresses in `[runtime.sockets]` in step.
 - A new OPC UA server asks for a login unless you turn that off.
@@ -37,8 +45,13 @@
 
 - Simulated Counter and Random inputs use PLC time. Loopback Hold last keeps the sampled outputs between updates. Bit limits
   preserve adjacent inputs.
-- A saved change of a connection keeps register mappings, service settings and comments.
+- A saved change of a connection keeps register mappings, service settings and comments. **Turn on** keeps them too.
+- A login inside a broker's address is not shown any more.
+- A file of your own that has the name of a file that truST generates is not overwritten.
+- `trust-runtime fleet` no longer stops or shows a runtime of another project that has taken the address of one of its own.
 - A controller that refuses a login shows **Login required** and asks for its token there.
+- An MQTT connection finds the certificate files that it names by a relative path in the project folder, whatever folder the
+  runtime was started in. A connection of a runtime on another computer can name files that only that computer has.
 - After Start or Stop the canvas and the controller bar show the same confirmed state.
 - A runtime whose picture is too large to read stays on the canvas with its state.
 - Several runtimes behind forwarded ports stay with their own computer.

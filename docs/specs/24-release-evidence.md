@@ -182,7 +182,12 @@ kind fails the provenance step. The runtime archive holds `trust-runtime`,
 `trust-dev` and `trust-bundle-gen`; the language-server archive holds the two
 programs an editor starts, the language server `trust-lsp` and the debug
 adapter `trust-debug`, so that a DAP-capable editor other than VS Code, whose
-package carries both, can debug a truST runtime.
+package carries both, can debug a truST runtime. The runtime archive and the
+VS Code package of every platform also hold the folder `firmware/<chip>` beside
+`trust-runtime` for each chip that truST installs (specification 34 TARGET-04
+and TARGET-09). The `chip-firmware` job builds each folder once, on Linux, and
+every build takes that one, so that a chip gets the same bytes from every
+computer; a package without it fails its check.
 
 The workspace, VS Code package and lockfile versions, annotated tag, successful
 release workflow, published GitHub release, required assets, and GitHub
@@ -221,11 +226,11 @@ included, on the release's commit before anything is published (owner, 4
 November 2026: "what you decide is okay with me"). It is given no secret.
 A pull request of the full tier (specification 22, "Pull-request tiers") that
 keeps the version but changes what the packages hold (the extension, the
-crates, the examples, the libraries, the Cargo manifests and toolchain;
-`.github/paths/package.txt`) builds only the linux-x64 toolchain bundle and
-package, the platform of the hosted runners, and runs the acceptance journeys
-on that package (specification 22, "Acceptance journeys on the packaged
-extension"); it skips the runtime validation, which CI's tests hold. The
+crates, the examples, the libraries, the chips' firmware, the Cargo manifests
+and toolchain; `.github/paths/package.txt`) builds only the chips' firmware,
+the linux-x64 toolchain bundle and package, the platform of the hosted
+runners, and runs the acceptance journeys on that package (specification 22,
+"Acceptance journeys on the packaged extension"); it skips the runtime validation, which CI's tests hold. The
 nightly run (03:23 UTC, official repository only) builds the same package from
 `main`'s newest commit and runs the journeys on it. Any other pull request, a
 quick-tier one included, skips the jobs after the workflow's plan. The plan

@@ -4,7 +4,7 @@
 chips, the runtimes on them, and the devices, servers and other systems that they talk to. You see
 what works, what does not and why, and you change every setting there.
 
-![Devices & Connections with a Simulator, a runtime on another computer and their devices](../assets/images/vscode/vscode-devices-overview.png)
+![Devices & Connections with a running Simulator, its devices and a runtime on another computer](../assets/images/vscode/vscode-devices-overview.png)
 
 Open it from the **truST** side bar, or run **truST: Open Devices & Connections** from the Command
 Palette. The name at the top left is the project that you change. If you have several projects open,
@@ -31,7 +31,7 @@ Nothing changes when you look around: selecting, searching and closing write not
 Choose **Search for devices**. truST looks on the network and on USB, for all kinds of equipment at
 once. What it finds appears below the canvas, under **Found around this computer**.
 
-![Found around this computer: a runtime and two devices with an Add button each](../assets/images/vscode/vscode-devices-search.png)
+![Found around this computer: runtimes, a computer and devices, each with an Add button](../assets/images/vscode/vscode-devices-search.png)
 
 Choose **Add** on what you want to keep. The form that opens is already filled in. Close the shelf
 when you are done; what you did not add is forgotten.
@@ -64,8 +64,8 @@ Open the item's **Settings**. The most used ones come first, and the others are 
 Type a word to find a setting by its name or by its key in the file. Each says what it does and what
 its default is.
 
-**Save** writes the change and says when it is used. **Undo** takes it back. Your files keep their
-order, their comments and everything else that you did not change.
+**Save** writes the change and says when it is used. **Undo** takes back the last change that you saved.
+Your files keep their order, their comments and everything else that you did not change.
 
 Every setting of these files can be changed here: `runtime.toml`, `io.toml`, `ads.toml`,
 `opcua_client.toml`, `s7.toml`, `enip.toml`, `simulation.toml`, `plant.toml`, `hmi/screen.toml`,
@@ -75,8 +75,9 @@ Every setting of these files can be changed here: `runtime.toml`, `io.toml`, `ad
 - **Turn off** keeps a device and its settings and stops using it. **Turn on** uses it again.
 - **Remove from the project** deletes its settings after a question.
 
-When somebody changed the file since you opened it, truST writes nothing and says so. Open the item
-again and make the change once more.
+When somebody changed the file while you were editing, truST writes nothing and says so. What you typed
+stays while it still belongs to the same device: check it and save again. When the device has moved in
+the file or is gone, truST takes your change back, so that it never reaches another device.
 
 ## When Something Is Wrong
 
@@ -91,6 +92,7 @@ that helps:
 | **Port in use** | Another program uses the port. Choose **Use port …** to take a free one. |
 | **Did not start** | Choose **Show it** to go to the line of your program that has the error. |
 | **No program** | Choose **Download**. |
+| **runtime.toml has a mistake** | Choose **Settings**, or **Open runtime.toml** for a line that cannot be read. It leads to what is wrong. |
 | **Not active yet** | You saved a change. Choose **Restart** to use it. |
 
 The strip at the bottom counts faults and warnings. Click it to see them all in one list.
@@ -99,6 +101,9 @@ The strip at the bottom counts faults and warnings. Click it to see them all in 
 
 **Start** and **Stop** on a runtime's card control its program. A runtime that already ran before you
 opened VS Code is controlled after **Connect**; **Disconnect** leaves its program as it is.
+
+**Restart** stops the program and starts it again with the saved settings. It asks first and says what
+becomes of the values: `RETAIN` variables keep theirs, and the Simulator starts from the beginning.
 
 **Set as run target** makes a runtime the one that the side bar, **Live Values** and **Debug** use.
 [Debugging And The Controller Bar](../operate/debugging-and-runtime-panel.md) says more about it.

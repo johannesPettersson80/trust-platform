@@ -853,6 +853,7 @@ jobs:
     if: >-
       ${{ !cancelled() && needs.plan.outputs.mode == 'rehearsal' && needs.release-preflight.result == 'success'
       && needs.build.result == 'success' && needs.toolchain-bundle.result == 'success'
+      && needs.chip-firmware.result == 'success'
       && needs.runtime-vm-validation.result == 'success' && needs.acceptance.result == 'success'
       && (needs.openot-real-databases.result == 'success' || needs.openot-real-databases.result == 'skipped') }}
     runs-on: ubuntu-latest
@@ -919,6 +920,7 @@ jobs:
       && needs.openot-real-databases.result == 'success'
       && (needs.plan.outputs.rehearsal_run != ''
       || (needs.toolchain-bundle.result == 'success' && needs.build.result == 'success'
+      && needs.chip-firmware.result == 'success'
       && needs.runtime-vm-validation.result == 'success' && needs.acceptance.result == 'success')) }}
     runs-on: ubuntu-latest
     # The Marketplace wait of the verification is at most an hour.

@@ -128,7 +128,8 @@ requires `allow_insecure_remote = true`. `mqtts://` and `ssl://` imply TLS, and
 an explicit `tls = false` conflicts with a TLS scheme.
 
 TLS requires a readable `tls_ca_path`. Client certificate and private-key paths
-form an all-or-nothing mTLS pair. TLS-only fields are rejected when TLS is
+form an all-or-nothing mTLS pair. A relative path of these files starts in the
+folder of the project's files, whatever folder the process runs in. TLS-only fields are rejected when TLS is
 disabled, except that an empty ALPN list has no effect. The broker host name is
 used for TLS server-name verification. Successful TLS object construction does
 not by itself prove a broker handshake.
@@ -147,7 +148,8 @@ private key in PEM, as PKCS#8, PKCS#1 (RSA) or SEC1 (EC). The client is built,
 and its files are read, when the driver is validated and when it starts: a file
 without a certificate where one is named, a key file without a key, and a key
 that does not belong to the certificate refuse the configuration. A save of the
-I/O configuration through the web and IDE routes checks the parameters by the
+I/O configuration through the web and IDE routes or in Devices & Connections, and
+the drawing of a project that does not run, check the parameters by the
 rules without reading the files, whose paths the runtime resolves where it runs
 (specification 11, I/O configuration routes). The key stays
 in the runtime's memory and is never written to a key store of the system, so

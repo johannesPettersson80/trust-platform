@@ -54,8 +54,8 @@ and sending the package, installing, starting the service and waiting for the ru
 install cannot be cancelled once it runs, because a stopped install would leave the computer half
 changed. If it fails, the computer says why and offers **Try again**.
 
-Then the runtime stands in its computer, connected. VS Code keeps its control token in its secret
-storage and trusts its certificate, so the first connection has no warning.
+Then the runtime stands in its computer. VS Code keeps its control token in its secret storage and
+trusts its certificate, so **Connect** has nothing more to ask.
 
 A computer can have several runtimes. Choose **Edit** and the plus in the computer to install another
 one under a different name, or to connect one that already runs there.

@@ -9,6 +9,7 @@ updating the firmware keeps the chip's installed program, its retained values an
 | --- | --- | --- |
 | First install on a chip without truST | `trust-runtime firmware install --chip esp32c6 [--port <port>]` | USB, through the chip's own boot loader |
 | The same from VS Code | [Devices & Connections](../connect/communication-panel.md): **Install truST** on the chip | USB |
+| Update a chip from VS Code | **Update truST** on the chip | USB |
 | Update a chip that runs truST | `trust-runtime ctl --endpoint <endpoint> firmware <image> [--wait <seconds>]` | the control connection: USB or the network |
 
 The ESP32-C6 is the only chip that these commands install and update today
@@ -79,6 +80,15 @@ boot loader with application rollback:
 
 An update is written into the slot the chip does not run from. The running firmware stays
 selectable until the new one has finished a boot.
+
+## Update From VS Code
+
+A chip with an older truST offers **Update truST** under **More** in
+[Devices & Connections](../connect/communication-panel.md). Connect the chip to your computer with the
+USB cable first, also when you use it over the network: truST asks the chip on the cable which one it
+is and never writes another one. The update stops the program. Download the program again
+afterwards, because a program belongs to the truST version that built it. The settings and the
+retained values stay.
 
 ## Update Over The Control Connection
 

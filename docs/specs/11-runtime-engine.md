@@ -6160,7 +6160,9 @@ checklist G549: a Remove of `modbus_tcp:0` from a form shown before another
 window removed connection 0 removed the next Modbus connection, and a Save wrote
 the form over it.)
 
-A valid single-driver file may migrate to canonical multi-driver form when
+A file that uses both forms, `io.driver` with `io.params` and `io.drivers`, is
+refused with nothing written: `use either io.driver/io.params or io.drivers, not
+both`. A valid single-driver file may migrate to canonical multi-driver form when
 another driver is added. Empty, comment-only, and safe-state-only files are
 valid authoring inputs, but successful output must satisfy runtime activation
 validation. Removing the final project driver preserves the project file,
@@ -6258,7 +6260,9 @@ left out, and the PLC's slot always stands in the file of the S7 client, which
 requires it. A PLC that the client's reader refuses writes nothing, and the
 refusal names the field of the form that is wrong, without the place of the PLC
 in the file. `disable` and an `upsert` with `enabled` alone turn the client with
-all its PLCs off and on. (22 December 2026: neither client had a form, so a PLC
+all its PLCs off and on, and an `upsert` with `enabled` alone turns every other
+service that `runtime.toml` holds on again: it changes that one key in place and
+keeps the service's settings and comments. (22 December 2026: neither client had a form, so a PLC
 of Siemens or Rockwell could only be added in a text editor.)
 
 An `edit` or a `remove` acts on one server of the ADS or the OPC UA client when
@@ -6279,7 +6283,10 @@ password stays only with its server, its security and its user name: an edit
 that changes one of them and gives no password is refused with `password`
 `The server, its security or its user name changed, so the saved password is not
 used. Enter it again.` The removal of the client's only server removes the
-client. A request without an `instance_id` is about the whole client. (22
+client. An ID that names no server is refused, `"1" names no connection. Use
+opcua_client:0 for the first one.` or, for a PLC, `Use s7:<name>.`, and never
+stands for the whole client. A request without an `instance_id` is about the
+whole client. (22
 December 2026: the canvas shows each server as a device of its own, and a
 Remove of one server deleted every server of the client.)
 
@@ -6295,7 +6302,10 @@ EtherNet/IP client's, for each point that has a `type`, in
 while the program still uses it moves to `src/generated/without_device.st`, so
 that removing a device never breaks the program, and leaves that file when the
 program stops using it or a point binds it again. A file that would declare
-nothing is removed. A folder without `src`, such as the runtime's own copy of a
+nothing is removed. A file of the user at the OPC UA, S7 or EtherNet/IP client's
+name, which does not begin with truST's own heading, stays as it is, and the
+declarations go into `<name>_devices.st` beside it, such as
+`src/generated/s7_devices.st`. A folder without `src`, such as the runtime's own copy of a
 project, gets no declarations, and neither does an ADS client whose symbol
 snapshots are not at hand. A save of the client's file in the settings of
 Devices & Connections writes the same declarations. (22 December 2026: a server
@@ -6348,6 +6358,8 @@ driver checks its own settings:
   `params.refused_connections` name each other one with its `index`, its place among all
   connections of the file, its `name`, `address` and `reason`; they stand apart because a form
   writes `connections` back.
+- Of connections that the reader takes one by one but not together, such as two with one name, the
+  later one is refused.
 - A mistake that belongs to no single connection is one of the runtime's `problems`, each with its
   `file`, `message` and, for a text that is no TOML, the `line` at which the reading stopped. A
   refused setting of `runtime.toml` leaves every other setting of the file in place. A client file
@@ -6534,6 +6546,18 @@ evidence for health and detail, including when a program does not declare
 a `Comm.Link` block. Merely viewing the topology neither initiates a
 connection nor sends a message. The report never includes credentials.
 
+**Connections that wait for a restart.** The S7, EtherNet/IP, ADS and OPC UA clients keep the
+connections that the program started with, while a user can add, change or remove one in their files
+at any time. A running runtime therefore reads these files at every request as well. Where they
+differ from what its program uses, the runtime's `saved` lists the endpoints of its clients as the
+files configure them, in the form of an offline report and under the identities of this runtime;
+`endpoints` keeps what the program uses. The field is absent while nothing waits. While the program
+uses a connection that the files do not hold any more in this form, because it was changed, turned
+off or removed, `restart_to_apply` is `true`, as for a driver. With a mistake in the project's files
+it stays `false`, because a restart would not start the program again; `saved` holds a refused
+connection with the reader's reason. (23 December 2026: a PLC that was
+added to a running runtime was on no canvas until its restart.)
+
 I/O snapshot live evidence exists only when both a snapshot and a nonzero
 observation timestamp exist. It reports exact input, output, and memory counts
 and at most eight deterministic samples in input-then-output-then-memory order.
@@ -6551,7 +6575,9 @@ arrays. Credential matching is ASCII-case-insensitive and covers `password`,
 (`source_ip`, `source_cidr`, `allowed_clients`, and `clients`) are likewise
 redacted rather than exposed as editable topology data. A redacted value is the
 literal non-secret marker `<redacted>`; no sibling value or container shape may
-reveal the original credential.
+reveal the original credential. A login inside an address, as in
+`mqtt://user:password@broker:1883`, is left out of the parameters and of the
+endpoint's address alike.
 
 The mesh's parameters give `subscribe` and `plugin_versions` as the tables that
 `runtime.toml` stores, objects that map each remote topic to its local variable
@@ -8848,7 +8874,9 @@ A refused token, or an answer that is no control response, while the fleet
 commands have not started this runtime, so that its PID file does not exist,
 comes from another program at this one's endpoint, for example a runtime of
 another project on the same computer: the error says so (`another program answers
-at <endpoint>`). A start takes this runtime for one that does not run, whatever
+at <endpoint>`). So does an answer that names another resource than the project's
+`[resource] name`, `it is the runtime <name>`: such a runtime is neither stopped
+nor shown as this one. A start takes this runtime for one that does not run, whatever
 the program at its endpoint answers, also when it stays silent.
 
 `fleet runtime start` says why a runtime does not start. Before it builds the
@@ -8873,7 +8901,9 @@ program Stopped (specification 34 STATE-08). `fleet runtime start` of a runtime
 whose control endpoint answers `status` with the state `stopped` starts its
 program with `restart` `cold`, the mode of a new process, and reports the
 runtime started once its state is `running`; it does not report that runtime as
-already running.
+already running. `--restart warm` starts the program with its RETAIN values
+instead, in a new process as in a stopped one, and a runtime without a file for
+them starts cold; `cold` is the default.
 
 A successful `shutdown` request prepares and writes its complete correlated
 control response before it signals the resource stop. The stop signal remains

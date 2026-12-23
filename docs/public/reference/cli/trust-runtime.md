@@ -445,7 +445,8 @@ Usage: trust-runtime fleet <COMMAND>
 - `fleet runtime add` scaffolds a runtime project under the root and registers
   it; `fleet runtime start` starts a registered project as a managed background
   process, `stop` stops it through its control endpoint, and `status` and `logs`
-  report on it.
+  report on it. A start is a cold start; `--restart warm` keeps the `RETAIN`
+  values that the runtime saved.
 - `fleet list` lists the runtimes that `fleet.toml` registers (`--json`).
 
 [Fleet Rollout And Templating](../../operate/fleet-rollout-and-templating.md)

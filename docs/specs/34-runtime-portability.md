@@ -2574,7 +2574,8 @@ connection, the first time over USB, from `trust-runtime` and from the hardware 
 access rights of the control connection. Runtimes on Linux, macOS
 and Windows use it only for the keys whose signatures they trust (specification 44 §5.11), in
 truST's configuration folder of the user that runs them; the operating system holds their other
-settings.
+settings. A chip's control connection over the network is not encrypted, so the canvas sends a new
+Wi-Fi password or control token over USB only and says to connect the cable (specification 25 §5.9).
 
 The file. `device.toml` has the sections `[device]` (`name`, a DNS label of 1 to 32 letters,
 digits and hyphens, neither first nor last a hyphen), `[network.wifi]` (`ssid` of 1 to 32 bytes;
@@ -2646,7 +2647,9 @@ network links. Everything above the adapter is shared (ARCH-11). Appendix H defi
 
 **TARGET-04 — Installing truST on a device.** `trust-runtime` and the hardware canvas install the
 truST firmware on a supported chip, over the chip's own USB boot loader or a debug probe, and
-update it later over the control connection. After that, a project is deployed to the board as to
+update it later over the control connection. The canvas updates a chip that it knows over the USB
+cable, and first asks the chip there for its identity: a chip that is another one, or that does not
+say which one it is, is not written. With several chips on USB the user chooses. After that, a project is deployed to the board as to
 any trust-runtime. A chip on USB is found by the USB source of the one search of specification 11:
 a passive listing that reads USB descriptors and never resets or writes a board (owner, 15 October
 2026). A chip that already runs truST is listed as a truST runtime, reachable over USB and, when it

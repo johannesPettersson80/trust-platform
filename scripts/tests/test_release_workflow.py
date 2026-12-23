@@ -351,7 +351,10 @@ class ReleaseWorkflowTests(unittest.TestCase):
         patterns = ci_changes.read_patterns((ROOT / ".github" / "paths" / "package.txt").read_text())
         copied = sorted(set(re.findall(r"(?m)^\s*(?:cp|Copy-Item) ([A-Za-z][^\s$]*) dist/", self.jobs["build"])))
         self.assertGreaterEqual(len(copied), 2, copied)
-        for path in copied:
+        # The packages also carry the chips' firmware (specification 34 TARGET-04), which its own job builds.
+        firmware = ["chips/esp32c6.toml", "firmware/trust-esp32c6/src/main.rs", "xtask/src/main.rs"]
+        for path in [*copied, *firmware]:
+            self.assertTrue((ROOT / path).exists(), path)
             self.assertTrue(any(ci_changes.pattern_regex(pattern).match(path) for pattern in patterns), path)
 
     def test_the_linux_arm_binaries_link_one_at_a_time_with_the_features_of_one_command(self) -> None:

@@ -12,4 +12,8 @@ Cargo.lock
 rust-toolchain.toml
 # The deployment notes and unit file the runtime archives carry.
 docs/deploy/**
+# The firmware that every package carries for the chips, and the command that builds it.
+chips/**
+firmware/**
+xtask/**
 .cargo/**

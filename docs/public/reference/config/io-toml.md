@@ -227,6 +227,10 @@ tls_client_key_path = "/etc/trust/private/runtime-client-key.pem"
 tls_alpn = ["mqtt"]
 ```
 
+A relative path of these files starts in the project folder:
+`tls_ca_path = "certs/mqtt-ca.pem"` is the file `certs/mqtt-ca.pem` of the
+project.
+
 MQTT TLS uses the broker host name as the TLS server name/SNI value, so the
 broker's certificate must name that host: a DNS name, or an IP address among its
 IP addresses. The runtime trusts only the certificates in `tls_ca_path`, every
