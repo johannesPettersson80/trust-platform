@@ -127,12 +127,7 @@ fn a_chip_with_a_runtime_is_not_drawn_twice() {
     assert_eq!(chips[0].vacancy, None);
 
     // Its card says that it failed too. The program that was there may still run, so its state stays.
-    let failed = canvas(
-        Some("line-3"),
-        "",
-        Some("it did not answer"),
-        vec![known()],
-    );
+    let failed = canvas(Some("line-3"), "", Some("it did not answer"), vec![known()]);
     let card = runtime_named(&failed, "Controller");
     assert_eq!(card.state.word, "Running");
     let wrong = card.wrong.as_ref().expect("the line on its card");

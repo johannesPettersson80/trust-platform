@@ -2,7 +2,7 @@
 
 use serde_json::json;
 
-use super::fixtures::{host, runtime_named, status};
+use super::fixtures::{host, keeps_control, runtime_named, status};
 use super::runtimes::remote;
 use crate::panes::forms;
 use crate::request::RunMode;
@@ -58,7 +58,7 @@ fn an_older_runtime_offers_its_update() {
 /// stands in front of everything, and one behind the entry that takes the runtime off the canvas.
 #[test]
 fn more_has_one_order() {
-    let mut answer = status("running", "admin");
+    let mut answer = keeps_control(status("running", "admin"));
     answer["version"] = json!("0.24.70");
     answer["platform"] = json!("linux-aarch64");
     let mut facts = host(RunMode::Online, "");
@@ -80,7 +80,9 @@ fn more_has_one_order() {
     // Nobody here knows whether a runtime elsewhere saves its values, so that the question promises none.
     let restart = more[1].confirm.as_ref().expect("a question");
     assert!(
-        restart.text.ends_with("RETAIN variables keep their values where the runtime saves them."),
+        restart
+            .text
+            .ends_with("RETAIN variables keep their values where the runtime saves them."),
         "{}",
         restart.text
     );

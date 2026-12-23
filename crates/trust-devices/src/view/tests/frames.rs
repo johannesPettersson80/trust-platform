@@ -223,8 +223,11 @@ fn every_computer_and_chip_has_add_runtime_and_says_when_it_cannot() {
     let here = computer_headed(&view, "This computer");
     assert_eq!(
         payload(here),
-        ("form.open", &json!({ "setup": "runtime" })),
-        "it asks for a name"
+        (
+            "form.open",
+            &json!({ "setup": "runtime", "prefill": { "where": "here" } })
+        ),
+        "it asks for a name, and knows the computer"
     );
     let (action, asked) = payload(computer_of(&view, "Filling"));
     assert_eq!(action, "runtime.add");

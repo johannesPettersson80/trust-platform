@@ -181,7 +181,7 @@ pub(crate) fn card_for(
         .and_then(|status| status.version.as_deref())
         .and_then(|version| VersionAdvice::for_versions(facts.tool_version, version));
     let update = updating::offered(advice.as_ref(), status, place, &name, endpoint.as_deref());
-    let secondary = lifecycle::secondary_actions(&subject, runtime.run_target, update);
+    let mut secondary = lifecycle::secondary_actions(&subject, runtime.run_target, update);
     let problem = state.trouble.map(|trouble| {
         let reason = if owner == Owner::Simulator && trouble == Trouble::NotStarted {
             facts.simulator_failure.clone()
@@ -287,7 +287,9 @@ pub(crate) fn card_for(
         slot: slots::of_runtime(
             &id,
             &name,
-            subject.heard.then_some(computer_texts::ADD_THE_RUNTIME_FIRST),
+            subject
+                .heard
+                .then_some(computer_texts::ADD_THE_RUNTIME_FIRST),
         ),
         sub: sub(owner, place, subject.reaches_devices),
         cycle: status

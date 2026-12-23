@@ -249,6 +249,9 @@
           "kind": "rust",
           "action": "form.open",
           "payload": {
+            "prefill": {
+              "where": "here"
+            },
             "setup": "runtime"
           }
         }
@@ -2271,6 +2274,9 @@
               "kind": "rust",
               "action": "form.open",
               "payload": {
+                "prefill": {
+                  "where": "here"
+                },
                 "setup": "runtime"
               }
             }

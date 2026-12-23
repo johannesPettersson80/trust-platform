@@ -134,6 +134,9 @@
           "kind": "rust",
           "action": "form.open",
           "payload": {
+            "prefill": {
+              "where": "here"
+            },
             "setup": "runtime"
           }
         }
@@ -1115,6 +1118,9 @@
               "kind": "rust",
               "action": "form.open",
               "payload": {
+                "prefill": {
+                  "where": "here"
+                },
                 "setup": "runtime"
               }
             }
@@ -1484,7 +1490,7 @@
                 "enabled": true,
                 "emphasis": "secondary",
                 "confirm": {
-                  "text": "Its program stops and starts again with the saved settings. truST sets every output that has a safe value to it, and does not switch the others. RETAIN variables keep their values.",
+                  "text": "Its program stops and starts again with the saved settings. truST sets every output that has a safe value to it, and does not switch the others. RETAIN variables keep their values where the runtime saves them.",
                   "confirm": "Restart",
                   "cancel": "Cancel"
                 },

@@ -721,5 +721,8 @@ fn a_runtime_in_the_frame_of_this_computer_needs_only_a_name() {
     let Op::Rust { action, payload } = &form.buttons[0].op else {
         panic!("it adds the runtime: {:?}", form.buttons[0].op);
     };
-    assert_eq!((action.as_str(), &payload["where"]), ("runtime.add", &json!("here")));
+    assert_eq!(
+        (action.as_str(), &payload["where"]),
+        ("runtime.add", &json!("here"))
+    );
 }
