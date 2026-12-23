@@ -788,6 +788,10 @@ button.slot:hover:not(:disabled) .plus {
   font-size: 17px;
 }
 
+.canvas[data-far="true"] .card.device .card-state {
+  font-size: 15px;
+}
+
 .canvas[data-far="true"] .card-state > span:last-child {
   -webkit-line-clamp: 1;
 }

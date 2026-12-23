@@ -211,6 +211,17 @@ suite("F23: the project's own runtime in the Target picker", () => {
       // (specification 25 sections 5.1 and 5.12): of the two, the panel offers the one that applies. Choosing the card
       // and reading its panel never changes the running program.
       canvas = await openScreen(s, "Devices & Connections", () => pressHome(s, "Devices & Connections"));
+      // It opens as a tab in front of Live Values, which rests while it is hidden. Beside each other both are live.
+      await vscode.commands.executeCommand("workbench.action.moveEditorToNextGroup");
+      canvas = await canvasWebview(s, canvas);
+      // Half a window is narrow for the page: its toolbar takes another line, and nothing is hidden or cut (§5.11).
+      const away = await cdp.evalWebview(s.wb, canvas, `
+        const seen = (label) => [...d.querySelectorAll(".toolbar button")].some((button) => {
+          const box = button.getBoundingClientRect();
+          return button.innerText.trim() === label && box.width > 0 && box.right <= d.documentElement.clientWidth;
+        });
+        return ["Topology", "List", "Edit", "Search for devices", "Add"].filter((label) => !seen(label)).join(", ");`);
+      expect(away === "", `the toolbar shows everything on half a window; not: ${away}`);
       const selected = await cdp.pollValue(`the ${PROJECT} runtime card`, () => selectRuntimeCard(s, canvas),
         (value) => value.startsWith("CLICKED:"), 30_000);
       const shown = await cdp.pollValue("the runtime's panel", () => inspector(s, canvas),

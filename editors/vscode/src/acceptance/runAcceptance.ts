@@ -411,7 +411,9 @@ async function main(): Promise<number> {
     console.log(`   ${last.passed ? "passed" : `FAILED: ${last.error}`} (${last.seconds} s)`);
   }
   fs.writeFileSync(path.join(out, "summary.json"), JSON.stringify(results, null, 2));
-  fs.rmSync(scratch, { recursive: true, force: true });
+  // A window that closed soon after it opened its project leaves the installation of the compiler at work for some
+  // seconds (specification 44 §4.6), which still writes here.
+  fs.rmSync(scratch, { recursive: true, force: true, maxRetries: 10, retryDelay: 500 });
   const failed = results.filter((result) => !result.passed);
   console.log(`acceptance: ${results.length - failed.length} of ${results.length} sessions passed`);
   return failed.length ? 1 : 0;

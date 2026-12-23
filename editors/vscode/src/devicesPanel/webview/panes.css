@@ -8,7 +8,7 @@
   display: flex;
   flex: none;
   flex-direction: column;
-  max-width: 72vw;
+  max-width: max(320px, 60vw);
   border-left: 1px solid var(--line);
   background: var(--panel);
 }

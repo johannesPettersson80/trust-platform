@@ -312,18 +312,37 @@
 
 /* Toolbar ------------------------------------------------------------------------------------- */
 
-.toolbar {
+/* Its two halves stand side by side; in a narrow window the second one takes a line of its own. */
+.toolbar,
+.toolbar-part {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
-  gap: 12px;
+  gap: 8px 12px;
+}
+
+.toolbar-part.finds {
+  flex: 1 1 380px;
+  flex-wrap: nowrap;
+  min-width: 0;
+}
+
+/* On half a screen two lines still hold it all. */
+@media (max-width: 620px) {
+  .toolbar-part {
+    column-gap: 8px;
+  }
+
+  .toolbar-part > .button:not(.primary) > svg {
+    display: none;
+  }
+}
+
+.toolbar {
   flex: none;
   padding: 10px 16px;
   border-bottom: 1px solid var(--line);
   background: var(--panel);
-}
-
-.toolbar .spacer {
-  flex: 1;
 }
 
 .project {

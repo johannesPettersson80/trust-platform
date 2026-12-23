@@ -982,7 +982,9 @@ Every setting that a truST reads from a file can be seen and changed here, witho
 2026: "Every configurable TOML setting must be editable directly from the canvas").
 
 An item's `Settings` stand beside its `Overview` in the panel. The first section holds what is most often changed; the
-rest follows in sections that open on a click. A search field finds a setting by its name, its meaning or its key.
+rest follows in sections that open on a click. The line of a closed section says whether what it holds is on, then its
+first values, such as `Off`, `On · 0.0.0.0:4840` or `1 safe output`. A search field finds a setting by its name, its
+meaning or its key.
 Each setting has a name in plain words, one sentence that says what it does, its unit and its default. A choice is a
 list, a switch is a switch, and a list of entries is edited entry by entry. A setting that another one makes useless is
 hidden or says why.
@@ -1080,8 +1082,10 @@ hidden or says why.
 ### 5.11 The canvas
 
 - The toolbar holds, from the left: the project; the search field `Find a device, connection, signal or issue`;
-  the filter; `Topology` and `List`; `Edit`; `Search for devices`; `Add`. It wraps in a narrow window. The issues
-  stand in the strip at the bottom, with the counts of runtimes that run, faults and warnings.
+  the filter; `Topology` and `List`; `Edit`; `Search for devices`; `Add`. In a narrow window, such as beside a second
+  editor, it takes another line, and nothing of it is hidden or cut. The window that adds something then shows its
+  list first, and in its place the form of what was chosen, with `Back`. The issues stand in the strip at the bottom,
+  with the counts of runtimes that run, faults and warnings.
 - The project's button lists the truST projects of the workspace. The chosen project decides the configuration,
   the managed runtimes and every save, so that they never come from different folders. A project is a folder
   with a `runtime.toml`: a workspace folder or a direct subfolder of one, but not the folder of a managed

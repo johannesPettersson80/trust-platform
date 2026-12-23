@@ -110,7 +110,9 @@ async fn the_settings_and_the_forms_send_a_credential_under_an_announced_name() 
     let host: trust_devices::request::HostFacts =
         serde_json::from_value(tokens).expect("the tokens travel as `authToken`");
     assert!(host.tokens.contains_key("tcp://plc:9900"));
-    assert!(host.simulator.is_some_and(|simulator| simulator.token.is_some()));
+    assert!(host
+        .simulator
+        .is_some_and(|simulator| simulator.token.is_some()));
     let secrets: Vec<&str> = form
         .sections
         .iter()

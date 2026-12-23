@@ -3,7 +3,7 @@
 // chosen one at the right.
 
 import React from "react";
-import { LoaderCircle, MousePointerClick, Radar, Search, X } from "lucide-react";
+import { ArrowLeft, LoaderCircle, MousePointerClick, Radar, Search, X } from "lucide-react";
 
 import type { AddEntry } from "./addTypes";
 import { type Drafts, FormBody, type FormValues } from "./FormView";
@@ -79,6 +79,15 @@ export function AddWindow({
   const entry = groups
     .flatMap((group) => group.entries)
     .find((candidate) => candidate.protocol === chosen);
+  // In a narrow window one of the two shows: the list, and then what was chosen from it.
+  const answers = [entry, form, notice, pending].some((part) => part !== undefined);
+  const back = () => {
+    setChosen(undefined);
+    onForm(undefined);
+    if (notice !== undefined) {
+      onDismiss(notice);
+    }
+  };
   return (
     <div className="shade" onMouseDown={(event) => event.target === event.currentTarget && onClose()}>
       <div
@@ -110,7 +119,7 @@ export function AddWindow({
             <X size={17} aria-hidden="true" />
           </button>
         </header>
-        <div className="window-body">
+        <div className="window-body" data-step={answers ? "form" : "list"}>
           <div className="catalog">
             <Around
               view={view}
@@ -150,6 +159,10 @@ export function AddWindow({
             {add.catalog_state !== undefined && <p className="empty">{add.catalog_state}</p>}
           </div>
           <div className="short-form">
+            <button type="button" className="button back" onClick={back}>
+              <ArrowLeft size={15} aria-hidden="true" />
+              Back
+            </button>
             {notice !== undefined && form === undefined && (
               <NoticeBox notice={notice} onAction={onAction} onDismiss={() => onDismiss(notice)} />
             )}

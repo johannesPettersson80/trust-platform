@@ -118,9 +118,17 @@ export function Badge({ look, size = "m" }: { look: Look; size?: "s" | "m" | "l"
 
 /** A line whose parts are joined by dots, such as `Raspberry Pi 5 · Linux aarch64`. A part that has no room is
  *  left out whole. */
-export function Parts({ line = "", className }: { line?: string; className: string }) {
+export function Parts({
+  line = "",
+  className,
+  title,
+}: {
+  line?: string;
+  className: string;
+  title?: string;
+}) {
   return (
-    <span className={`parts ${className}`}>
+    <span className={`parts ${className}`} title={title}>
       {line.split(/(?=· )/).map((part, index) => (
         <span key={index}>{part}</span>
       ))}

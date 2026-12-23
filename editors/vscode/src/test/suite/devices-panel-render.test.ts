@@ -262,6 +262,18 @@ suite("Devices & Connections page", function () {
     });
   }
 
+  test("Back leads from a chosen kind to the list again", async () => {
+    // Specification 25 §5.11: a narrow window shows the list or the form. Catches one that keeps the user in a form.
+    const form = golden<Body>("devices_forms", "mqtt_new");
+    await openForm(form);
+    const step = () => page.one(".window-body").getAttribute("data-step");
+    assert.strictEqual(step(), "form");
+    page.click(page.button("Back", ".short-form"));
+    await page.until("the list", () => step() === "list" && !page.words(".short-form").includes(form.title));
+    page.click(page.one(".kind:not(:disabled)"));
+    await page.until("the form of another choice", () => step() === "form");
+  });
+
   test("a chip's form sends what the user typed, and forgets the password", async () => {
     // Catches a Wi-Fi password that stays in the page after it was sent.
     const form = golden<Body>("devices_forms", "chip_install");

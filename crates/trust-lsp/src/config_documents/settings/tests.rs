@@ -725,6 +725,27 @@ fn an_entry_is_named_by_what_it_is() {
     assert_eq!(section("Safe outputs")["summary"], "1 safe output");
 }
 
+/// Specification 25 §5.9: the line of a closed section says whether what it holds is on, also when
+/// its only switch has another name. Catches a row that stands without a word between rows that say
+/// `Off`, as the signed downloads did.
+#[test]
+fn a_section_of_one_switch_says_whether_it_is_on() {
+    for (file, word) in [
+        ("[bundle]\nversion = 1\n", "Off"),
+        ("[runtime.deploy]\nrequire_signed = false\n", "Off"),
+        ("[runtime.deploy]\nrequire_signed = true\n", "On"),
+    ] {
+        let project = Project::with("runtime.toml", file);
+        let shown = project.open(&SettingsOwner::Runtime);
+        let sections = shown["sections"].as_array().expect("sections");
+        let signed = sections
+            .iter()
+            .find(|section| section["title"] == "Signed downloads")
+            .expect("the signed downloads");
+        assert_eq!(signed["summary"], word, "{file}");
+    }
+}
+
 #[test]
 fn the_registry_folder_is_only_the_one_that_the_user_chose() {
     let project = Project::new();

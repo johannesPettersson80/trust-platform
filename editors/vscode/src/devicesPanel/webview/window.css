@@ -78,6 +78,12 @@
   padding: 0;
 }
 
+/* Only a narrow window needs the way back; see the end of this file. */
+.short-form > .back {
+  display: none;
+  align-self: flex-start;
+}
+
 .short-form .form-foot {
   background: var(--bg);
 }
@@ -198,6 +204,24 @@
   white-space: normal;
 }
 
+/* In a window that is too narrow for all columns the names stay while the rest scrolls. */
+.table tbody th {
+  position: sticky;
+  z-index: 1;
+  left: 0;
+  background: inherit;
+}
+
+.table thead th:first-child {
+  z-index: 2;
+  left: 0;
+}
+
+.table tbody tr {
+  background: var(--bg);
+  cursor: pointer;
+}
+
 .table thead th {
   position: sticky;
   z-index: 1;
@@ -216,10 +240,6 @@
   color: var(--muted);
   background: none;
   font-weight: 600;
-  cursor: pointer;
-}
-
-.table tbody tr {
   cursor: pointer;
 }
 
@@ -384,23 +404,39 @@
 }
 
 @media (max-width: 860px) {
+  .shade {
+    padding: 12px;
+  }
+
+  .window-head {
+    flex-wrap: wrap;
+  }
+
+  .window-head .find-box {
+    order: 1;
+    flex: 1 0 100%;
+  }
+
+  /* One after the other: the list, and then in its place the form of what was chosen. */
   .window-body {
     grid-template-columns: minmax(0, 1fr);
-    overflow: auto;
   }
 
-  .catalog,
-  .short-form {
-    overflow: visible;
+  .window-body[data-step="form"] > .catalog,
+  .window-body[data-step="list"] > .short-form {
+    display: none;
   }
 
   .short-form {
-    border-top: 1px solid var(--line);
     border-left: 0;
   }
 
-  .toolbar .project,
-  .toolbar .segments {
-    display: none;
+  .short-form > .back {
+    display: inline-flex;
+  }
+
+  /* The list scrolls sideways here, so its sentences need not stand in a narrow column. */
+  .table td:last-child {
+    min-width: 260px;
   }
 }

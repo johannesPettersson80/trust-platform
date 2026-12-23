@@ -457,18 +457,22 @@ function Plant({
       ?.focus({ preventScroll: true });
     keepInView(boxes.find((entry) => entry.id === next)?.box);
   };
-  /** Moves the canvas just far enough that a card reached by the keyboard is visible. */
+  /** Moves the canvas just far enough that a card is visible, and draws one that is wider than the room smaller. */
   const keepInView = (box: Box | undefined) => {
     if (box === undefined || flow === undefined) {
       return;
     }
-    const { x, y, zoom } = flow.getViewport();
+    const now = flow.getViewport();
     const { w, h } = size();
+    const zoom = Math.min(now.zoom, Math.max(READABLE, (w - 32) / box.w));
+    // The card's upper left corner stays where it is, and in the window when there is no room for the rest.
+    const x = now.x + box.x * (now.zoom - zoom);
+    const y = now.y + box.y * (now.zoom - zoom);
     const [left, right] = [box.x * zoom + x - 16, (box.x + box.w) * zoom + x + 16];
     const [high, low] = [box.y * zoom + y - 16, (box.y + box.h) * zoom + y + 16];
-    const dx = left < 0 ? -left : right > w ? w - right : 0;
-    const dy = high < 0 ? -high : low > h ? h - low : 0;
-    if (dx !== 0 || dy !== 0) {
+    const dx = left < 0 ? -left : right > w ? -Math.min(right - w, left) : 0;
+    const dy = high < 0 ? -high : low > h ? -Math.min(low - h, high) : 0;
+    if (dx !== 0 || dy !== 0 || zoom !== now.zoom) {
       void flow.setViewport({ x: x + dx, y: y + dy, zoom }, { duration: unhurried(160) });
     }
   };

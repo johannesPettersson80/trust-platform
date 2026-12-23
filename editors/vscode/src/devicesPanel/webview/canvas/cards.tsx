@@ -118,11 +118,7 @@ export function PlcCard({
         <strong className="card-name" title={runtime.name}>
           {runtime.name}
         </strong>
-        {place !== undefined && (
-          <span className="card-sub" title={place}>
-            {place}
-          </span>
-        )}
+        {place !== undefined && <Parts className="card-sub" line={place} title={place} />}
         <StatePill pill={runtime.state} extra={runtime.cycle} />
         {mistake === undefined ? (
           (runtime.address ?? runtime.container_chip) !== undefined && (

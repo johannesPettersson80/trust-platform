@@ -153,6 +153,16 @@ impl Node {
         matches!(self.kind, "list" | "map" | "entry" | "group")
     }
 
+    /// Whether a switch is on: as the file says, else by its default.
+    fn is_on(&self) -> bool {
+        let value = if self.present {
+            Some(self.value.as_str())
+        } else {
+            self.default.as_deref()
+        };
+        value == Some("true")
+    }
+
     /// Its value with the unit and the words of a choice; `None` while nothing is set.
     fn shown(&self) -> Option<String> {
         if self.kind == "secret" || self.value.trim().is_empty() {
@@ -383,20 +393,14 @@ fn name_entry(node: &mut Node) {
     node.summary = (!rest.is_empty()).then(|| rest.join(" · "));
 }
 
-/// What a section holds, for the line that opens it: whether it is on, then its first values.
+/// What a section holds, for the line that opens it: whether it is on, then its first values. A
+/// section that has nothing but one switch to show says how that stands.
 pub(super) fn summary(nodes: &[Node]) -> Option<String> {
-    let key = |node: &Node| node.path.last().cloned().unwrap_or_default();
-    let on = nodes
+    let switches: Vec<&Node> = nodes.iter().filter(|node| node.kind == "boolean").collect();
+    let on = switches
         .iter()
-        .find(|node| node.kind == "boolean" && key(node) == "enabled")
-        .map(|node| {
-            let value = if node.present {
-                Some(node.value.as_str())
-            } else {
-                node.default.as_deref()
-            };
-            value == Some("true")
-        });
+        .find(|node| node.path.last().is_some_and(|key| key == "enabled"))
+        .map(|node| node.is_on());
     if on == Some(false) {
         return Some("Off".into());
     }
@@ -421,6 +425,9 @@ pub(super) fn summary(nodes: &[Node]) -> Option<String> {
                 }
             }),
     );
+    if let ([only], true) = (switches.as_slice(), parts.is_empty()) {
+        parts.push(if only.is_on() { "On" } else { "Off" }.to_owned());
+    }
     (!parts.is_empty()).then(|| parts.join(" · "))
 }
 

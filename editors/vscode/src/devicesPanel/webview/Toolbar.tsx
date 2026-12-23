@@ -49,54 +49,57 @@ export function Toolbar({
   const { toolbar } = view;
   return (
     <header className="toolbar">
-      <ProjectMenu project={view.project} onProject={onProject} onSettings={onProjectSettings} />
-      <FindBox search={view.search} query={query} onQuery={onQuery} onShow={onShow} />
-      {view.filter.protocols.length > 1 && <FilterMenu filter={view.filter} onHidden={onHidden} />}
-      <span className="spacer" />
-      <div className="segments" role="group" aria-label="View">
-        <button type="button" aria-pressed={!list} onClick={() => onList(false)}>
-          {toolbar.view_switch?.topology ?? "Topology"}
-        </button>
-        <button type="button" aria-pressed={list} onClick={() => onList(true)}>
-          {toolbar.view_switch?.list ?? "List"}
-        </button>
+      <div className="toolbar-part finds">
+        <ProjectMenu project={view.project} onProject={onProject} onSettings={onProjectSettings} />
+        <FindBox search={view.search} query={query} onQuery={onQuery} onShow={onShow} />
+        {view.filter.protocols.length > 1 && <FilterMenu filter={view.filter} onHidden={onHidden} />}
       </div>
-      {!list && (
+      <div className="toolbar-part">
+        <div className="segments" role="group" aria-label="View">
+          <button type="button" aria-pressed={!list} onClick={() => onList(false)}>
+            {toolbar.view_switch?.topology ?? "Topology"}
+          </button>
+          <button type="button" aria-pressed={list} onClick={() => onList(true)}>
+            {toolbar.view_switch?.list ?? "List"}
+          </button>
+        </div>
+        {!list && (
+          <button
+            type="button"
+            className="button edit"
+            aria-pressed={editing}
+            title={toolbar.edit.help}
+            onClick={() => onEditing(!editing)}
+          >
+            {editing ? (
+              <Check size={16} aria-hidden="true" />
+            ) : (
+              <Pencil size={15} aria-hidden="true" />
+            )}
+            {editing ? toolbar.edit.done : toolbar.edit.edit}
+          </button>
+        )}
         <button
           type="button"
-          className="button edit"
-          aria-pressed={editing}
-          title={toolbar.edit.help}
-          onClick={() => onEditing(!editing)}
+          className="button"
+          disabled={!toolbar.discover.enabled}
+          title={toolbar.discover.reason ?? "Looks at the network and at the USB of this computer"}
+          onClick={() => onAction(toolbar.discover)}
         >
-          {editing ? (
-            <Check size={16} aria-hidden="true" />
-          ) : (
-            <Pencil size={15} aria-hidden="true" />
-          )}
-          {editing ? toolbar.edit.done : toolbar.edit.edit}
+          <Radar size={16} aria-hidden="true" />
+          {toolbar.discover.label}
         </button>
-      )}
-      <button
-        type="button"
-        className="button"
-        disabled={!toolbar.discover.enabled}
-        title={toolbar.discover.reason ?? "Looks at the network and at the USB of this computer"}
-        onClick={() => onAction(toolbar.discover)}
-      >
-        <Radar size={16} aria-hidden="true" />
-        {toolbar.discover.label}
-      </button>
-      <button
-        type="button"
-        className="button primary"
-        disabled={!toolbar.add.enabled}
-        title={toolbar.add.reason}
-        onClick={() => onAction(toolbar.add)}
-      >
-        <Plus size={16} aria-hidden="true" />
-        {toolbar.add.label.replace(/^\+\s*/, "")}
-      </button>
+        <button
+          type="button"
+          className="button primary"
+          disabled={!toolbar.add.enabled}
+          title={toolbar.add.reason}
+          onClick={() => onAction(toolbar.add)}
+        >
+          <Plus size={16} aria-hidden="true" />
+          {toolbar.add.label.replace(/^\+\s*/, "")}
+        </button>
+      </div>
     </header>
   );
 }
