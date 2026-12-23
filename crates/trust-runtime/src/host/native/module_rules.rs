@@ -7,7 +7,8 @@
 
 use object::{Object, ObjectSection, ObjectSymbol};
 
-use super::call_graph::{demangled, CallGraph};
+use super::call_graph::{demangled, CallGraph, Function};
+use super::pointer_calls::PointerCalls;
 use super::NativeError;
 
 /// The writable data sections, where only a `static` that changes lies: the generated code keeps
@@ -31,10 +32,11 @@ pub(super) fn is_inexact_math(raw: &str) -> bool {
     INEXACT.contains(&raw)
 }
 
-/// Whether the function `name` is the program's generated code, whose recursion is Structured
-/// Text's own (specification 44 §6.4): the generated crate's functions and its entry points.
-fn is_generated(name: &str) -> bool {
-    name.starts_with("trust_module::") || name.starts_with("trust_entry")
+/// Whether `function` is the program's generated code, whose recursion is Structured Text's own
+/// (specification 44 §6.4): the generated crate's functions and its entry points, whose symbols are
+/// no Rust names.
+pub(super) fn is_generated(function: &Function) -> bool {
+    function.name.starts_with("trust_module::") || function.raw.starts_with("trust_entry")
 }
 
 /// What a linked module whose changing statics are `statics` (each its name and section) and
@@ -50,14 +52,24 @@ pub(super) fn refusals(statics: Vec<(String, String)>, graph: &CallGraph) -> Vec
             )
         })
         .collect::<Vec<_>>();
-    for cycle in rust_cycles(graph) {
+    for (cycle, by_pointer) in rust_cycles(graph) {
         let calls = match cycle.as_slice() {
             [one] => format!("{one} calls itself"),
             many => format!("{} call each other", many.join(", ")),
         };
+        let pointers = if by_pointer.is_empty() {
+            String::new()
+        } else {
+            format!(
+                ". A call through a function pointer, here in {}, counts as a call of every \
+                 function of its types: name the function that is meant by a `match` or a generic \
+                 parameter",
+                by_pointer.join(", ")
+            )
+        };
         lines.push(format!(
             "{calls}: a Rust POU's code calls nothing that calls it again (specification 48 \
-             RU-18)"
+             RU-18){pointers}"
         ));
     }
     for (caller, callee) in target_math(graph) {
@@ -73,9 +85,10 @@ pub(super) fn refusals(statics: Vec<(String, String)>, graph: &CallGraph) -> Vec
 pub(super) fn check_elf(
     elf: &[u8],
     target: super::Target,
+    pointer_calls: Option<&PointerCalls>,
     krate: &super::rust_pous::RustCrate,
 ) -> Result<(), NativeError> {
-    let graph = super::call_graph::read(elf, target)?;
+    let graph = super::call_graph::read(elf, target, pointer_calls)?;
     check(changing_statics(elf)?, &graph, krate)
 }
 
@@ -159,20 +172,33 @@ fn changing_statics(elf: &[u8]) -> Result<Vec<(String, String)>, NativeError> {
 
 /// The cycles of `graph` that pass through a function that is not the generated code's, each as
 /// its functions' names in their addresses' order, the cycles in the order of their first
-/// functions.
-fn rust_cycles(graph: &CallGraph) -> Vec<Vec<String>> {
+/// functions; and the names of those that call another one of the cycle only through a pointer.
+fn rust_cycles(graph: &CallGraph) -> Vec<(Vec<String>, Vec<String>)> {
+    let names = |functions: &[usize]| {
+        functions
+            .iter()
+            .map(|function| graph.functions[*function].name.clone())
+            .collect::<Vec<_>>()
+    };
     super::call_graph::cycles(graph)
         .into_iter()
         .filter(|cycle| {
             cycle
                 .iter()
-                .any(|function| !is_generated(&graph.functions[*function].name))
+                .any(|function| !is_generated(&graph.functions[*function]))
         })
         .map(|cycle| {
-            cycle
-                .into_iter()
-                .map(|function| graph.functions[function].name.clone())
-                .collect()
+            let by_pointer: Vec<usize> = cycle
+                .iter()
+                .copied()
+                .filter(|function| {
+                    graph
+                        .through_pointers
+                        .iter()
+                        .any(|(caller, callee)| caller == function && cycle.contains(callee))
+                })
+                .collect();
+            (names(&cycle), names(&by_pointer))
         })
         .collect()
 }

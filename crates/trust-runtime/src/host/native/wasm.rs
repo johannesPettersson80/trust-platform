@@ -12,6 +12,7 @@ use super::{
     call_graph::{demangled, CallGraph, Function},
     module::Module,
     module_rules, panics,
+    pointer_calls::PointerCalls,
     rust_pous::RustCrate,
     stack, stack_frames, NativeError,
 };
@@ -33,15 +34,31 @@ pub(super) fn linked(
     mut bytes: Vec<u8>,
     symbols: &[String],
     remarks: &str,
+    pointer_calls: Option<&PointerCalls>,
     krate: Option<&RustCrate>,
 ) -> Result<(Module, stack::StackFigure), NativeError> {
     let Linked {
-        graph,
+        mut graph,
         exports,
         names,
         segments,
         data,
     } = calls(&bytes)?;
+    // A function's position is its index, by its own name and by those it is exported under: of two
+    // entries with one body, the name section has one name.
+    let named = graph
+        .functions
+        .iter()
+        .map(|function| &function.raw)
+        .zip(0..);
+    let exported = exports.iter().map(|(name, index)| (name, *index as usize));
+    graph.names = named
+        .chain(exported)
+        .map(|(name, index)| (name.clone(), index))
+        .collect();
+    if let Some(calls) = pointer_calls {
+        graph.add_calls(calls)?;
+    }
     match krate {
         Some(krate) => {
             // Each data segment is named, so that a `static` that changes is found by its name
@@ -69,19 +86,13 @@ pub(super) fn linked(
     let entries: Vec<_> = (0..symbols.len())
         .map(|i| format!("trust_entry_{i}"))
         .collect();
-    let mut starts: HashMap<_, _> = graph
-        .functions
-        .iter()
-        .map(|f| (f.raw.clone(), f.start))
-        .collect();
-    for entry in &entries {
-        let index = exports
-            .get(entry)
-            .ok_or_else(|| NativeError::Module(format!("missing WebAssembly export {entry}")))?;
-        starts.insert(entry.clone(), u64::from(*index));
+    if let Some(missing) = entries.iter().find(|entry| !exports.contains_key(*entry)) {
+        return Err(NativeError::Module(format!(
+            "missing WebAssembly export {missing}"
+        )));
     }
     let frames = stack_frames(remarks);
-    let figure = stack::graph_bound(&graph, &starts, Target::Wasm, &frames, &entries)?;
+    let figure = stack::graph_bound(&graph, Target::Wasm, &frames, &entries)?;
     // The program carries the image's symbol tables. Remove the linker's names only after
     // the same panic, recursion and budget checks as on a computer.
     bytes.drain(names);

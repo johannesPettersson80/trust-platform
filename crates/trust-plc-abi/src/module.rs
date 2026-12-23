@@ -2,6 +2,7 @@
 //! the statement hook and the faults (specification 44 §6.5, §8.3, §8.4, §13.2).
 
 mod calls;
+mod kernel_calls;
 
 use core::marker::PhantomData;
 
@@ -634,7 +635,7 @@ fn stop_at(cx: &mut Cx, id: u32) -> Result<(), Fault> {
     }
     // SAFETY: the kernel's function table lives as long as the kernel, which outlives the call.
     let api = unsafe { &*cx.api };
-    match Fault::from_raw((api.stop)(cx, id)) {
+    match Fault::from_raw(kernel_calls::stop(api, cx, id)) {
         None => Ok(()),
         Some(fault) => Err(fault),
     }
@@ -655,7 +656,7 @@ pub fn read_real(cx: &mut Cx, text: &[u8]) -> Result<f64, Fault> {
     // SAFETY: the kernel's function table lives as long as the kernel, which outlives the call.
     let api = unsafe { &*cx.api };
     let mut value = 0.0;
-    let code = (api.read_real)(cx, text.as_ptr(), length, &raw mut value);
+    let code = kernel_calls::read_real(api, cx, text.as_ptr(), length, &mut value);
     match FaultCode::from_raw(code) {
         None if code == 0 => Ok(value),
         Some(code) => Err(fault(cx, code, 0, 0, 0)),
@@ -678,7 +679,7 @@ pub fn wall_clock(cx: &mut Cx) -> Result<i64, Fault> {
     // SAFETY: the kernel's function table lives as long as the kernel, which outlives the call.
     let api = unsafe { &*cx.api };
     let mut millis = 0;
-    let code = (api.wall_clock)(cx, &raw mut millis);
+    let code = kernel_calls::wall_clock(api, cx, &mut millis);
     match FaultCode::from_raw(code) {
         None if code == 0 => Ok(millis),
         Some(code) => Err(fault(cx, code, 0, 0, 0)),
@@ -700,7 +701,7 @@ pub fn clock(cx: &mut Cx) -> Result<i64, Fault> {
     // SAFETY: the kernel's function table lives as long as the kernel, which outlives the call.
     let api = unsafe { &*cx.api };
     let mut nanos = 0;
-    let code = (api.clock)(cx, &raw mut nanos);
+    let code = kernel_calls::clock(api, cx, &mut nanos);
     match FaultCode::from_raw(code) {
         None if code == 0 => Ok(nanos),
         Some(code) => Err(fault(cx, code, 0, 0, 0)),

@@ -1,6 +1,6 @@
 # 44 — Native execution: compiled programs and the kernel
 
-- **Status:** 0.94 (0.1 approved by the owner on 22 October 2026, "implement the checklist"; 0.2 to
+- **Status:** 0.95 (0.1 approved by the owner on 22 October 2026, "implement the checklist"; 0.2 to
   0.9 make exact what the implementation of milestones M1 and M2 decided within that design,
   Appendix B; the kernel interface version 2 of 0.7 approved by the owner on 23 October 2026; the
   release images of 0.10 and the M5 request context chosen by the owner on 23 October 2026; the
@@ -326,6 +326,7 @@ Fixed for every target, in the toolchain bundle's manifest, and recorded in the 
 --emit-relocs and a linker script that puts CODE at address 0 and RODATA after it
 -C relro-level=off (also for the libraries: a module has no dynamic linking)
 --cfg trust_module
+--emit=llvm-ir beside the link, for a project with Rust code (§8.5)
 ```
 
 No `-Z` flag is used: the build runs on stable rustc only. The module is linked as a static
@@ -1797,8 +1798,43 @@ statement may call on the same stack (§8.2), plus 25%. A call is a call relocat
 (`R_X86_64_PLT32`, `R_RISCV_CALL`, `R_ARM_THM_CALL`, `R_ARM_CALL`, `R_AARCH64_CALL26` and their
 tail-call forms), or a function's direct call of itself, which the assembler resolves inside the
 function's own section without a relocation and the build reads from the call instruction
-(specification 48
-RU-18). A cycle of the call graph that passes through no `recurse` (§6.4) is a recursion whose depth
+(specification 48 RU-18). An x86-64 instruction that loads a function's address (`lea`, or `mov`
+from the global offset table) has a relocation that a call may have too. In a module whose LLVM code
+the build reads, as follows, that code says whether a function that it holds is called; the address
+of any other function, and every one in any other module, counts as a call.
+
+A call through a function pointer, which only Rust code makes, has no relocation that names its
+callee. The build reads these calls, and the direct ones with them, from the module's optimised LLVM
+code, which the compiler writes beside the link (§4.5). A call through a pointer counts as a call of
+every function whose address the module takes and whose result and parameter types are the call's;
+an address and a number of its size count as one type. So the chain through a pointer counts the
+deepest function that the call can reach, and a cycle through one is a cycle of the call graph. The
+compiler gives two functions with the same code one body, also when an address in one stands for a
+number of its size in the other. The body has the types of one of them, hence the rule on addresses,
+and the compiler's own list of what a call reaches (`!callees`) is that of one of them, so the build
+does not use it. A function may have second names (aliases), and the link may keep one of its names
+alone: each stands for the function, in the calls and in the compiler's remarks. The same rule holds
+for the functions of a trait object, though a module that keeps their table is refused for its
+addresses (§5.3). A call or a function that the build cannot read there refuses the module, and so
+does a function of the module that the LLVM code does not hold, other than the target's builtins and
+what the linker adds.
+
+- **The kernel's functions** (§8.2) are called through pointers too, and lie outside the module: the
+  4 KiB above are their stack. The interface crate calls each in a function of its own that is never
+  inlined, in `trust_plc_abi::module::kernel_calls`, by whose name the build leaves these calls out;
+  no other crate of the module has this crate's name (specification 48 RU-20).
+  Each reads the kernel function's address by a volatile read, which safe Rust has none of, so that
+  the compiler gives none of them one body with a function of the project.
+- **A Rust POU's in-outs and references** reach their variables through function pointers of the SDK
+  (specification 48 RU-29). These functions have one more parameter, three bytes that hold nothing
+  (`trust_plc_abi::Reach`), so that by its types such a call reaches a function of the project only
+  when that function takes these three bytes too.
+
+(Until 23 December 2026, checklist G903, no call through a pointer was in the call graph: a
+recursion through one was built and ended the runtime's process when it used up the stack, and the
+bound left out what the pointed-to function took.)
+
+A cycle of the call graph that passes through no `recurse` (§6.4) is a recursion whose depth
 no call depth bounds, so its stack has no bound: the build refuses the module, naming the cycle's
 functions;
 a function the compiler gives no remark for, one of the target's builtins linked outside the
@@ -3508,6 +3544,7 @@ call of library code by a misuse is reported as the runtime error `LibraryMisuse
 | 0.92 | 22 December 2026 | §10.2: a path that reads an image before it admits it refuses one that it cannot read with the reason of steps 2 and 3, the header's first, so that a program of another release says to rebuild the project, and not that this runtime does not know a section; an install runs steps 2 to 7 in this order on every runtime, and so compares the retained values last. |
 | 0.93 | 22 December 2026 | §8.11 NX-25, NX-32: the detail of a misuse names the function, the argument and its value, and the first one is reported, as the runtime error `LibraryMisuse` with the stable code `runtime_library_misuse`. Before, the text said only that the detail names the function and the argument, and the fault would have reached the user as an invalid execution state. NX-26: `buffer` checks the area before the generation, as today's runtime does since interface version 10, so that a buffer in a call's own variable is not reported as another program's; a number of the compiler's own members, such as `__CLASS`, is no member; a `Buffer` names its instance and member instead of a number that the kernel would have to look up, and each use checks the reference again; it takes an in-out `ARRAY[*] OF BYTE` only. A `TIME` that a member's address cannot hold is not written. NX-28, NX-34: a staged record holds at most 28 bits of bytes (`0x0FFF_FFFF`), which leaves its form room beside its length. |
 | 0.94 | 23 December 2026 | §5.8: a subrange's detail names its base type by its kind, as the build always wrote it. The runtime read the number as an index into the type table, so that the I/O view, the simulated plants and the MQTT tags took a subrange's variable for one of another type of the program. §8.8: the variables that a computer's links bind by name through an online change (specification 11 §6.7.1). An MQTT tag's address was fixed at the start, so a change of the process image's size was refused; the change now resolves the mappings again. An MQTT tag's variable keeps its own value until a driver gives it one, and an OPC UA point is checked against its global's type, no longer against the value that the global holds at that moment. No image, record or interface changes. |
+| 0.95 | 23 December 2026 | §8.5: a call through a function pointer counts in the call graph as a call of each function that it can reach by its types, read from the module's LLVM code (§4.5), so that the stack bound and the refusal of recursions cover it. Before, neither did: a Rust POU's recursion through a pointer was built and ended the runtime's process. |
 | 0.42 | 6 November 2026 | A recursive call that finds no depth left is reported as the runtime error `CallDepthExceeded`, `call depth exceeded`, with its stable code `vm_call_stack_overflow` (§6.4, Appendix A). Before, the kernel reported it through the bytecode engine's fault type, which the deletion of the engine (0.22) had left with this one fault and a text for the others, `invalid bytecode '<detail>'`, that nothing produced any more. The error's text and stable code are unchanged (checklist G61). |
 | 0.41 | 6 November 2026 | Round 2 of the CODESYS vendor conversions of specification 07 §2.10 (`docs/IEC_DEVIATIONS.md` DEV-045), which the type checker accepts under the CODESYS rules, compiled (§6.8): an integer (its low-order 32 bits) and a real to a `TIME` as a count of milliseconds, a `DWORD` to a time of day, and a text to an integer or a bit string by the vendor's parse. The build refused the first three, and parsed a text by the IEC rules. And a `TIME` or an `LTIME` as text, the vendor's text measured on a PFC200 (`T#1s500ms`), which the build refused (NX-09). |
 | 0.40 | 6 November 2026 | The CODESYS vendor conversions of specification 07 §2.4 and §2.7 (`docs/IEC_DEVIATIONS.md` DEV-036), which the type checker accepted under the CODESYS rules since 31 October 2026, compiled (§6.8): a duration to an integer, a time of day to a `DWORD`, a `BOOL` and an enumerated value as text. The build refused the first three, and spelled an enumerated value as its number. `TO_STRING` of a duration stays refused (NX-09) until the vendor's text is measured. |

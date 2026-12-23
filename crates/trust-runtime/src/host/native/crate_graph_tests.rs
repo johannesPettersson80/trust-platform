@@ -197,6 +197,152 @@ fn a_crate_outside_the_sdk_depends_only_on_the_crates_the_sdk_publishes() {
 }
 
 #[test]
+fn a_library_of_any_crate_type_is_checked() {
+    // RU-20 (checklist G923): cargo's metadata gives the crate types of a library as its kinds, so
+    // that one with `crate-type = ["rlib"]` is no `lib`. Its sources and its name are checked as any
+    // other library's. Catches `unsafe` code, and a name the checks know, that a manifest hides.
+    let root = trust_test_support::unique_temp_path("rust-pou-graph-kinds");
+    let crate_folder = root.join("project/rust");
+    std::fs::create_dir_all(crate_folder.join("src")).expect("the crate's folder");
+    std::fs::write(crate_folder.join("src/lib.rs"), ROOT).expect("the root");
+    let kinds: [(&str, &[&str]); 4] = [
+        ("a", &["rlib"]),
+        ("b", &["cdylib", "rlib"]),
+        ("c", &["dylib"]),
+        ("d", &["staticlib", "lib"]),
+    ];
+    let mut packages = vec![package(
+        "project",
+        &crate_folder.join("Cargo.toml").display().to_string(),
+        &["lib"],
+        &crate_folder.join("src").display().to_string(),
+    )];
+    for (id, kinds) in kinds {
+        let folder = root.join("registry").join(id);
+        std::fs::create_dir_all(folder.join("src")).expect("the folder");
+        std::fs::write(
+            folder.join("src/lib.rs"),
+            "pub fn read(p: *const u8) -> u8 {\n    unsafe { *p }\n}\n",
+        )
+        .expect("the sources");
+        let mut package = package(
+            id,
+            &folder.join("Cargo.toml").display().to_string(),
+            &["bench"],
+            &folder.join("src").display().to_string(),
+        );
+        package["targets"][0] = json!({
+            "kind": kinds,
+            "name": "core",
+            "src_path": folder.join("src/lib.rs").display().to_string(),
+        });
+        packages.push(package);
+    }
+    let deps = kinds.map(|(id, _)| json!({ "pkg": id, "dep_kinds": [{ "kind": null }] }));
+    let metadata = json!({
+        "packages": packages,
+        "resolve": { "nodes": [{ "id": "project", "deps": deps }] },
+    });
+    let found = check(&metadata, &root.join("sdk"), &crate_folder, None);
+    let expected: Vec<String> = kinds
+        .iter()
+        .flat_map(|(id, _)| {
+            let place = root.join("registry").join(id).join("src/lib.rs");
+            [
+                format!("{id} 1.0.0 is a library named `core`"),
+                format!("{id} 1.0.0 holds `unsafe` code at {}:2", place.display()),
+            ]
+        })
+        .collect();
+    assert_eq!(found.len(), expected.len(), "{found:#?}");
+    for (message, start) in found.iter().zip(&expected) {
+        assert!(message.starts_with(start), "{message}\n  expected: {start}");
+    }
+}
+
+#[test]
+fn no_crate_outside_the_sdk_has_the_library_name_of_one_that_the_checks_know() {
+    // RU-20 (checklist G903): the checks on the linked module know the SDK's crates, the generated
+    // code and `core` by the crate in a function's name. A crate `helper` whose library is named
+    // `trust_plc_abi` could have a function `module::kernel_calls::apply`, whose calls through
+    // pointers the build left out as the kernel's. A package may have a known name when its library
+    // has another one, a crate that the SDK is built from may be there twice, and a library
+    // without a name of its own has its package's, with `_` for `-`. The SDK has eight crates (RU-12,
+    // RU-20), of which this module is built with two. Catches a library that takes a name from the
+    // SDK, also of a crate that the module is not built with, the generated code or the standard
+    // library.
+    let root = trust_test_support::unique_temp_path("rust-pou-graph-names");
+    let sdk = root.join("sdk");
+    let crate_folder = root.join("project/rust");
+    std::fs::create_dir_all(crate_folder.join("src")).expect("the crate's folder");
+    std::fs::write(crate_folder.join("src/lib.rs"), ROOT).expect("the root");
+    let of = |id: &str, library: &str, folder: PathBuf| {
+        let manifest = folder.join("Cargo.toml").display().to_string();
+        let sources = folder.join("src").display().to_string();
+        let mut package = package(id, &manifest, &["lib"], &sources);
+        package["targets"][0]["name"] = json!(library);
+        package
+    };
+    let registry = root.join("registry");
+    let outside = [
+        ("abi", "trust-plc-abi"),
+        ("alloc", "alloc"),
+        ("builtins", "compiler_builtins"),
+        ("core", "core"),
+        ("decl", "trust_plc_decl"),
+        ("entry", "trust_entry"),
+        ("kit", "trust_plc"),
+        ("lib", "trust_plc_lib"),
+        ("libm-1", "libm"),
+        ("macros", "trust_plc_macros"),
+        ("mem", "trust_plc_mem"),
+        ("module", "trust_module"),
+        ("service", "trust-service"),
+        ("sim", "trust_sim"),
+        ("st", "trust_st"),
+        ("trust_st", "structured_text"),
+    ];
+    let mut packages = vec![
+        of("project", "rules", crate_folder.clone()),
+        of("trust-plc", "trust_plc", sdk.join("trust-plc")),
+        of("trust-plc-abi", "trust_plc_abi", sdk.join("trust-plc-abi")),
+        of("libm", "libm", registry.join("libm")),
+    ];
+    packages.extend(outside.map(|(id, library)| of(id, library, registry.join(id))));
+    let built = |id: &str| json!({ "pkg": id, "dep_kinds": [{ "kind": null }] });
+    let mut project = vec![built("trust-plc")];
+    project.extend(outside.map(|(id, _)| built(id)));
+    let metadata = json!({
+        "packages": packages,
+        "resolve": { "nodes": [
+            { "id": "project", "deps": project },
+            { "id": "trust-plc", "deps": [built("trust-plc-abi"), built("libm")] },
+        ]},
+    });
+    let found = check(&metadata, &sdk, &crate_folder, None);
+    let expected = [
+        "abi 1.0.0 is a library named `trust_plc_abi`",
+        "alloc 1.0.0 is a library named `alloc`",
+        "builtins 1.0.0 is a library named `compiler_builtins`",
+        "core 1.0.0 is a library named `core`",
+        "decl 1.0.0 is a library named `trust_plc_decl`",
+        "kit 1.0.0 is a library named `trust_plc`",
+        "lib 1.0.0 is a library named `trust_plc_lib`",
+        "macros 1.0.0 is a library named `trust_plc_macros`",
+        "mem 1.0.0 is a library named `trust_plc_mem`",
+        "module 1.0.0 is a library named `trust_module`",
+        "service 1.0.0 is a library named `trust_service`",
+        "sim 1.0.0 is a library named `trust_sim`",
+        "st 1.0.0 is a library named `trust_st`",
+    ];
+    assert_eq!(found.len(), expected.len(), "{found:#?}");
+    for (message, start) in found.iter().zip(expected) {
+        assert!(message.starts_with(start), "{message}\n  expected: {start}");
+        assert!(message.contains("RU-20"), "{message}");
+    }
+}
+
+#[test]
 fn the_generated_package_in_a_rust_first_project_is_the_builds_own() {
     // RU-20, RU-65: in a Rust-first project the crate's folder is the project's own, so the build's
     // generated package, which `cargo metadata` names as its root, lies inside it; it depends on the
@@ -267,8 +413,9 @@ fn the_bindings_package_is_the_builds_own() {
     // for a crate that calls Structured Text depends on the crates the SDK is built from, as the
     // generated code does; the project's crate depends on it. Named as the bindings' folder, it is
     // the build's own package, and the graph holds nothing to refuse; not named, it would be one the
-    // project builds with, refused for its dependencies. Catches every project that calls
-    // Structured Text refused for the build's own package.
+    // project builds with, refused for its dependencies. A crate `helper` in a folder below it is the
+    // project's all the same. Catches every project that calls Structured Text refused for the
+    // build's own package, and a crate that no check sees because of where it lies.
     let root = trust_test_support::unique_temp_path("rust-pou-graph-bindings");
     let sdk = root.join("sdk");
     let crate_folder = root.join("project/rust");
@@ -286,7 +433,7 @@ fn the_bindings_package_is_the_builds_own() {
             &sources(&sdk.join(name)),
         )
     };
-    let metadata = json!({
+    let mut metadata = json!({
         "packages": [
             package("project", &manifest(&crate_folder), &["lib"], &sources(&crate_folder)),
             package("trust_st", &manifest(&bindings), &["lib"], &sources(&bindings)),
@@ -322,6 +469,27 @@ fn the_bindings_package_is_the_builds_own() {
     for (message, start) in found.iter().zip(expected) {
         assert!(message.starts_with(start), "{message}\n  expected: {start}");
     }
+
+    let helper = bindings.join("helper");
+    let of_helper = package("helper", &manifest(&helper), &["lib"], &sources(&helper));
+    let built = |id: &str| json!({ "pkg": id, "dep_kinds": [{ "kind": null }] });
+    let add = |list: &mut serde_json::Value, value| {
+        list.as_array_mut().expect("a list").push(value);
+    };
+    add(&mut metadata["packages"], of_helper);
+    let nodes = &mut metadata["resolve"]["nodes"];
+    add(&mut nodes[0]["deps"], built("helper"));
+    add(
+        nodes,
+        json!({ "id": "helper", "deps": [built("trust-plc-abi")] }),
+    );
+    let found = check(&metadata, &sdk, &crate_folder, Some(&bindings));
+    assert_eq!(found.len(), 1, "{found:#?}");
+    assert!(
+        found[0].starts_with("helper 1.0.0 depends on trust-plc-abi 1.0.0"),
+        "{}",
+        found[0]
+    );
 }
 
 fn listed(name: &str, version: &str, source: Option<&str>) -> Listed {

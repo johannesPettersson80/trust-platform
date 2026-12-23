@@ -44,7 +44,11 @@
   sources and their lock (RU-06, RU-20, RU-41 to RU-44, RU-79, RU-90 to RU-92), as specification 52
   RC-20 asks, decided under the owner's delegation of that day. 0.21, 18 December 2026: library code
   in Rust, a block family's declaration, records, calls, budgets and staging bounds, and its tests
-  (RU-93 to RU-97), under the same delegation.
+  (RU-93 to RU-97), under the same delegation. 0.22, 23 December 2026: calls through function
+  pointers count for the rule on recursion (RU-18), no crate's library takes a name by which the
+  checks know another crate, and these checks hold for a library of any crate type (RU-20), and
+  in-outs and references stand in structures and lists of the crate (RU-29), under the same
+  delegation.
 - **Owns:** Rust as a language of truST projects: Rust functions, function blocks and programs that
   run in the scan; projects written in Rust whose Structured Text configuration is generated
   (Rust-first projects); Rust services that run beside a runtime; the SDK crates; how the build
@@ -610,6 +614,11 @@ aligned word (AArch64, ARM) or halfword (Thumb) is read as a possible `bl`, whic
 its offset leads exactly to the function's start; a function of an ARMv7 module is read as Thumb
 code when its symbol's lowest bit is set, as for the builtins that `compiler_builtins` takes from
 LLVM's compiler-rt (specification 44 §4.4), and as ARM code otherwise.
+A call through a function pointer counts as a call of every function that it can reach by its result
+and parameter types (specification 44 §8.5). So a recursion through one is refused as well, and so is
+one that the types do not exclude although the program would never run it, since the build could not
+give it a bound. The refusal names the functions that make such a call; a `match`, a generic parameter
+or a direct call says which function is meant.
 Structured Text's bounded recursion (specification 44 §6.4) stays Structured Text's.
 
 ### 5.7 No standard library, no heap
@@ -631,6 +640,12 @@ graph outside the SDK depends on the SDK through the crates RU-12 publishes for 
 from (`trust-plc-abi`, `trust-plc-lib`, `trust-plc-mem`, `trust-plc-decl`): their functions serve the
 generated code and trust what it gives them, as the interface crate's `run` trusts the kernel's
 context it is handed. The build refuses such a dependency, naming both crates (§9.3).
+
+A function's name in the linked module begins with the name of its crate's library, by which the
+checks on the module know whose it is (§9.4, specification 44 §8.5). So no crate of the graph outside
+the SDK is a library with the name of a crate of the SDK, of the generated code (`trust_module`,
+`trust_st`) or of `core`, `alloc` or `compiler_builtins`. The build refuses one, naming the crate and
+the library (§9.3). Both rules hold for a library of any crate type, such as `rlib` and `cdylib`.
 
 ### 5.9 Work per activation
 
@@ -895,7 +910,8 @@ in-out of a string is the caller's string, which the CODESYS profile lets be of 
 family, as it lets a Structured Text function's (`docs/IEC_DEVIATIONS.md` DEV-035): `get()` reads its
 text as an assignment to the in-out's own type does and `set(value)` writes as an assignment to the
 caller's string does, each cut to the longest prefix of whole characters the target holds
-(specification 10 §2.3.1). A Rust POU takes no
+(specification 10 §2.3.1). An in-out and a reference are values like any other: the crate's own
+structures, arrays and lists hold them. A Rust POU takes no
 reference of its own variables, which lie in its struct while it runs, not where a reference names
 them.
 
@@ -1168,7 +1184,8 @@ Before it compiles, the build checks the project's crate when there is one (RU-0
 crate (RU-90) and
 the graph as cargo resolves it for the module's target: a crate outside the SDK and the crates the
 SDK is built from that has a build script or is a procedural macro (RU-09), or whose sources hold
-the token `unsafe` (RU-20), is refused, naming the crate, and for `unsafe` the file and the line.
+the token `unsafe` (RU-20), or whose library has a name that RU-20 keeps for others, is refused,
+naming the crate, and for `unsafe` the file and the line.
 The check reads the sources as the compiler reads them, so a comment or a string that says "unsafe"
 is none; since no procedural macro of the graph writes code, a crate's code is its source text, so
 the check sees every `unsafe` a crate could compile. (A compiler flag cannot do this: cargo caps the
@@ -1196,9 +1213,9 @@ that names the Rust function or item when one breaks a rule:
 |---|---|---|
 | No panic (RU-14) | specification 44 §8.6's check of the panic machinery, then the call graph back from it, through the functions of `core` and `alloc` that call it, to the first function outside them; the generated function of a Rust POU is never inlined, so code of the POU inlined into it is named by the POU | each Rust POU (its file and line) or other function that can panic, what panics, and the form that returns a fault instead (`trust_plc::checked::div`, `get`, `ok_or(...)?`) |
 | No changing `static` (RU-13) | the module's writable data sections outside the areas, by symbol; in a WebAssembly module (specification 44 §4.4) its writable data segments, each named after its section and its `static` (`.data.`, `.bss.`, `.tdata.`, `.tbss.` and `.data.rel.ro.` names) | the `static` |
-| No recursion through Rust (RU-18) | the call graph's cycles (specification 44 §8.5), with each function's direct call of itself read from its call instruction | the cycle's functions |
+| No recursion through Rust (RU-18) | the call graph's cycles (specification 44 §8.5), with each function's direct call of itself read from its call instruction, and with the calls through function pointers | the cycle's functions, and those that call through a pointer in it |
 | No target library math (RU-17) | calls of the target library's inexact functions (`sin`, `exp`, …) outside `trust-plc-lib` | the function and `trust_plc::math` |
-| The stack bound (specification 44 §8.5) | the frames of the Rust functions count as the generated ones do | as today |
+| The stack bound (specification 44 §8.5) | the frames of the Rust functions count as the generated ones do, also of those called through a pointer | as today |
 
 ## 10. Time
 

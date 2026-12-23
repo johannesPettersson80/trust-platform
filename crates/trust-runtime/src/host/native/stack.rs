@@ -6,12 +6,10 @@
 //! (`--emit-relocs`) and the functions' calls of themselves (`call_graph`); a cycle no call depth
 //! bounds is refused.
 
-use std::collections::HashMap;
-
-use object::{Object, ObjectSymbol};
 use trust_runtime_core::native::image::Target;
 
 use super::call_graph::CallGraph;
+use super::pointer_calls::PointerCalls;
 use super::NativeError;
 
 /// The stack a kernel function may take on the task's stack when a module calls it: a stop of
@@ -67,27 +65,17 @@ pub(super) struct StackFigure {
 pub(super) fn bound(
     elf: &[u8],
     target: Target,
+    pointer_calls: Option<&PointerCalls>,
     frames: &[(String, u64)],
     entries: &[String],
 ) -> Result<StackFigure, NativeError> {
-    let refuse = |reason: String| NativeError::Module(reason);
-    // The functions and their calls, each function's call of itself among them. Functions the
-    // linker folded into one, such as two entry points of the same code, share one start: the first
-    // name stays in the graph, and every name keeps its start in `starts`.
-    let graph = super::call_graph::read(elf, target)?;
-    let file = object::File::parse(elf).map_err(|error| refuse(format!("{error}")))?;
-    let starts: HashMap<String, u64> = file
-        .symbols()
-        .filter(|symbol| symbol.kind() == object::SymbolKind::Text)
-        .filter_map(|symbol| Some((symbol.name().ok()?.to_string(), symbol.address() & !1)))
-        .collect();
-    graph_bound(&graph, &starts, target, frames, entries)
+    let graph = super::call_graph::read(elf, target, pointer_calls)?;
+    graph_bound(&graph, target, frames, entries)
 }
 
 /// The bounds depend on the linked calls and frame sizes, irrespective of object format.
 pub(super) fn graph_bound(
     graph: &CallGraph,
-    starts: &HashMap<String, u64>,
     target: Target,
     frames: &[(String, u64)],
     entries: &[String],
@@ -111,42 +99,28 @@ pub(super) fn graph_bound(
             cycles.join("; ")
         )));
     }
-    let functions = &graph.functions;
-    let containing = |address: u64| {
-        let index = functions.partition_point(|function| function.start <= address);
-        index
-            .checked_sub(1)
-            .filter(|index| address < functions[*index].end)
-    };
-    let mut callees: Vec<Vec<usize>> = vec![Vec::new(); functions.len()];
+    let mut callees: Vec<Vec<usize>> = vec![Vec::new(); graph.functions.len()];
     for &(caller, callee) in &graph.edges {
         callees[caller].push(callee);
     }
-    // A function's frame by its start, the largest of the names folded there.
-    let mut frame_at: HashMap<u64, u64> = HashMap::new();
+    // Each function's frame, the largest of those that the remarks give its names.
+    let mut known: Vec<Option<u64>> = vec![None; graph.functions.len()];
     for (name, bytes) in frames {
-        if let Some(start) = starts.get(name) {
-            let frame = frame_at.entry(*start).or_insert(0);
-            *frame = (*frame).max(*bytes);
+        if let Some(&function) = graph.names.get(name) {
+            known[function] = known[function].max(Some(*bytes));
         }
     }
     // A call on x86-64 pushes its return address outside the frame the compiler reports; the
     // other targets keep it in a register or in the frame.
     let return_address = if target == Target::X86_64 { 8 } else { 0 };
-    let frames: Vec<u64> = functions
-        .iter()
-        .map(|function| {
-            frame_at
-                .get(&function.start)
-                .copied()
-                .unwrap_or(UNKNOWN_FRAME)
-                + return_address
-        })
+    let frames: Vec<u64> = known
+        .into_iter()
+        .map(|frame| frame.unwrap_or(UNKNOWN_FRAME) + return_address)
         .collect();
     let (deepest, cycle) = deepest_chains(&callees, &frames);
     let mut worst = 0u64;
     for entry in entries {
-        let Some(index) = starts.get(entry).copied().and_then(containing) else {
+        let Some(&index) = graph.names.get(entry) else {
             return Err(refuse(format!("the module has no entry point {entry}")));
         };
         worst = worst.max(deepest[index]);
@@ -350,6 +324,7 @@ mod tests {
                 function(4, "lib::odd"),
             ],
             edges: vec![(0, 1), (1, 0), (2, 2), (3, 4), (4, 3)],
+            ..CallGraph::default()
         };
         assert_eq!(
             super::unbounded_cycles(&graph),
