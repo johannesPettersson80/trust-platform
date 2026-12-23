@@ -102,6 +102,15 @@ async fn the_settings_and_the_forms_send_a_credential_under_an_announced_name() 
         &trust_devices::panes::forms::FormRequest::default(),
         &trust_devices::panes::forms::Site::default(),
     );
+    // The stored tokens go out with every view, so their names are announced too.
+    let tokens = json!({
+        "tokens": [{ "endpoint": "tcp://plc:9900", "authToken": "pump-1234" }],
+        "simulator": { "endpoint": "tcp://127.0.0.1:9901", "authToken": "pump-5678" },
+    });
+    let host: trust_devices::request::HostFacts =
+        serde_json::from_value(tokens).expect("the tokens travel as `authToken`");
+    assert!(host.tokens.contains_key("tcp://plc:9900"));
+    assert!(host.simulator.is_some_and(|simulator| simulator.token.is_some()));
     let secrets: Vec<&str> = form
         .sections
         .iter()
@@ -110,7 +119,7 @@ async fn the_settings_and_the_forms_send_a_credential_under_an_announced_name() 
         .map(|field| field.id.as_str())
         .collect();
     assert_eq!(secrets, ["token"]);
-    for field in secrets.into_iter().chain(["secret"]) {
+    for field in secrets.into_iter().chain(["secret", "authToken"]) {
         assert!(named.contains(&json!(field)), "{field} is announced");
     }
 }

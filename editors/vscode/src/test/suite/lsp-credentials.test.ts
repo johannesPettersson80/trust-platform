@@ -67,18 +67,19 @@ suite("Credentials on the language server's channel", () => {
     });
   });
 
-  // Catches the review of #247: Devices & Connections sends the runtime's control token as `runtime.token`, a secret
-  // configuration key, which the guard missed before; the refused request never reaches the language server.
-  test("Devices & Connections' runtime token is refused, unsent, while the trace logs parameters", async () => {
+  // Catches a password of Devices & Connections in the log: every view sends the stored token of each runtime and the
+  // Simulator's, a form sends the token that the user typed, and the settings send a password as `secret`.
+  test("Devices & Connections' passwords are refused, unsent, while the trace logs parameters", async () => {
+    const session = "credentials-test";
+    const endpoint = "unix:///nonexistent/trust-credentials-test.sock";
+    const requests: [string, object][] = [
+      ["trust-lsp.devicesView", { session, host: { tokens: [{ endpoint, authToken: "secret-7" }] } }],
+      ["trust-lsp.devicesView", { session, host: { simulator: { endpoint, authToken: "secret-7" } } }],
+      ["trust-lsp.devicesAct", { session, action: "connect", values: { address: endpoint, token: "secret-7" } }],
+      ["trust-lsp.devicesSettings", { session, changes: [{ document: "io.toml", id: "password", secret: "secret-7" }] }],
+    ];
     await underVerboseTrace(async () => {
-      await assert.rejects(
-        run("trust-lsp.devicesCanvasAct", {
-          op: "identify",
-          args: { name: "Line 1" },
-          runtime: { endpoint: "unix:///nonexistent/trust-credentials-test.sock", token: "secret-7" },
-        }),
-        REFUSAL,
-      );
+      for (const [command, request] of requests) await assert.rejects(run(command, request), REFUSAL, command);
     });
   });
 

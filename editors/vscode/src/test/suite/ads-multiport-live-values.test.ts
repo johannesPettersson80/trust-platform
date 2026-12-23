@@ -8,11 +8,9 @@ import {
 
 // The ADS port rules (the scan list, which ports answer, probing one port at a time, the port a find
 // keeps) are the runtime's `comm.discover` (Rust tests in
-// crates/trust-runtime/src/host/search/sources/ads_ports_tests.rs); the tag batch's rules (ports and
-// paths kept once and sorted, the batch summary, the tags already imported from the same device, the
-// per-port connection names, the import into the project) are `trust-lsp.devicesCanvasAct` and
-// `trust-lsp.devicesTopology` (Rust tests in crates/trust-devices/src/canvas/tests.rs and
-// crates/trust-devices/src/actions/tests/plans.rs). These tests prove the wiring.
+// crates/trust-runtime/src/host/search/sources/ads_ports_tests.rs); which variables of a controller the
+// program uses, and how they are saved, is `trust-lsp.devicesBrowse` (Rust tests in
+// crates/trust-devices/src/panes/tests/golden_browse.rs). These tests prove the wiring.
 
 function readJson(relativePath: string): Record<string, unknown> {
   return JSON.parse(
