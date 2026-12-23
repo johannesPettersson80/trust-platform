@@ -296,13 +296,11 @@ fn a_refused_session_and_a_refused_connection_are_told_apart() {
         "{}",
         failure.text()
     );
-    let port = {
-        let spare = Controller::start(0);
-        spare.port()
-    };
+    // Held without listening, so that no other test's controller takes the port and answers.
+    let held = trust_test_support::refused_loopback_port();
     let nobody = Target {
         host: String::from("127.0.0.1"),
-        port,
+        port: held.port(),
         slot: 0,
     };
     let failure = Session::open(&nobody, soon(), Duration::from_secs(5), None).expect_err("nobody");

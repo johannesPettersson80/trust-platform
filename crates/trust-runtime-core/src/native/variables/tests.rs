@@ -37,7 +37,9 @@ use crate::native::image::{
     StringPool, SymbolRecord, Target, TaskRecord, TypeRecord, NONE, SYMBOL_CONSTANT,
     SYMBOL_PROGRAM, TABLE_PREFIX_BYTES,
 };
-use crate::native::memory::{layout, member_display_path, unaliased_type, Layout, Place};
+use crate::native::memory::{
+    layout, member_display_path, subrange_bounds, unaliased_type, Layout, Place,
+};
 use crate::native::program::{admit, Device, ModuleCode, NativeProgram};
 use crate::native::reflect::{
     array_shape, is_variable_path, leaf_type, path_of, resolve_for_write, resolve_path, Located,
@@ -82,10 +84,14 @@ const MAIN: u32 = 6;
 const PLACE: u32 = 7;
 /// `PumpSet`, an alias of `ARRAY[1..3] OF Pump`.
 const PUMP_SET: u32 = 8;
+/// `Level`, the subrange `INT (-5..20)`.
+pub(crate) const LEVEL: u32 = 9;
+/// `Tank`, an alias of `Level`.
+pub(crate) const TANK: u32 = 10;
 
 /// The type table of the declarations above and its detail list.
 fn types(strings: &mut StringPool) -> (Vec<TypeRecord>, Vec<u8>) {
-    let count = 9usize;
+    let count = 11usize;
     let base = TABLE_PREFIX_BYTES + count * TypeRecord::BYTES;
     let mut details = Vec::new();
     let at = |details: &[u8]| u32::try_from(base + details.len()).unwrap();
@@ -126,6 +132,14 @@ fn types(strings: &mut StringPool) -> (Vec<TypeRecord>, Vec<u8>) {
     details.extend_from_slice(&POINT.to_le_bytes());
     let pump_set = at(&details);
     details.extend_from_slice(&PUMPS.to_le_bytes());
+    // A subrange's detail is its base kind and its bounds (§5.8).
+    let level = at(&details);
+    details.extend_from_slice(&type_kind::INT.to_le_bytes());
+    details.extend_from_slice(&0u32.to_le_bytes());
+    details.extend_from_slice(&(-5i64).to_le_bytes());
+    details.extend_from_slice(&20i64.to_le_bytes());
+    let tank = at(&details);
+    details.extend_from_slice(&LEVEL.to_le_bytes());
     let record = |kind, name, size, alignment, detail, count| TypeRecord {
         kind,
         name,
@@ -151,6 +165,8 @@ fn types(strings: &mut StringPool) -> (Vec<TypeRecord>, Vec<u8>) {
         record(type_kind::PROGRAM, strings.add("MainProg"), 24, 4, main, 2),
         record(type_kind::ALIAS, strings.add("Place"), 4, 2, place, 0),
         record(type_kind::ALIAS, strings.add("PumpSet"), 18, 2, pump_set, 0),
+        record(type_kind::SUBRANGE, strings.add("Level"), 2, 2, level, 0),
+        record(type_kind::ALIAS, strings.add("Tank"), 2, 2, tank, 0),
     ];
     assert_eq!(types.len(), count);
     (types, details)
@@ -171,7 +187,7 @@ const SYMBOLS: [SymbolRow; 7] = [
 ];
 
 /// The image of the declarations above.
-fn image() -> Vec<u8> {
+pub(crate) fn image() -> Vec<u8> {
     let mut strings = StringPool::new();
     let (types, details) = types(&mut strings);
     let symbols: Vec<SymbolRecord> = SYMBOLS
@@ -539,6 +555,21 @@ fn a_variable_is_named_as_the_debugger_names_it_whatever_form_names_it() {
         CompiledVariables::display_path(&program, "Table[9,9]"),
         None
     );
+}
+
+#[test]
+fn a_subrange_has_its_declared_bounds_also_through_an_alias() {
+    // Specification 44 §5.8: a subrange's detail holds its base kind and its bounds. Worked by hand:
+    // `Level` is `INT (-5..20)`, and `Tank` is another name of it; `INT` and `Point` declare no
+    // bounds. Catches bounds read from the alias record's own detail, an unsigned lower bound, and
+    // bounds made up for a type that has none, by which a link would refuse good values.
+    let bytes = image();
+    let image = Image::parse(&bytes).unwrap();
+    assert_eq!(subrange_bounds(&image, LEVEL), Ok(Some((-5, 20))));
+    assert_eq!(subrange_bounds(&image, TANK), Ok(Some((-5, 20))));
+    assert_eq!(subrange_bounds(&image, INT), Ok(None));
+    assert_eq!(subrange_bounds(&image, POINT), Ok(None));
+    assert!(subrange_bounds(&image, 99).is_err());
 }
 
 #[test]

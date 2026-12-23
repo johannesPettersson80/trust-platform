@@ -230,7 +230,8 @@ Controllers Data Access", for the Logix tag services.
 3. **Binding at start.** Each `var` names a global of the program, of a type of §4 item 2;
    otherwise the start fails, naming the point. A global `<var>_quality` of type
    `Comm.PointQuality` (`Stale` 0, `Good` 1, `Error` 2), when the program declares one, takes the
-   point's quality; one of another type fails the start.
+   point's quality; one of another type fails the start, and so does a constant that a `read` or
+   `read_write` point or a quality would fill.
 4. **The exchange.** One worker per connection, beside the scan, so that a scan never waits for
    the network:
    - it connects, registers a session, and reads each point once to learn its type (§4 item 2);

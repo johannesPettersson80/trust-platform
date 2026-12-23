@@ -10,7 +10,7 @@ use core::ops::Range;
 
 use serde_json::Value;
 
-use super::points::{InputPoint, OutputPoint, PayloadFormat, PointType};
+use super::points::{AcceptedValues, InputPoint, OutputPoint, PayloadFormat, PointType};
 
 /// From 2^52 on every `f64` is a whole number.
 const WHOLE_FROM: f64 = 4_503_599_627_370_496.0;
@@ -45,14 +45,15 @@ impl ImageValue {
 }
 
 /// The value of `payload` for the input point `point`: parsed by its format, scaled
-/// (`engineering = raw × scale + offset`) and converted to its type (specification 32 §7).
+/// (`engineering = raw × scale + offset`), converted to its type and one that it accepts
+/// (specification 32 §6 and §7).
 pub(super) fn decode_input(point: &InputPoint, payload: &[u8]) -> Result<ImageValue, String> {
     if point.data_type == PointType::Bool {
         return parse_bool_payload(payload, point.payload_format).map(ImageValue::Bit);
     }
     let raw = parse_numeric_payload(payload, point.payload_format, point.data_type)?;
     let engineering = raw * point.scale + point.offset;
-    Ok(match point.data_type {
+    let value = match point.data_type {
         PointType::U16 => ImageValue::word(checked_u16(engineering)?.to_le_bytes()),
         PointType::I16 => ImageValue::word(checked_i16(engineering)?.to_le_bytes()),
         PointType::U32 => ImageValue::double(checked_u32(engineering)?.to_le_bytes()),
@@ -61,7 +62,35 @@ pub(super) fn decode_input(point: &InputPoint, payload: &[u8]) -> Result<ImageVa
         PointType::Bool => {
             return Err("mqtt bool cannot be written as numeric image bytes".to_string());
         }
-    })
+    };
+    check_accepted(point, value)?;
+    Ok(value)
+}
+
+/// Checks that the input point `point` accepts `value`, a value of its type (specification 32 §6).
+pub(super) fn check_accepted(point: &InputPoint, value: ImageValue) -> Result<(), String> {
+    let ImageValue::Number { bytes, .. } = value else {
+        return Ok(());
+    };
+    let [low, high, ..] = bytes;
+    let number = match point.data_type {
+        PointType::U16 => i64::from(u16::from_le_bytes([low, high])),
+        PointType::I16 => i64::from(i16::from_le_bytes([low, high])),
+        PointType::U32 => i64::from(u32::from_le_bytes(bytes)),
+        PointType::I32 => i64::from(i32::from_le_bytes(bytes)),
+        PointType::Bool | PointType::F32 => return Ok(()),
+    };
+    match &point.accepted {
+        AcceptedValues::Range { lower, upper } if number < *lower || number > *upper => Err(
+            format!("mqtt value {number} is outside the variable's range {lower}..{upper}"),
+        ),
+        AcceptedValues::Enumeration { name, numbers } if !numbers.contains(&number) => Err(
+            format!("mqtt value {number} is no value of the enumeration '{name}'"),
+        ),
+        AcceptedValues::Every
+        | AcceptedValues::Range { .. }
+        | AcceptedValues::Enumeration { .. } => Ok(()),
+    }
 }
 
 /// Checks that the input point `point` lies within an input image of `len` bytes.

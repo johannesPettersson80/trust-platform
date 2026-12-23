@@ -1,6 +1,6 @@
 # 44 — Native execution: compiled programs and the kernel
 
-- **Status:** 0.93 (0.1 approved by the owner on 22 October 2026, "implement the checklist"; 0.2 to
+- **Status:** 0.94 (0.1 approved by the owner on 22 October 2026, "implement the checklist"; 0.2 to
   0.9 make exact what the implementation of milestones M1 and M2 decided within that design,
   Appendix B; the kernel interface version 2 of 0.7 approved by the owner on 23 October 2026; the
   release images of 0.10 and the M5 request context chosen by the owner on 23 October 2026; the
@@ -736,13 +736,13 @@ One 24-byte record per type: kind (4: an elementary type 1 `BOOL`, 2 `SINT`, 3 `
 105 string, 106 wstring, 107 reference, 108 pointer, 109 FB, 110 class, 111 interface, 112 alias,
 113 program), name (string offset, 4,
 or 0), size (4), alignment (4), detail offset (4, into a type detail list), count (4). The detail
-list holds, per kind: an enumeration's values (name offset, value i64); a subrange's base type and
-bounds (i64, i64); an array's element type and dimensions (lower, upper i64 each, the lower at most
-the upper and at most `i64::MAX` below it); a structure's,
-union's, FB's or class's members (name offset, type index, byte offset, flags: the symbol flags
-of §5.7 in bits 0 to 7, and bit 9 for a member hidden by `{attribute 'hide'}` or its type's
-`{attribute 'hide_all_locals'}`, which a list of members leaves out; specification 10 §4.8); a
-string's capacity; a reference's target type; an alias's base type. A function block's or class's members
+list holds, per kind: an enumeration's values (name offset, value i64); a subrange's base type, by
+its kind, and bounds (i64, i64); an array's element type and dimensions (lower, upper i64 each, the
+lower at most the upper and at most `i64::MAX` below it); a structure's, union's, FB's or class's
+members (name offset, type index, byte offset, flags: the symbol flags of §5.7 in bits 0 to 7, and
+bit 9 for a member hidden by `{attribute 'hide'}` or its type's `{attribute 'hide_all_locals'}`,
+which a list of members leaves out; specification 10 §4.8); a string's capacity; a reference's
+target type; an alias's base type. A function block's or class's members
 are followed by the type it extends (4, its index, or `0xFFFF_FFFF` without a base), the number of
 interfaces it implements (4) and each interface's declared name (string offset, 4 each): every
 interface it implements itself, through a base or through an interface that extends one (IEC
@@ -1878,19 +1878,22 @@ each program instance's variables and each global but an instance, by the same i
 ADS server the globals, the OPC UA server the globals and then each program instance's own
 variables but an instance or a hidden variable (specification 11); the historian each variable by its full name, a structure's members and an
 array's elements by their paths and an instance by its members. The ADS and OPC UA clients bind each
-point to the global of its name, checked when the connection starts against the global's type (an
-enumeration by its size, as the type table names no base type) or, for OPC UA, its present value,
-and exchange it at the boundaries of the scan: a sample is written after the drivers read the
+point to the global of its name, checked against the global's type when the connection starts and at
+an online change (an enumeration, for ADS, by its size, as the type table names no base type), and
+exchange it at the boundaries of the scan: a sample is written after the drivers read the
 inputs, and an output is read after the scan. The OpenOT telemetry reads
 each producer's outputs by their full names (`Main.Producer.ScanRecordCount`) after the scan, and
 the output commit deadline is checked after it. An MQTT tag mapping
 (specification 32) binds a program instance's variable, `Instance.Variable`, by its name: a variable
 the program binds at a process-image address of the mapping's direction keeps that address, and any
-other takes the next address past the program's own process image, in bytes that the drivers read
-and drive with the image and that the scan's boundaries copy from and to the variable, a sample
-after the drivers read the inputs and an output after the scan. These addresses are fixed when the
-runtime starts, so an online change that gives the process image another size while such tags lie
-past it is refused, and the changed program runs after a restart.
+other takes the next address past the program's own process image, an output also past those that
+the safe state names (specification 32 §5), in bytes that the drivers with mappings read and drive
+after the image and that the scan's boundaries copy from and to the variable, a sample
+after the drivers read the inputs and an output after the scan. Every other driver gets the
+program's own image alone. The bytes of a variable that a
+driver fills hold the variable's own value when a scan starts, and the variable takes them only
+where the drivers changed them (specification 32 §5). An online change resolves the mappings again
+for the changed program, whose tags then lie past its own process image (specification 11 §6.7.1).
 
 **NX-15. The program a computer runs.** `trust-runtime build` without `--target` builds the image of
 the computer's own CPU (§4.1) and writes it as the project's program, `program.tpi`, with its
@@ -3504,6 +3507,7 @@ call of library code by a misuse is reported as the runtime error `LibraryMisuse
 | 0.91 | 22 December 2026 | §8.11 NX-24, NX-34: an instance's record names the variable that holds it, and step 5 follows its path from there to its area, offset and type, instead of a walk of all the program's values, whose work a few bytes of an image could make endless. The build lists the instances in the same order as before, and refuses one deeper than 32 levels. §5.8: a type takes the bytes of its kind, and an open array is the type of no variable; an online change had checked the bytes for itself. |
 | 0.92 | 22 December 2026 | §10.2: a path that reads an image before it admits it refuses one that it cannot read with the reason of steps 2 and 3, the header's first, so that a program of another release says to rebuild the project, and not that this runtime does not know a section; an install runs steps 2 to 7 in this order on every runtime, and so compares the retained values last. |
 | 0.93 | 22 December 2026 | §8.11 NX-25, NX-32: the detail of a misuse names the function, the argument and its value, and the first one is reported, as the runtime error `LibraryMisuse` with the stable code `runtime_library_misuse`. Before, the text said only that the detail names the function and the argument, and the fault would have reached the user as an invalid execution state. NX-26: `buffer` checks the area before the generation, as today's runtime does since interface version 10, so that a buffer in a call's own variable is not reported as another program's; a number of the compiler's own members, such as `__CLASS`, is no member; a `Buffer` names its instance and member instead of a number that the kernel would have to look up, and each use checks the reference again; it takes an in-out `ARRAY[*] OF BYTE` only. A `TIME` that a member's address cannot hold is not written. NX-28, NX-34: a staged record holds at most 28 bits of bytes (`0x0FFF_FFFF`), which leaves its form room beside its length. |
+| 0.94 | 23 December 2026 | §5.8: a subrange's detail names its base type by its kind, as the build always wrote it. The runtime read the number as an index into the type table, so that the I/O view, the simulated plants and the MQTT tags took a subrange's variable for one of another type of the program. §8.8: the variables that a computer's links bind by name through an online change (specification 11 §6.7.1). An MQTT tag's address was fixed at the start, so a change of the process image's size was refused; the change now resolves the mappings again. An MQTT tag's variable keeps its own value until a driver gives it one, and an OPC UA point is checked against its global's type, no longer against the value that the global holds at that moment. No image, record or interface changes. |
 | 0.42 | 6 November 2026 | A recursive call that finds no depth left is reported as the runtime error `CallDepthExceeded`, `call depth exceeded`, with its stable code `vm_call_stack_overflow` (§6.4, Appendix A). Before, the kernel reported it through the bytecode engine's fault type, which the deletion of the engine (0.22) had left with this one fault and a text for the others, `invalid bytecode '<detail>'`, that nothing produced any more. The error's text and stable code are unchanged (checklist G61). |
 | 0.41 | 6 November 2026 | Round 2 of the CODESYS vendor conversions of specification 07 §2.10 (`docs/IEC_DEVIATIONS.md` DEV-045), which the type checker accepts under the CODESYS rules, compiled (§6.8): an integer (its low-order 32 bits) and a real to a `TIME` as a count of milliseconds, a `DWORD` to a time of day, and a text to an integer or a bit string by the vendor's parse. The build refused the first three, and parsed a text by the IEC rules. And a `TIME` or an `LTIME` as text, the vendor's text measured on a PFC200 (`T#1s500ms`), which the build refused (NX-09). |
 | 0.40 | 6 November 2026 | The CODESYS vendor conversions of specification 07 §2.4 and §2.7 (`docs/IEC_DEVIATIONS.md` DEV-036), which the type checker accepted under the CODESYS rules since 31 October 2026, compiled (§6.8): a duration to an integer, a time of day to a `DWORD`, a `BOOL` and an enumerated value as text. The build refused the first three, and spelled an enumerated value as its number. `TO_STRING` of a duration stays refused (NX-09) until the vendor's text is measured. |

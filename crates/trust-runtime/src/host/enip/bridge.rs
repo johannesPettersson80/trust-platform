@@ -17,9 +17,8 @@ use super::cyclic::{Phase, Quality, Shared};
 use super::failure::Failure;
 use super::layout::{is_finite, Layout};
 use crate::error::RuntimeError;
-use crate::runtime::{BoundGlobal, GlobalPort};
+use crate::runtime::{write_noted, BoundGlobal, GlobalPort, NamedVariable, ProgramNames};
 use crate::value::{EnumValue, Value};
-use crate::CompiledRuntime;
 
 /// The name of the enumeration of a point's quality (§5 item 3), without its namespace.
 const QUALITY_TYPE: &str = "PointQuality";
@@ -66,7 +65,7 @@ fn is_point_quality(shape: &TypeShape) -> bool {
 ///
 /// The first point that fails, named, with why.
 pub fn resolve(
-    program: &CompiledRuntime,
+    program: &ProgramNames<'_>,
     points: &[super::config::EnipPoint],
 ) -> Result<Vec<Binding>, String> {
     points
@@ -81,9 +80,17 @@ pub fn resolve(
             let layout = Layout::of(&global.shape).map_err(|why| {
                 format!("point '{}' of type {}: {why}", point.var, global.type_name)
             })?;
+            let filled = |global: &NamedVariable| {
+                let taken = global.check_filled();
+                taken.map_err(|why| format!("point '{}': {why}", point.var))
+            };
+            if point.access.reads() {
+                filled(&global)?;
+            }
             let quality_name = format!("{}_quality", point.var);
             let quality = match program.global(&quality_name) {
                 Some(quality) if is_point_quality(&quality.shape) => {
+                    filled(&quality)?;
                     Some(BoundGlobal(quality.name))
                 }
                 Some(quality) => {
@@ -108,8 +115,8 @@ pub fn resolve(
 struct Slot {
     global: BoundGlobal,
     access: Access,
-    /// Whether the global is a `REAL` or a `LREAL`, which is written only when finite.
-    float: bool,
+    /// How the global lies over the tag's bytes, by which the worker exchanges it from the start.
+    layout: Layout,
     /// The value that the global held when the runtime last put into it or took from it: a
     /// change from it is the program's (§5 item 4).
     baseline: Option<Value>,
@@ -123,8 +130,16 @@ struct QualitySlot {
     /// The name of the enumeration the global is of, which a written value names; known at the
     /// first write, from the value the global holds.
     type_name: Option<SmolStr>,
-    /// The quality last written.
-    written: Option<Quality>,
+}
+
+impl QualitySlot {
+    /// The slot of `global`, into which nothing is written yet.
+    fn new(global: BoundGlobal) -> Self {
+        Self {
+            global,
+            type_name: None,
+        }
+    }
 }
 
 /// How a connection stands, as its link shows it (§9).
@@ -175,16 +190,44 @@ impl Bridge {
             .map(|(point, binding)| Slot {
                 global: binding.global,
                 access: point.access,
-                float: binding.layout.is_float(),
+                layout: binding.layout,
                 baseline: None,
-                quality: binding.quality.map(|global| QualitySlot {
-                    global,
-                    type_name: None,
-                    written: None,
-                }),
+                quality: binding.quality.map(QualitySlot::new),
             })
             .collect();
         Self { shared, points }
+    }
+
+    /// The bindings of the connection's points to `changed`, the program of an online change
+    /// (specification 11 §6.7.1).
+    ///
+    /// # Errors
+    ///
+    /// As [`resolve`], and a point whose global lies otherwise over the tag's bytes than at the
+    /// connection's start, by which its worker exchanges them.
+    pub(crate) fn bindings_in(&self, changed: &ProgramNames<'_>) -> Result<Vec<Binding>, String> {
+        let points = &self.shared.config.points;
+        let bindings = resolve(changed, points)?;
+        for ((point, slot), binding) in points.iter().zip(&self.points).zip(&bindings) {
+            if slot.layout != binding.layout {
+                return Err(format!(
+                    "point '{}': the type of '{}' changes the layout of its tag, which the \
+                     connection takes at its start: restart the runtime with the changed program",
+                    point.var,
+                    binding.global.name()
+                ));
+            }
+        }
+        Ok(bindings)
+    }
+
+    /// Goes on with `bindings`, those of the connection's points to the changed program. A value
+    /// that the change gave a writing point's global is the program's, as any other change of it.
+    pub(crate) fn rebind(&mut self, bindings: Vec<Binding>) {
+        for (slot, binding) in self.points.iter_mut().zip(bindings) {
+            slot.global = binding.global;
+            slot.quality = binding.quality.map(QualitySlot::new);
+        }
     }
 
     /// The connection's name.
@@ -234,21 +277,11 @@ impl Bridge {
         };
         for (slot, (value, quality)) in self.points.iter_mut().zip(taken) {
             if let Some(value) = value {
-                let held = changed
-                    .is_some()
-                    .then(|| variables.read(&slot.global))
-                    .transpose()?;
-                variables.write(&slot.global, value.clone())?;
-                if let (Some(changed), Some(held)) = (changed.as_deref_mut(), held)
-                    && held != value
-                {
-                    changed.push(slot.global.0.clone());
-                }
+                write_noted(variables, &slot.global, &value, changed.as_deref_mut())?;
                 slot.baseline = Some(value);
             }
-            if let Some(target) = &mut slot.quality
-                && target.written != Some(quality)
-            {
+            // Before every scan, since a restart or a tool may have changed the global.
+            if let Some(target) = &mut slot.quality {
                 let type_name = match &target.type_name {
                     Some(name) => name.clone(),
                     None => match variables.read(&target.global)? {
@@ -256,23 +289,13 @@ impl Bridge {
                         _ => continue,
                     },
                 };
-                let held = changed
-                    .is_some()
-                    .then(|| variables.read(&target.global))
-                    .transpose()?;
                 let value = Value::Enum(Box::new(EnumValue::from_canonical_parts(
                     type_name.clone(),
                     SmolStr::new(quality.name()),
                     quality.value(),
                 )));
-                variables.write(&target.global, value.clone())?;
-                if let (Some(changed), Some(held)) = (changed.as_deref_mut(), held)
-                    && held != value
-                {
-                    changed.push(target.global.0.clone());
-                }
+                write_noted(variables, &target.global, &value, changed.as_deref_mut())?;
                 target.type_name = Some(type_name);
-                target.written = Some(quality);
             }
         }
         Ok(())
@@ -300,7 +323,7 @@ impl Bridge {
         let mut state = self.shared.lock();
         for (index, value) in current {
             let slot = &mut self.points[index];
-            if slot.float && !is_finite(&value) {
+            if slot.layout.is_float() && !is_finite(&value) {
                 let var = state.points[index].var.clone();
                 let failure =
                     Failure::new(Cause::BadInput, &format!("{var} is not a finite number"));

@@ -233,6 +233,15 @@ impl MqttParams {
         self.mappings.is_none() || !self.output_points.is_empty()
     }
 
+    /// Whether the driver exchanges variables by `mappings`, whose storage may lie past the
+    /// program's own process image (specification 32 §5).
+    #[must_use]
+    pub fn maps_variables(&self) -> bool {
+        self.mappings
+            .as_ref()
+            .is_some_and(|mappings| !mappings.is_empty())
+    }
+
     /// The topics the driver subscribes to: none without inputs, `topic_in` in raw mode, and each
     /// input point's topic otherwise, in order.
     #[must_use]

@@ -195,6 +195,28 @@ a heartbeat. A
 stale input, a lost or refused session and a payload that does not convert
 follow `on_error` (`fault` by default, `warn` or `ignore`).
 
+`mappings` connects variables of the program to topics of their own, without an
+I/O address:
+
+```toml
+[[io.params.mappings]]
+tag = "MainInstance.Speed"
+topic = "line/speed/setpoint"
+direction = "read"
+```
+
+| Key | Value |
+|---|---|
+| `tag` | The variable with its program instance, `Instance.Variable`: a `BOOL`, `INT`, `UINT`, `WORD`, `DINT`, `UDINT`, `DWORD` or `REAL`, a subrange of one of them, or an enumeration of 16 or 32 bits |
+| `topic` | The topic of this variable alone, without the wildcards `+` and `#` |
+| `direction` | `read`: the topic's messages set the variable, which is no constant. `write`: the runtime publishes the variable |
+
+A file with `mappings`, even an empty list, turns `topic_in` and `topic_out` off:
+the driver no longer copies the process image as bytes. A runtime on a computer
+carries mappings out; a chip refuses them. How the values behave before the first
+message, out of range and at an online change is in
+[Map program variables to topics](../../connect/external-systems/mqtt.md#map-program-variables-to-topics).
+
 A broker that requires a login takes `username` and `password`, which are given
 together: the user name is a non-empty text without U+0000, and each is at most
 65,535 bytes. A broker that takes a user name alone gets `password = ""`, and a

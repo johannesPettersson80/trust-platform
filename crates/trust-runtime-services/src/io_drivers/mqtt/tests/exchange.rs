@@ -208,9 +208,10 @@ fn a_stale_read_under_warn_keeps_the_last_snapshot() {
 /// `NaN` is refused, and a later batch of 22.5 °C (`0x41B4_0000`) alone leaves the count at 7, not
 /// the refused 9. Each point subscribes in order, with packet identifiers 1 and 2. Catches a
 /// partially converted batch committed, which would show a count that never came with a valid
-/// temperature.
+/// temperature, and a reason that does not say which topic sent the value.
 #[test]
 fn a_typed_batch_with_one_bad_value_changes_nothing() {
+    let refused = r#"mqtt numeric payload must be finite; topic "line/in/temp""#;
     let mut exchange = exchange_of(COUNT_AND_TEMPERATURE);
     let (_, subscribe) = connect(&mut exchange, 0);
     let mut expected = encode_subscribe(1, "line/in/count").expect("a SUBSCRIBE");
@@ -231,21 +232,14 @@ fn a_typed_batch_with_one_bad_value_changes_nothing() {
     );
     assert_eq!(
         exchange.read_inputs(4, &mut image),
-        Err(RuntimeError::IoDriver(
-            "mqtt numeric payload must be finite".into()
-        ))
+        Err(RuntimeError::IoDriver(refused.into()))
     );
     assert_eq!(image, [7, 0, 0x00, 0x00, 0xAC, 0x41]);
-    assert_eq!(
-        exchange.health(),
-        faulted("mqtt numeric payload must be finite")
-    );
+    assert_eq!(exchange.health(), faulted(refused));
     // A read without a new message keeps the refused message's condition (specification 32 §8).
     assert_eq!(
         exchange.read_inputs(5, &mut image),
-        Err(RuntimeError::IoDriver(
-            "mqtt numeric payload must be finite".into()
-        ))
+        Err(RuntimeError::IoDriver(refused.into()))
     );
     assert_eq!(image, [7, 0, 0x00, 0x00, 0xAC, 0x41]);
     deliver(&mut exchange, 5, &[("line/in/temp", b"22.5")]);

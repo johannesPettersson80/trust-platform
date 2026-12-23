@@ -324,7 +324,7 @@ jobs:
       - uses: dtolnay/rust-toolchain@1.99.0
         with:
           components: clippy, rustfmt, rust-src
-          targets: x86_64-pc-windows-gnu
+          targets: x86_64-pc-windows-gnu,armv7-unknown-linux-gnueabihf
       - uses: Swatinem/rust-cache@v2
         with:
           save-if: ${{ github.ref == 'refs/heads/main' }}
@@ -335,6 +335,10 @@ jobs:
       - name: Guard trust-runtime cross-target warnings
         run: ./scripts/check_runtime_cross_target_warnings.sh --require-cross
       - run: cargo clippy --all-targets --all-features -- -D warnings
+      # The program interface's code and tests that only a 32-bit computer compiles. The ARMv7 job lints
+      # them too, but a pull request in the quick tier does not run it (specification 22).
+      - name: Lint the program interface's code for 32-bit computers
+        run: cargo clippy --locked --target armv7-unknown-linux-gnueabihf -p trust-plc-abi --features host --all-targets -- -D warnings
       - name: Mark gate success
         if: ${{ success() }}
         run: |

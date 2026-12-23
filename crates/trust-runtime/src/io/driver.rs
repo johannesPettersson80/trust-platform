@@ -56,6 +56,13 @@ pub trait IoDriver: Send {
         self.input_bytes()
     }
 
+    /// Whether it exchanges variables by MQTT mappings, whose storage lies past the program's own
+    /// process image (specification 32 §5). Such a driver gets the images with that storage after
+    /// them; every other driver gets the program's own images alone.
+    fn exchanges_mappings(&self) -> bool {
+        false
+    }
+
     /// The protocol's own state in words, beside the health (specification 42, §4 item 9).
     fn detail(&self) -> Option<SmolStr> {
         None

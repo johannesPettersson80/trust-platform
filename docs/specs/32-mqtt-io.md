@@ -30,10 +30,12 @@ Implementation owners:
   computer's transport, a worker thread over TCP with TLS, and its `IoDriver`;
 - `crates/trust-platform-esp32/src/drivers/mqtt.rs`: the ESP32-C6's transport
   over its network's client links (specification 34 Appendix D.2);
-- `crates/trust-runtime/src/io/mqtt_tag_mapping.rs`: startup-only adapter from
-  compiled PLC symbols to typed process-image points;
-- `crates/trust-runtime/src/runtime/installed_bindings.rs`: the shared binding
-  transaction that installs a complete mapping set, without broker knowledge;
+- `crates/trust-runtime/src/io/mqtt_tag_mapping.rs`: the adapter from a compiled
+  program's symbols to typed process-image points, at a start and at an online
+  change;
+- `crates/trust-runtime/src/runtime/compiled/tags.rs`: the exchange of a complete
+  mapping set between the process image and the program's variables in each scan,
+  without broker knowledge;
 - `crates/trust-runtime/src/io/interface.rs`: process-image bindings, scan
   synchronization and snapshot metadata, without broker knowledge; and
 - `crates/trust-runtime/src/connectors/adapters/mqtt.rs`: projection into the
@@ -214,7 +216,8 @@ Direction is relative to the PLC:
 A tag names one fully qualified scalar program-instance variable, for example
 `MainInstance.Green`. Startup resolves every tag after bytecode/program metadata
 is available and before constructing the protocol worker. A missing, ambiguous,
-non-scalar, or unsupported tag is a configuration error. Resolution is atomic:
+non-scalar, or unsupported tag is a configuration error, and so is a constant
+that a `read` mapping would fill. Resolution is atomic:
 no subset may remain installed after one mapping fails.
 
 A variable's name alone, such as `Green`, is a missing tag even where exactly
@@ -230,9 +233,18 @@ mappings. `trust-runtime validate` resolves the mappings against the program of
 the bundle in the same way, so it refuses, with the same error, a project whose
 start would refuse a mapping.
 
-Existing compatible direct `%I` or `%Q` bindings are reused. Otherwise the
+Existing compatible direct `%I` or `%Q` bindings at a flat address are reused. A
+hierarchical address, such as `%IX1.2.3`, names a place of its own beside the
+bytes that the drivers exchange ([44-native-execution.md](44-native-execution.md)
+§5.6), so a variable declared there is mapped as one without an address. Otherwise the
 startup adapter allocates deterministic non-overlapping process-image storage
-after the declared image. The complete mapping set and any image growth are
+after the declared image, for the outputs also after every output that
+`[[io.safe_state]]` names, since a stop or a fault writes those whether the program
+declares them or not. A second `mqtt` driver's storage lies after the first
+one's, so the tags of two brokers never share a byte either. The drivers with
+mappings alone read and drive that storage: every other driver of the project,
+such as a Modbus/TCP block, a raw topic or `loopback`, gets the program's own
+image, as without the mappings. The complete mapping set and any image growth are
 installed as one resource-only direct-I/O binding reconfiguration
 ([34-runtime-portability.md](34-runtime-portability.md) §4.3.1): PLC storage and
 values are kept and initializers do not rerun. A reused binding keeps its
@@ -242,6 +254,42 @@ unchanged. A runtime admitted from a 1.1 artifact exports the updated 3.0
 container afterwards ([12-bytecode.md](12-bytecode.md) §4.4). The worker
 receives only typed point descriptions and process-image snapshots; it cannot
 access program storage or resolve symbols.
+
+A `read` mapping fills its variable from the first accepted message of its topic
+on. Until then the variable keeps its own value, its initial or retained one or
+what the program writes into it, as the variables of the other links do
+(specification 51 §5, specification 50 §5), so that a type whose values do not
+include 0, such as `INT (5..20)`, needs no message to run. A variable that the
+program itself declares at a `%I` address is a direct input and holds what the
+input image holds there, which is 0 before the first message.
+
+Several `read` mappings may fill one variable. Those of one driver share its
+place, and the newest accepted message of their topics counts. Of two drivers the
+later one in `io.toml` gives the value as soon as it has an accepted message, as
+for any two drivers that fill the same input bytes, and the start reports them
+with the same event ([11-runtime-engine.md](11-runtime-engine.md) §6.5).
+
+A variable that a `write` mapping publishes is an output like any other: a cycle
+that fails before its outputs go to the drivers hands nothing over, and a safe
+state that is written then keeps the value of the last completed cycle
+([11-runtime-engine.md](11-runtime-engine.md) §6.6), also right after an online
+change, before the changed program's first cycle. Two kinds of variables differ
+then: one that the change declares at a `%Q` address has what the output image
+holds there, as every variable with an address does, and one to which the change
+gave another representation, such as a `DINT` in place of an `INT`, has the value
+that the change gave it.
+
+An online change resolves the mappings again for the changed program and refuses
+the change when one of them does not resolve
+([11-runtime-engine.md](11-runtime-engine.md) §6.7.1). With the commit the
+session goes on, with its subscriptions and the changed program's points: their
+places in the process image, their data types and the values they accept (§6). The
+last accepted message of a topic still counts while its point keeps its data type
+and still accepts the value; otherwise the variable keeps the value that the
+change gave it until the next message, and the input bytes of a direct input take
+that value too. With Sparkplug B (§9), new data types of the metrics are
+announced by a rebirth, which the first outputs of the changed program bring with
+their values.
 
 ## 6. Scalar and enumeration contract
 
@@ -255,9 +303,13 @@ another type refuses the mapping (§5).
 
 An enumeration mapping carries the numeric value of its declared IEC member on
 the MQTT wire while preserving the declared enumeration TypeId in program
-storage. Inbound numeric values reconstruct the matching member. An undeclared
-numeric value is rejected before any input binding is committed. Aliases retain
+storage. Inbound numeric values reconstruct the matching member. Aliases retain
 the declared enumeration identity rather than degrading to the integer base.
+
+A `read` mapping accepts the values that its variable can hold: of an enumeration
+the numbers that it declares, of a subrange the numbers within its bounds. A
+message with another number does not convert (§7), so that `on_error` decides what
+becomes of it (§8) and the program never holds such a value.
 
 Runtime I/O snapshots retain the declared enumeration type name in `valueType`
 for resolved values, unresolved values, and I/O conversion errors. Shared
@@ -298,8 +350,10 @@ Inbound scaling is `engineering = raw * scale + offset`; outbound scaling is
 `raw = (engineering - offset) / scale`. Scale is finite and nonzero, offset is
 finite, and Boolean points reject scaling. Integer conversion rounds half-way
 values away from zero and then checks the declared range. F32 conversion must
-remain finite after narrowing. Any failed conversion leaves the complete
-destination unchanged; a partially converted MQTT batch is never committed.
+remain finite after narrowing. A converted number that a mapping's variable cannot
+hold (§6) fails the conversion too. Any failed conversion leaves the complete
+destination unchanged; a partially converted MQTT batch is never committed. The
+reason of a failed conversion names its topic.
 
 ## 8. Session, worker, freshness, and failure behavior
 
@@ -374,8 +428,10 @@ deadlines, completed connection or publish failure, and typed-output preflight
 failure return an error and set faulted health. Connection errors retain their context rather than becoming a
 generic unavailable-snapshot message. A faulted stale read leaves the caller's
 input image unchanged. `warn` and `ignore` retain their documented degraded
-success behavior. A timed-out queued output may later publish, but that does not
-retroactively make the timed-out scan call successful.
+success behavior: after a message that does not convert, the inputs keep the values
+they last accepted, or before the first the input image as it is, and the driver's
+health and its link say why. A timed-out queued output may later publish, but that
+does not retroactively make the timed-out scan call successful.
 
 For its communication link (specification 42, §4 item 9 and §5 item 4) the driver
 also describes its session in words, beside its health: the broker as

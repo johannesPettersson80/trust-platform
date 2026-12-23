@@ -11,6 +11,7 @@ use smol_str::SmolStr;
 use trust_runtime::debug::DebugControl;
 use trust_runtime::harness::SourceFile;
 use trust_runtime::io::IoAddress;
+use trust_runtime::memory::IoArea;
 use trust_runtime::native::{build, Options, Target, Toolchain};
 use trust_runtime::retain::FileRetainStore;
 use trust_runtime::scheduler::{ResourceCommand, ResourceRunner, StdClock, StepRequest};
@@ -684,6 +685,23 @@ impl trust_runtime::io::IoDriver for TagDriver {
         *self.driven.lock().expect("the record") = outputs.to_vec();
         Ok(())
     }
+
+    fn exchanges_mappings(&self) -> bool {
+        true
+    }
+}
+
+/// The tag mappings of `params`, the only `mqtt` driver's, resolved against `runtime`'s program.
+fn resolved_tags(
+    runtime: &CompiledRuntime,
+    params: &toml::Value,
+) -> Result<trust_runtime::io::MqttTags, trust_runtime::error::RuntimeError> {
+    let names = runtime.names();
+    let mut storage = trust_runtime::io::TagStorage::past(
+        names.process_image_bytes(IoArea::Input),
+        names.process_image_bytes(IoArea::Output),
+    );
+    trust_runtime::io::resolve_compiled_mqtt_tag_mappings(&names, params, &mut storage)
 }
 
 /// Specification 44 §13.3 with specification 32's MQTT tag mappings: a compiled program's tags bind
@@ -721,12 +739,15 @@ mappings = [{ tag = "P.missing", topic = "plant/missing", direction = "read" }]
     )
     .expect("the parameters");
     assert!(
-        trust_runtime::io::resolve_compiled_mqtt_tag_mappings(&runtime, &refused).is_err(),
+        resolved_tags(&runtime, &refused).is_err(),
         "a tag naming no program variable is refused"
     );
 
-    let (lowered, links) = trust_runtime::io::resolve_compiled_mqtt_tag_mappings(&runtime, &params)
-        .expect("the tags resolve");
+    let trust_runtime::io::MqttTags {
+        params: lowered,
+        links,
+        ..
+    } = resolved_tags(&runtime, &params).expect("the tags resolve");
     let points = |key: &str| lowered.get(key).cloned().expect("the lowered points");
     let expected: toml::Value = toml::from_str(
         r#"
@@ -800,7 +821,8 @@ mappings = [{ tag = "P.level", topic = "plant/level", direction = "read" }]
         runtime.set_debug_control(debug.clone());
         runtime.restart(RestartMode::Cold).expect("the cold start");
         runtime.reset_task_timing(Duration::ZERO);
-        let (_, links) = trust_runtime::io::resolve_compiled_mqtt_tag_mappings(&runtime, &params)
+        let links = resolved_tags(&runtime, &params)
+            .map(|tags| tags.links)
             .expect("the tag resolves");
         runtime.link_mqtt_tags(&links).expect("the tag links");
         runtime.add_io_driver(
@@ -930,4 +952,47 @@ fn a_directly_addressed_global_is_bound_to_its_address() {
     runtime.execute_cycle().expect("the scan at 10 ms");
     assert_eq!(runtime.read_global("InSignal"), Ok(Value::Bool(true)));
     assert_eq!(runtime.read_io(&output), Ok(Value::Bool(true)));
+}
+
+/// A program that copies a located input of a subrange to a located output of the same subrange.
+const NARROW: &str = "
+PROGRAM Main
+VAR
+    Fill AT %IW0 : INT (-5..20);
+    Drive AT %QW0 : INT (-5..20);
+END_VAR
+Drive := Fill;
+END_PROGRAM
+
+CONFIGURATION Plant
+RESOURCE Cpu ON PLC
+    TASK Fast (INTERVAL := T#10ms, PRIORITY := 1);
+    PROGRAM P WITH Fast : Main;
+END_RESOURCE
+END_CONFIGURATION
+";
+
+/// Specification 44 §5.8: the type table names a subrange's base type by its kind, and every tool
+/// that reads the process image takes the value as one of that type. The word 16#FFFD at `%IW0` is
+/// the `INT` -3, within -5..20: the scan copies it to `%QW0`, and both bindings give the `INT` -3.
+/// Catches a base type that the build writes one way and the runtime reads another: the I/O view
+/// showed the word 65533, without a type.
+#[test]
+fn a_located_subrange_reads_as_a_number_of_its_base_type() {
+    let mut runtime =
+        CompiledRuntime::load(image(NARROW, "narrow"), "Cpu").expect("the image loads");
+    runtime.restart(RestartMode::Cold).expect("the cold start");
+    runtime.reset_task_timing(Duration::ZERO);
+    let input = IoAddress::parse("%IW0").expect("an address");
+    runtime
+        .write_io(&input, Value::Word(0xFFFD))
+        .expect("the input word");
+    runtime.set_current_time(millis(10));
+    runtime.execute_cycle().expect("the scan at 10 ms");
+    let shown: Vec<_> = runtime
+        .io_bindings()
+        .iter()
+        .map(|binding| binding.codec.decode(runtime.read_io(&binding.address)?))
+        .collect();
+    assert_eq!(shown, [Ok(Value::Int(-3)), Ok(Value::Int(-3))]);
 }

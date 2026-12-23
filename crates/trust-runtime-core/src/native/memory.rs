@@ -646,6 +646,26 @@ pub fn type_shape(image: &Image<'_>, type_index: u32) -> Result<TypeShape, Runti
     shape_of(&Types::of(image)?, type_index, 0)
 }
 
+/// The declared bounds of type `type_index`, a subrange or an alias of one, lower first; none for any
+/// other type.
+///
+/// # Errors
+///
+/// [`RuntimeError::InvalidBundle`] as [`type_shape`].
+pub fn subrange_bounds(
+    image: &Image<'_>,
+    type_index: u32,
+) -> Result<Option<(i64, i64)>, RuntimeError> {
+    let types = Types::of(image)?;
+    let (_, ty) = unaliased(&types, type_index)?;
+    if ty.kind != super::image::type_kind::SUBRANGE {
+        return Ok(None);
+    }
+    types
+        .subrange(&ty)
+        .map(|(_, lower, upper)| Some((lower, upper)))
+}
+
 /// The type that type `type_index` is through its aliases (specification 44 §5.8): an alias's
 /// base type, and the type itself for a type that is no alias.
 ///

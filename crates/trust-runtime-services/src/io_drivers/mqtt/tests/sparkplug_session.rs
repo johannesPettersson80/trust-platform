@@ -11,7 +11,7 @@ use alloc::vec::Vec;
 use trust_runtime_core::error::RuntimeError;
 
 use super::{connect, exchange_of, publish, take, CONNACK};
-use crate::io_drivers::mqtt::MqttPoll;
+use crate::io_drivers::mqtt::{MqttPoll, PointType};
 
 /// The parameters of the node `n` of the group `g`, client identifier `edge`, with one `u16`
 /// metric `s` at image byte 0 and `birth_death_seq` `bd_seq`.
@@ -84,12 +84,18 @@ fn ncmd_subscribe() -> Vec<u8> {
 }
 
 /// The NBIRTH with the `bdSeq` varint `value` at sequence number `seq`: `bdSeq`, `Node
-/// Control/Rebirth` false, and `s` with `int_value` `value_of_s`, or `is_null` without one.
+/// Control/Rebirth` false, and `s`, a `UInt16` (6), with `int_value` `value_of_s`, or `is_null` without
+/// one.
 fn birth(value: &[u8], seq: u8, value_of_s: Option<u8>) -> Vec<u8> {
+    birth_of(0x06, value, seq, value_of_s)
+}
+
+/// [`birth`] with `s` of the Sparkplug B data type `data_type`.
+fn birth_of(data_type: u8, value: &[u8], seq: u8, value_of_s: Option<u8>) -> Vec<u8> {
     let mut rebirth = vec![0x0A, 0x14];
     rebirth.extend_from_slice(b"Node Control/Rebirth");
     rebirth.extend_from_slice(&[0x18, 0x00, 0x20, 0x0B, 0x70, 0x00]);
-    let mut s = vec![0x0A, 0x01, b's', 0x18, 0x00, 0x20, 0x06];
+    let mut s = vec![0x0A, 0x01, b's', 0x18, 0x00, 0x20, data_type];
     match value_of_s {
         Some(raw) => s.extend_from_slice(&[0x50, raw]),
         None => s.extend_from_slice(&[0x38, 0x01]),
@@ -223,6 +229,66 @@ fn a_rebirth_request_births_the_node_again() {
     assert_eq!(take(&mut exchange, 4), expected);
     exchange.received(5, &publish("spBv1.0/g/NCMD/n", &rebirth_request(0)));
     assert_eq!(exchange.outgoing(), [0u8; 0]);
+}
+
+/// An online change that gives `s` another type births the node again in its session (specification 32
+/// §5), once the changed program has its first outputs: the NBIRTH takes the next sequence number, says
+/// `UInt32` (7) and holds their value, 5; the NDATA of the new type follows it, and the next outputs are
+/// data alone. A session that begins between the change and those outputs has its birth, and needs no
+/// other. A new place alone births nothing, and a rebirth that a host then asks for carries no value of the
+/// old layout. Catches a host that reads the new metric by its old type, one that is given the bytes of
+/// another variable, one that sees every metric of the node null at each such change, and a birth at
+/// every online change or with every handoff.
+#[test]
+fn a_changed_programs_new_types_are_announced_by_a_rebirth() {
+    let mut exchange = exchange_of(&node(7));
+    connect(&mut exchange, 0);
+    assert_eq!(exchange.write_outputs(1, &[100, 0]), Ok(()));
+    take(&mut exchange, 1);
+    let mut outputs = exchange.params().output_points.clone();
+
+    outputs[0].image_offset = 2;
+    exchange.change_points(Vec::new(), outputs.clone());
+    assert_eq!(exchange.outgoing(), [0u8; 0]);
+    exchange.received(2, &publish("spBv1.0/g/NCMD/n", &rebirth_request(1)));
+    assert_eq!(take(&mut exchange, 2), birth(&[0x07], 2, None));
+
+    // The NDATA of `s` = `raw` as a `UInt32`.
+    let double_word = |raw: u8, seq: u8| {
+        let mut data = ndata(raw, seq);
+        let data_type = data.len() - 5;
+        assert_eq!(data[data_type], 0x06);
+        data[data_type] = 0x07;
+        data
+    };
+    outputs[0].data_type = PointType::U32;
+    exchange.change_points(Vec::new(), outputs.clone());
+    assert_eq!(exchange.outgoing(), [0u8; 0]);
+    assert_eq!(exchange.write_outputs(4, &[9, 9, 5, 0, 0, 0]), Ok(()));
+    let mut expected = birth_of(0x07, &[0x07], 3, Some(5));
+    expected.extend(double_word(5, 4));
+    assert_eq!(take(&mut exchange, 4), expected);
+    assert_eq!(exchange.write_outputs(5, &[9, 9, 6, 0, 0, 0]), Ok(()));
+    assert_eq!(take(&mut exchange, 5), double_word(6, 5));
+
+    outputs[0].image_offset = 0;
+    exchange.change_points(Vec::new(), outputs.clone());
+    assert_eq!(exchange.write_outputs(6, &[8, 0, 0, 0]), Ok(()));
+    assert_eq!(take(&mut exchange, 6), double_word(8, 6));
+
+    outputs[0].image_offset = 2;
+    outputs[0].data_type = PointType::U16;
+    exchange.change_points(Vec::new(), outputs);
+    exchange.closed(10, "the server closed the connection");
+    assert_eq!(exchange.poll(510), MqttPoll::Open);
+    exchange.opened(510);
+    take(&mut exchange, 510);
+    exchange.received(511, &CONNACK);
+    let mut expected = ncmd_subscribe();
+    expected.extend(birth(&[0x08], 7, None));
+    assert_eq!(take(&mut exchange, 511), expected);
+    assert_eq!(exchange.write_outputs(512, &[9, 9, 7, 0]), Ok(()));
+    assert_eq!(take(&mut exchange, 512), ndata(7, 8));
 }
 
 /// Once the clock is set, Sparkplug B timestamps are the milliseconds since the Unix epoch: set to

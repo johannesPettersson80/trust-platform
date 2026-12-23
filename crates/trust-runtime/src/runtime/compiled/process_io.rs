@@ -1,27 +1,34 @@
 //! The process I/O of a compiled program on a computer (specification 44 §8.8): the drivers of
 //! `io.toml` read the input image and drive the output image of the compiled cycle, in their order,
-//! as they do for the bytecode engine (`io_subsystem.rs`), with the bytes past the program's own
-//! image that the MQTT tags bind (§13.3) after it. Each driver of `io.toml` runs its link
-//! (specification 42, §2): a link the program switched off is neither read nor written, and each
-//! read and write is timed (§4 items 6 and 8). The `Comm.Link` blocks reach the drivers at the
-//! access point after the inputs (§4 item 1), while the cycle holds the process I/O, through the
-//! drivers' shared list.
+//! as they do for the bytecode engine (`io_subsystem.rs`), a driver with MQTT mappings with the
+//! bytes that the tags bind past the program's own image (§13.3) after it. Each driver of `io.toml`
+//! runs its link (specification 42, §2): a link the program switched off is neither read nor
+//! written, and each read and write is timed (§4 items 6 and 8). The `Comm.Link` blocks reach the
+//! drivers at the access point after the inputs (§4 item 1), while the cycle holds the process I/O,
+//! through the drivers' shared list.
 
 use std::sync::{Arc, Mutex, MutexGuard};
 
 use smol_str::SmolStr;
 use trust_runtime_services::runner::ProcessIo;
 
-use super::super::io_subsystem::{self, publish_health, write_safe_outputs, IoDriverEntry};
+use super::super::io_subsystem::{
+    self, publish_health, write_safe_outputs, ImageLen, IoDriverEntry,
+};
 use super::tags::{lock, SharedExtraImages};
 use super::CompiledRuntime;
 use crate::error::RuntimeError;
 use crate::io::{IdentifyHandle, ImageBit, InputOverlap, IoDriver, IoDriverStatus};
+use crate::memory::IoArea;
 
 /// The drivers of `io.toml`, in their order, which the process I/O reads and drives and the
 /// `Comm.Link` blocks switch off and test at the access point after the inputs (specification 42,
 /// §4 items 6 and 7); only the scan thread takes them.
 pub(super) type SharedDrivers = Arc<Mutex<Vec<IoDriverEntry>>>;
+
+/// How every driver is attempted with an output image, whose first bytes, as many as the last
+/// argument says, are the program's own: the safe state's write or identify's.
+type HandOutputs = fn(&mut [IoDriverEntry], &[u8], usize) -> Result<(), RuntimeError>;
 
 /// The drivers, also after a thread that held them panicked: each entry stays a whole driver.
 pub(super) fn lock_drivers(
@@ -40,7 +47,7 @@ pub(crate) struct HostIo {
     health_sink: Option<Arc<Mutex<Vec<IoDriverStatus>>>>,
     /// The bytes past the program's own image that the MQTT tags bind.
     extra: SharedExtraImages,
-    /// The program's image with the extra bytes after it, as the drivers see the image.
+    /// The program's image with the extra bytes after it, as the drivers with mappings get it.
     joined: Vec<u8>,
     /// The identify state the runtime shares with its control state (specification 11,
     /// "Identify"): its blink is set in the copy of the output image the drivers get.
@@ -51,6 +58,8 @@ pub(crate) struct HostIo {
     /// with the extra bytes after it: what the waits hand them again while the safe state is in
     /// force (specification 11 §6.5).
     held: Vec<u8>,
+    /// How many bytes of `held` are the program's image.
+    held_own: usize,
 }
 
 impl HostIo {
@@ -105,13 +114,15 @@ impl HostIo {
     pub(crate) fn all_drivers_simulated(&self) -> bool {
         io_subsystem::all_drivers_simulated(&lock_drivers(&self.drivers))
     }
+}
 
-    /// `image` with the extra `bytes` after it, in the buffer the drivers see.
-    fn join(&mut self, image: &[u8], bytes: &[u8]) {
-        self.joined.clear();
-        self.joined.extend_from_slice(image);
-        self.joined.extend_from_slice(bytes);
-    }
+/// Fills `joined`, the buffer the drivers see, with `image` and the extra `bytes` from its byte `start`
+/// on; what lies between the two is 0.
+fn join(joined: &mut Vec<u8>, image: &[u8], start: usize, bytes: &[u8]) {
+    joined.clear();
+    joined.extend_from_slice(image);
+    joined.resize(start, 0);
+    joined.extend_from_slice(bytes);
 }
 
 impl ProcessIo for HostIo {
@@ -122,12 +133,13 @@ impl ProcessIo for HostIo {
         let mut drivers = lock_drivers(&drivers);
         let extra = Arc::clone(&self.extra);
         let mut extra = lock(&extra);
+        let own = image.len();
         if extra.inputs.is_empty() {
-            return io_subsystem::read_inputs(&mut drivers, image);
+            return io_subsystem::read_inputs(&mut drivers, image, own);
         }
-        self.join(image, &extra.inputs);
-        let result = io_subsystem::read_inputs(&mut drivers, &mut self.joined);
-        let (own, past) = self.joined.split_at(image.len());
+        join(&mut self.joined, image, own, &extra.inputs);
+        let result = io_subsystem::read_inputs(&mut drivers, &mut self.joined, own);
+        let (own, past) = self.joined.split_at(own);
         image.copy_from_slice(own);
         extra.inputs.copy_from_slice(past);
         result
@@ -151,7 +163,8 @@ impl ProcessIo for HostIo {
     }
 
     /// Every driver, a switched-off link's too, is attempted with the safe image and the extra
-    /// output bytes after it, by its safe-state write, and the first failure is reported.
+    /// output bytes that the drivers last took after it, by its safe-state write, and the first
+    /// failure is reported.
     fn write_safe_outputs(&mut self, image: &[u8]) -> Result<(), RuntimeError> {
         self.hand_every_driver(image, write_safe_outputs)
     }
@@ -168,31 +181,33 @@ impl ProcessIo for HostIo {
 }
 
 impl CompiledRuntime {
-    /// The composed drivers that fill the same bytes of the input image, within the image the
-    /// drivers see: the program's own image with the bytes that the MQTT tags bind after it
+    /// The composed drivers that fill the same bytes of the input image, each within the image it
+    /// gets: the program's own, with MQTT mappings with the bytes that the tags bind after it
     /// (specification 11 §6.5).
     pub fn io_input_overlaps(&self) -> Vec<InputOverlap> {
-        let image_len = self.driver_input_len();
-        let outputs = self.driver_output_len();
-        crate::io::input_overlaps(
-            &io_subsystem::declared_inputs(
-                &lock_drivers(&self.cycle.process_io().drivers),
-                outputs,
-            ),
-            image_len,
-        )
+        let inputs = self.driver_input_len();
+        let outputs = self.process_image_bytes(IoArea::Output);
+        let drivers = lock_drivers(&self.cycle.process_io().drivers);
+        let declared = io_subsystem::declared_inputs(&drivers, outputs, inputs);
+        crate::io::input_overlaps(&declared, inputs.whole)
     }
 
-    /// The length of the input image the drivers see: the program's own with the bytes that the
-    /// MQTT tags bind after it.
-    pub(super) fn driver_input_len(&self) -> usize {
-        self.cycle.program().inputs.len() + lock(&self.cycle.process_io().extra).inputs.len()
+    /// The lengths of the input image the drivers get: the program's own, and with the bytes that
+    /// the MQTT tags bind after it.
+    pub(super) fn driver_input_len(&self) -> ImageLen {
+        let own = self.process_image_bytes(IoArea::Input);
+        let whole = own + lock(&self.extra).inputs.len();
+        ImageLen { own, whole }
     }
 
-    /// The length of the output image the drivers get: the program's own with the bytes that the
-    /// MQTT tags bind after it.
+    /// The length of the output image the drivers with mappings get: the program's own with the
+    /// bytes that the MQTT tags bind after it.
     pub(super) fn driver_output_len(&self) -> usize {
-        self.cycle.program().outputs.len() + lock(&self.cycle.process_io().extra).outputs.len()
+        let extra = lock(&self.cycle.process_io().extra);
+        if extra.outputs.is_empty() {
+            return self.cycle.program().outputs.len();
+        }
+        extra.outputs_start + extra.outputs.len()
     }
 
     /// Gives the drivers their turn to keep the safe state while it is in force, from the safe
@@ -227,18 +242,23 @@ impl HostIo {
     }
 
     /// Each driver whose link is not switched off drives `image` and the extra output bytes after
-    /// it, in turn, timed; the first failure ends the write.
+    /// it, in turn, timed; the first failure ends the write, and the bytes are then not committed.
     fn write_image(&mut self, image: &[u8]) -> Result<(), RuntimeError> {
         let result = {
             let drivers = Arc::clone(&self.drivers);
             let mut drivers = lock_drivers(&drivers);
             let extra = Arc::clone(&self.extra);
-            let extra = lock(&extra);
+            let mut extra = lock(&extra);
+            let own = image.len();
             if extra.outputs.is_empty() {
-                io_subsystem::write_outputs(&mut drivers, image)
+                io_subsystem::write_outputs(&mut drivers, image, own)
             } else {
-                self.join(image, &extra.outputs);
-                io_subsystem::write_outputs(&mut drivers, &self.joined)
+                join(&mut self.joined, image, extra.outputs_start, &extra.outputs);
+                let result = io_subsystem::write_outputs(&mut drivers, &self.joined, own);
+                if result.is_ok() {
+                    extra.commit();
+                }
+                result
             }
         };
         self.update_health();
@@ -246,22 +266,23 @@ impl HostIo {
     }
 
     /// Every driver, a switched-off link's too, is attempted with `image` and the extra output
-    /// bytes after it by `hand`, the safe state's write or identify's, and the first failure is
-    /// reported; the image is kept as the one the drivers got last, for the waits' turns.
-    fn hand_every_driver(
-        &mut self,
-        image: &[u8],
-        hand: fn(&mut [IoDriverEntry], &[u8]) -> Result<(), RuntimeError>,
-    ) -> Result<(), RuntimeError> {
+    /// bytes that the drivers last took after it by `hand`, the safe state's write or identify's,
+    /// and the first failure is reported; the image is kept as the one the drivers got last, for
+    /// the waits' turns. What a failed scan captured stays out (specification 11 §6.6).
+    fn hand_every_driver(&mut self, image: &[u8], hand: HandOutputs) -> Result<(), RuntimeError> {
         let result = {
             let drivers = Arc::clone(&self.drivers);
             let mut drivers = lock_drivers(&drivers);
             let extra = Arc::clone(&self.extra);
             let extra = lock(&extra);
-            self.held.clear();
-            self.held.extend_from_slice(image);
-            self.held.extend_from_slice(&extra.outputs);
-            hand(&mut drivers, &self.held)
+            let start = if extra.committed.is_empty() {
+                image.len()
+            } else {
+                extra.outputs_start
+            };
+            join(&mut self.held, image, start, &extra.committed);
+            self.held_own = image.len();
+            hand(&mut drivers, &self.held, self.held_own)
         };
         self.update_health();
         result
@@ -271,7 +292,9 @@ impl HostIo {
     /// scan ran, for its turn while the safe state is in force (specification 11 §6.5), and
     /// publishes their health.
     pub(crate) fn hold_safe_outputs(&mut self) {
-        io_subsystem::hold_safe_outputs(&mut lock_drivers(&self.drivers), &self.held);
+        let mut drivers = lock_drivers(&self.drivers);
+        io_subsystem::hold_safe_outputs(&mut drivers, &self.held, self.held_own);
+        drop(drivers);
         self.update_health();
     }
 }

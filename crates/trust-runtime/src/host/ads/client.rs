@@ -10,11 +10,10 @@ use trust_runtime_core::native::memory::TypeShape;
 
 use crate::error::RuntimeError;
 use crate::harness::CompileError;
-use crate::runtime::{BoundGlobal, GlobalPort};
+use crate::runtime::{BoundGlobal, GlobalPort, ProgramNames};
 use crate::value::{EnumValue, Value};
-use crate::CompiledRuntime;
 
-use super::contracts::{AdsConnectionConfig, AdsPointConfig};
+use super::contracts::AdsPointConfig;
 use super::descriptors::{point_reads, point_writes, validate_point_against_symbols};
 use super::transport::{AdsTransport, AdsTransportError};
 
@@ -132,22 +131,23 @@ pub struct AdsLiveValue {
     pub forced: bool,
 }
 
-/// The bindings of a connection's points (specification 11's ADS client, specification 44 §13.3):
+/// The bindings of a connection's `points` (specification 11's ADS client, specification 44 §13.3):
 /// each point binds the global of its name, found through the program's symbol table; the program
 /// resolves the name again at each access.
 ///
 /// # Errors
 ///
 /// A point bound twice, a global the program does not declare, a `<point>_quality` global of
-/// another type than `ADS_QUALITY`, a configured type that does not match the declared one, and a
-/// read of a retained global without `allow_retain_read`.
+/// another type than `ADS_QUALITY`, a configured type that does not match the declared one, a
+/// constant that the point or its quality would fill, and a read of a retained global without
+/// `allow_retain_read`.
 pub fn resolve_compiled_bindings(
-    program: &CompiledRuntime,
-    connection: &AdsConnectionConfig,
+    program: &ProgramNames<'_>,
+    points: &[AdsPointConfig],
 ) -> Result<Vec<AdsBinding>, CompileError> {
     let mut seen = BTreeSet::new();
-    let mut bindings = Vec::with_capacity(connection.points.len());
-    for point in &connection.points {
+    let mut bindings = Vec::with_capacity(points.len());
+    for point in points {
         if !seen.insert(point.point_name.clone()) {
             return Err(CompileError::new(format!(
                 "ADS point '{}' is bound more than once",
@@ -173,6 +173,9 @@ pub fn resolve_compiled_bindings(
                         quality.type_name
                     )));
                 }
+                quality
+                    .check_filled()
+                    .map_err(|why| CompileError::new(format!("ADS quality binding {why}")))?;
                 Some(BoundGlobal(quality.name))
             }
             None => None,
@@ -182,6 +185,11 @@ pub fn resolve_compiled_bindings(
                 "ADS point '{}' type mismatch: config {:?} does not match declared type {}",
                 point.point_name, point.data_type, global.type_name
             )));
+        }
+        if point_reads(point.access) {
+            global
+                .check_filled()
+                .map_err(|why| CompileError::new(format!("ADS read binding {why}")))?;
         }
         if point_reads(point.access) && global.retained && !point.allow_retain_read {
             return Err(CompileError::new(format!(
@@ -231,18 +239,42 @@ impl AdsConnectionBridge {
         Ok((bridge, worker))
     }
 
+    /// The bindings of the connection's points to `changed`, the program of an online change
+    /// (specification 11 §6.7.1).
+    ///
+    /// # Errors
+    ///
+    /// As [`resolve_compiled_bindings`].
+    pub(crate) fn bindings_in(
+        &self,
+        changed: &ProgramNames<'_>,
+    ) -> Result<Vec<AdsBinding>, CompileError> {
+        let points: Vec<_> = self
+            .bindings
+            .iter()
+            .map(|binding| binding.point.clone())
+            .collect();
+        resolve_compiled_bindings(changed, &points)
+    }
+
+    /// Goes on with `bindings`, those of the connection's points to the changed program.
+    pub(crate) fn rebind(&mut self, bindings: Vec<AdsBinding>) {
+        self.bindings = bindings;
+    }
+
+    /// Gives the program each point's quality and the value of each point that it reads.
     fn apply_inputs_with(
         &mut self,
         now_ms: u64,
         port: &mut (impl GlobalPort + ?Sized),
     ) -> Result<(), AdsBridgeError> {
         let snapshot = self.shared.snapshot();
-        for binding in self
-            .bindings
-            .iter()
-            .filter(|binding| point_reads(binding.point.access))
-        {
+        for binding in &self.bindings {
+            let reads = point_reads(binding.point.access);
             let Some(quality) = snapshot.qualities.get(binding.point.point_name.as_str()) else {
+                if !reads {
+                    continue;
+                }
                 self.shared.set_quality(
                     binding.point.point_name.as_str(),
                     PointQuality::error(
@@ -256,7 +288,7 @@ impl AdsConnectionBridge {
                 continue;
             };
             self.write_quality_with(binding, quality, now_ms, port)?;
-            if quality.state != QualityState::Good {
+            if !reads || quality.state != QualityState::Good {
                 continue;
             }
             let Some(value) = snapshot

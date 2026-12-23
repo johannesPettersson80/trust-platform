@@ -185,6 +185,10 @@ impl IoDriver for ImageProbe {
         *self.outputs.lock().unwrap() = outputs.to_vec();
         Ok(())
     }
+
+    fn exchanges_mappings(&self) -> bool {
+        true
+    }
 }
 
 /// The enumeration value of `value`: its type, member and numeric value.
@@ -205,9 +209,22 @@ fn install_tag_mappings(
     program: &mut trust_runtime::CompiledRuntime,
     params: &toml::Value,
 ) -> Result<toml::Value, RuntimeError> {
-    let (lowered, links) = trust_runtime::io::resolve_compiled_mqtt_tag_mappings(program, params)?;
-    program.link_mqtt_tags(&links)?;
-    Ok(lowered)
+    let tags = resolve_tag_mappings(program, params)?;
+    program.link_mqtt_tags(&tags.links)?;
+    Ok(tags.params)
+}
+
+/// The MQTT tag mappings of `params` resolved against `program`, whose only `mqtt` driver has them.
+fn resolve_tag_mappings(
+    program: &trust_runtime::CompiledRuntime,
+    params: &toml::Value,
+) -> Result<trust_runtime::io::MqttTags, RuntimeError> {
+    let names = program.names();
+    let mut storage = trust_runtime::io::TagStorage::past(
+        names.process_image_bytes(trust_runtime::memory::IoArea::Input),
+        names.process_image_bytes(trust_runtime::memory::IoArea::Output),
+    );
+    trust_runtime::io::resolve_compiled_mqtt_tag_mappings(&names, params, &mut storage)
 }
 
 #[test]

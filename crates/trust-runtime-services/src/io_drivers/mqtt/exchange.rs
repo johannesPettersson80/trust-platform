@@ -33,6 +33,7 @@ use super::sparkplug;
 use crate::io_drivers::{quoted, OnError};
 use crate::status::IoDriverHealth;
 
+mod change;
 mod scan;
 
 /// How long trust-runtime's scan waits for its MQTT worker to complete an output handoff, 40 ms
@@ -220,6 +221,9 @@ pub struct MqttExchange {
     /// With Sparkplug B, the output image last handed off, whose values a rebirth's NBIRTH
     /// carries.
     last_image: Option<Vec<u8>>,
+    /// Whether a changed program gave the metrics of Sparkplug B new data types since the last
+    /// birth: the next handoff begins with a rebirth.
+    birth_due: bool,
     /// The monotonic time and the milliseconds since the Unix epoch it was set at.
     clock: Option<(u64, u64)>,
     paths: Paths,
@@ -253,9 +257,8 @@ struct Session {
     /// When the input's last accepted message came, or the subscription when none came since: the
     /// age that `stale_after_ms` limits (specification 32 §8).
     input_since_ms: u64,
-    /// The condition of the newest input message when it did not convert, which holds until a
-    /// message converts.
-    input_failure: Option<String>,
+    /// The topic of the newest input message that did not convert, and why, until one converts.
+    input_failure: Option<(usize, String)>,
 }
 
 /// A received message for the scan.
@@ -362,6 +365,7 @@ impl MqttExchange {
             bd_seq: next_bd_seq,
             next_bd_seq,
             last_image: None,
+            birth_due: false,
             clock: None,
             paths,
         }
@@ -924,6 +928,7 @@ impl MqttExchange {
         let Some(sparkplug) = &self.params.sparkplug else {
             return Ok(None);
         };
+        self.birth_due = false;
         let seq = self.sparkplug_seq;
         let image = self.pending.as_deref().or(self.last_image.as_deref());
         let payload = sparkplug::encode_nbirth(

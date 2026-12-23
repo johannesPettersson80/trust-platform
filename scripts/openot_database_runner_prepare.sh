@@ -153,23 +153,40 @@ docker run -d --label "$ownership_label" --name "$prefix-influx-tls" --network "
   -p 127.0.0.1:58181:443 -v "$state_dir/nginx-tls:/tls:ro" \
   -v "$state_dir/nginx/default.conf:/etc/nginx/conf.d/default.conf:ro" "$nginx_image" >/dev/null
 
+# Waits until the command answers for the server in the container. Fails as soon as the container has
+# ended, or after two minutes, with the container's state and its last lines, without the passwords.
 wait_for() {
-  local description=$1
-  shift
+  local description=$1 container=$2 why="does not answer within two minutes"
+  shift 2
   for _ in $(seq 1 120); do
     if "$@" >/dev/null 2>&1; then return 0; fi
+    if [[ $(docker inspect --format '{{.State.Running}}' "$container") == false ]]; then
+      why="has ended"
+      break
+    fi
     sleep 1
   done
-  echo "timed out waiting for $description" >&2
-  docker ps -a >&2
+  {
+    echo "$description $why"
+    docker ps -a
+    docker inspect --format 'exit code {{.State.ExitCode}}, out of memory {{.State.OOMKilled}} {{.State.Error}}' \
+      "$container" || true
+    docker logs --tail 60 "$container" 2>&1 |
+      sed -e "s|$password|***|g" -e "s|$sqlserver_password|***|g" -e "s|$influx_token|***|g" || true
+  } >&2
   return 1
 }
 
-wait_for PostgreSQL docker exec "$prefix-postgres" pg_isready -U postgres -d trust_logging
-wait_for TimescaleDB docker exec "$prefix-timescale" pg_isready -U postgres -d trust_logging
-wait_for MySQL docker exec "$prefix-mysql" mysql -h127.0.0.1 -uroot "-p$password" -e 'SELECT 1'
-wait_for MariaDB docker exec "$prefix-mariadb" mariadb -h127.0.0.1 -uroot "-p$password" -e 'SELECT 1'
-wait_for SQLServer docker exec "$prefix-sqlserver" /opt/mssql-tools18/bin/sqlcmd \
+wait_for PostgreSQL "$prefix-postgres" \
+  docker exec "$prefix-postgres" pg_isready -U postgres -d trust_logging
+wait_for TimescaleDB "$prefix-timescale" \
+  docker exec "$prefix-timescale" pg_isready -U postgres -d trust_logging
+wait_for MySQL "$prefix-mysql" \
+  docker exec "$prefix-mysql" mysql -h127.0.0.1 -uroot "-p$password" -e 'SELECT 1'
+wait_for MariaDB "$prefix-mariadb" \
+  docker exec "$prefix-mariadb" mariadb -h127.0.0.1 -uroot "-p$password" -e 'SELECT 1'
+wait_for SQLServer "$prefix-sqlserver" \
+  docker exec "$prefix-sqlserver" /opt/mssql-tools18/bin/sqlcmd \
   -S localhost -U sa -P "$sqlserver_password" -C -Q "SELECT 1"
 # A connection of TDS 7.4 (`tls = "require"`) gets TLS 1.2, and one of TDS 8.0's strict
 # encryption (`tls = "strict"`) TLS 1.3, which SQL Server speaks only there (specification 33).
@@ -187,7 +204,7 @@ influx_authenticated_health() {
     curl --fail --silent --config - --cacert "$state_dir/tls/ca.pem" \
       https://localhost:58181/health
 }
-wait_for InfluxDB influx_authenticated_health
+wait_for InfluxDB "$prefix-influx" influx_authenticated_health
 printf 'header = "Authorization: Bearer %s"\n' "$influx_token" | \
   curl --fail --silent --show-error --config - --cacert "$state_dir/tls/ca.pem" \
     -H 'Content-Type: text/plain' --data-binary 'runner_auth_check value=1i' \

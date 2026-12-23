@@ -94,24 +94,18 @@ fn enum_binding(image: &Image<'_>, ty: &TypeRecord) -> Option<IoEnumBinding> {
     })
 }
 
-/// The type a value of type `type_index` is stored as, through its aliases and subranges.
+/// The type a value of type `type_index` is stored as: through its aliases, and for a subrange its
+/// base type, whose kind the subrange's detail holds (specification 44 §5.8) and whose size the
+/// subrange has.
 fn base_type(image: &Image<'_>, type_index: u32) -> Option<TypeRecord> {
-    let types = image.table::<TypeRecord>().ok()?;
-    let mut ty = types.get(type_index)?;
-    // An alias or a subrange names its base type in its detail; the chain ends at an elementary
-    // type within as many steps as the table has types.
-    for _ in 0..types.len() {
-        match ty.kind {
-            kind::ALIAS | kind::SUBRANGE => {
-                let detail = image.section_bytes(super::image::SectionId::Types);
-                let at = usize::try_from(ty.detail).ok()?;
-                let base = u32::from_le_bytes(detail.get(at..at + 4)?.try_into().ok()?);
-                ty = types.get(base)?;
-            }
-            _ => break,
-        }
+    let types = super::values::Types::of(image).ok()?;
+    let own = super::memory::unaliased_type(image, type_index).ok()?;
+    let ty = types.get(own).ok()?;
+    if ty.kind != kind::SUBRANGE {
+        return Some(ty);
     }
-    Some(ty)
+    let (base, _, _) = types.subrange(&ty).ok()?;
+    Some(TypeRecord { kind: base, ..ty })
 }
 
 /// The wire type of a value of `ty`: its elementary type, or the integer of an enumeration's size.

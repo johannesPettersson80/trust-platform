@@ -514,7 +514,8 @@ the bytes that it declares (specification 42 §5 item 4): an input point or
 channel fills its own bytes, a Modbus/TCP block or a raw MQTT input topic fills
 the image from its start, and the `loopback` driver, which copies the output
 image over the input image, fills it from its start as far as the output image
-reaches.
+reaches. The image is the program's own: the storage of MQTT mappings past it
+belongs to the drivers with mappings alone ([32-mqtt-io.md](32-mqtt-io.md) §5).
 Where the bytes of two enabled drivers overlap, both read into them in their
 order, so the later driver overwrites what the earlier one read there. A
 composition may mean this, so it is not refused. At each program start, the
@@ -1393,7 +1394,7 @@ means read access. Access accepts `read`, `write`, and
 `read_write`/`readwrite`/`read-write`, with the same trimming and case-folding
 rule. Read and read/write points are supported, while write-only points are
 rejected because the runtime requires read evidence before reporting green
-status.
+status. A point whose variable is a constant refuses the start.
 
 The OPC UA client is one OPC UA application with one identity. Each session
 that it opens, for a connection of `opcua_client.toml`, for `comm.test`, for
@@ -3141,7 +3142,9 @@ at a completed scan boundary. The runtime must prepare every fallible input
 needed by the change before replacing live execution state:
 
 - admit the new program image (specification 44 §10.2) and load its module;
-- validate the selected resource, tasks, and process-image sizes; and
+- validate the selected resource, tasks, and process-image sizes;
+- find in the candidate every variable that the runtime's links bind by name
+  (below); and
 - construct the candidate's variables and instances in staged storage, with all
   fallible function-block, class, and program instance initialization, and
   carry the running program's values into them (below).
@@ -3176,6 +3179,24 @@ fails the preparation (below).
 A byte sequence that is no program image, such as `[00, 01, 02, 03]`, fails
 preparation as `RuntimeError::InvalidBundle` with the admission's reason
 (specification 44 §10.2); no stable message text is implied.
+
+The links whose configuration names variables of the program go on through the
+change: the MQTT tag mappings (specification 32 §5) and the points of the S7,
+EtherNet/IP, ADS and OPC UA client connections (specification 51 §4, specification
+50 §5, and "ADS client configuration and activation" and "OPC UA client
+configuration, trust, and one-shot operation integrity" of this specification).
+Preparation resolves each of them for the candidate as a start does. A variable
+that the candidate does not declare, declares with a type that the link's
+configuration does not fit, or declares as a constant although the link fills it,
+refuses the change, and the refusal carries the
+start's words: `the changed program does not fit the runtime's links: <the start's
+words>`. Such a change would otherwise fault the resource at the next exchange or
+end that point's exchange without a word, and the runtime would not start again
+with the changed program. With the commit each link takes the candidate's
+variables, also a point's `<var>_quality` that the change declares or removes. An
+EtherNet/IP point learns the layout of its tag from its variable's type when its
+connection starts, so a change of that layout is refused too, and the refusal says
+that a restart with the changed program takes it.
 
 After successful preparation, the commit replaces the program as one
 cycle-boundary operation, restarts at the program entry point, and rebinds I/O.
@@ -6867,6 +6888,15 @@ update-mode metadata must be internally valid. Production-readiness activation
 additionally requires every configured local AMS Net ID to equal the selected
 runtime-host identity; a missing or mismatched local identity is not
 production-ready.
+
+The points cross at the boundaries of the scan (specification 44 §8.8). After the
+drivers read the inputs, before the program runs, the runtime writes the value of
+each good sample into its global and the quality of every point, also of one that
+is only written, into the point's `<name>_quality` when the program declares it;
+after the scan it takes the globals of the writing points. So a program sees each
+value with its quality, and a cycle trace holds both (specification 48 RU-59). A
+constant takes neither: one that a reading point or a quality would fill refuses
+the start, naming it.
 
 Secure transport remains an unresolved product decision: the configuration
 schema currently recognizes a reserved `secure` value while the implemented

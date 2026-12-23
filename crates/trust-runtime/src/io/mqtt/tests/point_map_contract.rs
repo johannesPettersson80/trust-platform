@@ -72,9 +72,12 @@ fn exchange(
     result
 }
 
-/// The refusal of a payload that does not convert, with `text`.
-fn refused_payload(text: &str) -> Result<(), RuntimeError> {
-    Err(RuntimeError::IoDriver(text.into()))
+/// The refusal of a payload of `topic` that does not convert, with `text` and the topic (specification
+/// 32 §7).
+fn refused_payload(topic: &str, text: &str) -> Result<(), RuntimeError> {
+    Err(RuntimeError::IoDriver(
+        format!("{text}; topic \"{topic}\"").into(),
+    ))
 }
 
 /// Whether `result` is the refusal of a payload whose JSON does not parse, whose text after `mqtt
@@ -396,18 +399,27 @@ fn mqtt_point_contract_bool_payload_formats_are_scalar_and_exact() {
     for payload in [&[][..], &[0, 1], &[1, 0]] {
         assert_eq!(
             exchange(&broker, &mut driver, &mut image, "b/binary", payload),
-            refused_payload("mqtt bool binary payload must contain exactly one byte"),
+            refused_payload(
+                "b/binary",
+                "mqtt bool binary payload must contain exactly one byte"
+            ),
             "{payload:?}"
         );
     }
     assert_eq!(
         exchange(&broker, &mut driver, &mut image, "b/text", b"maybe"),
-        refused_payload("mqtt bool payload 'maybe' is not true/false or 1/0")
+        refused_payload(
+            "b/text",
+            "mqtt bool payload 'maybe' is not true/false or 1/0"
+        )
     );
     for payload in [&b"{}"[..], b"[]"] {
         assert_eq!(
             exchange(&broker, &mut driver, &mut image, "b/json", payload),
-            refused_payload("mqtt bool JSON payload must be bool, number, or string")
+            refused_payload(
+                "b/json",
+                "mqtt bool JSON payload must be bool, number, or string"
+            )
         );
     }
     assert!(json_refused(&exchange(
@@ -457,7 +469,10 @@ fn mqtt_point_contract_numeric_text_and_json_require_one_finite_scalar() {
     for payload in [&b"{}"[..], b"[]", b"true"] {
         assert_eq!(
             exchange(&broker, &mut driver, &mut image, "n/json-f32", payload),
-            refused_payload("mqtt numeric JSON payload must be number or string"),
+            refused_payload(
+                "n/json-f32",
+                "mqtt numeric JSON payload must be number or string"
+            ),
             "{payload:?}"
         );
     }
@@ -510,19 +525,15 @@ fn mqtt_point_contract_binary_numeric_width_and_endianness_are_exact() {
         let type_name = name.to_ascii_uppercase();
         let mut longer = little.to_vec();
         longer.push(0);
+        let topic = format!("{name}/le");
         for wrong in [longer.as_slice(), &little[..width - 1]] {
+            let text = format!(
+                "mqtt binary payload for {type_name} must be exactly {width} byte(s), got {}",
+                wrong.len()
+            );
             assert_eq!(
-                exchange(
-                    &broker,
-                    &mut driver,
-                    &mut image,
-                    &format!("{name}/le"),
-                    wrong
-                ),
-                refused_payload(&format!(
-                    "mqtt binary payload for {type_name} must be exactly {width} byte(s), got {}",
-                    wrong.len()
-                )),
+                exchange(&broker, &mut driver, &mut image, &topic, wrong),
+                refused_payload(&topic, &text),
                 "{name} {wrong:?}"
             );
         }
@@ -541,7 +552,7 @@ fn mapped_f32_text_payload_rejects_non_finite() {
     let mut image = [0xA5; 4];
     assert_eq!(
         exchange(&broker, &mut driver, &mut image, "line/temp", b"NaN"),
-        refused_payload("mqtt numeric payload must be finite")
+        refused_payload("line/temp", "mqtt numeric payload must be finite")
     );
 }
 
@@ -564,7 +575,7 @@ fn mqtt_point_contract_decode_scaling_and_image_encoding_are_atomic() {
     assert_eq!(image, [0xA5, 40, 0, 0xA5]);
     assert_eq!(
         exchange(&broker, &mut driver, &mut image, "line/in", b"999999"),
-        refused_payload("mqtt i16 value 499990 is out of range")
+        refused_payload("line/in", "mqtt i16 value 499990 is out of range")
     );
 }
 
@@ -623,7 +634,7 @@ fn mqtt_point_contract_integer_rounding_is_ties_away_and_range_checked() {
     ] {
         assert_eq!(
             exchange(&broker, &mut driver, &mut image, topic, payload),
-            refused_payload(text),
+            refused_payload(topic, text),
             "{topic} {payload:?}"
         );
     }
@@ -646,11 +657,17 @@ fn mqtt_point_contract_image_ranges_fail_without_partial_mutation() {
     let mut image = [0xA5; 3];
     assert_eq!(
         exchange(&broker, &mut driver, &mut image, "wide", b"1"),
-        refused_payload("mqtt point image range 1..5 exceeds process image size 3")
+        refused_payload(
+            "wide",
+            "mqtt point image range 1..5 exceeds process image size 3"
+        )
     );
     assert_eq!(
         exchange(&broker, &mut driver, &mut image, "far", b"true"),
-        refused_payload("mqtt point image_offset 4294967295 is outside input image")
+        refused_payload(
+            "far",
+            "mqtt point image_offset 4294967295 is outside input image"
+        )
     );
     assert_eq!(image, [0xA5; 3]);
     assert_eq!(

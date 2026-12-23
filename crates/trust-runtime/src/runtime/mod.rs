@@ -38,7 +38,7 @@ mod watchdog_subsystem;
 #[cfg(test)]
 pub(crate) use bound_global::test_support::NamedGlobals;
 pub use bound_global::BoundGlobal;
-pub(crate) use bound_global::GlobalPort;
+pub(crate) use bound_global::{write_noted, GlobalPort};
 pub use builder::RuntimeBuilder;
 pub use compiled::flight::FlightSettings;
 pub(crate) use compiled::trace::lock as lock_traces;
@@ -46,7 +46,7 @@ pub(crate) use compiled::trace::lock as lock_traces;
 pub(crate) use compiled::trace::{ended_trace, record_cycles};
 pub use compiled::trace::{new_traces, trace_file_name, utc_file_name, SharedTraces, TraceSlot};
 pub use compiled::{
-    CompiledDebugger, CompiledRuntime, CompiledState, CompiledVariable, NamedVariable,
+    CompiledDebugger, CompiledRuntime, CompiledState, CompiledVariable, NamedVariable, ProgramNames,
 };
 pub(crate) use hmi_methods::InvocationError;
 pub(crate) use link_subsystem::{LinkReading, LinkState};

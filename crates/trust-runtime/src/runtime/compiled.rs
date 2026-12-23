@@ -11,6 +11,7 @@ mod enip;
 pub(crate) mod flight;
 mod identify;
 mod io_config;
+mod link_change;
 mod methods;
 mod named;
 mod observer;
@@ -58,7 +59,7 @@ use crate::RestartMode;
 
 pub use debugger::CompiledDebugger;
 use debugger::HostHold;
-pub use named::NamedVariable;
+pub use named::{NamedVariable, ProgramNames};
 pub(crate) use process_io::HostIo;
 pub use state::{CompiledState, CompiledVariable};
 
@@ -97,6 +98,8 @@ pub struct CompiledRuntime {
     /// process I/O shares.
     tags: Vec<tags::TagLink>,
     extra: tags::SharedExtraImages,
+    /// The `mqtt` drivers with tag mappings, which an online change binds to the changed program.
+    mqtt: Vec<link_change::MqttTagDriver>,
     debug: Option<DebugControl>,
     /// The debugger of the program, once a debug control is set (specification 44 §13.2, §8.8).
     debugger: Option<CompiledDebugger>,
@@ -300,6 +303,7 @@ impl CompiledRuntime {
             openot_telemetry: OpenOtTelemetrySubsystem::new(),
             tags: Vec::new(),
             extra,
+            mqtt: Vec::new(),
             debug: None,
             debugger: None,
             current_time: Duration::ZERO,
@@ -402,8 +406,7 @@ impl CompiledRuntime {
         let held_at_start = self.debug_watchdog_pause_elapsed();
         let simulation_only_io = self.simulation_only_io();
         let simulated_target = self.simulated_target();
-        let input_len =
-            self.process_image_bytes(IoArea::Input) + tags::lock(&self.extra).inputs.len();
+        let input_len = self.driver_input_len();
         let mut observer = observer::HostedCompiledScan {
             metrics: &self.metrics,
             debug: self.debug.clone(),
@@ -499,7 +502,7 @@ impl CompiledRuntime {
         // the alarms; then it calls the methods the commands asked for (§21.2) and publishes the alarm
         // records (specification 40 §5.2). A faulted scan does no HMI work.
         if result.is_ok() {
-            let outputs = self.driver_output_len();
+            let outputs = self.process_image_bytes(IoArea::Output);
             let drivers = process_io::lock_drivers(&self.io_drivers);
             let links: Vec<_> = super::io_subsystem::link_ios(&drivers, outputs).collect();
             let scan = super::hmi_subsystem::HmiScan {
@@ -668,18 +671,7 @@ impl CompiledRuntime {
             &bindings,
             tags::image_bytes(&image.image(), IoArea::Output),
         )?;
-        // The MQTT tags lie past the process image at the offsets their drivers were given.
-        if !self.tags.is_empty()
-            && [IoArea::Input, IoArea::Output].into_iter().any(|area| {
-                tags::image_bytes(&image.image(), area) != self.process_image_bytes(area)
-            })
-        {
-            return Err(RuntimeError::InvalidConfig(
-                "the changed program's process image has another size, and MQTT tags lie past it: \
-                 restart the runtime with the changed program"
-                    .into(),
-            ));
-        }
+        let links = self.links_in(&ProgramNames::new(image.image(), &bindings))?;
         let mut candidate = HostCycle::candidate(program, HostIo::default(), &self.cycle);
         if let Some(debugger) = &self.debugger {
             candidate.attach_compiled_hold(debugger.hold());
@@ -698,6 +690,7 @@ impl CompiledRuntime {
         self.programs = self.cycle.programs();
         self.bindings = bindings;
         self.binding_names = binding_names;
+        self.rebind_links(links);
         // The committed change restarts the scan counter (specification 11 §6.7.1).
         self.cycle_counter = 0;
         self.sockets.set_cycle(0);
@@ -884,7 +877,8 @@ impl CompiledRuntime {
         });
     }
 
-    /// Takes the safe outputs of `[[io.safe_state]]`.
+    /// Takes the safe outputs of `[[io.safe_state]]`, before the MQTT mappings are bound: their
+    /// storage begins after these outputs (specification 32 §5).
     pub fn set_io_safe_state(&mut self, state: IoSafeState) {
         self.cycle.settings_mut().safe_outputs = state.outputs;
     }
@@ -1065,6 +1059,8 @@ impl CompiledRuntime {
     /// Stops using every driver.
     pub fn clear_io_drivers(&mut self) {
         self.cycle.process_io_mut().clear_drivers();
+        self.mqtt.clear();
+        self.replace_mqtt_tags(Vec::new());
     }
 
     /// Publishes the drivers' health into `sink` from now on.
