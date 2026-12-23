@@ -24,9 +24,9 @@ use trust_runtime_core::scheduler::ResourceState;
 
 use super::deployment_hold;
 use super::hmi_bindings::{self, Change};
-use super::refused::Refused;
 use crate::dispatch::transfers::{take_complete, transfer_member};
 use crate::ports::{BrokenBinding, ControlHost, ProgramIdentity};
+use crate::protocol::refused::Refused;
 use crate::protocol::ControlResponse;
 use crate::resource::replies::{hung_refusal, resource_not_running, RESOURCE_NOT_RUNNING};
 use crate::status::{check_number_members, invalid_params, MemberKind};

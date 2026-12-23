@@ -3,9 +3,9 @@ use crate::scheduler::{ReloadClaim, ResourceCommand};
 use std::sync::mpsc::{Receiver, RecvTimeoutError};
 use std::time::Duration;
 use trust_runtime_services::loading::deployment_hold;
-use trust_runtime_services::loading::refused::Refused;
 use trust_runtime_services::loading::reload as reload_rules;
 use trust_runtime_services::ports::BrokenBinding;
+use trust_runtime_services::protocol::refused::Refused;
 
 use super::resource_queue::queue_refusal;
 use super::{ControlResponse, ControlState};

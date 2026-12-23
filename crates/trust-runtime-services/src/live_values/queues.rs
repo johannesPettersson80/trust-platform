@@ -497,31 +497,6 @@ impl LiveValueQueues {
         }
     }
 
-    /// Remove the I/O force that still holds the rejected `value`, so the rejected value is not
-    /// applied again. The entry goes only while it still holds that value: a newer force on the
-    /// same address survives.
-    pub fn discard_rejected_io_force(&mut self, address: &IoAddress, value: &Value) {
-        self.keep_cycle_forces();
-        let before = self.forced_io.len();
-        self.forced_io
-            .retain(|(current, current_value)| !(current == address && current_value == value));
-        if self.forced_io.len() != before {
-            self.note_force(ForceChange::AddressReleased(address.clone()));
-        }
-    }
-
-    /// Remove the variable force that still holds the rejected `value`. As for I/O forces, the
-    /// entry goes only while it still holds that value.
-    pub fn discard_rejected_var_force(&mut self, target: &ForcedVarTarget, value: &Value) {
-        self.keep_cycle_forces();
-        let before = self.forced_vars.len();
-        self.forced_vars
-            .retain(|entry| !(entry.target == *target && entry.value == *value));
-        if self.forced_vars.len() != before {
-            self.note_force(ForceChange::VariableReleased(target.clone()));
-        }
-    }
-
     /// Set the active variable force on `target`, replacing an earlier force in place.
     ///
     /// # Errors

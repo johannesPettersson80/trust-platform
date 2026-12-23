@@ -24,9 +24,9 @@ use super::operation_tests::{operated, Cycle, Worker, AGAIN_AFTER_4_MS};
 use super::tests::{started, Drivers};
 use super::trace_tests::reply;
 use super::CompiledCycle;
-use crate::loading::refused::Refused;
 use crate::loading::reload::ReloadImage;
 use crate::loading::select::Booted;
+use crate::protocol::refused::Refused;
 use crate::runner::cycle::ResourceCycle;
 use crate::runner::{Candidate, DeviceLiveValues, Loaded, ProgramLoader};
 use crate::tests::library_program::{

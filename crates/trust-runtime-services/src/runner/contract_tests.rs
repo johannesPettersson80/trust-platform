@@ -77,10 +77,10 @@ fn the_runner_keeps_the_capacity_it_is_given() {
     // of the oldest.
     let fixture = Fixture::board_probe();
     let mut runner = fixture.runner_with_capacity(3);
-    // The first boundary is due at once; running it at 20 ms misses the task's 10 ms activation,
-    // and each scan 20 ms after the last misses one more, so the four scans record four overruns
+    // The first scan begins the program's time (specification 10 §4.3), and each scan 20 ms after the
+    // last misses one activation of the 10 ms task, so the four that follow it record four overruns
     // of one missed activation each (the store keeps no event that every scan makes).
-    for at in [20, 40, 60, 80] {
+    for at in [0, 20, 40, 60, 80] {
         fixture.pass_at(&mut runner, at);
     }
     let status = fixture.call(&mut runner, &request(1, "status"));

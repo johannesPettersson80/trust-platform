@@ -17,6 +17,7 @@ trust-dev test --project ./my-plc --output json
 - compiles them into the program image `program.tpi`, with its deployment
   record `deployment-record.bin` (the first build installs the compiler
   toolchain when none is installed)
+- prints the program's size and [what it is made of](#what-a-programs-size-is-made-of)
 
 ### `validate`
 
@@ -31,6 +32,46 @@ trust-dev test --project ./my-plc --output json
 - compiles an unfiltered project before reporting that it has no test POU
 - runs them with configurable timeout and output format
 - can list tests without executing them
+
+## What A Program's Size Is Made Of
+
+`build` prints how large the program image is and which part of the project takes the room, the
+largest first. This is `examples/oscat_smoke`, a small project that uses the OSCAT library, built
+for the ESP32-C6 with `--target esp32c6`:
+
+```text
+Debug image 405636 bytes: code 240392, read-only data 4877, starting memory 7392
+     173468  library OSCAT
+     152975  tables of names, types and statements
+      28136  truST's own functions
+      20044  Rust's library and other crates
+      18744  the project
+       7392  starting values
+       4877  constants
+Memory figure: 193673 bytes (areas 7388, stack 25660, bookkeeping 160617, retain capture 8)
+```
+
+The parts add up to the size of the image:
+
+- **library …**: the Structured Text and the Rust code of one library
+- **the project**: the project's own Structured Text and Rust code
+- **truST's own functions**: the standard functions and function blocks, and the code that the build
+  writes around the program
+- **Rust's library and other crates**: what the Rust code needs beside its own
+- **tables of names, types and statements**: what the debugger, the HMI and the other tools read of
+  the program
+- **starting values** and **constants**: the program's data
+
+`build/build.json` holds the same figures for a script. To see what one library costs, build the
+project with it and without it: the compiler puts small functions into their callers, where they
+count for the caller.
+
+`Memory figure` is the memory that the program needs while it runs, which is another matter than the
+size of its image.
+
+A computer runs a program of any size. A chip keeps the program and its deployment record in a slot
+of a fixed size ([Supported Chips](../hardware/supported-chips.md)). When no chip of the target has a
+slot that holds the program, the build refuses it, and names both sizes and the parts.
 
 ## Run Tests In VS Code
 

@@ -35,9 +35,9 @@ use trust_runtime_core::value::Duration;
 use super::online_change::Candidate;
 use super::program::{no_program, Program};
 use super::{DeviceLiveValues, ResourceCycle, RetainSource, Runner, RunnerPlatform};
-use crate::loading::refused::Refused;
 use crate::loading::reload::ReloadImage;
 use crate::loading::select::{Booted, ScanError};
+use crate::protocol::refused::Refused;
 
 /// What the loop shows of a program that is being loaded: it is not a reason a restart would be
 /// refused with, because the program is replaced or the load fails with its own reason.

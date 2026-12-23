@@ -544,25 +544,25 @@ Table 47 adopts the Table 40 textual edge-input form for programs. A program
 samples each edge-qualified `BOOL` input once per executed program cycle and
 the program body observes only the resulting one-cycle pulse.
 
-**Program methods (e!COCKPIT dialect)**: a program may declare methods, and
-the program body calls them by bare name without a `THIS` qualifier. truST
-imports vendor method metadata attached to program POUs exactly like
-function-block methods and resolves the self-calls against them. The textual
-file grammar accepts `METHOD ... END_METHOD` declarations inside the program
-body — like `ACTION ... END_ACTION`, at any position between the var sections
-and `END_PROGRAM` — with access modifiers, return type, and var sections per
-the §7 method grammar. A `PRIVATE` or a `PROTECTED` method of a program is
-called in the program alone, by its body, its actions and its methods, also
-under the CODESYS profile, where `ProgramName.method_name(...)` reaches the
-others from another program; one without an access specifier is `PUBLIC`. `PROPERTY` declarations remain rejected
-in program bodies. The runtime build compiles a program's method as a function on the
-variables of the program instance it is called on: a bare-name call in the
-program's body runs it on the instance that runs the body, and
-`ProgramName.method_name(...)` on the program instance of that name, which
-only the CODESYS profile provides (`docs/IEC_DEVIATIONS.md` DEV-030). Its
-`VAR_STAT` variables lie in the program instance, one of each per instance
-and method, as a function-block method's lie in its instance (specification
-01 §3); they are retained as a variable of the program is.
+**Program methods (e!COCKPIT dialect)**: a program may declare methods, and the
+program body calls them by bare name without a `THIS` qualifier. truST imports
+vendor method metadata attached to program POUs exactly like function-block
+methods and resolves the self-calls against them. The textual file grammar
+accepts `METHOD ... END_METHOD` declarations inside the program body — like
+`ACTION ... END_ACTION`, at any position between the var sections and
+`END_PROGRAM` — with access modifiers, return type, and var sections per the §7
+method grammar. A `PRIVATE` or a `PROTECTED` method of a program is called in
+the program alone, by its body, its actions and its methods, also under the
+CODESYS profile, where `ProgramName.method_name(...)` reaches the others from
+another program; one without an access specifier is `PUBLIC`. `PROPERTY`
+declarations remain rejected in program bodies. The runtime build compiles a
+program's method as a function on the variables of the program instance it is
+called on: a bare-name call in the program's body runs it on the instance that
+runs the body, and `ProgramName.method_name(...)` on the program instance of
+that name, which only the CODESYS profile provides (`docs/IEC_DEVIATIONS.md`
+DEV-030). Its `VAR_STAT` variables lie in the program instance, one of each per
+instance and method, as a function-block method's lie in its instance
+(specification 01 §3); they are retained as a variable of the program is.
 
 ### Program-singleton access (CODESYS profile)
 

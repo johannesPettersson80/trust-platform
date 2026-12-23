@@ -214,13 +214,8 @@ fn a_recovery_that_a_hung_operation_holds_up_has_a_fault_that_names_it() {
     ];
     let resource = Resource::with_library(entries, setup);
 
-    wait_until("the resource is faulted", || {
-        resource.handle.state() == ResourceState::Faulted
-    });
+    is_halted_safely(resource, &HOLDS_THE_LAST_RESTART_UP);
 
-    let fault = resource.handle.last_error();
-    assert_eq!(fault, Some(RuntimeError::WatchdogTimeout));
-    assert_eq!(resource.last_output(), Some(SAFE));
     let events = debug.drain_runtime_events();
     let last = events.iter().rev().find_map(|event| match event {
         RuntimeEvent::Fault { fault, .. } => Some(fault),
@@ -232,8 +227,6 @@ fn a_recovery_that_a_hung_operation_holds_up_has_a_fault_that_names_it() {
         panic!("the fault names no library code: {:?}", last.site);
     };
     assert_eq!((part, family), (LibraryPart::Operation, 0));
-    HOLDS_THE_LAST_RESTART_UP.open();
-    resource.stop();
 }
 
 /// NX-33: a call that returns after its deadline is late though no supervisor saw it; the deadline is

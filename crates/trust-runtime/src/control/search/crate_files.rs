@@ -23,7 +23,8 @@ pub(super) const MAX_BYTES: usize = 4 * 1024 * 1024;
 /// The reason of a crate larger than the copy holds.
 pub(super) const TOO_LARGE: &str =
     "the project's Rust crate holds more than 256 files or 4 MiB, which an isolated run does not copy";
-/// The folders of the crate's folder that are not copied: outputs, vendored sources and tools' own.
+/// The folders beside a crate's manifest that are not copied: outputs, vendored sources and tools' own. A
+/// folder of the same name elsewhere, such as the module `src/build/`, is the crate's.
 const SKIPPED: [&str; 5] = ["target", "build", "vendor", ".git", "node_modules"];
 /// The dependency tables of a manifest whose entries may name a `path`.
 const DEPENDENCY_TABLES: [&str; 3] = ["dependencies", "dev-dependencies", "build-dependencies"];
@@ -224,6 +225,7 @@ fn collect(
     if !read.insert(place) {
         return Ok(());
     }
+    let beside_a_manifest = folder.join("Cargo.toml").is_file();
     let entries = std::fs::read_dir(folder).map_err(|error| unread(folder, &error))?;
     for entry in entries {
         let path = entry.map_err(|error| unread(folder, &error))?.path();
@@ -232,11 +234,9 @@ fn collect(
             continue;
         };
         if kind.is_dir() {
-            let skipped = path
-                .file_name()
-                .and_then(|name| name.to_str())
-                .is_some_and(|name| SKIPPED.contains(&name));
-            if !skipped {
+            let name = path.file_name().and_then(|name| name.to_str());
+            let skipped = name.is_some_and(|name| SKIPPED.contains(&name));
+            if !(skipped && beside_a_manifest) {
                 collect(&path, paths, read)?;
             }
         } else if kind.is_file() {

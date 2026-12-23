@@ -280,7 +280,7 @@ impl<'i, C: ModuleCode> NativeProgram<'i, C> {
     ///
     /// # Errors
     ///
-    /// The fault of the initialization, which leaves the program as it was ([`Self::or_as_it_was`]).
+    /// The fault of the initialization, which leaves the program as it was (`or_as_it_was`).
     pub fn cold_start(&mut self, now: Duration) -> Result<(), RuntimeError> {
         self.or_as_it_was(|program| {
             program.exit(now)?;
@@ -335,7 +335,7 @@ impl<'i, C: ModuleCode> NativeProgram<'i, C> {
     ///
     /// # Errors
     ///
-    /// The fault of the initialization, which leaves the program as it was ([`Self::or_as_it_was`]).
+    /// The fault of the initialization, which leaves the program as it was (`or_as_it_was`).
     pub fn warm_start(&mut self, now: Duration) -> Result<(), RuntimeError> {
         self.or_as_it_was(|program| {
             program.exit(now)?;
@@ -367,7 +367,7 @@ impl<'i, C: ModuleCode> NativeProgram<'i, C> {
     /// # Errors
     ///
     /// The refusal of a value, which changes nothing, or the fault of the initialization, which leaves
-    /// the program as it was ([`Self::or_as_it_was`]).
+    /// the program as it was (`or_as_it_was`).
     pub fn warm_start_from(
         &mut self,
         now: Duration,

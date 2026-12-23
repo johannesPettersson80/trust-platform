@@ -169,7 +169,10 @@ fn a_measurement_is_of_every_file_that_the_rust_code_comes_from() {
                const TABLE: &str = include_str!(\"../tables/steps.csv\");\n";
     let files = [
         ("src/main.st", "PROGRAM Main\nEND_PROGRAM\n"),
-        ("trust-lsp.toml", "[dependencies]\nComm = { path = \"comm\" }\n"),
+        (
+            "trust-lsp.toml",
+            "[dependencies]\nComm = { path = \"comm\" }\n",
+        ),
         ("trust.toml", "[rust]\ncrate = \"rust\"\n"),
         (".cargo/config.toml", "paths = [\"patched\"]\n"),
         ("patched/Cargo.toml", "[package]\nname = \"patched\"\n"),
@@ -209,7 +212,11 @@ fn a_measurement_is_of_every_file_that_the_rust_code_comes_from() {
         let again = changed(path, &format!("{text}\n"));
         assert_eq!(again != first, is_code, "{path}");
     }
-    assert_eq!(changed("none", ""), first, "a copy of the project elsewhere");
+    assert_eq!(
+        changed("none", ""),
+        first,
+        "a copy of the project elsewhere"
+    );
 }
 
 #[test]

@@ -2,7 +2,7 @@
 //! options a connection carries (§4 item 4, §8 item 6), its attempts while what it did waits for
 //! the scan (§8 item 3), and its attempts beside its block's diagnosis (§8 item 4).
 
-use std::io::{ErrorKind, Write};
+use std::io::ErrorKind;
 use std::net::{SocketAddr, SocketAddrV4, TcpListener, TcpStream};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::Arc;

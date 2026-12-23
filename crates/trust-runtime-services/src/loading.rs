@@ -16,12 +16,10 @@
 //! clock: the platform composes these with its control loop.
 
 pub mod deployment_hold;
-pub mod firmware_install;
 pub mod hmi_bindings;
 pub mod identity;
 pub mod install;
 pub mod program_install;
-pub mod refused;
 pub mod reload;
 pub mod select;
 pub mod upload;

@@ -262,6 +262,9 @@ computer on which you add a crate needs a Rust of your own, from [rustup](https:
 5. Keep `rust/vendor/`, `rust/.cargo/config.toml` and `rust/Cargo.lock` with the project, in its
    repository too. Do not change a file in `rust/vendor/`: the build refuses it. A crate that you change
    belongs into a folder of its own, which you name in `[patch.crates-io]`.
+6. Run `cargo vendor` again after each `cargo update`. The build says so when `rust/vendor/` lacks a
+   version that `rust/Cargo.lock` pins. For a crate from a git repository it cannot see that the copy
+   is an older one.
 
 Then a Rust POU uses the crate. This function gives the checksum that a Modbus RTU device expects
 behind a request of six bytes:
@@ -291,8 +294,9 @@ A Rust-first project has no `rust/`: there all of this lies in the project's fol
 
 The build reads the cargo configuration of the project, `.cargo/config.toml` in its folder and in
 `rust/`, only for where crates come from: the `directory` of a `[source]`, `[patch]`, `paths`, and the
-`index` of a registry in `[registries]`. Its other settings, such as a profile or compiler flags, are for your own cargo, and
-so is every configuration outside the project. A file that a configuration includes is not read.
+`index` of a registry in `[registries]`. Its other settings, such as a profile or compiler flags, are
+for your own cargo, and so is every configuration outside the project. A file that a configuration
+includes is not read.
 
 ## Time budgets
 

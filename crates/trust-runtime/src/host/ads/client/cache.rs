@@ -19,6 +19,8 @@ struct AdsCacheState {
     qualities: BTreeMap<String, PointQuality>,
     pending_writes: BTreeMap<String, PendingWrite>,
     write_generations: BTreeMap<String, u64>,
+    /// The newest value that the runtime gave each point to write.
+    given: BTreeMap<String, Value>,
 }
 
 /// The detail of a point's quality while a write of it waits.
@@ -57,6 +59,7 @@ impl AdsSharedCache {
                 qualities,
                 pending_writes: BTreeMap::new(),
                 write_generations: BTreeMap::new(),
+                given: BTreeMap::new(),
             })),
         }
     }
@@ -151,23 +154,22 @@ impl AdsSharedCache {
 
     pub(super) fn queue_write(&self, point_name: String, value: Value) -> u64 {
         let mut guard = self.inner.lock().unwrap_or_else(|err| err.into_inner());
-        let generation = next_generation(&mut guard, point_name.as_str());
-        let shown = guard
-            .qualities
-            .insert(point_name.clone(), PointQuality::stale(WRITE_PENDING));
-        let reading = match guard.pending_writes.remove(point_name.as_str()) {
-            Some(replaced) => replaced.reading,
-            None => shown.unwrap_or_else(|| PointQuality::stale(WRITE_PENDING)),
-        };
-        guard.pending_writes.insert(
-            point_name,
-            PendingWrite {
-                value,
-                generation,
-                reading,
-            },
-        );
-        generation
+        guard.given.insert(point_name.clone(), value.clone());
+        queue(&mut guard, point_name, value)
+    }
+
+    /// Writes each of `points` once more with the newest value that it was given: the device of a new
+    /// connection may have been started again (specification 11, "Points that are read and written").
+    pub(super) fn write_again<'p>(&self, points: impl Iterator<Item = &'p str>) {
+        let mut guard = self.inner.lock().unwrap_or_else(|err| err.into_inner());
+        for point in points {
+            if guard.pending_writes.contains_key(point) {
+                continue;
+            }
+            if let Some(value) = guard.given.get(point).cloned() {
+                queue(&mut guard, point.to_string(), value);
+            }
+        }
     }
 
     /// Drops the point's write that waits, or whose answer is outstanding: its value is the device's
@@ -199,6 +201,7 @@ impl AdsSharedCache {
         let mut guard = self.inner.lock().unwrap_or_else(|err| err.into_inner());
         next_generation(&mut guard, point_name);
         guard.pending_writes.remove(point_name);
+        guard.given.remove(point_name);
         guard
             .qualities
             .insert(point_name.to_string(), PointQuality::error(now_ms, detail));
@@ -341,6 +344,27 @@ impl AdsSharedCache {
                 quality,
             })
     }
+}
+
+/// Lets `value` wait to be written to the point, in place of one that waits. The write's generation.
+fn queue(state: &mut AdsCacheState, point_name: String, value: Value) -> u64 {
+    let generation = next_generation(state, point_name.as_str());
+    let shown = state
+        .qualities
+        .insert(point_name.clone(), PointQuality::stale(WRITE_PENDING));
+    let reading = match state.pending_writes.remove(point_name.as_str()) {
+        Some(replaced) => replaced.reading,
+        None => shown.unwrap_or_else(|| PointQuality::stale(WRITE_PENDING)),
+    };
+    state.pending_writes.insert(
+        point_name,
+        PendingWrite {
+            value,
+            generation,
+            reading,
+        },
+    );
+    generation
 }
 
 fn next_generation(state: &mut AdsCacheState, point_name: &str) -> u64 {

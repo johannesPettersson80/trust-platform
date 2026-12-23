@@ -43,8 +43,8 @@ pub use rules::{unwired_binding, ChangeMemory};
 use super::program::Program;
 use super::{DeviceLiveValues, ResourceCycle, Runner, RunnerPlatform};
 use crate::events::RuntimeEvent;
-use crate::loading::refused::Refused;
 use crate::loading::reload::{self, ReloadImage, ReloadOutcome, TAKE_WAIT};
+use crate::protocol::refused::Refused;
 use crate::protocol::ControlResponse;
 
 /// The program that replaces the running one in an online change, prepared and checked

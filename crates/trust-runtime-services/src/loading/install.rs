@@ -16,6 +16,7 @@
 //! header the transfer session kept, and [`start_stored`] begins a commit that programs only the
 //! header and the magic.
 
+use alloc::string::ToString;
 use alloc::vec::Vec;
 use core::fmt;
 use core::ops::Range;
@@ -34,6 +35,7 @@ use super::select::{self, ScanError};
 use crate::installation::{
     self, AdmissionError, Admitted, ContainerBytes, SequencedAdmitted, SEQUENCED_HEADER_BYTES,
 };
+use crate::protocol::refused::Refused;
 
 /// The bytes of a `TRSTA002` header: the payloads start here (specification 34 §5.1).
 const HEADER_END: u32 = 60;
@@ -78,6 +80,19 @@ pub enum InstallError {
     Flash(FlashError),
     /// Programmed bytes did not read back as written; the previous program stays selected.
     Verify,
+}
+
+impl From<&InstallError> for Refused {
+    fn from(error: &InstallError) -> Self {
+        let words = error.to_string();
+        match error {
+            InstallError::Admission(AdmissionError::Deployment(error)) => {
+                Self::from(error).in_words(words)
+            }
+            InstallError::Image(refusal) => Self::of_image(words, refusal),
+            _ => Self::from(words),
+        }
+    }
 }
 
 impl fmt::Display for InstallError {

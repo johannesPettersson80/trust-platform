@@ -836,10 +836,8 @@ impl trust_runtime::opcua::OpcUaClientTransport for NoopOpcUaTransport {
     fn write_values(
         &mut self,
         values: &[(trust_runtime::opcua::OpcUaClientPointConfig, Value)],
-    ) -> Result<
-        trust_runtime::opcua::OpcUaWriteAnswers,
-        trust_runtime::opcua::OpcUaClientBridgeError,
-    > {
+    ) -> Result<trust_runtime::opcua::OpcUaWriteAnswers, trust_runtime::opcua::OpcUaClientBridgeError>
+    {
         Ok(vec![Ok(()); values.len()])
     }
 

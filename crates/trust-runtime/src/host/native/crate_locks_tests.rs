@@ -292,9 +292,9 @@ fn a_crate_without_a_lock_has_that_of_its_workspace() {
     .expect("the workspace");
     let text = format!("version = 4\n{}", lock.concat());
     std::fs::write(workspace.join("Cargo.lock"), text).expect("its lock");
-    assert_eq!(pinned(&[member.clone()]), Vec::<String>::new());
+    assert_eq!(pinned(std::slice::from_ref(&member)), Vec::<String>::new());
     std::fs::remove_file(member.folder.join("Cargo.lock")).expect("the crate's own lock");
-    assert_eq!(pinned(&[member.clone()]), ["gain 1.4.0"]);
+    assert_eq!(pinned(std::slice::from_ref(&member)), ["gain 1.4.0"]);
     let library = Owner {
         library: Some("Rules".to_owned()),
         ..member

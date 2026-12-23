@@ -52,10 +52,10 @@ use trust_runtime_services::chip::platform::ProgramValues;
 use trust_runtime_services::chip::process_io::{record_entry_bytes, record_lines};
 use trust_runtime_services::chip::watchdog::{cycle_timeout_ms, CycleWatchdog};
 use trust_runtime_services::installation::{Admitted, ProgramFormat};
-use trust_runtime_services::loading::refused::Refused;
 use trust_runtime_services::loading::reload::ReloadImage;
 use trust_runtime_services::loading::select::Booted;
 use trust_runtime_services::ports::StatusPort;
+use trust_runtime_services::protocol::refused::Refused;
 use trust_runtime_services::runner::{
     check_image_retained_values, debug_reserve_bytes, unwired_binding, Candidate, ChangeMemory,
     CheckpointBuffer, CompiledCycle, DeviceLiveValues, Loaded, ProcessIo, ProgramLoader,

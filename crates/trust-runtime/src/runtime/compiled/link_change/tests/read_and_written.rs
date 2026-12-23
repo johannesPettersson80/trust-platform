@@ -75,13 +75,7 @@ fn ads_device() -> Device {
 
 fn enip_device() -> Device {
     let controller = Arc::new(Controller::start(0));
-    controller.add(
-        "Command",
-        DataType::Atomic(code::DINT),
-        4,
-        vec![0; 4],
-        true,
-    );
+    controller.add("Command", DataType::Atomic(code::DINT), 4, vec![0; 4], true);
     let port = controller.port();
     let (setting, holding) = (Arc::clone(&controller), Arc::clone(&controller));
     let config = parse_enip_toml(&format!(
@@ -127,10 +121,12 @@ fn opcua_device() -> Device {
             let mut samples = setting.samples.lock().expect("the values");
             samples.insert("command".into(), Value::DInt(value));
         }),
-        held: Box::new(move || match holding.held.lock().expect("the nodes")["command"] {
-            OpcUaVariant::Int32(value) => value,
-            ref other => panic!("no DINT: {other:?}"),
-        }),
+        held: Box::new(
+            move || match holding.held.lock().expect("the nodes")["command"] {
+                OpcUaVariant::Int32(value) => value,
+                ref other => panic!("no DINT: {other:?}"),
+            },
+        ),
         writes: Box::new(move || counting.writes.load(Ordering::SeqCst)),
     }
 }

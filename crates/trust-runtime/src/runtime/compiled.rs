@@ -938,7 +938,9 @@ impl CompiledRuntime {
     /// Takes the safe outputs of `[[io.safe_state]]`, before the MQTT mappings are bound: their
     /// storage begins after these outputs (specification 32 §5).
     pub fn set_io_safe_state(&mut self, state: IoSafeState) {
-        self.cycle.process_io_mut().set_safe_state(state.outputs.clone());
+        self.cycle
+            .process_io_mut()
+            .set_safe_state(state.outputs.clone());
         self.cycle.settings_mut().safe_outputs = state.outputs;
     }
 

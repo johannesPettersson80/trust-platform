@@ -29,8 +29,8 @@ use trust_runtime_core::watchdog::RetainMode;
 
 use super::{check_image_retained_values, Runner};
 use crate::events::EVENT_STORE_CAPACITY;
+use crate::firmware::install::NOT_FIRMWARE;
 use crate::firmware::{FirmwareDevice, FirmwareImage, FirmwareStore};
-use crate::loading::firmware_install::NOT_FIRMWARE;
 use crate::loading::program_install::FIRMWARE_UPLOAD;
 use crate::tests::program_store::{transfer_of, CheckpointProbe, FlashOp, FlashProbe};
 use crate::tests::runner_ports::{ms, Fixture, TestPlatform, TestRunner};

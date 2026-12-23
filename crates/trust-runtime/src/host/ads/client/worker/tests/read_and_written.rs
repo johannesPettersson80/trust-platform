@@ -179,3 +179,23 @@ fn a_restart_drops_a_waiting_write_and_takes_the_devices_value() {
     assert_eq!(rig.device_holds(), 40.0);
     assert_eq!(rig.scan(None), 40.0);
 }
+
+/// The device has the program's 1, loses its connection and starts again with 40. Catches a new connection
+/// that writes the program's value once more, as it does for a point that is only written: the two share
+/// this one, and the device's counts.
+#[test]
+fn a_new_connection_takes_the_devices_value() {
+    let mut rig = Rig::new(UpdateMode::Poll);
+    rig.scan(Some(1.0));
+    rig.turn();
+    assert_eq!(rig.device_holds(), 1.0);
+
+    rig.worker.mark_reconnecting(rig.now_ms, "no route");
+    rig.device_sets(40.0);
+    rig.now_ms = rig.worker.next_reconnect_after_ms.expect("a next attempt");
+    rig.turn();
+
+    assert_eq!(rig.scan(None), 40.0);
+    rig.turn();
+    assert_eq!(rig.device_holds(), 40.0);
+}

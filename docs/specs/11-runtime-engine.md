@@ -1415,23 +1415,26 @@ the program.
 3. **After the answer.** Once the device took a written value, the point holds
    that value until the device gives one of a later time. What the device gives
    of the time before the answer counts no more:
-   - EtherNet/IP and an ADS point in poll mode read the point again after each
-     write, and that reading counts.
-   - An ADS point in notify mode is read once, two of its notification cycles
-     (200 ms) after the answer. Its notifications count again from then on.
-   - An OPC UA point takes the reports of its subscription again once one of
-     them gives the written value. A server that keeps its own value, or that
-     changes the written one back before it samples the node, reports nothing.
-     So after three heartbeats that came later than the answer by the longest
-     sampling interval of the connection's points, as the server revised it,
-     the last value that the server reported counts again.
+    - EtherNet/IP and an ADS point in poll mode read the point again after each
+      write, and that reading counts.
+    - An ADS point in notify mode is read once, two of its notification cycles
+      (200 ms) after the answer. Its notifications count again from then on.
+    - An OPC UA point takes the reports of its subscription again once one of
+      them gives the written value. A server that keeps its own value, or that
+      changes the written one back before it samples the node, reports nothing.
+      So after three heartbeats that came later than the answer by the longest
+      sampling interval of the connection's points, as the server revised it,
+      the last value that the server reported counts again.
 4. **A restart** of the program begins anew: a change that still waits is
    dropped, and what the global then holds is the value of a start. An online
    change goes on with what the runtime last saw, and begins anew only for a
    global whose type it changes.
 
 A point that the runtime only writes, which ADS and EtherNet/IP have, gives the
-device its global's value from the program's start on.
+device its global's value from the program's start on, and once more after each
+new connection, so that a device that was started again has the program's value.
+The newest value counts, and one that waited for the connection is not written
+twice.
 
 (Until 23 December 2026, checklist G926, G917 and G929, an OPC UA or an ADS point
 that is read and written put the device's old value back into its global in every
@@ -1450,12 +1453,13 @@ belong in `IEC_DECISIONS.md` or `IEC_DEVIATIONS.md`.
 
 An OPC UA client configuration contains at least one connection. Connection
 names are trimmed, non-empty, and unique across the complete configuration.
-Every connection has a trimmed non-empty `opc.tcp://` endpoint with a
-non-empty authority and at least one point. Point variable names are unique
-across all connections, compared as the names of Structured Text are, without
-regard to case and without a leading `global.`, so that one variable never has
-two points; variable and node identifiers are trimmed and non-empty. Node-ID grammar remains a wire-boundary validation because the
-parser must remain available when OPC UA wire support is not compiled.
+Every connection has a trimmed non-empty `opc.tcp://` endpoint with a non-empty
+authority and at least one point. Point variable names are unique across all
+connections, compared as the names of Structured Text are, without regard to
+case and without a leading `global.`, so that one variable never has two points;
+variable and node identifiers are trimmed and non-empty. Node-ID grammar remains
+a wire-boundary validation because the parser must remain available when OPC UA
+wire support is not compiled.
 
 The parser defaults omitted client security policy and mode to `none`/`none`.
 Policy and mode spelling is trimmed and case-insensitive, with `-` and `_`
@@ -1482,21 +1486,25 @@ rule. Read and read/write points are supported, while write-only points are
 rejected because the runtime requires read evidence before reporting green
 status. A point whose variable is a constant refuses the start.
 
-A point takes a global of every type that the server value projection above gives the point's type,
-and a `sint` or `usint` point one of 8 bits; any other global refuses the start: a `sint` point
-fills a `SINT`; an `int` point a `SINT` or an `INT`; a `usint` point a `USINT` or a `BYTE`; a `uint`
-point a `USINT`, a `UINT`, a `BYTE` or a `WORD`; a `udint` point a `UDINT` or a `DWORD`; a `ulint`
-point a `ULINT` or an `LWORD`; a `string` point a `STRING`, a `WSTRING`, a `CHAR`, a `WCHAR` or an
-enumeration; and each other point the type of its name. A subrange and a type of named values count
-as their base type. The global takes the sample as a value of its own type: a number as the same
-number, a bit string its bits, a `CHAR` or a `WCHAR` the text's one character, and an enumeration
-the value of the name that the text gives, compared without regard to case. A sample that the type
-has no value for, such as 300 for a `BYTE`, a text of two characters for a `CHAR` or a name that the
-enumeration does not declare, faults the point with the reason and leaves the global, until a later
-sample fits. A text longer than its `STRING` or `WSTRING` is cut to the declared length, and a null
-text is an empty one. What a global took from a sample, a cut text among them, is no change that a
-`read_write` point writes ("Points that are read and written"). An enumeration goes to the node as its value's name, and so
-does a new name that an online change gives the same number.
+A point takes a global of every type that the server value projection above
+gives the point's type, and a `sint` or `usint` point one of 8 bits; any other
+global refuses the start: a `sint` point fills a `SINT`; an `int` point a `SINT`
+or an `INT`; a `usint` point a `USINT` or a `BYTE`; a `uint` point a `USINT`, a
+`UINT`, a `BYTE` or a `WORD`; a `udint` point a `UDINT` or a `DWORD`; a `ulint`
+point a `ULINT` or an `LWORD`; a `string` point a `STRING`, a `WSTRING`, a
+`CHAR`, a `WCHAR` or an enumeration; and each other point the type of its name.
+A subrange and a type of named values count as their base type. The global takes
+the sample as a value of its own type: a number as the same number, a bit string
+its bits, a `CHAR` or a `WCHAR` the text's one character, and an enumeration the
+value of the name that the text gives, compared without regard to case. A sample
+that the type has no value for, such as 300 for a `BYTE`, a text of two
+characters for a `CHAR` or a name that the enumeration does not declare, faults
+the point with the reason and leaves the global, until a later sample fits. A
+text longer than its `STRING` or `WSTRING` is cut to the declared length, and a
+null text is an empty one. What a global took from a sample, a cut text among
+them, is no change that a `read_write` point writes ("Points that are read and
+written"). An enumeration goes to the node as its value's name, and so does a
+new name that an online change gives the same number.
 
 (Until 23 December 2026, checklist G909, a point on a global of the types `SINT`,
 `USINT`, `BYTE`, `WORD`, `DWORD`, `LWORD`, `WSTRING`, `CHAR`, `WCHAR` or of an
@@ -7044,15 +7052,15 @@ additionally requires every configured local AMS Net ID to equal the selected
 runtime-host identity; a missing or mismatched local identity is not
 production-ready.
 
-The points cross at the boundaries of the scan (specification 44 §8.8). After the
-drivers read the inputs, before the program runs, the runtime writes the value of
-each good sample into its global and the quality of every point, also of one that
-is only written, into the point's `<name>_quality` when the program declares it;
-after the scan it takes the globals of the writing points. A point that is both
-read and written follows "Points that are read and written" above. So a program
-sees each value with its quality, and a cycle trace holds both (specification 48 RU-59). A
-constant takes neither: one that a reading point or a quality would fill refuses
-the start, naming it.
+The points cross at the boundaries of the scan (specification 44 §8.8). After
+the drivers read the inputs, before the program runs, the runtime writes the
+value of each good sample into its global and the quality of every point, also
+of one that is only written, into the point's `<name>_quality` when the program
+declares it; after the scan it takes the globals of the writing points. A point
+that is both read and written follows "Points that are read and written" above.
+So a program sees each value with its quality, and a cycle trace holds both
+(specification 48 RU-59). A constant takes neither: one that a reading point or
+a quality would fill refuses the start, naming it.
 
 A global of an enumeration takes a point of an integer type of its size, and an
 array of an enumeration a point of such an array: the device exchanges the number
@@ -7233,30 +7241,30 @@ disconnect, clears local
 handles, subscriptions, symbol token, and symbol-check scheduling, and marks
 affected input authority stale for transport recovery or error for validation
 failure. Replacement state becomes visible atomically only after the complete
-candidate passes correlation and token-stability validation. This contract does
-not select whether pending outputs are replayed, preserved, or dropped across
-reconnect.
+candidate passes correlation and token-stability validation. A write that waits
+goes out over the new connection, and so does the newest value of a point that
+is only written ("Points that are read and written").
 
 Local output intents are generation-tagged. Capturing a finite changed output
 atomically replaces the point's queued value with the latest value and reports
 `ADS write pending`. A write completion may acknowledge or update quality only
-when it still names the generation that was transmitted; completion for an
-older value cannot remove a newer queued value or overwrite its pending/error
-quality. A good reading or notification that comes while a write waits leaves
-the quality `ADS write pending`. The worker validates write-response cardinality before any per-result
-acknowledgement or quality commit. A malformed response therefore performs no
-partial per-result commit and leaves every transmitted generation pending. A
-correlated success atomically acknowledges that generation and reports good
-quality; a correlated failure terminally removes that exact generation and
-reports explicit `ADS write failed: ...` quality without falsely acknowledging
-success. A later changed finite output creates a new generation normally.
-Transport-error and malformed-cardinality connection
-projections compare the current complete write-generation state with the
-complete snapshot captured atomically with the pending-write batch before
-request construction. They must not overwrite a finite pending quality or
-non-finite rejection created while the transport call is in flight, including a
-change to an output point that was not in the transmitted request; other
-input/read authority still becomes stale or error with the connection.
+when it still names the generation that was transmitted; completion for an older
+value cannot remove a newer queued value or overwrite its pending/error quality.
+A good reading or notification that comes while a write waits leaves the quality
+`ADS write pending`. The worker validates write-response cardinality before any
+per-result acknowledgement or quality commit. A malformed response therefore
+performs no partial per-result commit and leaves every transmitted generation
+pending. A correlated success atomically acknowledges that generation and
+reports good quality; a correlated failure terminally removes that exact
+generation and reports explicit `ADS write failed: ...` quality without falsely
+acknowledging success. A later changed finite output creates a new generation
+normally. Transport-error and malformed-cardinality connection projections
+compare the current complete write-generation state with the complete snapshot
+captured atomically with the pending-write batch before request construction.
+They must not overwrite a finite pending quality or non-finite rejection created
+while the transport call is in flight, including a change to an output point
+that was not in the transmitted request; other input/read authority still
+becomes stale or error with the connection.
 
 Worker shutdown and drop must wake an idle interval wait promptly, request
 best-effort disconnect, publish `Disconnected`, revoke any remaining `Good`

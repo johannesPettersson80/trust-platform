@@ -546,16 +546,12 @@ impl trust_runtime::opcua::OpcUaClientTransport for SampleServer {
     fn write_values(
         &mut self,
         values: &[(trust_runtime::opcua::OpcUaClientPointConfig, Value)],
-    ) -> Result<
-        trust_runtime::opcua::OpcUaWriteAnswers,
-        trust_runtime::opcua::OpcUaClientBridgeError,
-    > {
+    ) -> Result<trust_runtime::opcua::OpcUaWriteAnswers, trust_runtime::opcua::OpcUaClientBridgeError>
+    {
         let mut written = self.written.lock().expect("the record");
-        written.extend(
-            values
-                .iter()
-                .map(|(point, value)| (point.var.clone(), value.clone())),
-        );
+        for (point, value) in values {
+            written.push((point.var.clone(), value.clone()));
+        }
         Ok(vec![Ok(()); values.len()])
     }
 

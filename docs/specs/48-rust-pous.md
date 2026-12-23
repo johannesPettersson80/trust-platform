@@ -63,7 +63,12 @@
   where the build lists the budgets of library code (RU-96), under the same delegation. 0.28, 23
   December 2026: cargo gets the crates that the joined lock pins and no others, from the folders of
   whoever pins them (RU-10, RU-75, RU-91), and a crate of the project without a Rust POU settles what
-  two libraries lock otherwise (RU-92), under the same delegation.
+  two libraries lock otherwise (RU-92), under the same delegation. 0.29, 23 December 2026: a module
+  has no constant that holds addresses, on any target (RU-13), and the build names who uses one
+  (RU-45); a measured time counts every file that the program's Rust code comes from (RU-48); a
+  replay gives back whole what a link wrote (RU-60); what two locks select for one crate (RU-92); and
+  the SDK's staging and its test kernel come with step 3 of specification 52 (RU-95, RU-97), under
+  the same delegation.
 - **Owns:** Rust as a language of truST projects: Rust functions, function blocks and programs that
   run in the scan; projects written in Rust whose Structured Text configuration is generated
   (Rust-first projects); Rust services that run beside a runtime; the SDK crates; how the build
@@ -249,9 +254,10 @@ the toolchain bundle carries their sources, reviewed with each release (§16), a
 `unsafe` is the interface crate's (specification 44 §6.9). A crate that does not build for one of
 the project's targets fails the build for that target (§18).
 
-**RU-10. The lock.** The build uses `Cargo.lock` as it lies: it never changes the lock and never
-resolves a version on its own. It pins the graph to the project's lock and the libraries' locks and
-then compiles with `--frozen` (RU-92). It downloads nothing: it takes a crate from the folders of
+**RU-10. The lock.** The build uses `Cargo.lock` as it lies, beside the project's crate or, for a
+crate of a cargo workspace, beside the workspace's manifest, where cargo writes it: it never changes
+the lock and never resolves a version on its own. It pins the graph to the project's lock and the
+libraries' locks and then compiles with `--frozen` (RU-92). It downloads nothing: it takes a crate from the folders of
 downloaded crates that the project's cargo configuration names, as `cargo vendor` prints it (RU-75), and
 fails when none of them holds the crate, naming the crate and `cargo vendor`.
 
@@ -340,6 +346,9 @@ checksum files.
   build when their checksum files give one file two checksums, naming the crate, the version and both
   folders. A file that only one of them lists is no difference: another version of `cargo vendor`
   leaves other files out.
+- **A git repository's crate:** `cargo vendor` writes no commit beside its copy of one, and the lock
+  has no checksum of it. So the build takes the copy of the crate's name and version, and cannot see
+  that a lock was updated without a new `cargo vendor`.
 - **The bundle's crates:** the SDK's crates and the crates.io crates the bundle carries for it
   (RU-74) are always the bundle's: the build never takes them from a vendored folder.
 
@@ -366,6 +375,12 @@ checksum files.
       not the registry's crate.
     - Each lock's selections are kept: the crate that each non-development dependency of a locked
       crate resolves to, replaced only by the project's pin that settles a disagreement.
+    - Two locks can select different versions of one dependency for the same crate, where its
+      requirement takes several of them. Then the project's selection counts for the whole graph. Two
+      libraries' that differ are refused, naming the crate, the dependency, the versions and the
+      libraries, and saying that a dependency of the project's crate on that crate settles it.
+    - A dependency that a manifest, a `[patch]` or `paths` gives a folder is taken from that folder,
+      whatever a lock says of it.
 2. **The graph.** It writes a lock of the chosen pins and lets the bundle's cargo complete it,
    offline, in its own folder for the generated package, which adds the generated and path packages
    and the dependencies between them. A pin that does not meet what a crate asks for fails the build
@@ -2217,8 +2232,9 @@ bundle (RU-12), which counts for the user's own `cargo`. Its other settings, suc
 compiler flags or a wrapper, are for the user's own `cargo` (§16.3): what a program is compiled with
 is specification 44 §4.5's.
 
-The bundle's copies of the SDK and of the crates.io crates it is built from are all such a build
-takes from outside the project and its libraries, so its `cargo` needs no registry.
+The bundle's copies of the SDK and of the crates.io crates it is built from, and the folders that
+the project's own files name, are all such a build takes from outside the project and its libraries,
+so its `cargo` needs no registry.
 
 ### 16.2 Without the user's own Rust
 

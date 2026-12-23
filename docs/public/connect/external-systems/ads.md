@@ -235,6 +235,11 @@ At runtime, ADS workers own the socket I/O. The scan cycle only copies the
 latest cached read/notification values into generated globals at the input
 phase and queues changed write values at the output phase.
 
+A point with `access = "read_write"` takes the PLC's value when your program
+starts. When your program or the HMI then changes the global, the PLC gets the
+new value once, and no older value of the PLC comes back in between
+([ads.toml](../../reference/config/ads-toml.md#runtime-activation)).
+
 A global can also be of an enumeration of your program. Give its point the
 integer type of its size, `INT` for an enumeration declared without a type: the
 PLC gives and takes the number of the enumeration's value, and your program

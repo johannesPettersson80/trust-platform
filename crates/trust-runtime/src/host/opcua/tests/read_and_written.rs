@@ -223,10 +223,8 @@ fn what_the_program_sets_in_its_first_scan_goes_out() {
 /// batch faulted by the one value that the server refused.
 #[test]
 fn a_refused_value_leaves_the_others_of_its_batch_written() {
-    let mut globals = storage_with_opcua_globals(vec![
-        ("command", Value::Int(0)),
-        ("limit", Value::Int(0)),
-    ]);
+    let mut globals =
+        storage_with_opcua_globals(vec![("command", Value::Int(0)), ("limit", Value::Int(0))]);
     let access = OpcUaClientPointAccess::ReadWrite;
     let points = [("command", "ns=2;i=3"), ("limit", "ns=2;i=4")]
         .map(|(var, node)| opcua_point(var, node, OpcUaDataType::Int16, access));

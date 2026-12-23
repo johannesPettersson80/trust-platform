@@ -491,12 +491,18 @@ impl<T: AdsTransport> AdsConnectionWorker<T> {
         Ok(subscriptions)
     }
 
+    /// Takes the handles and subscriptions of a new connection, whose device gets the value of every
+    /// point that is only written.
     fn publish_candidate(&mut self, candidate: ConnectionCandidate, now_ms: u64) {
         self.handles = candidate.handles;
         self.subscriptions = candidate.subscriptions;
         self.symbol_version = Some(candidate.symbol_version);
         self.next_symbol_version_check_ms =
             Some(now_ms.saturating_add(self.symbol_version_check_interval_ms));
+        let points = self.bindings.iter().map(|binding| &binding.point);
+        let only_written = points.filter(|point| !point_reads(point.access));
+        self.shared
+            .write_again(only_written.map(|point| point.point_name.as_str()));
     }
 
     fn invalidate_local_correlation(&mut self) {

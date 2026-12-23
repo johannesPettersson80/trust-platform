@@ -154,7 +154,9 @@ fn rejects_insecure_ack_without_plain_transport() {
 fn a_variable_has_one_point_whatever_the_case_of_its_name() {
     let config = |second: &str| {
         let points = [("speed", "MAIN.a"), (second, "MAIN.b")].map(|(var, symbol)| {
-            format!("[[connections.points]]\nsymbol = \"{symbol}\"\nvar = \"{var}\"\ntype = \"INT\"\n")
+            format!(
+                "[[connections.points]]\nsymbol = \"{symbol}\"\nvar = \"{var}\"\ntype = \"INT\"\n"
+            )
         });
         format!(
             "[[connections]]\nname = \"line1\"\ntarget_net_id = \"5.23.91.12.1.1\"\n\

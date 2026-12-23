@@ -115,9 +115,18 @@ three publishing intervals, the connection and its readable points become stale,
 and their variables keep their last values. The next notification makes them
 live again.
 
-A `read_write` point writes the variable's value to the node whenever the value
-changes; a value that came from the node is not sent back. A `real` or `lreal`
-value that is not finite is never sent; the point reports a fault instead.
+The device and the program share the value of a `read_write` point:
+
+- The node's value fills the variable when the program starts. The value that
+  the variable is declared with, or has kept, is never written to the node.
+- When the program, a tool or the HMI changes the variable, the new value is
+  written once. Until the node has it, no older value of the node replaces it
+  in the variable.
+- A restart of the program drops a change that still waits.
+
+A `real` or `lreal` value that is not finite is never sent; the point reports a
+fault instead. When the server refuses a value, or refuses to monitor a node,
+only that point faults, and its fault gives the server's reason.
 
 ## Certificates
 

@@ -10,9 +10,7 @@ use trust_runtime_core::deployment::AdmissionRefusal;
 use trust_runtime_core::error::{LinkPlace, RuntimeError, UnfitPoint};
 use trust_runtime_core::native::program::Refusal;
 
-use super::install::InstallError;
-use crate::installation::AdmissionError;
-use crate::protocol::ControlResponse;
+use super::ControlResponse;
 
 /// The code of the refusal of a program that needs a component which the runtime does not implement, or
 /// implements only in an earlier version.
@@ -39,6 +37,12 @@ impl Refused {
             _ => None,
         };
         Self { words, known }
+    }
+
+    /// The refusal in `words`, those of an error that holds the refusal's own.
+    #[must_use]
+    pub fn in_words(self, words: String) -> Self {
+        Self { words, ..self }
     }
 
     /// The refusal with `start` before its words.
@@ -91,20 +95,6 @@ impl From<&RuntimeError> for Refused {
     }
 }
 
-impl From<&InstallError> for Refused {
-    fn from(error: &InstallError) -> Self {
-        let known = match error {
-            InstallError::Admission(AdmissionError::Deployment(error)) => Self::from(error).known,
-            InstallError::Image(refusal) => Self::of_image(String::new(), refusal).known,
-            _ => None,
-        };
-        Self {
-            words: error.to_string(),
-            known,
-        }
-    }
-}
-
 /// The code and the result of a need that the runtime does not meet.
 fn missing(unmet: &Unmet) -> (&'static str, Value) {
     let named = json!({
@@ -134,6 +124,8 @@ mod tests {
     use trust_runtime_core::error::LinksUnfit;
 
     use super::*;
+    use crate::installation::AdmissionError;
+    use crate::loading::install::InstallError;
 
     const NET: Unmet = Unmet {
         need: Need {

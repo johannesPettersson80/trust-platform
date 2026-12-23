@@ -338,7 +338,8 @@ fn the_start_of_the_program_writes_nothing_into_a_read_write_point() {
     rig.bridge.program_restarted();
     rig.inputs();
     rig.outputs();
-    rig.controller.settings(|settings| settings.refuse_session = None);
+    rig.controller
+        .settings(|settings| settings.refuse_session = None);
     rig.until("the controller's value", |rig| {
         rig.get("mode") == Value::DInt(1)
     });
@@ -358,7 +359,8 @@ fn what_the_program_sets_in_its_first_scan_goes_to_the_controller() {
     rig.inputs();
     rig.set("mode", Value::DInt(7));
     rig.outputs();
-    rig.controller.settings(|settings| settings.refuse_session = None);
+    rig.controller
+        .settings(|settings| settings.refuse_session = None);
     rig.until("the program's value at the controller", |rig| {
         assert_eq!(rig.get("mode"), Value::DInt(7));
         rig.controller.bytes("Mode").unwrap() == dints(&[7])
@@ -372,7 +374,8 @@ fn what_the_program_sets_in_its_first_scan_goes_to_the_controller() {
 #[test]
 fn a_tools_change_of_a_read_write_point_goes_to_the_controller() {
     let mut rig = unread_mode();
-    rig.controller.settings(|settings| settings.refuse_session = None);
+    rig.controller
+        .settings(|settings| settings.refuse_session = None);
     rig.until("the controller's value", |rig| {
         rig.get("mode") == Value::DInt(1)
     });
