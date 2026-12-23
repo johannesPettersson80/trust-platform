@@ -258,11 +258,10 @@ access program storage or resolve symbols.
 A `read` mapping fills its variable from the first accepted message of its topic
 on. Until then the variable keeps its own value, its initial or retained one or
 what the program writes into it, as the variables of the other links do
-([51-s7.md](51-s7.md) §5, [50-ethernet-ip.md](50-ethernet-ip.md) §5), so that a
-type whose values do not include 0, such as `INT (5..20)`, needs no message to
-run. A variable that the program itself declares at a `%I` address is a direct
-input and holds what the input image holds there, which is 0 before the first
-message.
+(specification 51 §5, specification 50 §5), so that a type whose values do not
+include 0, such as `INT (5..20)`, needs no message to run. A variable that the
+program itself declares at a `%I` address is a direct input and holds what the
+input image holds there, which is 0 before the first message.
 
 Several `read` mappings may fill one variable. Those of one driver share its
 place, and the newest accepted message of their topics counts. Of two drivers the
