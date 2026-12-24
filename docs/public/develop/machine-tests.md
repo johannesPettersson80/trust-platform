@@ -30,7 +30,7 @@ The steps below build the machine tests of the example `room_heating`, which CI 
     publish = false
 
     [dev-dependencies]
-    trust-sim = "=0.48.0"
+    trust-sim = "=0.49.0"
     ```
 
     Give it an empty `src/lib.rs`: a crate needs a target beside its tests.
