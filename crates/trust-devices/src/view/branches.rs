@@ -25,7 +25,7 @@ use super::devices::Link;
 use super::states::{self, is_built_in, is_service};
 use super::types::{
     Branch, Card, Computer, Connection, Device, DeviceKind, ItemId, Mark, PeerWire, Pill, Row,
-    Runtime, RuntimeIcon, Section, Service, Shared, SharedWire, Symbol, Tone,
+    Runtime, Section, Service, Shared, SharedWire, Symbol, Tone,
 };
 use crate::address::without_scheme;
 use crate::texts::cards as texts;
@@ -149,7 +149,7 @@ fn services(runtime: &Runtime) -> Vec<Service> {
     runtime
         .connections
         .iter()
-        .filter(|connection| is_service(&connection.protocol) && is_drawn(runtime.icon, connection))
+        .filter(|connection| is_service(&connection.protocol) && is_drawn(connection))
         .map(|connection| {
             let name = protocol_name(&connection.protocol);
             on_the_card(connection, name.clone(), name)
@@ -157,20 +157,12 @@ fn services(runtime: &Runtime) -> Vec<Service> {
         .collect()
 }
 
-/// Whether the picture shows a connection of the runtime of this kind. What others would reach the
-/// runtime by has no place there while the user has it off, nor where the simulator leaves it out. That
-/// the runtime is stopped changes nothing: the user finds there what they added, and the card keeps its
-/// height.
-pub(crate) fn is_drawn(runtime: RuntimeIcon, connection: &Connection) -> bool {
+/// Whether the picture shows a connection of a runtime. What others would reach the runtime by has no place
+/// there while the user has it off, nor where the runtime leaves it out. That the runtime is stopped changes
+/// nothing: the user finds there what they added, and the card keeps its height.
+pub(crate) fn is_drawn(connection: &Connection) -> bool {
     !is_service(&connection.protocol)
-        || (is_offered(connection)
-            && states::is_wanted(&connection.state)
-            && !is_left_out(runtime, connection))
-}
-
-/// Whether the runtime of this kind leaves the connection out, also while it runs.
-fn is_left_out(runtime: RuntimeIcon, connection: &Connection) -> bool {
-    runtime == RuntimeIcon::Simulator && states::is_not_simulated(&connection.protocol)
+        || (is_offered(connection) && states::is_wanted(&connection.state) && !connection.left_out)
 }
 
 fn is_offered(connection: &Connection) -> bool {
@@ -192,8 +184,8 @@ fn on_the_card(connection: &Connection, label: String, name: String) -> Service 
 }
 
 /// Lists in the panel of every runtime what belongs to the runtime itself, each with its state and the
-/// way to it: its built-in I/O, and what others reach it by, also what is off. What the simulator
-/// leaves out is listed there only when the project has it on.
+/// way to it: its built-in I/O, and what others reach it by, also what is off. What it leaves out is
+/// listed there only when the project has it on.
 pub(crate) fn list_in_panels(computers: &mut [Computer]) {
     let runtimes = computers.iter_mut();
     for runtime in runtimes.flat_map(|computer| &mut computer.runtimes) {
@@ -204,8 +196,7 @@ pub(crate) fn list_in_panels(computers: &mut [Computer]) {
         };
         let shown = |connection: &&Connection| {
             is_offered(connection)
-                && !(is_left_out(runtime.icon, connection)
-                    && connection.marks.contains(&Mark::Disabled))
+                && !(connection.left_out && connection.marks.contains(&Mark::Disabled))
                 && !connection.hidden
         };
         let built_in = runtime

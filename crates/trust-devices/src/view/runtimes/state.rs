@@ -215,7 +215,11 @@ fn of_program(status: &RuntimeStatus) -> State {
         },
         Some(ProgramState::Paused) => State {
             started: true,
-            about: Some(sentences::PAUSED),
+            about: Some(if status.hold.is_some() {
+                sentences::HELD
+            } else {
+                sentences::PAUSED
+            }),
             ..State::fixed(texts::PAUSED, Tone::Warning)
         },
         Some(ProgramState::Ready) => State {

@@ -231,7 +231,7 @@ suite("F23: the project's own runtime in the Target picker", () => {
         `the panel offers Stop, and no Start, while the program runs: ${JSON.stringify(shown.buttons)}`);
       expect(!offered(shown, "Connect"), `the panel offers no Connect while connected: ${JSON.stringify(shown.buttons)}`);
       const debug = shown.buttons.find((button) => button.label === "Debug");
-      expect(debug?.disabled && debug.reason === "Debugging is disabled on this runtime.",
+      expect(debug?.disabled && debug.reason === "Debugging is turned off on this runtime. Turn on Allow debugging in its settings.",
         `the panel's Debug says why it cannot be used: ${JSON.stringify(shown.buttons)}`);
       expect(!vscode.debug.activeDebugSession,
         `selecting the runtime attaches no debugger: ${vscode.debug.activeDebugSession?.name}`);

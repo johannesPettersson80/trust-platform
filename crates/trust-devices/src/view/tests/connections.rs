@@ -49,6 +49,25 @@ fn a_connections_tile_tells_how_many_variables_came_in() {
     );
 }
 
+/// Specification 25 §5.5: "What a device said last no longer counts once its program has ended", and "none shows a
+/// value". A runtime keeps its clients' last counts too. Catches `4 of 4 received` at a device that nothing reads.
+#[test]
+fn a_device_of_an_ended_program_counts_no_variables() {
+    let view = |state: &str| {
+        let answers = peer(PEER, state, fleet_topology(), Some(connector_answer()));
+        view_of(vec![answers], host(RunMode::Online, ""), plain())
+    };
+    for name in ["Modbus meter", "MQTT broker"] {
+        let shown = |state: &str| {
+            let view = view(state);
+            let shown = connection(&view, name);
+            (shown.state.word.clone(), shown.inspector.tiles.len())
+        };
+        assert!(shown("running").1 > 0, "{name}");
+        assert_eq!(shown("stopped"), ("Not connected".to_owned(), 0), "{name}");
+    }
+}
+
 /// Specification 25 §5.8: a server publishes its variables, so its tile does not say that they were
 /// received. Catches the words of a device on truST's own server.
 #[test]

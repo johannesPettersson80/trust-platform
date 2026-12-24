@@ -66,12 +66,19 @@ device only.
 - **A runtime on a computer of the canvas**: choose **Add runtime** in the head of its frame. A computer can have
   several, each with a program of its own. truST installs itself on a Linux computer; on another Windows computer
   or Mac you install it there once. A chip runs one runtime for now, so its button is grey and says so.
+  A runtime of this computer has a folder of its own in your project, with a small program: **Open program** in its
+  panel opens it.
 - **Another computer or a chip**: choose **Add** at the top right, then **truST runtime** and **Another device**.
   You type its address, and truST finds out what is there. It installs itself on a Linux computer that has no
   runtime yet.
 
 [Add A Device](add-a-device.md) goes through it step by step. To set up a computer or a chip, see
 [Install On Target](../operate/install-on-target.md).
+
+**Which project a device goes to.** The Simulator runs your project, and a runtime elsewhere has it from its first
+**Download**. A device that you add to one of them goes into your project, also when another runtime is the run
+target, and a runtime elsewhere gets it with the next **Download**. A runtime that got another program since shows
+none of your devices: open the project of that program, or bring yours there with **Download**.
 
 ## Change A Setting
 
@@ -102,7 +109,7 @@ that helps:
 | The card says | What you do |
 | --- | --- |
 | **No connection** | Check that the device is on and that its address is right. The runtime tries again by itself. |
-| **Login required** | Choose **Enter token**. The token is the `auth_token` in that runtime's `runtime.toml`. |
+| **Login required** | Choose **Enter token**. The token is the `auth_token` in that runtime's `runtime.toml`, or the `token` in a chip's `device.toml`. A chip whose token is lost: connect it with a USB cable and choose **Install truST**. The chip then forgets what it has stored. |
 | **Not trusted yet** | Compare the certificate's fingerprint, then choose **Trust this runtime**. |
 | **Port in use** | Another program uses the port. Choose **Use a free port**. |
 | **Did not start** | The panel says why. Choose **Open file** to go to the line of your program that has the error, or **Show log**. |
@@ -113,10 +120,20 @@ that helps:
 
 The strip at the bottom counts the problems. Click it to see them all in one list.
 
+A device at a chip reads **In use** while the program runs. The chip works with it, and does not say
+whether it answers.
+
 ## Control A Runtime
 
-**Start** and **Stop** on a runtime's card control its program. A runtime that already ran before you
-opened VS Code is controlled after **Connect**; **Disconnect** leaves its program as it is.
+**Start** and **Stop** on a runtime's card control its program, also when it already ran before you opened
+VS Code. A button turns until the canvas shows what came of it.
+
+**Download** brings your project to a runtime elsewhere, and **Online Change** brings a change while its
+program runs. A runtime of this computer runs the saved program of its own folder: **Start** takes every
+change of it, and **Online Change** brings one while it runs.
+
+**Connect** joins VS Code to a runtime for live values and debugging. **Disconnect** ends that and leaves
+the program as it is.
 
 **Restart** stops the program and starts it again with the saved settings. It asks first and says what
 becomes of the values: `RETAIN` variables keep theirs, and the Simulator starts from the beginning.

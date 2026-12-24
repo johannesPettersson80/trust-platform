@@ -55,7 +55,7 @@ pub(super) fn runtime_node(runtime_id: &str, inputs: &FleetRuntimeInputs<'_>) ->
 
     FleetRuntime {
         runtime_id: runtime_id.to_string(),
-        name: inputs.state.resource_name.to_string(),
+        name: runtime_id.to_string(),
         control_endpoint: None,
         web_listen: inputs
             .settings

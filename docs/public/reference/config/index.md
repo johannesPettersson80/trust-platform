@@ -16,7 +16,7 @@
 | `fleet.toml` | the runtimes that this computer manages under a fleet root | [fleet.toml](fleet-toml.md) |
 | `trust.toml` | a project's Rust crate, time budgets, services, and a Rust-first project's configuration | [trust.toml](trust-toml.md) |
 | `hmi/screen.toml` | Display, languages, colours and navigation | [HMI Builder](../../develop/hmi-builder.md) |
-| `.trust-runtime/devices.toml` | what the search looks for, what it ignores, and the computers on the canvas | [Find what is there](../../connect/communication-panel.md#find-what-is-there) |
+| `.trust-runtime/devices.toml` | what the search looks for, what it ignores, the computers on the canvas, and the runtimes elsewhere that the project is for | [Find what is there](../../connect/communication-panel.md#find-what-is-there) |
 | `registry.toml` | Visibility and access for an existing registry | [Package registry](../../develop/package-registry.md) |
 | runtime-cloud profile files | runtime-cloud fleet or site configuration | [Runtime Cloud Profiles](runtime-cloud.md) |
 | vendor profile reference | exact accepted vendor profile values | [Vendor Profiles](vendor-profiles.md) |

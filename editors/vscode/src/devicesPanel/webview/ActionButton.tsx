@@ -6,7 +6,9 @@ import React from "react";
 import {
   Activity,
   Bug,
+  ChartSpline,
   Download,
+  FileCode,
   FileText,
   GitCompareArrows,
   KeyRound,
@@ -59,6 +61,8 @@ const ICONS: Record<string, LucideIcon> = {
   identify: Radio,
   logs: ScrollText,
   open_file: FileText,
+  open_program: FileCode,
+  control_studio: ChartSpline,
   settings: SlidersHorizontal,
   chip_settings: SlidersHorizontal,
   test: Zap,

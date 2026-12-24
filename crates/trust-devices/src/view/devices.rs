@@ -227,7 +227,7 @@ fn state_of(health: &str, connection: Option<&Connection>) -> Pill {
             health,
             runs: None,
             silent: false,
-            simulator: false,
+            left_out: None,
             lost: false,
         }),
     }

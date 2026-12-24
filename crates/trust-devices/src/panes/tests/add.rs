@@ -6,7 +6,7 @@ use trust_runtime::control::offline_comm_schema_json;
 
 use crate::gather::{ManagedState, ProjectInputs, TargetReport};
 use crate::panes::forms::{self, setup_form, FormRequest, RuntimeSetup, Site};
-use crate::request::{RunMode, ViewRequest};
+use crate::request::{ChipInstall, RunMode, ViewRequest};
 use crate::targets::TargetOrigin;
 use crate::view::project as project_view;
 use crate::view::slots;
@@ -572,6 +572,29 @@ fn the_chip_form_asks_for_nothing_that_must_be_typed() {
     assert_eq!(which.value, "", "the form chooses none itself");
     let chosen = form(Some("/dev/ttyACM1"), &["/dev/ttyACM0", "/dev/ttyACM1"]);
     assert_eq!(shown(&chosen, 0).len(), 3, "the user chose it in the shelf");
+}
+
+/// Specification 25 §5.2: `Install truST` at a chip whose token is lost opens the form with the tick set, in
+/// sight. Catches a chip that forgets its settings by a tick in a closed section, which the user never saw.
+#[test]
+fn a_chip_that_forgets_everything_says_so_in_sight() {
+    let more = |reset: bool| {
+        let Op::Rust { payload, .. } = forms::install_again(&ChipInstall {
+            chip: "esp32c6".to_owned(),
+            port: Some("/dev/ttyACM0".to_owned()),
+            reset,
+            ..ChipInstall::default()
+        }) else {
+            panic!("the button opens a form");
+        };
+        let request: FormRequest = serde_json::from_value(payload).expect("the form's request");
+        let mut form = setup_form(RuntimeSetup::Chip, &request, &Site::default());
+        let more = form.sections.pop().expect("More settings");
+        let tick = more.fields.iter().find(|field| field.id == "reset");
+        (more.collapsed, tick.expect("the tick").value.clone())
+    };
+    assert_eq!(more(true), (false, json!(true)));
+    assert_eq!(more(false), (true, json!(false)));
 }
 
 /// Specification 25 §5.12: the update of a chip on the canvas says which chip has to be on the cable, and

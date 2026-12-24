@@ -5,7 +5,7 @@
 pub use super::buttons::{
     ADD, ADD as ADD_RUNTIME, ADD_DEVICE as ADD_DEVICE_OR_CONNECTION_MENU,
     CLOSE as ADD_DIALOG_CLOSE, CONNECT, CREATE_PROJECT, DEBUG, DISCONNECT, ENTER_ADDRESS,
-    ENTER_TOKEN as SET_AUTH_TOKEN, IDENTIFY, LIVE_VALUES, OPEN_FOLDER,
+    ENTER_TOKEN as SET_AUTH_TOKEN, IDENTIFY, LIVE_VALUES, OPEN_FOLDER, OPEN_PROGRAM,
     REMOVE_FROM_CANVAS as REMOVE_RUNTIME, RESTART, SETTINGS, SET_AS_RUN_TARGET, SHOW_LOG as LOGS,
     SHOW_PROBLEMS as OPEN_ISSUES, START, STOP, TRUST_RUNTIME, TRY_AGAIN,
 };
@@ -30,6 +30,7 @@ pub fn health_word(token: &str) -> String {
         "configured_policy" => "Configured",
         "disabled" => "Disabled",
         "idle" => super::states::NOT_USED_YET,
+        "in_use" => super::states::IN_USE,
         "switched_off" => super::states::SWITCHED_OFF,
         "refused" => super::states::CHECK_SETTINGS,
         "not_configured" => "Not configured",
@@ -274,11 +275,11 @@ pub fn nothing_answers(endpoint: &str) -> String {
     format!("Nothing answers at {endpoint}.")
 }
 
-/// The runtime `name` was created on this computer.
+/// The runtime `name` was created on this computer, in a folder of its own.
 #[must_use]
 pub fn runtime_created(name: &str) -> String {
     format!(
-        "{} is ready. Start it to run your program on it.",
+        "{} is ready, with a small program of its own.",
         super::subject(name)
     )
 }
@@ -579,7 +580,11 @@ pub fn in_container(name: &str) -> String {
 }
 
 /// What the less usual actions do, by the action's ID; a button for several devices at once by its words.
-pub const EXPLANATIONS: [(&str, &str); 15] = [
+pub const EXPLANATIONS: [(&str, &str); 16] = [
+    (
+        "open_program",
+        "Opens the program that this runtime runs, to change it.",
+    ),
     (
         "set_run_target",
         "Run and Debug in the side panel then work on this runtime.",

@@ -177,6 +177,20 @@ fn the_project_files_parse_with_the_runtime_config_parser() {
     IoConfig::load(project.join("io.toml")).expect("io.toml parses");
 }
 
+/// Specification 34 TARGET-01: a new project runs on a board as it is. Wrong behaviour caught: the real
+/// ESP32-C6 of 24 December 2026, which looked for a driver called `simulated` and so started no new project.
+#[test]
+fn a_chip_needs_no_hardware_for_a_new_project() {
+    let scratch = Scratch::new("chip");
+    let project = create_project(scratch.path(), "my-plc", false).expect("create project");
+    let record = crate::deployment::project_configuration(&project).expect("its record");
+    assert_eq!(record.io_drivers.len(), 1, "its simulated I/O");
+    assert_eq!(
+        trust_runtime_services::chip::process_io::record_drivers(&record),
+        Ok(Vec::new())
+    );
+}
+
 #[test]
 fn the_project_st_compiles() {
     let scratch = Scratch::new("compile");

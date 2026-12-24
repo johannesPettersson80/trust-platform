@@ -539,8 +539,8 @@ impl ResourcePort for FakeHost {
 }
 
 impl StatusPort for FakeHost {
-    fn resource_name(&self) -> &str {
-        self.resource_name
+    fn resource_name(&self) -> SmolStr {
+        SmolStr::new_static(self.resource_name)
     }
 
     fn platform(&self) -> &str {

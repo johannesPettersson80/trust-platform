@@ -2,6 +2,8 @@
 //! fleet root, and then the requests that a reachable runtime answers on one connection, each
 //! with its own wait.
 
+use std::io::ErrorKind;
+
 use serde_json::Value;
 use trust_runtime::config::fleet_manifest::{
     managed_status, port_clash, read_control_auth_token, runtime_project_path, AnotherProgram,
@@ -118,6 +120,7 @@ fn read_live(target: &Target, token: Option<&str>, budget: &Budget, program: boo
         plants,
         token: None,
         silent_for: None,
+        platform: None,
     }
 }
 
@@ -156,9 +159,50 @@ impl Connection<'_> {
         let endpoint = ControlEndpoint::parse(self.endpoint).ok_or_else(|| {
             ControlError::transport(format!("{} is not a control endpoint", self.endpoint))
         })?;
-        let client = ControlClient::connect(&endpoint, self.token, self.budget.probe.connect)?
+        let client = ControlClient::connect(&endpoint, self.token, self.budget.probe.connect)
+            .map_err(gone)?
             .with_response_limit(RESPONSE_LINE_LIMIT);
         client.set_timeout(self.budget.request)?;
         Ok(client)
+    }
+}
+
+/// Why a runtime that said its status a moment ago takes no connection any more: it went away. Windows
+/// tries a refused connection again, so that the wait for it runs out there.
+fn gone(error: ControlError) -> ControlError {
+    match error {
+        ControlError::Transport {
+            message,
+            kind: Some(ErrorKind::TimedOut | ErrorKind::WouldBlock),
+        } => ControlError::Transport {
+            message,
+            kind: Some(ErrorKind::NotConnected),
+        },
+        error => error,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Specification 25 §5.6. Catches a red bar at every restart on Windows, where a port that nobody listens on
+    /// any more is a wait that ran out, and a certificate of another runtime that nobody is told about.
+    #[test]
+    fn a_runtime_that_takes_no_connection_after_its_status_has_gone() {
+        let failed = |kind| {
+            gone(ControlError::Transport {
+                message: "connection timed out".to_owned(),
+                kind: Some(kind),
+            })
+        };
+        for kind in [ErrorKind::TimedOut, ErrorKind::ConnectionRefused] {
+            assert!(failed(kind).broke_off(), "{kind:?}");
+        }
+        assert!(!failed(ErrorKind::InvalidData).broke_off());
+        assert_eq!(
+            failed(ErrorKind::TimedOut).to_string(),
+            "connection timed out"
+        );
     }
 }

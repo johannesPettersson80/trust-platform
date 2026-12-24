@@ -363,8 +363,9 @@ impl ProgramControl {
 /// `<value> unavailable`. The descriptor and last-reset methods default to a computer's values,
 /// which a platform that composes the hosted runtime keeps.
 pub trait StatusPort {
-    /// Name of the resource.
-    fn resource_name(&self) -> &str;
+    /// Name of the resource whose program the last start loaded. A `restart` can load a program of
+    /// another project (specification 34 STATE-08), so nobody keeps it.
+    fn resource_name(&self) -> SmolStr;
 
     /// The platform the runtime runs on: `<os>-<arch>` on a computer, for example `linux-x86_64`,
     /// and the board name on a device, for example `stm32f407`.

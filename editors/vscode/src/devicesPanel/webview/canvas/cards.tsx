@@ -69,26 +69,27 @@ function NextStep({
   action: Action;
   /** What it is for, which only a screen reader says. */
   name: string;
-  /** Whether it runs now. */
-  busy: boolean;
+  /** The action that runs there now; nothing else can be chosen until it ends. */
+  busy?: string;
   onAction: RunOnCard;
 }) {
+  const runs = busy === action.id;
   return (
     <button
       type="button"
       className="next-step"
       data-action={action.id}
       aria-label={`${action.label} ${name}`}
-      aria-busy={busy}
-      aria-disabled={busy || !action.enabled}
+      aria-busy={runs}
+      aria-disabled={busy !== undefined || !action.enabled}
       title={action.reason}
       onClick={(event) => {
-        if (!busy) {
+        if (busy === undefined) {
           onAction(action, under(event.currentTarget));
         }
       }}
     >
-      <ActionIcon id={action.id} runs={busy} size={13} />
+      <ActionIcon id={action.id} runs={runs} size={13} />
       {action.label}
     </button>
   );
@@ -210,7 +211,7 @@ export function PlcCard({
       <div className="card-line" data-stacked={isStacked(runtime.state, next, runtime.cycle)}>
         <StatePill pill={runtime.state} extra={runtime.cycle} />
         {next !== undefined && (
-          <NextStep action={next} name={runtime.name} busy={busy === next.id} onAction={onAction} />
+          <NextStep action={next} name={runtime.name} busy={busy} onAction={onAction} />
         )}
       </div>
       {wrong !== undefined && (
@@ -261,7 +262,7 @@ export function VacantPlace({
         </p>
       )}
       {next !== undefined && (
-        <NextStep action={next} name={computer.heading} busy={busy === next.id} onAction={onAction} />
+        <NextStep action={next} name={computer.heading} busy={busy} onAction={onAction} />
       )}
     </article>
   );

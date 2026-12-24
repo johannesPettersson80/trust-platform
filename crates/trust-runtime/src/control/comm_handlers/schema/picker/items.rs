@@ -22,7 +22,7 @@ pub(in super::super) struct ItemField {
     /// What it does, in one sentence.
     #[serde(skip_serializing_if = "str::is_empty")]
     help: &'static str,
-    /// `string`, `number`, `boolean` or `enum`.
+    /// `string`, `number`, `boolean`, `enum` or `number_or_text`.
     #[serde(rename = "type")]
     field_type: &'static str,
     /// Whether an item needs it.
@@ -114,6 +114,11 @@ const fn text(id: &'static str, label: &'static str) -> ItemField {
 
 const fn number(id: &'static str, label: &'static str) -> ItemField {
     ItemField::new(id, label, "number")
+}
+
+/// The line of a pin, which has a number on a computer and a name on a chip.
+const fn pin(id: &'static str, label: &'static str) -> ItemField {
+    ItemField::new(id, label, "number_or_text")
 }
 
 const fn flag(id: &'static str, label: &'static str) -> ItemField {
@@ -349,12 +354,12 @@ const MODBUS_OUTPUTS: [ItemField; 4] = [
 
 /// The entries of the `gpio` driver: `INPUT_KEYS` and `OUTPUT_KEYS` of `io/gpio/config.rs`, without
 /// `pin`, the older word for `line`.
-const PIN: &str = "Its number: 17 is GPIO17 on a Raspberry Pi.";
+const PIN: &str = "Its number: 17 is GPIO17 on a Raspberry Pi. On a chip its name, such as GPIO18.";
 const GPIO_INPUTS: [ItemField; 4] = [
     text("address", "Input")
         .like("%IX0.0")
         .about("The input of your program that the pin sets, such as %IX0.0."),
-    number("line", "Pin").like("17").about(PIN),
+    pin("line", "Pin").like("17").about(PIN),
     number("debounce_ms", "Ignores bouncing for (ms)")
         .optional()
         .like("20")
@@ -367,7 +372,7 @@ const GPIO_OUTPUTS: [ItemField; 4] = [
     text("address", "Output")
         .like("%QX0.0")
         .about("The output of your program that switches the pin, such as %QX0.0."),
-    number("line", "Pin").like("27").about(PIN),
+    pin("line", "Pin").like("27").about(PIN),
     flag("initial", "On before the program runs")
         .optional()
         .about("From the start until the first cycle is over."),

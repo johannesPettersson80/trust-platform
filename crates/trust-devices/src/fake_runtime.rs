@@ -23,6 +23,8 @@ pub(crate) enum Reply {
     Raw(&'static str),
     /// No answer at all.
     Silent,
+    /// The connection closes without an answer, as when the runtime goes down.
+    Close,
 }
 
 /// What a scripted runtime answers.
@@ -223,6 +225,7 @@ fn serve(stream: TcpStream, script: &Script, seen: &Mutex<Vec<Value>>) {
             }
             Some(Reply::Raw(text)) => text.to_string(),
             Some(Reply::Silent) => continue,
+            Some(Reply::Close) => return,
             // A `comm.apply` answers as the real runtime does, unless the script overrode it.
             None if kind == "comm.apply" => {
                 json!({"id": id, "ok": true, "result": comm_apply_answer(&request, script.untrusted_channel)}).to_string()

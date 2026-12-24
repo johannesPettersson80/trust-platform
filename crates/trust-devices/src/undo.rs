@@ -15,6 +15,7 @@ use std::sync::{Mutex, MutexGuard, PoisonError};
 use serde_json::json;
 use trust_runtime::bundle_builder::device_variables::{own_file, WITHOUT_DEVICE};
 use trust_runtime::control::write_project_files;
+use trust_runtime::search::project_choices;
 
 use crate::texts::settings as texts;
 use crate::view::types::{Action, Emphasis, Op};
@@ -185,6 +186,8 @@ fn connection_files(folder: &Path) -> BTreeSet<PathBuf> {
         .map(|name| folder.join(name))
         .collect();
     paths.extend(DECLARATIONS.map(|path| folder.join(own_file(folder, path))));
+    // A device that is added at a runtime elsewhere makes the project remember that runtime.
+    paths.insert(project_choices::path(folder));
     let configured = fs::read_to_string(folder.join("runtime.toml"))
         .ok()
         .and_then(|text| text.parse::<toml::Table>().ok());

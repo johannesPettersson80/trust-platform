@@ -368,26 +368,41 @@ fn coerce_submission_by_schema_type() {
         "an empty list box is an empty list"
     );
 
-    // A list's items are converted to the shape of its default items.
+    // A list's items are converted to the types that the catalog gives their properties.
     let gpio = catalog.protocol("gpio").expect("gpio");
-    let params = coerce_submission(
-        gpio,
-        &values(json!({ "inputs": [{ "address": "%IX0.1", "line": "18" }] })),
-    )
-    .expect("valid values");
-    assert_eq!(
-        params["inputs"],
-        json!([{ "address": "%IX0.1", "line": 18 }])
-    );
     assert_eq!(
         coerce_submission(
             gpio,
-            &values(json!({ "inputs": [{ "address": "%IX0.1", "line": "x" }] }))
+            &values(json!({
+                "inputs": [{ "address": "%IX0.1", "line": "17", "debounce_ms": "x" }],
+            }))
         ),
         Err(errors(&[(
-            "inputs[0].line",
-            "Enter a whole number for Pin."
+            "inputs[0].debounce_ms",
+            "Enter a whole number for Ignores bouncing for (ms)."
         )]))
+    );
+}
+
+/// Specification 11, "Communication form schema": the pin of a line is kept as a number while it holds only
+/// digits, as a computer has it, and else as the name that a chip gives it. Catches a chip whose pins nobody can
+/// add, because the form wants a number, and a computer that gets the text `"18"`, which it refuses.
+#[test]
+fn a_pin_is_a_number_on_a_computer_and_a_name_on_a_chip() {
+    let catalog = catalog();
+    let gpio = catalog.protocol("gpio").expect("gpio");
+    let line = |line: Value| {
+        let given = json!({ "outputs": [{ "address": "%QX0.0", "line": line }] });
+        coerce_submission(gpio, &values(given)).map(|params| params["outputs"].clone())
+    };
+    let kept = |line: Value| Ok(json!([{ "address": "%QX0.0", "line": line }]));
+    assert_eq!(line(json!("18")), kept(json!(18)));
+    assert_eq!(line(json!(18)), kept(json!(18)), "one that nobody touched");
+    assert_eq!(line(json!(" GPIO18 ")), kept(json!("GPIO18")));
+    assert_eq!(line(json!("PD12")), kept(json!("PD12")));
+    assert_eq!(
+        line(json!("")),
+        Err(errors(&[("outputs[0].line", "Enter a value for Pin.")]))
     );
 }
 

@@ -66,6 +66,7 @@ export async function hostFacts(
     endpoint_labels: getRuntimeLabels(),
     run_target: getSelectedRuntimeId(),
     connected,
+    debugged: runtimeLifecycleService.attachedEndpoints(),
     debug_session: launchFacts(),
     simulator: simulator && { ...simulator, program: session?.configuration.program },
     transitions: transitions(),

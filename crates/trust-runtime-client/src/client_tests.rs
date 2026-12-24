@@ -95,6 +95,22 @@ fn client_maps_missing_and_rejected_tokens() {
         seen.iter().all(|request| request["auth"] == "token"),
         "the token goes with every request: {seen:?}"
     );
+    // The same goes for a request that the runtime does not know, which older ones repeat.
+    let refused = |error: &str| ControlError::Refused {
+        error: error.into(),
+        code: None,
+        result: None,
+    };
+    for (error, unsupported) in [
+        (refused("unsupported request"), true),
+        (refused("unsupported request 'comm.search.start'"), true),
+        (refused("unsupported runtime format"), false),
+        (ControlError::transport("unsupported request"), false),
+    ] {
+        assert_eq!(error.is_unsupported(), unsupported, "{error:?}");
+    }
+    // Nor does it say that the runtime went away.
+    assert!(!refused("the connection broke off").broke_off());
     // Only a refusal names a credential failure.
     for error in [
         ControlError::transport("missing_auth_token"),
@@ -408,6 +424,7 @@ fn a_transport_failure_keeps_the_kind_of_its_io_error() {
         Some(ErrorKind::UnexpectedEof),
         "{closed:?}"
     );
+    assert!(closed.broke_off());
 
     // A runtime that takes the request and never answers: the wait runs out.
     let runtime = fake_runtime::answering(Vec::new());
@@ -420,6 +437,7 @@ fn a_transport_failure_keeps_the_kind_of_its_io_error() {
         ),
         "{silent:?}"
     );
+    assert!(!silent.broke_off(), "it can be there and need longer");
     drop(client);
     runtime.requests();
 

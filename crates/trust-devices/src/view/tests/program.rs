@@ -61,6 +61,52 @@ fn the_panel_offers_what_the_bar_allows_in_every_state() {
     }
 }
 
+/// Specification 25 §6.1, "the transfer place": `Download` while the program does not run, `Online Change` while it
+/// runs, is paused, held or faulted, as in the toolbar. Wrong behaviour caught: a program at a breakpoint whose
+/// panel shows a grey `Download` that says `or change it with Online Change`, a button that is not there.
+#[test]
+fn the_panel_shows_the_transfer_of_the_toolbar() {
+    let transfer = |answer: Value| {
+        let shown = remote(keeps_control(answer), host(RunMode::Online, ""));
+        let panel = &runtime_named(&shown, "cell").inspector;
+        let shown = panel.primary.iter().find(|action| action.id == "transfer");
+        let shown = shown.expect("its place");
+        (shown.label.clone(), shown.reason.clone())
+    };
+    let label = |answer: Value| transfer(answer).0;
+    assert_eq!(label(status("stopped", "admin")), "Download");
+    for state in ["running", "paused", "faulted"] {
+        assert_eq!(label(status(state, "admin")), "Online Change", "{state}");
+    }
+    let (label, reason) = transfer(held());
+    assert_eq!(label, "Online Change");
+    assert_eq!(
+        reason.as_deref(),
+        Some("Continue the held scan before an Online Change.")
+    );
+}
+
+/// Specification 25 §5.5: the debugger that holds a program can be gone, as after `End Debug`. Catches a machine that
+/// stands still while its panel says nothing of who holds it and what lets it go on.
+#[test]
+fn the_panel_says_what_lets_a_held_program_go_on() {
+    let about = |answer: Value| {
+        let shown = remote(keeps_control(answer), host(RunMode::Online, ""));
+        runtime_named(&shown, "cell").inspector.about.clone()
+    };
+    assert_eq!(
+        about(status("paused", "admin")).as_deref(),
+        Some("The program is held. Its outputs keep their values.")
+    );
+    assert_eq!(
+        about(held()).as_deref(),
+        Some(
+            "A debugger holds the program, and its outputs keep their values. Continue in the debugger \
+             lets it go on."
+        )
+    );
+}
+
 /// The runtime `cell`, stopped, with `answer` for `program.active`, as the panel draws it for a role.
 fn stopped_with(answer: Reply, role: &str) -> (FakeRuntime, DevicesView) {
     let cell = super::fixtures::runtime("cell", "cell", "connected", Vec::new());

@@ -6,6 +6,9 @@ use std::sync::OnceLock;
 
 use trust_chips::{Catalog, ChipFile};
 
+use crate::inputs::Facts;
+use crate::texts::graph as texts;
+
 /// The chip files that this build embeds, read once.
 fn catalog() -> Option<&'static Catalog> {
     static CATALOG: OnceLock<Option<Catalog>> = OnceLock::new();
@@ -18,6 +21,14 @@ pub(crate) fn model(platform: &str) -> Option<String> {
     catalog()?
         .chip(platform.trim())
         .map(|chip| chip.identity.model.clone())
+}
+
+/// What the chip that answers at `endpoint` is called: its model, or `Chip` where nobody knows which one it
+/// is. `None` for a computer.
+pub(crate) fn at(endpoint: &str, facts: &Facts) -> Option<String> {
+    let name = facts.chips.get(endpoint.trim())?;
+    let model = name.as_deref().and_then(model);
+    Some(model.unwrap_or_else(|| texts::KIND_CHIP.to_owned()))
 }
 
 /// Every chip of the chip files, in the catalog's order: the `Runtimes` group of `+ Add` offers

@@ -15,6 +15,8 @@
 //! - `Restart` stops the program and starts it again, which loads the saved settings of its devices
 //!   (specification 34 STATE-08).
 
+use std::path::Path;
+
 use serde_json::{json, Map};
 use trust_runtime::security::required_role_for_control_request;
 use trust_runtime_client::{AuthFailure, UnknownCertificate};
@@ -90,6 +92,10 @@ pub(crate) struct Subject<'a> {
     pub(crate) run_target_endpoint: Option<&'a str>,
     /// Whether the extension holds a session to it.
     pub(crate) attached: bool,
+    /// Whether a debug session of the window is attached to it.
+    pub(crate) debugging: bool,
+    /// The source that shows what it runs, for a managed runtime.
+    pub(crate) source: Option<&'a Path>,
     /// The simulator's lifecycle, for the simulator.
     pub(crate) simulator: SimulatorState,
     /// Whether the simulator's last start failed.
@@ -122,7 +128,7 @@ impl Subject<'_> {
     /// The bar's controls of a runtime that answered.
     fn bar(&self) -> Option<ProgramBar> {
         self.status()
-            .map(|status| controller::program_bar(self.name, status))
+            .map(|status| controller::program_bar(self.name, status, self.debugging))
     }
 
     fn payload(&self) -> serde_json::Value {
@@ -202,7 +208,13 @@ pub(crate) fn primary_actions(subject: &Subject<'_>) -> Vec<Action> {
         Owner::Managed(managed) => {
             let mut actions = managed_actions(subject, managed);
             actions.push(live_values(subject));
-            actions.extend(subject.bar().and_then(|bar| debug(subject, &bar)));
+            if let Some(bar) = subject.bar() {
+                // Every Start of it runs its saved project: a change of it is all there is to bring.
+                if subject.status().is_some_and(program_runs) {
+                    actions.extend(sent(subject, &bar.online_change));
+                }
+                actions.extend(debug(subject, &bar));
+            }
             actions
         }
         Owner::Session => session_actions(subject),
@@ -379,7 +391,7 @@ fn session_actions(subject: &Subject<'_>) -> Vec<Action> {
         )],
         Contact::NotAsked | Contact::NoEndpoint => vec![add_to_project(subject)],
         Contact::Answered(status) => {
-            let bar = controller::program_bar(subject.name, status);
+            let bar = controller::program_bar(subject.name, status, subject.debugging);
             if status.has_no_program() {
                 // Before the first download nothing can start, and nothing has a value.
                 let mut download = transfer(subject, &bar);
@@ -390,10 +402,7 @@ fn session_actions(subject: &Subject<'_>) -> Vec<Action> {
             }
             // One of Start and Stop applies, both while the program is paused. Where neither may
             // be used, the one that the program's state asks for says why.
-            let runs = matches!(
-                status.state,
-                Some(ProgramState::Running | ProgramState::Paused | ProgramState::Faulted)
-            );
+            let runs = program_runs(status);
             let none = !bar.start.enabled && !bar.stop.enabled;
             let mut actions = Vec::new();
             if bar.start.enabled || (none && !runs) {
@@ -470,15 +479,32 @@ fn program_action(subject: &Subject<'_>, bar: &ProgramBar, control: Control) -> 
     from_bar(&id, control, emphasis, op)
 }
 
-/// The transfer of the open project: `Online Change` of a program that runs, else `Download`. The
-/// bar asks its question and sends it once this runtime is the run target.
+/// Whether the runtime has a program under way, also one that is paused or that stopped on a fault.
+fn program_runs(status: &RuntimeStatus) -> bool {
+    matches!(
+        status.state,
+        Some(ProgramState::Running | ProgramState::Paused | ProgramState::Faulted)
+    )
+}
+
+/// The transfer of the open project, as the toolbar shows it: `Online Change` of a program that is under way,
+/// also while a debugger holds it, else `Download`.
 fn transfer(subject: &Subject<'_>, bar: &ProgramBar) -> Option<Action> {
+    let under_way = subject.status().is_some_and(program_runs);
+    sent(
+        subject,
+        if under_way {
+            &bar.online_change
+        } else {
+            &bar.download
+        },
+    )
+}
+
+/// The transfer `control` of the project of the runtime. The bar asks its question and sends it once this
+/// runtime is the run target.
+fn sent(subject: &Subject<'_>, control: &Control) -> Option<Action> {
     let target = run_target(subject)?;
-    let control = if bar.online_change.enabled {
-        &bar.online_change
-    } else {
-        &bar.download
-    };
     let op = host(HostEffect::Control {
         target,
         control: control.id.to_owned(),
@@ -664,7 +690,21 @@ fn logs(subject: &Subject<'_>) -> Option<Action> {
     Some(enabled("logs", texts::LOGS, Emphasis::Secondary, op))
 }
 
-/// What is not done every day: `Set as run target` of a runtime that is not it, `Restart`,
+/// `Open program` of a runtime of this computer, whose program is not the open project's
+/// (specification 25 §5.12).
+pub(crate) fn open_program(source: &Path) -> Action {
+    enabled(
+        "open_program",
+        texts::OPEN_PROGRAM,
+        Emphasis::Secondary,
+        host(HostEffect::OpenDocument {
+            path: source.display().to_string(),
+            line: None,
+        }),
+    )
+}
+
+/// What is not done every day: `Open program`, `Set as run target` of a runtime that is not it, `Restart`,
 /// `Identify` where the runtime can answer it, `Connect` or `Disconnect`, the `update` of an older truST,
 /// `Logs`, and `Remove` where the user added the runtime.
 pub(crate) fn secondary_actions(
@@ -672,7 +712,7 @@ pub(crate) fn secondary_actions(
     selected: bool,
     update: Option<Action>,
 ) -> Vec<Action> {
-    let mut actions = Vec::new();
+    let mut actions: Vec<Action> = subject.source.map(open_program).into_iter().collect();
     if !selected {
         actions.push(set_as_run_target(subject));
     }

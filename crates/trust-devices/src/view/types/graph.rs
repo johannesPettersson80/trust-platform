@@ -503,6 +503,9 @@ pub struct Connection {
     /// Whether it is turned off while the running program still uses it.
     #[serde(skip)]
     pub still_runs: bool,
+    /// Whether its runtime leaves it out also while it runs (specification 25 §5.9).
+    #[serde(skip)]
+    pub left_out: bool,
     /// The devices on its bus.
     #[serde(skip)]
     pub subdevices: Vec<ItemId>,

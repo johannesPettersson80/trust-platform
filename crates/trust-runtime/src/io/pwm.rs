@@ -10,6 +10,7 @@ use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 
 use smol_str::SmolStr;
+use trust_runtime_services::io_drivers::output_word;
 use trust_runtime_services::io_drivers::pwm::{self, PwmOutput, PwmParams};
 
 use crate::error::RuntimeError;
@@ -157,20 +158,8 @@ impl PwmChannel {
     /// Drives the channel with the duty cycle of its word of `image`, unless that is the duty
     /// cycle last written. A failed write is not remembered, so the next cycle writes it again.
     fn write_from(&mut self, image: &[u8]) -> Result<(), RuntimeError> {
-        let word = image
-            .get(self.byte..)
-            .and_then(|rest| rest.first_chunk::<2>())
-            .ok_or_else(|| {
-                RuntimeError::IoDriver(
-                    format!(
-                        "{NAME}: %QW{} is outside the output image of {} bytes",
-                        self.byte,
-                        image.len()
-                    )
-                    .into(),
-                )
-            })?;
-        let nanos = pwm::duty_nanos(u16::from_le_bytes(*word), self.period);
+        let word = u16::from_le_bytes(output_word(image, self.byte));
+        let nanos = pwm::duty_nanos(word, self.period);
         if self.written != Some(nanos) {
             write_attribute(&self.duty_cycle, &nanos.to_string())?;
             self.written = Some(nanos);
@@ -336,6 +325,21 @@ mod tests {
         assert_eq!(sysfs.get(&format!("{CHIP}/pwm1/duty_cycle")), "500000");
         driver.write_outputs(&[0xE0, 0x2E]).expect("drive 120 %");
         assert_eq!(sysfs.get(&format!("{CHIP}/pwm1/duty_cycle")), "1000000");
+        assert_eq!(driver.health(), IoDriverHealth::Ok);
+    }
+
+    /// Specification 11 §6.5, "An address that the program does not use": with the empty image of a new
+    /// project the output leaves its `initial` 25 %, 250,000 ns, for 0 %. Catches a program that an
+    /// output without a variable stops, and one that stays at `initial` while the program runs.
+    #[test]
+    fn an_output_that_the_program_does_not_use_is_at_0_percent() {
+        let sysfs = chip_with_exported_pwm1("pwm-unused");
+        let mut driver = PwmDriver::open(params("pwmchip0/pwm1", 1_000, 2_500), sysfs.root())
+            .expect("open the pwm output");
+
+        driver.write_outputs(&[]).expect("no word to drive from");
+
+        assert_eq!(sysfs.get(&format!("{CHIP}/pwm1/duty_cycle")), "0");
         assert_eq!(driver.health(), IoDriverHealth::Ok);
     }
 

@@ -472,7 +472,7 @@ impl<P: RunnerPlatform, C> ResourcePort for RunnerHost<'_, P, C> {
             runtime_id: self.platform.runtime_id(),
             platform: self.platform.platform(),
         };
-        let resource = SmolStr::new(self.platform.resource_name());
+        let resource = self.platform.resource_name();
         let mut outcome = Err(TraceRefusal::Unavailable(String::from(
             "no program is installed",
         )));
@@ -526,7 +526,7 @@ impl<P: RunnerPlatform, C> ResourcePort for RunnerHost<'_, P, C> {
 }
 
 impl<P: RunnerPlatform, C> StatusPort for RunnerHost<'_, P, C> {
-    fn resource_name(&self) -> &str {
+    fn resource_name(&self) -> SmolStr {
         self.platform.resource_name()
     }
 

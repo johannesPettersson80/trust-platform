@@ -11,7 +11,7 @@ use serde_json::json;
 use trust_runtime::config::fleet_manifest::{FleetStartFailure, PortClash};
 
 use super::states::{self, Reported};
-use super::status::RuntimeStatus;
+use super::status::{ProgramState, RuntimeStatus};
 use super::types::{
     Action, Computer, Connection, Device, Emphasis, HostEffect, Inspector, ItemId, Op, Pane,
     PeerWire, Pill, Problem, Runtime, Tile, Tone, UiOp, Wrong,
@@ -43,21 +43,16 @@ pub(crate) enum Trouble {
 }
 
 /// The problem of a runtime. `reason` is what the runtime or its start reported, `address` where
-/// it is, `on_a_chip` whether that is a chip, `silent_for` how long ago it last answered, and `actions`
+/// it is, `token` what tells of its access token, `silent_for` how long ago it last answered, and `actions`
 /// what its panel offers.
 pub(crate) fn runtime_problem(
     trouble: Trouble,
     reason: Option<&str>,
     address: Option<&str>,
-    on_a_chip: bool,
+    token: &str,
     silent_for: Option<Duration>,
     actions: &[Action],
 ) -> Problem {
-    let token = if on_a_chip {
-        texts::TOKEN_OF_A_CHIP
-    } else {
-        texts::TOKEN_WHERE
-    };
     let reason = reason.map(str::trim).filter(|reason| !reason.is_empty());
     let (tone, title, text, fixes): (_, _, _, &[&str]) = match trouble {
         Trouble::TokenMissing => (
@@ -156,7 +151,7 @@ pub(crate) fn not_started(
             Trouble::NotStarted,
             Some(&failure.reason),
             None,
-            false,
+            texts::TOKEN_WHERE,
             None,
             actions,
         );
@@ -239,7 +234,9 @@ pub(crate) fn runtime_tiles(
         ));
     }
     if let Some(uptime) = status.uptime_ms.filter(|_| started) {
-        let faults = status.faults.unwrap_or_default();
+        // The runtime counts no fault before the first cycle, such as one of the program's start.
+        let faulted = u64::from(status.state == Some(ProgramState::Faulted));
+        let faults = status.faults.unwrap_or_default().max(faulted);
         tiles.push(tile(
             graph::ROW_UP_FOR,
             graph::duration(uptime / 1_000),
@@ -296,8 +293,13 @@ pub(crate) fn connection_tiles(
     tiles
 }
 
-/// What the state of a connection means here, in one sentence.
-pub(crate) fn connection_about(reported: Reported<'_>, runtime: &str) -> Option<String> {
+/// What the state of a connection means here, in one sentence. One that `waits` for more than a start of its
+/// runtime does not promise that the start brings it.
+pub(crate) fn connection_about(
+    reported: Reported<'_>,
+    runtime: &str,
+    waits: bool,
+) -> Option<String> {
     let health = reported.health.trim().to_ascii_lowercase();
     if matches!(health.as_str(), "disabled" | "switched_off") {
         let of_program = health == "switched_off" || states::is_socket(reported.protocol);
@@ -311,21 +313,25 @@ pub(crate) fn connection_about(reported: Reported<'_>, runtime: &str) -> Option<
     if health == "closed" {
         return Some(texts::CLOSED.to_owned());
     }
-    if states::left_out(reported) {
-        return Some(texts::NOT_IN_THE_SIMULATOR.to_owned());
+    if let Some(why) = reported.left_out {
+        return Some(why.to_owned());
     }
     if health == "connecting" && states::is_service(reported.protocol) {
         return None;
     }
+    let of_a_network = !states::is_built_in(reported.protocol);
+    if health == "in_use" && reported.runs == Some(true) {
+        return of_a_network.then(|| texts::does_not_say(runtime));
+    }
     let idle = matches!(
         health.as_str(),
-        "configured_policy" | "configured" | "stopped" | "pending" | "unknown" | ""
+        "configured_policy" | "configured" | "in_use" | "stopped" | "pending" | "unknown" | ""
     );
-    (idle && reported.runs == Some(false)).then(|| {
-        if states::is_built_in(reported.protocol) {
-            texts::works_while_it_runs(runtime)
-        } else {
+    (idle && reported.runs == Some(false) && !waits).then(|| {
+        if of_a_network {
             texts::start_it(runtime)
+        } else {
+            texts::works_while_it_runs(runtime)
         }
     })
 }

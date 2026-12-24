@@ -110,6 +110,7 @@ pub(super) fn save(session: &Session, choice: &Choice<'_>) -> Result<Saved, Refu
         declared: Some(declared),
         program: written.changes_the_program(),
         stored: written.stored,
+        unnoted: written.unnoted,
     })
 }
 

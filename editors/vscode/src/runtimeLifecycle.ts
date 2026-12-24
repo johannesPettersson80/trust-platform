@@ -297,6 +297,13 @@ class RuntimeLifecycleService {
     return session ? this.ioStates.get(structuredTextSessionKey(session))?.state ?? EMPTY_IO_STATE : EMPTY_IO_STATE;
   }
 
+  /** The control endpoints that a debug session of this window is attached to. */
+  attachedEndpoints(): string[] {
+    return Object.entries(this.lifecycle.current().attachments ?? {})
+      .filter(([, id]) => this.sessions.has(id))
+      .map(([endpoint]) => endpoint);
+  }
+
   /** Resolve the handle Rust named for this endpoint, independently of VS Code's focus. */
   getAttachedSession(endpoint: string | undefined): vscode.DebugSession | undefined {
     const id = endpoint && this.lifecycle.current().attachments?.[endpoint.trim()];
@@ -697,8 +704,9 @@ class RuntimeLifecycleService {
       return { ok: true, message: answer.failure.message };
     }
     const authToken = connection.authToken ?? "";
-    // The session starts in the folder whose runtime settings named the endpoint, so that its runtime root and the
-    // language server's attach record name the runtime's project in a multi-root workspace too (G347).
+    // The session starts in the folder of the runtime's project, so that its runtime root and the language server's
+    // attach record name that project: in a multi-root workspace (G347), and for a runtime of this computer, whose
+    // project lies inside the open one (specification 25 §6.8).
     const runtimeOptions = runtimeSourceOptionsForTarget(connection.target);
     const folder =
       (connection.target ? vscode.workspace.getWorkspaceFolder(connection.target) : undefined) ??
@@ -713,8 +721,10 @@ class RuntimeLifecycleService {
       internalConsoleOptions: "neverOpen",
       ...runtimeOptions,
     };
-    if (folder) {
-      debugConfig.cwd = folder.uri.fsPath;
+    const project = connection.target?.fsPath ?? folder?.uri.fsPath;
+    if (project) {
+      debugConfig.runtimeRoot = project;
+      debugConfig.cwd = project;
     }
     try {
       const started = await vscode.debug.startDebugging(folder, debugConfig);

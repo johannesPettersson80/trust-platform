@@ -639,7 +639,7 @@ impl WallClock for BoardPlatform {
 }
 
 impl StatusPort for BoardPlatform {
-    fn resource_name(&self) -> &str {
+    fn resource_name(&self) -> SmolStr {
         StatusPort::resource_name(&*self.host)
     }
 

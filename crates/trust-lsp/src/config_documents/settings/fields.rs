@@ -210,7 +210,7 @@ fn converted(ty: Option<&Kind>, input: &str) -> Result<Value, String> {
             .iter()
             .filter(|ty| **ty != Kind::Text)
             .chain(types.iter().filter(|ty| **ty == Kind::Text))
-            .find_map(|ty| converted(Some(ty), input).ok())
+            .find_map(|ty| converted(Some(ty), input.trim()).ok())
             .ok_or_else(|| "Choose a supported value.".into()),
         Some(Kind::List(_) | Kind::Section | Kind::Names(_)) => {
             Err("Choose a setting in this group.".into())

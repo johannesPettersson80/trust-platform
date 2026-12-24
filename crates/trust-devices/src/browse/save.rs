@@ -61,6 +61,8 @@ struct Saved {
     program: bool,
     /// Whether a run target that runs a copy of the project stored the change too.
     stored: bool,
+    /// Why the project could not note the runtime elsewhere that the device is for.
+    unnoted: Option<String>,
 }
 
 /// Why nothing was saved.
@@ -313,6 +315,7 @@ fn channels(choice: &Choice<'_>, pane: &str) -> Result<Saved, Refused> {
         declared: Some(own_file(folder, IO_DECLARATIONS)),
         program: written.changes_the_program(),
         stored: written.stored,
+        unnoted: written.unnoted,
     })
 }
 
@@ -351,6 +354,7 @@ fn published(choice: &Choice<'_>, pane: &str) -> Result<Saved, Refused> {
         added,
         removed: choice.remove.clone(),
         stored: written.stored,
+        unnoted: written.unnoted,
         ..Saved::default()
     })
 }
@@ -363,6 +367,7 @@ fn done(choice: &Choice<'_>, saved: &Saved, before: &[String]) -> ActReply {
     let folder = runtime.folder.as_deref();
     let change = Change::of(&choice.resolved.protocol).with_variables(saved.program);
     let (effect, next) = InUse::of(runtime).says(&change, saved.stored);
+    let effect = write::with_the_note(effect, saved.unnoted.as_deref());
     let mut left = folder.map(without_device).unwrap_or_default();
     left.retain(|name| !before.contains(name));
     let detail = if left.is_empty() {

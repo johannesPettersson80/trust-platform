@@ -13,6 +13,7 @@ use trust_runtime::config::fleet_manifest::{
     FleetRuntimeLifecycleResponse, FLEET_MANIFEST_FILE, FLEET_MANIFEST_SCHEMA_VERSION,
 };
 use trust_runtime::control::ControlEndpoint;
+use trust_runtime::new_project::PROJECT_TOML_SOURCE;
 
 use crate::cli::{FleetAction, FleetRuntimeAction, FleetRuntimeTemplateArg};
 
@@ -239,6 +240,11 @@ fn write_runtime_project(
     fs::write(runtime_path.join("io.toml"), io_text)
         .with_context(|| format!("failed to write {}/io.toml", runtime_path.display()))?;
 
+    // The folder lies inside the user's project: without a project file of its own the editor
+    // takes its program for a part of that project.
+    fs::write(runtime_path.join("trust-lsp.toml"), PROJECT_TOML_SOURCE)
+        .with_context(|| format!("failed to write {}/trust-lsp.toml", runtime_path.display()))?;
+
     let src_dir = runtime_path.join("src");
     fs::create_dir_all(&src_dir)
         .with_context(|| format!("failed to create {}", src_dir.display()))?;
@@ -463,6 +469,13 @@ mod tests {
         assert!(root.join("line_1/io.toml").is_file());
         assert!(root.join("line_1/src/main.st").is_file());
         assert!(root.join("fleet.toml").is_file());
+        // Specification 11 §6.8.3 and specification 14 §7.6: the editor takes a folder for a project
+        // of its own only when it holds a project file. Catches a runtime whose `PROGRAM Main`
+        // collides with the one of the project around it.
+        assert_eq!(
+            fs::read_to_string(root.join("line_1/trust-lsp.toml")).expect("read trust-lsp.toml"),
+            "[project]\ninclude_paths = [\"src\"]\n"
+        );
 
         let runtime_text =
             fs::read_to_string(root.join("line_1/runtime.toml")).expect("read runtime.toml");

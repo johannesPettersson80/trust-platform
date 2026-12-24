@@ -70,6 +70,8 @@ pub(crate) enum ProgramControl {
 pub(crate) struct RuntimeStatus {
     /// The runtime's identity (`runtime_id`), when it reports one.
     pub(crate) runtime_id: Option<String>,
+    /// The resource whose program its last start loaded.
+    pub(crate) resource: Option<String>,
     /// The program's state.
     pub(crate) state: Option<ProgramState>,
     /// What a stopped runtime reported in `program.active`, when asked.
@@ -162,6 +164,7 @@ impl RuntimeStatus {
         };
         Self {
             runtime_id: text("runtime_id"),
+            resource: text("resource"),
             state: value
                 .get("state")
                 .and_then(Value::as_str)

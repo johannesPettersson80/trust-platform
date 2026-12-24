@@ -96,7 +96,7 @@ pub(super) fn service_endpoints(
         let peer_count = inputs
             .discovery_entries
             .iter()
-            .filter(|entry| entry.name.as_str() != runtime_id)
+            .filter(|entry| entry.name != inputs.state.resource_name)
             .count();
         endpoints.push(FleetEndpoint {
             id: endpoint_id(runtime_id, "discovery"),

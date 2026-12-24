@@ -24,6 +24,8 @@ const PROGRAM_BASE64: &str = "YSBidWlsdCBwcm9ncmFt";
 const PROGRAM_SHA256: &str = "2a6cc7a8b38746a8bd74934d5d2fd81c970684684d5ba7a6048129874059bbc2";
 /// The SHA-256 that the runtime names for the program it held before.
 const EARLIER_SHA256: &str = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
+/// What the runtime calls its resource.
+const NAMED: &str = "Cell";
 /// Why a failed `program.active` lookup blocks a transfer (specification 25 §6.1).
 const CANNOT_VERIFY: &str =
     "Cannot verify the installed program. Check the connection and try again.";
@@ -112,6 +114,7 @@ fn with_active(
             "status" => json!({
                 "state": if started.load(Ordering::SeqCst) { "running" } else { state },
                 "runtime_id": "runtime-1",
+                "resource": NAMED,
                 "access": { "role": "admin" },
                 "program_control": "keeps_control",
                 "debug_enabled": true,
@@ -235,7 +238,7 @@ fn download_installs_the_build_for_the_targets_platform_and_checks_it() {
         asked.take(),
         Some((PathBuf::from(FOLDER), "x86_64-unknown-linux-gnu", false))
     );
-    assert_eq!(reply["message"], "Downloaded. Start runs it.");
+    assert_eq!(reply.message, "Downloaded. Start runs it.");
     let sent = sent(&runtime);
     assert_eq!(
         sent.len(),
@@ -293,7 +296,7 @@ fn online_change_sends_the_image_with_bytecode_reload_and_never_installs() {
         Some((PathBuf::from(FOLDER), "aarch64-unknown-linux-gnu", true))
     );
     assert_eq!(
-        reply["message"],
+        reply.message,
         "The changed program runs. After a Stop, Start runs the program from before the change."
     );
     let sent = sent(&runtime);
@@ -332,7 +335,7 @@ fn an_online_change_says_whether_it_became_the_installed_program() {
     )
     .expect("changed");
     assert_eq!(
-        reply["message"],
+        reply.message,
         "The changed program runs, and stays after a restart."
     );
 
@@ -351,7 +354,7 @@ fn an_online_change_says_whether_it_became_the_installed_program() {
     )
     .expect("changed");
     assert_eq!(
-        reply["message"],
+        reply.message,
         "The changed program runs, but the runtime could not keep it: write program.image: disk \
          full. After a Stop, Start runs the program from before the change."
     );
@@ -638,9 +641,8 @@ fn an_unreadable_program_blocks_download_and_online_change() {
 
         broken.store(false, Ordering::SeqCst);
         let args = args(&state, &runtime, control, true);
-        let reply = transfer(&state, &args, recorded(&Asked::default()))
+        transfer(&state, &args, recorded(&Asked::default()))
             .expect("the transfer works once the program can be read");
-        assert_eq!(reply["ok"], true, "{control}: {reply}");
         assert!(
             !sent(&runtime).is_empty(),
             "{control}: the transfer was sent"

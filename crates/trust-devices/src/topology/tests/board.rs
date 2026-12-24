@@ -1,6 +1,8 @@
 //! The project's configuration over its runtime on a board or another computer (specification
 //! 25 §5.6; checklist G557).
 
+use std::collections::BTreeMap;
+
 use serde_json::{json, Value};
 use trust_runtime_client::TargetProbe;
 
@@ -237,11 +239,10 @@ fn the_projects_configuration_joins_the_simulator_whatever_host_it_reports() {
 
 /// The runtimes that this computer manages while the project runs on a board (specification 25
 /// §5.6; checklist G557): they share this computer's host, which keeps its ID whether or not the
-/// board answers. While it answers, the configuration joins the board, so the host is drawn for
-/// them with the ID of the host that the configuration was read on; while it does not, that host
-/// holds the project's runtime and them. Wrong behaviour caught: a host of another ID drawn for
-/// them while the board answers, so that the canvas's `This computer` changes identity each time
-/// the board starts or stops answering.
+/// board answers. The configuration joins the board, so the host is drawn for them with the ID of
+/// the host that the configuration was read on. Wrong behaviour caught: a host of another ID drawn
+/// for them, so that the canvas's `This computer` changes identity each time the board starts or
+/// stops answering; and a silent board that stands on this computer.
 #[test]
 fn managed_runtimes_keep_this_computers_host_whether_or_not_the_board_answers() {
     let project = configured(json!([connection(
@@ -253,6 +254,7 @@ fn managed_runtimes_keep_this_computers_host_whether_or_not_the_board_answers() 
     let round = |primary| TopologyInputs {
         project: Some(project.clone()),
         primary: Some(primary),
+        with_the_project: BTreeMap::from([(BOARD.to_owned(), Vec::new())]),
         managed: vec![ManagedRuntime {
             name: "cell3".to_owned(),
             control_endpoint: Some("tcp://127.0.0.1:9904".to_owned()),
@@ -284,5 +286,11 @@ fn managed_runtimes_keep_this_computers_host_whether_or_not_the_board_answers() 
         "PLC 01",
         TargetProbe::Unreachable,
     )));
-    assert_eq!(hosts(&silent), [host(THIS_COMPUTER, &["Line", "cell3"])]);
+    assert_eq!(
+        hosts(&silent),
+        [
+            host("fleet:tcp://10.0.0.5:9901", &["PLC 01"]),
+            host(THIS_COMPUTER, &["cell3"])
+        ]
+    );
 }

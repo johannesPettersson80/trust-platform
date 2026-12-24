@@ -66,11 +66,7 @@ impl Failure {
             Self::NoAddress => texts::RUNTIME_GONE.to_owned(),
             Self::Control(error) if error.auth_failure().is_some() => texts::wants_token(runtime),
             // A runtime older than this search does not know the question (specification 34 TARGET-05).
-            Self::Control(ControlError::Refused { error, .. })
-                if error.starts_with("unsupported request") =>
-            {
-                texts::too_old(runtime)
-            }
+            Self::Control(error) if error.is_unsupported() => texts::too_old(runtime),
             Self::Control(ControlError::Refused { error, .. }) => texts::refused(runtime, error),
             Self::Control(_) => texts::no_answer(runtime),
         }

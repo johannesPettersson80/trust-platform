@@ -47,6 +47,10 @@ export class DevicesDrawn {
   readonly told: Body[] = [];
   /** The results of slow actions that the next look at the view brings. */
   readonly done: Body[] = [];
+  /** Whether a look at the view brings the state after everything that was asked and done before. */
+  settled = true;
+  /** The number of the state that the last look asked for. */
+  private wanted = 0;
   /** What the page brought into view, the last one last. */
   readonly shown: any[] = [];
   /** What a browser would have written to its console as an error. */
@@ -128,11 +132,20 @@ export class DevicesDrawn {
     if (asked.command !== "view") {
       this.asked.push(asked);
     }
-    const answer =
-      asked.command === "view"
-        ? { view: this.view, operations_done: this.done.splice(0), next_refresh_ms: 3_600_000 }
-        : this.answer(asked);
+    const { view, settled } = this;
+    const look = () => {
+      this.wanted += 1;
+      const state = { wanted: this.wanted, shown: settled ? this.wanted : 0 };
+      return { view, ...state, operations_done: this.done.splice(0), next_refresh_ms: settled ? 3_600_000 : 5 };
+    };
+    const answer = asked.command === "view" ? look() : this.answer(asked);
     void Promise.resolve(answer).then((result) => this.send({ type: "answer", id: message.id, result }));
+  }
+
+  /** Every look at the view from now on brings `view`, the state after everything that was asked. */
+  settle(view: DevicesView): void {
+    this.view = view;
+    this.settled = true;
   }
 
   /** A message of the extension to the page. */

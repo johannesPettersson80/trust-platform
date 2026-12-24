@@ -70,6 +70,7 @@ pub fn not_on_a_chip(protocol: &str, title: &str) -> String {
     let what = match protocol {
         "opcua" => "OPC UA server",
         "ads_server" => "server for TwinCAT",
+        "web" => "web pages",
         "mesh" => "connection to other truST runtimes",
         "opcua_client" => "connection to an OPC UA server",
         "ads" => "connection to a TwinCAT controller",

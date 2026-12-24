@@ -169,7 +169,7 @@ pub(crate) fn card_for(
         Contact::Answered(status) => Some(status),
         _ => None,
     };
-    let icon = icon(owner, status);
+    let icon = icon(owner, endpoint.as_deref(), facts);
     let address = endpoint.as_deref().and_then(address::host_and_port);
     let speed = (owner == Owner::Simulator && state.running)
         .then_some(facts.simulator_speed_text.trim())
@@ -186,7 +186,11 @@ pub(crate) fn card_for(
         let reason = if owner == Owner::Simulator && trouble == Trouble::NotStarted {
             facts.simulator_failure.clone()
         } else {
+            // A runtime that draws no picture of itself, such as a chip, names its fault in its `status`.
+            let fault = status.filter(|_| trouble == Trouble::Faulted);
+            let fault = fault.and_then(|status| status.fault.as_deref());
             sentences::sentence(&clean_detail(&runtime.detail))
+                .or_else(|| sentences::sentence(fault?))
         };
         let silent_for = endpoint
             .as_deref()
@@ -204,14 +208,25 @@ pub(crate) fn card_for(
                 return story::not_started(&id, managed, failure, folder.as_deref(), &actions);
             }
         }
-        story::runtime_problem(
+        let anew = endpoint
+            .as_deref()
+            .filter(|_| matches!(trouble, Trouble::TokenMissing | Trouble::TokenRejected))
+            .and_then(|endpoint| updating::anew(endpoint, facts));
+        let token = match (&anew, place.chip) {
+            (Some(_), _) => sentences::TOKEN_OF_A_CHIP_HERE,
+            (None, true) => sentences::TOKEN_OF_A_CHIP,
+            (None, false) => sentences::TOKEN_WHERE,
+        };
+        let mut problem = story::runtime_problem(
             trouble,
             reason.as_deref(),
             address.as_deref(),
-            place.chip,
+            token,
             silent_for.copied(),
             &actions,
-        )
+        );
+        problem.fix.extend(anew);
+        problem
     });
     // A mistake in the project's files belongs to the runtime where it belongs to none of its devices.
     let mistake = runtime.problems.first();
@@ -415,6 +430,15 @@ fn subject_of<'a>(
         endpoint,
         run_target_endpoint: trimmed(runtime.control_endpoint.as_deref()),
         attached: runtime.attached,
+        debugging: endpoint
+            .is_some_and(|endpoint| facts.debugged.iter().any(|debugged| debugged == endpoint)),
+        source: match owner {
+            Owner::Managed(managed) => facts
+                .managed_sources
+                .get(&managed.name)
+                .map(PathBuf::as_path),
+            Owner::Simulator | Owner::Session => None,
+        },
         simulator: facts.simulator,
         simulator_failed: facts.simulator_failure.is_some(),
         simulates_another: facts.simulates_another,
@@ -470,11 +494,13 @@ pub(crate) fn runs(runtime: &topology::Runtime, facts: &Facts) -> bool {
     own_state(runtime, facts).running
 }
 
-/// Whether the runtime's program runs, or `None` while nothing proves it: its connections then
-/// claim neither (specification 25 §5.5).
+/// Whether the runtime's program has its devices, or `None` while nothing proves it: its connections then
+/// claim neither (specification 25 §5.5). One that is paused has them, and its outputs keep their values.
 pub(crate) fn runs_known(runtime: &topology::Runtime, facts: &Facts) -> Option<bool> {
     let state = own_state(runtime, facts);
-    state.proven.then_some(state.running)
+    state
+        .proven
+        .then_some(state.started && state.trouble.is_none())
 }
 
 /// Whether the runtime itself says nothing here: nothing answers, it asks for its token or shows a
@@ -513,10 +539,8 @@ pub(crate) fn sign_run_target(computers: &mut [super::types::Computer]) {
 
 /// The kind icon: the simulator, the truST firmware of a chip when the runtime reports a chip as
 /// its platform, else a runtime on a computer.
-fn icon(owner: Owner<'_>, status: Option<&RuntimeStatus>) -> RuntimeIcon {
-    let chip = status
-        .and_then(|status| status.platform.as_deref())
-        .and_then(chips::model);
+fn icon(owner: Owner<'_>, endpoint: Option<&str>, facts: &Facts) -> RuntimeIcon {
+    let chip = endpoint.and_then(|endpoint| chips::at(endpoint, facts));
     match (owner, chip) {
         (Owner::Simulator, _) => RuntimeIcon::Simulator,
         (_, Some(_)) => RuntimeIcon::Chip,
@@ -596,8 +620,9 @@ fn trimmed(text: Option<&str>) -> Option<&str> {
 }
 
 /// The project folder on this computer whose files hold the runtime's settings (specification 25
-/// §5.14): the open project for the simulator and for the run target that runs it, and a managed
-/// runtime's own. A runtime of another project has none here.
+/// §5.9): a managed runtime's own; and the open project for the simulator, for every runtime that has it
+/// or runs it as the run target, and for one without a program, whose first one comes from here. A runtime
+/// of another project has none here.
 pub(crate) fn folder(
     runtime: &topology::Runtime,
     facts: &Facts,
@@ -606,9 +631,15 @@ pub(crate) fn folder(
     match owner(runtime, facts) {
         Owner::Managed(managed) => facts.managed_folders.get(&managed.name).cloned(),
         Owner::Simulator => facts.project_folder.clone(),
-        Owner::Session => (!facts.separate_project && is_project(runtime, facts, endpoint))
-            .then(|| facts.project_folder.clone())
-            .flatten(),
+        Owner::Session => {
+            let here = endpoint.is_some_and(|endpoint| {
+                let status = facts.statuses.get(endpoint);
+                facts.with_the_project.contains(endpoint)
+                    || status.is_some_and(RuntimeStatus::has_no_program)
+            });
+            let here = here || !facts.separate_project && is_project(runtime, facts, endpoint);
+            facts.project_folder.clone().filter(|_| here)
+        }
     }
 }
 

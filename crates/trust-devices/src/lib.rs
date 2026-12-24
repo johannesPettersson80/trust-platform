@@ -24,6 +24,7 @@ mod found;
 pub mod gather;
 pub mod in_use;
 mod inputs;
+mod ownership;
 /// The panes of the panel: the add dialog and the forms.
 pub mod panes;
 /// The simulated plants of a project, and the window that sets one up (specification 47).

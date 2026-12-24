@@ -6,6 +6,10 @@ here; `trust-runtime fleet list` lists the registered runtimes, and `fleet runti
 `status` and `logs` manage one by its name. A fleet root without `fleet.toml` has no registered
 runtimes.
 
+The new project has a small program of its own, `src/main.st`, and a `trust-lsp.toml`, so that the editor
+checks it apart from a project that the fleet root lies in. In VS Code, **Open program** in the runtime's
+panel opens it.
+
 In VS Code, the Devices & Connections panel shows the runtimes of the chosen project's fleet root, and
 hovering a heading or a setting of `fleet.toml` shows what it does.
 

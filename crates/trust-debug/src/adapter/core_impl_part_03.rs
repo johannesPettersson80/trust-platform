@@ -165,6 +165,9 @@ impl DebugAdapter {
     }
 
     pub(super) fn stop_remote_polling(&mut self) {
+        if let Some(session) = &self.remote_session {
+            session.end();
+        }
         if let Some(poller) = self.remote_stop_poller.take() {
             poller.stop();
         }

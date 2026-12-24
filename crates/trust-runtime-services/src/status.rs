@@ -173,6 +173,7 @@ where
         settings.simulation_time_scale,
         achieved,
     );
+    let resource_name = host.resource_name();
     ControlResponse::ok_serialized_within(
         id,
         &Status {
@@ -189,10 +190,10 @@ where
             metrics: Metrics::of(&metrics, settings.execution_backend),
             openot_persistence,
             platform: host.platform(),
-            plc_name: host.resource_name(),
+            plc_name: &resource_name,
             program_control: host.program_control().as_str(),
             realtime,
-            resource: host.resource_name(),
+            resource: &resource_name,
             runtime_id: host.runtime_id(),
             signature: host.signature(),
             simulated: speed.simulated,

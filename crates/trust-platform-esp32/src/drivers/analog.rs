@@ -19,14 +19,14 @@ use esp_hal::gpio::AnyPin;
 use esp_hal::gpio::{Flex, InputConfig, Pin, Pull};
 use esp_hal::peripherals::{ADC1, GPIO0, GPIO1, GPIO2, GPIO3, GPIO4, GPIO5, GPIO6};
 use esp_hal::Blocking;
-use smol_str::SmolStr;
 use trust_runtime_core::error::RuntimeError;
 use trust_runtime_services::chip::process_io::ChipDriver;
 use trust_runtime_services::io_drivers::analog::{input_value, AnalogParams};
+use trust_runtime_services::io_drivers::set_input_word;
 use trust_runtime_services::status::IoDriverHealth;
 
 use crate::driver_plans::{
-    self, adc1_channel_of, driver_error, health_of, not_analog_input, refusal, write_image, Lease,
+    self, adc1_channel_of, driver_error, health_of, not_analog_input, refusal, Lease,
     PeripheralSlot,
 };
 use crate::hardware::clock::now_us;
@@ -66,8 +66,6 @@ struct Converter {
 struct AnalogInput {
     /// The first byte of the `%IW` word.
     byte: usize,
-    /// The word's address, `%IW<byte>`, for an error.
-    address: SmolStr,
     /// The input's pin, for an error.
     pin: GpioPin,
     /// The pin's ADC1 channel with its calibration.
@@ -145,10 +143,8 @@ pub(super) fn claim(
         let not_analog = || refusal(NAME, &key, not_analog_input(pin));
         let number = adc1_channel_of(pin).ok_or_else(not_analog)?;
         let channel = enable(number, any, &mut config).map_err(|_| not_analog())?;
-        let byte = input.address.byte as usize;
         inputs.push(AnalogInput {
-            byte,
-            address: format!("%IW{byte}").into(),
+            byte: input.address.byte as usize,
             pin,
             channel,
             _claim: claim,
@@ -266,7 +262,8 @@ impl ChipDriver for AnalogDriver {
             let written = match input.channel.millivolts(&mut converter.adc, deadline) {
                 Some(millivolts) => {
                     let value = input_value(i32::from(millivolts));
-                    write_image(image, input.byte, &value.to_le_bytes(), &input.address)
+                    set_input_word(image, input.byte, &value.to_le_bytes());
+                    Ok(())
                 }
                 None => Err(format!(
                     "{}: the conversion did not finish within {} ms",

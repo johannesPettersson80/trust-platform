@@ -125,8 +125,14 @@ struct Panel {
     selected: Option<String>,
     /// How many results of slow actions no view has delivered yet.
     pending: usize,
-    /// Whether a delivered result asked for a gather of the new state that no gather has started yet.
-    refresh_due: bool,
+    /// The number of the newest state that was asked for: by the page, by a delivered result, or by a
+    /// start or a stop that has ended.
+    wanted: u64,
+    /// The number of the state that the last gather for one reads. One that was out already when a
+    /// state was asked for may have read the state before.
+    read: u64,
+    /// The number of the state that `gathered` shows.
+    shown: u64,
     /// The starts, stops and restarts whose result no gather has read yet.
     moves: moves::Moves,
     /// The search that the user started, until the shelf is closed (specification 25 §2).
@@ -525,7 +531,9 @@ impl Panel {
             gathered_at: None,
             selected: None,
             pending: 0,
-            refresh_due: false,
+            wanted: 0,
+            read: 0,
+            shown: 0,
             moves: moves::Moves::default(),
             asked: None,
             choices: Choices::default(),
@@ -571,7 +579,7 @@ impl Panel {
         now_ms: u64,
     ) -> ViewReply {
         self.install(now);
-        self.refresh_due |= self.moves.follow(&mut request.host.transitions);
+        let ended = self.moves.follow(&mut request.host.transitions);
         let (newest, done, projected) = {
             let gathered = self.gathered.as_ref();
             let session = self.sessions.session(&self.id, now);
@@ -592,27 +600,27 @@ impl Panel {
             .iter()
             .filter_map(|item| refresh_delay_ms(item.refresh))
             .min();
-        self.refresh_due |= done.iter().any(|item| item.refresh == Refresh::Now);
+        if ended
+            || newest && request.gather == GatherMode::Now
+            || done.iter().any(|item| item.refresh == Refresh::Now)
+        {
+            self.wanted += 1;
+        }
         self.selected.clone_from(&request.view.selected);
-        if self.refresh_due && !self.gathering {
-            self.refresh_due = false;
+        // `none` asks nothing: the answer comes from what the session holds.
+        let old = request.gather == GatherMode::Auto
+            && self
+                .gathered_at
+                .is_none_or(|at| now.saturating_duration_since(at) >= budget.period);
+        if self.read < self.wanted && !self.gathering {
+            self.read = self.wanted;
             let refresh = ViewRequest {
                 gather: GatherMode::Now,
                 ..request.clone()
             };
             self.start_gather(&refresh, budget, now);
-        } else if newest && !self.gathering {
-            let ask = match request.gather {
-                // Nothing is asked: the answer comes from what the session holds.
-                GatherMode::Cached => false,
-                GatherMode::Now => true,
-                GatherMode::Auto => self
-                    .gathered_at
-                    .is_none_or(|at| now.saturating_duration_since(at) >= budget.period),
-            };
-            if ask {
-                self.start_gather(&request, budget, now);
-            }
+        } else if newest && old && !self.gathering {
+            self.start_gather(&request, budget, now);
         }
         let searching = around
             .asked
@@ -638,6 +646,8 @@ impl Panel {
             seq: request.seq,
             next_refresh_ms,
             min_refresh_ms: MIN_REFRESH_MS,
+            wanted: self.wanted,
+            shown: self.shown,
             operations_done: done,
             view: Some(view),
             error: None,
@@ -659,6 +669,7 @@ impl Panel {
         self.gathered = Some(gathered);
         self.gathered_at = Some(at);
         self.gathering = false;
+        self.shown = self.read;
         self.moves.gather_finished();
     }
 
@@ -759,6 +770,12 @@ pub struct ViewReply {
     pub next_refresh_ms: u64,
     /// The soonest the extension asks again, such as after an I/O change.
     pub min_refresh_ms: u64,
+    /// The number of the newest state that was asked for, with this request's `gather: now` and the
+    /// results in it. What came of an action is said with the first view that shows the state that was
+    /// the newest one then, or a later one (specification 25 §5.11).
+    pub wanted: u64,
+    /// The number of the state that the view shows.
+    pub shown: u64,
     /// The results of the slow actions, each delivered once (specification 25 §5.13).
     pub operations_done: Vec<OperationDone>,
     /// The whole panel; absent only when the request could not be answered.
@@ -780,6 +797,8 @@ impl ViewReply {
             seq: 0,
             next_refresh_ms: WAITING_REFRESH_MS,
             min_refresh_ms: MIN_REFRESH_MS,
+            wanted: 0,
+            shown: 0,
             operations_done: Vec::new(),
             view: None,
             error: Some(error),
@@ -827,6 +846,8 @@ fn nothing_gathered() -> Gathered {
             topology: None,
             managed: Ok(Vec::new()),
             managed_topologies: std::collections::BTreeMap::new(),
+            managed_sources: std::collections::BTreeMap::new(),
+            runtimes: Vec::new(),
             computers: Ok(Vec::new()),
             catalog: Ok(json!({ "protocols": [] })),
         },

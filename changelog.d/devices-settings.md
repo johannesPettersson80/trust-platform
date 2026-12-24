@@ -7,7 +7,12 @@
   problem means, what to check, and has the button that helps. The canvas and the list show the same things (specification 25
   §5).
 - **Add runtime** stands on every computer. This computer and a computer with Linux get as many runtimes as you add, and truST
-  installs itself there over SSH. A runtime keeps the name that you give it, also after a **Download**.
+  installs itself there over SSH. A runtime keeps the name that you give it, also after a **Download**. One of this computer has
+  a small program of its own, and **Open program** opens it. `trust-runtime fleet runtime add` gives the new project a
+  `trust-lsp.toml`, so that the editor checks it apart from the project around it.
+- **A device goes to the runtime where you add it**, whatever the run target is. The project remembers the runtimes elsewhere
+  that got its program, or a device, from here, and which devices came with the program (`[[runtimes]]` in
+  `.trust-runtime/devices.toml`).
 - **One window adds everything**: a runtime on this computer or on another device, a device, a server for other systems, or a
   simulated plant. **Add device** stands in the card of every runtime. A form asks only what truST cannot know, and says at its
   buttons when the runtime uses the device. What cannot work with the chosen runtime says why, and what to do instead.
@@ -29,6 +34,7 @@
 - Install truST on an ESP32-C6 from the canvas, with a name and a Wi-Fi network. The VS Code extension and the runtime packages
   carry the chip's firmware. `trust-runtime firmware install` needs no folder any more, and takes `--name`, `--wifi` and
   `--json`.
+- A chip whose access token is lost has **Install truST** beside **Enter token**, which makes the chip forget what it has stored.
 - Change a chip's settings on the canvas. It asks before it restarts the chip. A new Wi-Fi password or access token goes to the
   chip over the USB cable only.
 - Update an older truST on a chip or on another Linux computer from its panel.
@@ -48,6 +54,8 @@
 - **Download** brings the project's OPC UA, TwinCAT, S7 and EtherNet/IP connections and the list of allowed addresses with the
   program, and asks before a password goes over the network without encryption. Its questions, and those of Online Change, say in
   plain words what happens to the running program.
+- `status` and `fleet.topology` of a runtime on a computer name the resource of the program that its last start loaded, as those of
+  a chip do. They kept the name that the runtime's process had started with, also after a **Download** of another project.
 - A lost device reads the same for every protocol: whether it refuses the connection, does not answer, cannot be reached or
   hung up, and what to check. When a device stops the program, truST names the device. An EtherCAT bus names the terminal that
   dropped out, and both lists when its terminals are not the ones of the project.
@@ -100,4 +108,21 @@
   back to connecting at every new try.
 - After Start or Stop the canvas and the controller bar show the same confirmed state.
 - A runtime whose picture is too large to read stays on the canvas with its state.
+- The devices of a stopped runtime are not shown as connected any more. A runtime on another computer kept them green after
+  **Stop**.
+- Devices & Connections takes the pins of a chip by their names, such as `GPIO18`, and saves the other settings of
+  such a project. It wanted a number, as a Linux computer has it, and called the names a mistake. An ESP32-C6 takes
+  the number alone too.
+- A pin, an analog channel, a PWM output or a counter that the program does not use yet does not stop the program any more, on
+  a computer and on an ESP32-C6. A new project, whose program is empty, ended with a fault as soon as it had a pin.
+- A new project starts on an ESP32-C6 as it is. Its simulated inputs and outputs, which need no pins, stopped the program with
+  a fault at its first **Start**.
+- A chip whose program stopped on a fault says why, in the panel and in the toolbar.
+- A chip stays connected while the debugger is attached to it: Devices & Connections, the toolbar and `trust-runtime ctl` on
+  the same computer go on, and the card says **Paused** at a breakpoint. A chip serves one program at a time, and it was
+  **Not reachable** as soon as **Debug** was pressed.
+- Two programs that ask a chip on its USB port at the same moment wait for each other. The second one failed at once.
 - Several runtimes behind forwarded ports stay with their own computer.
+- A runtime that was installed over the network keeps the name that you gave it. After its first program it could be called like
+  the resource of that program.
+- **Remove truST** leaves no failed service of a runtime that ended with a fault in the computer's list.

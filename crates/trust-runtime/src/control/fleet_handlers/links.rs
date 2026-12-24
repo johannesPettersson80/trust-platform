@@ -56,7 +56,8 @@ pub(super) fn topology_links(runtime_id: &str, inputs: &FleetRuntimeInputs<'_>) 
             )
         });
     let discovery_links = inputs.discovery_entries.iter().filter_map(|entry| {
-        if is_self_discovery_entry(runtime_id, entry) {
+        let announced = inputs.state.resource_name.as_str();
+        if is_self_discovery_entry(announced, entry) {
             return None;
         }
         Some(fleet_link(
@@ -65,7 +66,7 @@ pub(super) fn topology_links(runtime_id: &str, inputs: &FleetRuntimeInputs<'_>) 
             "discovery",
             "peer",
             "observed",
-            same_host_by_discovery(runtime_id, entry, inputs.discovery_entries),
+            same_host_by_discovery(announced, entry, inputs.discovery_entries),
             discovery_health(entry),
             false,
             Some(format!(

@@ -34,7 +34,7 @@
   "docs/diagrams/architecture/st-test-source-selection.puml": "4896cc0da96aa9f527065d3a385bb05b4fd0d0dc5acb129d358cd97c1c10719f",
   "docs/diagrams/architecture/system-architecture.puml": "c9091b4293d0b49654e957ca55108bb44efc21e2f2a43e3f7f876a3c3ee79319",
   "docs/diagrams/architecture/verification-mutation-execution.puml": "3d8d835891f95dce7a36281a3ba1ed7b1c05860d7bb22be44bdad46a80e89d12",
-  "docs/diagrams/debug/debug-architecture.puml": "bdef3332eac95a90a23d9904c38e2ea0eff8c2e899b67711d8947c7062190efe",
+  "docs/diagrams/debug/debug-architecture.puml": "19a4edcb5ea7a182b269a775cf492d61dd63208a3cfb8751d56d952b36a12025",
   "docs/diagrams/debug/debug-breakpoint-after-launch-actual-observed.puml": "26f721f18337bb329bff7587d829284e5cac207bdff52dc7dcc899b38ddb4173",
   "docs/diagrams/debug/debug-breakpoint-after-launch-intended.puml": "3ad28b011555187f43da1b5bb4a95f4a2d267e55d77daf1f9411008745d9b527",
   "docs/diagrams/debug/debug-state-machine.puml": "ef205c54e5cab922882cc640d0fda0687a11151cbdb8c17c4906ad0eea3a6ad6",

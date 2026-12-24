@@ -104,7 +104,7 @@ fn a_run_target_keeps_its_identity_through_start_stop_and_loss() {
         ("late", "Line PLC", lost(Reach::Unanswered)),
         (
             "never seen",
-            "RESOURCE",
+            "Runtime",
             unanswered(TargetOrigin::Project, PLC),
         ),
     ] {

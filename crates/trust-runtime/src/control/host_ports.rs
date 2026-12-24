@@ -439,8 +439,8 @@ const STEP_WAIT: std::time::Duration = std::time::Duration::from_secs(60);
 const REPLAY_WAIT: std::time::Duration = std::time::Duration::from_secs(600);
 
 impl StatusPort for ControlState {
-    fn resource_name(&self) -> &str {
-        self.resource_name.as_str()
+    fn resource_name(&self) -> SmolStr {
+        self.program_resource()
     }
 
     /// The operating system and CPU architecture this binary is built for, for example

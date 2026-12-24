@@ -8,6 +8,8 @@
 pub mod analog;
 pub mod can;
 pub mod counter;
+#[cfg(test)]
+mod image_tests;
 pub mod modbus;
 pub mod mqtt;
 pub mod pwm;
@@ -39,6 +41,27 @@ pub struct ParamsError {
 impl fmt::Display for ParamsError {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         write!(formatter, "{}: {}", self.key, self.reason)
+    }
+}
+
+/// The `N` bytes of the output `image` from byte `byte`, for a line of `analog` or `pwm`. A byte past
+/// the image is 0: no variable of the program uses it (specification 11 §6.5, "An address that the
+/// program does not use").
+#[must_use]
+pub fn output_word<const N: usize>(image: &[u8], byte: usize) -> [u8; N] {
+    let mut word = [0; N];
+    for (to, from) in word.iter_mut().zip(image.iter().skip(byte)) {
+        *to = *from;
+    }
+    word
+}
+
+/// Writes `word`, what a line of `analog` or `counter` read, into the input `image` from byte `byte`.
+/// A byte past the image goes nowhere: no variable of the program uses it (specification 11 §6.5, "An
+/// address that the program does not use").
+pub fn set_input_word(image: &mut [u8], byte: usize, word: &[u8]) {
+    for (to, from) in image.iter_mut().skip(byte).zip(word) {
+        *to = *from;
     }
 }
 

@@ -183,8 +183,8 @@ impl WallClock for TestPlatform {
 }
 
 impl StatusPort for TestPlatform {
-    fn resource_name(&self) -> &'static str {
-        "Controller"
+    fn resource_name(&self) -> SmolStr {
+        SmolStr::new_static("Controller")
     }
 
     /// The test platform stands for a chip, not for the computer the tests run on.

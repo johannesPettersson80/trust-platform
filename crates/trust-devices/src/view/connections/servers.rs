@@ -7,10 +7,16 @@ use std::net::IpAddr;
 use serde_json::Value;
 
 use super::fields::{array_of, count_of, non_empty, scalar};
-use super::row;
+use super::{action, row, Owning};
+use crate::panes::forms::{setup, RuntimeSetup};
 use crate::texts::connections as texts;
+use crate::texts::forms::not_on_a_chip;
 use crate::texts::graph;
-use crate::view::types::Row;
+use crate::texts::settings::stays_there;
+use crate::texts::story::{ADD_A_RUNTIME, NOT_IN_THE_SIMULATOR};
+use crate::topology::{is_client, Endpoint};
+use crate::view::states;
+use crate::view::types::{Action, Emphasis, Row};
 
 /// The scheme of an OPC UA endpoint.
 const OPC_TCP: &str = "opc.tcp://";
@@ -30,6 +36,36 @@ pub(super) fn rows(protocol: &str, params: Option<&Value>, live: Option<&Value>)
             .collect(),
         _ => Vec::new(),
     }
+}
+
+/// Why a runtime leaves out the connection `endpoint` that its project has, also while it runs (specification
+/// 25 §5.9): the simulator runs no server, a chip has no server and none of the clients, and no download
+/// brings a server to another computer. A runtime `follows` its project's files where it runs from them.
+pub(super) fn left_out(endpoint: &Endpoint, owning: &Owning, follows: bool) -> Option<String> {
+    let protocol = endpoint.protocol.trim();
+    let server = states::is_not_simulated(protocol);
+    if owning.chip && (server || is_client(protocol)) {
+        return Some(not_on_a_chip(protocol, &texts::protocol_name(protocol)));
+    }
+    if !server {
+        return None;
+    }
+    if owning.simulator {
+        return Some(NOT_IN_THE_SIMULATOR.to_owned());
+    }
+    (endpoint.not_there && !follows).then(|| stays_there(&owning.name))
+}
+
+/// The step to a runtime that has the part that the runtime `owning` lacks for good.
+pub(super) fn another_runtime(owning: &Owning) -> Option<Action> {
+    (owning.simulator || owning.chip).then(|| {
+        action(
+            "add_runtime",
+            ADD_A_RUNTIME,
+            Emphasis::Secondary,
+            setup(RuntimeSetup::Runtime),
+        )
+    })
 }
 
 /// Whether a server is on and lets nobody in: an ADS server answers only the clients that its settings

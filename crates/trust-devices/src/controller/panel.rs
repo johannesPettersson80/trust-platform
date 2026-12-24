@@ -32,9 +32,10 @@ pub(crate) struct ProgramBar {
 /// The bar's controls of a runtime that the extension does not launch and that answered `status`
 /// with its endpoint's credential (specification 25 §5.1), decided from that answer as the bar
 /// decides them for a connected runtime. A stopped runtime's `program.active` distinguishes a
-/// program that can start from an empty store.
+/// program that can start from an empty store. `debugging` says whether a debug session of the
+/// window is attached to it.
 #[must_use]
-pub(crate) fn program_bar(name: &str, status: &RuntimeStatus) -> ProgramBar {
+pub(crate) fn program_bar(name: &str, status: &RuntimeStatus, debugging: bool) -> ProgramBar {
     let facts = Facts {
         owner: Owner::Session,
         name,
@@ -43,7 +44,7 @@ pub(crate) fn program_bar(name: &str, status: &RuntimeStatus) -> ProgramBar {
         connected: true,
         status: None,
         installed: status.installed.clone(),
-        debugging: false,
+        debugging,
         saved_change: false,
         project: "",
         unsaved: 0,

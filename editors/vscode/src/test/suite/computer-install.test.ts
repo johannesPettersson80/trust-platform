@@ -632,7 +632,13 @@ suite("Install over SSH", function () {
           assert.deepStrictEqual(dialogs.errors, []);
         }
       );
-      assert.deepStrictEqual(joined.runtimes, [["192.168.7.2", ENDPOINT]], "the runtime joins the canvas on its computer");
+      // Catches a card that takes the name of the first program: what a runtime reports of itself follows its program
+      // (specification 11 §6.8.1), so the name that the user typed has to stay with it.
+      assert.deepStrictEqual(
+        joined.runtimes,
+        [["192.168.7.2", ENDPOINT, { label: "plc" }]],
+        "the runtime joins the canvas on its computer, under its name"
+      );
       assert.deepStrictEqual(installations(), [], "and the installation is no longer shown");
       assert.strictEqual(await getControlAuthToken(ENDPOINT), "tok-123", "the token is kept for its control endpoint");
     } finally {

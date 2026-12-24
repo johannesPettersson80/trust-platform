@@ -334,8 +334,8 @@ fn applies(property: &ItemField, given: &Map<String, Value>) -> bool {
 }
 
 /// A described property's value converted to its type: `None` when it is empty, an `enum` only
-/// as one of its options, and a number also as the hexadecimal text `0x181`, which identifiers are
-/// written in.
+/// as one of its options, a number also as the hexadecimal text `0x181`, which identifiers are written
+/// in, and a number or a text as the number that it is or else as the text.
 fn described_value(property: &ItemField, value: &Value) -> Result<Option<Value>, String> {
     let text = value.as_str().map(str::trim);
     if value.is_null() || text == Some("") {
@@ -362,6 +362,12 @@ fn described_value(property: &ItemField, value: &Value) -> Result<Option<Value>,
             Ok(Some(Value::String(text.to_owned())))
         }
         ("enum", _) => Err(texts::item_choice(&property.label)),
+        // The line of a pin: a computer numbers it, and a chip gives it a name.
+        ("number_or_text", Some(text)) => Ok(Some(
+            text.parse::<i64>()
+                .map_or_else(|_| Value::from(text), Value::from),
+        )),
+        ("number_or_text", None) if value.is_i64() => Ok(Some(value.clone())),
         (_, Some(_)) => Ok(Some(value.clone())),
         (_, None) => Err(texts::item_text(&property.label)),
     }

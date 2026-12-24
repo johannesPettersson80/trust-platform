@@ -45,7 +45,7 @@ use crate::address::without_scheme;
 use crate::in_use::{Change, InUse};
 use crate::inputs::Facts;
 use crate::panes::browse as browse_pane;
-use crate::panes::forms::{self, Catalog, CatalogProtocol, FormRequest, RuntimeSetup};
+use crate::panes::forms::{Catalog, CatalogProtocol, FormRequest};
 use crate::request::IoValue;
 use crate::session;
 use crate::texts::browse as browse_texts;
@@ -107,7 +107,7 @@ pub(crate) struct Owning {
     asks: bool,
     /// Whether it answered, so that it can be asked about the connections of its program.
     answers: bool,
-    /// Whether its program runs, when its state is proven (`runtimes::runs_known`).
+    /// Whether its program runs or is paused, when its state is proven (`runtimes::runs_known`).
     runs: Option<bool>,
     /// Whether the runtime itself says nothing here (`runtimes::says_nothing`).
     silent: bool,
@@ -253,13 +253,14 @@ fn connection(
     let role = endpoint.role.as_deref().unwrap_or_default().trim();
     let health = endpoint.health.trim();
     let lost = loss(endpoint);
+    let left_out = servers::left_out(used, owning, follows);
     let reported = Reported {
         protocol,
         role,
         health,
         runs: owning.runs,
         silent: owning.silent,
-        simulator: owning.simulator,
+        left_out: left_out.as_deref(),
         lost: lost.is_some(),
     };
     let mut state = states::connection(reported);
@@ -322,6 +323,7 @@ fn connection(
         detail: Some(detail).filter(|detail| !detail.is_empty()),
         marks: health::connection_marks(protocol, role, health),
         still_runs: endpoint.still_runs,
+        left_out: reported.left_out.is_some(),
         subdevices: endpoint
             .children
             .iter()
@@ -383,10 +385,11 @@ fn said(
     if let (Some(refusal), "refused") = (&endpoint.refusal, reported.health) {
         return refused::reason(refusal, schema);
     }
-    if let Some(waits) = waits.filter(|_| states::waits_for_restart(reported)) {
+    let stopped = reported.runs == Some(false) && !is_disabled(reported.health);
+    if let Some(waits) = waits.filter(|_| stopped || states::waits_for_restart(reported)) {
         return waits.to_owned();
     }
-    if let Some(about) = story::connection_about(reported, runtime) {
+    if let Some(about) = story::connection_about(reported, runtime, false) {
         return about;
     }
     if let Some(lost) = lost {
@@ -535,6 +538,7 @@ fn inspector(
             fix: &["diagnose", "test"],
         }),
     };
+    let waiting = waits.is_some();
     let problem = story::connection_problem(reported, &state, evidence, address, waits, &primary);
     let problem = problem.map(|mut problem| {
         if owning.faulted && fields::stops_the_program(endpoint, schema) {
@@ -556,12 +560,12 @@ fn inspector(
             owning.runs,
         ))
     });
-    let barred =
-        !states::left_out(reported) && servers::lets_nobody_in(protocol, endpoint.params.as_ref());
+    let left_out = reported.left_out.is_some();
+    let barred = !left_out && servers::lets_nobody_in(protocol, endpoint.params.as_ref());
     let problem = problem
         .filter(|_| shown.state_word != texts::NOBODY_MAY_CONNECT)
         .or_else(|| barred.then(|| refused::nobody_in(&shown.id)));
-    let unchosen = lost.is_none() && editable && clients::none_chosen(endpoint);
+    let unchosen = lost.is_none() && editable && !left_out && clients::none_chosen(endpoint);
     let problem = if unchosen && !is_disabled(reported.health) {
         let choose = primary.iter().find(|action| action.id == "browse");
         Some(story::none_chosen(
@@ -580,7 +584,7 @@ fn inspector(
     if let Some(problem) = &problem {
         primary.retain(|action| !problem.fix.iter().any(|fix| fix.id == action.id));
     }
-    let about = story::connection_about(reported, &owning.name);
+    let about = story::connection_about(reported, &owning.name, waiting);
     let made_up = states::is_made_up(protocol, endpoint.params.as_ref());
     let more = more(owning, schema, &shown.id, &shown.name, endpoint, reported);
     let more = more.into_iter().map(|action| match &elsewhere {
@@ -593,16 +597,8 @@ fn inspector(
     primary.splice(0..0, switch);
     // A device that waits for its runtime offers the start of it: nothing else connects it.
     if about.is_some() && !is_disabled(reported.health) {
-        if states::left_out(reported) {
-            primary.insert(
-                0,
-                action(
-                    "add_runtime",
-                    story_texts::ADD_A_RUNTIME,
-                    Emphasis::Secondary,
-                    forms::setup(RuntimeSetup::Runtime),
-                ),
-            );
+        if left_out {
+            primary.splice(0..0, servers::another_runtime(owning));
         } else if owning.runs == Some(false) {
             primary.splice(0..0, owning.start.clone());
         }
@@ -641,7 +637,7 @@ fn waits(endpoint: &Endpoint, reported: Reported<'_>, owning: &Owning) -> Option
     let protocol = endpoint.protocol.trim();
     let new = states::waits_for_restart(reported);
     let not_stored = endpoint.differs_there();
-    if states::left_out(reported) || !(new || not_stored || endpoint.runs_with_others()) {
+    if reported.left_out.is_some() || !(new || not_stored || endpoint.runs_with_others()) {
         return None;
     }
     // One that is new gives the program the variables that it is declared with.

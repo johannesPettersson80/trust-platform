@@ -426,6 +426,8 @@ fn a_start_of_one_project_sees_no_file_of_a_project_inside_it() {
     };
     // In the separators of the system, as the answer has them.
     let shown = |path: PathBuf| path.components().collect::<PathBuf>().display().to_string();
+    // A program's file is named as the build names it, without links.
+    let main = trust_runtime::runtime_sources::canonicalize_lossy(&main);
     let (own, main, line) = (shown(own), shown(main), shown(line));
 
     let project = &plant.0;

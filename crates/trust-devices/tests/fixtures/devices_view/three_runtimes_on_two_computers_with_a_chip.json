@@ -861,9 +861,9 @@
               },
               {
                 "id": "transfer",
-                "label": "Download",
+                "label": "Online Change",
                 "enabled": false,
-                "reason": "If it stops, nothing can start it again from here.",
+                "reason": "Changing the running program needs the Admin role; this connection has the Engineer role.",
                 "emphasis": "quiet",
                 "op": {
                   "kind": "host",
@@ -874,7 +874,7 @@
                       "endpoint": "tcp://192.168.10.20:5681",
                       "label": "Packaging"
                     },
-                    "control": "download"
+                    "control": "onlineChange"
                   }
                 }
               },
@@ -1010,9 +1010,9 @@
             },
             {
               "id": "transfer",
-              "label": "Download",
+              "label": "Online Change",
               "enabled": false,
-              "reason": "If it stops, nothing can start it again from here.",
+              "reason": "Changing the running program needs the Admin role; this connection has the Engineer role.",
               "emphasis": "quiet",
               "op": {
                 "kind": "host",
@@ -1023,7 +1023,7 @@
                     "endpoint": "tcp://192.168.10.20:5681",
                     "label": "Packaging"
                   },
-                  "control": "download"
+                  "control": "onlineChange"
                 }
               }
             },
@@ -2037,6 +2037,7 @@
     "enable": "The program uses it again.",
     "identify": "Its light blinks for 10 seconds, so that you can find it.",
     "logs": "Opens what the runtime wrote about itself.",
+    "open_program": "Opens the program that this runtime runs, to change it.",
     "restart": "Stops the program and starts it again with the saved settings.",
     "set_run_target": "Run and Debug in the side panel then work on this runtime.",
     "settings": "Changes its name or its address.",

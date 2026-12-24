@@ -109,6 +109,7 @@ fn connection(card: &Runtime, project: &ProjectPlants, plant: &Plant) -> Connect
         dot: state.tone,
         live: running,
         still_runs: false,
+        left_out: false,
         marks: if plant.enabled {
             Vec::new()
         } else {

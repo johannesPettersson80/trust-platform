@@ -2,7 +2,7 @@
 //! (specification 25 §5.7). The runtimes answer what a runtime with such files really reports, so that a
 //! rule which only fits invented reports is found here.
 
-use serde_json::json;
+use serde_json::{json, Value};
 use trust_runtime::control::{offline_comm_schema_json, offline_fleet_topology_json};
 use trust_runtime_client::TargetProbe;
 
@@ -72,6 +72,10 @@ fn runs_with(name: &str, ip: &str, port: u16, more: &str, files: &[(&str, &str)]
     for endpoint in runtime["endpoints"].as_array_mut().expect("its devices") {
         endpoint["health"] = json!("connected");
         endpoint["detail"] = json!("");
+        let terminals = endpoint.get_mut("children").and_then(Value::as_array_mut);
+        for terminal in terminals.into_iter().flatten() {
+            terminal["health"] = json!("connected");
+        }
     }
     for link in report["links"].as_array_mut().expect("its lines") {
         link["status"] = json!("connected");
@@ -85,11 +89,16 @@ fn runs_with(name: &str, ip: &str, port: u16, more: &str, files: &[(&str, &str)]
     )
 }
 
-/// The same runtime while its program is stopped, so that none of its devices is in use.
+/// The same runtime when its program has stopped. It keeps the last word of its devices, as a real one does.
 pub(super) fn stopped(report: TargetReport) -> TargetReport {
+    in_state("stopped", report)
+}
+
+/// The same runtime when its program is in `state`.
+fn in_state(state: &str, report: TargetReport) -> TargetReport {
     TargetReport {
-        reach: Reach::Probe(TargetProbe::Reachable(status("stopped", "admin"))),
-        ..say(report, "", ("configured_policy", ""))
+        reach: Reach::Probe(TargetProbe::Reachable(status(state, "admin"))),
+        ..report
     }
 }
 
@@ -508,4 +517,58 @@ fn two_runtimes_that_talk_have_one_line_for_each_protocol() {
     assert!(devices.is_empty(), "nobody else is there: {devices:?}");
     assert!(filling.branches.is_empty() && packing.branches.is_empty());
     assert_eq!(view.shared, Vec::new());
+}
+
+/// Specification 25 §5.5: a device is connected while its program runs. A runtime keeps the last word of each
+/// device after a `Stop`, as the `BeagleBone` did on 24 December 2026. Wrong behaviour caught: a stopped runtime
+/// with a green device, with a red one that nobody needs now, or with green terminals on its bus; a program in
+/// fault or under a debugger that no longer shows how its devices are; and a web page that reads `Off` although
+/// it is open.
+#[test]
+fn the_devices_of_a_program_that_has_ended_are_not_connected() {
+    let web = format!("\n[runtime.web]\nenabled = true\nlisten = \"{LINE}:8080\"\n");
+    let bus = driver(
+        "ethercat",
+        "adapter = \"eth0\"\nmodules = [{ model = \"EK1100\", slot = 0 }]\n",
+    );
+    let cloud = broker("192.168.50.40:1883", false);
+    let files = [driver("simulated", ""), modbus(METER, 1), cloud, bus].concat();
+    let filling = |state: &str, meter: (&str, &str)| {
+        let report = runs_with("Filling", LINE, 9901, &web, &[("io.toml", &files)]);
+        canvas(vec![in_state(state, say(report, "modbus_tcp", meter))])
+    };
+    let words = |view: &DevicesView| {
+        let connections = &runtime_named(view, "Filling").connections;
+        ["simulated", "modbus_tcp", "mqtt", "ethercat", "web"].map(|protocol| {
+            let shown = connections.iter().find(|shown| shown.protocol == protocol);
+            shown.expect(protocol).state.word.clone()
+        })
+    };
+    let green =
+        |part: &&crate::view::types::Device| part.status.as_ref().is_some_and(|status| status.live);
+    let healthy = ("connected", "");
+    let lost = ("error", "modbus input refresh pending");
+    for state in ["running", "paused", "faulted"] {
+        let connected = ["On", "Connected", "Connected", "Connected", "On"];
+        let view = filling(state, healthy);
+        assert_eq!(words(&view), connected, "{state}");
+        assert!(view.devices.iter().any(|part| green(&part)), "{state}");
+        let one_lost = ["On", "No connection", "Connected", "Connected", "On"];
+        assert_eq!(words(&filling(state, lost)), one_lost, "{state}");
+    }
+    for state in ["stopped", "ready"] {
+        for meter in [healthy, lost] {
+            let view = filling(state, meter);
+            let none = [
+                "Off",
+                "Not connected",
+                "Not connected",
+                "Not connected",
+                "On",
+            ];
+            assert_eq!(words(&view), none, "{state}, {meter:?}");
+            assert_eq!(view.summary.faults, 0, "{state}, {meter:?}");
+            assert_eq!(view.devices.iter().find(green), None, "{state}, {meter:?}");
+        }
+    }
 }

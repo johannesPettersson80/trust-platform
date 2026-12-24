@@ -56,20 +56,15 @@ pub(crate) struct Reported<'a> {
     pub(crate) role: &'a str,
     /// The health word of its runtime's report.
     pub(crate) health: &'a str,
-    /// Whether the runtime runs, when that is known.
+    /// Whether the runtime runs or is paused, when that is known.
     pub(crate) runs: Option<bool>,
     /// Whether the runtime itself says nothing here: it does not answer, only announces itself or asks
     /// for its token. What another runtime says of its devices proves nothing.
     pub(crate) silent: bool,
-    /// Whether the runtime is the simulator.
-    pub(crate) simulator: bool,
+    /// Why its runtime leaves it out also while it runs, as the simulator does with every server.
+    pub(crate) left_out: Option<&'a str>,
     /// Whether what is wrong with it is that the device cannot be reached or does not answer.
     pub(crate) lost: bool,
-}
-
-/// Whether the runtime of a connection leaves it out also while it runs.
-pub(crate) fn left_out(reported: Reported<'_>) -> bool {
-    reported.simulator && is_not_simulated(reported.protocol)
 }
 
 /// Whether the simulator leaves `protocol` out: it connects what the project connects, and it runs
@@ -121,8 +116,8 @@ pub(crate) fn connection(reported: Reported<'_>) -> Pill {
         "closed" => quiet(texts::CLOSED),
         "not_configured" => quiet(texts::NOT_SET_UP),
         "not_in_build" => quiet(texts::NOT_IN_BUILD),
-        "configured_policy" | "configured" | "stopped" | "pending" | "unknown" | ""
-            if reported.runs != Some(true) || left_out(reported) =>
+        "configured_policy" | "configured" | "in_use" | "stopped" | "pending" | "unknown" | ""
+            if reported.runs != Some(true) || reported.left_out.is_some() =>
         {
             quiet(if switched {
                 texts::OFF
@@ -135,11 +130,12 @@ pub(crate) fn connection(reported: Reported<'_>) -> Pill {
             "runtime_cloud" | "federation" => texts::RULES_SET,
             _ => texts::NOT_ACTIVE_YET,
         }),
+        "in_use" if !switched => quiet(texts::IN_USE),
         "idle" => quiet(texts::NOT_USED_YET),
         "connecting" if reported.protocol == "mesh" => quiet(texts::NOBODY_FOUND),
         "connecting" if service => quiet(texts::NO_CLIENT_YET),
         "connecting" => quiet(texts::CONNECTING),
-        "connected" => Pill {
+        "connected" | "in_use" => Pill {
             word: if switched {
                 texts::ON
             } else {

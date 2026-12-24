@@ -185,13 +185,14 @@ class ControllerModel {
   }
 
   /** The newest view as a control needs it that was chosen at `origin`: what it builds and sends is the project shown
-   * there, whichever editor is active. The Simulator runs the project that it was started with. */
+   * there, whichever editor is active. The Simulator runs the project that it was started with, and a managed runtime
+   * the one of its own folder. */
   async viewAt({ project, endpoint }: ControlOrigin): Promise<ControllerView | undefined> {
     const view = this.latest;
     if (!view || view.error || view.target.owner === "simulator") return view;
     const target = {
       ...view.target,
-      ...(project ? projectFacts(project) : {}),
+      ...(project && !view.targets.selected.controller?.folder ? projectFacts(project) : {}),
       ...(endpoint ? { pointedAt: endpoint } : {}),
     };
     return this.read(view.targets, target, view.selectionId);
@@ -290,7 +291,8 @@ class ControllerModel {
     const endpoint = selected.controller?.endpoint ?? undefined;
     const process = selected.controller?.process ?? undefined;
     const launch = owner === "simulator" ? runtimeLifecycleService.getSimulatorSession() : undefined;
-    const folder = (launch?.workspaceFolder?.uri ?? runtimeLifecycleService.runtimeConfigTarget())?.fsPath;
+    const folder = selected.controller?.folder ??
+      (launch?.workspaceFolder?.uri ?? runtimeLifecycleService.runtimeConfigTarget())?.fsPath;
     const session = owner === "simulator" ? undefined : debugSessionAt(endpoint);
     // A managed runtime's token was stored when it started, and a debug session's is the one it attached with; a
     // connection keeps its own, and the language server names the Simulator's by its folder.

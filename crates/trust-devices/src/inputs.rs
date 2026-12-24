@@ -4,9 +4,9 @@
 //!
 //! - The project's own runtime is the target that serves the panel's live data
 //!   (`Gathered::live_primary`); the other configured targets and the managed runtimes are its
-//!   peers, in their configured order. A run target that is lost keeps its last picture, and one
-//!   that never answered is drawn from the project's configuration, or by its address beside a
-//!   simulator that runs the project.
+//!   peers, in their configured order. A run target that is lost keeps its last picture. One that
+//!   never answered is drawn at its address, and one on this computer from the project's
+//!   configuration unless a simulator runs the project beside it.
 //! - A target without an answer before the gather's deadline reads `No answer` this round, never
 //!   unreachable or stopped (specification 25 §5.1 and §6.5).
 //! - The simulator's state comes from the debug session. A start failure that only says the
@@ -21,9 +21,11 @@ use serde_json::{json, Value};
 use trust_runtime::config::fleet_manifest::{runtime_project_path, FleetStartFailure};
 use trust_runtime_client::TargetProbe;
 
+use crate::address;
 use crate::controller::Installed;
 use crate::found::{Around, ThisComputer};
 use crate::gather::{Gathered, LiveData, Reach, TargetReport};
+use crate::ownership;
 use crate::request::{
     DebugFailure, DebugSessionKind, HostFacts, HostTransition, Installation, RunMode,
 };
@@ -33,6 +35,7 @@ use crate::topology::{
     self, ConfiguredDevice, ManagedRuntime, ManagedState, RuntimeReport, Session, Simulator,
     SimulatorState, TopologyInputs, TopologyIssue,
 };
+use crate::view::chips;
 use crate::view::status::RuntimeStatus;
 
 /// What one view is projected from.
@@ -80,10 +83,20 @@ pub(crate) struct Facts {
     pub(crate) labels: BTreeMap<String, String>,
     /// What this computer is, as the tools read it themselves.
     pub(crate) this_computer: ThisComputer,
+    /// The chips among the runtimes, by control endpoint, each with its name in the chip files where that is
+    /// known.
+    pub(crate) chips: BTreeMap<String, Option<String>>,
     /// The open project's folder.
     pub(crate) project_folder: Option<PathBuf>,
+    /// The control endpoints of the runtimes that have the open project, whatever the run target is
+    /// ([`crate::ownership`]).
+    pub(crate) with_the_project: BTreeSet<String>,
     /// The project folder of each managed runtime, by its name.
     pub(crate) managed_folders: BTreeMap<String, PathBuf>,
+    /// The source that shows what each managed runtime runs, by its name.
+    pub(crate) managed_sources: BTreeMap<String, PathBuf>,
+    /// The control endpoints that a debug session of the window is attached to.
+    pub(crate) debugged: Vec<String>,
     /// The truST version of these tools, which a runtime's version is compared with
     /// (specification 34 TARGET-05).
     pub(crate) tool_version: &'static str,
@@ -161,9 +174,23 @@ pub(crate) fn read(
             .find(|report| report.target.origin == origin)
     };
     let run_target = of(TargetOrigin::Project);
+    let statuses = statuses(gathered);
+    let chips: BTreeMap<_, _> = gathered
+        .targets
+        .iter()
+        .filter_map(|report| chip(report, &statuses, around))
+        .collect();
+    // One on another computer or on a chip stands there, whether or not it says how it is.
+    let is_elsewhere = |report: &TargetReport| {
+        let endpoint = report.target.endpoint.trim();
+        report.target.enabled
+            && !endpoint.is_empty()
+            && (!address::on_this_computer(endpoint) || chips.contains_key(endpoint))
+    };
     // The run target that answers, or that keeps its last picture, comes first.
-    let lost =
-        run_target.filter(|report| !report.reach.answered() && report.live.topology.is_some());
+    let lost = run_target.filter(|report| {
+        !report.reach.answered() && (report.live.topology.is_some() || is_elsewhere(report))
+    });
     let primary = lost.or(live);
     let is_primary =
         |report: &TargetReport| primary.is_some_and(|primary| std::ptr::eq(primary, report));
@@ -174,7 +201,7 @@ pub(crate) fn read(
     });
     let beside =
         of(TargetOrigin::Simulator).filter(|report| report.reach.answered() && !is_primary(report));
-    let statuses = statuses(gathered);
+    let with_the_project = ownership::with_the_project(gathered, &statuses);
     let topology = TopologyInputs {
         project,
         primary: primary.and_then(runtime_report),
@@ -210,6 +237,8 @@ pub(crate) fn read(
             },
         },
         this_computer: this_computer.map(str::to_owned),
+        with_the_project: with_the_project.clone(),
+        primary_elsewhere: primary.is_some_and(is_elsewhere),
         simulator,
         computers,
         announced: around.announced(&statuses),
@@ -277,7 +306,9 @@ pub(crate) fn read(
             })
             .collect(),
         this_computer: around.this_computer.clone(),
+        chips,
         project_folder: gathered.project.chosen.clone(),
+        with_the_project: with_the_project.into_keys().collect(),
         managed_folders: gathered
             .targets
             .iter()
@@ -289,6 +320,8 @@ pub(crate) fn read(
                 )
             })
             .collect(),
+        managed_sources: gathered.project.managed_sources.clone(),
+        debugged: host.debugged.clone(),
         tool_version: TOOL_VERSION,
         places: BTreeMap::new(),
     };
@@ -297,6 +330,25 @@ pub(crate) fn read(
         facts,
         issues,
     }
+}
+
+/// The chip that the target of `report` is, by its control endpoint (specification 25 §5.12): what it says
+/// that it runs on, else what it said last, else what is plugged in at its port. Only a chip answers over a
+/// USB cable, so one there that nothing tells is a chip without a name.
+fn chip(
+    report: &TargetReport,
+    statuses: &BTreeMap<String, RuntimeStatus>,
+    around: &Around,
+) -> Option<(String, Option<String>)> {
+    let endpoint = report.target.endpoint.trim();
+    let says = statuses.get(endpoint).map(|status| &status.platform);
+    let platform = says.unwrap_or(&report.live.platform).as_deref();
+    let known = platform.filter(|platform| chips::model(platform).is_some());
+    let port = endpoint.strip_prefix("serial://");
+    let name = known
+        .map(|name| name.trim().to_owned())
+        .or_else(|| around.chip_at(port?));
+    (name.is_some() || port.is_some()).then(|| (endpoint.to_owned(), name))
 }
 
 fn project_issue(text: String) -> TopologyIssue {
@@ -335,9 +387,13 @@ fn runtime_report(report: &TargetReport) -> Option<RuntimeReport> {
         connectors,
         ..
     } = &report.live;
+    let managed = report.target.managed.as_ref();
+    let name = managed.map(|managed| managed.runtime.name.clone());
     Some(RuntimeReport {
         endpoint: report.target.endpoint.clone(),
-        label: report.target.label.clone().unwrap_or_default(),
+        label: name
+            .or_else(|| report.target.label.clone())
+            .unwrap_or_default(),
         probe,
         topology: topology.clone(),
         connectors: connectors.clone(),

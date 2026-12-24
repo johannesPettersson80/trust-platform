@@ -4,6 +4,7 @@
 mod branches;
 mod browse_entry;
 mod buttons;
+mod chips;
 mod clients;
 mod computers;
 mod connections;
@@ -21,6 +22,7 @@ mod kept_computers;
 mod names;
 mod order;
 mod own_runtime;
+mod ownership;
 mod panels;
 mod peers;
 mod plant_scenario;

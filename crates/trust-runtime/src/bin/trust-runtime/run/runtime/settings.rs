@@ -117,6 +117,7 @@ fn build_runtime_settings(
             allow_anonymous: bundle.runtime.opcua.security.allow_anonymous,
             username_set: bundle.runtime.opcua.username.is_some(),
         };
+        settings.resource_name = Some(bundle.runtime.resource_name.clone());
         settings.ads_client = bundle.runtime.ads.clone();
         settings.opcua_client = bundle.runtime.opcua_client.clone();
         settings.runtime_cloud.profile = bundle.runtime.runtime_cloud_profile;

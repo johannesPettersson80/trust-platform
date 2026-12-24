@@ -15,13 +15,7 @@ pub(super) struct Access(String);
 
 impl Access {
     pub(super) fn acquire(name: &str, wait: Duration) -> io::Result<Self> {
-        #[cfg(windows)]
-        let key = name.to_ascii_uppercase();
-        #[cfg(not(windows))]
-        let key = std::fs::canonicalize(name)
-            .ok()
-            .and_then(|path| path.into_os_string().into_string().ok())
-            .unwrap_or_else(|| name.to_owned());
+        let key = one_name(name);
         let active = ACTIVE.lock().unwrap_or_else(PoisonError::into_inner);
         let (mut active, _) = RELEASED
             .wait_timeout_while(active, wait, |ports| ports.contains(&key))
@@ -36,6 +30,22 @@ impl Access {
             ));
         }
         Ok(Self(key))
+    }
+}
+
+/// The one name of the serial port `name`, which has several, such as `/dev/ttyACM0` and its links
+/// under `/dev/serial/by-id/`; Windows does not tell capital letters from small ones.
+pub(super) fn one_name(name: &str) -> String {
+    #[cfg(windows)]
+    {
+        name.to_ascii_uppercase()
+    }
+    #[cfg(not(windows))]
+    {
+        std::fs::canonicalize(name)
+            .ok()
+            .and_then(|path| path.into_os_string().into_string().ok())
+            .unwrap_or_else(|| name.to_owned())
     }
 }
 

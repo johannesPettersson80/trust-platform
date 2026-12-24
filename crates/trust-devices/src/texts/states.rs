@@ -4,6 +4,8 @@
 pub const CONNECTED: &str = "Connected";
 /// A service that works.
 pub const ON: &str = "On";
+/// A device that the program runs with, and of which its runtime does not say whether it answers.
+pub const IN_USE: &str = "In use";
 /// A service of a runtime that does not run.
 pub const OFF: &str = "Off";
 /// A device whose runtime does not run.

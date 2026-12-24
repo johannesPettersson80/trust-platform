@@ -28,8 +28,9 @@ END_RESOURCE
 END_CONFIGURATION
 "#;
 
-/// `trust-lsp.toml`: the source root.
-const PROJECT_TOML_SOURCE: &str = r#"[project]
+/// `trust-lsp.toml`: the source root. Its presence makes the folder a project of its own in the
+/// editor (specification 14 §7.6), which a runtime inside another project needs too.
+pub const PROJECT_TOML_SOURCE: &str = r#"[project]
 include_paths = ["src"]
 "#;
 

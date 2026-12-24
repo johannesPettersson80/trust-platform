@@ -4,7 +4,8 @@
 //! reports, and reads the target again: only then does it install the build into the stopped
 //! program, or change the running program to it between two cycles. Each request is sent once. A
 //! Download brings the project's clients and allowed addresses along, and its message names the
-//! devices that the runtime could not take.
+//! devices that the runtime could not take. The project remembers what each runtime elsewhere got
+//! (§5.6).
 
 use std::path::Path;
 use std::process::Command;
@@ -15,10 +16,12 @@ use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 use trust_devices::controller::{download, refused};
 use trust_devices::texts::controller as texts;
+use trust_runtime::config::RuntimeConfig;
 use trust_runtime::deployment::clients::{self, ProjectClients};
 use trust_runtime::deployment::install;
 use trust_runtime::deployment::refusal::Refusal;
 use trust_runtime::native;
+use trust_runtime::search::project_choices::{self, Delivered};
 use trust_runtime_client::{ControlClient, ControlEndpoint, RELOAD_REPLY_WAIT};
 
 use super::super::run_targets::{decode, non_blank};
@@ -53,9 +56,57 @@ pub(in crate::handlers::commands) fn deploy(
 ) -> Result<Value, String> {
     let args: DeployArgs = decode(argument)?;
     let runtime = non_blank(args.runtime.as_deref()).ok_or(texts::NO_RUNTIME)?;
-    transfer(state, &args, |folder, target, online| {
+    deliver(state, &args, |folder, target, online| {
         build(Path::new(&runtime), folder, target, online)
     })
+}
+
+/// [`transfer`], after which the project remembers what the runtime got: a device that is added at this
+/// runtime goes into this project then, whatever the run target is (§5.6 and §5.9). A runtime that this
+/// computer manages has a project of its own, and needs no note.
+fn deliver(
+    state: &ServerState,
+    args: &DeployArgs,
+    build: impl FnOnce(&Path, native::Target, bool) -> Result<Vec<u8>, String>,
+) -> Result<Value, String> {
+    let mut transferred = transfer(state, args, build)?;
+    let target = &args.target;
+    if target.owner == "session"
+        && let (Some(folder), Some(endpoint)) = (&target.folder, &target.endpoint)
+        && let Err(error) = remember(Path::new(folder), endpoint, &transferred)
+    {
+        let message = &mut transferred.message;
+        *message = format!("{message} {}", texts::not_remembered(&error));
+    }
+    Ok(json!({ "ok": true, "message": transferred.message }))
+}
+
+/// Notes in the project in `folder` that the runtime at `endpoint` got what was `transferred`.
+fn remember(folder: &Path, endpoint: &str, transferred: &Transferred) -> Result<(), String> {
+    let configuration =
+        RuntimeConfig::load(folder.join("runtime.toml")).map_err(|error| error.to_string())?;
+    let resource = transferred.resource.as_deref();
+    let delivered = Delivered {
+        resource: resource.unwrap_or(&configuration.resource_name),
+        program: transferred.installed.as_deref(),
+        devices: transferred.devices.as_deref(),
+    };
+    project_choices::remember_runtime(folder, endpoint, Some(delivered))
+}
+
+/// What a transfer did.
+#[derive(Debug)]
+struct Transferred {
+    /// What the user reads.
+    message: String,
+    /// What the runtime still calls its resource after an Online Change: it takes the project's name with
+    /// its next start.
+    resource: Option<String>,
+    /// The SHA-256 of the program that the runtime installed; none for a change that it has in its memory
+    /// only.
+    installed: Option<String>,
+    /// The checksums of the devices that came along; none for an Online Change.
+    devices: Option<Vec<String>>,
 }
 
 /// The Download or the Online Change of `args`, with the program that `build` makes from the saved
@@ -65,7 +116,7 @@ fn transfer(
     state: &ServerState,
     args: &DeployArgs,
     build: impl FnOnce(&Path, native::Target, bool) -> Result<Vec<u8>, String>,
-) -> Result<Value, String> {
+) -> Result<Transferred, String> {
     let _one = state.controller.command.try_lock().ok_or(texts::BUSY)?;
     let _sending = super::sending(state, &args.target)?;
     let observed = observe(state, &args.target)?;
@@ -88,6 +139,8 @@ fn transfer(
         .and_then(native::target_named)
         .ok_or_else(|| texts::unknown_platform(&platform))?;
     let folder = non_blank(args.target.folder.as_deref()).ok_or(texts::NO_PROJECT)?;
+    // Those that the files have before the build: one that is saved during it may not be in the program.
+    let devices = (!online).then(|| download::checksums(Path::new(&folder), &platform));
     let program = build(Path::new(&folder), target, online)?;
     // A build takes its time: the program goes only to the target as the user confirmed it.
     if observe(state, &args.target)?.expected() != args.expected {
@@ -112,14 +165,23 @@ fn transfer(
     if online {
         let kept = install::online_change(&mut client, &program, REPLY_WAIT, RELOAD_REPLY_WAIT)
             .map_err(refused)?;
-        let message = match kept {
-            install::ChangeKept::Installed { .. } => texts::CHANGED_ONLINE_INSTALLED.to_owned(),
+        let (message, installed) = match kept {
+            install::ChangeKept::Installed { program_sha256, .. } => (
+                texts::CHANGED_ONLINE_INSTALLED.to_owned(),
+                Some(program_sha256),
+            ),
             install::ChangeKept::NotInstalled(reason) => {
-                texts::changed_online_not_installed(&reason)
+                (texts::changed_online_not_installed(&reason), None)
             }
-            install::ChangeKept::InMemory => texts::CHANGED_ONLINE.to_owned(),
+            install::ChangeKept::InMemory => (texts::CHANGED_ONLINE.to_owned(), None),
         };
-        return Ok(json!({ "ok": true, "message": message }));
+        let status = observed.status.as_ref();
+        return Ok(Transferred {
+            message,
+            resource: status.and_then(|status| non_blank(status["resource"].as_str())),
+            installed,
+            devices,
+        });
     }
     let installed = install::program(
         &mut client,
@@ -137,7 +199,12 @@ fn transfer(
         || texts::DOWNLOADED.to_owned(),
         |left| format!("{} {left}", texts::DOWNLOADED),
     );
-    Ok(json!({ "ok": true, "message": message }))
+    Ok(Transferred {
+        message,
+        resource: None,
+        installed: Some(installed.program_sha256),
+        devices,
+    })
 }
 
 /// Builds the saved project in `folder` for `target` with the `trust-runtime` at `runtime`, and

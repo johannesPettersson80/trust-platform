@@ -1,5 +1,6 @@
 //! `Update truST` at a runtime that is older than this truST (specification 25 §5.12): a chip gets the
 //! firmware of this truST by the form that installs it, and another Linux computer is updated over SSH.
+//! And `Install truST` at a chip whose access token is lost (§5.10).
 
 use trust_runtime_client::VersionAdvice;
 
@@ -8,7 +9,9 @@ use super::runtimes::Place;
 use super::status::RuntimeStatus;
 use super::types::{Action, Confirm, Emphasis, HostEffect, Op};
 use crate::address;
+use crate::inputs::Facts;
 use crate::panes::forms;
+use crate::request::ChipInstall;
 use crate::texts::computers as texts;
 use crate::texts::forms::CANCEL;
 
@@ -66,5 +69,29 @@ pub(super) fn offered(
         emphasis: Emphasis::Secondary,
         confirm,
         op,
+    })
+}
+
+/// `Install truST` at the chip on this computer's USB that answers at `endpoint`, for whoever lost its access
+/// token: the chip then forgets what it has stored.
+pub(super) fn anew(endpoint: &str, facts: &Facts) -> Option<Action> {
+    let endpoint = endpoint.trim();
+    let port = endpoint.strip_prefix("serial://")?;
+    let name = facts.chips.get(endpoint)?.as_deref()?;
+    let mut installable = chips::all().iter().filter(|chip| chips::installable(chip));
+    let chip = installable.find(|chip| chip.identity.name == name)?;
+    Some(Action {
+        id: "install_again".to_owned(),
+        label: texts::INSTALL_TRUST.to_owned(),
+        enabled: true,
+        reason: None,
+        emphasis: Emphasis::Secondary,
+        confirm: None,
+        op: forms::install_again(&ChipInstall {
+            chip: chip.identity.name.clone(),
+            port: Some(port.to_owned()),
+            reset: true,
+            ..ChipInstall::default()
+        }),
     })
 }

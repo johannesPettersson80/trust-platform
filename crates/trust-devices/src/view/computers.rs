@@ -84,13 +84,11 @@ pub(crate) fn kept_id(address: &str) -> ItemId {
     ItemId(topology::encode(&[Some("computer"), Some(address)]))
 }
 
-/// The chip a host is: the chip that one of its runtimes reports as its platform.
+/// The chip a host is: the one that a runtime of it runs on.
 fn chip_model(host: &Host, facts: &Facts) -> Option<String> {
     host.all_runtimes()
         .filter_map(|runtime| runtime.control_endpoint.as_deref())
-        .filter_map(|endpoint| facts.statuses.get(endpoint.trim()))
-        .filter_map(|status| status.platform.as_deref())
-        .find_map(chips::model)
+        .find_map(|endpoint| chips::at(endpoint, facts))
 }
 
 #[allow(
@@ -161,7 +159,7 @@ fn computer(
         &make,
         &heading,
         site.as_deref(),
-        carried_by.as_deref(),
+        on_a_cable(host),
         chip.as_deref(),
     );
     let problem = failure.map(|reason| Problem {
@@ -316,19 +314,26 @@ impl<'a> Make<'a> {
     }
 }
 
+/// Whether it is reached over a USB cable, whose port on this computer is no address of it.
+fn on_a_cable(host: &Host) -> bool {
+    host.all_runtimes()
+        .filter_map(|runtime| runtime.control_endpoint.as_deref())
+        .any(|endpoint| endpoint.trim().starts_with("serial://"))
+}
+
 /// What stands under the computer's name, the last first where there is no room for all: where it is, unless
-/// the `heading` says it, its board, and its system. A chip that nobody reaches over a network is on a cable.
+/// the `heading` says it, its board, and its system. For one on a cable that is the `cable`.
 fn caption(
     make: &Make<'_>,
     heading: &str,
     site: Option<&str>,
-    carried_by: Option<&str>,
+    cable: bool,
     chip: Option<&str>,
 ) -> Vec<String> {
     let beside = match site {
+        _ if cable => Some(computer_texts::USB_SERIAL),
         Some(site) if heading.contains(site) => None,
-        Some(site) => Some(site),
-        None => carried_by.filter(|carrier| *carrier == computer_texts::USB_SERIAL),
+        site => site,
     };
     let (board, system) = match chip {
         Some(model) if heading.contains(model) => (texts::KIND_CHIP.to_owned(), String::new()),
@@ -413,7 +418,7 @@ fn reported(host: &Host) -> bool {
 ///   this computer by its runtime's label, and never `This computer`.
 /// - This computer is `This computer`: the host drawn for it, or the reported host that stands
 ///   for it.
-/// - A chip is headed by the chip's name and address.
+/// - A chip is headed by the chip's name, and by its address where it has one.
 /// - Another computer is `Computer <IP>` by its first address that is not a loopback address;
 ///   without one, `Computer <host name>`. A reported host without any machine facts keeps its
 ///   name, and one known only by loopback names is this computer.
@@ -424,7 +429,8 @@ pub(crate) fn heading(host: &Host, this_computer: Option<&str>, chip: Option<&st
         return topology::computer_title(named);
     }
     if let Some(model) = chip {
-        return texts::chip_heading(model, address::remote_address(host).as_deref());
+        let address = address::remote_address(host).filter(|_| !on_a_cable(host));
+        return texts::chip_heading(model, address.as_deref());
     }
     if let Some(kept) = kept {
         return topology::computer_title(kept);

@@ -131,7 +131,7 @@ fn gpio_and_ethercat_settings_are_described_by_their_drivers() {
         ),
         (
             Position::new(8, 1),
-            "**`io.drivers[].params.inputs[].line`** · whole number · required\n\n\
+            "**`io.drivers[].params.inputs[].line`** · whole number or text · required\n\n\
              The line's number, 0 to 4294967295",
             range(8, 0, 4),
         ),

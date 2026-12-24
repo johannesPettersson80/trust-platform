@@ -107,6 +107,8 @@ pub(crate) fn no_project() -> ProjectInputs {
         topology: None,
         managed: Ok(Vec::new()),
         managed_topologies: std::collections::BTreeMap::new(),
+        managed_sources: std::collections::BTreeMap::new(),
+        runtimes: Vec::new(),
         computers: Ok(Vec::new()),
         catalog: Ok(json!({ "schema_version": 4, "protocols": [] })),
     }

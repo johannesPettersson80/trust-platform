@@ -70,7 +70,7 @@ fn silence(probe: &TargetProbe) -> Option<(&'static str, &'static str, RuntimeOr
 /// The picture that a target which does not answer now gave when it last answered: the same
 /// runtime with the same connections on the same computer, none of them claiming to work
 /// (specification 25 §5.6). `None` for a target that never answered.
-pub(super) fn last_picture(report: &RuntimeReport) -> Option<Topology> {
+fn last_picture(report: &RuntimeReport) -> Option<Topology> {
     let (state, detail, origin) = silence(&report.probe)?;
     let last = report.topology.as_ref()?.as_ref().ok()?;
     let mut snapshot = wire::topology(last, RuntimeOrigin::Discovered).ok()?;

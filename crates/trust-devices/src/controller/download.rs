@@ -69,6 +69,18 @@ pub fn open_passwords(project: &Path, endpoint: &str, platform: &str) -> Vec<Str
         .collect()
 }
 
+/// The checksums of the devices that a Download brings from the project in `project` to a runtime on
+/// `platform`, by which the project remembers them (specification 25 §5.6).
+#[must_use]
+pub fn checksums(project: &Path, platform: &str) -> Vec<String> {
+    let chip = is_a_chip(platform);
+    topology::devices_of(project)
+        .iter()
+        .filter(|device| !(chip && is_client(device.protocol.trim())))
+        .map(Endpoint::checksum)
+        .collect()
+}
+
 /// What the runtime `name` at `endpoint` on `platform` could not take of `brought`, the clients and the
 /// addresses of the project in `project`, and what to do about it. `answered` says whether the runtime
 /// named the clients that it took: an older one does not know them.

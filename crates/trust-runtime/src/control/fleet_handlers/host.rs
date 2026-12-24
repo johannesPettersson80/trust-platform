@@ -23,13 +23,13 @@ pub(super) fn discovery_last_seen_ms(entry: &DiscoveryEntry) -> u64 {
 }
 
 pub(super) fn same_host_by_discovery(
-    runtime_id: &str,
+    announced: &str,
     entry: &DiscoveryEntry,
     entries: &[DiscoveryEntry],
 ) -> bool {
     if let Some(host_group) = entry.host_group.as_deref()
         && entries.iter().any(|candidate| {
-            candidate.name.as_str() == runtime_id
+            candidate.name.as_str() == announced
                 && candidate.host_group.as_deref() == Some(host_group)
         })
     {
@@ -76,8 +76,9 @@ pub(super) fn discovery_protocols(entry: &DiscoveryEntry) -> Vec<String> {
     protocols
 }
 
-pub(super) fn is_self_discovery_entry(runtime_id: &str, entry: &DiscoveryEntry) -> bool {
-    entry.name.as_str() == runtime_id || entry.id.as_str() == runtime_id
+/// Whether `entry` is what this runtime announced itself, as `announced`.
+pub(super) fn is_self_discovery_entry(announced: &str, entry: &DiscoveryEntry) -> bool {
+    entry.name.as_str() == announced || entry.id.as_str() == announced
 }
 
 pub(super) fn discovered_runtime_id(entry: &DiscoveryEntry) -> String {

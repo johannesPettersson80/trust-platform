@@ -118,7 +118,8 @@ pub const PAUSED_CONTINUE: &str = "The program is paused. Continue it in the deb
 /// Online Change while a debug session holds the program.
 pub const HELD_ONLINE_CHANGE: &str = "Continue the held scan before an Online Change.";
 /// Debug and Resume of a runtime that keeps debugging disabled.
-pub const DEBUG_DISABLED: &str = "Debugging is disabled on this runtime.";
+pub const DEBUG_DISABLED: &str =
+    "Debugging is turned off on this runtime. Turn on Allow debugging in its settings.";
 /// Debug of a stopped program.
 pub const DEBUG_NEEDS_PROGRAM: &str = "Start the program before you debug it.";
 /// Download while the program runs.
@@ -150,7 +151,10 @@ pub const CHANGING_THE_PROGRAM: &str = "Changing the running program";
 #[must_use]
 pub fn next_faulted(fault: Option<&str>) -> String {
     match fault {
-        Some(fault) => format!("The program faulted: {fault}. Stop it, or restart it."),
+        Some(fault) => {
+            let fault = super::story::reason_of(fault);
+            format!("The program faulted: {fault}. Stop it, or restart it.")
+        }
         None => "The program faulted. Stop it, or restart it.".to_owned(),
     }
 }
@@ -396,6 +400,13 @@ pub fn unverified(error: &str) -> String {
 
 /// A Download that the runtime installed.
 pub const DOWNLOADED: &str = "Downloaded. Start runs it.";
+
+/// After a transfer or a new device that the project could not write down, for the `reason`: the canvas does
+/// not know then that the runtime has this project.
+#[must_use]
+pub fn not_remembered(reason: &str) -> String {
+    format!("The project cannot remember this runtime, so its devices may not show there: {reason}")
+}
 
 /// After a Download to a runtime of an older truST, which knows nothing of the devices `names`.
 #[must_use]

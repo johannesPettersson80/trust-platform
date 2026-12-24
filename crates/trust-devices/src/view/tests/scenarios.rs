@@ -7,9 +7,9 @@ use trust_runtime_client::{AuthFailure, TargetProbe};
 use super::fixtures::{
     answered, configured_project, endpoint, gathered, host, managed, open_project, probed, project,
     report, request, runtime, status, stopped_browsable_project, unanswered, with_simulator,
-    CONFIGURED_CONTROL, NOW_MS, SIMULATOR,
+    CONFIGURED_CONTROL, NOW_MS, PROJECT, SIMULATOR,
 };
-use crate::gather::{ManagedState, TargetReport};
+use crate::gather::{ManagedState, ProjectInputs, TargetReport};
 use crate::request::{HostFacts, IoValue, RunMode};
 use crate::targets::TargetOrigin;
 use crate::topology::tests::fixtures::fleet_topology;
@@ -224,8 +224,18 @@ fn auth_failed_peer() -> DevicesView {
 fn managed_runtimes() -> DevicesView {
     let mut cell1 = runtime("cell1", "cell1", "connected", Vec::new());
     cell1["control_endpoint"] = json!("tcp://127.0.0.1:9902");
+    // Each has a project of its own, whose program can be opened.
+    let source = |name: &str| {
+        let program = format!("{PROJECT}/runtimes/{name}/src/main.st");
+        (name.to_owned(), program.into())
+    };
     view(
-        project(configured_project()),
+        ProjectInputs {
+            managed_sources: ["cell1", "cell2", "cell3", "cell4", "cell5"]
+                .map(source)
+                .into(),
+            ..project(configured_project())
+        },
         vec![
             managed(
                 "cell1",

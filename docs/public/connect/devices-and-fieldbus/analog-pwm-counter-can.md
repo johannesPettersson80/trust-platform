@@ -36,6 +36,10 @@ A misspelt key, a second use of a line, or two entries of one list that share a
 byte are refused before the runtime starts, with the key, for example
 `pwm: outputs[1].frequency_hz: must be an integer from 1 to 1000000, not 0`.
 
+A line may wait for its variable. The program runs, what an input reads goes
+nowhere, and an output stays at 0 until a variable of the program has the
+address.
+
 ## On an ESP32-C6
 
 ```toml

@@ -18,12 +18,14 @@ use std::time::Duration;
 
 use serde_json::Value;
 use trust_runtime::control::offline_comm_apply_json;
+use trust_runtime::search::project_choices;
 use trust_runtime_client::{ControlClient, ControlEndpoint, ControlError, RESPONSE_LINE_LIMIT};
 
 use crate::address;
 use crate::in_use::runs_from;
 use crate::request::{ActRequest, HostFacts, Token};
 use crate::session::{KnownRuntime, Session};
+use crate::texts::controller;
 use crate::texts::forms as texts;
 use crate::texts::settings::project_elsewhere;
 use crate::topology;
@@ -38,8 +40,10 @@ pub(crate) enum Writes {
     Project {
         /// The project's folder.
         folder: PathBuf,
-        /// The control endpoint of a run target that runs a copy of the project, answers, and can store a
-        /// change in it.
+        /// The control endpoint of the runtime elsewhere that the change is for, which gets it with the
+        /// next download: the project remembers that it is for this one.
+        elsewhere: Option<String>,
+        /// The same, when that runtime runs a copy of the project, answers, and can store a change in it.
         copy: Option<String>,
     },
     /// The control endpoint of a runtime whose project is not on this computer.
@@ -103,17 +107,36 @@ pub(crate) fn writes(runtime: &KnownRuntime) -> Option<Writes> {
     match &runtime.folder {
         Some(folder) => Some(Writes::Project {
             folder: folder.clone(),
+            elsewhere: elsewhere(runtime, folder).map(str::to_owned),
             copy: copy_of(runtime, folder).map(str::to_owned),
         }),
         None => live.map(Writes::Endpoint),
     }
 }
 
+/// Where `runtime` is reached, when it runs elsewhere and gets the project in `folder` with a download. A
+/// silent one at an address of this computer is the project's own, which does not run.
+fn elsewhere<'a>(runtime: &'a KnownRuntime, folder: &Path) -> Option<&'a str> {
+    let endpoint = runtime.control_endpoint.as_deref().map(str::trim);
+    endpoint.filter(|endpoint| {
+        let own =
+            runs_from(folder, Some(endpoint)) || !runtime.answers && runs_here(Some(endpoint));
+        runtime.runs_copy && !endpoint.is_empty() && !own
+    })
+}
+
+/// The `effect` of a change, and why the project could not note the runtime elsewhere that it is for.
+pub(crate) fn with_the_note(effect: String, unnoted: Option<&str>) -> String {
+    match unnoted {
+        Some(reason) => format!("{effect} {}", controller::not_remembered(reason)),
+        None => effect,
+    }
+}
+
 /// Where the run target `runtime` answers, when it has a copy of the project in `folder` and can store a
 /// change in it, which a chip cannot.
 pub(crate) fn copy_of<'a>(runtime: &'a KnownRuntime, folder: &Path) -> Option<&'a str> {
-    live(runtime)
-        .filter(|endpoint| runtime.runs_copy && !runtime.chip && !runs_from(folder, Some(endpoint)))
+    elsewhere(runtime, folder).filter(|_| runtime.answers && !runtime.chip)
 }
 
 /// What one `comm.apply` did.
@@ -123,9 +146,20 @@ pub(crate) struct Written {
     pub(crate) answer: Value,
     /// Whether the run target that runs a copy of the project stored the change too.
     pub(crate) stored: bool,
+    /// Why the project could not note the runtime elsewhere that the change is for.
+    pub(crate) unnoted: Option<String>,
 }
 
 impl Written {
+    /// What is in the `answer` alone.
+    pub(crate) fn answered(answer: Value) -> Self {
+        Self {
+            answer,
+            stored: false,
+            unnoted: None,
+        }
+    }
+
     /// Whether the program has other variables since the change, so that it has to be built again.
     pub(crate) fn changes_the_program(&self) -> bool {
         self.answer["program_changed"] == true
@@ -190,15 +224,20 @@ pub(crate) fn apply(
     params: &Value,
 ) -> Result<Written, String> {
     match writes {
-        Writes::Endpoint(endpoint) => Ok(Written {
-            answer: send_control(request, endpoint, "comm.apply", params)?,
-            stored: false,
-        }),
-        Writes::Project { folder, copy } => {
-            let mut written = Written {
-                answer: offline_comm_apply_json(folder, params.clone())?,
-                stored: false,
-            };
+        Writes::Endpoint(endpoint) => {
+            send_control(request, endpoint, "comm.apply", params).map(Written::answered)
+        }
+        Writes::Project {
+            folder,
+            elsewhere,
+            copy,
+        } => {
+            let mut written = Written::answered(offline_comm_apply_json(folder, params.clone())?);
+            if let Some(endpoint) = elsewhere
+                && written.answer["applied"] == true
+            {
+                written.unnoted = project_choices::remember_runtime(folder, endpoint, None).err();
+            }
             // A program that does not declare the new variables yet could not run with the change.
             if let Some(endpoint) = copy
                 && written.answer["applied"] == true

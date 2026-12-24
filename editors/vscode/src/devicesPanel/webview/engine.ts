@@ -26,6 +26,9 @@ export interface Looking {
 
 interface ViewReply {
   next_refresh_ms: number;
+  /** The number of the newest state that was asked for, and of the one that the view shows. */
+  wanted: number;
+  shown: number;
   view?: DevicesView;
   error?: { code: string; message: string };
   operations_done: (Result & { operation: string })[];
@@ -98,6 +101,21 @@ export interface Engine {
 const NOWHERE = "panel";
 /** What the name of an item's panel starts with, before the item. */
 const ITEM = "inspector:";
+/** What VS Code does with a runtime. The other effects open, show or copy something, and wait for no view. */
+const CHANGES: ReadonlySet<unknown> = new Set([
+  "start_simulator",
+  "stop_simulator",
+  "restart_simulator",
+  "managed",
+  "connect",
+  "disconnect",
+  "control",
+  "set_run_target",
+  "prompt_token",
+]);
+/** Whether the canvas looks different after `effect`: also after Live Values that connects VS Code first. */
+const changes = (effect: { kind: string; connect?: unknown }): boolean =>
+  CHANGES.has(effect.kind) || (effect.kind === "open_live_values" && effect.connect !== undefined);
 const RETRY_MS = 2_000;
 const BROWSE_MS = 400;
 
@@ -123,8 +141,18 @@ export function useEngine(bridge: Bridge, looking: Looking, shell: Shell): Engin
   const then = React.useRef(new Map<string, { action: Action; op?: Op; pane: string }>());
   /** Results that came before the answer that announces them, with whether the second half follows. */
   const early = React.useRef(new Map<string, boolean>());
-  const effects = React.useRef(0);
+  const turns = React.useRef(0);
   const shown = React.useRef("");
+  /** What waits for a view of the state after it, which has a number once an answer has told it. */
+  const after = React.useRef<{ tell: () => void; state?: number }[]>([]);
+  /** Tells what waited for the state that an answer shows. A language server that does not answer, or began to
+   *  count again, has none of them. */
+  const arrived = React.useCallback((wanted: number, shown: number) => {
+    const waiting = after.current.map(({ tell, state = wanted }) => ({ tell, state }));
+    const waits = ({ state }: { state: number }) => shown < state && state <= wanted;
+    after.current = waiting.filter(waits);
+    waiting.filter((each) => !waits(each)).forEach(({ tell }) => tell());
+  }, []);
 
   const say = React.useCallback((notice: Notice) => {
     setNotices((all) => [...all.filter((other) => other.pane !== notice.pane), notice]);
@@ -199,9 +227,14 @@ export function useEngine(bridge: Bridge, looking: Looking, shell: Shell): Engin
           view: latest.current.looking,
         });
         // A result comes once, also in an answer that a newer question has overtaken.
-        reply.operations_done.forEach((done) =>
-          settle(done, NOWHERE, done.operation, done.notice?.tone !== "error"),
-        );
+        for (const done of reply.operations_done) {
+          const tell = () => settle(done, NOWHERE, done.operation, done.notice?.tone !== "error");
+          if (done.refresh === "now") {
+            after.current.push({ tell });
+          } else {
+            tell();
+          }
+        }
         if (own !== round) {
           return;
         }
@@ -217,11 +250,13 @@ export function useEngine(bridge: Bridge, looking: Looking, shell: Shell): Engin
           }
         }
         setTrouble(reply.error?.message);
+        arrived(reply.wanted, reply.shown);
       } catch (error) {
         if (own !== round) {
           return;
         }
         setTrouble(reasonOf(error));
+        arrived(0, 0);
       }
       timer = window.setTimeout(() => void ask("auto"), wait);
     };
@@ -231,8 +266,30 @@ export function useEngine(bridge: Bridge, looking: Looking, shell: Shell): Engin
       round = -1;
       window.clearTimeout(timer);
     };
-  }, [bridge, settle, settleStarted]);
+  }, [arrived, bridge, settle, settleStarted]);
   const refresh = React.useCallback(() => poke.current("now"), []);
+  /** Ends once a view shows the state from now on, or no view can be had. */
+  const nextState = React.useCallback(
+    () =>
+      new Promise<void>((tell) => {
+        after.current.push({ tell });
+        poke.current("now");
+      }),
+    [],
+  );
+  /** The button `action` turns until `work` is done. */
+  const turning = React.useCallback(
+    async <T,>(pane: string, action: string, work: Promise<T>): Promise<T> => {
+      const operation = `page-${++turns.current}`;
+      setPending((all) => [...all, { operation, pane, action, text: "" }]);
+      try {
+        return await work;
+      } finally {
+        setPending((all) => all.filter((item) => item.operation !== operation));
+      }
+    },
+    [],
+  );
 
   const looksAt = JSON.stringify(looking);
   React.useEffect(() => poke.current("auto"), [looksAt]);
@@ -310,23 +367,28 @@ export function useEngine(bridge: Bridge, looking: Looking, shell: Shell): Engin
           latest.current.shell.ui(op.ui);
           break;
         case "host": {
-          const operation = `host-${++effects.current}`;
-          setPending((all) => [...all, { operation, pane, action: action.id, text: "" }]);
-          let outcome: Outcome;
-          try {
-            outcome = await bridge.call<Outcome>("effect", op.effect);
-          } catch (error) {
-            outcome = { text: reasonOf(error), failed: true };
-          }
-          setPending((all) => all.filter((item) => item.operation !== operation));
           const item = pane.startsWith(ITEM) ? pane.slice(ITEM.length) : undefined;
+          const waits = item !== undefined && changes(op.effect);
+          const ran = running.current;
+          const done = bridge
+            .call<Outcome>("effect", op.effect)
+            .catch((error): Outcome => ({ text: reasonOf(error), failed: true }));
+          const outcome = await turning(
+            pane,
+            action.id,
+            waits ? done.then((came) => nextState().then(() => came)) : done,
+          );
+          // A start that is said to have failed, and is seen all the same, is no news.
+          const started = item !== undefined && running.current.has(item) && !ran.has(item);
           if (outcome.told && item !== undefined) {
             latest.current.shell.ui({ kind: "focus", item });
-          } else if (outcome.text) {
+          } else if (outcome.text && !(outcome.failed && started)) {
             const notice = told(pane, outcome.text, outcome.failed ? "error" : "neutral");
             say({ ...notice, until_start: outcome.failed ? item : undefined });
           }
-          poke.current(outcome.told ? "now" : "auto");
+          if (!waits) {
+            poke.current(outcome.told ? "now" : "auto");
+          }
           if (outcome.failed) {
             return;
           }
@@ -373,10 +435,18 @@ export function useEngine(bridge: Bridge, looking: Looking, shell: Shell): Engin
                 say(reply.notice);
               }
             } else {
+              // A form closes at once; at an item, what came of it is said with the view that shows it.
+              const waits = reply.refresh === "now" && pane.startsWith(ITEM);
+              if (waits) {
+                await turning(pane, action.id, nextState());
+              }
               settle(reply, pane, undefined, reply.ok);
               void askBrowse();
               if (reply.ok && next !== undefined) {
                 return perform(action, next, pane);
+              }
+              if (waits) {
+                return;
               }
             }
             if (reply.refresh !== "none") {
@@ -392,7 +462,7 @@ export function useEngine(bridge: Bridge, looking: Looking, shell: Shell): Engin
         return perform(action, next, pane);
       }
     },
-    [askBrowse, bridge, say, settle],
+    [askBrowse, bridge, nextState, say, settle, turning],
   );
   /** What was pressed and is not answered yet: a second press of the same, as a double click makes it, asks nothing. */
   const underway = React.useRef(new Set<string>());

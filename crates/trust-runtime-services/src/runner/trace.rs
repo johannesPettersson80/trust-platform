@@ -709,7 +709,7 @@ where
         };
         let resource = self
             .shell
-            .with_platform(|platform| SmolStr::new(platform.resource_name()))
+            .with_platform(|platform| platform.resource_name())
             .unwrap_or_default();
         let running = self.cycle.program_memory();
         let armed = self.shell.with_platform(|platform| {

@@ -116,6 +116,8 @@ fn pressed(
         topology: None,
         managed: Ok(Vec::new()),
         managed_topologies: std::collections::BTreeMap::new(),
+        managed_sources: std::collections::BTreeMap::new(),
+        runtimes: Vec::new(),
         computers: Ok(Vec::new()),
         catalog: offline_comm_schema_json(None),
     };

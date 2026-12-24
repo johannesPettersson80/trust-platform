@@ -134,9 +134,9 @@ fn target_without_an_answer_in_time_is_never_unreachable() {
         None,
         NOW_MS,
     );
-    let resource = runtime_named(&view, "RESOURCE");
-    assert_eq!(resource.state.word, "No answer");
-    let problem = resource.inspector.problem.as_ref().expect("a problem");
+    let target = runtime_named(&view, "Runtime");
+    assert_eq!(target.state.word, "No answer");
+    let problem = target.inspector.problem.as_ref().expect("a problem");
     assert_eq!(problem.title, "It did not answer in time");
     assert_eq!(
         problem.text.as_deref(),
@@ -163,6 +163,6 @@ fn target_without_an_answer_in_time_is_never_unreachable() {
         None,
         NOW_MS,
     );
-    let resource = runtime_named(&view, "RESOURCE");
-    assert!(action(&resource.inspector.primary, "program_start").enabled);
+    let target = runtime_named(&view, "Runtime");
+    assert!(action(&target.inspector.primary, "program_start").enabled);
 }

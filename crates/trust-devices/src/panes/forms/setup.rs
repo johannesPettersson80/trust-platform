@@ -135,10 +135,15 @@ pub fn setup_form(setup: RuntimeSetup, request: &FormRequest, site: &Site<'_>) -
         ]
         .into_iter()
         .filter(|(_, fields)| !fields.is_empty())
-        .map(|(heading, fields)| FormSection {
-            collapsed: heading.is_some(),
-            heading,
-            fields: filled(fields, request.prefill.as_ref()),
+        .map(|(heading, fields)| {
+            // What is filled in already is never out of sight.
+            let said = request.prefill.iter().flatten();
+            let filled_in = said.filter(|(key, _)| fields.iter().any(|field| &field.id == *key));
+            FormSection {
+                collapsed: heading.is_some() && filled_in.count() == 0,
+                heading,
+                fields: filled(fields, request.prefill.as_ref()),
+            }
         })
         .collect(),
         buttons: vec![

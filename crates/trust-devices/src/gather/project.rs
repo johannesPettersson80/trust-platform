@@ -11,10 +11,10 @@ use serde_json::Value;
 use trust_runtime::config::fleet_manifest::{
     load_manifest, runtime_project_path, FleetManifestRuntime, FLEET_MANIFEST_FILE,
 };
-use trust_runtime::config::workspace_projects::find_runtime_projects;
+use trust_runtime::config::workspace_projects::{find_runtime_projects, main_source};
 use trust_runtime::config::RuntimeConfig;
 use trust_runtime::control::{offline_comm_schema_json, offline_fleet_topology_json};
-use trust_runtime::search::project_choices::{self, Computer};
+use trust_runtime::search::project_choices::{self, Computer, Elsewhere};
 
 use crate::plants::{self, ProjectPlants};
 use crate::request::GatherMode;
@@ -37,8 +37,12 @@ pub struct ProjectInputs {
     /// The configured topology of each managed runtime's own project, by the runtime's name: what
     /// the canvas shows of it while it does not run. A project that cannot be read has none.
     pub managed_topologies: BTreeMap<String, Value>,
+    /// The source that shows what each managed runtime runs, by the runtime's name.
+    pub managed_sources: BTreeMap<String, PathBuf>,
     /// The computers that the user put on the canvas of the chosen project (specification 25 §5.2).
     pub computers: Result<Vec<Computer>, String>,
+    /// The runtimes elsewhere that the chosen project is for (specification 25 §5.6).
+    pub runtimes: Vec<Elsewhere>,
     /// The communication catalog that needs no runtime, as `trust-runtime comm schema` answers.
     pub catalog: Result<Value, String>,
 }
@@ -92,6 +96,7 @@ struct ProjectRead {
     topology: Result<Value, String>,
     managed: Result<Vec<FleetManifestRuntime>, String>,
     computers: Result<Vec<Computer>, String>,
+    runtimes: Vec<Elsewhere>,
 }
 
 /// A file's modification time and length when it was read; `None` when it was missing.
@@ -129,28 +134,41 @@ impl ProjectCache {
             .catalog
             .get_or_insert_with(|| offline_comm_schema_json(None))
             .clone();
-        let (topology, managed, computers) = match &chosen {
+        let (topology, managed, computers, runtimes) = match &chosen {
             Some(project) => {
                 let read = self.current(project, mode);
                 (
                     Some(read.topology.clone()),
                     read.managed.clone(),
                     read.computers.clone(),
+                    read.runtimes.clone(),
                 )
             }
-            None => (None, Ok(Vec::new()), Ok(Vec::new())),
+            None => (None, Ok(Vec::new()), Ok(Vec::new()), Vec::new()),
         };
         let managed_topologies = chosen
             .as_deref()
             .map(|root| self.managed(root, managed.as_deref().unwrap_or_default(), mode))
             .unwrap_or_default();
+        let managed_sources = chosen
+            .iter()
+            .flat_map(|root| {
+                let source = |runtime: &FleetManifestRuntime| {
+                    let project = runtime_project_path(root, &runtime.path);
+                    Some((runtime.name.clone(), main_source(&project)?))
+                };
+                managed.iter().flatten().filter_map(source)
+            })
+            .collect();
         ProjectInputs {
             projects,
             chosen,
             topology,
             managed,
             managed_topologies,
+            managed_sources,
             computers,
+            runtimes,
             catalog,
         }
     }
@@ -273,11 +291,13 @@ fn read_project(project: &Path) -> ProjectRead {
             .map(|manifest| manifest.runtime)
             .map_err(|error| format!("{error:#}")),
         computers: project_choices::computers(project),
+        // A file that cannot be read is told of with the computers that it holds.
+        runtimes: project_choices::runtimes(project).unwrap_or_default(),
     }
 }
 
-/// The files that the project inputs come from: `runtime.toml`, `io.toml`, `fleet.toml`, the
-/// computers on its canvas, and the files of the clients that `runtime.toml` names.
+/// The files that the project inputs come from: `runtime.toml`, `io.toml`, `fleet.toml`, what it
+/// remembers of its canvas, and the files of the clients that `runtime.toml` names.
 fn project_files(project: &Path) -> Vec<PathBuf> {
     let runtime_toml = project.join("runtime.toml");
     let mut files = vec![

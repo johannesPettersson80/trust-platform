@@ -47,13 +47,13 @@ type Ended =
   | { readonly kind: "failure"; readonly message: string };
 
 /**
- * Puts the runtime at an endpoint on the canvas, on the computer that it was installed on; a chip is its own computer,
- * and has a name and what the user should know of the installation.
+ * Puts the runtime at an endpoint on the canvas, on the computer that it was installed on, under the name that the user
+ * gave it. A chip is its own computer, and has what the user should know of the installation.
  */
 export type Joined = (
   computer: string,
   endpoint: string,
-  more?: { readonly label?: string; readonly note?: string }
+  more: { readonly label?: string; readonly note?: string }
 ) => Promise<void>;
 
 /** What to install on a chip, as the engine asked for it. */
@@ -113,7 +113,7 @@ export async function installOnComputer(
       show
     );
     if (ended.kind === "result" && ended.line.result === "installed") {
-      await joined(computer, await keepToken(ended.line));
+      await joined(computer, await keepToken(ended.line), { label: name });
       installs.delete(computer);
       installsChanged.fire();
     } else {

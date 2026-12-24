@@ -342,6 +342,38 @@ value = "TRUE"
     let _ = std::fs::remove_dir_all(root);
 }
 
+/// Specification 11 §6.5: a computer and a chip refuse the same `io.toml`, one with two outputs on one
+/// pin too, and neither checks a driver that is turned off. Catches a project that is built and that
+/// only the chip refuses at its start, and a draft that is turned off and stops the build.
+#[test]
+fn a_chips_pin_that_two_outputs_name_is_refused_by_the_build() {
+    let io = |enabled: bool| {
+        format!(
+            r#"
+[io]
+drivers = [
+  {{ name = "gpio", enabled = {enabled}, params = {{ outputs = [{{ address = "%QX0.0", line = "GPIO18" }}, {{ address = "%QX0.1", line = "GPIO18" }}] }} }},
+]
+"#
+        )
+    };
+    let root = project(
+        "one-pin-twice",
+        Some(RUNTIME_REQUIRED_ONLY),
+        Some(&io(true)),
+    );
+    let error = build(&root).expect_err("the build refuses one pin for two outputs");
+    let message = format!("{error:#}");
+    assert!(
+        message.contains("gpio physical line GPIO18 is mapped more than once"),
+        "{message}"
+    );
+    let _ = std::fs::remove_dir_all(root);
+    let root = project("one-pin-off", Some(RUNTIME_REQUIRED_ONLY), Some(&io(false)));
+    assert_eq!(built_configuration(&root).io_drivers[0].outputs.len(), 2);
+    let _ = std::fs::remove_dir_all(root);
+}
+
 #[test]
 fn a_pin_name_line_is_refused_by_the_computer_gpio_driver() {
     let params: toml::Value = toml::from_str(r#"inputs = [{ address = "%IX0.0", line = "PD12" }]"#)

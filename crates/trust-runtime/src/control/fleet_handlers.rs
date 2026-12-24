@@ -144,7 +144,9 @@ fn build_fleet_topology(state: &ControlState) -> Result<FleetTopology, String> {
         .and_then(|guard| guard.clone());
     let clients = fleet_client_status(state);
 
-    let runtime_id = state.resource_name.to_string();
+    let runtime_id = state.program_resource().to_string();
+    // What it hears of itself has the name that its process announces.
+    let announced = state.resource_name.as_str();
     let hostname = host_name();
     let runtime_inputs = FleetRuntimeInputs {
         state,
@@ -175,7 +177,7 @@ fn build_fleet_topology(state: &ControlState) -> Result<FleetTopology, String> {
 
     let mut hosts = vec![local_host];
     hosts.extend(discovered_hosts(
-        &runtime_id,
+        announced,
         discovery_entries.as_slice(),
         mesh_evidence.as_ref(),
     ));
@@ -186,14 +188,14 @@ fn build_fleet_topology(state: &ControlState) -> Result<FleetTopology, String> {
 
     let shared = topology_shared(&runtime_id, io_drivers.as_slice());
     let external = topology_external(
-        &runtime_id,
+        announced,
         &settings,
         io_drivers.as_slice(),
         ads_client_config.as_ref(),
         opcua_client_config.as_ref(),
         discovery_entries.as_slice(),
     );
-    let discovered = topology_discovered(&runtime_id, discovery_entries.as_slice());
+    let discovered = topology_discovered(announced, discovery_entries.as_slice());
 
     Ok(FleetTopology {
         schema_version: FLEET_TOPOLOGY_SCHEMA_VERSION,

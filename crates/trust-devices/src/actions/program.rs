@@ -62,7 +62,8 @@ pub(crate) fn act(session: &Session, request: &ActRequest, control: &str) -> Act
     if controller::program_expected(&status) != request.op.payload["expected"] {
         return read_again(&pane, texts::CHANGED);
     }
-    let bar = controller::program_bar(&runtime.name, &status);
+    // Start, Stop and Restart do not depend on the debugger.
+    let bar = controller::program_bar(&runtime.name, &status, false);
     if control == "restart" {
         return match (&bar.restart.reason, bar.restart.enabled) {
             (_, true) => restart(&mut client, &pane, &status),

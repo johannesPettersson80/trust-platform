@@ -130,6 +130,7 @@ pub fn needs_attention(word: &str) -> bool {
             | "closed"
             | "disabled"
             | "idle"
+            | "in_use"
             | "stopped"
             | "switched_off"
             | "simulate"

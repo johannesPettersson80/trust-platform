@@ -36,6 +36,10 @@ pub const NO_ADDRESS: &str = "Nobody has given its address yet.";
 pub const STATE_NOT_REPORTED: &str = "It answers, and does not say what its program does.";
 /// A paused program.
 pub const PAUSED: &str = "The program is held. Its outputs keep their values.";
+/// A program that a debugger holds, which nothing but the debugger lets go on.
+pub const HELD: &str =
+    "A debugger holds the program, and its outputs keep their values. Continue in the \
+                        debugger lets it go on.";
 /// A program that waits for its start.
 pub const READY: &str = "The program is loaded and waits for Start.";
 
@@ -56,6 +60,11 @@ pub const TOKEN_OF_A_CHIP: &str =
     "An access token is the password of a runtime. It stands on the chip, in its device.toml. VS Code \
     keeps it safe on this computer. When it is lost, connect the chip with a USB cable and install truST \
     again, with Forget what the chip has stored under More settings.";
+/// The same for a chip on a USB cable of this computer.
+pub const TOKEN_OF_A_CHIP_HERE: &str =
+    "An access token is the password of a runtime. It stands on the chip, in its device.toml. VS Code \
+    keeps it safe on this computer. When it is lost, install truST again. The chip then forgets what it has \
+    stored, its token too.";
 /// A runtime that did not answer in time.
 pub const NO_ANSWER: &str = "It did not answer in time";
 /// That it is asked again.
@@ -253,6 +262,16 @@ pub fn works_while_it_runs(runtime: &str) -> String {
     )
 }
 
+/// What is known of a device with which the program of `runtime` runs, when that runtime gives no picture of
+/// itself.
+#[must_use]
+pub fn does_not_say(runtime: &str) -> String {
+    format!(
+        "{} runs with it, and does not say whether it answers.",
+        super::subject(runtime)
+    )
+}
+
 /// Why a service stays off in the simulator, and what runs it.
 pub const NOT_IN_THE_SIMULATOR: &str =
     "The Simulator leaves it out. A truST runtime on a device or on this computer runs it.";
@@ -357,6 +376,10 @@ pub fn reason_of(detail: &str) -> &str {
     ] {
         rest = rest.strip_prefix(prefix).unwrap_or(rest).trim();
     }
+    let could_not_start = (rest.strip_prefix("control error '"))
+        .and_then(|rest| rest.strip_suffix('\''))
+        .and_then(|rest| rest.strip_prefix("no installed program:"));
+    let rest = could_not_start.unwrap_or(rest).trim();
     let rest = rest.split(" (os error ").next().unwrap_or(rest);
     rest.trim_end_matches('.')
 }
@@ -605,6 +628,15 @@ mod tests {
             (
                 "10.0.0.5:502 does not answer",
                 "10.0.0.5:502 does not answer",
+            ),
+            (
+                "Runtime reported a fault: control error 'no installed program: the installed application uses the \
+                 loopback driver, which the C6 does not carry out'",
+                "The installed application uses the loopback driver, which the C6 does not carry out",
+            ),
+            (
+                "control error 'the scan did not end'",
+                "Control error 'the scan did not end'",
             ),
         ] {
             assert_eq!(sentence(reported).as_deref(), Some(words));

@@ -386,6 +386,9 @@ pub struct ControlState {
     pub experiments: ControlExperimentService,
     pub controllers: ControllerParameterService,
     pub searches: search::SearchService,
+    /// The name of the resource that the process started with. It announces itself, joins the mesh and
+    /// names its servers with it as long as it runs; `program_resource` is the one that `status`
+    /// reports.
     pub resource_name: SmolStr,
     pub runtime_id: SmolStr,
     pub io_health: Arc<Mutex<Vec<IoDriverStatus>>>,
@@ -427,6 +430,16 @@ impl ControlState {
         &self,
     ) -> Option<Arc<trust_runtime_core::native::program::AdmittedImage>> {
         self.debug.program_image()
+    }
+
+    /// The name of the resource whose program the last start loaded, as a chip reports it: the one that
+    /// the process started with until a `restart` loads the program of another project (specification 34
+    /// STATE-08 and §11.2).
+    pub(crate) fn program_resource(&self) -> SmolStr {
+        let settings = self.settings.lock().ok();
+        settings
+            .and_then(|settings| settings.resource_name.clone())
+            .unwrap_or_else(|| self.resource_name.clone())
     }
 
     /// Records that the web listener is bound at `address` and serves the web interface at `url`,

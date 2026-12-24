@@ -102,6 +102,9 @@ const SIGNS: [(Loss, &[&str]); 6] = [
     ),
 ];
 
+/// A connection that was cut, without a word from either side.
+const BROKE_OFF: &str = "The connection broke off";
+
 impl Loss {
     /// The loss that a runtime's `cause` names (specifications 49 §7, 50 §7 and 51 §7). None for a
     /// cause of another kind, such as a tag that the controller does not have.
@@ -139,7 +142,7 @@ impl Loss {
             Self::NoAnswer => format!("{device} does not answer"),
             Self::NoWay => format!("{device} cannot be reached"),
             Self::Closed => format!("{device} closed the connection"),
-            Self::BrokenOff => "The connection broke off".to_owned(),
+            Self::BrokenOff => BROKE_OFF.to_owned(),
         }
     }
 
@@ -192,8 +195,8 @@ impl Loss {
     }
 }
 
-/// The title of a lost device with its `name` in place of what it is: `Filling pump does not answer`.
-/// None for any other sentence.
+/// The title of a lost device with its `name` in place of what it is: `Filling pump does not answer`, or
+/// `The connection to Filling pump broke off`. None for any other sentence.
 #[must_use]
 pub fn of_device(title: &str, name: &str) -> Option<String> {
     const SUBJECTS: [&str; 6] = [
@@ -204,6 +207,9 @@ pub fn of_device(title: &str, name: &str) -> Option<String> {
         "The other side",
         "The device",
     ];
+    if title == BROKE_OFF {
+        return Some(format!("The connection to {name} broke off"));
+    }
     let said = SUBJECTS
         .iter()
         .find_map(|subject| title.strip_prefix(subject))?;
@@ -247,7 +253,7 @@ fn serves(protocol: &str) -> &'static str {
 mod tests {
     use trust_runtime::runtime_core::sockets::cause::Cause;
 
-    use super::Loss;
+    use super::{of_device, Loss};
 
     /// The words that the drivers of a computer hand on, those of each operating system, and the
     /// losses that they mean. Catches a device whose cable was pulled and whose card says "Warning",
@@ -355,6 +361,25 @@ mod tests {
         ] {
             assert_eq!(Loss::of_cause(cause.name()), Some(loss), "{}", cause.name());
         }
+    }
+
+    /// The program says in one sentence which device stopped it. Catches `Filling pump failed: The connection
+    /// broke off.`, as the walk of 24 December 2026 showed it.
+    #[test]
+    fn a_device_that_got_lost_is_named_in_a_sentence() {
+        for (loss, said) in [
+            (Loss::Refused, "Filling pump refuses the connection"),
+            (Loss::NoAnswer, "Filling pump does not answer"),
+            (Loss::NoWay, "Filling pump cannot be reached"),
+            (Loss::Closed, "Filling pump closed the connection"),
+            (Loss::BrokenOff, "The connection to Filling pump broke off"),
+        ] {
+            for protocol in ["modbus_tcp", "s7", "ads", "opcua_client", "mqtt", "tcp"] {
+                let named = of_device(&loss.title(protocol), "Filling pump");
+                assert_eq!(named.as_deref(), Some(said), "{protocol}");
+            }
+        }
+        assert_eq!(of_device("The login is refused", "Filling pump"), None);
     }
 
     /// One event reads the same on every device, and what helps names the port and the address of

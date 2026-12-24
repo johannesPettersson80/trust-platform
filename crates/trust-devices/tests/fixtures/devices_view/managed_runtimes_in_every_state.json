@@ -510,6 +510,24 @@
                 }
               },
               {
+                "id": "transfer",
+                "label": "Online Change",
+                "enabled": true,
+                "emphasis": "secondary",
+                "op": {
+                  "kind": "host",
+                  "effect": {
+                    "kind": "control",
+                    "target": {
+                      "id": "cell1",
+                      "endpoint": "tcp://127.0.0.1:9902",
+                      "label": "cell1"
+                    },
+                    "control": "onlineChange"
+                  }
+                }
+              },
+              {
                 "id": "debug",
                 "label": "Debug",
                 "enabled": true,
@@ -529,6 +547,19 @@
               }
             ],
             "secondary": [
+              {
+                "id": "open_program",
+                "label": "Open program",
+                "enabled": true,
+                "emphasis": "secondary",
+                "op": {
+                  "kind": "host",
+                  "effect": {
+                    "kind": "open_document",
+                    "path": "/home/u/plant/line1/runtimes/cell1/src/main.st"
+                  }
+                }
+              },
               {
                 "id": "set_run_target",
                 "label": "Set as run target",
@@ -650,6 +681,24 @@
                     "endpoint": "tcp://127.0.0.1:9902",
                     "label": "cell1"
                   }
+                }
+              }
+            },
+            {
+              "id": "transfer",
+              "label": "Online Change",
+              "enabled": true,
+              "emphasis": "secondary",
+              "op": {
+                "kind": "host",
+                "effect": {
+                  "kind": "control",
+                  "target": {
+                    "id": "cell1",
+                    "endpoint": "tcp://127.0.0.1:9902",
+                    "label": "cell1"
+                  },
+                  "control": "onlineChange"
                 }
               }
             },
@@ -796,6 +845,19 @@
               }
             ],
             "secondary": [
+              {
+                "id": "open_program",
+                "label": "Open program",
+                "enabled": true,
+                "emphasis": "secondary",
+                "op": {
+                  "kind": "host",
+                  "effect": {
+                    "kind": "open_document",
+                    "path": "/home/u/plant/line1/runtimes/cell2/src/main.st"
+                  }
+                }
+              },
               {
                 "id": "set_run_target",
                 "label": "Set as run target",
@@ -1016,6 +1078,19 @@
               }
             ],
             "secondary": [
+              {
+                "id": "open_program",
+                "label": "Open program",
+                "enabled": true,
+                "emphasis": "secondary",
+                "op": {
+                  "kind": "host",
+                  "effect": {
+                    "kind": "open_document",
+                    "path": "/home/u/plant/line1/runtimes/cell3/src/main.st"
+                  }
+                }
+              },
               {
                 "id": "set_run_target",
                 "label": "Set as run target",
@@ -1238,6 +1313,19 @@
             ],
             "secondary": [
               {
+                "id": "open_program",
+                "label": "Open program",
+                "enabled": true,
+                "emphasis": "secondary",
+                "op": {
+                  "kind": "host",
+                  "effect": {
+                    "kind": "open_document",
+                    "path": "/home/u/plant/line1/runtimes/cell4/src/main.st"
+                  }
+                }
+              },
+              {
                 "id": "set_run_target",
                 "label": "Set as run target",
                 "enabled": true,
@@ -1449,6 +1537,19 @@
               }
             ],
             "secondary": [
+              {
+                "id": "open_program",
+                "label": "Open program",
+                "enabled": true,
+                "emphasis": "secondary",
+                "op": {
+                  "kind": "host",
+                  "effect": {
+                    "kind": "open_document",
+                    "path": "/home/u/plant/line1/runtimes/cell5/src/main.st"
+                  }
+                }
+              },
               {
                 "id": "set_run_target",
                 "label": "Set as run target",
@@ -1975,6 +2076,7 @@
     "enable": "The program uses it again.",
     "identify": "Its light blinks for 10 seconds, so that you can find it.",
     "logs": "Opens what the runtime wrote about itself.",
+    "open_program": "Opens the program that this runtime runs, to change it.",
     "restart": "Stops the program and starts it again with the saved settings.",
     "set_run_target": "Run and Debug in the side panel then work on this runtime.",
     "settings": "Changes its name or its address.",

@@ -211,7 +211,7 @@ enum RunningSearch {
         search_id: String,
     },
     Remote {
-        client: ControlClient,
+        client: Box<ControlClient>,
         search_id: String,
     },
 }
@@ -255,7 +255,7 @@ impl RunningSearch {
         };
         Ok(Self::Remote {
             search_id: search_id.to_string(),
-            client,
+            client: Box::new(client),
         })
     }
 

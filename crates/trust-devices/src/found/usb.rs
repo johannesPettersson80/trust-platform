@@ -25,7 +25,7 @@ fn chips_of(usb: &UsbIdentity) -> Vec<&'static ChipFile> {
 
 /// The chip that `usb` is, when its numbers belong to one chip alone. A boot loader's do not: other chips
 /// of its maker show them too.
-fn chip(usb: &UsbIdentity) -> Option<&'static ChipFile> {
+pub(super) fn chip(usb: &UsbIdentity) -> Option<&'static ChipFile> {
     match (usb.role, chips_of(usb).as_slice()) {
         (UsbRole::ChipController, [chip]) => Some(*chip),
         _ => None,

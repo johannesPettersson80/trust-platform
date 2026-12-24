@@ -247,10 +247,12 @@ fn each_word_and_bound_that_a_description_names_is_the_drivers() {
 }
 
 /// Each setting is described with the kind of value that the driver reads (specification 11
-/// §6.5): text for the backend, the two paths and an address; a whole number for a line, `pin`
-/// and `debounce_ms`; `true` or `false` for `invert` and `initial`; a list for `inputs` and
-/// `outputs`. Wrong behaviour caught: a hover that offers a kind of value that the driver refuses,
-/// such as a number for `chip`, or a list for a setting that takes one value.
+/// §6.5): text for the backend, the two paths and an address; a whole number or a text for a line
+/// and `pin`, because a computer numbers its lines and a chip names its pins; a whole number for
+/// `debounce_ms`; `true` or `false` for `invert` and `initial`; a list for `inputs` and `outputs`.
+/// Wrong behaviour caught: a hover that offers a kind of value that the driver refuses, such as a
+/// number for `chip`, a list for a setting that takes one value, and settings that take no name
+/// for a chip's pin.
 #[test]
 fn each_setting_has_the_kind_of_value_that_the_driver_reads() {
     let schema = GpioDriver::settings_schema();
@@ -265,11 +267,16 @@ fn each_setting_has_the_kind_of_value_that_the_driver_reads() {
     ];
     for list in ["inputs", "outputs"] {
         kinds.push((vec![list, "[]", "address"], "string"));
-        kinds.push((vec![list, "[]", "line"], "integer"));
-        kinds.push((vec![list, "[]", "pin"], "integer"));
         kinds.push((vec![list, "[]", "invert"], "boolean"));
+        for key in ["line", "pin"] {
+            assert_eq!(
+                setting(&schema, &[list, "[]", key])["anyOf"],
+                serde_json::json!([{ "type": "integer" }, { "type": "string" }]),
+                "{list} {key}"
+            );
+        }
     }
-    assert_eq!(kinds.len(), 15);
+    assert_eq!(kinds.len() + 4, 15);
     for (path, kind) in kinds {
         assert_eq!(setting(&schema, &path)["type"], kind, "{path:?}");
     }

@@ -145,6 +145,9 @@ arrives (owner, 18 October 2026; `crates/trust-runtime/tests/debugger_hold_stop.
   `StoppedEvent` reflecting the paused state.
 - `DisconnectRequest` / `TerminateRequest` must not alter runtime execution unless the user
   explicitly requests termination.
+- While it is attached to a runtime that is not one of this computer's own sockets, the adapter
+  lends its connection to truST's other programs on its computer until it detaches, because a chip
+  serves one client at a time (specification 34 PORT-05).
 
 Attach arguments (adapter-specific):
 - `endpoint` (optional): control endpoint, e.g. `unix:///run/plc/control.sock` or
@@ -570,7 +573,7 @@ force and release values, through the runtime's `debug.set`, `set`, `var.force` 
   the area `variables`, so that the client reads the variables again; a write of an I/O row also
   sends `stIoState`.
 - **The process image as it changes.** While a session is connected to its runtime, the simulator's
-  or an attached one, the adapter reads the runtime's I/O on a connection of its own every 150 ms
+  or an attached one, the adapter reads the runtime's I/O on the session's connection every 150 ms
   and sends `stIoState` whenever the image differs from the one it sent last, so that Live Values
   and Control Studio follow the scans without asking for each one (specification 25 §4.4); a paused
   program, whose image does not change, sends nothing.

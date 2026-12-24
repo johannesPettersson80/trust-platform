@@ -544,7 +544,7 @@ fn a_described_item_is_taken_as_its_examples_fill_it_in() {
                     (start, _) => start,
                 };
                 let value = match property["type"].as_str() {
-                    Some("number") => toml::Value::Integer(whole(text)),
+                    Some("number" | "number_or_text") => toml::Value::Integer(whole(text)),
                     Some("boolean") => toml::Value::Boolean(true),
                     _ => toml::Value::String(text.to_owned()),
                 };

@@ -139,6 +139,21 @@ fn port_of(address: &str) -> Option<u16> {
 }
 
 impl Around {
+    /// The chip that is plugged into this computer at the serial port `port`, by its name in the chip files,
+    /// when the numbers of its plug say which one it is.
+    pub(crate) fn chip_at(&self, port: &str) -> Option<String> {
+        let mut plugged = self
+            .here
+            .iter()
+            .flat_map(|device| &device.finds)
+            .filter_map(|find| match &find.identity {
+                Identity::Usb(usb) => Some(usb),
+                _ => None,
+            });
+        let usb = plugged.find(|usb| usb.ports.iter().any(|known| known == port))?;
+        usb::chip(usb).map(|chip| chip.identity.name.clone())
+    }
+
     /// The runtimes that announce themselves, with what tells the ones that the canvas shows: `statuses`
     /// is what the runtime at each control endpoint answered.
     #[must_use]

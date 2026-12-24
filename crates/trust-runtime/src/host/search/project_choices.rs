@@ -1,15 +1,20 @@
-//! What a project remembers of Devices & Connections beside its configuration (specification 25 §2 and
-//! §5.2): the sources of its searches, the finds that it ignores and the computers that the user put on
-//! the canvas, in `<project>/.trust-runtime/devices.toml`. This is the one reader and writer of that
-//! file: the panel and `trust-runtime discover --project` both use it, so they agree on the choices.
+//! What a project remembers of Devices & Connections beside its configuration (specification 25 §2, §5.2
+//! and §5.6): the sources of its searches, the finds that it ignores, the computers that the user put on
+//! the canvas and the runtimes elsewhere that the project is for, in
+//! `<project>/.trust-runtime/devices.toml`. This is the one reader and writer of that file: the panel and
+//! `trust-runtime discover --project` both use it, so they agree on the choices.
 
 use std::collections::BTreeSet;
 use std::fs;
 use std::net::{IpAddr, Ipv6Addr};
 use std::path::{Path, PathBuf};
+use std::sync::{Mutex, PoisonError};
 
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Map, Value};
+use sha2::{Digest, Sha256};
+
+use trust_runtime_client::ControlEndpoint;
 
 use crate::computer_install::target::SshTarget;
 
@@ -50,6 +55,8 @@ pub struct Computer {
 const NO_COMPUTER: &str =
     "Enter a host name or an IP address, such as 192.168.1.30. Add its SSH port, \
                            such as :2222, only when that is not 22.";
+/// Why an address names no runtime.
+const NO_RUNTIME: &str = "Enter the address of the runtime, such as tcp://192.168.1.30:9901.";
 
 impl Computer {
     /// The computer at the address `typed`, written one way however it was typed: without a user name
@@ -135,6 +142,48 @@ struct File {
     discover: Memory,
     /// The computers that the user put on the canvas, in their order there.
     computers: Vec<Computer>,
+    /// The runtimes elsewhere that the project is for.
+    runtimes: Vec<Elsewhere>,
+}
+
+/// A runtime on another computer or on a chip that the project is for: it got its program from here, or
+/// a device was added to it before it had one (specification 25 §5.6).
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(default)]
+pub struct Elsewhere {
+    /// Its control endpoint.
+    pub address: String,
+    /// The resource of the program that it got last from here; empty before its first.
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub resource: String,
+    /// The SHA-256 of that program.
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub program: String,
+    /// The devices that came with its last `Download` from here, each by its [`device_checksum`]: what a
+    /// runtime runs with that gives no picture of itself, as a chip does not.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub devices: Vec<String>,
+}
+
+/// A program that a runtime got from the project.
+#[derive(Debug, Clone, Copy)]
+pub struct Delivered<'a> {
+    /// The name of its resource.
+    pub resource: &'a str,
+    /// Its SHA-256; none where the runtime keeps the change in its memory only, so that a start after a
+    /// stop runs the program that it had.
+    pub program: Option<&'a str>,
+    /// The devices that came along, each by its [`device_checksum`]; none with an Online Change, which brings
+    /// the program alone.
+    pub devices: Option<&'a [String]>,
+}
+
+/// What tells a device with these settings from every other one: the SHA-256 of its `protocol`, of whether it
+/// is turned `off` and of its `settings`, in which every secret has to be blanked out before.
+#[must_use]
+pub fn device_checksum(protocol: &str, off: bool, settings: Option<&Value>) -> String {
+    let device = json!([protocol, off, settings]).to_string();
+    hex::encode(Sha256::digest(device.as_bytes()))
 }
 
 /// The same preferences used by device search, including offline device IDs.
@@ -165,7 +214,8 @@ pub fn check_settings(text: &str) -> Result<(), String> {
     {
         return Err("Enter the ID of the device to ignore.".into());
     }
-    check_computers(&file.computers)
+    check_computers(&file.computers)?;
+    check_runtimes(&file.runtimes)
 }
 
 /// Whether each of `computers` has an address of its own.
@@ -175,6 +225,21 @@ fn check_computers(computers: &[Computer]) -> Result<(), String> {
         let address = Computer::at(&computer.address)?.address;
         if !known.insert(address.clone()) {
             return Err(format!("The computer {address} is listed twice."));
+        }
+    }
+    Ok(())
+}
+
+/// Whether each of `runtimes` has an address of its own.
+fn check_runtimes(runtimes: &[Elsewhere]) -> Result<(), String> {
+    let mut known = BTreeSet::new();
+    for runtime in runtimes {
+        let address = runtime.address.trim();
+        if ControlEndpoint::parse(address).is_none() {
+            return Err(NO_RUNTIME.to_owned());
+        }
+        if !known.insert(address) {
+            return Err(format!("The runtime {address} is listed twice."));
         }
     }
     Ok(())
@@ -200,6 +265,52 @@ pub fn load(project: &Path) -> Result<Memory, String> {
 /// As [`load`].
 pub fn computers(project: &Path) -> Result<Vec<Computer>, String> {
     read(project).map(|file| file.computers)
+}
+
+/// The runtimes elsewhere that `project` is for, in the order in which it met them.
+///
+/// # Errors
+/// As [`load`].
+pub fn runtimes(project: &Path) -> Result<Vec<Elsewhere>, String> {
+    read(project).map(|file| file.runtimes)
+}
+
+/// Remembers that `project` is for the runtime at `endpoint`, which got the program `delivered` from here.
+/// Without one it keeps what it got before.
+///
+/// # Errors
+/// As [`save`], and an address that is none of a runtime.
+pub fn remember_runtime(
+    project: &Path,
+    endpoint: &str,
+    delivered: Option<Delivered<'_>>,
+) -> Result<(), String> {
+    let address = endpoint.trim();
+    if ControlEndpoint::parse(address).is_none() {
+        return Err(NO_RUNTIME.to_owned());
+    }
+    change(project, "", |before, document| {
+        let mut known = before.runtimes.iter();
+        let place = known.position(|known| known.address.trim() == address);
+        let list = document.entry("runtimes").or_insert_with(|| json!([]));
+        let list = list.as_array_mut().ok_or("Expected a list of runtimes.")?;
+        let place = place.unwrap_or_else(|| {
+            list.push(json!({ "address": address }));
+            list.len() - 1
+        });
+        if let Some(delivered) = delivered {
+            list[place]["resource"] = json!(delivered.resource);
+            if let Some(program) = delivered.program {
+                list[place]["program"] = json!(program);
+            }
+            if let (Some(devices), Some(runtime)) = (delivered.devices, list[place].as_object_mut())
+            {
+                let any = !devices.is_empty();
+                set(runtime, "devices", any.then(|| json!(devices)));
+            }
+        }
+        Ok(())
+    })
 }
 
 fn read(project: &Path) -> Result<File, String> {
@@ -292,6 +403,9 @@ fn set(table: &mut Map<String, Value>, key: &str, value: Option<Value>) {
     }
 }
 
+/// The change of such a file that this process makes: each reads what the one before it wrote.
+static ONE_CHANGE: Mutex<()> = Mutex::new(());
+
 /// Changes the file of `project`, which starts as `empty`: every other setting and every comment of it
 /// stays, and it is written only when something changed.
 fn change(
@@ -299,6 +413,7 @@ fn change(
     empty: &str,
     change: impl FnOnce(&File, &mut Map<String, Value>) -> Result<(), String>,
 ) -> Result<(), String> {
+    let _one = ONE_CHANGE.lock().unwrap_or_else(PoisonError::into_inner);
     let file = path(project);
     let stored_text = stored(&file)?;
     let source = stored_text.as_deref().unwrap_or(empty);

@@ -94,6 +94,11 @@ fn what_a_runtime_cannot_use_says_why_in_place_of_the_fields() {
             "The truST on a chip has no EtherCAT. Choose a runtime on a computer.",
         ),
         (
+            "loopback",
+            chip,
+            "The truST on a chip has no Loopback I/O. Choose a runtime on a computer.",
+        ),
+        (
             "ethercat",
             bus,
             "The runtime Filling drives an EtherCAT bus already, and a runtime drives one. Add the \
@@ -106,6 +111,19 @@ fn what_a_runtime_cannot_use_says_why_in_place_of_the_fields() {
         assert_eq!(buttons(&form), ["Cancel"], "{protocol}");
         assert_eq!(others(&form), ["Filling", "Packing"], "{protocol}");
     }
+}
+
+/// Specification 34 TARGET-01: a chip runs simulated I/O, which every new project has. Catches a form that
+/// refuses to add it again at the chip on which it ran.
+#[test]
+fn a_chip_has_simulated_inputs_and_outputs() {
+    let chip = At {
+        chip: true,
+        ..At::default()
+    };
+    let form = form(&own(), "simulated", chip, None);
+    assert_eq!(form.warning, None);
+    assert!(buttons(&form).contains(&"Add"), "{:?}", buttons(&form));
 }
 
 /// The table of §5.2 for a runtime whose project is not on this computer: truST declares the variables of
@@ -159,6 +177,7 @@ fn a_chip_gets_its_devices_with_its_program() {
         "can",
         "modbus_tcp",
         "mqtt",
+        "simulated",
     ] {
         let form = form(&own(), protocol, chip, None);
         assert_eq!(form.warning.as_deref(), Some(why), "{protocol}");

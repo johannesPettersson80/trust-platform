@@ -172,6 +172,9 @@ fn drivers(drivers: &[IoDriverConfig]) -> Result<Vec<IoDriver>, RuntimeError> {
                 &format!("io.drivers[{index}].name"),
             )?;
             let (inputs, outputs) = if name.as_str() == "gpio" {
+                if driver.enabled {
+                    GpioDriver::check_text(&driver.params)?;
+                }
                 GpioDriver::configuration_lines(&driver.params)?
             } else {
                 (Vec::new(), Vec::new())

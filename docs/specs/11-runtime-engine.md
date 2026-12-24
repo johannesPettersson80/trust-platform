@@ -521,6 +521,15 @@ output image every scan, as before.
   Time spent paused cannot advance the samples. Replay keeps its recorded
   input image. The catalog, editor and runtime must agree on valid modes,
   counts and periods.
+* A chip runs a project with `simulated` in its mode `static`, or with
+  `none`, as a computer does. Neither needs a pin or a peripheral: the
+  inputs keep the values that are written to them, the outputs drive
+  nothing, and an online change may bind any `%I` and `%Q` address
+  (specification 34 §11.3). The other modes and `loopback` are not on the
+  chips yet, so a chip refuses them when the program starts: `counter` and
+  `random` with `the installed application uses the simulated driver in the
+  mode <mode>, which a chip does not carry out`, `loopback` as every driver
+  that it does not carry out (specification 34 §5.1.1).
 
 An `[[io.drivers]]` entry may set `enabled = false`: the driver stays
 configured, but the runtime does not start it, and neither its start nor
@@ -629,9 +638,12 @@ GPIO parameters themselves follow these fail-closed rules:
   although a chip reads none of them, so that a computer and a chip refuse the
   same `io.toml`;
 - every entry has a string `address` and a `line`: a nonnegative `u32` on a computer, while a
-  chip's `io.toml` names a pin of the chip (specification 34 TARGET-01), such as `PD12` or a GPIO
-  number, which a computer refuses when the driver starts because on this computer a line is a
-  number; `pin` is a compatibility alias used only when `line` is absent;
+  chip's `io.toml` names a pin of the chip (specification 34 TARGET-01), such as `PD12` or
+  `GPIO18`, which a computer refuses when the driver starts because on this computer a line is a
+  number. A check of the project's file takes both, as a save, the editor and Devices &
+  Connections make it, because the project's runtime may be a chip. An ESP32-C6 takes the number
+  alone too, so `line = 18` is `GPIO18` there, as it is on a Raspberry Pi, and the two are one
+  line. `pin` is a compatibility alias used only when `line` is absent;
 - `invert` and output `initial` default to false and accept booleans, integer
   zero/nonzero, or strings `true`/`false`/`1`/`0`, trimmed and in any letter
   case;
@@ -643,8 +655,10 @@ GPIO parameters themselves follow these fail-closed rules:
 Parameter validation performs all mapping-shape and collision checks without
 opening a GPIO device or exporting a sysfs line. A simple bit address maps byte
 and bit directly, with bit numbers restricted to 0 through 7. Internal
-process-image helpers return a configuration error for an out-of-range byte or
-bit and never panic; writes change only the selected bit.
+process-image helpers return a configuration error for an out-of-range bit
+number and never panic; writes change only the selected bit. A byte that the
+program does not have is no error ("An address that the program does not use",
+below).
 
 On input handoff, entries are evaluated in declaration order. Each raw value is
 inverted when configured, then debounced, then written to its `%I` bit without
@@ -663,12 +677,12 @@ character-device backend requests it at that level, and the sysfs backend writes
 `high` or `low` to the line's `direction`, not `out` and then the value, because
 `out` drives the line low until the value is written.
 
-Any backend, process-image bounds, or malformed sysfs value failure
-short-circuits the handoff and records faulted health containing the original
-error. A later complete successful handoff restores healthy status. Sysfs input
-values are exactly trimmed `0` or `1`; other content is rejected rather than
-being interpreted as energized. Synthetic filesystem tests prove parsing and
-sysfs file semantics only. They do not prove pin ownership, voltage, wiring,
+Any backend or malformed sysfs value failure short-circuits the handoff and
+records faulted health containing the original error. A later complete
+successful handoff restores healthy status. Sysfs input values are exactly
+trimmed `0` or `1`; other content is rejected rather than being interpreted as
+energized. Synthetic filesystem tests prove parsing and sysfs file semantics
+only. They do not prove pin ownership, voltage, wiring,
 kernel driver operation, or device-in-the-loop behavior; those claims require
 the separately reviewed real-hardware case and artifact.
 
@@ -684,6 +698,18 @@ A `gpio`, `analog`, `pwm` or `counter` driver with no line does nothing. The fil
 may hold one, but a connection form (`comm.apply`) does not add it: it marks the
 list `inputs`, or `outputs` for `pwm`, with `Add at least one input or output.`,
 `Add at least one input.` or `Add at least one output.`
+
+##### An address that the program does not use
+
+A board is often set up before its program is written, so the program's image
+may be shorter than what the lines of `gpio`, `analog`, `pwm` and `counter`
+need: the program of a new project is empty, and so are its images. That is no
+fault, on a computer and on a chip alike. What a line reads into a byte past the
+image goes nowhere, and an output there is off, or 0, until a program with a
+variable at the address runs. This holds for each byte of a word that the image
+has in part, as for the bytes of a CAN frame and of an EtherCAT bus (below).
+(24 December 2026: such a line stopped the program at its first cycle with "gpio
+mapping outside the image", so that a pin added to a new project was a fault.)
 
 ##### Analog, PWM, counter and CAN drivers
 
@@ -4362,9 +4388,10 @@ the operating system's own words differ, and Unix gives such a read as
 `Resource temporarily unavailable`. A tool that keeps a connection for several
 requests, such as the debugger, whose stop and I/O pollers ask on its attach
 session's one connection so that a runtime that serves one client at a time
-answers them too, opens a new connection for the request after one whose
-exchange failed: a reply that came too late may still wait on the old one. It
-does not send the failed request again. A client that sends
+answers them too, and which lends that connection to truST's other programs on
+its computer (specification 34 PORT-05), opens a new connection for the request
+after one whose exchange failed: a reply that came too late may still wait on
+the old one. It does not send the failed request again. A client that sends
 `bytecode.reload` waits at most 190 seconds for its reply: the runtime answers a
 reload within 65 seconds and then installs the committed change on a computer
 with a program store, which may take as long as `program.install` (section
@@ -4912,6 +4939,13 @@ The status and configuration surfaces project one effective runtime state:
   profiling metrics, realtime requested and observed state, warnings, errors,
   and every I/O-driver health entry. The default realtime projection is
   disabled with scheduler `other` in both status and `config.get`.
+- `status.resource` and `status.plc_name` name the resource of the program that
+  the last start or `restart` loaded, on a computer as on a chip, and so do
+  `runtime_id` and `name` of the runtime in its own `fleet.topology`. A program
+  that is installed and not started yet does not change them. What the process
+  opened when it started keeps the name of that start: its announcement by
+  mDNS, its mesh, its ADS and OPC UA servers and its web pages. Which runtime it
+  is says the stable `status.runtime_id`, which no program changes.
 - Status reports in `metrics.scan_allocations` the allocator operations of the
   thread that runs the scans since the program started, each allocation,
   reallocation and free once (specification 34, "The allocation count"):
@@ -6178,10 +6212,12 @@ that the runtime's configuration accepts once it is filled in. A list of numbers
 carries `item_type` `unsigned`: each item is a whole number of 0 or more, and a
 new item is an empty string, which is not a number yet. A list of objects
 carries `item_fields`, the properties of an item in their order, each with its
-`id`, `label`, `type` (`string`, `number`, `boolean` or `enum`), whether it is
-`required`, what it does in one sentence (`help`), the `options` of an `enum`
-with the names of those that do not read as their values (`option_labels`), and
-an `example` of what it takes where only the user knows it. A new item holds
+`id`, `label`, `type` (`string`, `number`, `boolean`, `enum` or
+`number_or_text`, which a form keeps as a number while it holds only digits, and
+else as the text that the user typed), whether it is `required`, what it does in
+one sentence (`help`), the `options` of an `enum` with the names of those that
+do not read as their values (`option_labels`), and an `example` of what it takes
+where only the user knows it. A new item holds
 each property as text: the value that nearly everybody wants, such as the 8
 bytes of a CAN message, and else an empty string. A form leaves an empty
 property that is not required out of the item, and takes a number also as
@@ -6234,8 +6270,10 @@ of them. The descriptions follow the runtime's configuration parser:
   their items name the two sides of an entry (above).
 - `gpio` `inputs` and `outputs`, `analog` `inputs` and `outputs`, `pwm` `outputs`,
   `counter` `inputs`, and `can` `receive` and `transmit`: the keys of the entries of
-  the GPIO driver and of "Analog, PWM, counter and CAN drivers" (§6.5). A new pin
-  has no number: a pin that nobody chose is never switched.
+  the GPIO driver and of "Analog, PWM, counter and CAN drivers" (§6.5). The `line`
+  (`Pin`) of `gpio` is a `number_or_text`, because a computer numbers its lines
+  and a chip names its pins. A new pin has no number: a pin that nobody chose is
+  never switched.
 
 Schema defaults and apply validation are one contract, not separate sources of
 truth. Every directly applicable default set is accepted by its owning
@@ -9421,7 +9459,10 @@ zero-filled bytes, or another predictable credential. Resource names are
 derived deterministically from the portable runtime name, with a nonnumeric
 fallback/prefix. Generated runtime and I/O configuration is parsed and
 validated before the manifest is updated, and the source scaffold is emitted
-deterministically.
+deterministically. The project has a `trust-lsp.toml` of its own, with the text
+that `trust-runtime new` writes, so that the editor analyzes it on its own
+(specification 14 §7.6): its `PROGRAM Main` does not collide with the one of
+the project around it, and its own globals are known.
 
 Fleet lifecycle status is control-endpoint evidence, not PID-file inference.
 Failure to connect means `stopped`; once an endpoint accepts a connection, an

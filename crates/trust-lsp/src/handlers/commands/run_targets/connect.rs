@@ -44,8 +44,8 @@ pub(in crate::handlers::commands) const PORT_IN_USE: &str = "The runtime port is
 pub(in crate::handlers::commands) const OPEN_DEVICES: &str = "openDevices";
 /// The remedy of a runtime that refuses the token: a token stored for its endpoint.
 const SET_AUTH_TOKEN: &str = "setAuthToken";
-/// What Live Values and the graph say of a runtime that keeps debugging disabled.
-pub(super) const DEBUG_DISABLED: &str = "Remote debugging is disabled for this runtime. Set debug_enabled = true under [runtime.control] in its runtime.toml, restart the runtime, then connect again.";
+/// What Connect and Live Values say of a runtime that keeps debugging turned off: the reason of `Debug`.
+pub(super) const DEBUG_DISABLED: &str = trust_devices::texts::controller::DEBUG_DISABLED;
 /// The request whose failure `failure` reads as Live Values' I/O state request.
 const IO_STATE: &str = "ioState";
 /// The message of an I/O state request with no session to ask, or whose session is gone.

@@ -6,7 +6,8 @@
 
 use serde_json::{json, Value};
 use trust_runtime::computer_install::facts::other_system;
-use trust_runtime::config::fleet_manifest::validate_runtime_name;
+use trust_runtime::config::fleet_manifest::{runtime_project_path, validate_runtime_name};
+use trust_runtime::config::workspace_projects::main_source;
 use trust_runtime::search::project_choices::Computer;
 use trust_runtime::search::ssh_identification;
 use trust_runtime_client::{known_runtimes, AuthFailure, TargetProbe, UnknownCertificate};
@@ -29,7 +30,7 @@ use crate::texts::forms as form_texts;
 use crate::texts::graph as texts;
 use crate::texts::story;
 use crate::topology;
-use crate::view::lifecycle::IDENTIFY_SECONDS;
+use crate::view::lifecycle::{open_program, IDENTIFY_SECONDS};
 use crate::view::runtimes;
 use crate::view::types::{
     ActReply, Action, Emphasis, HostEffect, ItemId, Notice, Op, Refresh, Tone,
@@ -509,12 +510,19 @@ fn create(session: &Session, request: &ActRequest, fleet: &dyn Fleet) -> ActRepl
         Ok(answer) => {
             let created = super::payload_text(&answer, "name").unwrap_or(name);
             let item = ItemId(topology::settled_id(&runtimes::managed_key(&created)));
-            // Its card offers the start.
-            let notice = super::notice(
+            // Its card offers the start, and the message the way to what it will run.
+            let mut notice = super::notice(
                 Tone::Ok,
                 &format!("inspector:{}", item.as_str()),
                 texts::runtime_created(&created),
             );
+            let project = super::payload_text(&answer, "path")
+                .map(|path| runtime_project_path(fleet_root, &path));
+            notice.actions = project
+                .and_then(|project| main_source(&project))
+                .map(|source| open_program(&source))
+                .into_iter()
+                .collect();
             let effects = vec![effects::select(item)];
             super::reply(true, Some(notice), effects, true, Refresh::Now)
         }

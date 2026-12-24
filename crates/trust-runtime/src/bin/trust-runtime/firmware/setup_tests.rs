@@ -138,7 +138,7 @@ fn a_chip_keeps_the_token_that_it_had() {
     assert_eq!(
         reached.note.as_deref(),
         Some(
-            "It asks for the control token that it had before. Its name and its network stay as \
+            "It asks for the access token that it had before. Its name and its network stay as \
              they were."
         )
     );

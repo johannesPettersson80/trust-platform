@@ -64,9 +64,18 @@ pub fn simulation_warning(time_scale: u32) -> String {
 /// rule.
 #[must_use]
 pub fn is_nonphysical_driver(name: &str) -> bool {
-    ["simulated", "sim", "noop", "loopback", "none"]
+    leaves_the_image_alone(name) || name.trim().eq_ignore_ascii_case("loopback")
+}
+
+/// True for the names of a driver that leaves the process image alone, so that a runtime needs
+/// nothing to carry it out: `simulated`, by any of its names, whose inputs keep the values that are
+/// written to them (specification 11 §6.5), and `none`, which attaches nothing. `loopback` is not
+/// among them: it copies the outputs to the inputs.
+#[must_use]
+pub fn leaves_the_image_alone(name: &str) -> bool {
+    ["simulated", "sim", "noop", "none"]
         .iter()
-        .any(|nonphysical| name.trim().eq_ignore_ascii_case(nonphysical))
+        .any(|alone| name.trim().eq_ignore_ascii_case(alone))
 }
 
 /// Simulation time advanced per unit of wall time over the recent cycles (specification 46, §6.1 item 3).

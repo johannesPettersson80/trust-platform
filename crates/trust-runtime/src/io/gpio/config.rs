@@ -59,7 +59,14 @@ impl GpioConfig {
         let (backend, sysfs_base, chip_path) = root_settings(table)?;
         let inputs = parse_gpio_inputs(table.get("inputs"))?;
         let outputs = parse_gpio_outputs(table.get("outputs"))?;
-        ensure_unique_gpio_mappings(&inputs, &outputs)?;
+        ensure_unique_gpio_mappings(
+            inputs
+                .iter()
+                .map(|entry| (entry.line.to_string(), &entry.address)),
+            outputs
+                .iter()
+                .map(|entry| (entry.line.to_string(), &entry.address)),
+        )?;
 
         Ok(Self {
             backend,
@@ -122,6 +129,24 @@ impl GpioDriver {
             configuration_inputs(table.get("inputs"))?,
             configuration_outputs(table.get("outputs"))?,
         ))
+    }
+
+    /// Checks the parameters of an enabled driver as [`GpioDriver::validate_params`] does, for a
+    /// project whose runtime may be a chip, where a line is the name of a pin (TARGET-01).
+    ///
+    /// # Errors
+    ///
+    /// Those of [`GpioDriver::configuration_lines`], and two entries that name one line or one bit.
+    pub(crate) fn check_text(params: &toml::Value) -> Result<(), RuntimeError> {
+        let (inputs, outputs) = Self::configuration_lines(params)?;
+        ensure_unique_gpio_mappings(
+            inputs
+                .iter()
+                .map(|entry| (entry.line.to_string(), &entry.address)),
+            outputs
+                .iter()
+                .map(|entry| (entry.line.to_string(), &entry.address)),
+        )
     }
 }
 
@@ -395,39 +420,27 @@ fn ensure_output_address(address: &IoAddress) -> Result<(), RuntimeError> {
     Ok(())
 }
 
-fn ensure_unique_gpio_mappings(
-    inputs: &[GpioInputEntry],
-    outputs: &[GpioOutputEntry],
+/// Refuses a line that two entries name, and a bit of an image that two of its entries do
+/// (specification 11 §6.5). `GPIO18` and `18` are one line, as an ESP32-C6 takes both.
+fn ensure_unique_gpio_mappings<'e>(
+    inputs: impl Iterator<Item = (String, &'e IoAddress)>,
+    outputs: impl Iterator<Item = (String, &'e IoAddress)>,
 ) -> Result<(), RuntimeError> {
     let mut physical_lines = HashSet::new();
-    let mut input_bits = HashSet::new();
-    let mut output_bits = HashSet::new();
-
-    for entry in inputs {
-        if !physical_lines.insert(entry.line) {
+    let mut bits = HashSet::new();
+    let inputs = inputs.map(|(line, address)| ("input", "%IX", line, address));
+    let outputs = outputs.map(|(line, address)| ("output", "%QX", line, address));
+    for (direction, area, line, address) in inputs.chain(outputs) {
+        let number = line.strip_prefix("GPIO").unwrap_or(&line);
+        if !physical_lines.insert(number.to_owned()) {
             return Err(invalid_gpio(format!(
-                "gpio physical line {} is mapped more than once",
-                entry.line
+                "gpio physical line {line} is mapped more than once"
             )));
         }
-        if !input_bits.insert((entry.address.byte, entry.address.bit)) {
+        if !bits.insert((direction, address.byte, address.bit)) {
             return Err(invalid_gpio(format!(
-                "gpio input process-image bit %IX{}.{} is mapped more than once",
-                entry.address.byte, entry.address.bit
-            )));
-        }
-    }
-    for entry in outputs {
-        if !physical_lines.insert(entry.line) {
-            return Err(invalid_gpio(format!(
-                "gpio physical line {} is mapped more than once",
-                entry.line
-            )));
-        }
-        if !output_bits.insert((entry.address.byte, entry.address.bit)) {
-            return Err(invalid_gpio(format!(
-                "gpio output process-image bit %QX{}.{} is mapped more than once",
-                entry.address.byte, entry.address.bit
+                "gpio {direction} process-image bit {area}{}.{} is mapped more than once",
+                address.byte, address.bit
             )));
         }
     }

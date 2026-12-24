@@ -20,6 +20,7 @@ mod identity;
 mod merge;
 mod nearby;
 mod partners;
+mod pictures;
 mod synthetic;
 mod wire;
 
@@ -33,6 +34,7 @@ pub(crate) use synthetic::PROJECT_RUN_TARGET;
 pub(crate) use wire::names_a_board;
 
 use std::borrow::Cow;
+use std::collections::BTreeMap;
 use std::path::Path;
 
 use serde_json::Value;
@@ -44,7 +46,7 @@ use trust_runtime::control::offline_fleet_topology_json;
 use trust_runtime::fleet_topology::{
     same_params, FleetEndpointChild, FleetExternal, FleetLink, FleetProblem, FleetShared,
 };
-use trust_runtime::search::project_choices::Computer;
+use trust_runtime::search::project_choices::{self, Computer};
 use trust_runtime_client::{AuthFailure, ControlError, TargetProbe, UnknownCertificate};
 
 use crate::texts::graph as texts;
@@ -54,6 +56,8 @@ const REFUSED: &str = "refused";
 
 /// The health of a connection that the files turn off.
 const DISABLED: &str = "disabled";
+/// The health word of a device that a runtime runs with which gives no picture of itself.
+const IN_USE: &str = "in_use";
 
 /// Everything one round of the topology is built from. The panel engine fills it from what it
 /// gathered; nothing here reads a file, a socket or a clock.
@@ -72,6 +76,12 @@ pub struct TopologyInputs {
     pub simulator: Simulator,
     /// The runtimes this computer manages (`fleet.toml`), with their status.
     pub managed: Vec<ManagedRuntime>,
+    /// The runtimes that have the open project beside its Simulator (specification 25 §5.6), by their control
+    /// endpoints, each with the checksums of the devices that came with its last `Download`.
+    pub with_the_project: BTreeMap<String, Vec<String>>,
+    /// Whether the project's own runtime target runs on another computer or on a chip: it is drawn there also
+    /// while it does not say how it is.
+    pub primary_elsewhere: bool,
     /// The extension's session: the attached endpoint and the selected run target.
     pub session: Session,
     /// The computers that the user put on the canvas, in their order.
@@ -497,6 +507,13 @@ impl Endpoint {
         self.health.trim().eq_ignore_ascii_case(DISABLED)
     }
 
+    /// What tells it from every other device and from itself with other settings, as the project remembers what
+    /// a `Download` brought ([`project_choices::device_checksum`]).
+    #[must_use]
+    pub fn checksum(&self) -> String {
+        project_choices::device_checksum(self.protocol.trim(), self.is_off(), self.params.as_ref())
+    }
+
     /// The device as its switch in the files has it: `Turn off` and `Turn on` count at once, also while the
     /// program still runs it the other way, which its panel says beside it (specification 25 §5.3). The files
     /// of the open project count where it `follows` them, else those of its runtime.
@@ -599,46 +616,24 @@ pub struct MergedReports {
 
 /// Merges the reports of one round (specification 25 §5.6): the project's own runtime and its
 /// configuration first, then every other configured runtime, each that did not answer drawn as the
-/// target it is. The configuration joins the project's own runtime that it describes on whatever
-/// computer it runs, a board as this computer. The host that stands for this computer is the one
-/// with the ID that this computer's runtimes report, else the host that the project's
-/// configuration was read on, else the host of the simulator's own report.
+/// target it is. The configuration joins every runtime that has the project, on whatever computer it
+/// runs, a board as this computer. The host that stands for this computer is the one with the ID that
+/// this computer's runtimes report, else the host that the project's configuration was read on, else the
+/// host of the simulator's own report.
 #[must_use]
 pub fn merge_reports(inputs: &TopologyInputs) -> MergedReports {
-    let origin = |report: &RuntimeReport| {
-        if inputs.simulator.endpoint.as_deref() == Some(report.endpoint.as_str()) {
-            RuntimeOrigin::Simulator
-        } else {
-            RuntimeOrigin::Answered
-        }
-    };
-    // A runtime that this computer manages is drawn from its own project while it does not answer. The
-    // user's run target can be the same runtime, and its last picture would stand beside that.
-    let drawn_from_its_project = |report: &RuntimeReport| {
-        let endpoint = Some(report.endpoint.trim());
-        inputs.managed.iter().any(|local| {
-            local.project.is_some() && local.control_endpoint.as_deref().map(str::trim) == endpoint
-        })
-    };
     let mut issues = Vec::new();
     let mut this_computer = inputs.this_computer.clone();
 
     let mut local = Vec::new();
     if let Some(primary) = &inputs.primary {
-        let snapshot = if matches!(primary.probe, TargetProbe::Reachable(_)) {
-            merge::answered_snapshot(primary, origin(primary), true, &mut issues)
-        } else if drawn_from_its_project(primary) {
-            None
-        } else {
-            synthetic::last_picture(primary)
-        };
-        local.extend(snapshot);
+        local.extend(pictures::of_the_primary(inputs, primary, &mut issues));
     }
     // The simulator beside a run target that answers runs the open project too.
     let (simulators, peers): (Vec<_>, Vec<_>) = inputs
         .peers
         .iter()
-        .partition(|peer| origin(peer) == RuntimeOrigin::Simulator);
+        .partition(|peer| pictures::origin(inputs, peer) == RuntimeOrigin::Simulator);
     for simulator in simulators {
         local.extend(merge::answered_snapshot(
             simulator,
@@ -647,18 +642,27 @@ pub fn merge_reports(inputs: &TopologyInputs) -> MergedReports {
             &mut issues,
         ));
     }
+    let brought = |endpoint: Option<&str>| inputs.with_the_project.get(endpoint?.trim());
+    let mut files = None;
     if let Some(project) = &inputs.project {
         match wire::topology(project, RuntimeOrigin::Configured) {
-            Ok(mut snapshot) => {
+            Ok(snapshot) => {
                 if this_computer.is_none() {
                     this_computer = snapshot.hosts.first().map(|host| host.id.clone());
                 }
-                for live in &local {
-                    if merge::join_live_runtime(&mut snapshot, live) {
-                        break;
+                let mut described = false;
+                for live in &mut local {
+                    let own = live.own_runtime_place().map(|(_, _, own)| own);
+                    let brought = brought(own.and_then(|own| own.control_endpoint.as_deref()));
+                    if let Some(joined) = merge::over_its_files(live, &snapshot, brought) {
+                        *live = joined;
+                        described = true;
                     }
                 }
-                local.push(snapshot);
+                if !described {
+                    local.push(snapshot.clone());
+                }
+                files = Some(snapshot);
             }
             Err(error) => issues.push(TopologyIssue {
                 item: None,
@@ -672,20 +676,13 @@ pub fn merge_reports(inputs: &TopologyInputs) -> MergedReports {
 
     let mut snapshots = vec![local.clone()];
     for peer in peers {
-        let snapshot = if matches!(peer.probe, TargetProbe::Reachable(_)) {
-            merge::answered_snapshot(peer, origin(peer), false, &mut issues).or_else(|| {
-                // A managed runtime is drawn from its own project.
-                let managed = |local: &ManagedRuntime| {
-                    local.control_endpoint.as_deref() == Some(&peer.endpoint)
-                };
-                (!inputs.managed.iter().any(managed)).then(|| synthetic::answered_peer(peer))?
-            })
-        } else if drawn_from_its_project(peer) {
-            None
-        } else {
-            synthetic::unanswered_peer(peer)
-        };
-        snapshots.extend(snapshot);
+        let snapshot = pictures::of_a_peer(inputs, peer, &mut issues);
+        let brought = brought(Some(&peer.endpoint));
+        let files = files.as_ref().filter(|_| brought.is_some());
+        snapshots.extend(snapshot.map(|live| {
+            let joined = files.and_then(|files| merge::over_its_files(&live, files, brought));
+            joined.unwrap_or(live)
+        }));
     }
     snapshots.extend(inputs.managed.iter().filter_map(synthetic::managed_project));
     let mut topology = merge::merge_snapshots(&snapshots);
@@ -760,6 +757,14 @@ pub(crate) fn add_simulator(topology: &mut Topology, inputs: &TopologyInputs) {
         ..inputs.simulator.clone()
     };
     synthetic::add_simulator(topology, &simulator, this_computer.as_deref());
+}
+
+/// What the runtime that gives `report`, a `fleet.topology`, calls its resource; `None` for a report that
+/// names none.
+pub(crate) fn resource_of(report: &Value) -> Option<String> {
+    let picture = wire::topology(report, RuntimeOrigin::Discovered).ok()?;
+    let (_, _, own) = picture.own_runtime_place()?;
+    Some(identity::raw_runtime_id(&own.id))
 }
 
 impl Topology {

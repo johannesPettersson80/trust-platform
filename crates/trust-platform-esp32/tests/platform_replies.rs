@@ -300,7 +300,7 @@ fn the_c6_io_replies_have_no_snapshot_before_a_program_runs() {
 struct RunningResource<'a>(&'a Platform<()>);
 
 impl StatusPort for RunningResource<'_> {
-    fn resource_name(&self) -> &str {
+    fn resource_name(&self) -> SmolStr {
         StatusPort::resource_name(self.0)
     }
 

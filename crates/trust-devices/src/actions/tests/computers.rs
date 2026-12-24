@@ -297,22 +297,25 @@ fn an_installation_knows_its_computer() {
 
 /// The runtime that an installation made joins the canvas on the computer where it began, also behind
 /// an address that does not say so. Catches a runtime that lands on this computer because its port is
-/// forwarded.
+/// forwarded, and one whose name is not kept, so that its card is called like its first program.
 #[test]
 fn an_installed_runtime_joins_its_computer() {
     let folder = TempFolder::new("computers-installed");
     project_choices::save_computers(&folder.path, &[named("builder.example", "Builder")])
         .expect("saved");
     let installed = |endpoint: &str| {
-        let payload = json!({ "computer": "builder.example", "endpoint": endpoint });
+        let payload = json!({
+            "computer": "builder.example", "endpoint": endpoint, "label": "Packing",
+        });
         answered(asked(&folder, "computer.installed", payload, &[]))
     };
     let reply = installed("tls://builder.example:9901");
     assert!(reply.ok);
     assert!(matches!(
         &reply.effects[..],
-        [HostEffect::WriteSetting { value, .. }, HostEffect::Select { .. }]
+        [HostEffect::WriteSetting { value, .. }, HostEffect::StoreLabel { endpoint, label }, HostEffect::Select { .. }]
             if *value == json!(["tls://builder.example:9901"])
+                && endpoint == "tls://builder.example:9901" && label == "Packing"
     ));
     assert_eq!(computers(&folder), [named("builder.example", "Builder")]);
 

@@ -39,7 +39,7 @@
           "kind": "list",
           "value": [],
           "options": [],
-          "help": "Which pin each input reads. 17 is GPIO17 on a Raspberry Pi.",
+          "help": "Which pin each input reads.",
           "list": {
             "item_title": "Input",
             "first_number": 1,
@@ -67,8 +67,8 @@
               {
                 "key": "line",
                 "label": "Pin",
-                "help": "Its number: 17 is GPIO17 on a Raspberry Pi.",
-                "kind": "number",
+                "help": "Its number: 17 is GPIO17 on a Raspberry Pi. On a chip its name, such as GPIO18.",
+                "kind": "text",
                 "required": true,
                 "options": [],
                 "placeholder": "17",
@@ -105,7 +105,7 @@
           "kind": "list",
           "value": [],
           "options": [],
-          "help": "Which pin each output switches. 27 is GPIO27 on a Raspberry Pi.",
+          "help": "Which pin each output switches.",
           "list": {
             "item_title": "Output",
             "first_number": 1,
@@ -133,8 +133,8 @@
               {
                 "key": "line",
                 "label": "Pin",
-                "help": "Its number: 17 is GPIO17 on a Raspberry Pi.",
-                "kind": "number",
+                "help": "Its number: 17 is GPIO17 on a Raspberry Pi. On a chip its name, such as GPIO18.",
+                "kind": "text",
                 "required": true,
                 "options": [],
                 "placeholder": "27",

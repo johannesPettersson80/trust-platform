@@ -269,7 +269,7 @@ const RUNTIME_PLACES: [Place; 28] = [
 ];
 
 /// The sections of the project itself.
-const PROJECT_PLACES: [Place; 12] = [
+const PROJECT_PLACES: [Place; 13] = [
     place(
         PROJECT,
         "Sources and libraries",
@@ -328,6 +328,13 @@ const PROJECT_PLACES: [Place; 12] = [
         "Those that you put on the canvas beside this one. The canvas adds and removes them for you.",
         ".trust-runtime/devices.toml",
         &["computers"],
+    ),
+    place(
+        "Runtimes and devices",
+        "Runtimes with this project",
+        "Those elsewhere that got its program, or a device, from here. The canvas adds them for you.",
+        ".trust-runtime/devices.toml",
+        &["runtimes"],
     ),
     place(
         "Runtimes and devices",

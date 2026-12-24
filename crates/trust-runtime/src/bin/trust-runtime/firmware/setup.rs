@@ -226,7 +226,7 @@ fn kept_token(wishes: &Wishes) -> String {
     } else {
         " Its name and its network stay as they were."
     };
-    format!("It asks for the control token that it had before.{changed}")
+    format!("It asks for the access token that it had before.{changed}")
 }
 
 #[cfg(test)]

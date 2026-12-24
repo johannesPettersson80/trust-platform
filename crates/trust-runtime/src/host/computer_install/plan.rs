@@ -467,6 +467,10 @@ pub fn remove_script(inventory: &Inventory, delete_projects: bool) -> String {
             script.push_str(&format!(
                 "systemctl disable --now trust-runtime@{runtime}.service || true\n"
             ));
+            // One that ended with a fault would stay in systemd's list of failed units.
+            script.push_str(&format!(
+                "systemctl reset-failed trust-runtime@{runtime}.service 2>/dev/null || true\n"
+            ));
         }
     }
     script.push_str(&format!("rm -f -- {UNIT_FILE}\nsystemctl daemon-reload\n"));

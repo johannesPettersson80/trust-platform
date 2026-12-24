@@ -31,6 +31,26 @@ pub fn is_project(folder: &Path) -> bool {
     PROJECT_FILES.iter().any(|name| folder.join(name).is_file())
 }
 
+/// The source that shows what `project` runs (specification 25 §5.12, `Open program`): the
+/// `main.st` of its `src` folder in any letter case, which every new project has, else the first
+/// source there by name.
+#[must_use]
+pub fn main_source(project: &Path) -> Option<PathBuf> {
+    let mut sources: Vec<PathBuf> = fs::read_dir(project.join("src"))
+        .ok()?
+        .flatten()
+        .map(|entry| entry.path())
+        .filter(|path| trust_syntax::source_kind::is_structured_text(path) && path.is_file())
+        .collect();
+    sources.sort();
+    let main = sources.iter().position(|path| {
+        path.file_name()
+            .is_some_and(|name| name.eq_ignore_ascii_case("main.st"))
+    });
+    let shown = main.unwrap_or_default();
+    (shown < sources.len()).then(|| sources.swap_remove(shown))
+}
+
 /// The runtime projects of `folder`, sorted: `folder` itself when it holds a `runtime.toml` file,
 /// and each direct subfolder that holds one. Deeper folders are not searched, and a folder that
 /// cannot be listed has no subfolder projects.
@@ -58,3 +78,7 @@ pub fn find_runtime_projects(folder: &Path) -> Vec<PathBuf> {
     projects.dedup();
     projects
 }
+
+#[cfg(test)]
+#[path = "workspace_projects_tests.rs"]
+mod tests;

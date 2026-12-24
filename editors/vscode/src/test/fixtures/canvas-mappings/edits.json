@@ -823,6 +823,16 @@
       }
     ],
     [
+      ".trust-runtime/devices.toml",
+      "[[runtimes]]\naddress='tcp://192.168.0.30:9901'\nresource='Line'\nprogram='a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1'\ndevices=['c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3']\n",
+      {
+        "runtimes.0.address": "tcp://192.168.0.31:9901",
+        "runtimes.0.resource": "Packing",
+        "runtimes.0.program": "b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2",
+        "runtimes.0.devices.0": "d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4"
+      }
+    ],
+    [
       "registry.toml",
       "[registry]\nversion=1\nvisibility='private'\nauth_token='synthetic-initial'\n",
       {
@@ -1395,6 +1405,14 @@
         "io.drivers.0.params.chip": "/dev/gpiochip4",
         "io.drivers.0.params.inputs.0.pin": "19",
         "io.drivers.0.params.outputs.0.pin": "22"
+      }
+    ],
+    [
+      "io.toml",
+      "[io]\n[[io.drivers]]\nname = \"gpio\"\nenabled = true # keep enabled\n[io.drivers.params]\ninputs = [{address = \"%IX0.0\", line = \"GPIO9\"}]\noutputs = [{address = \"%QX0.0\", line = \"GPIO18\"}]\n",
+      {
+        "io.drivers.0.params.inputs.0.line": "GPIO4",
+        "io.drivers.0.params.outputs.0.line": "19"
       }
     ],
     [

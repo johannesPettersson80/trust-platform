@@ -460,10 +460,11 @@ pub(crate) fn test(session: &Session, request: &ActRequest) -> ActReply {
             "comm.test",
             &json!({ "protocol": protocol, "params": params }),
         ),
-        Asker::Here(folder) => classify(Written {
-            answer: offline_comm_test_json(folder, &protocol, Value::Object(params)),
-            stored: false,
-        }),
+        Asker::Here(folder) => classify(Written::answered(offline_comm_test_json(
+            folder,
+            &protocol,
+            Value::Object(params),
+        ))),
     };
     match sent {
         Sent::Answered(Written { answer, .. }) => {
@@ -706,6 +707,7 @@ fn notice_of(
     };
     let change = Change::of(protocol).with_variables(written.changes_the_program());
     let (effect, next) = InUse::of(target.runtime).says(&change, written.stored);
+    let effect = write::with_the_note(effect, written.unnoted.as_deref());
     let mut notice = super::notice_line(Tone::Ok, pane, text, Some(effect));
     notice.actions.extend(next);
     notice.until_start = Some(target.runtime.id.clone());
@@ -734,10 +736,7 @@ fn send(request: &ActRequest, target: &Target<'_>, params: &Value) -> Sent {
 /// answer, as `send` reads one `comm.apply`.
 fn send_entry(request: &ActRequest, endpoint: &str, entry: &str, params: &Value) -> Sent {
     match write::send_control(request, endpoint, entry, params) {
-        Ok(answer) => classify(Written {
-            answer,
-            stored: false,
-        }),
+        Ok(answer) => classify(Written::answered(answer)),
         Err(message) => Sent::Refused(message),
     }
 }

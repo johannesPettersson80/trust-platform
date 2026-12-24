@@ -13,13 +13,15 @@ use alloc::string::String;
 use alloc::vec;
 use alloc::vec::Vec;
 
-use trust_runtime_core::deployment::{Configuration, GpioInput, GpioOutput};
+use trust_runtime_core::deployment::{Configuration, GpioInput, GpioOutput, IoDriver};
 use trust_runtime_core::error::RuntimeError;
 use trust_runtime_core::io_address::IoAddress;
+use trust_runtime_core::memory::IoArea;
 use trust_runtime_core::value::Value;
 
 use crate::io_drivers::{entry_bytes, EntryBytes, OnError};
 use crate::runner::{InTime, ProcessIo};
+use crate::simulation::leaves_the_image_alone;
 use crate::status::{IoDriverHealth, IoDriverStatus};
 
 /// One line's place in the flat process image and its `io.toml` inversion.
@@ -256,7 +258,7 @@ impl<P: GpioPins> ProcessIo for ProcessImage<P> {
 pub fn record_lines(config: &Configuration) -> (Vec<GpioInput>, Vec<GpioOutput>) {
     let mut inputs = Vec::new();
     let mut outputs = Vec::new();
-    for driver in config.io_drivers.iter().filter(|driver| driver.enabled) {
+    for driver in enabled_drivers(config) {
         if driver.name.as_str() == "gpio" {
             inputs.extend(driver.inputs.iter().cloned());
             outputs.extend(driver.outputs.iter().cloned());
@@ -276,34 +278,54 @@ pub struct DriverRequest<'a> {
 }
 
 /// The record's enabled drivers other than `gpio`, in `io.toml` order, for the chip to claim; a
-/// disabled driver is skipped.
+/// disabled driver is skipped, and so are `simulated` and `none`, which need no hardware
+/// (specification 11 §6.5).
 ///
 /// # Errors
 ///
 /// For a driver of a version-1 record, which carries no driver parameters, so that no driver but
 /// `gpio` can run from it (specification 34 §5.1.1, section 8): `the installed application uses the
-/// <name> driver: rebuild the project: its record holds no driver parameters`.
+/// <name> driver: rebuild the project: its record holds no driver parameters`; and for simulated I/O
+/// that makes inputs of its own: `the installed application uses the simulated driver in the mode
+/// <mode>, which a chip does not carry out`.
 pub fn record_drivers(config: &Configuration) -> Result<Vec<DriverRequest<'_>>, String> {
-    config
-        .io_drivers
-        .iter()
-        .filter(|driver| driver.enabled && driver.name.as_str() != "gpio")
-        .map(|driver| match &driver.params {
-            Some(params) => Ok(DriverRequest {
-                name: driver.name.as_str(),
-                params,
-            }),
-            None => Err(format!(
-                "the installed application uses the {} driver: rebuild the project: its record \
-                 holds no driver parameters",
-                driver.name
-            )),
-        })
-        .collect()
+    let mut requests = Vec::new();
+    for driver in enabled_drivers(config).filter(|driver| driver.name.as_str() != "gpio") {
+        let name = driver.name.as_str();
+        let Some(params) = &driver.params else {
+            return Err(format!(
+                "the installed application uses the {name} driver: rebuild the project: its record \
+                 holds no driver parameters"
+            ));
+        };
+        if !leaves_the_image_alone(name) {
+            requests.push(DriverRequest { name, params });
+        } else if let Some(mode) = sampled_mode(params) {
+            return Err(format!(
+                "the installed application uses the simulated driver in the mode {mode}, which a \
+                 chip does not carry out"
+            ));
+        }
+    }
+    Ok(requests)
+}
+
+/// The drivers of `config` that the runtime starts.
+fn enabled_drivers(config: &Configuration) -> impl Iterator<Item = &IoDriver> {
+    config.io_drivers.iter().filter(|driver| driver.enabled)
+}
+
+/// The mode of the simulated driver of `params` when it makes inputs of its own, `counter` or
+/// `random`; none for `static`, which it has without a mode (specification 11 §6.5).
+fn sampled_mode(params: &str) -> Option<String> {
+    let params: serde_json::Value = serde_json::from_str(params).ok()?;
+    let mode = params.get("mode")?.as_str()?.trim();
+    (mode != "static").then(|| mode.into())
 }
 
 /// The process-image bytes that the entries of the record's drivers other than `gpio` take
-/// (specification 34 §11.3), which an online change counts as wired as it counts the lines.
+/// (specification 34 §11.3), which an online change counts as wired as it counts the lines: every
+/// byte of both images with simulated I/O, which leaves them to the program.
 ///
 /// # Errors
 ///
@@ -314,6 +336,12 @@ pub fn record_entry_bytes(config: &Configuration) -> Result<Vec<EntryBytes>, Str
         if let Some(bytes) = entry_bytes(request.name, request.params) {
             entries.extend(bytes.map_err(|error| format!("{}: {error}", request.name))?);
         }
+    }
+    if enabled_drivers(config).any(|driver| leaves_the_image_alone(&driver.name)) {
+        entries.extend([IoArea::Input, IoArea::Output].map(|area| EntryBytes {
+            area,
+            bytes: 0..u32::MAX,
+        }));
     }
     Ok(entries)
 }
@@ -338,29 +366,29 @@ pub fn safe_value(config: &Configuration, address: &IoAddress) -> bool {
         .is_some_and(|entry| matches!(entry.value, Value::Bool(true)))
 }
 
-/// Reads the bit of the flat output image that `bit` drives.
+/// Reads the bit of the flat output image that `bit` drives. One past the image is off: no variable
+/// of the program uses it (specification 11 §6.5, "An address that the program does not use").
 fn read_bit(image: &[u8], bit: ImageBit) -> Result<bool, RuntimeError> {
     if bit.bit > 7 {
         return Err(invalid("gpio bit index must be between 0 and 7"));
     }
-    let Some(value) = image.get(bit.byte) else {
-        return Err(invalid("gpio output mapping outside the image"));
-    };
-    Ok(value & (1 << bit.bit) != 0)
+    Ok(image
+        .get(bit.byte)
+        .is_some_and(|value| value & (1 << bit.bit) != 0))
 }
 
-/// Writes `value` to the bit of the flat input image that `bit` fills.
+/// Writes `value` to the bit of the flat input image that `bit` fills. One past the image goes
+/// nowhere, as an output past it is off.
 fn write_bit(image: &mut [u8], bit: ImageBit, value: bool) -> Result<(), RuntimeError> {
     if bit.bit > 7 {
         return Err(invalid("gpio bit index must be between 0 and 7"));
     }
-    let Some(target) = image.get_mut(bit.byte) else {
-        return Err(invalid("gpio input mapping outside the image"));
-    };
-    if value {
-        *target |= 1 << bit.bit;
-    } else {
-        *target &= !(1 << bit.bit);
+    if let Some(target) = image.get_mut(bit.byte) {
+        if value {
+            *target |= 1 << bit.bit;
+        } else {
+            *target &= !(1 << bit.bit);
+        }
     }
     Ok(())
 }
@@ -371,13 +399,17 @@ fn invalid(message: &str) -> RuntimeError {
 }
 
 #[cfg(test)]
+#[path = "process_io_simulated_tests.rs"]
+mod simulated_tests;
+
+#[cfg(test)]
 mod tests {
     use alloc::rc::Rc;
     use alloc::vec;
     use core::cell::RefCell;
 
     use smol_str::SmolStr;
-    use trust_runtime_core::deployment::{Configuration, GpioInput, IoDriver};
+    use trust_runtime_core::deployment::{Configuration, GpioInput};
     use trust_runtime_core::io_address::IoAddress;
 
     use super::*;
@@ -736,6 +768,43 @@ mod tests {
         assert_eq!(*driven.borrow(), vec![Some(false)]);
     }
 
+    /// Specification 11 §6.5, "An address that the program does not use": the images of a new project
+    /// are empty, and a pin mapped past them is no fault. The input goes nowhere, the output at
+    /// `%QX5.0` is off, and an inverted one has the level that switches its load off. Catches a program
+    /// that a pin without a variable stops, an output that keeps its last level, and an inverted relay
+    /// that such a pin switches on.
+    #[test]
+    fn a_pin_that_the_program_does_not_use_is_off_and_no_fault() {
+        let bit = |byte: usize, invert: bool| ImageBit {
+            byte,
+            bit: 0,
+            invert,
+        };
+        let (pins, driven) = pins(vec![true], 2);
+        let mut image_of = ProcessImage::new(
+            pins,
+            vec![(0, bit(0, false))],
+            vec![(0, bit(5, false)), (1, bit(5, true))],
+        );
+        image_of
+            .read_inputs(&mut [])
+            .expect("an empty program needs no input");
+        for write in [&[][..], &[0xFF][..]] {
+            image_of
+                .write_outputs(write, &|| Ok(()))
+                .expect("an output without a variable is no fault");
+            assert_eq!(*driven.borrow(), vec![Some(false), Some(true)]);
+        }
+        image_of
+            .write_safe_outputs(&[])
+            .expect("such an output takes its safe state");
+        assert_eq!(*driven.borrow(), vec![Some(false), Some(true)]);
+        // A program whose image reaches the pin has it.
+        let mut image = [0xAA];
+        image_of.read_inputs(&mut image).expect("the input is read");
+        assert_eq!(image, [0xAB]);
+    }
+
     /// STATE-04: a safe write attempts every output even when one image bit cannot be read, and reports
     /// the first failure. Catches a write that stops at the unreadable line, which would leave the last
     /// output undriven, and one that reports the last failure instead of the first.
@@ -757,8 +826,8 @@ mod tests {
                 (
                     1,
                     ImageBit {
-                        byte: 5,
-                        bit: 0,
+                        byte: 0,
+                        bit: 8,
                         invert: false,
                     },
                 ),
@@ -781,7 +850,7 @@ mod tests {
         let message = refusal_of(result);
         assert_eq!(
             message.as_str(),
-            "gpio output mapping outside the image",
+            "gpio bit index must be between 0 and 7",
             "the first failure is the unreadable bit's refusal"
         );
     }

@@ -180,9 +180,10 @@ impl IoDriverRegistry {
     }
 
     /// Checks `params` by the rules of the driver `driver` as [`IoDriverRegistry::validate`] does,
-    /// but opens no file that they name, as a chip reads them: the runtime reads an MQTT driver's
-    /// TLS files where it runs, which may be another computer (specification 11, I/O configuration
-    /// routes; specification 32 §3). Every other driver's check opens nothing.
+    /// but for a runtime that may be another computer or a chip: it opens no file that they name,
+    /// because the runtime reads an MQTT driver's TLS files where it runs (specification 11, I/O
+    /// configuration routes; specification 32 §3), and it takes the name of a chip's pin for a line
+    /// of `gpio` (specification 11 §6.5). Every other driver's check opens nothing.
     ///
     /// # Errors
     ///
@@ -201,10 +202,10 @@ impl IoDriverRegistry {
             .ok_or_else(|| {
                 RuntimeError::InvalidConfig(format!("unsupported io.driver '{driver}'").into())
             })?;
-        if entry.canonical == "mqtt" {
-            MqttIoDriver::read_params(params).map(drop)
-        } else {
-            (entry.validate)(params)
+        match entry.canonical.as_str() {
+            "mqtt" => MqttIoDriver::read_params(params).map(drop),
+            "gpio" => GpioDriver::check_text(params),
+            _ => (entry.validate)(params),
         }
     }
 
@@ -477,13 +478,21 @@ pub fn driver_runs_on(name: &str, system: &str) -> bool {
 }
 
 /// Whether the truST of a chip has the driver `name`, which can be the name of its protocol
-/// (specification 34 TARGET-01 and Appendix D.2): the board's own lines, a CAN bus, and what goes over
-/// its network to a Modbus TCP device or an MQTT broker.
+/// (specification 34 TARGET-01 and Appendix D.2): the board's own lines, a CAN bus, what goes over
+/// its network to a Modbus TCP device or an MQTT broker, and simulated I/O.
 #[must_use]
 pub fn driver_on_a_chip(name: &str) -> bool {
     matches!(
         name,
-        "gpio" | "analog" | "pwm" | "counter" | "can" | "modbus-tcp" | "modbus_tcp" | "mqtt"
+        "gpio"
+            | "analog"
+            | "pwm"
+            | "counter"
+            | "can"
+            | "modbus-tcp"
+            | "modbus_tcp"
+            | "mqtt"
+            | "simulated"
     )
 }
 
@@ -766,8 +775,9 @@ mod tests {
         }
     }
 
-    /// Specification 34 Appendix D.2: what the firmware of a chip carries out. Catches a form that sends a
-    /// user with a chip away from a Modbus device, and one that offers an EtherCAT bus at a chip.
+    /// Specification 34 TARGET-01 and Appendix D.2: what the firmware of a chip carries out. Catches a form
+    /// that sends a user with a chip away from a Modbus device, or from the simulated I/O that every new
+    /// project has there, and one that offers an EtherCAT bus at a chip.
     #[test]
     fn a_chip_has_its_own_lines_and_what_goes_over_its_network() {
         for driver in [
@@ -778,10 +788,11 @@ mod tests {
             "can",
             "modbus_tcp",
             "mqtt",
+            "simulated",
         ] {
             assert!(driver_on_a_chip(driver), "{driver}");
         }
-        for driver in ["ethercat", "simulated", "loopback", "s7", "opcua_client"] {
+        for driver in ["ethercat", "loopback", "s7", "opcua_client"] {
             assert!(!driver_on_a_chip(driver), "{driver}");
         }
     }

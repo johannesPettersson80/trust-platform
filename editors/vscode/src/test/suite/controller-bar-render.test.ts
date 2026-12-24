@@ -398,7 +398,7 @@ suite("The sidebar's controller bar (spec 25 section 6.1)", () => {
     // Catches an outcome shown beside an attention line that it makes stale, a failure shown as a success, and a Simulator
     // offered a Connect.
     page.show({
-      bar: { ...STOPPED, next: "Debugging is disabled on this runtime." },
+      bar: { ...STOPPED, next: "Debugging is turned off on this runtime. Turn on Allow debugging in its settings." },
       message: { text: "The runtime refused the request: role viewer.", failed: true },
     });
     assert.strictEqual(text(page, "controlMessage"), "The runtime refused the request: role viewer.");

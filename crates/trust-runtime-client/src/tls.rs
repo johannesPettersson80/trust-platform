@@ -131,6 +131,16 @@ fn provider() -> Arc<CryptoProvider> {
         .clone()
 }
 
+/// 32 bytes of the crypto provider's secure random source as 64 lowercase hexadecimal digits.
+pub(crate) fn random_hex() -> std::io::Result<String> {
+    let mut bytes = [0; 32];
+    provider()
+        .secure_random
+        .fill(&mut bytes)
+        .map_err(|_| std::io::Error::other("the operating system gives no random bytes"))?;
+    Ok(crate::trace::hex(&bytes))
+}
+
 /// The certificates that this computer trusts, read once: the system's store on Windows and macOS,
 /// and on Linux the files that OpenSSL reads, or those that `SSL_CERT_FILE` and `SSL_CERT_DIR`
 /// name. A certificate that rustls cannot read is left out, and a store that cannot be read gives

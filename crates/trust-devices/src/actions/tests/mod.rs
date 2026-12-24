@@ -6,6 +6,7 @@ mod computers;
 mod config;
 mod connection_test;
 mod diagnose;
+mod elsewhere;
 mod identify;
 mod identity;
 mod live_add;

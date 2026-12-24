@@ -22,6 +22,7 @@ import { OnlineStatusReport, runtimeLifecycleService } from "../../runtimeLifecy
 import { getSelectedRuntimeId, setSelectedRuntimeId } from "../../selectedRuntime";
 import { selectRunTarget } from "../../runTargetSelection";
 import { SIMULATOR_RUNTIME_ID } from "../../trustHomeModel";
+import { findProjectManifest } from "../../workspaceProject";
 import { actionOf, DevicesPage } from "./devices-page";
 
 const { JSDOM } = require("jsdom") as {
@@ -792,8 +793,8 @@ suite("Connect and the run target (spec 25 section 5.1)", function () {
     const connected = await waitFor("the bar connected to the project's runtime", () =>
       sidebar.states().reverse().find((state) => state.selectedId === PROJECT_ID && state.bar?.session?.id === "disconnect"));
     assert.strictEqual(connected.bar?.state, "Running");
-    assert.strictEqual(connected.bar?.debug.reason, "Debugging is disabled on this runtime.");
-    assert.strictEqual(connected.bar?.next, "Debugging is disabled on this runtime.");
+    assert.strictEqual(connected.bar?.debug.reason, "Debugging is turned off on this runtime. Turn on Allow debugging in its settings.");
+    assert.strictEqual(connected.bar?.next, "Debugging is turned off on this runtime. Turn on Allow debugging in its settings.");
     assert.strictEqual(runtimeLifecycleService.getStructuredTextSession(), undefined, "Connect attaches no debug session");
     assert.ok(fake.requests.includes("status"), "Connect asks the runtime's status with the token trust-runtime reports");
     assert.strictEqual(
@@ -1342,7 +1343,7 @@ suite("Connect and the run target (spec 25 section 5.1)", function () {
 
     // Devices & Connections says at its Debug button why the runtime gives no debug session.
     const debug = actionOf(await canvas.runtime(fake.hostPort, (runtime) => runtime.state.word === "Running"), "debug");
-    assert.deepStrictEqual([debug.enabled, debug.reason], [false, "Debugging is disabled on this runtime."]);
+    assert.deepStrictEqual([debug.enabled, debug.reason], [false, "Debugging is turned off on this runtime. Turn on Allow debugging in its settings."]);
   });
 
   test("the bar's Disconnect clears the rows Live Values read over the window's connection", async () => {
@@ -1499,5 +1500,50 @@ suite("Connect and the run target (spec 25 section 5.1)", function () {
       { cwd: first.fsPath, runtimeRoot: first.fsPath },
       "the session starts in the folder the caller named",
     );
+
+    // §5.2: the project of a runtime of this computer lies inside the open one. Catches a session in the open project's
+    // folder, whose breakpoints and values belong to another program than the runtime's.
+    const inside = vscode.Uri.joinPath(first, "Packing");
+    const own = await runtimeLifecycleService.attachRemote(debugging.endpoint, "Packing", inside);
+    assert.strictEqual(own.ok, false, "the cancelled session does not attach");
+    assert.deepStrictEqual(started[2], { cwd: inside.fsPath, runtimeRoot: inside.fsPath }, "the runtime's own project");
+  });
+
+  test("the side panel builds a runtime of this computer from its own project", async () => {
+    // Specification 25 §5.2: `fleet runtime add` gives it a project of its own in a folder of the open one. Catches an
+    // Online Change that sends the program of the open project, or of the active editor, to the runtime Packing.
+    const own = path.join(folder.uri.fsPath, "Packing");
+    const fleet = path.join(folder.uri.fsPath, "fleet.toml");
+    const settings = path.join(folder.uri.fsPath, "runtime.toml");
+    assert.ok(!fs.existsSync(own) && !fs.existsSync(fleet), "the workspace has no runtimes of its own yet");
+    cleanups.push(() => {
+      fs.rmSync(own, { recursive: true, force: true });
+      fs.rmSync(fleet, { force: true });
+    });
+    fs.mkdirSync(own);
+    fs.writeFileSync(path.join(own, "runtime.toml"), fs.readFileSync(settings, "utf8"));
+    const listed = { name: "Packing", path: "Packing", control_endpoint: fake.endpoint, web_port: 18991 };
+    const entries = Object.entries(listed).map(([key, value]) => `${key} = ${JSON.stringify(value)}`);
+    fs.writeFileSync(fleet, ["[[runtime]]", ...entries, ""].join("\n"));
+
+    await setSelectedRuntimeId("Packing");
+    await controllerModel.refresh();
+    const beside = controllerModel.current();
+    assert.strictEqual(beside?.target.owner, "managed", JSON.stringify(beside?.target));
+    assert.strictEqual(beside.target.folder, own, "the side panel builds the runtime's project");
+    assert.strictEqual(beside.target.project, "Packing", "and names it in its questions");
+
+    const chosen = await controllerModel.viewAt({ project: folder.uri.fsPath, endpoint: fake.endpoint });
+    assert.strictEqual(chosen?.target.folder, own, "a control of the canvas does the same");
+  });
+
+  test("the open project's manifest is found before that of a runtime inside it", async () => {
+    // Specification 25 §6.2: whether a project is open, and whether its manifest can be read, is asked of the open
+    // folder. Catches a side panel that says that the project cannot be read, because that of a runtime cannot.
+    const own = path.join(folder.uri.fsPath, "Aaa");
+    cleanups.push(() => fs.rmSync(own, { recursive: true, force: true }));
+    fs.mkdirSync(own);
+    fs.writeFileSync(path.join(own, "trust-lsp.toml"), "[project\n");
+    assert.strictEqual((await findProjectManifest())?.fsPath, path.join(folder.uri.fsPath, "trust-lsp.toml"));
   });
 });

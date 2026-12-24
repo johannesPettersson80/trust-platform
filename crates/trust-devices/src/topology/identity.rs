@@ -55,12 +55,14 @@ pub(super) fn connection_key(id: &str) -> Option<String> {
     if part(&parts, 0) != Some("endpoint") {
         return None;
     }
-    let runtime = part(&parts, 3)?;
-    part(&parts, 4)?
-        .strip_prefix("endpoint:")?
+    key_in(part(&parts, 4)?, part(&parts, 3)?).map(str::to_owned)
+}
+
+/// The key (see [`connection_key`]) in the raw endpoint ID `raw` of the runtime `runtime`.
+fn key_in<'a>(raw: &'a str, runtime: &str) -> Option<&'a str> {
+    raw.strip_prefix("endpoint:")?
         .strip_prefix(runtime)?
         .strip_prefix(':')
-        .map(str::to_owned)
 }
 
 /// The key (see [`connection_key`]) of a connection of `protocol` in the raw endpoint ID `raw`,
@@ -317,9 +319,36 @@ pub(crate) fn settle(topology: &mut Topology, key: impl Fn(&Runtime) -> Option<S
         let id = owner.runtime_id();
         settled.insert(std::mem::replace(&mut runtime.id, id.clone()), id);
     }
+    follow(topology, &settled);
+}
+
+/// Calls the runtime that the project's `files` configure `id`, the identity of the runtime that they are
+/// for, and its connections as that one calls its own. Whatever each of the two calls the runtime, a
+/// connection that both hold is the same item then.
+pub(super) fn rename_own_runtime(files: &mut Topology, id: &str) {
+    let Some(own) = files.own_runtime_mut() else {
+        return;
+    };
+    let (before, now) = (raw_runtime_id(&own.id), raw_runtime_id(id));
+    let mut renamed = BTreeMap::new();
+    for endpoint in &mut own.endpoints {
+        let raw = raw_part(&endpoint.id, "endpoint", 4);
+        if let Some(key) = key_in(&raw, &before) {
+            let id = format!("endpoint:{now}:{key}");
+            renamed.insert(std::mem::replace(&mut endpoint.id, id.clone()), id);
+        }
+    }
+    let id = id.to_owned();
+    renamed.insert(std::mem::replace(&mut own.id, id.clone()), id);
+    follow(files, &renamed);
+}
+
+/// Names the items that `renamed` holds by their earlier identities by their new ones wherever `topology`
+/// refers to them.
+fn follow(topology: &mut Topology, renamed: &BTreeMap<String, String>) {
     let rename = |id: &mut String| {
-        if let Some(settled) = settled.get(id) {
-            id.clone_from(settled);
+        if let Some(new) = renamed.get(id) {
+            id.clone_from(new);
         }
     };
     for link in &mut topology.links {

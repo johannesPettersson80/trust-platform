@@ -13,6 +13,7 @@ use crate::fake_runtime::{FakeRuntime, Reply, Script};
 use crate::panes::forms::DeviceAt;
 use crate::request::{ActOp, ActRequest, HostFacts};
 use crate::session::Sessions;
+use crate::test_project::TempFolder;
 use crate::view::types::{ActReply, FieldError, HostEffect, ItemId, Op, Refresh, SettingTarget};
 
 /// The `trust-runtime` executable that the requests name.
@@ -408,9 +409,9 @@ fn a_created_runtime_is_shown_and_offers_its_start() {
     assert_eq!(notice.pane, format!("inspector:{item}"));
     assert_eq!(
         notice.text,
-        "The runtime cell is ready. Start it to run your program on it."
+        "The runtime cell is ready, with a small program of its own."
     );
-    assert!(notice.actions.is_empty(), "its card offers the start");
+    assert!(notice.actions.is_empty(), "there is nothing to open yet");
 
     let refused = act_with(
         session,
@@ -747,5 +748,42 @@ fn results_are_addressed_to_the_pane_that_started_them() {
             .as_ref()
             .map(|notice| notice.pane.as_str()),
         Some("inspector:trust-fleet-v1:cell")
+    );
+}
+
+/// Specification 25 §5.2: the message of a new runtime leads to the program that it will run, which is not the one
+/// that the user has open. Catches a message without that way, and one that opens the open project's program.
+#[test]
+fn a_created_runtime_leads_to_its_own_program() {
+    let project = TempFolder::new("own-program");
+    project.write("src/main.st", "PROGRAM Main\nEND_PROGRAM\n");
+    let own = project.write("Packing/src/main.st", "PROGRAM Main\nEND_PROGRAM\n");
+    let mut panel = Sessions::default();
+    let session = panel.session("dc-test", Instant::now());
+    let mut create = request(
+        "runtime.add",
+        json!({ "form": "runtime.add", "where": "here" }),
+    );
+    create.values.insert("name".to_owned(), json!("Packing"));
+    create.project = Some(project.path.clone());
+    create.host.runtime_executable = Some(PathBuf::from(TRUST_RUNTIME));
+    let fleet = FakeFleet {
+        answer: Ok(json!({ "name": "Packing", "path": "Packing" })),
+    };
+    let notice = act_with(session, &create, &fleet)
+        .notice
+        .expect("a message");
+    let [open] = notice.actions.as_slice() else {
+        panic!("one way on: {:?}", notice.actions);
+    };
+    assert_eq!(open.label, "Open program");
+    assert_eq!(
+        open.op,
+        Op::Host {
+            effect: HostEffect::OpenDocument {
+                path: own.display().to_string(),
+                line: None,
+            }
+        }
     );
 }

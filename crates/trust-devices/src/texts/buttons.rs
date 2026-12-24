@@ -44,6 +44,7 @@ pub const ONLINE_CHANGE: &str = "Online Change";
 pub const OPEN_FILE: &str = "Open file";
 pub const OPEN_FOLDER: &str = "Open folder";
 pub const OPEN_GUIDE: &str = "Open the guide";
+pub const OPEN_PROGRAM: &str = "Open program";
 pub const OPTIONS: &str = "Options";
 pub const READ: &str = "Read";
 pub const READ_AGAIN: &str = "Read again";
@@ -123,6 +124,7 @@ pub const ALL: &[&str] = &[
     OPEN_FILE,
     OPEN_FOLDER,
     OPEN_GUIDE,
+    OPEN_PROGRAM,
     OPTIONS,
     READ,
     READ_AGAIN,

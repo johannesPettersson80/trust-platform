@@ -613,6 +613,34 @@ pub(super) const GROUPS: &[Group] = &[
     ),
     group(
         DEVICES,
+        "runtimes",
+        &[
+            row(
+                "",
+                "Runtimes with this project",
+                "Those elsewhere that this project is for. The devices that you add to one go into this project.",
+            ),
+            row("*.address", "Address", "Where the canvas reaches it."),
+            more(
+                "*.resource",
+                "Name of its program",
+                "What the program that it got from here calls its resource.",
+            ),
+            more(
+                "*.program",
+                "Checksum of its program",
+                "The SHA-256 of that program. It shows whether the runtime still has it.",
+            ),
+            more(
+                "*.devices",
+                "Devices that came along",
+                "A checksum of each device that the last download brought. It shows what a chip runs with, which \
+                 does not say it itself.",
+            ),
+        ],
+    ),
+    group(
+        DEVICES,
         "discover",
         &[
             row(

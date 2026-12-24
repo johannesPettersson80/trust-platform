@@ -235,6 +235,118 @@ suite("Devices & Connections page", function () {
     assert.ok(!page.words(".side").includes("It still runs."), "nothing says that it still runs");
   });
 
+  test("what came of an action is said with the picture after it, and nothing else can be pressed until then", async () => {
+    // Catches `Downloaded. Start runs it.` beside the state from before, whose `Start` the runtime then refuses, and a
+    // `Start` that stands there again although it was pressed.
+    const start: Action = {
+      id: "program_start",
+      label: "Start",
+      emphasis: "primary",
+      enabled: true,
+      op: { kind: "rust", action: "runtime.program.start", payload: { expected: "the first program" } },
+    };
+    const drawn = (expected: string, word: string) => {
+      const view = goldenView("three_runtimes_on_two_computers_with_a_chip");
+      const node = runtimesOf(view).find(({ name }) => name === "Conveyor node")!;
+      const next = { ...start, op: { ...start.op, payload: { expected } } } as Action;
+      node.state = { ...node.state, word };
+      node.next = next;
+      node.inspector.primary = [next, ...node.inspector.primary.slice(1)];
+      return { view, node };
+    };
+    const { view, node } = drawn("the first program", "Stopped");
+    const answers: ((reply: Body) => void)[] = [];
+    await open(view, () => new Promise<Body>((resolve) => answers.push(resolve)));
+    await page.select(node.id, node.inspector.title);
+    const card = () => page.button("Start Conveyor node");
+    const transfer = () => page.one('.side .button[data-action="transfer"]');
+    const turns = (button: any) => button.getAttribute("aria-busy") === "true";
+    const looks = async () => new Promise((resolve) => setTimeout(resolve, 60));
+
+    page.settled = false;
+    page.click(transfer());
+    await page.until("the download", () => answers.length === 1);
+    answers[0]({ text: "Downloaded. Start runs it." });
+    await looks();
+    assert.ok(turns(transfer()), "it turns while the canvas still shows the state from before");
+    assert.ok(!page.words("body").includes("Downloaded."), page.words(".side"));
+    assert.strictEqual(card().getAttribute("aria-disabled"), "true");
+    page.click(card());
+    await looks();
+    assert.strictEqual(answers.length, 1, "a Start of the state from before asks nothing");
+
+    page.settle(drawn("the second program", "Stopped").view);
+    const free = () => card().getAttribute("aria-disabled") === "false";
+    await page.until("the result", () => page.words(".side").includes("Downloaded. Start runs it.") && free());
+    assert.ok(!turns(transfer()));
+    page.settled = false;
+    page.click(card());
+    await page.until("the start", () => answers.length === 2);
+    assert.deepStrictEqual(page.asked.at(-1)?.body.op.payload, { expected: "the second program" });
+    answers[1]({ ok: true, effects: [], refresh: "now" });
+    await looks();
+    assert.ok(turns(card()), "Start does not stand there again before the canvas shows what came of it");
+    page.settle(drawn("the second program", "Running").view);
+    await page.until("the running program", () => free() && wordsOf(card().closest(".card.plc")).includes("Running"));
+
+    // A slow action answers twice: that it runs on, and later, with a view from before, what came of it.
+    page.settled = false;
+    page.click(card());
+    await page.until("the slow start", () => answers.length === 3);
+    const pane = `inspector:${node.id}`;
+    answers[2]({ ok: true, effects: [], refresh: "none", pending: { operation: "op-1", pane, text: "" } });
+    const notice = { pane, tone: "error", text: "The runtime did not stop in time.", field_errors: [], actions: [] };
+    page.done.push({ operation: "op-1", effects: [], close_pane: false, refresh: "now", notice });
+    page.send({ type: "refresh" });
+    await page.until("the look that brings the result", () => page.done.length === 0);
+    await looks();
+    assert.ok(turns(card()) && !page.words("body").includes(notice.text), page.words(".side"));
+    page.settle(drawn("the second program", "Fault").view);
+    await page.until("its result", () => page.words(".side").includes(notice.text) && !turns(card()));
+  });
+
+  test("Live Values turns only where it connects VS Code first", async () => {
+    // Catches Live Values that connected, beside `Not connected` and buttons for a runtime without a connection; and
+    // one that opens nothing but its window and turns all the same.
+    const connects = goldenView("three_runtimes_on_two_computers_with_a_chip");
+    const opens = goldenView("computers_of_the_user");
+    for (const [view, turns] of [[connects, true], [opens, false]] as const) {
+      const live = (node: any) => node.inspector.primary.find(({ id, enabled }: Action) => id === "live_values" && enabled);
+      const node = runtimesOf(view).find((runtime) => live(runtime) !== undefined)!;
+      assert.strictEqual(live(node).op.effect.connect !== undefined, turns);
+      await open(view, () => ({}));
+      await page.select(node.id, node.inspector.title);
+      const button = () => page.one('.side .button[data-action="live_values"]');
+      page.settled = false;
+      page.click(button());
+      await page.until("the effect", () => page.asked.some(({ command }) => command === "effect"));
+      await new Promise((resolve) => setTimeout(resolve, 60));
+      assert.strictEqual(button().getAttribute("aria-busy") === "true", turns);
+      page.settle(view);
+      await page.until("the canvas after it", () => button().getAttribute("aria-busy") !== "true");
+    }
+  });
+
+  test("every entry under More has a symbol before its words", async () => {
+    // Catches the entry whose words stand further left than all others, because nobody gave its action a symbol.
+    const entries = new Map<string, Action>();
+    const collect = (value: unknown): void => {
+      if (typeof value !== "object" || value === null) return;
+      for (const action of (value as Partial<Inspector>).secondary ?? []) entries.set(action.id, action);
+      for (const inner of Object.values(value)) collect(inner);
+    };
+    for (const name of goldenNames("devices_view")) collect(goldenView(name));
+    assert.ok(entries.has("open_program") && entries.has("control_studio"), [...entries.keys()].join());
+    const view = goldenView("simulator_running_with_connections");
+    const [runtime] = runtimesOf(view);
+    runtime.inspector.secondary = [...entries.values()];
+    await open(view);
+    await page.select(runtime.id, runtime.inspector.title);
+    const drawn = page.all(".side .more-entry");
+    assert.strictEqual(drawn.length, entries.size);
+    assert.deepStrictEqual(drawn.filter((entry) => entry.querySelector("svg") === null).map(wordsOf), []);
+  });
+
   test("a button that turns several devices off says what becomes of them", async () => {
     // Catches `Turn off all` with the sentence of a single device beside it.
     const view = goldenView("simulator_running_with_connections");

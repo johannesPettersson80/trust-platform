@@ -8,7 +8,8 @@ import { projectRequest } from "./projectRequest";
 
 const DEBUG_TYPE = "structured-text";
 
-/** What the language server is told of an attach session: its identity, its workspace folder and its endpoint. */
+/** What the language server is told of an attach session: its identity, the folder of the runtime's project, which is
+ * its runtime root, else its workspace folder, and its endpoint. */
 export interface AttachedRuntimeNote {
   readonly session: string;
   readonly folder: string | null;
@@ -23,7 +24,8 @@ export function attachedRuntimeOf(session: Session): AttachedRuntimeNote | undef
   if (session.type !== DEBUG_TYPE || configuration?.request !== "attach" || typeof configuration.endpoint !== "string") {
     return undefined;
   }
-  return { session: session.id, folder: session.workspaceFolder?.uri.fsPath ?? null, endpoint: configuration.endpoint };
+  const root = typeof configuration.runtimeRoot === "string" ? configuration.runtimeRoot : undefined;
+  return { session: session.id, folder: root || (session.workspaceFolder?.uri.fsPath ?? null), endpoint: configuration.endpoint };
 }
 
 /** Sends the note of a starting attach session. */

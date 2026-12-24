@@ -185,6 +185,48 @@ fn a_terminal_and_a_pin_are_called_as_in_the_panel() {
     }
 }
 
+/// Specification 11 §6.5: a computer numbers its lines, a chip names its pins, and a check of the project's file
+/// takes both. Catches a chip whose pins nobody can change on the canvas, any save in its project that is refused
+/// because of them, and a number that is written as text, which a computer refuses.
+#[test]
+fn a_pin_is_a_number_on_a_computer_and_a_name_on_a_chip() {
+    let project = Project::with(
+        "io.toml",
+        "[[io.drivers]]\nname = 'gpio'\n[io.drivers.params]\n\
+         inputs = [{ address = '%IX0.0', line = 'GPIO9', invert = true }]\n\
+         outputs = [{ address = '%QX0.0', line = 'GPIO18' }]\n",
+    );
+    let device = device("gpio");
+    let shown = project.open(&device);
+    let (input, output) = (
+        "io.drivers.0.params.inputs.0.line",
+        "io.drivers.0.params.outputs.0.line",
+    );
+    assert_eq!(setting(&shown, input)["value"], "GPIO9");
+    assert_eq!(
+        row(&shown, "io.drivers.0.params.outputs.0"),
+        ("%QX0.0", "pin GPIO18")
+    );
+    for (typed, kept) in [
+        ("GPIO19", toml::Value::from("GPIO19")),
+        ("27", toml::Value::from(27)),
+        (" PD12 ", toml::Value::from("PD12")),
+    ] {
+        let shown = project.open(&device);
+        let saved = project.change(
+            &device,
+            "save",
+            &shown,
+            &[("io.toml", output, "set", typed)],
+        );
+        assert_eq!(saved["saved"], true, "{typed}: {saved}");
+        let file: toml::Table = project.read("io.toml").parse().expect("a file");
+        let params = &file["io"]["drivers"][0]["params"];
+        assert_eq!(params["outputs"][0]["line"], kept, "{typed}");
+        assert_eq!(params["inputs"][0]["line"].as_str(), Some("GPIO9"));
+    }
+}
+
 /// A password is never shown, and a user name is no password. Catches a `User name` drawn as dots, which nobody can
 /// check. The type of a variable reads as the program writes it.
 #[test]

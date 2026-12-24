@@ -8,9 +8,16 @@ export interface WorkspaceProjectState {
   readonly issue?: string;
 }
 
-/** The manifest of a truST project in this window, whether or not it can be read. */
+/** The manifest of a truST project in this window, whether or not it can be read: that of an open folder itself before
+ * one below it, such as that of a runtime of this computer, which has a project of its own there. */
 export async function findProjectManifest(): Promise<vscode.Uri | undefined> {
-  return (await vscode.workspace.findFiles("**/trust-lsp.toml", "**/node_modules/**", 1))[0];
+  const found = async (pattern: vscode.GlobPattern): Promise<vscode.Uri | undefined> =>
+    (await vscode.workspace.findFiles(pattern, "**/node_modules/**", 1))[0];
+  for (const folder of vscode.workspace.workspaceFolders ?? []) {
+    const own = await found(new vscode.RelativePattern(folder, "trust-lsp.toml"));
+    if (own) return own;
+  }
+  return found("**/trust-lsp.toml");
 }
 
 // "Project open" = a workspace folder is open AND it has a readable truST project manifest. Keep

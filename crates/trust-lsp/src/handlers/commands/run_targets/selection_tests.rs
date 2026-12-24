@@ -911,10 +911,17 @@ fn stop_without_a_session() {
 /// whose session alone is the extension's (which the bar would Connect instead of Start), a
 /// managed runtime read at no endpoint, the project's runtime read at the settings' endpoint
 /// instead of the one trust-runtime reports for it, a bar that offers Connect for a runtime known
-/// not to answer (§5.1), and a Simulator's failed start that the bar cannot show.
+/// not to answer (§5.1), a Simulator's failed start that the bar cannot show, and a runtime of this
+/// computer that is built from the open project instead of the folder of its own (§5.2).
 #[test]
 fn the_selected_target_names_what_the_controller_bar_reads() {
-    let managed = json!([{ "name": "cell1", "controlEndpoint": " tcp://127.0.0.1:9910 ", "state": "running" }]);
+    let managed = json!([
+        { "name": "cell1", "controlEndpoint": " tcp://127.0.0.1:9910 ", "state": "running" },
+        {
+            "name": "cell2", "controlEndpoint": "tcp://127.0.0.1:9911", "state": "running",
+            "projectPath": "/line/cell2",
+        },
+    ]);
     let controller = |snapshot: Value, selected: &str| {
         select(json!({
             "action": "selection",
@@ -955,6 +962,13 @@ fn the_selected_target_names_what_the_controller_bar_reads() {
     assert_eq!(
         controller(snapshot("simulate", "stopped", ""), "cell1"),
         json!({ "owner": "managed", "endpoint": "tcp://127.0.0.1:9910", "process": "running" })
+    );
+    assert_eq!(
+        controller(snapshot("simulate", "stopped", ""), "cell2"),
+        json!({
+            "owner": "managed", "endpoint": "tcp://127.0.0.1:9911", "process": "running",
+            "folder": "/line/cell2",
+        })
     );
     assert_eq!(
         controller(

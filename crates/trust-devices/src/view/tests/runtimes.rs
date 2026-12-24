@@ -947,10 +947,10 @@ fn a_status_answer_without_a_program_state_proves_nothing() {
     assert_eq!(line.next, None);
 }
 
-/// Specification 25 §5.1 and §5.6: the project's run target that does not answer keeps its place, its
-/// devices and its name from the project, says why it cannot be used, and the Simulator stands beside
-/// it, so that there is always a way back. Catches a run target that disappears, one that reads
-/// `Stopped`, and a project that can run nowhere once its PLC is off.
+/// Specification 25 §5.1 and §5.6: the project's run target that does not answer keeps its place and the
+/// devices of the project, says why it cannot be used, and the Simulator stands beside it, so that there is
+/// always a way back. Catches a run target that disappears, one that reads `Stopped`, and a project that can
+/// run nowhere once its PLC is off.
 #[test]
 fn a_run_target_that_does_not_answer_stays_with_the_simulator_beside_it() {
     for (target, word) in [
@@ -975,9 +975,9 @@ fn a_run_target_that_does_not_answer_stays_with_the_simulator_beside_it() {
             None,
             NOW_MS,
         );
-        let resource = runtime_named(&view, "RESOURCE");
-        assert_eq!(resource.state.word, word);
-        assert_eq!(resource.connections.len(), 1, "{word}: its device stays");
+        let target = runtime_named(&view, "Runtime");
+        assert_eq!(target.state.word, word);
+        assert_eq!(target.connections.len(), 1, "{word}: its device stays");
         let simulator = runtime_named(&view, "Simulator");
         assert_eq!(simulator.state.word, "Stopped", "{word}");
         assert!(
@@ -1014,6 +1014,24 @@ fn a_running_runtime_shows_its_cycle_and_how_long_it_runs() {
             ("Up for", "6 h 14 min", Some("No faults")),
         ]
     );
+}
+
+/// Specification 25 §5.12: how long a program is up stands with its faults. A runtime counts none before the
+/// first cycle. Catches `No faults` beside the state `Fault`, of a program whose start failed.
+#[test]
+fn a_program_that_stands_in_fault_has_one() {
+    let said = |state: &str, faults: u64| {
+        let mut answer = keeps_control(status(state, "admin"));
+        answer["metrics"]["faults"] = json!(faults);
+        let view = remote(answer, host(RunMode::Online, ""));
+        let tiles = &runtime_named(&view, "cell").inspector.tiles;
+        let up_for = tiles.iter().find(|tile| tile.label == "Up for").unwrap();
+        up_for.note.clone().unwrap()
+    };
+    assert_eq!(said("faulted", 0), "1 fault");
+    assert_eq!(said("faulted", 3), "3 faults");
+    assert_eq!(said("running", 0), "No faults");
+    assert_eq!(said("running", 1), "1 fault");
 }
 
 /// A runtime that keeps its control connection answers while its program is stopped. Catches a stopped

@@ -364,6 +364,19 @@ fn a_faulted_program_names_its_fault() {
         bar.next.as_deref(),
         Some("The program faulted: division by zero. Stop it, or restart it.")
     );
+    // A chip whose program could not start: the reason, without the words that a runtime puts around it.
+    answer["fault"] = json!(
+        "control error 'no installed program: the installed application uses the loopback driver, which the C6 \
+         does not carry out'"
+    );
+    let bar = super::bar(&session(&answer, installed()));
+    assert_eq!(
+        bar.next.as_deref(),
+        Some(
+            "The program faulted: the installed application uses the loopback driver, which the C6 does not \
+             carry out. Stop it, or restart it."
+        )
+    );
 }
 
 #[test]
@@ -399,10 +412,13 @@ fn a_runtime_that_keeps_debugging_disabled_says_so() {
     let mut answer = status("running", "admin");
     answer["debug_enabled"] = json!(false);
     let bar = bar(&session(&answer, installed()));
-    assert_eq!(reason(&bar.debug), "Debugging is disabled on this runtime.");
+    assert_eq!(
+        reason(&bar.debug),
+        "Debugging is turned off on this runtime. Turn on Allow debugging in its settings."
+    );
     assert_eq!(
         bar.next.as_deref(),
-        Some("Debugging is disabled on this runtime.")
+        Some("Debugging is turned off on this runtime. Turn on Allow debugging in its settings.")
     );
 }
 

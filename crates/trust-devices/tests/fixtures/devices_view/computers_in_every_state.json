@@ -3314,6 +3314,7 @@
     "enable": "The program uses it again.",
     "identify": "Its light blinks for 10 seconds, so that you can find it.",
     "logs": "Opens what the runtime wrote about itself.",
+    "open_program": "Opens the program that this runtime runs, to change it.",
     "restart": "Stops the program and starts it again with the saved settings.",
     "set_run_target": "Run and Debug in the side panel then work on this runtime.",
     "settings": "Changes its name or its address.",

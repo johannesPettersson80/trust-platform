@@ -198,6 +198,45 @@ fn older_seq_is_not_gathered_twice() {
     );
 }
 
+/// Specification 25 §5.11: what came of an action is said with a picture that was read after it.
+/// Catches a picture from before that is taken for the new one, also from a gather that was out
+/// already when the page asked, as it may have read the runtime before the action; and an action that
+/// is never told, because somebody else asks for a new picture again and again.
+#[test]
+fn a_view_says_which_state_it_shows() {
+    let runtime = FakeRuntime::start(Script::running().delayed(Duration::from_millis(20)));
+    let engine = DevicesEngine::new();
+    let host = online(&runtime.endpoint);
+    let mut seq = 1;
+    let _ = engine.view(view_of("dc-test", seq, GatherMode::Now, host.clone()));
+    settle(&engine, "dc-test", &mut seq, &host);
+    let mut ask = |gather| {
+        seq += 1;
+        let reply = engine.view(view_of("dc-test", seq, gather, host.clone()));
+        (reply.wanted, reply.shown, runtime.count("status"))
+    };
+    assert_eq!(ask(GatherMode::Cached), (1, 1, 1));
+
+    // The page asks, the action ends while that gather is out, and the page asks for it.
+    let (first, shown, _) = ask(GatherMode::Now);
+    assert_eq!((first, shown), (2, 1), "the picture at hand is from before");
+    let (action, shown, _) = ask(GatherMode::Now);
+    assert_eq!(action, 3);
+    assert!(shown < action);
+    // The side panel asks with every look, so that a newer state is always due.
+    let until = Instant::now() + SLACK;
+    let gathers = loop {
+        let (_, shown, asked) = ask(GatherMode::Now);
+        if shown >= action {
+            break asked;
+        }
+        assert!(Instant::now() < until, "the picture after the action comes");
+        thread::sleep(Duration::from_millis(5));
+    };
+    // The next gather may have begun with the same look; the one after it reads the action.
+    assert!((3..=4).contains(&gathers), "{gathers} gathers");
+}
+
 /// Specification 25 §5.11: an installation that ends while no canvas is open puts its runtime into
 /// the project all the same. There is no later view for its result, so the caller waits for it.
 /// Catches a slow computer on which the result, and what it asks of VS Code, is lost.
@@ -257,7 +296,7 @@ fn pending_operation_result_arrives_once_in_a_later_view() {
     );
     assert_eq!(
         done.notice.as_ref().map(|notice| notice.text.as_str()),
-        Some("The runtime cell is ready. Start it to run your program on it.")
+        Some("The runtime cell is ready, with a small program of its own.")
     );
     assert!(
         matches!(done.effects.as_slice(), [HostEffect::Select { .. }]),

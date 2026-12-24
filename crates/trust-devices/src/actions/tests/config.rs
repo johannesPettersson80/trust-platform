@@ -81,6 +81,8 @@ fn inputs(folder: Option<&TempFolder>, topology: Option<Value>) -> ProjectInputs
         topology: topology.map(Ok),
         managed: Ok(Vec::new()),
         managed_topologies: std::collections::BTreeMap::new(),
+        managed_sources: std::collections::BTreeMap::new(),
+        runtimes: Vec::new(),
         computers: Ok(Vec::new()),
         catalog: offline_comm_schema_json(None),
     }
@@ -255,7 +257,7 @@ fn silent_target(endpoint: &str, label: &str) -> TargetReport {
 }
 
 /// A `connection.save` request of the `modbus_tcp` form of `runtime` with the test's values.
-fn save_of(runtime: &str) -> ActRequest {
+pub(super) fn save_of(runtime: &str) -> ActRequest {
     let mut save = request(
         "connection.save",
         json!({

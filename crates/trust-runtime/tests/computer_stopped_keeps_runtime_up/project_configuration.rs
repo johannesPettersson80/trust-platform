@@ -51,9 +51,11 @@ fn toml_of(text: &str) -> toml::Value {
 /// The `restart` then starts the program, which the runtime runs only under a `runtime.toml` that
 /// names its RESOURCE (`check_resource`), and the scan keeps 100 ms: `config.get` says so and ten
 /// scans take about a second, not half of it. `config.get` also says the log level `warn`, which
-/// the restart takes with the program (§11.2). The runtime reports the loopback driver. Catches an
-/// install that brings the program alone: the computer then keeps its own resource name, cycle
-/// and drivers, and the files that this test compares are the computer's old ones.
+/// the restart takes with the program (§11.2). The runtime reports the loopback driver, and from the
+/// restart on `Line1` as its resource, in `status` and in the picture of itself, under the runtime ID that
+/// it had. Catches an install that brings the program alone: the computer then keeps its own resource
+/// name, cycle and drivers, and the files that this test compares are the computer's old ones. Catches a
+/// runtime that goes by the name that its process started with, so that no tool knows whose program it runs.
 #[test]
 fn an_installed_program_runs_with_the_projects_configuration() {
     let runtime = ExampleRuntime::new(EXAMPLE).start();
@@ -88,6 +90,8 @@ fn an_installed_program_runs_with_the_projects_configuration() {
         "stopped",
         "an install does not start"
     );
+    let stopped = runtime.control_request(json!({"id": 21, "type": "status"}));
+    assert_eq!(result_of(&stopped)["resource"], json!("MarkerRes"));
 
     let expected_runtime = computers_runtime
         .replace("name = \"MarkerRes\"", "name = \"Line1\"")
@@ -124,6 +128,19 @@ fn an_installed_program_runs_with_the_projects_configuration() {
         .map(|driver| driver["name"].as_str().expect("a driver name"))
         .collect();
     assert_eq!(drivers, ["loopback"], "{status}");
+    let names = ["resource", "plc_name"].map(|name| &result_of(&status)[name]);
+    assert_eq!(names, [&json!("Line1"); 2], "{status}");
+    assert_eq!(
+        result_of(&status)["runtime_id"],
+        result_of(&stopped)["runtime_id"]
+    );
+    let picture = runtime.control_request(json!({"id": 32, "type": "fleet.topology"}));
+    let own = &result_of(&picture)["hosts"][0]["runtimes"][0];
+    assert_eq!(
+        (&own["runtime_id"], &own["name"]),
+        (&json!("Line1"), &json!("Line1")),
+        "{picture}"
+    );
 }
 
 /// Worked by hand (specification 34 STATE-08 and §11.2, specification 11 §6.8.1). The computer

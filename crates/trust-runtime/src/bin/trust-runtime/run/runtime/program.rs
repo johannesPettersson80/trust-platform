@@ -245,13 +245,14 @@ impl ProgramReload {
     }
 }
 
-/// Takes the settings that the program's own configuration gives the resource from `fresh`: the
-/// cycle interval, the watchdog and fault policy, the retain settings, the log level, the event
+/// Takes the settings that the program's own configuration gives the resource from `fresh`: its
+/// name, the cycle interval, the watchdog and fault policy, the retain settings, the log level, the event
 /// store's capacity, the simulation and what the program's socket blocks may reach, which the
 /// loaded program took from `runtime.toml` (specification 34 §11.2; specification 49 §3 item 5).
 /// The settings of the process's services keep the values the process started with
 /// (specification 34, STATE-08).
 fn refresh_resource_settings(settings: &mut RuntimeSettings, fresh: RuntimeSettings) {
+    settings.resource_name = fresh.resource_name;
     settings.cycle_interval = fresh.cycle_interval;
     settings.log_level = fresh.log_level;
     settings.event_capacity = fresh.event_capacity;

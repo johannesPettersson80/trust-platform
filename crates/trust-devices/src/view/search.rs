@@ -62,13 +62,9 @@ pub(crate) fn apply_filter(
     let connections = computers
         .iter_mut()
         .flat_map(|computer| computer.runtimes.iter_mut())
-        .flat_map(|runtime| {
-            let icon = runtime.icon;
-            let connections = runtime.connections.iter_mut();
-            connections.map(move |connection| (icon, connection))
-        });
-    for (runtime, connection) in connections {
-        if branches::is_drawn(runtime, connection) {
+        .flat_map(|runtime| runtime.connections.iter_mut());
+    for connection in connections {
+        if branches::is_drawn(connection) {
             *protocols.entry(connection.protocol.clone()).or_default() += 1;
         }
         connection_ids.insert(connection.id.clone());

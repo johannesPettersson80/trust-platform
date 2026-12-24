@@ -91,6 +91,8 @@ pub struct HostFacts {
     /// The control endpoint of the runtime that the window is connected to, with or without a
     /// debugger.
     pub connected: Option<String>,
+    /// The control endpoints of the runtimes that a debug session of the window is attached to.
+    pub debugged: Vec<String>,
     /// The Structured Text debug session, while one exists: the launch of the simulator, or the
     /// attach to a runtime.
     pub debug_session: Option<DebugSessionFacts>,

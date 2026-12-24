@@ -5,12 +5,15 @@ use serde_json::json;
 use trust_runtime_client::ControlError;
 
 use super::fixtures::{
-    answered, host, report, runtime, runtime_named, status, with_failed_start, with_simulator,
+    answered, gathered, host, managed, open_project, report, request, runtime, runtime_named,
+    status, with_failed_start, with_simulator, NOW_MS,
 };
 use super::peers::{peer, plain, view_of, PEER};
+use crate::gather::ManagedState;
 use crate::request::RunMode;
 use crate::targets::TargetOrigin;
 use crate::topology::tests::fixtures::fleet_topology;
+use crate::view::project as project_view;
 use crate::view::types::{HostEffect, Op, Pane, Severity, Tone, UiOp};
 
 /// The start failure of the TypeScript test.
@@ -234,5 +237,84 @@ fn the_banner_shows_only_reports_that_could_not_be_read() {
         ),
         (None, "General", text),
         "a report of no item is listed first, under General"
+    );
+}
+
+/// Specification 25 §5.6: a chip gives no picture of itself and no states of its devices, and some older truST knows
+/// neither question. Catches the red bar of 24 December 2026 over a chip that ran without a fault: `The devices of
+/// bench-c6 cannot be read: unsupported request`.
+#[test]
+fn a_runtime_that_does_not_know_a_question_has_no_problem() {
+    let refused = |error: &str| {
+        Some(Err(ControlError::Refused {
+            error: error.to_owned(),
+            code: None,
+            result: None,
+        }))
+    };
+    let problems = |error: &str| {
+        let mut chip = answered(
+            TargetOrigin::Configured,
+            "tcp://192.168.77.12:5680",
+            None,
+            status("running", "admin"),
+            json!({}),
+        );
+        chip.live.topology = refused(error);
+        chip.live.connectors = refused(error);
+        let view = view_of(vec![chip], host(RunMode::Simulate, ""), plain());
+        let texts = view.issues.groups.iter().flat_map(|group| &group.issues);
+        (view.banner.is_some(), texts.count())
+    };
+    assert_eq!(problems("unsupported request"), (false, 0));
+    assert_eq!(problems("unsupported request 'x'"), (false, 0));
+    assert_eq!(problems("the devices are not read yet"), (true, 2));
+}
+
+/// Specification 25 §5.6. The run target is a runtime of this computer that runs a program of its own, and it is
+/// asked as the run target and as a runtime of this computer. Catches one fault that is told twice, once as one of
+/// `this project` and once with a bare address: `tcp://127.0.0.1:9900 does not say how its devices are`.
+#[test]
+fn a_fault_of_a_runtime_of_this_computer_is_said_once_by_its_name() {
+    let at = "tcp://127.0.0.1:9900";
+    let slow = || {
+        Some(Err(ControlError::Transport {
+            message: "no response within 2000 ms".to_owned(),
+            kind: Some(std::io::ErrorKind::TimedOut),
+        }))
+    };
+    let running = status("running", "admin");
+    let given = Some((running.clone(), json!({})));
+    let mut packing = managed("Packing", at, ManagedState::Running, given);
+    let mut run_target = answered(TargetOrigin::Project, at, None, running, json!({}));
+    for report in [&mut packing, &mut run_target] {
+        report.live.topology = slow();
+        report.live.connectors = slow();
+    }
+    let mut project = open_project();
+    let own = runtime("Packing", "Packing", "configured", vec![]);
+    project.managed_topologies.insert(
+        "Packing".to_owned(),
+        report("host:line-pc", "line-pc", &["127.0.0.1"], vec![own]),
+    );
+    let mut session = host(RunMode::Online, at);
+    session.run_target = Some(at.to_owned());
+    let view = project_view(
+        &gathered(project, vec![run_target, packing]),
+        &request(session),
+        None,
+        NOW_MS,
+    );
+    let groups = view.issues.groups.iter();
+    let texts: Vec<_> = groups
+        .flat_map(|group| &group.issues)
+        .map(|issue| issue.text.as_str())
+        .collect();
+    assert_eq!(
+        texts,
+        [
+            "The devices of Packing cannot be read: no response within 2000 ms",
+            "Packing does not say how its devices are: no response within 2000 ms",
+        ]
     );
 }

@@ -7,11 +7,15 @@
 
 use std::fmt;
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr};
+use std::path::PathBuf;
 use std::time::Duration;
 
-use serde_json::Value;
+use serde_json::{json, Value};
 
-use crate::{ControlClient, ControlEndpoint, ControlError, RESPONSE_LINE_LIMIT};
+use crate::{
+    certificate_sum, known_runtimes, recorded_sum, ControlClient, ControlEndpoint, ControlError,
+    Lender, RESPONSE_LINE_LIMIT,
+};
 
 /// How long a connection attempt to a runtime's socket on this computer waits: a `tcp://` endpoint
 /// at a loopback address, or a `unix://` socket (specification 11, 6.8.1).
@@ -148,16 +152,42 @@ impl ControlClient {
         auth: Option<&str>,
         cert_sha256: Option<&str>,
     ) -> Result<Self, ConnectFailed> {
+        Self::open_through(endpoint, auth, cert_sha256, Lender::folder())
+    }
+
+    /// [`Self::open`] for a tool that keeps the connection and lends it ([`Lender`]). It never
+    /// borrows another program's connection (specification 34, PORT-05, "The client: a link that
+    /// another program holds").
+    ///
+    /// # Errors
+    /// As [`Self::open`].
+    pub fn open_to_lend(
+        endpoint: &ControlEndpoint,
+        auth: Option<&str>,
+        cert_sha256: Option<&str>,
+    ) -> Result<Self, ConnectFailed> {
+        Self::open_through(endpoint, auth, cert_sha256, None)
+    }
+
+    /// [`Self::open`], borrowing the connection of a program that lends it through a file in the
+    /// folder `links`, when there is a folder.
+    pub(crate) fn open_through(
+        endpoint: &ControlEndpoint,
+        auth: Option<&str>,
+        cert_sha256: Option<&str>,
+        links: Option<PathBuf>,
+    ) -> Result<Self, ConnectFailed> {
         let failed = |error| ConnectFailed {
             endpoint: endpoint.to_string(),
             error,
         };
         let (connect_wait, reply_wait) = endpoint.waits();
-        let client = match cert_sha256 {
-            Some(sum) => Self::connect_pinned(endpoint, auth, connect_wait, sum),
-            None => Self::connect(endpoint, auth, connect_wait),
-        }
-        .map_err(failed)?;
+        let pinned = match cert_sha256 {
+            Some(sum) => Some(certificate_sum(endpoint, sum).map_err(failed)?),
+            None => recorded_sum(endpoint, known_runtimes::path().as_deref()),
+        };
+        let client =
+            Self::connect_through(endpoint, auth, connect_wait, pinned, links).map_err(failed)?;
         client.set_timeout(reply_wait).map_err(failed)?;
         Ok(client.with_response_limit(RESPONSE_LINE_LIMIT))
     }
@@ -174,13 +204,48 @@ impl ControlClient {
     /// The request has no `type`, the exchange failed, or the response does not carry the
     /// request's id.
     pub fn send(&mut self, request: &Value) -> Result<Value, ControlError> {
+        self.send_with_long_replies(request, &["bytecode.reload"])
+    }
+
+    /// Sends the `request` of another program, to which this connection is lent ([`Lender`]), with
+    /// the `auth` that it carries or none, and returns the whole response object under the
+    /// request's own id. The replies to `program.install` and `firmware.install` are awaited as
+    /// long as the one to `bytecode.reload`. A request that the client refuses, such as one longer
+    /// than the link's frame, is answered with the refusal, as the runtime answers one (specification
+    /// 34, PORT-05, "The client: a link that another program holds").
+    ///
+    /// # Errors
+    /// As [`Self::send`].
+    pub fn relay(&mut self, request: &Value) -> Result<Value, ControlError> {
+        let auth = request.get("auth").and_then(Value::as_str);
+        let own = std::mem::replace(&mut self.auth, auth.map(str::to_owned));
+        let sent = self.send_with_long_replies(
+            request,
+            &["bytecode.reload", "program.install", "firmware.install"],
+        );
+        self.auth = own;
+        let mut response = match sent {
+            Err(ControlError::Refused { error, .. }) => json!({ "ok": false, "error": error }),
+            sent => sent?,
+        };
+        response["id"] = request.get("id").cloned().unwrap_or_default();
+        Ok(response)
+    }
+
+    /// [`Self::send`], awaiting the reply to a request of one of the operations `long` for
+    /// [`RELOAD_REPLY_WAIT`].
+    fn send_with_long_replies(
+        &mut self,
+        request: &Value,
+        long: &[&str],
+    ) -> Result<Value, ControlError> {
         let kind = request
             .get("type")
             .and_then(Value::as_str)
             .ok_or_else(|| ControlError::transport("control request missing string 'type'"))?;
         let params = request.get("params").cloned();
         let id = self.next_id();
-        let response = if kind == "bytecode.reload" {
+        let response = if long.contains(&kind) {
             let own_wait = self.timeout.get();
             self.set_timeout(RELOAD_REPLY_WAIT)?;
             let response = self.exchange(kind, params);

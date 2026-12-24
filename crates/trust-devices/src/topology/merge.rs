@@ -5,11 +5,13 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use serde_json::Value;
+use trust_runtime::fleet_topology::FleetLink;
+use trust_runtime_client::ControlError;
 
 use super::wire::{self, ConnectorReport};
 use super::{
-    clients, identity, nearby, Container, Endpoint, Host, HostOrigin, Runtime, RuntimeOrigin,
-    RuntimeReport, Topology, TopologyIssue,
+    clients, identity, nearby, pictures, Container, Endpoint, Host, HostOrigin, Runtime,
+    RuntimeOrigin, RuntimeReport, Topology, TopologyIssue, IN_USE,
 };
 use crate::address;
 use crate::texts::graph as texts;
@@ -51,12 +53,16 @@ pub(super) fn merge_snapshots(snapshots: &[Topology]) -> Topology {
             }
         }
         for link in snapshot.links {
-            // The files name the line of a connection that moved by its new place.
-            let is_moved = |end: &String| moved.values().any(|id| id == end);
-            let known = merged.links.iter().any(|known| {
-                known.id == link.id
-                    || (known.from == link.from && known.to == link.to && is_moved(&link.from))
-            });
+            // The files can name the same line by another place of its connection or another name of its
+            // runtime.
+            let what = |link: &FleetLink| {
+                let ends = (link.from.clone(), link.to.clone());
+                (ends, link.protocol.clone(), link.role.clone())
+            };
+            let known = merged
+                .links
+                .iter()
+                .any(|known| known.id == link.id || what(known) == what(&link));
             if !known {
                 merged.links.push(link);
             }
@@ -127,10 +133,57 @@ pub(super) fn join_live_runtime(configured: &mut Topology, live: &Topology) -> b
     true
 }
 
+/// `live`, the picture of one runtime, with the project's `files` joined to it (specification 25 §5.6).
+/// `None` for a runtime that they do not describe. One that is known to have the project, which `brought` the
+/// devices with these checksums there, is described by them whatever it calls itself, and also when it gives
+/// no name, as a chip and a runtime that never answered do not.
+pub(super) fn over_its_files(
+    live: &Topology,
+    files: &Topology,
+    brought: Option<&Vec<String>>,
+) -> Option<Topology> {
+    let (host, _, own) = live.own_runtime_place()?;
+    // One that answers is drawn at its address alone while it gives no picture of itself.
+    let without_a_picture =
+        host.origin == HostOrigin::Unanswered && own.origin == RuntimeOrigin::Answered;
+    let mut files = files.clone();
+    if brought.is_some() {
+        identity::rename_own_runtime(&mut files, &own.id);
+    }
+    if !join_live_runtime(&mut files, live) {
+        return None;
+    }
+    let mut joined = merge_snapshots(&[live.clone(), files]);
+    if let Some(brought) = brought.filter(|_| without_a_picture) {
+        came_along(&mut joined, brought);
+    }
+    Some(joined)
+}
+
+/// Marks the devices of the runtime in `joined` that came with its last `Download`, which `brought` those with
+/// these checksums: it runs with them, and does not say so itself (specification 25 §5.6).
+fn came_along(joined: &mut Topology, brought: &[String]) {
+    let mut brought = brought.to_vec();
+    let own = joined.own_runtime_mut().into_iter();
+    for device in own.flat_map(|own| own.endpoints.iter_mut()) {
+        let checksum = device.checksum();
+        let Some(place) = brought.iter().position(|known| *known == checksum) else {
+            continue;
+        };
+        brought.swap_remove(place);
+        device.not_there = false;
+        if device.health == "configured_policy" {
+            IN_USE.clone_into(&mut device.health);
+            device.detail.clear();
+        }
+    }
+}
+
 /// The snapshot that a runtime's answers give: its `fleet.topology` report, in which the first
 /// runtime is its own, reached through `report.endpoint` and told apart by the report's stable
 /// runtime ID or else by that endpoint, with the reports of `connectors.status` attached. Each
-/// failed request and each invalid answer is an issue; `None` when there is no topology to show.
+/// failed request and each invalid answer is an issue, but not one that the runtime does not know, as
+/// a chip and an older truST do not; `None` when there is no topology to show.
 pub(super) fn answered_snapshot(
     report: &RuntimeReport,
     origin: RuntimeOrigin,
@@ -138,7 +191,9 @@ pub(super) fn answered_snapshot(
     issues: &mut Vec<TopologyIssue>,
 ) -> Option<Topology> {
     let source = report.source();
-    let decoded = report.topology.as_ref().map(|answer| match answer {
+    let known = |answer: &&Result<Value, ControlError>| !matches!(answer, Err(error) if error.is_unsupported());
+    let decoded = report.topology.as_ref().filter(known);
+    let decoded = decoded.map(|answer| match answer {
         Ok(value) => {
             wire::topology(value, RuntimeOrigin::Discovered).map_err(|error| error.to_string())
         }
@@ -157,6 +212,7 @@ pub(super) fn answered_snapshot(
         });
     }
     let mut snapshot = decoded.and_then(Result::ok).map(|mut snapshot| {
+        pictures::end_the_run(&mut snapshot, report);
         let mut saved = None;
         if let Some(own) = snapshot.own_runtime_mut() {
             own.origin = origin;
@@ -191,7 +247,8 @@ pub(super) fn answered_snapshot(
         .as_mut()
         .and_then(Topology::own_runtime_mut)
         .map(|own| own.id.clone());
-    match (&report.connectors, snapshot.as_mut()) {
+    let connectors = report.connectors.as_ref().filter(known);
+    match (connectors, snapshot.as_mut()) {
         (Some(Ok(answer)), Some(snapshot)) => {
             let reports = wire::connector_reports(answer);
             let claims = attach_connectors(snapshot, &reports);
@@ -218,9 +275,9 @@ pub(super) fn answered_snapshot(
 /// Attaches connector reports to the endpoints that they name (specification 25 §5.6): the one with the
 /// name of the report, else the one at exactly its address, else, for a report that says neither, the
 /// one that is left of its protocol. A report that fits none or more than one is nobody's, so that no
-/// connection shows the state of another. A disabled endpoint runs no connection and takes none. An
-/// invalid report claims its endpoint but attaches nothing. Returns the endpoint that each report
-/// claimed.
+/// connection shows the state of another. A disabled endpoint runs no connection and takes none, and neither
+/// does a device whose program has ended (§5.5). An invalid report claims its endpoint but attaches nothing.
+/// Returns the endpoint that each report claimed.
 fn attach_connectors(snapshot: &mut Topology, reports: &[ConnectorReport]) -> Vec<Option<String>> {
     let mut endpoints: Vec<&mut Endpoint> = snapshot
         .runtimes_mut()
@@ -229,7 +286,7 @@ fn attach_connectors(snapshot: &mut Topology, reports: &[ConnectorReport]) -> Ve
     let mut claims: Vec<Option<usize>> = vec![None; reports.len()];
     let mut claimed: Vec<bool> = endpoints
         .iter()
-        .map(|endpoint| endpoint.health == "disabled")
+        .map(|endpoint| matches!(endpoint.health.as_str(), "disabled" | pictures::STOPPED))
         .collect();
     let rules: [fn(&Endpoint, &ConnectorReport) -> bool; 3] =
         [names_match, targets_match, names_nothing];

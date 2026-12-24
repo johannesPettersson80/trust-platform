@@ -19,6 +19,7 @@ use trust_runtime_client::{ControlError, ProbeTimeouts, TargetProbe};
 
 use crate::request::{GatherMode, Token, ViewRequest};
 use crate::targets::{live_primary, panel_targets, OwnRuntime, Target, TargetKey, TargetOrigin};
+use crate::view::status::RuntimeStatus;
 
 pub use plants::Plants;
 pub use project::ProjectInputs;
@@ -177,6 +178,8 @@ pub struct LiveData {
     pub token: Option<Token>,
     /// How long ago the target answered, for one that does not answer now.
     pub silent_for: Option<Duration>,
+    /// What it said then that it runs on, such as `esp32c6`.
+    pub platform: Option<String>,
 }
 
 /// What a panel's session keeps between gathers.
@@ -194,35 +197,68 @@ struct LiveSlots {
     pictures: Mutex<HashMap<String, Picture>>,
 }
 
-/// The last `fleet.topology` answer of a control endpoint.
+/// What a control endpoint answered last: its `fleet.topology`, which a chip does not have, and what it runs
+/// on.
 #[derive(Debug, Clone)]
 struct Picture {
-    topology: Value,
+    topology: Option<Value>,
+    platform: Option<String>,
     at: Instant,
 }
 
 impl LiveSlots {
-    /// Keeps the topology of an endpoint that answered.
-    fn keep_picture(&self, endpoint: &str, live: &LiveData, at: Instant) {
-        if let Some(Ok(topology)) = &live.topology {
-            lock(&self.pictures).insert(
-                endpoint.to_owned(),
-                Picture {
-                    topology: topology.clone(),
-                    at,
-                },
-            );
+    /// Keeps what an endpoint answered. One whose connection broke off after its `status` keeps the devices
+    /// that it named before.
+    fn keep_picture(&self, endpoint: &str, reach: &Reach, live: &LiveData, at: Instant) {
+        let platform = match reach {
+            Reach::Probe(TargetProbe::Reachable(status)) => RuntimeStatus::read(status).platform,
+            _ => None,
+        };
+        if platform.is_none() && !matches!(live.topology, Some(Ok(_))) {
+            return;
+        }
+        let mut pictures = lock(&self.pictures);
+        let picture = pictures.entry(endpoint.to_owned()).or_insert(Picture {
+            topology: None,
+            platform: None,
+            at,
+        });
+        picture.at = at;
+        picture.platform = platform.or_else(|| picture.platform.take());
+        match &live.topology {
+            Some(Ok(topology)) => picture.topology = Some(topology.clone()),
+            // Another runtime stands there now, which knows no such question.
+            Some(Err(error)) if error.is_unsupported() => picture.topology = None,
+            _ => {}
         }
     }
 
-    /// Gives a target that does not answer now the picture that it answered last.
+    /// Gives a target that does not answer now, or that went away while it was asked, the picture that it
+    /// answered last.
     fn complete(&self, endpoint: &str, reach: &Reach, live: &mut LiveData, now: Instant) {
-        if live.topology.is_some() || reach.answered() {
+        let mut left = false;
+        for reply in [
+            &mut live.program,
+            &mut live.topology,
+            &mut live.connectors,
+            &mut live.capabilities,
+            &mut live.schema,
+            &mut live.events,
+        ] {
+            if matches!(reply, Some(Err(error)) if error.broke_off()) {
+                *reply = None;
+                left = true;
+            }
+        }
+        if live.topology.is_some() || (reach.answered() && !left) {
             return;
         }
         if let Some(picture) = lock(&self.pictures).get(endpoint) {
-            live.topology = Some(Ok(picture.topology.clone()));
-            live.silent_for = Some(now.saturating_duration_since(picture.at));
+            live.topology = picture.topology.clone().map(Ok);
+            if !reach.answered() {
+                live.platform.clone_from(&picture.platform);
+                live.silent_for = Some(now.saturating_duration_since(picture.at));
+            }
         }
     }
 }
@@ -365,7 +401,7 @@ fn spawn(
         .name("devices-gather".to_string())
         .spawn(move || {
             let (reach, live) = live::ask_target(&target, &budget);
-            slots.keep_picture(&key.endpoint, &live, Instant::now());
+            slots.keep_picture(&key.endpoint, &reach, &live, Instant::now());
             let mut table = lock(&slots.slots);
             if let Some(slot) = table
                 .get_mut(&key)
