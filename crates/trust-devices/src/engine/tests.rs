@@ -204,7 +204,7 @@ fn older_seq_is_not_gathered_twice() {
 /// is never told, because somebody else asks for a new picture again and again.
 #[test]
 fn a_view_says_which_state_it_shows() {
-    let runtime = FakeRuntime::start(Script::running().delayed(Duration::from_millis(20)));
+    let runtime = FakeRuntime::start(Script::running().delayed(Duration::from_millis(100)));
     let engine = DevicesEngine::new();
     let host = online(&runtime.endpoint);
     let mut seq = 1;

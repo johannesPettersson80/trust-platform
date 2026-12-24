@@ -434,8 +434,11 @@ fn a_runtime_that_goes_down_while_it_is_asked_keeps_its_devices() {
     let picture =
         json!({ "schema_version": 4, "hosts": [], "links": [], "shared": [], "external": [] });
     let states = json!({ "schema_version": 1, "connectors": [] });
+    // A loaded machine still answers within the time of a request, and both silent ones end within
+    // the time of the gather.
     let budget = Budget {
-        request: Duration::from_millis(150),
+        deadline: Duration::from_secs(20),
+        request: Duration::from_secs(1),
         ..Budget::default()
     };
     let second_look = |then: &Reply| {

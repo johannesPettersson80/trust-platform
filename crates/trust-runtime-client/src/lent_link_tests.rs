@@ -350,9 +350,8 @@ fn a_link_that_another_program_has_is_tried_again_until_it_is_free() {
     // held is an error once the wait is over, and one that fails for another reason fails at once.
     // Wrong behaviour: an attach that fails by chance.
     let tries = Cell::new(0);
-    let busy_for = |times: i32, kind: ErrorKind| {
+    let busy_for = |times: i32, kind: ErrorKind, wait: Duration| {
         tries.set(0);
-        let wait = Duration::from_millis(200);
         let began = Instant::now();
         let link = opened(None, &endpoint(), wait, || {
             tries.set(tries.get() + 1);
@@ -368,14 +367,17 @@ fn a_link_that_another_program_has_is_tried_again_until_it_is_free() {
             began.elapsed(),
         )
     };
-    let (link, count, took) = busy_for(3, ErrorKind::ResourceBusy);
+    // The wait is no part of what this proves: on a loaded machine one pause of 25 milliseconds has
+    // lasted more than 175.
+    let (link, count, took) = busy_for(3, ErrorKind::ResourceBusy, Duration::from_secs(60));
     assert_eq!((link, count), (Ok(()), 4));
     assert!(took >= Duration::from_millis(75), "{took:?}");
-    let (link, count, took) = busy_for(i32::MAX, ErrorKind::ResourceBusy);
+    let brief = Duration::from_millis(200);
+    let (link, count, took) = busy_for(i32::MAX, ErrorKind::ResourceBusy, brief);
     assert_eq!(link, Err(ErrorKind::ResourceBusy));
     assert!((2..=8).contains(&count), "{count} times in {took:?}");
     assert!(took >= Duration::from_millis(150), "{took:?}");
-    let (link, count, _) = busy_for(i32::MAX, ErrorKind::NotFound);
+    let (link, count, _) = busy_for(i32::MAX, ErrorKind::NotFound, brief);
     assert_eq!((link, count), (Err(ErrorKind::NotFound), 1));
 }
 
@@ -393,18 +395,18 @@ fn a_serial_port_that_another_program_has_is_reached_through_it_by_any_of_its_na
     let name = held.name().expect("its name");
     let port = ControlEndpoint::Serial(name.clone());
     let links = Links::new("serial");
-    let connect = |endpoint: &ControlEndpoint| {
-        let (wait, links) = (Duration::from_millis(100), Some(links.0.clone()));
-        ControlClient::connect_through(endpoint, Some("theirs"), wait, None, links)
+    let connect = |endpoint: &ControlEndpoint, wait: Duration| {
+        ControlClient::connect_through(endpoint, Some("theirs"), wait, None, Some(links.0.clone()))
     };
-    let refused = connect(&port).expect_err("nobody lends the port");
+    let brief = Duration::from_millis(100);
+    let refused = connect(&port, brief).expect_err("nobody lends the port");
     assert_eq!(refused.io_kind(), Some(ErrorKind::ResourceBusy));
     assert_eq!(
         refused.to_string(),
         format!("cannot open the serial port {name}: another program uses it")
     );
     let missing = ControlEndpoint::Serial("/dev/lent-link-missing".into());
-    let missing = connect(&missing).expect_err("no such port");
+    let missing = connect(&missing, brief).expect_err("no such port");
     assert_eq!(missing.io_kind(), Some(ErrorKind::NotFound));
 
     std::fs::create_dir_all(&links.0).expect("a folder");
@@ -415,6 +417,6 @@ fn a_serial_port_that_another_program_has_is_reached_through_it_by_any_of_its_na
         Some(json!({"id": request["id"], "ok": true, "result": request["auth"]}))
     })
     .expect("a lender");
-    let mut client = connect(&port).expect("the lender's connection");
+    let mut client = connect(&port, Duration::from_secs(60)).expect("the lender's connection");
     assert_eq!(client.request("status", None), Ok(json!("theirs")));
 }
