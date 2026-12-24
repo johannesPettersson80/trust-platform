@@ -2721,10 +2721,13 @@ suite("VIS — visual editors follow the shared Run + Live Values model", () => 
       "Statechart transitions must not use React Flow animated edges because that renders dashed motion"
     );
 
-    assert.ok(
-      !/dash|dotted/.test(readSrc("devicesPanel/webview/canvas/canvas.css")),
-      "Devices & Connections draws every line and border the same; how a device is stands on its card"
-    );
+    // Specification 25 §5.7: every line of Devices & Connections looks the same, and a dashed edge
+    // marks one thing alone, the place in a computer where no runtime is yet.
+    const canvas = readSrc("devicesPanel/webview/canvas/canvas.css").replace(/\/\*[^]*?\*\//g, "");
+    const dashed = [...canvas.matchAll(/([^{}]+)\{([^{}]*)\}/g)]
+      .filter(([, , rules]) => /dash|dotted/.test(rules))
+      .map(([, selector]) => selector.trim());
+    assert.deepStrictEqual(dashed, [".vacant"]);
   });
 
   test("visual editor right panes share Tools Edit View IA and one zoom placement", () => {

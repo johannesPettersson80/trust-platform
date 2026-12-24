@@ -86,10 +86,8 @@ pub fn number(value: f64) -> String {
     }
 }
 
-/// A plant whose calculation failed.
-pub const FAILED: &str = "Failed";
-
-/// The states of a plant, as its runtime reports them (specification 47 §5.2).
+/// The states of a plant, as its runtime reports them (specification 47 §5.2). [`word`] has the
+/// canvas's word for each.
 pub const RUNNING: &str = "Running";
 /// It runs and has not calculated a value yet.
 pub const WAITING: &str = "Waiting for samples";
@@ -109,7 +107,7 @@ pub const UNAVAILABLE: &str = "Status unavailable";
 pub fn word(state: &str) -> &str {
     match state {
         WAITING => super::graph::STARTING,
-        FAULTED => FAILED,
+        FAULTED => super::states::FAULT,
         RESTART_REQUIRED => super::states::NOT_ACTIVE_YET,
         DISABLED => super::states::TURNED_OFF,
         CONFIGURED => super::graph::STOPPED,

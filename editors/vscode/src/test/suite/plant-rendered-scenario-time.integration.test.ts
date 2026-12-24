@@ -92,7 +92,7 @@ if (RENDERED_TEST_ENABLED) {
         );
         await pollSave(inner, true, "sub-millisecond scenario time");
         assert.match(await inner("return d.querySelector('[data-plant-optional-summary=scenarios]')?.textContent||'';"),
-          /Correct event time/, "invalid scenario time must have an actionable closed summary, not NaN seconds");
+          /one with a wrong time$/, "the summary of a wrong time names it, not NaN seconds");
         if (process.env.TRUST_PLANT_RENDERED_SCREENSHOT) {
           await vscode.commands.executeCommand("notifications.clearAll");
           await vscode.commands.executeCommand("workbench.action.closeAuxiliaryBar");

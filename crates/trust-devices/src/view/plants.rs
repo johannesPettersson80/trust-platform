@@ -133,7 +133,7 @@ fn state(plant: &Plant) -> Pill {
     let (word, tone) = match reported {
         texts::RUNNING => (texts::RUNNING, Tone::Ok),
         texts::RESTART_REQUIRED if runs => (texts::RUNNING, Tone::Ok),
-        texts::FAULTED => (texts::FAILED, Tone::Error),
+        texts::FAULTED => (texts::word(reported), Tone::Error),
         other => (texts::word(other), Tone::Neutral),
     };
     Pill {

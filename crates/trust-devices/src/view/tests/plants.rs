@@ -180,7 +180,7 @@ fn a_plant_in_trouble_says_what_helps() {
 
     let pump = shown(simulator, "Pump");
     let problem = pump.inspector.problem.as_ref().expect("a problem");
-    assert_eq!(pump.state.word, "Failed");
+    assert_eq!(pump.state.word, "Fault");
     assert_eq!(problem.tone, Tone::Error);
     assert_eq!(problem.title, "The plant's calculation failed");
     let fixes: Vec<&str> = problem.fix.iter().map(|fix| fix.id.as_str()).collect();

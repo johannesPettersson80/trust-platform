@@ -584,7 +584,7 @@
               "name": "Pump",
               "address": "Second order",
               "state": {
-                "word": "Failed",
+                "word": "Fault",
                 "tone": "error",
                 "live": false
               },
@@ -596,7 +596,7 @@
                 "kind": "Simulated plant",
                 "title": "Pump",
                 "health": {
-                  "word": "Failed",
+                  "word": "Fault",
                   "tone": "error",
                   "live": false
                 },
@@ -735,7 +735,7 @@
                   "detail": "The plant's calculation failed",
                   "kind": "Simulated plant",
                   "name": "Pump",
-                  "state": "Failed",
+                  "state": "Fault",
                   "type": "Second order"
                 }
               }
@@ -957,7 +957,7 @@
                   "name": "Pump",
                   "address": "Second order",
                   "state": {
-                    "word": "Failed",
+                    "word": "Fault",
                     "tone": "error",
                     "live": false
                   },
@@ -1487,7 +1487,7 @@
           "protocol": "plant"
         },
         "state": {
-          "word": "Failed",
+          "word": "Fault",
           "tone": "error",
           "live": false
         },
@@ -1497,7 +1497,7 @@
           "detail": "The plant's calculation failed",
           "kind": "Simulated plant",
           "name": "Pump",
-          "state": "Failed",
+          "state": "Fault",
           "type": "Simulated plant"
         },
         "dimmed": false

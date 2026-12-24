@@ -92,10 +92,13 @@ if (RENDERED_TEST_ENABLED) {
         assert.deepStrictEqual(initial.destinations, ["actuator", "signals", "realism", "scenarios"]);
         assert.strictEqual(initial.legacy, false, "the all-at-once engineering disclosure must be removed");
         assert.strictEqual(initial.editors, 0, "optional editors should start closed");
-        assert.match(initial.summaries.actuator, /no actuator limits or response effects/i);
-        assert.match(initial.summaries.signals, /no signal scaling or offset/i);
-        assert.match(initial.summaries.realism, /no process or sensor imperfections/i);
-        assert.match(initial.summaries.scenarios, /no scheduled scenarios/i);
+        // Specification 47 §6.2: a closed editor says what holds while nothing is set in it.
+        assert.deepStrictEqual(initial.summaries, {
+          actuator: "No limits: the plant gets the command as it is",
+          signals: "The numbers of your program are used as they are",
+          realism: "Ideal: no noise and no faults",
+          scenarios: "Nothing happens by itself",
+        });
 
         await openOptionalDestination(session, "actuator");
         await pollValue(
@@ -134,14 +137,14 @@ if (RENDERED_TEST_ENABLED) {
         await pollValue(
           "configured realism summary",
           async () => inner("return (d.querySelector('[data-plant-optional-summary=realism]')?.textContent||'').replace(/\\s+/g,' ').trim();"),
-          (value) => /1 enabled effect/i.test(value) && /sensor 1/i.test(value),
+          (value) => value === "1 effect, on",
           8_000
         );
         await inner("var row=d.querySelector('[data-plant-uncertainty-row=\"0\"]');var include=row?.querySelector('input[type=checkbox]');include?.click();return 'EXCLUDED';");
         await pollValue(
           "configured but disabled realism summary",
           async () => inner("return (d.querySelector('[data-plant-optional-summary=realism]')?.textContent||'').replace(/\\s+/g,' ').trim();"),
-          (value) => /1 configured effect/i.test(value) && /0 enabled/i.test(value) && /sensor 1/i.test(value),
+          (value) => value === "1 effect, off",
           8_000
         );
         await inner("var row=d.querySelector('[data-plant-uncertainty-row=\"0\"]');var include=row?.querySelector('input[type=checkbox]');include?.click();return 'INCLUDED';");
@@ -157,21 +160,21 @@ if (RENDERED_TEST_ENABLED) {
         await pollValue(
           "configured scenario summary",
           async () => inner("return (d.querySelector('[data-plant-optional-summary=scenarios]')?.textContent||'').replace(/\\s+/g,' ').trim();"),
-          (value) => /1 included event/i.test(value) && /first at 0 s/i.test(value),
+          (value) => value === "1 event, on, the first after 0 s",
           8_000
         );
         await inner("var row=d.querySelector('[data-plant-scenario-event-row=\"0\"]');var include=row?.querySelector('input[type=checkbox]');include?.click();return 'EXCLUDED';");
         await pollValue(
           "configured but excluded scenario summary",
           async () => inner("return (d.querySelector('[data-plant-optional-summary=scenarios]')?.textContent||'').replace(/\\s+/g,' ').trim();"),
-          (value) => /1 configured event/i.test(value) && /0 included/i.test(value),
+          (value) => value === "1 event, off",
           8_000
         );
         await inner("var row=d.querySelector('[data-plant-scenario-event-row=\"0\"]');var include=row?.querySelector('input[type=checkbox]');include?.click();return 'INCLUDED';");
         await pollValue(
           "signal summary counts the changed scaling",
           async () => inner("return (d.querySelector('[data-plant-optional-summary=signals]')?.textContent||'').replace(/\\s+/g,' ').trim();"),
-          (value) => /1 scaling or offset value changed/i.test(value),
+          (value) => value === "1 scale or offset value",
           8_000
         );
 

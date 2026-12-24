@@ -1228,6 +1228,8 @@ there:
 - It reads `Connected` only after its runtime reports values or a session. A device of a runtime that does not answer
   here, that only announces itself or that asks for its token reads `Runtime not reachable`, whatever another runtime
   says of it. The state of a device never colours its runtime or its computer green.
+- A simulated plant reads `Running`, `Starting`, `Stopped`, `Not active yet`, `Turned off`, `Fault` or `No answer`
+  (specification 47 §5.2).
 - A computer reads `Reachable`, `Not reachable`, `Login required`, `Not trusted yet`, `No answer`, `No runtime yet`,
   `Not connected`, `Installing truST` or `Not installed`. An answering route is `Reachable`; `Connected` is kept for a
   session that the editor holds.

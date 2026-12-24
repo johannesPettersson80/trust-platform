@@ -116,23 +116,19 @@ Control Studio` (§14.1).
 
 ### 5.2 Plant states
 
-The visible plant state shall be derived from configuration and runtime
-evidence and shall use these product labels:
+`plant.topology` (Section 20.6) derives the state of a plant from its
+configuration and from runtime evidence. The canvas says it with the words and the
+colours that a runtime or a device has in that state (specification 25 §5.5):
 
-| State | Meaning |
-| --- | --- |
-| `Configured` | The plant is saved but no active runtime evidence exists. |
-| `Disabled` | The saved plant has `enabled = false` and owns no active I/O. |
-| `Waiting for samples` | The active plant exists but no completed live sample is available yet. |
-| `Running` | Current runtime evidence reports completed plant execution. |
-| `Restart required` | Saved configuration differs from the active runtime revision. |
-| `Faulted` | Runtime evidence reports a plant or simulation fault. |
-| `Status unavailable` | The plant is configured but live status cannot be obtained. |
-
-`Configured`, `Disabled`, `Waiting for samples`, and `Status unavailable`
-shall be neutral states. `Running` may use the shared success treatment only
-when current runtime evidence exists. `Restart required` shall use the shared
-warning treatment. `Faulted` shall use the shared error treatment.
+| State | Meaning | On the canvas |
+| --- | --- | --- |
+| `Configured` | The plant is saved but no active runtime evidence exists. | `Stopped`, grey |
+| `Disabled` | The saved plant has `enabled = false` and owns no active I/O. | `Turned off`, grey |
+| `Waiting for samples` | The active plant exists but no completed live sample is available yet. | `Starting`, grey |
+| `Running` | Current runtime evidence reports completed plant execution. | `Running`, green |
+| `Restart required` | Saved configuration differs from the active runtime revision. | `Running`, green, while the plant runs as it was before; else `Not active yet`, grey |
+| `Faulted` | Runtime evidence reports a plant or simulation fault. | `Fault`, red |
+| `Status unavailable` | The plant is configured but live status cannot be obtained. | `No answer`, grey |
 
 When several conditions are simultaneously true, the card shows one state, the
 first of this order: `Faulted`, `Restart required`, `Disabled`,
@@ -147,8 +143,8 @@ in this order, and `Configured` when no other one does; the card shows the
 first.
 
 Saving a change while an older revision remains active shall not make the new
-values appear live. The card shows `Restart required`, and the panel has a row for
-the saved and one for the running settings.
+values appear live. The panel says `Saved, not in use yet`, with the step that puts
+the change to use, as for every saved change (specification 25 §5.6).
 
 ### 5.3 Live presentation
 
@@ -221,7 +217,10 @@ provide separate, plainly named task destinations for **Actuator & command**,
 **Signal conversions**, **Realism** (process and sensor imperfections), and
 **Scenarios**. Each destination shall keep a concise configured-state summary
 visible while its editor is closed, including inactive/default states rather
-than implying that hidden values do not exist. Opening one destination shall
+than implying that hidden values do not exist: `No limits: the plant gets the
+command as it is`, `The numbers of your program are used as they are`,
+`Ideal: no noise and no faults` and `Nothing happens by itself` while nothing is
+set. A wrong time of an event is named there too. Opening one destination shall
 not open the others. Switching or closing destinations shall preserve the same
 canonical draft, invalid raw text, validation state, and persisted ordering.
 When validation navigation targets one of these settings, it shall open the

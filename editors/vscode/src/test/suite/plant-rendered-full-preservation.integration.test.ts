@@ -57,17 +57,13 @@ if (process.env.TRUST_PLANT_RENDERED_TEST === "1") {
       }
     });
 
-    // Specification 47 §5 and §6.1: a saved plant opens in the panel that every item of the canvas has, with its model,
-    // its mapping, its exact ID and the state of its saved settings, as Rust answers them; Settings then opens the setup
-    // window. The fixture's project is stopped, so its plant is Configured (§20.6) and no running settings are reported.
-    // Catches a click that opens the window at once, and a panel that drops or alters what Rust answered.
+    // Specification 47 §5 and §6.1: a saved plant opens in the panel that every item of the canvas has, with its state,
+    // its model and its connections, as Rust answers them; Settings then opens the setup window. The fixture's project
+    // does not run, so its plant is Stopped (§5.2) and has no values. Catches a click that opens the window at once, and
+    // a panel that drops or alters what Rust answered.
     test("G35 a saved plant opens in the panel beside the canvas, and Settings opens its window", async function () {
       const session = await openRenderedPlantSession();
       try {
-        const workspace = vscode.workspace.workspaceFolders?.[0]?.uri.fsPath;
-        assert.ok(workspace, "rendered full-candidate fixture workspace must be open");
-        const revision = String(readPlants(workspace).configuration_revision);
-        assert.match(revision, /^sha256:[0-9a-f]{64}$/);
         await pollValue(
           "saved plant Full candidate tank",
           async () => session.inner("var node=[...d.querySelectorAll('.card .cover')].find((candidate)=>(candidate.closest('.card').textContent||'').includes('Full candidate tank'));if(!node)return 'WAIT';node.click();return 'OPEN';"),
@@ -86,12 +82,9 @@ if (process.env.TRUST_PLANT_RENDERED_TEST === "1") {
           "false",
           "selecting the plant opens no window",
         );
-        assert.match(state, /^Configured/);
-        assert.strictEqual(rows["ID"], "tank");
+        assert.match(state, /^Stopped/);
         assert.strictEqual(rows["Takes its command from"], "%QL0");
         assert.strictEqual(rows["Writes its measurement to"], "%IL0");
-        assert.strictEqual(rows["Saved settings"], revision.slice("sha256:".length, "sha256:".length + 12));
-        assert.strictEqual(rows["Running settings"], "None reported");
         assert.ok(rows["Model"], "the panel names the model");
         if (process.env.TRUST_PLANT_RENDERED_SCREENSHOT) {
           await vscode.commands.executeCommand("notifications.clearAll");
