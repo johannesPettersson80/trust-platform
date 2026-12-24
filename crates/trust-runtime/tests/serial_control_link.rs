@@ -25,7 +25,7 @@ use trust_runtime_services::capabilities::{LastReset, ResetCauseName};
 use trust_runtime_services::chip::platform::{status_settings, ChipPlatform, ChipProfile};
 use trust_runtime_services::chip::watchdog::CycleWatchdog;
 use trust_runtime_services::link::DeviceLineLink;
-use trust_runtime_services::runner::{CompiledCycle, DeviceLiveValues, ProcessIo, Runner};
+use trust_runtime_services::runner::{CompiledCycle, DeviceLiveValues, InTime, ProcessIo, Runner};
 use trust_runtime_services::status::IoDriverStatus;
 use trust_runtime_services::transfer::{wire, ReplyParts, TransferSession};
 
@@ -156,7 +156,7 @@ impl ChipProfile for TestChip {
     }
 
     fn device_descriptor() -> DeviceDescriptor {
-        DeviceDescriptor::hosted()
+        DeviceDescriptor::hosted(&trust_runtime_core::components::Component::ALL)
     }
 
     fn checkpoint_step_bytes() -> Option<usize> {
@@ -224,7 +224,7 @@ impl ProcessIo for NoIo {
         Ok(())
     }
 
-    fn write_outputs(&mut self, _image: &[u8]) -> Result<(), RuntimeError> {
+    fn write_outputs(&mut self, _image: &[u8], _: &InTime<'_>) -> Result<(), RuntimeError> {
         Ok(())
     }
 

@@ -166,8 +166,8 @@ Controllers Data Access", for the Logix tag services.
    - A string longer than the global's capacity is cut to it, and one longer than the
      controller's string holds (82 characters in a Logix `STRING`) is cut to that when written;
      the runtime writes a string with its length and pads the rest of the controller's
-     characters with zeros. A string's characters are bytes; a character above 127 passes as its
-     byte (`ISO 8859-1`).
+     characters with zeros. The controller stores one byte per character (`ISO 8859-1`).
+     A global of type `STRING[n]` keeps the whole characters that fit in n UTF-8 bytes.
    - A `WSTRING`, a structure, an enumeration and an instance have no Logix type a point can take,
      so the configuration is refused at start, naming the point. A structure's members are bound
      each by its own point, for example `Motor.Status.Running`.
@@ -220,7 +220,7 @@ Controllers Data Access", for the Logix tag services.
 
    | Point key | Default | Meaning |
    |---|---|---|
-   | `var` | required | a global of the program; each global is bound once in the file |
+   | `var` | required | a global of the program; each global is bound once in the file, whatever the case of its name |
    | `tag` | required | the tag (§4 item 1) |
    | `access` | `read` | `read` (from the controller into the global), `write` (from the global to the controller) or `read_write` |
 
@@ -235,22 +235,33 @@ Controllers Data Access", for the Logix tag services.
 4. **The exchange.** One worker per connection, beside the scan, so that a scan never waits for
    the network:
    - it connects, registers a session, and reads each point once to learn its type (§4 item 2);
+   - TCP keep-alive sends up to three probes, the first after 30 s of silence and the rest
+     5 s apart (specification 49 §8 item 6);
    - then every `cycle_ms` it writes what waits to be written, and then reads every `read` and
      `read_write` point, packing as many reads into one `Multiple_Service_Packet` as fit within
      480 bytes of request and of expected reply; a point whose reply is larger is read alone,
      with `Read Tag Fragmented`;
-   - after each scan's inputs are read, the runtime puts each point's latest value into its global
-     and its quality into its `_quality` global; after the program ran, before the outputs are
-     written, it takes the value of each `write` and `read_write` point's global;
+   - after each scan's inputs are read, the runtime puts the latest value of each `read` or
+     `read_write` point whose quality is `Good` into its global and each point's quality into
+     its `_quality` global. After the program ran, before the outputs are written, it takes
+     the value of each `write` and `read_write` point's global;
    - a `write` point is written when its global changed since the runtime last took it, and once
-     after each connection, so that the controller has the program's value; the newest value
-     wins over one that waits;
-   - a `read_write` point is written when the program changed its global, and not at the start of
-     a connection: its global takes the controller's value first. Until that write is done, the
-     point's reads do not overwrite the global, so the program's value does not flicker back;
-   - a `REAL` or `LREAL` that is not a finite number is not written: the point's quality is
-     `Error`, with the cause `BadInput` and the text `<var> is not a finite number`, until a
-     finite value is written.
+     after each connection, so that the controller has the program's value. The worker writes
+     the latest value it took without waiting for another scan. A newer value that waits goes
+     in its place. A restart of the program drops both;
+   - a controller that connects while the program is stopped or faulted gets nothing before the
+     program's next scan (specification 11, "Points that are read and written");
+   - a `read_write` point is written only when the program, a tool or the HMI changes its global,
+     even before the first scan. The runtime notes what the global holds at each program start
+     and after it puts a reading there, including a string cut to fit. Until a write is done,
+     the point's reads do not overwrite the global. Specification 11, "Points that are read and
+     written", has the whole rule, which the ADS and the OPC UA client follow too;
+   - when an online change replaces a global's type, even just its name or the bounds of a
+     subrange of the global or its elements, the point drops its last reading, any waiting write
+     and the value kept for the next connection. It starts again with the changed program's value;
+   - a `REAL` or `LREAL` that is not a finite number cancels any waiting write and is never
+     sent. The point shows `Error` with `BadInput` and the text `<var> is not a finite number`
+     until a finite value is written, even if it is the same number that waited;
    - a point whose tag the controller reads in more than one reply (a long array or a string
      array) is read alone, never packed with other points.
 5. **Quality.** `Good`: the point's latest read succeeded within `timeout_ms` plus two cycles;
@@ -263,6 +274,10 @@ Controllers Data Access", for the Logix tag services.
 6. **Failures.** A connection that fails closes, waits `retry_ms` and connects again; its points
    are `Stale` meanwhile. A reply that does not come within `timeout_ms` closes the connection
    (`NoReply`), since a later reply could otherwise be taken for the next request's.
+   In a turn with no exchange, the worker looks at the socket once without waiting or taking
+   any bytes. An end of stream or an error ends the connection with its cause as a failed
+   exchange does. The controller only answers requests. If bytes wait when no request is
+   outstanding, the connection is out of step and the worker ends it with `ConnectionLost`.
 7. **Stopping.** When the runtime shuts down, each worker finishes what it is doing, an attempt
    to connect or a request, which takes at most `timeout_ms`, and sends no further request: a tag
    read or written in parts is one request, whose parts share that time, so that no tag is left

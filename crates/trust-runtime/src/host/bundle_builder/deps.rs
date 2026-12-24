@@ -39,16 +39,25 @@ fn resolve_dependency_recursive(
         );
     }
 
-    if let Some(existing) = resolved.get(&dependency.name) {
+    // A dependency's name has one source, whatever its letters' case (specification 14).
+    let name = dependency.name.to_ascii_lowercase();
+    if let Some(existing) = resolved.get(&name) {
+        if existing.path != path {
+            anyhow::bail!(
+                "dependency '{}' resolves to conflicting sources: {} and {}",
+                dependency.name,
+                existing.path.display(),
+                path.display()
+            );
+        }
         ensure_dependency_version(
             dependency.name.as_str(),
             dependency.version.as_deref(),
             existing.version.as_deref(),
         )?;
-        return Ok(());
     }
 
-    match states.get(dependency.name.as_str()).copied() {
+    match states.get(&name).copied() {
         Some(DependencyVisitState::Visiting) => {
             let mut cycle = stack.clone();
             cycle.push(dependency.name.clone());
@@ -58,7 +67,7 @@ fn resolve_dependency_recursive(
         None => {}
     }
 
-    states.insert(dependency.name.clone(), DependencyVisitState::Visiting);
+    states.insert(name.clone(), DependencyVisitState::Visiting);
     stack.push(dependency.name.clone());
 
     let manifest = load_dependency_manifest(&path).with_context(|| {
@@ -75,20 +84,19 @@ fn resolve_dependency_recursive(
     )?;
 
     let nested = parse_dependency_specs(&path, &manifest.dependencies);
-    for nested_dependency in &nested {
-        resolve_dependency_recursive(nested_dependency, states, stack, resolved)?;
-    }
-
     resolved.insert(
-        dependency.name.clone(),
+        name.clone(),
         ResolvedDependency {
             name: dependency.name.clone(),
             path,
             version: manifest.package.version,
         },
     );
+    for nested_dependency in &nested {
+        resolve_dependency_recursive(nested_dependency, states, stack, resolved)?;
+    }
     let _ = stack.pop();
-    states.insert(dependency.name.clone(), DependencyVisitState::Done);
+    states.insert(name, DependencyVisitState::Done);
     Ok(())
 }
 
@@ -118,7 +126,7 @@ fn parse_dependency_specs(
     entries
         .iter()
         .map(|(name, entry)| DependencySpec {
-            name: name.clone(),
+            name: name.trim().to_owned(),
             path: resolve_path(root, entry.path()),
             version: entry.version(),
         })
@@ -150,4 +158,37 @@ fn resolve_path(root: &Path, value: &str) -> PathBuf {
     } else {
         root.join(path)
     }
+}
+
+#[test]
+fn a_dependency_cannot_select_another_source_of_its_own_name() {
+    // Specification 14 gives a name one source throughout the graph. Catches a second folder
+    // accepted while the first is still being visited, or reported only as a cycle.
+    let root = trust_test_support::unique_temp_path("nested-dependency");
+    for folder in ["first", "second"] {
+        fs::create_dir_all(root.join(folder).join("src")).expect("a dependency");
+    }
+    fs::write(
+        root.join("trust-lsp.toml"),
+        "[dependencies]\nDriver = 'first'\n",
+    )
+    .expect("the project");
+    let nested = root.join("first/trust-lsp.toml");
+    fs::write(&nested, "[dependencies]\n' driver ' = '../second'\n").expect("the library");
+    let refused = resolve_local_dependencies(&root).expect_err("two sources");
+    let root = root.canonicalize().expect("the project");
+    assert_eq!(
+        refused.to_string(),
+        format!(
+            "dependency 'driver' resolves to conflicting sources: {} and {}",
+            root.join("first").display(),
+            root.join("second").display()
+        )
+    );
+    fs::write(nested, "[dependencies]\ndriver = '.'\n").expect("the same source");
+    let cycle = resolve_local_dependencies(&root).expect_err("a cycle");
+    assert_eq!(
+        cycle.to_string(),
+        "cyclic dependency detected: Driver -> driver"
+    );
 }

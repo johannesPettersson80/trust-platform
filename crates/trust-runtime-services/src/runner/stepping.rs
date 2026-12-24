@@ -145,10 +145,16 @@ impl<'p, Y: ResourceCycle, C: MonotonicClock> LentProgram<'p, Y, C> {
         let deadline = watchdog
             .enabled
             .then(|| self.clock.now().saturating_add(span(watchdog.timeout)));
+        let before = program.generation();
         let outcome = program.step(request, restart_at, deadline);
+        let generation = program.generation();
         if matches!(outcome, Ok(_) | Err(StepRefusal::Read { .. })) {
-            self.last_step
-                .set(Some((program.generation(), request.time)));
+            self.last_step.set(Some((generation, request.time)));
+        } else if let Some((stepped, time)) = self.last_step.get()
+            && stepped == before
+        {
+            // The step's restart can have run before one of its writes was refused.
+            self.last_step.set(Some((generation, time)));
         }
         outcome
     }

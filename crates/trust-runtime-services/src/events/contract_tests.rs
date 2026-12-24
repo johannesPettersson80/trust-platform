@@ -7,8 +7,9 @@ use alloc::vec::Vec;
 
 use serde_json::json;
 use trust_runtime_core::error::{ExecutionLimitKind, RuntimeError};
-use trust_runtime_core::fault::{FaultSite, Misuse};
+use trust_runtime_core::fault::{FaultSite, LibraryPart, Misuse};
 use trust_runtime_core::memory::Generation;
+use trust_runtime_core::native::fault_place::FaultPlace;
 use trust_runtime_core::value::Duration;
 
 use super::*;
@@ -341,6 +342,10 @@ fn a_fault_event_replies_as_before() {
             "execution timed out: allocation bytes limit 60, used 40, requested 24",
         ),
         (RuntimeError::CallDepthExceeded, "call depth exceeded"),
+        (
+            RuntimeError::StackOverflow,
+            "the program used more stack than the device gives it",
+        ),
     ];
 
     for (error, text) in cases {
@@ -421,7 +426,7 @@ fn a_misuse_of_the_kernels_functions_replies_with_the_function_and_the_argument(
     use crate::tests::fake_host::FakeHost;
 
     let error = RuntimeError::LibraryMisuse(Misuse {
-        function: 3,
+        function: 2,
         argument: 2,
         value: 7,
     });
@@ -877,7 +882,7 @@ fn a_program_fault_names_its_place_only_while_its_program_runs() {
     // none; a fault from outside the program, without a site, names none whatever the lookup would
     // give. Catches a record that drops the site or its generation, and a reply that names a place
     // for a fault without a site.
-    let site = FaultSite {
+    let site = FaultSite::Statement {
         pou: 2,
         statement: 5,
         generation: Generation(7),
@@ -889,13 +894,15 @@ fn a_program_fault_names_its_place_only_while_its_program_runs() {
     };
     assert_eq!(fault.site, site);
 
-    let main = || NamedPlace {
-        pou: "Main".into(),
-        file: "src/Main.st".into(),
-        line: 17,
+    let main = || {
+        NamedPlace::from(FaultPlace::Statement {
+            pou: "Main",
+            file: "src/Main.st",
+            line: 17,
+        })
     };
     let running = |generation: Generation| {
-        move |asked: FaultSite| (asked.generation == generation).then(main)
+        move |asked: FaultSite| (asked.generation() == Some(generation)).then(main)
     };
     assert_eq!(
         runtime_event_to_json_placed(event.clone(), &running(Generation(7))),
@@ -910,5 +917,45 @@ fn a_program_fault_names_its_place_only_while_its_program_runs() {
     assert_eq!(
         runtime_event_to_json_placed(outside, &|_| Some(main()))["pou"],
         serde_json::Value::Null
+    );
+}
+
+#[test]
+fn a_fault_of_library_code_names_its_library_family_part_and_instance() {
+    // Specification 11, the fault entry, and specification 44 NX-32: a fault of library code names
+    // `library`, `family` and `part`, and one that concerns an instance also `block`, its type, and
+    // `instance`, its path, in place of `pou`, `file` and `line`. Worked by hand for a fault of the
+    // exchange of Comm's family sockets at the TcpClient Main.Client, and for one of the family's
+    // operation as a whole. Catches a library fault without its place, members of a statement's
+    // place, and a block or an instance named for a fault of the family.
+    let time = Duration::from_millis(5_000);
+    let entry = |part, instance: Option<(&'static str, &'static str)>| {
+        let site = FaultSite::Library {
+            part,
+            family: 1,
+            instance: 0,
+            generation: Generation(7),
+        };
+        let event = RuntimeEvent::program_fault(&RuntimeError::DivisionByZero, site, time);
+        runtime_event_to_json_placed(event, &|asked| {
+            assert_eq!(asked, site, "the record keeps the site");
+            Some(NamedPlace::from(FaultPlace::Library {
+                library: "Comm",
+                family: "sockets",
+                part,
+                instance,
+            }))
+        })
+    };
+    assert_eq!(
+        entry(LibraryPart::Exchange, Some(("TcpClient", "Main.Client"))),
+        json!({"type": "fault", "error": "division by zero", "library": "Comm",
+            "family": "sockets", "part": "exchange", "block": "TcpClient",
+            "instance": "Main.Client", "time_ns": 5_000_000_000_i64})
+    );
+    assert_eq!(
+        entry(LibraryPart::Operation, None),
+        json!({"type": "fault", "error": "division by zero", "library": "Comm",
+            "family": "sockets", "part": "operation", "time_ns": 5_000_000_000_i64})
     );
 }

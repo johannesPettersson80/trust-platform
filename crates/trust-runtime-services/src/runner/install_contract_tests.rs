@@ -16,8 +16,9 @@ use base64::engine::general_purpose::STANDARD;
 use base64::Engine as _;
 use serde_json::{json, Value};
 use smol_str::SmolStr;
+use trust_runtime_core::components::{Component, Need};
 use trust_runtime_core::crc32;
-use trust_runtime_core::deployment::sha256;
+use trust_runtime_core::deployment::{sha256, Capabilities, DeploymentRecord};
 use trust_runtime_core::retain::checkpoint::Slot;
 use trust_runtime_core::retain::RetainSnapshot;
 use trust_runtime_core::value::Value as Retained;
@@ -27,8 +28,8 @@ use super::{check_image_retained_values, Runner};
 use crate::events::EVENT_STORE_CAPACITY;
 use crate::loading::select::boot;
 use crate::tests::program_store::{
-    committed_image, device, program, retaining_transfer, transfer_of, CheckpointProbe, FlashOp,
-    FlashProbe,
+    changed_transfer, committed_image, device, program, retaining_transfer, transfer_of,
+    CheckpointProbe, FlashOp, FlashProbe,
 };
 use crate::tests::runner_ports::{Fixture, TestPlatform, TestRunner};
 use crate::transfer::{TransferSession, PART_BYTES};
@@ -532,6 +533,39 @@ fn the_chip_refuses_an_install_whose_retained_values_cannot_be_restored_before_a
         json!("unknown transfer"),
         "the refusal used up the transfer"
     );
+}
+
+/// Specification 34 §5.1.1, section 11, and 44 §10.2, step 5: the record that comes with an image
+/// lists exactly the system families of the image's `NEEDS` table, and it asks for the wall clock
+/// exactly when the image's header says that the program reads it. The image of these tests has no
+/// library code and reads no clock. An install whose record says otherwise is refused with the
+/// disagreement before a byte is written, on a device that holds every component. Catches a changed
+/// record that hides from the first check what the program needs, or claims what it does not.
+#[test]
+fn an_install_whose_record_disagrees_with_its_image_is_refused_before_any_write() {
+    let needs: fn(&mut DeploymentRecord) = |record| record.needs = vec![Need::of(Component::Net)];
+    let clock: fn(&mut DeploymentRecord) =
+        |record| record.contracts.capabilities = Capabilities::WALL_CLOCK;
+    for (change, why) in [
+        (
+            needs,
+            "the deployment record lists other needs than the program image",
+        ),
+        (
+            clock,
+            "the deployment record and the program image disagree about the wall clock",
+        ),
+    ] {
+        let rig = Rig::new(FlashProbe::erased(), CheckpointProbe::erased());
+        let mut runner = rig.runner();
+        let refused = rig.install(&mut runner, &changed_transfer(change), INSTALL_ID);
+        assert_eq!(refused["ok"], json!(false), "{refused}");
+        assert_eq!(
+            refused["error"],
+            json!(format!("deployment refused: {why}"))
+        );
+        assert_eq!(rig.flash.ops(), Vec::<FlashOp>::new());
+    }
 }
 
 #[test]

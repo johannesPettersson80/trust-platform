@@ -374,6 +374,8 @@ fn steady_client(
     let binding = OpcUaClientBinding {
         point,
         target: trust_runtime::BoundGlobal(node.name.clone()),
+        shape: trust_runtime_core::native::memory::TypeShape::Other,
+        enumeration: None,
     };
     let (bridge, mut worker) = OpcUaClientBridge::with_transport(
         connection,

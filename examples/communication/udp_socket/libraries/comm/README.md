@@ -18,7 +18,9 @@ that answers nothing loses it with `PeerSilent`. The contract is
 The program serves TCP clients with `Comm.TcpServer`. The block listens on a local port that
 `[runtime.sockets] listen` allows and serves one client at a time; several blocks on one port serve
 as many clients, each new client going to the first block without one. It gives the client's
-address in `ClientHost` and `ClientPort`, and sends and receives as `Comm.TcpClient` does.
+address in `ClientHost` and `ClientPort`, and sends and receives as `Comm.TcpClient` does. A device
+that opens a connection for each telegram loses none: while the program has yet to take the last
+bytes of one connection, the next one waits.
 
 The program exchanges UDP datagrams with `Comm.UdpSocket`. The block opens a socket on a local
 address and port, which `[runtime.sockets] listen` allows unless the port is 0, and sends each

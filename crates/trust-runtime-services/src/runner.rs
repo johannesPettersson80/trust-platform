@@ -62,9 +62,11 @@ mod held_time;
 mod hold;
 mod host;
 mod install;
+mod lifecycle;
 mod live;
 mod observer;
 mod online_change;
+mod operations;
 mod process_io;
 mod program;
 mod reload;
@@ -108,7 +110,8 @@ pub use host::RunnerPlatform;
 pub use install::{check_image_retained_values, newest_checkpoint, newest_checkpoint_payload_len};
 pub use live::DeviceLiveValues;
 pub use online_change::{unwired_binding, Candidate, ChangeMemory};
-pub use process_io::ProcessIo;
+pub use operations::{OperationWorker, Operations};
+pub use process_io::{InTime, ProcessIo};
 pub use reload::{Loaded, ProgramLoader};
 pub use retain::CycleRetain;
 pub use retain::{CheckpointBuffer, RetainConfig, RetainStore};
@@ -181,9 +184,11 @@ pub struct Runner<L, W, Y, P, C> {
     tasks: Vec<TaskDescriptor>,
     /// The program instance of each entry of the program's image ([`ResourceCycle::programs`]).
     programs: Vec<SmolStr>,
-    /// Where the program's logical time and uptime start: its start, as a new trust-runtime
-    /// process starts its scheduler clock and its metrics.
+    /// Where the program's logical time starts: the start of its first scan (specification 10
+    /// §4.3).
     program_start: MonotonicInstant,
+    /// What the program's next scan begins anew.
+    next_scan: NextScan,
     /// The program's next boundary, where the loop takes the requests that wait for it: when the
     /// next scan is due while running, the next cycle interval while paused, the next poll of
     /// the faulted wait while faulted; none once the program has ended.
@@ -215,6 +220,19 @@ pub struct Runner<L, W, Y, P, C> {
     /// that work, which spends it only when no step fits in that pass and the work holds the
     /// requests back ([`HashBudget`]).
     hash_grant: bool,
+}
+
+/// What a program's next scan begins anew when it starts, not when the start or the restart before it
+/// ended (specification 10 §4.3).
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum NextScan {
+    /// Its logical time, which stays at zero until then, with the tasks' timing and the cycle grid: the
+    /// first scan since the program started.
+    First,
+    /// The tasks' timing and the cycle grid: the first scan since a restart, whose time goes on.
+    AfterRestart,
+    /// Nothing.
+    GoesOn,
 }
 
 /// What the loop assumes a step of the work on an upload's signature takes until it has measured
@@ -346,6 +364,7 @@ where
             tasks,
             programs,
             program_start: start,
+            next_scan: NextScan::First,
             next_boundary: Some(start),
             cycle_count: 0,
             program_time: value::Duration::ZERO,
@@ -399,6 +418,7 @@ where
             tasks: Vec::new(),
             programs: Vec::new(),
             program_start: start,
+            next_scan: NextScan::First,
             next_boundary: None,
             cycle_count: 0,
             program_time: value::Duration::ZERO,
@@ -540,8 +560,9 @@ where
 
     /// One pass of the loop: it reads the wake token, advances a pending install by one step, serves
     /// the requests that have arrived up to a due boundary, takes the program's boundary when it is
-    /// due, advances a pending retained checkpoint by one step, does the platform's idle work, feeds
-    /// the hardware watchdog and waits until the next boundary or a wake (PORT-03).
+    /// due, advances a pending retained checkpoint by one step, does the platform's idle work and the
+    /// operations of the program's library code that are due, feeds the hardware watchdog and waits
+    /// until the next boundary or a wake (PORT-03).
     ///
     /// The wait never outlasts the watchdog's feed interval, so the loop feeds it in every state,
     /// also while the program is stopped, paused or faulted (TIME-04). A pass that served
@@ -574,6 +595,9 @@ where
         self.step_retain();
         self.step_hash();
         self.shell.idle();
+        if let Some(operations) = self.cycle.operations() {
+            operations.run_due(&self.clock);
+        }
         self.shell.feed();
         self.fault_on_shell_defect();
         if more_frames || self.shell.install_pending() {
@@ -597,6 +621,10 @@ where
         }
         if let Some(due) = self.shell.idle_due(self.clock.now()) {
             // The platform's idle work is due then, a network's timer (specification 34 ARCH-12).
+            deadline = deadline.min(due);
+        }
+        if let Some(due) = self.cycle.operations().and_then(Operations::next_due) {
+            // An operation of the program's library code is due then (specification 44 NX-27).
             deadline = deadline.min(due);
         }
         self.shell.wait_until(deadline, token)
@@ -692,13 +720,17 @@ where
         }
     }
 
-    /// The logical time of monotonic reading `instant`: the time since the program started
-    /// (spec 34 §7.1), taken in whole nanoseconds, without a `Duration` between, whose seconds a
-    /// 32-bit chip divides out in software (checklist P1-6). On simulation time it is the time the
-    /// next scan sees, which the wall clock does not move (specification 46 §6.1).
+    /// The logical time of monotonic reading `instant`: the time since the program's first scan
+    /// started (spec 34 §7.1; specification 10 §4.3), zero before it, taken in whole nanoseconds,
+    /// without a `Duration` between, whose seconds a 32-bit chip divides out in software (checklist
+    /// P1-6). On simulation time it is the time the next scan sees, which the wall clock does not
+    /// move (specification 46 §6.1).
     fn logical(&self, instant: MonotonicInstant) -> value::Duration {
         if let Some(time) = self.simulation_time() {
             return time;
+        }
+        if self.next_scan == NextScan::First {
+            return value::Duration::ZERO;
         }
         let since_start = instant.saturating_since(self.program_start).as_nanos();
         value::Duration::from_nanos(i64::try_from(since_start).unwrap_or(i64::MAX))

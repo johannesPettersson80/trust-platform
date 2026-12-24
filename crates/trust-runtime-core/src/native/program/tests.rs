@@ -54,6 +54,12 @@ entry!(dividing_by_zero, |cx, _| Err(fault(
     0
 )));
 
+// What the platform gives a call that reached the end of its stack, whose record holds another fault.
+entry!(overflowing, |cx, _| {
+    let _ = fault(cx, FaultCode::DivisionByZero, 7, 0, 0);
+    Err(fault(cx, FaultCode::StackOverflow, 0, 0, 0))
+});
+
 entry!(nothing, |_, _| Ok(()));
 
 // The program `MAIN` of the interval tests: byte 2 is the interval its activation reads, in ms.
@@ -86,8 +92,9 @@ entry!(recursing, |cx, areas| {
     deeper(cx, view)
 });
 
-/// The module of the tests: code offset 0 counts, 16 divides by zero, 32 does nothing, 48 recurses,
-/// 56 reads its task's interval, 60 counts and keeps the time of its activation.
+/// The module of the tests: code offset 0 counts, 16 divides by zero, 24 ends with `StackOverflow`, 32
+/// does nothing, 48 recurses, 56 reads its task's interval, 60 counts and keeps the time of its
+/// activation.
 struct StandIn;
 
 impl ModuleCode for StandIn {
@@ -95,6 +102,7 @@ impl ModuleCode for StandIn {
         match offset {
             0 => Some(Entry::from_fn(counting)),
             16 => Some(Entry::from_fn(dividing_by_zero)),
+            24 => Some(Entry::from_fn(overflowing)),
             32 => Some(Entry::from_fn(nothing)),
             48 => Some(Entry::from_fn(recursing)),
             56 => Some(Entry::from_fn(reading_interval)),
@@ -272,6 +280,8 @@ fn device() -> Device {
         task_stack: 4096,
         max_statements: 1000,
         trusted_keys: &[],
+        components: &crate::components::Component::ALL,
+        wall_clock: true,
     }
 }
 
@@ -370,48 +380,6 @@ fn a_device_names_the_header_before_the_sections() {
     assert_eq!(
         refusal_of(&unknown_section(image(0, 100, 50, device.target))),
         Some(Refusal::Image(ImageError::UnknownSection(99)))
-    );
-}
-
-/// This kernel does not run library code (specification 44 §8.11), which the kernel interface
-/// version 11 brings: a device refuses an image with library code's tables, whose block families
-/// would never run, and says to rebuild the project. The refusal follows step 5, whose checks name
-/// a broken table first, and an image of a later interface is refused for that at step 2. Catches a
-/// program admitted without the code it needs, and a refusal that hides the reason of another step.
-#[test]
-fn a_device_refuses_library_code_that_it_does_not_run() {
-    let device = device();
-    let all = [SectionId::Families, SectionId::Kinds, SectionId::Instances];
-    // The image with these tables of no record each: their count and the reserved word.
-    let with_tables = |tables: &[SectionId]| {
-        let mut writer = writer_with(0, 100, 50, device.target, output_bit(), 0, 0);
-        for &id in tables {
-            writer.section(id, vec![0; 8]);
-        }
-        writer.finish().unwrap()
-    };
-    let refusal = admit(&with_tables(&all), &device).err();
-    assert_eq!(refusal, Some(Refusal::LibraryCode));
-    assert_eq!(
-        alloc::format!("{}", refusal.unwrap()),
-        "the program holds library code, which this runtime does not run: rebuild the project with \
-         this release's toolchain"
-    );
-    assert_eq!(
-        admit(&with_tables(&all[..1]), &device).err(),
-        Some(Refusal::Image(ImageError::MissingSection(SectionId::Kinds)))
-    );
-    // The header's interface one later, and its CRC over the header and the section table again.
-    let mut later = with_tables(&all);
-    let next = u16::try_from(trust_plc_abi::INTERFACE_VERSION + 1).unwrap();
-    later[18..20].copy_from_slice(&next.to_le_bytes());
-    let table = u32::from_le_bytes(later[116..120].try_into().unwrap()) as usize;
-    let count = u32::from_le_bytes(later[112..116].try_into().unwrap()) as usize;
-    let crc = crate::crc32::checksum(&later[12..table + 16 * count]);
-    later[8..12].copy_from_slice(&crc.to_le_bytes());
-    assert_eq!(
-        admit(&later, &device).err(),
-        Some(Refusal::Interface { image: next })
     );
 }
 
@@ -681,6 +649,7 @@ fn a_trace_of_an_image_has_its_layout_and_another_images_has_not() {
         symbols: section(SectionId::Symbols),
         types: section(SectionId::Types),
         strings: section(SectionId::Strings),
+        library: None,
     };
     assert!(same_layout(&tables, &image));
     let other = image_with(0, 100, 50, device.target, output_bit(), 4, 0);
@@ -806,6 +775,31 @@ fn a_module_fault_ends_the_scan() {
     assert_eq!(result, Err(RuntimeError::DivisionByZero));
     assert_eq!(program.outputs[0], 0xAA);
     assert_eq!(program.last_fault().detail[0], 7);
+}
+
+/// A scan whose program reached the end of its stack ends with the runtime's error for it, which names no
+/// statement: the kernel found it after the call (specification 44 §8.5, Appendix A). Catches the text of
+/// a damaged image, "admitted execution metadata is inconsistent", and a fault at the statement of an
+/// earlier one.
+#[test]
+fn a_program_that_reached_the_end_of_its_stack_ends_the_scan_with_the_error_for_it() {
+    let device = device();
+    let bytes = image(24, 100, 1000, device.target);
+    let image = admit(&bytes, &device).unwrap();
+    let mut program = NativeProgram::new(image, StandIn, &device, &WITHOUT_DEBUGGER).unwrap();
+    program.cold_start(Duration::ZERO).unwrap();
+    let ended = program.scan(Duration::from_nanos(10 * MS), &mut NoHooks);
+    let error = ended.expect_err("the scan ends with the fault");
+    assert_eq!(error, crate::error::RuntimeError::StackOverflow);
+    assert_eq!(
+        error.to_string(),
+        "the program used more stack than the device gives it"
+    );
+    assert_eq!(error.stable_code().as_str(), "runtime_stack_overflow");
+    assert_eq!(
+        program.raised_fault(),
+        crate::native::fault_place::RaisedFault::None
+    );
 }
 
 /// A recursion takes the call depth the task stack holds beyond the stack bound (specification 44

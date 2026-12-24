@@ -2,7 +2,7 @@
 //! 1). Each address and port is one task of the network thread, however many blocks give it. It
 //! checks the port against `[runtime.sockets] listen` and listens, and hands each client to the
 //! block the core's rules choose (`trust_runtime_core::sockets::server`), whose connection then
-//! runs it as a client's connection runs. A client that finds no block is closed at once. The port
+//! runs it as a client's connection runs. A client may wait for a block to take its last bytes. The port
 //! tries again `RetryTime` after it could not listen, and stops listening when no block gives it.
 //! The task reports to the blocks what the port did; the core decides what each block shows.
 
@@ -18,11 +18,32 @@ use tokio::sync::{watch, Notify};
 use tokio::time::Instant;
 use trust_runtime_core::sockets::cause::{listening_on, Failure};
 use trust_runtime_core::sockets::client::{Carried, Ends, Event};
-use trust_runtime_core::sockets::server::Port;
+use trust_runtime_core::sockets::server::{NewClient, Port};
 use trust_runtime_core::sockets::SocketAllowList;
 
 use super::super::{os_errors, tcp_options};
 use super::{begin, exchange, AllowList, Begun, Connection, Network, Shared};
+
+/// How often the port asks for a block before it turns a client away, the network thread looking at
+/// its connections between, so that a client finds the block of one that left before it came (§5 item
+/// 1). The computer has that end by then. The thread needs a look to learn of it and its connection's
+/// task a turn to read up to it, and one more of each for a connection that it only just began; the
+/// rest is a margin, which costs microseconds.
+const LOOKS: u8 = 16;
+
+/// A client that the port accepted: its connection and its address.
+type Arrival = (TcpStream, SocketAddrV4);
+
+/// What the port did with a client.
+enum Handed {
+    /// A block serves it, or the port turned it away.
+    Done,
+    /// It waits: for a block to take the last bytes of the client that left it, or for the scan to
+    /// take what the port's blocks did.
+    Waits(Arrival),
+    /// The clients of all blocks are connected still.
+    Taken(Arrival),
+}
 
 /// The ports the program's servers listen on, each by its `LocalHost` and `Port`.
 #[derive(Default)]
@@ -195,13 +216,6 @@ impl Group {
         self.state.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
-    /// Ends once the scan closed the port.
-    async fn closed(&self) {
-        while !self.lock().closing {
-            self.wake.notified().await;
-        }
-    }
-
     /// Waits until what each of the port's blocks did since the scan last took it has room for
     /// more ([`GroupState::has_room`]): true, or false once the scan closed the port.
     async fn room(&self) -> bool {
@@ -225,10 +239,10 @@ impl Group {
     /// (§8 item 2), and wakes the port's task once the scan takes what it did (§8 item 3): one new to
     /// the port, or one that served one client only and no longer does. After a failure, the
     /// blocks now on the port give when it tries again (§5 item 1): each block shows that time,
-    /// and the port's task waits for it. Gives that time, none while the port has not failed.
+    /// and the port's task waits for it. A client that waits for a block looks for one again. Gives
+    /// the time of the next attempt, none while the port has not failed.
     fn set(&self, blocks: Vec<Member>) -> Option<std::time::Instant> {
         let mut state = self.lock();
-        let before = state.next_attempt();
         let followed: Vec<Served> = state.port.followers().cloned().collect();
         state.port.set(blocks);
         for served in state.port.followers() {
@@ -251,9 +265,7 @@ impl Group {
             }
         }
         drop(state);
-        if next != before {
-            self.wake.notify_one();
-        }
+        self.wake.notify_one();
         next
     }
 
@@ -283,9 +295,9 @@ impl Group {
     }
 
     /// Waits until the port tries again after it could not listen, at the time its blocks give,
-    /// which a change of them may bring forward or put back (§5 item 1). False once the scan
-    /// closed the port.
-    async fn retried(&self) -> bool {
+    /// which a change of them may bring forward or put back (§5 item 1). An accepted client can
+    /// still take a free block in the meantime. False once the scan closed the port.
+    async fn retried(self: &Arc<Self>, waits: &mut Option<Arrival>) -> bool {
         loop {
             let next = {
                 let state = self.lock();
@@ -297,6 +309,9 @@ impl Group {
                     None => return true,
                 }
             };
+            if let Some(arrival) = waits.take() {
+                *waits = self.place(arrival).await;
+            }
             if std::time::Instant::now() >= next {
                 return true;
             }
@@ -308,27 +323,54 @@ impl Group {
         }
     }
 
-    /// Gives `stream`, the connection of a new client from `client`, to the first block on the port
-    /// that waits for one, which runs it as a client's connection (§5 item 1). The client takes its
-    /// number and its block shows it at once, before the connection's task runs and before the next
-    /// client comes, so that a scan that shows a client shows those before it (§5 item 1, §14 item
-    /// 2). With no such block, the connection closes at once, and the port's first block records the
-    /// client as turned away.
-    fn hand_over(self: &Arc<Self>, stream: TcpStream, client: SocketAddrV4) {
+    /// Gives `arrival` to a block, or turns it away once the clients of all blocks are connected
+    /// still when the network thread has looked at them again ([`LOOKS`]). Gives back a client that
+    /// waits.
+    async fn place(self: &Arc<Self>, mut arrival: Arrival) -> Option<Arrival> {
+        for look in 1..=LOOKS {
+            match self.hand_over(arrival, look == LOOKS) {
+                Handed::Done => return None,
+                Handed::Waits(waits) => return Some(waits),
+                Handed::Taken(taken) => arrival = taken,
+            }
+            // The thread polls the network before this task goes on.
+            tokio::task::yield_now().await;
+        }
+        None
+    }
+
+    /// Gives a new client, its connection and its address, to the first block on the port that is
+    /// free, which runs it as a client's connection (§5 item 1). The client takes its number and its
+    /// block shows it at once, before the connection's task runs and before the next client comes,
+    /// so that a scan that shows a client shows those before it (§5 item 1, §14 item 2). While what
+    /// a block did waits for the scan, the client waits too (§8 item 3). When the clients of all
+    /// blocks are connected still, and with `turn_away`, the connection closes at once, and the
+    /// port's first block records the client as turned away.
+    fn hand_over(self: &Arc<Self>, (stream, client): Arrival, turn_away: bool) -> Handed {
         let mut state = self.lock();
+        if !state.has_room() {
+            return Handed::Waits((stream, client));
+        }
         let served = loop {
             match state.port.hand_over() {
                 // A block the scan switched off or moved since it last set the port, which its
                 // next setting removes: the client goes to the next block.
-                Some(served) if served.0.closing() => {}
-                other => break other.cloned(),
+                NewClient::Served(served) if served.0.closing() => {}
+                NewClient::Served(served) => break Some(served.clone()),
+                NewClient::Waits => return Handed::Waits((stream, client)),
+                NewClient::TurnedAway => break None,
             }
         };
         if let Some(served) = served {
             drop(state);
             let begun = start(&served, stream, client);
             tokio::spawn(serve(Arc::clone(self), served, begun, client));
-        } else if let Some(recorder) = state.port.recorder() {
+            return Handed::Done;
+        }
+        if !turn_away {
+            return Handed::Taken((stream, client));
+        }
+        if let Some(recorder) = state.port.recorder() {
             // In its place among what the recorder's own connection did (§8 item 3).
             let local = local_address(&stream);
             recorder.0.lock().turned_away(Ends {
@@ -336,6 +378,29 @@ impl Group {
                 peer: client,
             });
         }
+        Handed::Done
+    }
+
+    /// The client of `served` has left. A block that follows the port again while it cannot listen
+    /// then shows why, as the port's other blocks do (§5 item 1).
+    fn left(&self, served: &Served) {
+        let mut state = self.lock();
+        if !state.port.left(served) {
+            return;
+        }
+        let next = state.next_attempt();
+        if let Status::Failed(failure, _) = &state.status {
+            let mut block = served.0.lock();
+            block.event(Event::Failed(failure.clone()));
+            block.next_attempt = next;
+        }
+    }
+
+    /// The block `served` has taken the last bytes of the client that left: it serves the next one,
+    /// which may wait for it (§5 item 1).
+    fn free(&self, served: &Served) {
+        self.lock().port.free(served);
+        self.wake.notify_one();
     }
 }
 
@@ -343,6 +408,8 @@ impl Group {
 /// `RetryTime` of its blocks after it could not listen, until the scan closes it (§5 item 1).
 async fn listen(group: Arc<Group>, host: String, port: u16, allow: Arc<AllowList>) {
     let mut changes = allow.changes();
+    // A client we have accepted stays connected even if a changed list closes the listener.
+    let mut waits = None;
     // While the debugger holds the program, what the port's blocks did waits for the scan after
     // it; once a block's holds what its traffic keeps, the next attempt to listen waits for that
     // scan too (§8 item 3).
@@ -351,7 +418,7 @@ async fn listen(group: Arc<Group>, host: String, port: u16, allow: Arc<AllowList
         let failure = match bind(&allowed, &host, port).await {
             Ok(listener) => {
                 group.listening();
-                match accept(&group, &listener, (&host, port), &mut changes).await {
+                match accept(&group, &listener, (&host, port), &mut changes, &mut waits).await {
                     Some(failure) => failure,
                     None => return,
                 }
@@ -359,7 +426,7 @@ async fn listen(group: Arc<Group>, host: String, port: u16, allow: Arc<AllowList
             Err(failure) => failure,
         };
         group.failed(failure);
-        if !group.retried().await {
+        if !group.retried(&mut waits).await {
             return;
         }
     }
@@ -376,30 +443,28 @@ async fn bind(allow: &SocketAllowList, host: &str, port: u16) -> Result<TcpListe
 
 /// Hands each client to its block until the scan closes the port, which gives none; or until the
 /// port cannot go on listening, which gives why: a changed list no longer allows it (§3 item 5), or
-/// the computer cannot accept a client. While the debugger holds the program, what the port's
+/// the computer cannot accept a client. A client waits for a block that has yet to take the last
+/// bytes of the client before it (§5 item 1). While the debugger holds the program, what the port's
 /// blocks did waits for the scan after it; once a block's holds what its traffic keeps, the port
-/// takes no client until that scan, and the clients wait in the system's queue (§8 item 3). A
-/// client accepted while a block's filled waits for that scan too, and the port's close or end
-/// closes it.
+/// takes no client until that scan (§8 item 3). While one client waits, the others wait behind it in
+/// the system's queue. Only the end of the port's task closes a client still waiting.
 async fn accept(
     group: &Arc<Group>,
     listener: &TcpListener,
     (host, port): (&str, u16),
     changes: &mut watch::Receiver<Arc<SocketAllowList>>,
+    waits: &mut Option<Arrival>,
 ) -> Option<Failure> {
-    let mut next = None;
     loop {
-        let room = group.lock().has_room();
-        if room && let Some((stream, client)) = next.take() {
-            group.hand_over(stream, client);
-            continue;
+        if let Some(arrival) = waits.take() {
+            *waits = group.place(arrival).await;
         }
-        // One wait on the port's wake at a time: the close while the blocks have room, the room
-        // while they have none.
+        let takes = waits.is_none() && group.lock().has_room();
         tokio::select! {
-            () = group.closed(), if room => return None,
-            open = group.room(), if !room => {
-                if !open {
+            // The scan closed the port, changed its blocks or took what one did, or a block is free
+            // again. A wake before this wait is kept for it (`Notify::notify_one`).
+            () = group.wake.notified() => {
+                if group.lock().closing {
                     return None;
                 }
             }
@@ -408,8 +473,8 @@ async fn accept(
                     return Some(failure);
                 }
             }
-            accepted = listener.accept(), if room => match accepted {
-                Ok((stream, SocketAddr::V4(client))) => next = Some((stream, client)),
+            accepted = listener.accept(), if takes => match accepted {
+                Ok((stream, SocketAddr::V4(client))) => *waits = Some((stream, client)),
                 // A port of an IPv4 address has IPv4 clients only.
                 Ok((_, SocketAddr::V6(_))) => {}
                 Err(error) if gone(&error) => {}
@@ -472,8 +537,7 @@ fn start(
 }
 
 /// Runs the connection that [`start`] began for its block, `served`, until it ends, and frees the
-/// block for the next client (§5 item 2). A block that follows the port again while it cannot
-/// listen then shows why, as the port's other blocks do (§5 item 1).
+/// block for the next client once it has taken the last of its bytes (§5 item 2).
 async fn serve(
     group: Arc<Group>,
     served: Served,
@@ -484,16 +548,9 @@ async fn serve(
         let host = client.ip().to_string();
         exchange(&served.0, begun, (&host, client.port()), silence).await;
     }
-    let mut state = group.lock();
-    if !state.port.free(&served) {
-        return;
-    }
-    let next = state.next_attempt();
-    if let Status::Failed(failure, _) = &state.status {
-        let mut block = served.0.lock();
-        block.event(Event::Failed(failure.clone()));
-        block.next_attempt = next;
-    }
+    group.left(&served);
+    served.0.emptied().await;
+    group.free(&served);
 }
 
 /// This runtime's address and port of `stream`, when the operating system gives them.

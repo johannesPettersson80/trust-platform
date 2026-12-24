@@ -90,7 +90,6 @@ fn run_resource_loop_core<C, F>(
     };
     let mut paused = false;
     let mut restarts = AutomaticRestartLimiter::default();
-    let mut hang_supervisor: Option<supervisor::HangSupervisor> = None;
     // The nominal start of the next cycle on the cycle grid. The grid begins where the tasks'
     // timing begins, at the program's start and at each restart, a recovery from a fault and a
     // start after a stop included (specification 10 §4.3), so that its boundaries are the tasks'
@@ -116,9 +115,8 @@ fn run_resource_loop_core<C, F>(
     // time, the first at 0 (specification 11 §6.8.1, "Simulator for machine tests").
     let mut held = runner.clock.holds_time().then_some(Duration::ZERO);
     loop {
-        if let Err(err) =
-            supervisor::sync_hang_supervisor(&mut hang_supervisor, &runner, &supervision)
-        {
+        if let Err(err) = supervisor::sync_hang_supervisor(&mut runner, &supervision) {
+            let err = runner.runtime.halts_with(err, false);
             if halt(&mut runner, &shared, &mut restarts, err) == Next::Exit {
                 return;
             }
@@ -139,12 +137,20 @@ fn run_resource_loop_core<C, F>(
             continue;
         }
 
-        if let Some(fault) = drain_commands(&mut runner, &state, &mut paused) {
-            // A method call that faulted faults the resource as a faulted scan does
-            // (specification 44 §13.3): the fault policy acts.
-            let watchdog = runner.runtime.watchdog_policy();
-            if handle_cycle_error(&mut runner, &shared, &mut restarts, watchdog, fault) == Next::Exit
-            {
+        // An operation whose call did not return faulted the resource (specification 44 NX-33); the
+        // fault's output policy acts here when no scan ended with it.
+        if let Some(fault) = runner.runtime.operation_hang() {
+            if handle_cycle_error(&mut runner, &shared, &mut restarts, fault) == Next::Exit {
+                return;
+            }
+            paused = false;
+            continue;
+        }
+
+        if let Some(fault) = drain_commands(&mut runner, &shared, &mut paused) {
+            // A method call that faulted and an online change that hung fault the resource as a
+            // scan does (specification 44 §13.3 and NX-33): the fault policy or the watchdog acts.
+            if handle_cycle_error(&mut runner, &shared, &mut restarts, fault) == Next::Exit {
                 return;
             }
             paused = false;
@@ -158,12 +164,13 @@ fn run_resource_loop_core<C, F>(
             match runner.restart_or_reload(mode) {
                 Ok(()) => {
                     restarts.reset();
-                    faulted::clear_recovered_fault(&supervision, &last_error);
+                    shared.started_again(paused);
                     faulted::restart_ran(&runner, mode);
                 }
                 // A restart that failed halts the resource, whose faulted wait answers from here
                 // on: the resource is faulted before the slot empties, as after any restart.
                 Err(err) => {
+                    let err = failed_restart(&mut runner, err, false);
                     set_resource_state(&state, ResourceState::Faulted);
                     faulted::restart_ran(&runner, mode);
                     if halt(&mut runner, &shared, &mut restarts, err) == Next::Exit {
@@ -233,21 +240,15 @@ fn run_resource_loop_core<C, F>(
         restore_cycle_deadlines(&mut runner.runtime, deadline_snapshot);
         supervision.withdraw();
         if let Err(err) = result {
-            if handle_cycle_error(&mut runner, &shared, &mut restarts, watchdog, err) == Next::Exit
-            {
+            if handle_cycle_error(&mut runner, &shared, &mut restarts, err) == Next::Exit {
                 return;
             }
             continue;
         }
         let active_elapsed = wall_start.elapsed().saturating_sub(paused_during_cycle);
-        if let Some(next) = handle_watchdog_overrun(
-            &mut runner,
-            &shared,
-            &mut restarts,
-            watchdog,
-            active_elapsed,
-        ) {
-            if next == Next::Exit {
+        if watchdog_overrun(watchdog, active_elapsed) {
+            let overrun = RuntimeError::WatchdogTimeout;
+            if handle_cycle_error(&mut runner, &shared, &mut restarts, overrun) == Next::Exit {
                 return;
             }
             continue;
@@ -262,7 +263,22 @@ struct LoopShared<'a> {
     stop: &'a AtomicBool,
     state: &'a Arc<Mutex<ResourceState>>,
     last_error: &'a Arc<Mutex<Option<RuntimeError>>>,
-    supervision: &'a supervisor::ScanSupervision,
+    supervision: &'a Arc<supervisor::ScanSupervision>,
+}
+
+impl LoopShared<'_> {
+    /// Shows a resource whose program a restart started again: it keeps a pause and has no fault. The
+    /// supervisor had faulted it when a Stop of its library code did not return in time (specification
+    /// 44 NX-33).
+    fn started_again(&self, paused: bool) {
+        faulted::clear_recovered_fault(self.supervision, self.last_error);
+        let state = if paused {
+            ResourceState::Paused
+        } else {
+            ResourceState::Running
+        };
+        set_resource_state(self.state, state);
+    }
 }
 
 /// What the scan loop does after a fault was handled.
@@ -322,54 +338,23 @@ fn retry_or_wait<C: Clock + Clone>(
     stopping::follow_faulted_wait(wait, runner, shared, restarts)
 }
 
-/// Follows the shared decision for a cycle error: the watchdog action for a timeout or limit
-/// error, the fault policy's automatic restart for other errors (never for a contained panic),
-/// and otherwise a halt.
+/// Follows the shared rules for the error that ended a cycle: an automatic restart, or a halt. The fault
+/// is judged and latched once, before an output is made safe (`CompiledRuntime::follow_fault`).
 fn handle_cycle_error<C: Clock + Clone>(
     runner: &mut ResourceRunner<C>,
     shared: &LoopShared<'_>,
     restarts: &mut AutomaticRestartLimiter,
-    watchdog: crate::watchdog::WatchdogPolicy,
     err: RuntimeError,
 ) -> Next {
     // A recording ends when its resource faults, before the fault is published (specification 48
     // RU-59): a fault in a scan ended it with that cycle already, one outside a scan ends it here.
     runner.runtime.end_trace(TraceEnd::Faulted);
     runner.runtime.fault_flight();
-    match cycle_error_action(watchdog, runner.runtime.fault_policy(), err) {
-        CycleErrorAction::Restart(reason) => retry_or_wait(runner, shared, restarts, &reason),
-        CycleErrorAction::WatchdogHalt(watchdog_err) => {
-            let err = runner.runtime.watchdog_fault(watchdog_err);
-            halt(runner, shared, restarts, err)
-        }
-        CycleErrorAction::Halt(err) => halt(runner, shared, restarts, err),
-    }
-}
-
-/// Applies the watchdog action when a cycle that returned still overran its active-execution
-/// budget. None when the watchdog is disabled or the cycle stayed within it.
-fn handle_watchdog_overrun<C: Clock + Clone>(
-    runner: &mut ResourceRunner<C>,
-    shared: &LoopShared<'_>,
-    restarts: &mut AutomaticRestartLimiter,
-    watchdog: crate::watchdog::WatchdogPolicy,
-    active_elapsed: std::time::Duration,
-) -> Option<Next> {
-    let action = watchdog_overrun_action(watchdog, active_elapsed)?;
-    // The overrun faults the resource after its cycle was recorded (specification 48 RU-59).
-    runner.runtime.end_trace(TraceEnd::Faulted);
-    runner.runtime.fault_flight();
-    match action {
-        OverrunAction::Restart => Some(retry_or_wait(
-            runner,
-            shared,
-            restarts,
-            &RuntimeError::WatchdogTimeout,
-        )),
-        OverrunAction::Halt => {
-            let err = runner.runtime.watchdog_timeout();
-            Some(halt(runner, shared, restarts, err))
-        }
+    let (err, restarts_again) = runner.runtime.follow_fault(err);
+    if restarts_again {
+        retry_or_wait(runner, shared, restarts, &err)
+    } else {
+        halt(runner, shared, restarts, err)
     }
 }
 
@@ -377,15 +362,16 @@ fn handle_watchdog_overrun<C: Clock + Clone>(
 /// the others act on the runtime (the shared running-command rules). A command queued while they
 /// are served waits for the next boundary, so that clients that ask again as soon as they are
 /// answered cannot hold the next cycle back (specification 11 section 6.9). Returns the fault of a
-/// method call that faulted, which the loop handles as a faulted scan's (specification 44 §13.3);
-/// the commands after it are served as queued, and a later call is refused while the fault is
-/// latched.
+/// method call that faulted (specification 44 §13.3), or of an online change that hung (NX-33), which
+/// the loop handles as a faulted scan's; the commands after it are served as queued, and a later call is
+/// refused while the fault is latched.
 fn drain_commands<C: Clock + Clone>(
     runner: &mut ResourceRunner<C>,
-    state: &Arc<Mutex<ResourceState>>,
+    shared: &LoopShared<'_>,
     paused: &mut bool,
 ) -> Option<RuntimeError> {
     let commands = runner.command_rx.as_ref()?;
+    let pauses = shared.supervision.queued_pauses();
     let queued: Vec<ResourceCommand> = commands
         .try_iter()
         .take(RESOURCE_COMMAND_CAPACITY)
@@ -398,12 +384,12 @@ fn drain_commands<C: Clock + Clone>(
                 // A recording ends when its resource pauses (specification 48 RU-59).
                 runner.runtime.end_trace(TraceEnd::Paused);
                 *paused = true;
-                set_resource_state(state, ResourceState::Paused);
+                set_resource_state(shared.state, ResourceState::Paused);
                 runner.timing.restart_schedule();
             }
             RunningCommandEffect::Resume => {
                 *paused = false;
-                set_resource_state(state, ResourceState::Running);
+                set_resource_state(shared.state, ResourceState::Running);
                 runner.timing.restart_schedule();
             }
             // The scan loop owns the simulation, so it serves the simulation's commands itself.
@@ -426,17 +412,41 @@ fn drain_commands<C: Clock + Clone>(
                     let _ = respond_to.send(answer);
                     fault = fault.or(faulted);
                 }
+                // A withdrawn reload is skipped: its caller has stopped waiting for it. A recording
+                // ends when the program changes (specification 48 RU-59).
+                ResourceCommand::ReloadBytecode {
+                    bytes,
+                    claim,
+                    respond_to,
+                } => {
+                    if claim.take() {
+                        runner.runtime.end_trace(TraceEnd::ProgramChanged);
+                        let (result, hung) = runner.change_program(&bytes);
+                        // A change that follows a fault in this boundary gives the resource a program
+                        // without that fault, as one in the faulted wait does.
+                        if result.is_ok() && fault.take().is_some() {
+                            shared.started_again(*paused);
+                        }
+                        let _ = respond_to.send(result);
+                        fault = fault.or(hung);
+                    }
+                }
                 // A simulator replays a trace between scans, before its first (specification 48
                 // RU-60); a build that faults leaves its fault latched for the loop's next scan.
                 ResourceCommand::ReplayTrace { trace, respond_to } => {
                     let _ = respond_to.send(runner.runtime.replay_trace(&trace));
                 }
                 other => {
-                    apply_runner_command(&mut runner.runtime, runner.refuse_mesh_catalogue, other)
+                    apply_runner_command(&mut runner.runtime, runner.refuse_mesh_catalogue, other);
+                    // A restart, an online change and the scan of this pass wait for the operation that
+                    // runs, so a watchdog that the command enabled gets its supervisor now
+                    // (specification 44 NX-33). The next pass tries one again that does not start.
+                    let _ = supervisor::sync_hang_supervisor(runner, shared.supervision);
                 }
             },
         }
     }
+    shared.supervision.pauses_shown(pauses);
     fault
 }
 
@@ -466,7 +476,7 @@ fn sleep_until_next_boundary<C: Clock + Clone>(
             .as_nanos()
             .saturating_sub(runner.clock.now().as_nanos());
         if ahead >= trust_runtime_services::simulation::WAIT_FLOOR_NANOS {
-            runner.clock.sleep_until(deadline);
+            sleep_unless_hung(runner, deadline);
         }
         return None;
     }
@@ -475,8 +485,27 @@ fn sleep_until_next_boundary<C: Clock + Clone>(
     if next <= runner.clock.now() {
         return Some(next);
     }
-    runner.clock.sleep_until(next);
+    sleep_unless_hung(runner, next);
     Some(next)
+}
+
+/// Sleeps until `deadline`, or until the supervisor has declared an operation hung, so that the loop
+/// applies the output policy of that fault without waiting for its next cycle (specification 44 NX-33).
+/// Nothing wakes a thread that sleeps on the computer's clock, so one whose program has operations looks at
+/// each poll period.
+fn sleep_unless_hung<C: Clock + Clone>(runner: &ResourceRunner<C>, deadline: Duration) {
+    let worker = runner.runtime.communication_worker();
+    let poll = i64::try_from(faulted::FAULTED_WAIT_POLL.as_nanos()).unwrap_or(i64::MAX);
+    while worker.runs() && !runner.clock.holds_time() {
+        let next = runner.clock.now().as_nanos().saturating_add(poll);
+        if worker.hung().is_some() || next >= deadline.as_nanos() {
+            break;
+        }
+        runner.clock.sleep_until(Duration::from_nanos(next));
+    }
+    if worker.hung().is_none() {
+        runner.clock.sleep_until(deadline);
+    }
 }
 
 /// The pause between two passes of the paused wait: one cycle interval, or at most the poll period
@@ -488,7 +517,7 @@ fn sleep_while_paused<C: Clock + Clone>(runner: &ResourceRunner<C>) {
         let pass = scaled_sleep_interval(runner.cycle_interval, runner.timing.scale()).as_nanos();
         let poll = i64::try_from(faulted::FAULTED_WAIT_POLL.as_nanos()).unwrap_or(i64::MAX);
         let deadline = Duration::from_nanos(from.as_nanos().saturating_add(pass.min(poll)));
-        runner.clock.sleep_until(deadline);
+        sleep_unless_hung(runner, deadline);
         return;
     }
     sleep_one_interval(runner, from);
@@ -503,7 +532,26 @@ fn sleep_one_interval<C: Clock + Clone>(runner: &ResourceRunner<C>, from: Durati
     }
     let sleep_interval = scaled_sleep_interval(runner.cycle_interval, runner.timing.scale());
     let deadline = Duration::from_nanos(from.as_nanos().saturating_add(sleep_interval.as_nanos()));
-    runner.clock.sleep_until(deadline);
+    sleep_unless_hung(runner, deadline);
+}
+
+/// The fault of a resource whose restart failed with `error`, once its outputs follow it: the watchdog's,
+/// when the restart waited for an operation that did not return (specification 44 NX-33). An `automatic`
+/// restart that failed is not tried again (specification 11 section 6.6). A program that the watchdog
+/// halted once the restart had started it has its fault already.
+fn failed_restart<C: Clock + Clone>(
+    runner: &mut ResourceRunner<C>,
+    error: RuntimeError,
+    automatic: bool,
+) -> RuntimeError {
+    if runner.halted_by_restart {
+        return error;
+    }
+    let Some(hang) = runner.runtime.abandoned_restart() else {
+        return runner.runtime.halts_with(error, automatic);
+    };
+    runner.runtime.fault_flight();
+    hang
 }
 
 fn try_automatic_restart<C: Clock + Clone>(
@@ -517,13 +565,13 @@ fn try_automatic_restart<C: Clock + Clone>(
     let attempt = match automatic_restarts.next_attempt(reason) {
         Ok(attempt) => attempt,
         Err(err) => {
-            set_last_error(last_error, err);
+            set_last_error(last_error, runner.runtime.restarts_are_spent(&err));
             set_resource_state(state, ResourceState::Faulted);
             return false;
         }
     };
     if let Err(restart_err) = runner.restart(crate::RestartMode::Warm) {
-        set_last_error(last_error, restart_err);
+        set_last_error(last_error, failed_restart(runner, restart_err, true));
         set_resource_state(state, ResourceState::Faulted);
         return false;
     }
@@ -653,6 +701,10 @@ mod pacing_tests;
 #[cfg(test)]
 #[path = "runner_loop/command_drain_tests.rs"]
 mod command_drain_tests;
+
+#[cfg(test)]
+#[path = "runner_loop/fault_tests.rs"]
+mod fault_tests;
 
 #[cfg(test)]
 mod runner_loop_poison_tests {
@@ -1073,7 +1125,9 @@ fn apply_runner_command(
 ) {
     match command {
         ResourceCommand::MeshCatalogue { respond_to, .. } if refuse_mesh_catalogue => {
-            let _ = respond_to.send(Err("mesh catalogue unavailable in debug control".to_string()));
+            let _ = respond_to.send(Err(
+                "mesh catalogue unavailable in debug control".to_string()
+            ));
         }
         other => apply_resource_command(runtime, other),
     }
@@ -1097,19 +1151,8 @@ fn apply_resource_command(runtime: &mut CompiledRuntime, command: ResourceComman
             }
             runtime.set_socket_allow_list(allow);
         }
-        ResourceCommand::ReloadBytecode {
-            bytes,
-            claim,
-            respond_to,
-        } => {
-            // A withdrawn reload is skipped: its caller has stopped waiting for it. A recording
-            // ends when the program changes (specification 48 RU-59).
-            if claim.take() {
-                runtime.end_trace(TraceEnd::ProgramChanged);
-                let result = runtime.apply_online_change_bytes(&bytes);
-                let _ = respond_to.send(result);
-            }
-        }
+        // The scan loop and the faulted wait change the program themselves.
+        ResourceCommand::ReloadBytecode { .. } => {}
         ResourceCommand::MeshSnapshot { names, respond_to } => {
             // A published name may be a nested program or equipment path (`Main.P101.Running`,
             // `Main.Levels[2]`), kept as it was written (specification 39 §7 item 9).

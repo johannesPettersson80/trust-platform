@@ -178,7 +178,9 @@ what breaks it:
 - **No standard library, no heap.** The crate builds with `core` only; its own tests may use `std`,
   which `#![cfg_attr(not(test), no_std)]` allows.
 - **No `unsafe`.** `#![forbid(unsafe_code)]` holds for the crate, and the build refuses a dependency
-  whose sources hold `unsafe`, naming the crate, the file and the line.
+  whose sources hold `unsafe` code, naming the crate, the file and the line. What Rust calls unsafe
+  without the word counts too: machine code (`global_asm!`), and an item that takes a name or a place
+  of its own in the program (`no_mangle`, `export_name`, `link_section`).
 - **Faults, never panics.** A Rust POU returns `Result<_, Fault>`. Indexing, `unwrap`, `expect`, and
   `/` or `%` on integers can panic in Rust, so use the forms that return a fault instead: `get`,
   `ok_or(...)`, and `trust_plc::checked` (`checked::add(cx, a, b)`, `div`, `rem` and the rest), which
@@ -190,9 +192,111 @@ what breaks it:
 - **The same results on every device.** The elementary functions (`sin`, `exp` and the rest) come
   from `trust_plc::math`, never from a target's own library.
 - **No recursion, and no `static` that changes.** A Rust POU's state is its fields, which lie in the
-  instance like a Structured Text block's variables.
+  instance like a Structured Text block's variables. The build follows function pointers
+  (`fn(i32) -> i32`) too: a call through one counts as a call of every function of its types whose
+  address your code takes. When that closes a cycle, the build names the functions that make the call;
+  use a `match` or a generic parameter there, which names the function that is meant.
+- **No constant that holds addresses.** A device places a program where it has room, so a table of texts
+  (`const NAMES: [&str; 4]`), a table of functions, a `&dyn` value and the `write!` macro are refused:
+  each of them keeps addresses in the program. The build names the POU that uses one, for every target,
+  the browser included. Choose the text or the function with a `match` instead:
+
+    ```rust
+    let name = match step {
+        0 => "idle",
+        1 => "filling",
+        _ => "failed",
+    };
+    ```
+
 - **No build scripts or procedural macros** in the crate's dependencies; the SDK's own are the
-  exception. The build uses `rust/Cargo.lock` as it lies.
+  exception. No library among them, nor your own, has the name of one of the SDK's crates, such as
+  `trust_plc`, or of `core`: the checks know the functions in a program by these names. The build uses
+  `rust/Cargo.lock` as it lies.
+
+## Use other crates
+
+A Rust POU can call a crate that others wrote, such as [crc](https://crates.io/crates/crc) for
+checksums, when that crate keeps the rules above. The crates lie in the project: the build downloads
+nothing, so the project builds the same program on every computer, also without a network. Only the
+computer on which you add a crate needs a Rust of your own, from [rustup](https://rustup.rs).
+
+1. Name the crate in `rust/Cargo.toml`, below `trust-plc`:
+
+    ```toml
+    crc = "3.4"
+    ```
+
+2. Tell your cargo where truST's SDK lies: `trust-plc` is not on crates.io yet. Write these lines into
+   `.cargo/config.toml` of the folder that holds your truST projects, and put the folder that
+   `trust-runtime toolchain status` names in place of `/home/me/.local/share/trust/toolchains/0.48.0`
+   (on Windows, with `/` between the folders too). Each truST version has a folder of its own, so change
+   the lines when you update truST.
+
+    ```toml
+    [patch.crates-io]
+    trust-plc = { path = "/home/me/.local/share/trust/toolchains/0.48.0/sdk/trust-plc" }
+    trust-plc-abi = { path = "/home/me/.local/share/trust/toolchains/0.48.0/sdk/trust-plc-abi" }
+    trust-plc-decl = { path = "/home/me/.local/share/trust/toolchains/0.48.0/sdk/trust-plc-decl" }
+    trust-plc-lib = { path = "/home/me/.local/share/trust/toolchains/0.48.0/sdk/trust-plc-lib" }
+    trust-plc-macros = { path = "/home/me/.local/share/trust/toolchains/0.48.0/sdk/trust-plc-macros" }
+    ```
+
+    `cargo test` and rust-analyzer find the SDK through these lines too, with the Rust version that
+    `trust-runtime toolchain status` names, or a newer one. truST's own build does not read them. Do
+    not write them into the configuration of your home folder: they would reach all your other Rust
+    projects there.
+
+3. Run `cargo vendor` in `rust/`. It copies the crate and those that it depends on into
+   `rust/vendor/`, and pins their versions in `rust/Cargo.lock`.
+4. Write the lines that `cargo vendor` prints into `rust/.cargo/config.toml`:
+
+    ```toml
+    [source.crates-io]
+    replace-with = "vendored-sources"
+
+    [source.vendored-sources]
+    directory = "vendor"
+    ```
+
+5. Keep `rust/vendor/`, `rust/.cargo/config.toml` and `rust/Cargo.lock` with the project, in its
+   repository too. Do not change a file in `rust/vendor/`: the build refuses it. A crate that you change
+   belongs into a folder of its own, which you name in `[patch.crates-io]`.
+6. Run `cargo vendor` again after each `cargo update`. The build says so when `rust/vendor/` lacks a
+   version that `rust/Cargo.lock` pins. For a crate from a git repository it cannot see that the copy
+   is an older one.
+
+Then a Rust POU uses the crate. This function gives the checksum that a Modbus RTU device expects
+behind a request of six bytes:
+
+```rust
+#[trust_function(name = "MODBUS_CRC")]
+#[budget("5us")]
+pub fn modbus_crc(_cx: &mut Cx, request: Array<u8, 0, 6>) -> Result<u16, Fault> {
+    let modbus = crc::Crc::<u16, crc::NoTable>::new(&crc::CRC_16_MODBUS);
+    Ok(modbus.checksum(request.as_slice()))
+}
+```
+
+```iecst
+VAR
+    request : ARRAY[0..5] OF USINT := [1, 3, 0, 0, 0, 10];
+    check : UINT;
+END_VAR
+check := MODBUS_CRC(request); // 52677, 16#CDC5
+```
+
+`crc::NoTable` works the checksum out bit by bit. Without it each call would first fill a table of 512
+bytes. The crate's own documentation keeps that table in a `const`, which a truST program cannot: such a
+constant holds a reference, and the build refuses a program with an address in its data.
+
+A Rust-first project has no `rust/`: there all of this lies in the project's folder.
+
+The build reads the cargo configuration of the project, `.cargo/config.toml` in its folder and in
+`rust/`, only for where crates come from: the `directory` of a `[source]`, `[patch]`, `paths`, and the
+`index` of a registry in `[registries]`. Its other settings, such as a profile or compiler flags, are
+for your own cargo, and so is every configuration outside the project. A file that a configuration
+includes is not read.
 
 ## Time budgets
 
@@ -223,7 +327,15 @@ on this computer, and writes the longest call of each into `trust.toml`:
 trust-dev rust bench --project .
 ```
 
-The bench builds the program with a test program for each case, and calls each case once a scan for
+If you build with `--sources`, give the bench the same folders. Each relative path starts at the
+project folder. For example, to measure a program in `alternate/` with the generated declarations
+in `src/generated/`, run
+
+```bash
+trust-dev rust bench --project . --sources alternate --sources src/generated
+```
+
+The bench builds the selected program and calls each case once a scan for
 1,000 scans (`--scans` sets another count) on one instance, so that a function block keeps its state
 from one call to the next as it does on the PLC. A Rust program runs on its instances, those your
 configuration declares, its case's inputs written into each before every scan. A case gives the
@@ -563,7 +675,8 @@ itself.
 A project with Rust POUs is worked like any project: **Compile**, **Start** and **Debug** in the truST
 view, `trust-runtime build`, `trust-dev test` and `trust-runtime deploy`. The build compiles the crate
 with the toolchain's own cargo and compiler, in a cargo home of its own: your own Rust, its settings
-and its caches play no part. The first build of a project compiles the SDK, so it takes longer than
+and its caches play no part ([Use other crates](#use-other-crates) says what it reads of the project's
+cargo configuration). The first build of a project compiles the SDK, so it takes longer than
 the next. **Compile** (`trust-runtime check`) checks the crate with the same cargo, without building
 the program, and lists the crate's errors and warnings in Problems where they are.
 

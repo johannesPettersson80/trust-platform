@@ -6,7 +6,7 @@
 //! the checks Structured Text's dereference makes (specification 44 §6.5, §7.3). Both read and
 //! write the variable through its [`Place`], at once.
 
-use trust_plc_abi::{module, FaultCode, Plain, RefValue};
+use trust_plc_abi::{module, Access, AnyPlace, FaultCode, Plain, Reach, RefValue, REACH};
 
 use crate::places::PlaceOf;
 use crate::{Cx, Fault, Place};
@@ -18,14 +18,29 @@ use crate::{Cx, Fault, Place};
 /// A unit test gives one a variable of its own, a [`Cell`](core::cell::Cell) of any type:
 /// `InOut::new(&Cell::new(2.5))` for an `LREAL`.
 pub struct InOut<'a, T> {
-    place: &'a dyn Place<T>,
+    place: AnyPlace<'a, T>,
+}
+
+/// Reads and writes a place by its [`Place`].
+struct ByPlace;
+
+impl<P: Place<T>, T> Access<P, T> for ByPlace {
+    fn load(place: &P) -> T {
+        place.load()
+    }
+
+    fn store(place: &P, value: &T) {
+        place.store(value);
+    }
 }
 
 impl<'a, T> InOut<'a, T> {
     /// The in-out of the variable that lies in `place`.
     #[must_use]
-    pub fn new(place: &'a dyn Place<T>) -> Self {
-        Self { place }
+    pub fn new<P: Place<T>>(place: &'a P) -> Self {
+        Self {
+            place: AnyPlace::new::<P, ByPlace>(place),
+        }
     }
 
     /// The variable's value.
@@ -51,23 +66,25 @@ impl<'a, T> InOut<'a, T> {
 /// [`get`](Ref::get) gives the block's binding, which names the instance (specification 48 RU-39).
 pub struct Ref<T> {
     value: RefValue,
-    access: Access<T>,
+    /// `None` for `NULL`, so that the constant [`NULL`](Self::NULL) holds no addresses, which no
+    /// program image may (specification 44 §5.3).
+    reach: Option<Dereference<T>>,
 }
 
 /// How a reference reaches its variable: the dereference of the type the variable lies as, which
 /// the generated code names when it reads the reference (specification 44 §6.5).
-struct Access<T> {
-    load: fn(&mut trust_plc_abi::Cx, &RefValue) -> Result<T, Fault>,
-    store: fn(&mut trust_plc_abi::Cx, &RefValue, &T) -> Result<(), Fault>,
+struct Dereference<T> {
+    load: fn(&mut trust_plc_abi::Cx, &RefValue, Reach) -> Result<T, Fault>,
+    store: fn(&mut trust_plc_abi::Cx, &RefValue, &T, Reach) -> Result<(), Fault>,
 }
 
-impl<T> Clone for Access<T> {
+impl<T> Clone for Dereference<T> {
     fn clone(&self) -> Self {
         *self
     }
 }
 
-impl<T> Copy for Access<T> {}
+impl<T> Copy for Dereference<T> {}
 
 impl<T> Clone for Ref<T> {
     fn clone(&self) -> Self {
@@ -107,10 +124,7 @@ impl<T> Ref<T> {
     /// `NULL`, the reference to nothing, which a reference starts at.
     pub const NULL: Self = Self {
         value: RefValue::NULL_REF,
-        access: Access {
-            load: null_load::<T>,
-            store: null_store::<T>,
-        },
+        reach: None,
     };
 
     /// Whether it is `NULL`.
@@ -129,7 +143,10 @@ impl<T> Ref<T> {
     /// `NULL`, `ReferenceLifetime` for a reference of another generation or outside its area, and
     /// `TypeMismatch` for a variable that is no `T`.
     pub fn get(&self, cx: &mut Cx) -> Result<T, Fault> {
-        (self.access.load)(cx.raw(), &self.value)
+        match self.reach {
+            Some(reach) => (reach.load)(cx.raw(), &self.value, REACH),
+            None => Err(null(cx)),
+        }
     }
 
     /// Writes `value` into the variable it names, a structure's every field, at once; a string is
@@ -143,7 +160,10 @@ impl<T> Ref<T> {
     where
         T: Copy + crate::Value,
     {
-        (self.access.store)(cx.raw(), &self.value, &value)
+        match self.reach {
+            Some(reach) => (reach.store)(cx.raw(), &self.value, &value, REACH),
+            None => Err(null(cx)),
+        }
     }
 }
 
@@ -153,10 +173,10 @@ impl<T> Ref<T> {
 pub fn reference<T, A: Plain + Place<T>>(value: RefValue) -> Ref<T> {
     Ref {
         value,
-        access: Access {
+        reach: Some(Dereference {
             load: load_at::<T, A>,
             store: store_at::<T, A>,
-        },
+        }),
     }
 }
 
@@ -167,10 +187,10 @@ pub fn reference<T, A: Plain + Place<T>>(value: RefValue) -> Ref<T> {
 pub fn reference_via<T, A: Plain, P: PlaceOf<A, T>>(value: RefValue) -> Ref<T> {
     Ref {
         value,
-        access: Access {
+        reach: Some(Dereference {
             load: load_via::<T, A, P>,
             store: store_via::<T, A, P>,
-        },
+        }),
     }
 }
 
@@ -181,14 +201,14 @@ pub fn reference_via<T, A: Plain, P: PlaceOf<A, T>>(value: RefValue) -> Ref<T> {
 #[inline]
 pub fn reference_to<T>(
     value: RefValue,
-    at: fn(&mut trust_plc_abi::Cx, &RefValue) -> Result<T, Fault>,
+    at: fn(&mut trust_plc_abi::Cx, &RefValue, Reach) -> Result<T, Fault>,
 ) -> Ref<T> {
     Ref {
         value,
-        access: Access {
+        reach: Some(Dereference {
             load: at,
             store: no_store::<T>,
-        },
+        }),
     }
 }
 
@@ -203,6 +223,7 @@ pub fn reference_value<T>(reference: Ref<T>) -> RefValue {
 fn load_at<T, A: Plain + Place<T>>(
     raw: &mut trust_plc_abi::Cx,
     value: &RefValue,
+    _: Reach,
 ) -> Result<T, Fault> {
     module::with_areas(raw, |raw, areas| {
         areas.deref::<A>(raw, value).map(<A as Place<T>>::load)
@@ -214,6 +235,7 @@ fn store_at<T, A: Plain + Place<T>>(
     raw: &mut trust_plc_abi::Cx,
     value: &RefValue,
     item: &T,
+    _: Reach,
 ) -> Result<(), Fault> {
     module::with_areas(raw, |raw, areas| {
         areas
@@ -226,6 +248,7 @@ fn store_at<T, A: Plain + Place<T>>(
 fn load_via<T, A: Plain, P: PlaceOf<A, T>>(
     raw: &mut trust_plc_abi::Cx,
     value: &RefValue,
+    _: Reach,
 ) -> Result<T, Fault> {
     module::with_areas(raw, |raw, areas| areas.deref::<A>(raw, value).map(P::load))
 }
@@ -236,6 +259,7 @@ fn store_via<T, A: Plain, P: PlaceOf<A, T>>(
     raw: &mut trust_plc_abi::Cx,
     value: &RefValue,
     item: &T,
+    _: Reach,
 ) -> Result<(), Fault> {
     module::with_areas(raw, |raw, areas| {
         areas
@@ -246,7 +270,12 @@ fn store_via<T, A: Plain, P: PlaceOf<A, T>>(
 
 /// The write through a reference to a block, which [`Ref::set`] never makes: a block is no
 /// [`Value`](crate::Value).
-fn no_store<T>(raw: &mut trust_plc_abi::Cx, value: &RefValue, _: &T) -> Result<(), Fault> {
+fn no_store<T>(
+    raw: &mut trust_plc_abi::Cx,
+    value: &RefValue,
+    _: &T,
+    _: Reach,
+) -> Result<(), Fault> {
     Err(module::fault(
         raw,
         FaultCode::TypeMismatch,
@@ -256,14 +285,9 @@ fn no_store<T>(raw: &mut trust_plc_abi::Cx, value: &RefValue, _: &T) -> Result<(
     ))
 }
 
-/// `NULL`'s read: the fault Structured Text's dereference of `NULL` records.
-fn null_load<T>(raw: &mut trust_plc_abi::Cx, _: &RefValue) -> Result<T, Fault> {
-    Err(module::fault(raw, FaultCode::NullReference, 0, 0, 0))
-}
-
-/// `NULL`'s write, which writes nothing.
-fn null_store<T>(raw: &mut trust_plc_abi::Cx, _: &RefValue, _: &T) -> Result<(), Fault> {
-    Err(module::fault(raw, FaultCode::NullReference, 0, 0, 0))
+/// The fault that Structured Text's dereference of `NULL` records.
+fn null(cx: &mut Cx) -> Fault {
+    module::fault(cx.raw(), FaultCode::NullReference, 0, 0, 0)
 }
 
 #[cfg(test)]

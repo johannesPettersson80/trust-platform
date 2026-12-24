@@ -36,9 +36,8 @@ fn context_offsets() -> [(&'static str, usize); 21] {
 }
 
 /// The offset of each slot of `LibApi`, in NX-25's order.
-fn api_offsets() -> [(&'static str, usize); 9] {
+fn api_offsets() -> [(&'static str, usize); 8] {
     [
-        ("member", offset_of!(LibApi, member)),
         ("read", offset_of!(LibApi, read)),
         ("write", offset_of!(LibApi, write)),
         ("buffer", offset_of!(LibApi, buffer)),
@@ -82,13 +81,13 @@ fn the_records_have_nx25s_layout_on_64_bit_targets() {
             0, 4, 8, 12, 16, 20, 24, 32, 40, 48, 64, 80, 88, 104, 112, 116, 120, 128, 136, 144, 152,
         ],
     );
-    assert_offsets(api_offsets(), [0, 8, 16, 24, 32, 40, 48, 56, 64]);
+    assert_offsets(api_offsets(), [0, 8, 16, 24, 32, 40, 48, 56]);
     assert_offsets(record_offsets(), [0, 4, 8, 0, 8]);
     assert_eq!(size_of::<LibCx>(), 184);
     assert_eq!(align_of::<LibCx>(), 8);
     assert_eq!(size_of::<ConstArea>(), 16);
     assert_eq!(size_of::<System>(), 16, "two u32 and a pointer");
-    assert_eq!(size_of::<LibApi>(), 72, "nine functions of 8 bytes");
+    assert_eq!(size_of::<LibApi>(), 64, "eight functions of 8 bytes");
 }
 
 /// The same declarations on the 32-bit targets of specification 44 §4.4 (Linux on 32-bit Arm, the
@@ -105,13 +104,13 @@ fn the_records_have_nx25s_layout_on_32_bit_targets() {
             0, 4, 8, 12, 16, 20, 24, 32, 40, 48, 56, 64, 68, 80, 88, 92, 96, 100, 104, 108, 112,
         ],
     );
-    assert_offsets(api_offsets(), [0, 4, 8, 12, 16, 20, 24, 28, 32]);
+    assert_offsets(api_offsets(), [0, 4, 8, 12, 16, 20, 24, 28]);
     assert_offsets(record_offsets(), [0, 4, 8, 0, 4]);
     assert_eq!(size_of::<LibCx>(), 144);
     assert_eq!(align_of::<LibCx>(), 8);
     assert_eq!(size_of::<ConstArea>(), 8);
     assert_eq!(size_of::<System>(), 12, "two u32 and a pointer");
-    assert_eq!(size_of::<LibApi>(), 36, "nine functions of 4 bytes");
+    assert_eq!(size_of::<LibApi>(), 32, "eight functions of 4 bytes");
 }
 
 /// NX-25's signatures, written from its declaration: a slot or an entry that lost an argument,
@@ -120,7 +119,6 @@ fn the_records_have_nx25s_layout_on_32_bit_targets() {
 #[test]
 fn the_functions_have_nx25s_signatures() {
     fn slots(api: &LibApi, entry: LibEntryFn) {
-        let _: abi_fn!(*mut LibCx, u32, *const u8, u32, *mut u32 => u32) = api.member;
         let _: abi_fn!(*mut LibCx, u32, u32, *mut u8, u32 => u32) = api.read;
         let _: abi_fn!(*mut LibCx, u32, u32, *const u8, u32 => u32) = api.write;
         let _: abi_fn!(*mut LibCx, u32, u32, *mut Buffer => u32) = api.buffer;

@@ -89,6 +89,13 @@ program's variables, without a new connection. A `DINT` in place of the `INT` th
 an MQTT mapping names takes the larger values from the change on. An EtherNet/IP
 point is the exception: its type is the tag's, so another type needs a restart.
 
+## When the change removes an input or an output
+
+The devices of `io.toml` and a board's lines go on. An output whose variable the changed
+program no longer has keeps its level, on or off, until a stop or a fault gives it its value of
+`[[io.safe_state]]`, or the runtime starts the program anew. Switch an output off in the
+running program before you remove it.
+
 ## Editor Path
 
 Humans usually take the same loop through:

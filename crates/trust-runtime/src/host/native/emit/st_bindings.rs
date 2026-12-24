@@ -17,7 +17,7 @@ use trust_hir::symbols::ParamDirection;
 use trust_plc_decl::Elementary;
 
 /// RU-25's type of the elementary type `elem`.
-pub(super) fn elementary(elem: Elem) -> Elementary {
+pub(in crate::native) fn elementary(elem: Elem) -> Elementary {
     match elem {
         Elem::Bool => Elementary::Bool,
         Elem::SInt => Elementary::Sint,

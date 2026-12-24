@@ -30,5 +30,6 @@ pub(crate) use binding::resolve as resolve_bindings;
 pub(crate) use blocks::{Order, Outcome};
 pub(crate) use bridge::{Binding, Bridge};
 pub(crate) use failure::Failure;
+pub(crate) use session::{keep_alive, peek_idle};
 pub(crate) use shared::Shared;
 pub(crate) use worker::{respawn, spawn, AllowList};

@@ -24,7 +24,7 @@ use super::NativeError;
 pub(super) fn bindings(
     types: &Types<'_>,
     declared: Vec<(Vec<SmolStr>, IoAddress)>,
-    globals: &[Global],
+    globals: &[Global<'_>],
     instances: &[ProgramInstance],
     program_types: &[ProgramType<'_>],
 ) -> Result<Vec<Binding>, NativeError> {
@@ -155,7 +155,7 @@ fn block(
 fn resolve(
     types: &Types<'_>,
     path: &[SmolStr],
-    globals: &[Global],
+    globals: &[Global<'_>],
     instances: &[ProgramInstance],
     program_types: &[ProgramType<'_>],
 ) -> Result<(Vec<SmolStr>, u32, Ty), NativeError> {

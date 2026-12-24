@@ -135,6 +135,8 @@ pub fn built_from(
         task_stack: 1 << 20,
         max_statements: 1_000,
         trusted_keys: &[],
+        components: &trust_runtime_core::components::Component::ALL,
+        wall_clock: true,
     };
     Some((built, device))
 }
@@ -184,6 +186,33 @@ pub fn manifest(extra: &str) -> String {
         env!("CARGO_PKG_VERSION")
     )
 }
+
+/// Puts the crate `name` of the version `version`, whose library is `code`, into the folder `folder` as
+/// `cargo vendor` does, and gives the entry of a `Cargo.lock` that pins it.
+pub fn vendor(folder: &Path, name: &str, version: &str, code: &str) -> String {
+    use sha2::{Digest as _, Sha256};
+    let krate = folder.join(name);
+    std::fs::create_dir_all(krate.join("src")).expect("the crate's folder");
+    let manifest =
+        format!("[package]\nname = \"{name}\"\nversion = \"{version}\"\nedition = \"2024\"\n");
+    let mut listed = std::collections::BTreeMap::new();
+    for (file, text) in [("Cargo.toml", manifest.as_str()), ("src/lib.rs", code)] {
+        std::fs::write(krate.join(file), text).expect("the crate's file");
+        listed.insert(file, hex::encode(Sha256::digest(text)));
+    }
+    let checksum = hex::encode(Sha256::digest(format!("{name} {version}")));
+    let listing = serde_json::json!({ "files": listed, "package": checksum });
+    std::fs::write(krate.join(".cargo-checksum.json"), listing.to_string()).expect("the list");
+    format!(
+        "\n[[package]]\nname = \"{name}\"\nversion = \"{version}\"\n\
+         source = \"registry+https://github.com/rust-lang/crates.io-index\"\n\
+         checksum = \"{checksum}\"\n"
+    )
+}
+
+/// The lines that `cargo vendor` prints for a crate's `.cargo/config.toml`.
+pub const VENDORED: &str = "[source.crates-io]\nreplace-with = \"vendored-sources\"\n\n\
+                            [source.vendored-sources]\ndirectory = \"vendor\"\n";
 
 /// Records each of `measured`, a Rust POU and its longest call in nanoseconds, as a current
 /// measurement on this computer in the project's `trust.toml`, as `trust-dev rust bench` writes one

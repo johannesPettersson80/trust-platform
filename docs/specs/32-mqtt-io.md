@@ -240,8 +240,11 @@ bytes that the drivers exchange ([44-native-execution.md](44-native-execution.md
 startup adapter allocates deterministic non-overlapping process-image storage
 after the declared image, for the outputs also after every output that
 `[[io.safe_state]]` names, since a stop or a fault writes those whether the program
-declares them or not. A second `mqtt` driver's storage lies after the first
-one's, so the tags of two brokers never share a byte either. The drivers with
+declares them or not, and after an online change also after the image that the
+drivers had before it, which gets no shorter
+([44-native-execution.md](44-native-execution.md) §12.2). A second `mqtt` driver's
+storage lies after the first one's, so the tags of two brokers never share a byte
+either. The drivers with
 mappings alone read and drive that storage: every other driver of the project,
 such as a Modbus/TCP block, a raw topic or `loopback`, gets the program's own
 image, as without the mappings. The complete mapping set and any image growth are
@@ -273,11 +276,17 @@ A variable that a `write` mapping publishes is an output like any other: a cycle
 that fails before its outputs go to the drivers hands nothing over, and a safe
 state that is written then keeps the value of the last completed cycle
 ([11-runtime-engine.md](11-runtime-engine.md) §6.6), also right after an online
-change, before the changed program's first cycle. Two kinds of variables differ
-then: one that the change declares at a `%Q` address has what the output image
-holds there, as every variable with an address does, and one to which the change
-gave another representation, such as a `DINT` in place of an `INT`, has the value
-that the change gave it.
+change, before the changed program's first cycle. A variable of another type then,
+such as a `DINT` in place of an `INT`, has that value as the change converts a
+value (specification 44 §12.2), an enumeration's by its name, and the value that
+the change gave the variable when the new type does not hold it. A variable that
+the change declares at a `%Q` address has what the output image holds there, as
+every variable with an address does.
+
+A driver whose link the program switched off keeps the value that it took last
+itself, whatever other drivers publish of the same variable (specification 42 §4
+item 6): converted for a variable of another type, 0 when the new type does not
+hold it, and at a `%Q` address that the change gives the variable too.
 
 An online change resolves the mappings again for the changed program and refuses
 the change when one of them does not resolve
@@ -351,9 +360,15 @@ Inbound scaling is `engineering = raw * scale + offset`; outbound scaling is
 finite, and Boolean points reject scaling. Integer conversion rounds half-way
 values away from zero and then checks the declared range. F32 conversion must
 remain finite after narrowing. A converted number that a mapping's variable cannot
-hold (§6) fails the conversion too. Any failed conversion leaves the complete
-destination unchanged; a partially converted MQTT batch is never committed. The
+hold (§6) fails the conversion too. A message that fails the conversion changes
+nothing: its point keeps the last accepted value. The messages that arrive
+between two scans count one by one, in their order, as if each had come in a
+scan of its own, so a message that fails takes no other with it: no broker sends
+a command again that one bad value of another topic made the scan drop. The
 reason of a failed conversion names its topic.
+
+(Until 23 December 2026, checklist G904, one message that did not convert
+dropped every message of the same scan.)
 
 ## 8. Session, worker, freshness, and failure behavior
 
@@ -361,6 +376,10 @@ Broker connect, poll, publish, and reconnect run on the MQTT worker. PLC
 scan-cycle reads and writes use bounded in-memory snapshot/handoff state. A
 broker outage, absent inbound message, pending publish, or reconnect attempt
 cannot block the scheduler indefinitely or hold the PLC at scan zero.
+
+The scan takes every whole message in the queue, even if the connection has
+closed or opened again. Only an unfinished packet is lost when the connection
+ends.
 
 When one raw-input worker operation drains multiple messages, the newest payload
 is the authoritative snapshot. Reconnection uses a nonzero bounded backoff and
@@ -396,8 +415,9 @@ accepted message, or the subscription when no message was accepted since, is
 more than `stale_after_ms` old, which suits a topic that publishes cyclically or
 a heartbeat. The age is the driver's: a message accepted on any of its input
 topics renews it for all of them. A read without a new message is also stale
-while the broker has refused a subscription of the driver, and it keeps the
-condition of a message that did not convert until a message converts. Stale
+while the broker has refused a subscription of the driver. A conversion error
+stays until a later message converts, even across a reconnect or an online
+change. If the change removes the mapping, its error goes with it. Stale
 input is reported under the policy below, but a connected session stays
 connected, starts no backoff and keeps publishing outputs.
 
@@ -426,11 +446,12 @@ Under the default `fault` policy, disconnected or stale input, a message that
 does not convert, a bounded read without a snapshot, missed refresh/handoff
 deadlines, completed connection or publish failure, and typed-output preflight
 failure return an error and set faulted health. Connection errors retain their context rather than becoming a
-generic unavailable-snapshot message. A faulted stale read leaves the caller's
-input image unchanged. `warn` and `ignore` retain their documented degraded
+generic unavailable-snapshot message. A faulted read leaves the caller's input
+image unchanged; the messages that converted in it are the program's with the next
+read that succeeds. `warn` and `ignore` retain their documented degraded
 success behavior: after a message that does not convert, the inputs keep the values
-they last accepted, or before the first the input image as it is, and the driver's
-health and its link say why. A timed-out queued output may later publish, but that
+they last accepted, those of the same read among them, or before the first the input
+image as it is, and the driver's health and its link say why. A timed-out queued output may later publish, but that
 does not retroactively make the timed-out scan call successful.
 
 For its communication link (specification 42, §4 item 9 and §5 item 4) the driver

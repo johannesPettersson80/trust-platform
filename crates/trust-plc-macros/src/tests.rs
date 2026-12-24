@@ -236,7 +236,8 @@ fn every_attribute_shows_its_use_in_an_example_that_runs() {
     // runs as a doc test. Catches an attribute added without an example, and an example fenced
     // `ignore`, `no_run` or `text`, which no test runs: until 22 November 2026 all eight were
     // `ignore`, and the method's could not compile (its parameter `step` is a reserved word of
-    // Structured Text). The names pin what the reading found, so that a misread file fails too.
+    // Structured Text). An example may beside it show what does not compile, with the compiler's error,
+    // which the test checks. The names pin what the reading found, so that a misread file fails too.
     let mut docs: Vec<&str> = Vec::new();
     let mut attributes = Vec::new();
     for line in include_str!("lib.rs").lines().map(str::trim_start) {
@@ -244,20 +245,20 @@ fn every_attribute_shows_its_use_in_an_example_that_runs() {
             docs.push(doc.trim());
             continue;
         }
-        if line == "#[proc_macro_attribute]" {
+        if line.starts_with("#[proc_macro") {
             continue;
         }
         if let Some(signature) = line.strip_prefix("pub fn ") {
             let name = signature.split('(').next().unwrap_or_default();
-            let fences: Vec<&str> = docs
-                .iter()
-                .copied()
-                .filter(|doc| doc.starts_with("```"))
-                .collect();
-            assert!(!fences.is_empty(), "#[{name}] has no example");
-            for fence in fences {
-                assert_eq!(
-                    fence, "```",
+            let fences = docs.iter().copied().filter(|doc| doc.starts_with("```"));
+            let opened: Vec<&str> = fences.step_by(2).collect();
+            assert!(
+                opened.contains(&"```"),
+                "#[{name}] has no example that runs"
+            );
+            for fence in opened {
+                assert!(
+                    fence == "```" || fence.starts_with("```compile_fail,E"),
                     "#[{name}] has an example fenced `{fence}`, which no test runs"
                 );
             }
@@ -277,6 +278,9 @@ fn every_attribute_shows_its_use_in_an_example_that_runs() {
             "trust_struct",
             "budget",
             "bench_case",
+            "trust_family",
+            "members",
+            "state",
         ]
     );
 }

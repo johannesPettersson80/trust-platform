@@ -103,6 +103,7 @@ mod tests {
             imports: Vec::new(),
             configuration: Configuration::default(),
             crates: Vec::new(),
+            needs: Vec::new(),
         }
         .encode()
         .expect("a small record encodes")
@@ -314,8 +315,12 @@ mod tests {
         let flash = Flash::erased();
         flash.flash(Slot::A, &packed);
 
-        let booted = boot(&mut flash.store(), &DeviceDescriptor::hosted(), ROOM)
-            .expect("a packed container boots");
+        let booted = boot(
+            &mut flash.store(),
+            &DeviceDescriptor::hosted(&trust_runtime_core::components::Component::ALL),
+            ROOM,
+        )
+        .expect("a packed container boots");
         assert_eq!(booted.sequence, 1, "a first flash has sequence 1");
         assert_eq!(&*booted.program, IMAGE, "and hands over its program");
 
@@ -334,8 +339,12 @@ mod tests {
         let committed = installation::committed_header(&slot_b, SLOT_LEN)
             .expect("slot B holds a committed container");
         assert_eq!(committed.sequence, 2, "slot B holds sequence 2");
-        let booted =
-            boot(&mut flash.store(), &DeviceDescriptor::hosted(), ROOM).expect("the install boots");
+        let booted = boot(
+            &mut flash.store(),
+            &DeviceDescriptor::hosted(&trust_runtime_core::components::Component::ALL),
+            ROOM,
+        )
+        .expect("the install boots");
         assert_eq!(
             booted.sequence, 2,
             "and the install outranks the flashed program"

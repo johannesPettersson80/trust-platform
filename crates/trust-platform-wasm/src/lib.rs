@@ -5,6 +5,7 @@
 //!
 //! The functions of the interface, every import and every export, are in `abi` alone, the crate's
 //! only unsafe code. The rest:
+//! - [`components`]: the components of the runtime that the module holds;
 //! - [`interface`]: what the interface's numbers mean;
 //! - [`drivers`]: the drivers of a record that the host's process image takes the place of;
 //! - [`flash`]: a flash's rules, which the instance keeps over the host's plain storage;
@@ -16,10 +17,11 @@
 //! - `loader`: the loader of compiled programs;
 //! - `runtime`: the instance, which the exports drive.
 //!
-//! Only `drivers`, `flash`, `interface` and `placement` build for any other target, for their
-//! tests.
+//! Only `components`, `drivers`, `flash`, `interface` and `placement` build for any other target, for
+//! their tests.
 #![warn(missing_docs)]
 
+pub mod components;
 pub mod drivers;
 pub mod flash;
 pub mod interface;

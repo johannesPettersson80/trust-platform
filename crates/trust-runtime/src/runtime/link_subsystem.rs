@@ -21,7 +21,7 @@ use crate::value::{Duration, EnumValue, Value};
 use super::ads_subsystem::AdsSubsystem;
 use super::enip_message_subsystem::EnipMessageSubsystem;
 use super::enip_subsystem::EnipSubsystem;
-use super::io_subsystem::{set_link_enabled, test_link, ImageLen, IoDriverEntry, LinkIo};
+use super::io_subsystem::{test_link, ImageLen, IoDriverEntry, LinkIo};
 use super::opcua_client_subsystem::OpcUaClientSubsystem;
 use super::program_access::{Located, ProgramRead, ProgramWrite, Walk};
 use super::s7_subsystem::S7Subsystem;
@@ -238,12 +238,11 @@ struct Tracked {
     detail: String,
 }
 
-/// What one block asks of its link in this scan: its name, whether the link may run, and the
-/// rising edges of its `Test` and `Reset`.
+/// What one block asks of its link in this scan beside its switch: its name and the rising edges of
+/// its `Test` and `Reset`.
 #[derive(Debug)]
 struct LinkRequest {
     name: String,
-    enable: bool,
     test: bool,
     reset: bool,
 }
@@ -408,11 +407,39 @@ impl LinkSubsystem {
         }
     }
 
+    /// Finds the program's `Comm.Link` blocks and switches the links of the `io.toml` drivers
+    /// `drivers` off and on as the blocks asked in the last scan, as a scan starts: a driver whose
+    /// link is off is neither read nor written in it (§4 item 6). A link runs while none of its blocks
+    /// switches it off.
+    pub(super) fn switch_links<P: ProgramRead + ?Sized>(
+        &mut self,
+        program: &P,
+        drivers: &mut [IoDriverEntry],
+        now_ms: i64,
+    ) {
+        // Without a block nothing switches a link off, also when an online change removed the last one.
+        let blocks = if self.find_blocks(program, now_ms) {
+            &self.blocks[..]
+        } else {
+            &[]
+        };
+        let off: FxHashSet<String> = blocks
+            .iter()
+            .filter(|block| read(program, block.members.enable) == Some(Value::Bool(false)))
+            .map(|block| name_of(program, block))
+            .collect();
+        for entry in drivers {
+            let link = entry.link.as_deref();
+            entry.enabled = !link.is_some_and(|link| off.contains(link));
+        }
+    }
+
     /// Fills the program's `Comm.Link` blocks with the state of their links, after the inputs
-    /// are read and before the program runs (§4 item 1); first it does what the blocks asked in
-    /// the last scan: switching `io.toml` drivers' links off or on, from the next read on, testing
-    /// them, starting their counters again. It notes each output whose value it changed when
-    /// `record`, while a cycle trace records (§4 item 10). A program without the block is skipped.
+    /// are read and before the program runs (§4 item 1), the blocks that [`Self::switch_links`] found
+    /// as the scan started; first it does what else the blocks asked in the last scan: testing
+    /// `io.toml` drivers, starting the links' counters again. It notes each output whose value it
+    /// changed when `record`, while a cycle trace records (§4 item 10). A program without the block is
+    /// skipped.
     pub(super) fn apply_link_states(
         &mut self,
         program: &mut dyn ProgramWrite,
@@ -430,23 +457,10 @@ impl LinkSubsystem {
             enip_messages,
             input_len,
         } = links;
-        if !self.find_blocks(&*program, now_ms) {
+        if !self.program.is_some_and(|(_, declares)| declares) {
             return;
         }
         let requests = self.requests(&*program);
-        // A link runs while none of its blocks switches it off (§4 item 6).
-        let off: FxHashSet<&str> = requests
-            .iter()
-            .filter(|request| !request.enable)
-            .map(|request| request.name.as_str())
-            .collect();
-        let links: Vec<SmolStr> = drivers
-            .iter()
-            .filter_map(|entry| entry.link.clone())
-            .collect();
-        for link in &links {
-            set_link_enabled(drivers, link, !off.contains(link.as_str()));
-        }
         let mut tests = Vec::new();
         for request in requests.iter().filter(|request| request.test) {
             let outcome = match test_link(drivers, &request.name, input_len) {
@@ -546,17 +560,10 @@ impl LinkSubsystem {
     fn requests<P: ProgramRead + ?Sized>(&mut self, program: &P) -> Vec<LinkRequest> {
         let mut requests = Vec::with_capacity(self.blocks.len());
         for block in &mut self.blocks {
-            let flag = |at: Option<Located>, otherwise: bool| match read(program, at) {
-                Some(Value::Bool(value)) => value,
-                _ => otherwise,
-            };
-            let (test, reset) = (
-                flag(block.members.test, false),
-                flag(block.members.reset, false),
-            );
+            let set = |at: Option<Located>| read(program, at) == Some(Value::Bool(true));
+            let (test, reset) = (set(block.members.test), set(block.members.reset));
             requests.push(LinkRequest {
                 name: name_of(program, block),
-                enable: flag(block.members.enable, true),
                 test: test && !block.test,
                 reset: reset && !block.reset,
             });

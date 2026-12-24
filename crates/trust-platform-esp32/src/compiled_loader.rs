@@ -34,6 +34,7 @@ use alloc::vec::Vec;
 use trust_runtime_core::deployment::Configuration;
 use trust_runtime_core::error::RuntimeError;
 use trust_runtime_core::native::image::Image;
+use trust_runtime_core::native::library_code::Unwatched;
 use trust_runtime_core::native::live::io_bindings;
 use trust_runtime_core::native::program::{self as native, ModuleCode, NativeProgram};
 // The kernel's functions with the C6's wall clock (specification 44 §8.2); a host build of this
@@ -45,6 +46,7 @@ use trust_runtime_core::native::KERNEL_FUNCTIONS;
 use trust_runtime_core::ports::{HardwareWatchdog, MonotonicClock};
 use trust_runtime_core::retain::checkpoint::CheckpointFlash;
 use trust_runtime_core::retain::RestartMode;
+use trust_runtime_core::value::Duration;
 use trust_runtime_core::watchdog::RetainMode;
 use trust_runtime_services::chip::platform::ProgramValues;
 use trust_runtime_services::chip::process_io::{record_entry_bytes, record_lines};
@@ -53,6 +55,7 @@ use trust_runtime_services::installation::{Admitted, ProgramFormat};
 use trust_runtime_services::loading::reload::ReloadImage;
 use trust_runtime_services::loading::select::Booted;
 use trust_runtime_services::ports::StatusPort;
+use trust_runtime_services::protocol::refused::Refused;
 use trust_runtime_services::runner::{
     check_image_retained_values, debug_reserve_bytes, unwired_binding, Candidate, ChangeMemory,
     CheckpointBuffer, CompiledCycle, DeviceLiveValues, Loaded, ProcessIo, ProgramLoader,
@@ -204,7 +207,7 @@ where
             ..
         } = booted;
         let identity = record.checkpoint_identity();
-        let config = record.configuration;
+        let config = &record.configuration;
         // A program that fails to load leaves no record of a running program.
         self.running = None;
         if format != ProgramFormat::Image {
@@ -227,14 +230,14 @@ where
         // A program whose record enables debugging keeps a buffer of stops beside its memory figure,
         // which the memory it is checked against leaves room for.
         let default_events = usize::try_from(descriptor.event_store_default).unwrap_or(usize::MAX);
-        let debug = u64::try_from(debug_reserve_bytes(&config, default_events)).unwrap_or(u64::MAX);
+        let debug = u64::try_from(debug_reserve_bytes(config, default_events)).unwrap_or(u64::MAX);
         let memory = match (descriptor.program_memory_bytes, now) {
             (Some(boot), Some(now)) => Some(boot.min(now)),
             (boot, now) => boot.or(now),
         }
         .map(|memory| memory.saturating_sub(debug));
-        let device = NATIVE_TARGET.device(memory, descriptor.trusted_keys);
-        let admitted = native::admit(image, &device)
+        let device = NATIVE_TARGET.device(memory, &descriptor);
+        let admitted = native::admit_recorded(image, &device, &record)
             .map_err(|refusal| format!("the installed application cannot be loaded: {refusal}"))?;
         let (_, module) = admitted.module();
         let code = self.modules.place(module);
@@ -259,7 +262,7 @@ where
         let retain = if retains {
             Some(retain_config(
                 &mut self.hardware,
-                &config,
+                config,
                 identity,
                 self.checkpoint_buffer.clone(),
             )?)
@@ -271,7 +274,7 @@ where
         // the checkpoint buffer and the debugger's stops, or the program is refused with the
         // numbers rather than run into a heap that runs out (specification 34 MEM-12).
         let before = (self.room)();
-        let io = self.hardware.claim_lines(&config)?;
+        let io = self.hardware.claim_lines(config)?;
         let after = (self.room)();
         let needed = ONLINE_CHANGE_WORKING_MEMORY_BYTES
             .saturating_add(if retains {
@@ -289,7 +292,7 @@ where
                 before.saturating_sub(after)
             ));
         }
-        let mut cycle = CompiledCycle::start(program, io, settings(&config), self.clock)
+        let mut cycle = CompiledCycle::start(program, io, settings(config), self.clock)
             .map_err(|error| format!("the installed application cannot be started: {error}"))?;
         if let Some(retain) = retain {
             cycle = cycle
@@ -303,7 +306,7 @@ where
         // boot's warm start does. A program that keeps no retained values has nothing to restore.
         let events = if retains && mode == RestartMode::Warm {
             cycle
-                .restart(RestartMode::Warm, RetainSource::Checkpoint)
+                .restart(RestartMode::Warm, RetainSource::Checkpoint, Duration::ZERO)
                 .map_err(|error| {
                     format!("the retained values cannot be restored from the checkpoint: {error}")
                 })?
@@ -311,12 +314,12 @@ where
             Vec::new()
         };
         platform.feed();
-        let event_capacity = event_capacity(&config);
+        let event_capacity = event_capacity(config);
         let flight_recorder = config.flight_recorder;
         self.running = Some(config.clone());
         platform.set_program(ProgramValues {
-            settings: RuntimeSettings::from_record(&config),
-            resource_name: config.resource_name,
+            settings: RuntimeSettings::from_record(config),
+            resource_name: config.resource_name.clone(),
             live,
         });
         Ok(Loaded {
@@ -332,7 +335,7 @@ where
         platform: &mut Platform<W>,
         running: &mut CompiledProgramCycle<C, H::Io, M::Code>,
         program: ReloadImage,
-    ) -> Result<Candidate<CompiledProgramCycle<C, H::Io, M::Code>>, String> {
+    ) -> Result<Candidate<CompiledProgramCycle<C, H::Io, M::Code>>, Refused> {
         let ReloadImage {
             bytes: program,
             prehash,
@@ -352,7 +355,7 @@ where
         // is dropped after every value built from the bytes.
         let bytes = unsafe { image.bytes() };
         let descriptor = platform.device_descriptor();
-        let device = NATIVE_TARGET.device(descriptor.program_memory_bytes, descriptor.trusted_keys);
+        let device = NATIVE_TARGET.device(descriptor.program_memory_bytes, &descriptor);
         // The signature of an uploaded image is checked against the hash the transfer built as its
         // parts arrived, so the running program's scans are not held while 90 KB are hashed
         // (specification 44 §5.11).
@@ -360,13 +363,18 @@ where
             Some(prehash) => native::admit_prehashed(bytes, &device, prehash),
             None => native::admit(bytes, &device),
         }
-        .map_err(|refusal| format!("the change cannot be loaded: {refusal}"))?;
+        .map_err(|refusal| {
+            Refused::of_image(format!("the change cannot be loaded: {refusal}"), &refusal)
+        })?;
         platform.feed();
         let figure = admitted.memory_figure();
-        if let Some(refusal) = budget.held_figure_refusal(
-            usize::try_from(figure.total.saturating_sub(figure.stack)).unwrap_or(usize::MAX),
-        ) {
-            return Err(refusal);
+        // The admission has computed the library area, so its size is known here.
+        let library = admitted.library_area().map_or(u64::MAX, u64::from);
+        let held = (figure.total.saturating_sub(figure.stack)).saturating_add(library);
+        if let Some(refusal) =
+            budget.held_figure_refusal(usize::try_from(held).unwrap_or(usize::MAX))
+        {
+            return Err(refusal.into());
         }
         let (bindings, names) = io_bindings(&admitted)
             .map_err(|error| format!("the change's Live Values cannot be bound: {error}"))?;
@@ -376,7 +384,8 @@ where
             return Err(format!(
                 "the candidate binds {address}, which the running program's record gives no line \
                  or driver entry"
-            ));
+            )
+            .into());
         }
         let live = DeviceLiveValues::for_compiled(bindings, names)
             .map_err(|error| format!("the change's Live Values cannot be bound: {error}"))?;
@@ -444,7 +453,7 @@ where
         .map_err(|refusal| format!("the change cannot be loaded: {refusal}"))?;
     let mut cycle = CompiledCycle::candidate(program, io, running);
     cycle
-        .check_safe_outputs()
+        .reserve_safe_outputs()
         .map_err(|error| error.to_string())?;
     let payload = cycle
         .program()
@@ -454,7 +463,7 @@ where
         .reserve_retain(payload)
         .map_err(|_| budget.needs_more())?;
     let report = cycle
-        .take_values(running)
+        .take_values(running, &Unwatched)
         .map_err(|error| format!("the change cannot start: {error}"))?;
     Ok((cycle, report))
 }

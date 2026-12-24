@@ -53,3 +53,6 @@ pub use hardware::{
 
 #[cfg(all(target_arch = "riscv32", target_os = "none"))]
 pub use hardware::{program_region, C6Code, Line, ProgramCode};
+/// The end of the main stack's window, which judges every call of a program (specification 44 §8.5).
+#[cfg(all(target_arch = "riscv32", target_os = "none"))]
+pub use trust_plc_abi::kernel::mark_end as mark_stack_end;

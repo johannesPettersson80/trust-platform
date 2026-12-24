@@ -6,7 +6,7 @@ fn execute_case(
         CaseKind::Runtime => {
             let sources = load_case_sources(case)?;
             match device {
-                None => execute_runtime_case(case, &sources),
+                None => native::on_program_stack(|| execute_runtime_case(case, &sources))?,
                 Some(device) => execute_runtime_case_device(case, &sources, device),
             }
         }

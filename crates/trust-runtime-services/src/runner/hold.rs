@@ -11,8 +11,8 @@
 //!    loop's own path, so `status`, `health`, `pause`, `resume` and `shutdown` answer as between
 //!    scans (the halted state is lent to the pass as a [`CompiledHeld`], for the debug reads and
 //!    for a debugger's write, `debug.set`, which goes into the held scan at once);
-//! 3. it runs the platform's idle work, so communication drivers keep running as they do on
-//!    trust-runtime;
+//! 3. it runs the platform's idle work and the operations of the program's library code that are due
+//!    (specification 44 NX-27), so communication keeps running as it does on trust-runtime;
 //! 4. it feeds the hardware watchdog;
 //! 5. it ends when the debugger no longer holds the scan, and otherwise waits until the earlier of
 //!    one feed interval and, while the link still holds reply bytes, one millisecond.
@@ -44,6 +44,7 @@ use trust_runtime_core::value::Value;
 
 use super::debugger::{Boundary, StatementStart};
 use super::host::ProgramView;
+use super::operations::Operations;
 use super::shell::Shell;
 use super::{RunnerPlatform, FRAMES_PER_PASS, REPLY_SERVICE_INTERVAL};
 use crate::cycle_step::{StepOutcome, StepRefusal, StepRequest};
@@ -105,6 +106,9 @@ pub struct CompiledHeld<'a> {
     pub sources: Option<&'a LineSources>,
     /// The health of the process I/O.
     pub drivers: &'a Cell<Vec<IoDriverStatus>>,
+    /// The operations of the program's library code, which run on while the scan is held
+    /// (specification 44 NX-27).
+    pub operations: &'a Operations,
 }
 
 /// A held scan's memory as a debugger writes it (specification 44 §13.2, `debug.set`): on the
@@ -314,7 +318,7 @@ where
         at: &StatementStart<'_>,
         view: &CompiledHeld<'_>,
     ) -> Result<(), RuntimeError> {
-        self.hold_with(at, &HeldCompiled { view })
+        self.hold_with(at, &HeldCompiled { view }, view.operations)
     }
 
     fn stop_points(&self) -> super::debugger::StopPoints {
@@ -335,11 +339,12 @@ where
     C: MonotonicClock,
 {
     /// Holds the scan before the statement `at` until the debugger releases it, serving the link
-    /// with `program` as the installed program.
+    /// with `program` as the installed program and running its `operations`.
     fn hold_with(
         &self,
         at: &StatementStart<'_>,
         program: &dyn ProgramView,
+        operations: &Operations,
     ) -> Result<(), RuntimeError> {
         #[cfg(test)]
         assert!(
@@ -356,6 +361,7 @@ where
             self.expire_change();
             let more_frames = self.serve_held(program);
             self.idle();
+            operations.run_due(&self.clock);
             self.feed();
             if self.take_fault() {
                 return Err(RuntimeError::InvalidExecutionState);
@@ -377,6 +383,9 @@ where
                 deadline = deadline.min(expiry);
             }
             if let Some(due) = self.idle_due(now) {
+                deadline = deadline.min(due);
+            }
+            if let Some(due) = operations.next_due() {
                 deadline = deadline.min(due);
             }
             if let Err(failure) = self.wait_until(deadline, token) {

@@ -11,6 +11,7 @@ use trust_runtime_core::error::RuntimeError;
 use trust_runtime_core::io_address::IoAddress;
 use trust_runtime_core::io_image::FlatImages;
 use trust_runtime_core::memory::Generation;
+use trust_runtime_core::native::fault_place::RaisedFault;
 use trust_runtime_core::native::tool::MethodCallError;
 use trust_runtime_core::ports::{MonotonicInstant, TimeSpan};
 use trust_runtime_core::retain::RestartMode;
@@ -20,6 +21,7 @@ use trust_runtime_core::watchdog::{FaultPolicy, WatchdogPolicy};
 
 use super::cycle::{ResourceCycle, RetainSource, TaskDescriptor};
 use super::hold::HoldHandle;
+use super::operations::Operations;
 use crate::cycle_step::{StepOutcome, StepRefusal, StepRequest};
 use crate::method_call::MethodCall;
 use crate::metrics::ProgramMemory;
@@ -183,9 +185,10 @@ impl<Y: ResourceCycle> ResourceCycle for Program<Y> {
         &mut self,
         mode: RestartMode,
         source: RetainSource,
+        at: Duration,
     ) -> Result<Vec<RetainApplyEvent>, RuntimeError> {
         match self {
-            Self::Installed(cycle) => cycle.restart(mode, source),
+            Self::Installed(cycle) => cycle.restart(mode, source, at),
             Self::Missing(reason) => Err(no_program(reason)),
         }
     }
@@ -257,10 +260,31 @@ impl<Y: ResourceCycle> ResourceCycle for Program<Y> {
         }
     }
 
-    fn last_fault_site(&self) -> Option<(u32, u32)> {
+    fn faulted(&self) -> bool {
         match self {
-            Self::Installed(cycle) => cycle.last_fault_site(),
+            Self::Installed(cycle) => cycle.faulted(),
+            Self::Missing(_) => false,
+        }
+    }
+
+    fn operations(&self) -> Option<&Operations> {
+        match self {
+            Self::Installed(cycle) => cycle.operations(),
             Self::Missing(_) => None,
+        }
+    }
+
+    fn operations_mut(&mut self) -> Option<&mut Operations> {
+        match self {
+            Self::Installed(cycle) => cycle.operations_mut(),
+            Self::Missing(_) => None,
+        }
+    }
+
+    fn raised_fault(&self) -> RaisedFault {
+        match self {
+            Self::Installed(cycle) => cycle.raised_fault(),
+            Self::Missing(_) => RaisedFault::None,
         }
     }
 }

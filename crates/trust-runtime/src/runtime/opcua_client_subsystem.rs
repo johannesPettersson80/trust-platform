@@ -9,7 +9,7 @@ use crate::opcua::{
 
 use super::bound_global::NotingPort;
 use super::socket_subsystem::Written;
-use super::ProgramNames;
+use super::{ProgramNames, UnfitVariable};
 
 pub(super) struct OpcUaClientSubsystem {
     connections: Vec<OpcUaRuntimeClientConnection>,
@@ -35,12 +35,14 @@ impl OpcUaClientSubsystem {
         config: OpcUaClientConnectionConfig,
         bridge: OpcUaClientBridge,
         worker: Option<OpcUaClientWorkerThread>,
+        port: &mut (impl super::GlobalPort + ?Sized),
     ) {
         self.connections.push(OpcUaRuntimeClientConnection {
             config,
             bridge,
             worker,
         });
+        self.note_starting_values(port);
     }
 
     /// The configured client connections, each a link to a device that is not simulated
@@ -92,10 +94,49 @@ impl OpcUaClientSubsystem {
             .collect()
     }
 
+    /// The points that [`Self::bindings_in`] refuses, each bound alone.
+    pub(super) fn unfit_in(&self, changed: &ProgramNames<'_>) -> Vec<UnfitVariable> {
+        let mut unfit = Vec::new();
+        for connection in self.connections.iter().map(|connection| &connection.config) {
+            for point in &connection.points {
+                let mut alone = connection.clone();
+                alone.points = vec![point.clone()];
+                if resolve_compiled_opcua_client_bindings(changed, &alone).is_err() {
+                    unfit.push(UnfitVariable {
+                        connection: connection.name.clone(),
+                        variable: point.var.clone(),
+                    });
+                }
+            }
+        }
+        unfit
+    }
+
     /// Goes on with `bindings`, each connection's to the changed program.
     pub(super) fn rebind(&mut self, bindings: Vec<Vec<OpcUaClientBinding>>) {
         for (connection, bindings) in self.connections.iter_mut().zip(bindings) {
             connection.bridge.rebind(bindings);
+        }
+    }
+
+    /// The program has started, including any restore of retained values.
+    pub(super) fn program_started(&mut self, port: &mut (impl super::GlobalPort + ?Sized)) {
+        for connection in &mut self.connections {
+            connection.bridge.program_started(port);
+        }
+    }
+
+    /// The program stopped or faulted.
+    pub(super) fn program_stopped(&self) {
+        for connection in &self.connections {
+            connection.bridge.program_stopped();
+        }
+    }
+
+    /// Only newly bound globals start here. Other points keep their commands.
+    pub(super) fn note_starting_values(&mut self, port: &mut (impl super::GlobalPort + ?Sized)) {
+        for connection in &mut self.connections {
+            connection.bridge.note_starting_values(port);
         }
     }
 

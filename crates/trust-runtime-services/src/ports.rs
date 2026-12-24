@@ -110,6 +110,9 @@ pub trait EventSink {
     fn record_event(&self, event: RuntimeEvent);
 }
 
+/// What a refusal calls the scan, once a call of its own did not return.
+pub const SCAN_THREAD: SmolStr = SmolStr::new_static("resource scan thread");
+
 /// The resource scheduler of one runtime.
 pub trait ResourcePort {
     /// Current resource state.
@@ -132,8 +135,15 @@ pub trait ResourcePort {
     /// The fault that stopped the resource, if any.
     fn last_error(&self) -> Option<RuntimeError>;
 
-    /// Whether the scan is inside a call that did not return.
+    /// Whether the supervisor found a call that did not return: the scan's, or one of library code
+    /// that runs beside the scans (specification 44 NX-33).
     fn is_hung(&self) -> bool;
+
+    /// What did not return, for the refusal of a hung resource's requests. The default is the scan,
+    /// for a platform without a thread that runs library code.
+    fn hung_call(&self) -> SmolStr {
+        SCAN_THREAD
+    }
 
     /// Queues a pause of the scan cycles without waiting.
     ///
@@ -141,6 +151,12 @@ pub trait ResourcePort {
     ///
     /// The [`CommandSendError`] of a command the scheduler did not take.
     fn pause_resource(&self) -> Result<(), CommandSendError>;
+
+    /// Whether a queued pause waits for the scan, so that the resource's state does not show it yet. The
+    /// default is a platform whose pause acts at once.
+    fn pause_waits(&self) -> bool {
+        false
+    }
 
     /// Queues a resume of the scan cycles without waiting.
     ///
@@ -384,12 +400,9 @@ pub trait StatusPort {
     /// persistence.
     fn openot_persistence(&self) -> Option<serde_json::Value>;
 
-    /// The device descriptor admission reads (specification 34 §5.1.1, COMPAT-02); the
-    /// `capabilities` operation serves it. The default is a computer's descriptor
-    /// (specification 34, HOST-02).
-    fn device_descriptor(&self) -> DeviceDescriptor {
-        DeviceDescriptor::hosted()
-    }
+    /// The device descriptor admission reads (specification 34 §5.1.1, COMPAT-02), with the
+    /// components of this runtime; the `capabilities` operation serves it.
+    fn device_descriptor(&self) -> DeviceDescriptor;
 
     /// The reset a device without an operating system read at boot, or `None` on a computer, which
     /// starts as a new process (specification 11, the runtime device capabilities contract). The

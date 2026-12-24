@@ -10,6 +10,7 @@ mod mqtt;
 pub use mqtt::MqttIoDriver;
 pub(crate) use mqtt::MqttPoints;
 mod mqtt_tag_mapping;
+pub(crate) use mqtt_tag_mapping::unfit_mqtt_tags;
 pub use mqtt_tag_mapping::{
     resolve_compiled_mqtt_tag_mappings, takes_tag_mappings, MqttTagLink, MqttTags, TagStorage,
 };

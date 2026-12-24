@@ -310,7 +310,7 @@ impl {name} {{
     /// The faults of Structured Text's dereference: `NULL`, a reference of another generation or
     /// outside its area, or one that names no `{name}`.
     #[doc(hidden)]
-    pub fn __at(cx: &mut trust_plc_abi::Cx, place: &trust_plc_abi::RefValue) -> Result<Self, trust_plc_abi::Fault> {{
+    pub fn __at(cx: &mut trust_plc_abi::Cx, place: &trust_plc_abi::RefValue, _: trust_plc_abi::Reach) -> Result<Self, trust_plc_abi::Fault> {{
         trust_plc_abi::module::with_areas(cx, |cx, areas| {{
             let me: &__generated::{cells} = areas.deref(cx, place)?;
             Ok(Self {{

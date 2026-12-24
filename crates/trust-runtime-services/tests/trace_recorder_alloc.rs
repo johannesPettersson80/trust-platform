@@ -194,6 +194,7 @@ fn recording_cycles_allocates_nothing() {
                 area: IoArea::Memory,
                 bit: Some(3),
                 offset: 1,
+                further: &[],
                 bytes: &[1],
             },
         );
@@ -279,4 +280,63 @@ fn the_flight_recorder_hands_over_between_its_recordings_allocating_nothing() {
     drop(meter);
     assert_eq!(calls, Calls::ZERO);
     assert_eq!(hand_overs, 3);
+}
+
+extern crate alloc;
+
+/// The program with library code of the cycle's tests.
+#[path = "../src/tests/library_program.rs"]
+mod library_program;
+
+/// The observer of a cycle that a trace records.
+struct Recording(Recorder);
+
+impl trust_runtime_core::cycle::CycleHooks for Recording {
+    fn records_changes(&self) -> bool {
+        true
+    }
+
+    fn on_library_change(&mut self, change: &ChangeRef<'_>) {
+        self.0.change(ChangeSource::Link, change);
+    }
+}
+
+/// Specification 48 RU-59, "Memory", with specification 44 NX-26: a recording's writes allocate nothing in
+/// a scan, and the exchange of library code whose changes it records allocates nothing either
+/// (specification 34 MEM-09). Two cycles' exchange points, each with a member written and part of the
+/// array that a reference names, which are named by their paths. Catches a change or a name that is
+/// built in new memory.
+#[test]
+fn a_recorded_exchange_of_library_code_allocates_nothing() {
+    let bytes = library_program::image();
+    let mut program = library_program::program(&bytes, &trust_plc_abi::kernel::WITHOUT_DEBUGGER);
+    program
+        .cold_start(Duration::ZERO)
+        .expect("the program starts");
+    let sizes = Sizes {
+        areas: [1, 1, 0, 0, 0, 56],
+        tasks: 1,
+        cycle_interval: Duration::from_millis(10),
+        task_interval: None,
+    };
+    let recorder = Recorder::arm(Goal::Cycles(2), sizes, Budget::COMPUTER).expect("armed");
+    let mut recording = Recording(recorder);
+    let mut library = program.take_library();
+
+    let meter = Armed::new();
+    let mut results = [Ok(()), Ok(())];
+    for (cycle, result) in (0..).zip(&mut results) {
+        let now = Duration::from_millis(10 * cycle);
+        recording.0.begin_cycle(now, 0);
+        *result = library.exchange_point(&mut program, now.as_nanos(), now, &mut recording);
+        recording.0.end_cycle(None);
+    }
+    let calls = COUNTED.with(Cell::get);
+    drop(meter);
+
+    assert_eq!(calls, Calls::ZERO);
+    assert_eq!(results, [Ok(()), Ok(())]);
+    assert_eq!(recording.0.cycles(), 2);
+    let received = program.read_named("Main.Client.Received");
+    assert_eq!(received, Ok(Value::USInt(2)));
 }

@@ -128,7 +128,9 @@ impl Default for TestPlatform {
             live_values: DeviceLiveValues::empty(),
             checkpoint: None,
             control_mode: ControlMode::Production,
-            device_descriptor: DeviceDescriptor::hosted(),
+            device_descriptor: DeviceDescriptor::hosted(
+                &trust_runtime_core::components::Component::ALL,
+            ),
             last_reset: None,
             firmware: None,
             network: None,

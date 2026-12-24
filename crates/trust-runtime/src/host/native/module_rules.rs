@@ -3,12 +3,65 @@
 //! function of the target's library whose results differ from device to device (RU-17). Each
 //! refusal names the `static` or the functions; the panic machinery has its own check
 //! (`panics`). A CPU's module is an ELF file, whose symbols name the statics; a WebAssembly
-//! module names them by its data segments (`wasm`), and the call graph is read from either.
+//! module's are named by the linker's map (`wasm`), and the call graph is read from either.
+
+use std::collections::BTreeSet;
 
 use object::{Object, ObjectSection, ObjectSymbol};
 
-use super::call_graph::{demangled, CallGraph};
+use super::call_graph::{demangled, CallGraph, Function};
+use super::library_crates::LibraryCrate;
+use super::library_families::ProgramFamily;
+use super::library_layer;
+use super::pointer_calls::PointerCalls;
+use super::rust_pous::{self, RustCrate};
 use super::NativeError;
+
+/// The Rust code that a module holds beside the generated code and the program library.
+#[derive(Clone, Copy)]
+pub(super) struct RustCode<'c> {
+    /// The project's crate, when it declares Rust POUs.
+    pub(super) project: Option<&'c RustCrate>,
+    /// The libraries' crates.
+    pub(super) libraries: &'c [LibraryCrate],
+    /// Their block families that the program has instances of.
+    pub(super) families: &'c [ProgramFamily<'c>],
+}
+
+impl RustCode<'_> {
+    /// The function or `static` `name` as a message names it: with its library, when it is of a
+    /// library's crate, or with each that it can be of when their crates have one name.
+    pub(super) fn named(&self, name: &str) -> String {
+        let krates = self
+            .libraries
+            .iter()
+            .filter(|krate| is_of(name, &krate.name));
+        let libraries: Vec<_> = krates.map(|krate| krate.library.as_str()).collect();
+        if libraries.is_empty() {
+            return name.to_string();
+        }
+        format!("{name} of the library {}", libraries.join(" or "))
+    }
+
+    /// The part of the program that `function` belongs to: a block family, a Rust POU with its place, or
+    /// else the function itself.
+    fn part(&self, function: &str) -> String {
+        let pou = || rust_pous::pou_named(self.project?, function);
+        library_layer::part_named(function, self.families)
+            .or_else(pou)
+            .unwrap_or_else(|| format!("the function {}", self.named(function)))
+    }
+}
+
+/// Whether the path `name` of a function or a `static` begins in the crate `krate`, or in a type of it
+/// (`<krate::Type as …>::function`).
+fn is_of(name: &str, krate: &str) -> bool {
+    name.match_indices(krate).any(|(start, _)| {
+        name[start + krate.len()..].starts_with("::")
+            && !name[..start]
+                .ends_with(|before: char| before.is_alphanumeric() || "_:".contains(before))
+    })
+}
 
 /// The writable data sections, where only a `static` that changes lies: the generated code keeps
 /// every value in the program's areas (specification 44 §7.1).
@@ -31,36 +84,88 @@ pub(super) fn is_inexact_math(raw: &str) -> bool {
     INEXACT.contains(&raw)
 }
 
-/// Whether the function `name` is the program's generated code, whose recursion is Structured
-/// Text's own (specification 44 §6.4): the generated crate's functions and its entry points.
-fn is_generated(name: &str) -> bool {
-    name.starts_with("trust_module::") || name.starts_with("trust_entry")
+/// Whether `function` is the program's generated code, whose recursion is Structured Text's own
+/// (specification 44 §6.4): the functions of the generated crate, those of the Structured Text that the
+/// project's crate calls (layer 1, specification 48 §9.2), and the entry points, whose symbols are no
+/// Rust names.
+pub(super) fn is_generated(function: &Function) -> bool {
+    ["trust_module::", "st::__generated::"]
+        .iter()
+        .any(|generated| function.name.starts_with(generated))
+        || function.raw.starts_with("trust_entry")
+}
+
+/// The writable data of a linked module: the statics that change, each by its name with its section, and
+/// whether it holds constants with addresses, which the compiler puts there because an address has to be
+/// set where the module is loaded.
+#[derive(Default)]
+struct WritableData {
+    statics: Vec<(String, String)>,
+    addresses: bool,
+}
+
+impl WritableData {
+    /// Notes what lies in the writable section `section` under the symbol `raw`. The compiler's own names
+    /// for a constant begin with `.L`.
+    fn note(&mut self, raw: &str, section: &str, calls: Option<&PointerCalls>) {
+        let constants = calls.map(|calls| &calls.address_constants);
+        if raw.starts_with(".L") || constants.is_some_and(|constants| constants.contains(raw)) {
+            self.addresses = true;
+            return;
+        }
+        let entry = (demangled(raw), section.to_string());
+        if !self.statics.contains(&entry) {
+            self.statics.push(entry);
+        }
+    }
 }
 
 /// What a linked module whose changing statics are `statics` (each its name and section) and
 /// whose call graph is `graph` breaks of RU-13, RU-17 and RU-18, each a line that names the
-/// `static` or the functions; none for a module that keeps them.
-pub(super) fn refusals(statics: Vec<(String, String)>, graph: &CallGraph) -> Vec<String> {
+/// `static` or the functions as `named` does; none for a module that keeps them.
+fn refusals(
+    statics: Vec<(String, String)>,
+    graph: &CallGraph,
+    named: impl Fn(&str) -> String,
+) -> Vec<String> {
     let mut lines = statics
         .into_iter()
         .map(|(name, section)| {
+            let name = named(&name);
             format!(
                 "the `static` {name} changes (it lies in {section}): a Rust POU keeps its state in \
-                 the program's areas, its instance's variables (specification 48 RU-13)"
+                 its instance's variables and a block family in its records, in the program's areas \
+                 (specification 48 RU-13, RU-94)"
             )
         })
         .collect::<Vec<_>>();
-    for cycle in rust_cycles(graph) {
+    let all = |functions: &[String]| -> Vec<String> {
+        let functions = functions.iter();
+        functions.map(|function| named(function)).collect()
+    };
+    for (cycle, by_pointer) in rust_cycles(graph) {
+        let (cycle, by_pointer) = (all(&cycle), all(&by_pointer));
         let calls = match cycle.as_slice() {
             [one] => format!("{one} calls itself"),
             many => format!("{} call each other", many.join(", ")),
         };
+        let pointers = if by_pointer.is_empty() {
+            String::new()
+        } else {
+            format!(
+                ". A call through a function pointer, here in {}, counts as a call of every \
+                 function of its types: name the function that is meant by a `match` or a generic \
+                 parameter",
+                by_pointer.join(", ")
+            )
+        };
         lines.push(format!(
-            "{calls}: a Rust POU's code calls nothing that calls it again (specification 48 \
-             RU-18)"
+            "{calls}: a program's Rust code calls nothing that calls it again (specification 48 \
+             RU-18){pointers}"
         ));
     }
     for (caller, callee) in target_math(graph) {
+        let caller = named(&caller);
         lines.push(format!(
             "{caller} calls the target's `{callee}`, whose results differ from device to device: \
              use `trust_plc::math`, which gives one result everywhere (specification 48 RU-17)"
@@ -73,27 +178,80 @@ pub(super) fn refusals(statics: Vec<(String, String)>, graph: &CallGraph) -> Vec
 pub(super) fn check_elf(
     elf: &[u8],
     target: super::Target,
-    krate: &super::rust_pous::RustCrate,
+    pointer_calls: Option<&PointerCalls>,
+    rust: RustCode<'_>,
 ) -> Result<(), NativeError> {
-    let graph = super::call_graph::read(elf, target)?;
-    check(changing_statics(elf)?, &graph, krate)
+    let graph = super::call_graph::read(elf, target, pointer_calls)?;
+    check(
+        writable_data(elf, pointer_calls)?,
+        &graph,
+        pointer_calls,
+        rust,
+    )
 }
 
-/// Refuses a linked module, with the statics `statics` that change and the call graph `graph`,
-/// that can panic or breaks RU-13, RU-17 or RU-18, before it can be written to a program image
-/// (48 RU-45): the CPU's module and the WebAssembly target's alike.
-pub(super) fn check(
-    statics: Vec<(String, String)>,
+/// As [`check_elf`], for a WebAssembly module whose data has the pieces `pieces` and whose call graph is
+/// `graph`.
+pub(super) fn check_wasm(
+    pieces: &[&str],
     graph: &CallGraph,
-    krate: &super::rust_pous::RustCrate,
+    pointer_calls: Option<&PointerCalls>,
+    rust: RustCode<'_>,
+) -> Result<(), NativeError> {
+    let mut written = WritableData::default();
+    for (raw, section) in pieces.iter().copied().filter_map(wasm_writable) {
+        written.note(raw, section, pointer_calls);
+    }
+    check(written, graph, pointer_calls, rust)
+}
+
+/// What a module with the calls `graph` whose functions `users` use constants with addresses breaks of
+/// RU-13: a line that names those of the project and of the libraries, and for one of the standard library
+/// its callers. None when the module holds none of them.
+fn address_refusal(
+    users: &BTreeSet<String>,
+    graph: &CallGraph,
+    rust: RustCode<'_>,
+) -> Option<String> {
+    let users = users.iter().filter_map(|user| graph.names.get(user));
+    let users = graph.outside_the_standard_library(users.copied());
+    let parts: BTreeSet<String> = users
+        .into_iter()
+        .map(|user| rust.part(&graph.functions[user].name))
+        .collect();
+    if parts.is_empty() {
+        return None;
+    }
+    let parts: Vec<_> = parts.into_iter().collect();
+    Some(format!(
+        "a constant of the module holds addresses: a table of texts or of functions, a `dyn` value, or \
+         what `write!` and `format_args!` make. The device places a module where it has room, so the \
+         module's constants hold no address. Used by {}: choose the text or the function with a `match`, \
+         and name the type in place of `dyn` (specification 48 RU-13)",
+        parts.join(", ")
+    ))
+}
+
+/// Refuses a linked module, with the writable data `written` and the call graph `graph`, that can panic
+/// or breaks RU-13, RU-17 or RU-18, before it can be written to a program image (48 RU-45): the CPU's
+/// module and the WebAssembly target's alike.
+fn check(
+    written: WritableData,
+    graph: &CallGraph,
+    pointer_calls: Option<&PointerCalls>,
+    rust: RustCode<'_>,
 ) -> Result<(), NativeError> {
     let calls = super::panics::panic_calls(graph);
     if !calls.is_empty() {
-        return Err(NativeError::Module(super::rust_pous::panic_refusal(
-            krate, &calls,
-        )));
+        let refusal = super::panics::refusal(&calls, |function| rust.part(function));
+        return Err(NativeError::Module(refusal));
     }
-    let broken = refusals(statics, graph);
+    let users = pointer_calls.filter(|_| written.addresses);
+    let mut broken: Vec<String> = users
+        .and_then(|calls| address_refusal(&calls.address_users, graph, rust))
+        .into_iter()
+        .collect();
+    broken.extend(refusals(written.statics, graph, |name| rust.named(name)));
     if !broken.is_empty() {
         return Err(NativeError::Module(format!(
             "the module breaks the rules of Rust in the scan (specification 48 §9.4):\n  - {}",
@@ -103,11 +261,14 @@ pub(super) fn check(
     Ok(())
 }
 
-/// The `static` and the section of a WebAssembly data segment named `segment`, when it is a
-/// writable one: the build links each `static` into a segment of its own, named after its section
-/// and its symbol (`.bss._ZN…E`), and places `.data.rel.ro` in `.data` as a CPU's module does.
-pub(super) fn wasm_changing_static(segment: &str) -> Option<(String, String)> {
-    let (section, symbol) = [
+/// The symbol and the section of the piece `piece` of a WebAssembly module's data, named after its
+/// section and its symbol (`.bss._ZN…E`), unless it is read-only. `.data.rel.ro` lies in `.data`, as in
+/// a CPU's module.
+fn wasm_writable(piece: &str) -> Option<(&str, &str)> {
+    if piece == ".rodata" || piece.starts_with(".rodata.") {
+        return None;
+    }
+    let writable = [
         (".data.rel.ro.", ".data"),
         (".data.", ".data"),
         (".bss.", ".bss"),
@@ -115,15 +276,16 @@ pub(super) fn wasm_changing_static(segment: &str) -> Option<(String, String)> {
         (".tbss.", ".tbss"),
     ]
     .into_iter()
-    .find_map(|(prefix, section)| Some((section, segment.strip_prefix(prefix)?)))
-    .or_else(|| WRITABLE.contains(&segment).then_some((segment, segment)))?;
-    Some((demangled(symbol), section.to_string()))
+    .find_map(|(prefix, section)| Some((piece.strip_prefix(prefix)?, section)));
+    Some(writable.unwrap_or((piece, piece)))
 }
 
-/// The symbols that lie in a writable data section, each with its section, demangled.
-fn changing_statics(elf: &[u8]) -> Result<Vec<(String, String)>, NativeError> {
+/// The writable data of the module `elf`: what a symbol names, and the constants with addresses that no
+/// symbol names, by the bytes of `.data` beyond the named ones.
+fn writable_data(elf: &[u8], calls: Option<&PointerCalls>) -> Result<WritableData, NativeError> {
     let file = object::File::parse(elf).map_err(|error| NativeError::Module(error.to_string()))?;
-    let mut found: Vec<(String, String)> = Vec::new();
+    let mut found = WritableData::default();
+    let mut named = 0;
     for symbol in file.symbols() {
         // A `static`'s symbol has its size; the linker's own markers (`__bss_start`) have none.
         if !matches!(
@@ -149,30 +311,44 @@ fn changing_statics(elf: &[u8]) -> Result<Vec<(String, String)>, NativeError> {
         if raw.is_empty() {
             continue;
         }
-        let entry = (demangled(raw), section.to_string());
-        if !found.contains(&entry) {
-            found.push(entry);
+        if section == ".data" {
+            named += symbol.size();
         }
+        found.note(raw, section, calls);
     }
+    let data = file.section_by_name(".data");
+    found.addresses |= data.is_some_and(|data| data.size() > named);
     Ok(found)
 }
 
-/// The cycles of `graph` that pass through a function that is not the generated code's, each as
-/// its functions' names in their addresses' order, the cycles in the order of their first
-/// functions.
-fn rust_cycles(graph: &CallGraph) -> Vec<Vec<String>> {
+/// The cycles of `graph` that pass through a function that is neither the generated code's nor the
+/// one that counts its call depth, each as its functions' names in their addresses' order, the cycles in the order of their first
+/// functions; and the names of those that call another one of the cycle only through a pointer.
+fn rust_cycles(graph: &CallGraph) -> Vec<(Vec<String>, Vec<String>)> {
+    let names = |functions: &[usize]| {
+        functions
+            .iter()
+            .map(|function| graph.functions[*function].name.clone())
+            .collect::<Vec<_>>()
+    };
     super::call_graph::cycles(graph)
         .into_iter()
         .filter(|cycle| {
-            cycle
-                .iter()
-                .any(|function| !is_generated(&graph.functions[*function].name))
+            let mut functions = cycle.iter().map(|function| &graph.functions[*function]);
+            functions.any(|function| !is_generated(function) && !function.takes_call_depth())
         })
         .map(|cycle| {
-            cycle
-                .into_iter()
-                .map(|function| graph.functions[function].name.clone())
-                .collect()
+            let by_pointer: Vec<usize> = cycle
+                .iter()
+                .copied()
+                .filter(|function| {
+                    graph
+                        .through_pointers
+                        .iter()
+                        .any(|(caller, callee)| caller == function && cycle.contains(callee))
+                })
+                .collect();
+            (names(&cycle), names(&by_pointer))
         })
         .collect()
 }

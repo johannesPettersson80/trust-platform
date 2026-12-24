@@ -112,7 +112,8 @@ the project's `build` folder:
   takes;
 - `build.json`, the build report.
 
-It prints the image's size, its memory figure, and the public key that signed it
+It prints the image's size and [what it is made of](../operate/build-validate-test.md#what-a-programs-size-is-made-of),
+its memory figure, and the public key that signed it
 (`Signed by the key <128 hexadecimal digits>`, or 64 for a key that an earlier release created;
 see [Your Signing Key](device-toml.md#your-signing-key)). The first build installs the compiler toolchain;
 `trust-runtime toolchain status` names the installed one.

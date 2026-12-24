@@ -6,6 +6,7 @@
 mod ads_subsystem;
 mod bound_global;
 mod builder;
+pub(crate) mod communication_worker;
 mod compiled;
 #[cfg(test)]
 mod critical_section_tests;
@@ -17,6 +18,7 @@ mod hmi_subsystem;
 #[cfg(test)]
 mod identify_cycle_tests;
 mod io_subsystem;
+mod last_seen;
 mod link_subsystem;
 pub(crate) mod metadata;
 mod metrics_subsystem;
@@ -30,31 +32,36 @@ mod s7_subsystem;
 #[cfg(test)]
 mod safe_state_publish_tests;
 mod socket_subsystem;
+mod standstill;
 #[cfg(test)]
 mod test_fixtures;
 pub(crate) mod types;
 mod watchdog_subsystem;
 
 #[cfg(test)]
-pub(crate) use bound_global::test_support::NamedGlobals;
+pub(crate) use bound_global::test_support::{Interrupted, NamedGlobals};
 pub use bound_global::BoundGlobal;
 pub(crate) use bound_global::{write_noted, GlobalPort};
 pub use builder::RuntimeBuilder;
+pub(crate) use communication_worker::CommunicationWorker;
 pub use compiled::flight::FlightSettings;
 pub(crate) use compiled::trace::lock as lock_traces;
 #[cfg(test)]
 pub(crate) use compiled::trace::{ended_trace, record_cycles};
 pub use compiled::trace::{new_traces, trace_file_name, utc_file_name, SharedTraces, TraceSlot};
+use compiled::UnfitVariable;
 pub use compiled::{
     CompiledDebugger, CompiledRuntime, CompiledState, CompiledVariable, NamedVariable, ProgramNames,
 };
 pub(crate) use hmi_methods::InvocationError;
+pub(crate) use last_seen::LastSeen;
 pub(crate) use link_subsystem::{LinkReading, LinkState};
 pub use metadata::RuntimeMetadata;
 pub use program_access::{Access, Located, PathError, ProgramRead, ProgramWrite, View, Walk};
 pub use socket_subsystem::{
     diagnose_link, new_traffic, LinkTimes, LinkView, SharedTraffic, TrafficStore,
 };
+pub(crate) use standstill::Standstill;
 #[cfg(test)]
 pub(crate) use test_fixtures::{bound_runtime, empty_runtime};
 pub use trust_runtime_core::retain::{RestartMode, RetainPolicy};

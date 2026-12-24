@@ -92,8 +92,11 @@ variable. After the program ran, it takes the value of each `write` and
 
 - A `write` point is written when its variable changed, and once after each
   connection, so that the controller has the program's value.
-- A `read_write` point is written when the program changed its variable. Until
-  that write is done, the point's reads do not overwrite the variable.
+- A `read_write` point shares its value with the controller. The controller's
+  value fills the variable when the program starts; the value that the variable
+  is declared with, or has kept, is never written. When the program, a tool or
+  the HMI changes the variable, the new value is written once, and until the
+  controller has it, no older value of the controller replaces it.
 - A `REAL` or `LREAL` that is not a finite number is never written; the point's
   quality is `Error` until a finite value is written.
 - `Good` means the latest read succeeded within `timeout_ms` plus two cycles.

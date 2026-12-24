@@ -56,6 +56,35 @@ fn a_crate_that_keeps_the_rules_builds() {
 }
 
 #[test]
+fn an_inherited_sdk_must_be_exact_for_a_project_and_compatible_for_a_library() {
+    // RU-08 and RU-90 judge the inherited requirement, which the member need not repeat.
+    let member = manifest("").replace(
+        &format!("trust-plc = \"={VERSION}\""),
+        "trust-plc.workspace = true",
+    );
+    let project = project(&member, ROOT);
+    let folder = project.join("rust");
+    let manifest = super::Manifest::read(&folder, "rust/Cargo.toml".into()).expect("the member");
+    let layout = layout(&project).expect("the layout");
+    let series = VERSION.rsplit_once('.').expect("a patch version").0;
+    for (requirement, exact, compatible) in [
+        (format!("'={VERSION}'"), true, true),
+        (format!("{{ version = '{series}' }}"), false, true),
+        ("'=0.0.1'".into(), false, false),
+    ] {
+        std::fs::write(
+            project.join("Cargo.toml"),
+            format!("[workspace]\nmembers = ['rust']\n[workspace.dependencies]\ntrust-plc = {requirement}\n"),
+        )
+        .expect("the workspace");
+        let own = check_crate(&project, &layout, &manifest.root);
+        let library = super::check_library_crate(&project, &folder, &manifest);
+        assert_eq!(own.is_ok(), exact, "{requirement}: {own:?}");
+        assert_eq!(library.is_ok(), compatible, "{requirement}: {library:?}");
+    }
+}
+
+#[test]
 fn each_rule_a_crate_breaks_is_refused_with_the_line_to_write() {
     // Catches a build that compiles a crate RU-08 refuses: each case breaks one rule, and the
     // refusal names the line that keeps it.

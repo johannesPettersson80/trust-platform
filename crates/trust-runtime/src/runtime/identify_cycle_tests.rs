@@ -262,6 +262,7 @@ fn a_safe_state_output_is_not_blinked_while_faulted() {
     // overrides a safe value, and one that ends or forgets the run at the fault.
     let (mut runtime, handle, recorded) = board_probe(Some("%QX0.7"));
     runtime.set_io_safe_state(safe_value("%QX0.7", false));
+    runtime.set_fault_policy(crate::watchdog::FaultPolicy::SafeHalt);
     start_identify(&handle);
     runtime.execute_cycle().expect("the cycle runs");
 
@@ -288,6 +289,7 @@ fn identify_goes_on_through_a_fault_when_the_safe_state_does_not_name_its_output
     // state that is read as holding every output.
     let (mut runtime, handle, recorded) = board_probe(Some("%QX0.7"));
     runtime.set_io_safe_state(safe_value("%QX0.0", false));
+    runtime.set_fault_policy(crate::watchdog::FaultPolicy::SafeHalt);
     start_identify(&handle);
     runtime.execute_cycle().expect("the cycle runs");
 

@@ -39,7 +39,7 @@ use trust_runtime::settings::{
 };
 use trust_runtime::watchdog::{FaultPolicy, RetainMode, WatchdogPolicy};
 use trust_runtime::{CompiledRuntime, RestartMode};
-use trust_runtime_core::deployment::HangAction;
+use trust_runtime_core::deployment::{DeviceDescriptor, HangAction};
 use trust_runtime_core::error::RuntimeError;
 use trust_runtime_core::io_address::IoAddress;
 use trust_runtime_core::memory::{Generation, InstanceId};
@@ -64,7 +64,7 @@ use trust_runtime_services::ports::{
 };
 use trust_runtime_services::protocol::{ControlAfterResponse, ControlRequest, ControlResponse};
 use trust_runtime_services::runner::{
-    CompiledCycle, CycleSettings, DeviceLiveValues, ProcessIo, Runner, RunnerPlatform,
+    CompiledCycle, CycleSettings, DeviceLiveValues, InTime, ProcessIo, Runner, RunnerPlatform,
 };
 use trust_runtime_services::status::{
     absent_realtime_profile, disabled_openot_persistence, IoDriverStatus, StatusSettings,
@@ -542,7 +542,7 @@ impl ProcessIo for ReplayIo {
         Ok(())
     }
 
-    fn write_outputs(&mut self, _image: &[u8]) -> Result<(), RuntimeError> {
+    fn write_outputs(&mut self, _image: &[u8], _: &InTime<'_>) -> Result<(), RuntimeError> {
         Ok(())
     }
 
@@ -659,6 +659,10 @@ impl StatusPort for BoardPlatform {
     /// A device without an operating system keeps control after `shutdown` (spec 34 STATE-08).
     fn program_control(&self) -> ProgramControl {
         ProgramControl::KeepsControl
+    }
+
+    fn device_descriptor(&self) -> DeviceDescriptor {
+        self.host.device_descriptor()
     }
 
     fn status_settings(&self) -> Option<StatusSettings> {

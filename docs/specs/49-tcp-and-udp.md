@@ -212,7 +212,9 @@ listen = [2000, "192.168.10.5:2222"]
    - Each block has its own connection; two blocks may connect to the same host and port.
    - An attempt that has not connected within `Timeout` fails; the resolution of a name is part
      of the attempt. After a failed attempt or a lost connection, the runtime waits `RetryTime`
-     and tries again, for as long as `Enable` stays TRUE.
+     and tries again, for as long as `Enable` stays TRUE. After the peer closes the connection
+     or the connection is lost, the next attempt also waits for the block to take the last bytes
+     (item 3).
    - Windows tries again itself when a host refuses a connection, and reports the refusal only
      after those tries, about 2 s later. So on Windows a block whose `Timeout` is shorter reports
      `NoAnswer` where Linux and macOS report `Refused`.
@@ -225,10 +227,11 @@ listen = [2000, "192.168.10.5:2222"]
    - A change of `Host` or `Port` closes the connection and connects to the new address. A send
      in progress then ends with `Aborted` (§7).
    - `Enable` FALSE closes the connection. Bytes already handed to the network still go, and a
-     send in progress ends with `Aborted`.
+     send in progress ends with `Aborted`. Both `Enable` FALSE and a change of `Host` or `Port`
+     drop the bytes the block has yet to take.
    - The runtime acts on the inputs as the block's last call left them. Before its first call a
      block does nothing. A block the program stops calling keeps its connection, its retries and
-     its keep-alive, and its received bytes wait (item 3).
+     its keep-alive, and its received bytes wait, and with them its next connection (item 3).
 2. **When the runtime writes:** it writes a block's outputs and its `RxBuffer` before a scan,
    after the inputs are read and before the program runs, at the moment it fills `Comm.Link`
    (specification 42 §4 item 1).
@@ -248,10 +251,13 @@ listen = [2000, "192.168.10.5:2222"]
    - Elements beyond `Received` keep what they held.
    - A program that reads more slowly than the peer sends slows the peer down, through TCP's flow
      control. No byte is lost or reordered. On a computer, the runtime keeps at most 64 KiB that a
-     block has not taken, and reads no more of its connection until the block takes some.
-   - The bytes of a connection that ended wait for the block until the next connection opens.
-     Those it has not taken then are dropped, so that a write never gives the bytes of two
-     connections.
+     block has not taken. At 64 KiB it looks for one more byte without taking it. If a byte
+     waits, the runtime leaves it until there is room. Otherwise it can see the peer close.
+   - When the peer closes the connection or the connection is lost, its bytes wait for the
+     block. A client connects again and a server serves its next client only once the block has
+     taken the last byte (§5 item 1), unless `RxBuffer` is out of reach (item 5).
+   - `Enable` FALSE or a change of address drops the bytes still waiting (item 1).
+     A write never gives the bytes of two connections.
    - A connection that opens while the runtime writes the blocks shows at the next write, and its
      bytes never come before it: a write gives them only with the outputs that show it, or later.
 4. **Sending:** a rising edge of `Send`, as the block sees it when called, asks for a send. The
@@ -283,8 +289,10 @@ listen = [2000, "192.168.10.5:2222"]
    - A send that the connection's end interrupts ends with `Error` and the connection's cause,
      or with `Aborted` (item 1).
 5. **The buffers:** a block whose `RxBuffer` the runtime cannot reach (§2 item 5) receives
-   nothing. Its bytes wait, and it reports `NoBuffer` (§7); the same holds for `TxBuffer` and a
-   send.
+   nothing and reports `NoBuffer` (§7). The runtime drops the waiting bytes when the connection
+   ends or the queue fills, even if the connection is still open, so the block cannot hold up
+   the end or the next client. A send whose `TxBuffer` the runtime cannot reach ends with
+   `NoBuffer` too.
    - A program that builds gives buffers the runtime can reach:
      - every call binds both buffers, as every call of a function block binds its in-out
        variables; a call without one does not build;
@@ -327,15 +335,21 @@ listen = [2000, "192.168.10.5:2222"]
      `NotAllowed` (§7).
    - Several blocks may give the same address and port, as several passive connections of an
      S7-1500 may. The runtime listens once. It gives each new client to the first block, in the
-     order of the walk, that is enabled on that address and port and has no client.
+     order of the walk, that is enabled on that address and port and is free: it has no client,
+     and has taken the last bytes of the one before (§4 item 3).
    - The writes before one scan show the clients that had connected when the first of them began,
      and none that came later. So no scan shows a client without those that came before it,
      whichever blocks have them. Only a block that has yet to show the end of its client before
      (§4 item 2) shows its new one a write later.
-   - A client that finds no such block is closed at once and recorded as `turned_away` (§8
-     item 2) by the link of the first block, in the order of the walk, that is enabled on that
-     address and port. So one link records the clients a port turns away, and one throttle
-     counts them.
+   - A client that finds no free block waits, connected, when the client of one of them has left
+     and that block has yet to take its last bytes, and gets the first block that is free. The
+     clients after it wait behind it, in the order they came.
+   - When the clients of all blocks are connected still, the port closes the new client at once,
+     and the link of the first block, in the order of the walk, that is enabled on that address
+     and port records it as `turned_away` (§8 item 2). So one link records the clients a port
+     turns away, and one throttle counts them. A client that closed its connection before the new
+     one came has left, unless its end stands behind more bytes than the runtime keeps for a
+     block (§4 item 3).
    - A failure to listen (`NotAllowed`, `PortInUse`, `PortDenied`, §7) is tried again
      `RetryTime` after the failure, for as long as `Enable` stays TRUE. Each block enabled on the
      address and port that has no client shows the failure: a block enabled on it later, and a
@@ -354,11 +368,13 @@ listen = [2000, "192.168.10.5:2222"]
      operating system's reason>`.
    - A changed `listen` applies at once (§3 item 5): a port that it no longer allows stops
      listening and fails with `NotAllowed`. The clients already connected stay connected.
+     An accepted client waiting for a block still gets the first free one.
    - The runtime stops listening on a port when no enabled block gives it.
-2. **A client's connection that ends** frees the block for the next client, whether the client
-   closed it, it was lost, or `Enable` went FALSE. A block of the SysSocket layer is the
-   exception: it serves one client only, and is free again once it has been switched off and
-   enabled again (§14 item 8).
+2. **When the client closes the connection or the connection is lost**, the block is free for
+   the next client once it has taken the last bytes (§4 items 3 and 5). `Enable` FALSE or a
+   change of `LocalHost` or `Port` drops any bytes still waiting.
+   A block of the SysSocket layer serves one client only. It is free again once it has been
+   switched off and enabled again (§14 item 8).
    - `Connected` goes FALSE, `ClientHost` and `ClientPort` become empty and 0, and `State`
      `Connecting`, as the block listens again (item 3), or `Failed` while its port cannot listen
      (item 1). One write shows this also when the next client is there already (§4 item 2).
@@ -447,7 +463,9 @@ listen = [2000, "192.168.10.5:2222"]
      of the socket until the block takes one; the operating system's buffer holds what comes
      meanwhile, as far as it can.
    - The datagrams of a socket that closed wait for the block until the socket opens again. Those
-     it has not taken then are dropped, as a connection's bytes are (§4 item 3).
+     it has not taken then are dropped. When the program changes `LocalHost` or `LocalPort` or
+     sets `Enable` to FALSE, it gives up the waiting datagrams at once, as a TCP block does
+     with its bytes (§4 item 3).
    - With `LocalPort` 0, only datagrams from a host and port that `connect` allows are taken (§3
      item 3). An address or a network entry allows its addresses at its port. A host-name entry
      allows, at its port, the addresses that the name resolved to for the block's sends since the
@@ -1012,9 +1030,12 @@ Its state:
     open, since `Enable` went TRUE or since `Host` or `Port` changed, and when the next attempt
     comes, for example `10.0.0.5:44818, attempt 37, next in 4 s`. Right after a lost connection,
     before an attempt failed, the attempts are left out: `10.0.0.5:44818, next in 5 s`. Once the
-    next attempt is due, `next in` gives way to `trying again`;
+    next attempt is due, `next in` gives way to `trying again`, or, while the attempt waits for
+    the program (§4 item 3), to `10.0.0.5:44818, 120 B of the last connection wait for the
+    program`;
   - a server without a client: where it listens, for example `listening on every interface,
-    port 2000` or `listening on 192.168.10.5, port 2000`; with a client, the client's address and
+    port 2000` or `listening on 192.168.10.5, port 2000`, and as for a client's block the bytes
+    that its last client left and the program has not taken; with a client, the client's address and
     port as for a connection; failing to listen, where it listens in place of `Host` and `Port`,
     for example `every interface, port 2000, attempt 3, next in 4 s`;
   - a UDP socket that is open: where it receives, with the port the network chose for
@@ -1079,7 +1100,10 @@ The runtime's writes into the blocks are changes of the cycle they precede, from
 - The bytes it writes into `RxBuffer` are one change of kind 8, a write of part of a variable: the
   path of the variable that the block's reference names, as the debugger names it, its type's
   name, the offset 0, and the bytes written. That variable is the array of bytes that starts where
-  the reference points and holds its extent, such as `P1.Rx`, `P1.Frame.Data` or `P1.Rows[2]`.
+  the reference points and holds its extent, such as `P1.Rx`, `P1.Frame.Data` or `P1.Rows[2]`; one in
+  a method's `VAR_STAT` has the path of specification 44 §5.7, `P1.Cell.__STAT::Station::Run::Rx`. A
+  buffer that lies deeper than a path leads, more than 32 steps inside its variable, has none, and the
+  recording keeps nothing of its bytes.
 - A `UdpSocket` is recorded the same way: the bytes of the datagram it writes, cut to the buffer
   (§6 item 2), are the one change of kind 8, and a datagram without bytes makes none. `Received`,
   `Truncated`, `FromHost` and `FromPort` are outputs like the others, so a datagram without bytes
@@ -1125,6 +1149,9 @@ RU-59, "Memory"). On a computer, that is a cycle whose changes pass 64 KiB.
        the server echoes, in order, its `Received` values adding up to 10 (§4 items 1, 3 and 4);
      - a 4-byte `RxBuffer`, once all 10 bytes have arrived, receives them over three writes, 4, 4
        and 2, in order (§4 item 3);
+     - a server that sends 10 bytes to each connection and closes it at once: a `TcpClient` with a
+       4-byte `RxBuffer`, called more slowly than its `RetryTime`, receives the 10 bytes of every
+       connection, in order, and connects again only then (§4 item 3);
      - a block the program does not call keeps its bytes and outputs, and its connection, until it
        is called; a block never called does not connect (§4 items 1 and 2);
    - **Sending:**
@@ -1168,9 +1195,9 @@ RU-59, "Memory"). On a computer, that is a cycle whose changes pass 64 KiB.
        the time of the last of them (§8 item 3);
      - a client turned away between two pieces of the recording block's bytes sits between them
        (§8 item 3);
-     - while no scan takes what a block's connection did, a client that keeps reconnecting stops
-       once 64 KiB wait, a port stops taking clients once 4,096 pieces wait, and both go on once a
-       scan takes them or closes the block (§8 item 3);
+     - while no scan takes what a block's connection did, a client that keeps reconnecting stops,
+       and a port stops taking clients, once 4,096 pieces wait, and both go on once a scan takes
+       them or closes the block (§8 item 3);
      - the pcapng file is read back by a reader the test writes from the pcapng specification. It
        holds the packets with the block's addresses and ports, the sequence numbers counting the
        bytes each way, and the events' packets and comments. A record that counts repeated events
@@ -1210,8 +1237,12 @@ RU-59, "Memory"). On a computer, that is a cycle whose changes pass 64 KiB.
    - **Allow-list:**
      - a name that no entry can allow is refused without a query to the resolver (§3 item 2);
      - a network entry does not allow its broadcast address (§3 item 1);
-   - **Server:** two `TcpServer` blocks on one port serve two clients, and a third client is closed
-     at once with a `turned_away` event (§5 item 1);
+   - **Server:**
+     - two `TcpServer` blocks on one port serve two clients, and a third client is closed at once
+       with a `turned_away` event (§5 item 1);
+     - a device that sends a telegram, closes and is back, several times between two scans: a
+       server of one block receives every telegram, in order, and turns no connection away (§5
+       item 1);
    - **UDP:**
      - a socket on a port `listen` allows takes a datagram from a socket the test runs, with
        `Received`, `FromHost` and `FromPort`, and its send reaches the test's socket as one

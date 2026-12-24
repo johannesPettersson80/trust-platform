@@ -179,11 +179,14 @@ fn local_io_is_published_before_return_and_stops_when_replaced() {
     // state may update an already completed scan without changing its number.
     let control = DebugControl::new();
     let slot = Arc::new(Mutex::new(None));
-    control.set_local_io_slot(Arc::clone(&slot));
+    let seen_ms = Arc::new(std::sync::atomic::AtomicU64::new(0));
+    control.set_local_io_slot(Arc::clone(&slot), Arc::clone(&seen_ms));
     assert!(slot.lock().unwrap().is_none());
     control.push_io_snapshot(io_snapshot(7, 42));
     let first = slot.lock().unwrap().take().expect("scan already visible");
     assert_eq!(first.scan, Some(7));
+    // 1 January 2024 in milliseconds: the time is the wall clock's.
+    assert!(seen_ms.load(std::sync::atomic::Ordering::Relaxed) > 1_704_067_200_000);
 
     control.push_io_snapshot(io_snapshot(7, 0));
     let (tx, rx) = channel();

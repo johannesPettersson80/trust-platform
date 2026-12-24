@@ -16,12 +16,13 @@
 //! header the transfer session kept, and [`start_stored`] begins a commit that programs only the
 //! header and the magic.
 
+use alloc::string::ToString;
 use alloc::vec::Vec;
 use core::fmt;
 use core::ops::Range;
 
 use trust_runtime_core::deployment::{
-    AdmissionRefusal, DeploymentRecord, DeviceDescriptor, ProgramVersion,
+    admit_needs, AdmissionRefusal, DeploymentRecord, DeviceDescriptor, ProgramVersion,
 };
 use trust_runtime_core::error::RuntimeError;
 use trust_runtime_core::native::program as native;
@@ -34,6 +35,7 @@ use super::select::{self, ScanError};
 use crate::installation::{
     self, AdmissionError, Admitted, ContainerBytes, SequencedAdmitted, SEQUENCED_HEADER_BYTES,
 };
+use crate::protocol::refused::Refused;
 
 /// The bytes of a `TRSTA002` header: the payloads start here (specification 34 §5.1).
 const HEADER_END: u32 = 60;
@@ -78,6 +80,19 @@ pub enum InstallError {
     Flash(FlashError),
     /// Programmed bytes did not read back as written; the previous program stays selected.
     Verify,
+}
+
+impl From<&InstallError> for Refused {
+    fn from(error: &InstallError) -> Self {
+        let words = error.to_string();
+        match error {
+            InstallError::Admission(AdmissionError::Deployment(error)) => {
+                Self::from(error).in_words(words)
+            }
+            InstallError::Image(refusal) => Self::of_image(words, refusal),
+            _ => Self::from(words),
+        }
+    }
 }
 
 impl fmt::Display for InstallError {
@@ -411,7 +426,13 @@ pub fn check_bytes(
 ) -> Result<Checked, InstallError> {
     let SequencedAdmitted { admitted, .. } =
         installation::admit_sequenced_bytes(container, device).map_err(InstallError::Admission)?;
-    check_image(admitted.program, device, &admitted.record.configuration)?;
+    // A computer takes a populated configuration at install, even though it boots from files.
+    let configuration = &admitted.record.configuration;
+    if !device.configured_by_record && !configuration.resource_name.is_empty() {
+        admit_needs(configuration.needs(), device)
+            .map_err(|error| InstallError::Admission(AdmissionError::Deployment(error)))?;
+    }
+    check_image(admitted.program, device, &admitted.record)?;
     retain_check(&admitted).map_err(retain_refusal)?;
     Ok(Checked {
         program_bytes: admitted.program.len(),
@@ -420,25 +441,31 @@ pub fn check_bytes(
 }
 
 /// The kernel's own checks of the compiled program image `image`, as a boot runs them, against the
-/// memory `device` has for programs less what the record's `configuration` keeps beside the
-/// program, its debugger's buffer of stops (specification 44 §10.2, steps 2 to 6; specification 34
-/// MEM-12). Admission has already refused an image on a device that does not run images.
+/// memory `device` has for programs less what the configuration of its `record` keeps beside the
+/// program, its debugger's buffer of stops, and against that record (specification 44 §10.2, steps 2
+/// to 6; specification 34 MEM-12). Admission has already refused an image on a device that does not
+/// run images.
 fn check_image(
     image: &[u8],
     device: &DeviceDescriptor,
-    configuration: &trust_runtime_core::deployment::Configuration,
+    record: &trust_runtime_core::deployment::DeploymentRecord,
 ) -> Result<(), InstallError> {
     let Some(target) = device.native else {
         return Err(runs_no_images());
     };
     let default_events = usize::try_from(device.event_store_default).unwrap_or(usize::MAX);
-    let reserve = crate::runner::debug_reserve_bytes(configuration, default_events);
+    let reserve = crate::runner::debug_reserve_bytes(&record.configuration, default_events);
     let memory = device
         .program_memory_bytes
         .map(|bytes| bytes.saturating_sub(u64::try_from(reserve).unwrap_or(u64::MAX)));
-    native::admit(image, &target.device(memory, device.trusted_keys))
-        .map(|_| ())
-        .map_err(InstallError::Image)
+    match native::admit_recorded(image, &target.device(memory, device), record) {
+        Ok(_) => Ok(()),
+        // The record's refusal, as admission gives those of its own checks.
+        Err(Refusal::Record(refusal)) => Err(InstallError::Admission(AdmissionError::Deployment(
+            RuntimeError::DeploymentRefused(refusal),
+        ))),
+        Err(refusal) => Err(InstallError::Image(refusal)),
+    }
 }
 
 /// The refusal of an image on a device that runs none, as admission refuses its record's version.

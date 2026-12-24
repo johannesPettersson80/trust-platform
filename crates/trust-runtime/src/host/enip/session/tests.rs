@@ -32,6 +32,48 @@ fn registration_starts_with_both_timeouts() {
     assert!(session.stream.write_timeout().unwrap().is_some());
 }
 
+/// A trailing byte can hide the end of the stream forever. The idle check must fail without
+/// consuming it, even before the peer closes (specification 50 §5).
+#[test]
+fn an_idle_session_probes_a_silent_peer_and_rejects_unsolicited_bytes() {
+    let (session, mut controller) = connected();
+    let socket = socket2::SockRef::from(&session.stream);
+    assert!(socket.keepalive().unwrap());
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    {
+        assert_eq!(
+            socket.tcp_keepalive_time().unwrap(),
+            Duration::from_secs(30)
+        );
+        assert_eq!(
+            socket.tcp_keepalive_interval().unwrap(),
+            Duration::from_secs(5)
+        );
+        assert_eq!(socket.tcp_keepalive_retries().unwrap(), 3);
+    }
+    session.check_idle().expect("an open, quiet socket");
+    controller.write_all(&[0x41]).unwrap();
+    assert_eq!(session.stream.peek(&mut [0]).unwrap(), 1);
+    assert_eq!(
+        session.check_idle().unwrap_err().cause(),
+        Cause::ConnectionLost
+    );
+    controller.shutdown(std::net::Shutdown::Write).unwrap();
+    assert_eq!(session.stream.peek(&mut [0]).unwrap(), 1);
+    assert_eq!(
+        session.check_idle().unwrap_err().cause(),
+        Cause::ConnectionLost
+    );
+
+    let (session, controller) = connected();
+    controller.shutdown(std::net::Shutdown::Write).unwrap();
+    assert_eq!(session.stream.peek(&mut [0]).unwrap(), 0);
+    assert_eq!(
+        session.check_idle().unwrap_err().cause(),
+        Cause::ConnectionLost
+    );
+}
+
 /// Catches the write timeout update reporting `Other` on macOS before `RegisterSession` can
 /// discover that the controller reset the connection.
 #[test]

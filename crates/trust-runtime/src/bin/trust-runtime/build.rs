@@ -152,6 +152,10 @@ pub fn run_native_build(
         figure.rodata,
         figure.init
     );
+    // Whose they are (specification 52 RC-61).
+    for line in built.sizes.lines() {
+        outln!("{line}");
+    }
     outln!(
         "Memory figure: {} bytes (areas {}, stack {}, bookkeeping {}, retain capture {})",
         figure.total,
@@ -160,6 +164,12 @@ pub fn run_native_build(
         figure.bookkeeping,
         figure.retain_capture
     );
+    if built.library_area > 0 {
+        outln!(
+            "The libraries' Rust code needs {} bytes more",
+            built.library_area
+        );
+    }
     // The public key a device must trust to run the image (specification 44 §5.11).
     outln!("Signed by the key {}", built.signer);
     // A task whose Rust POUs may outlast its interval (specification 48 RU-47).

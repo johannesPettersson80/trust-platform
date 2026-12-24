@@ -1,27 +1,31 @@
 //! The check of a project as the build checks it, without a program image (specification 11
 //! §6.8.1c): its Structured Text with the build's front and generator for the target, the variables
-//! its services may write against the program's tables, and, for a project whose Rust crate
-//! declares Rust POUs, the crate read as the build reads it and checked by the toolchain's `cargo
-//! check` on the build's package.
+//! its services may write against the program's tables, and its Rust crates, its own and those of its
+//! libraries, read as the build reads them and checked by the toolchain's `cargo check` on the build's
+//! package.
 
 use std::path::Path;
 
+use super::assembly::{crate_build, front_of, write_layer_one};
+use super::cargo_build::{self, Crates};
+use super::prepare::{self, Generation};
 use super::{
-    cargo_build, crate_build, front, front_of, generate_source_with_language, init, prepare,
-    rust_pous, service_table, write_layer_one, NativeError, Options, RustDiagnostic, Toolchain,
+    front, generate_source_with_language, init, library_crates, library_families, library_layer,
+    rust_pous, service_table, NativeError, Options, RustDiagnostic, Toolchain,
 };
 use crate::harness::SourceFile;
 
 /// Checks the project in folder `project` from `sources`, its Structured Text, for the target of
 /// `options` under the rules of `language`, as [`super::build_project_with_language`] builds it,
 /// without an image: a project without a Rust crate needs no toolchain; one whose crate declares
-/// Rust POUs also writes its layer 1 and is checked by the cargo of the toolchain that `toolchain`
-/// finds, in folder `work`, where cargo keeps what it checked. The crate's warnings come back.
+/// Rust POUs also writes its layer 1, and it and one whose libraries have crates are checked by the
+/// cargo of the toolchain that `toolchain` finds, in folder `work`, where cargo keeps what it checked.
+/// The warnings of the project's crate come back.
 ///
 /// # Errors
 ///
 /// What the build refuses before it compiles: the sources' diagnostics and unsupported
-/// constructs, the crate's findings and errors where they are ([`NativeError::Rust`]), a service's
+/// constructs, the crates' findings and errors where they are ([`NativeError::Rust`]), a service's
 /// path that no write may reach, as the build refuses it from its image (specification 48 RU-63),
 /// and [`NativeError::Toolchain`] for a project with a crate when no toolchain with cargo and the
 /// SDK's sources is found.
@@ -35,18 +39,20 @@ pub fn check_project_with_language(
 ) -> Result<Vec<RustDiagnostic>, NativeError> {
     let services = rust_pous::service_writes(project)
         .map_err(|message| NativeError::Compile(format!("trust.toml: {message}")))?;
-    let Some(crate_build) = crate_build(project, options)? else {
+    let libraries = library_crates::read(project)?;
+    let crate_build = crate_build(project, options, &libraries)?;
+    let crates = Crates {
+        project: crate_build.as_ref().map(|found| &found.project),
+        libraries: &libraries,
+    };
+    let generation = Generation::for_target(options.target);
+    if crates.is_empty() {
         if services.is_empty() {
             generate_source_with_language(sources, options, language)?;
         } else {
             let front = front::Front::analyze(sources, &[], language)?;
             init::check_declared_conversions(&front)?;
-            let mut prepared = prepare::generate(
-                &front,
-                &[],
-                prepare::Generation::for_target(options.target),
-                options.hooks,
-            )?;
+            let mut prepared = prepare::generate(&front, &[], generation, options.hooks)?;
             service_table::check_against_program(
                 prepared.front,
                 &mut prepared.model,
@@ -56,40 +62,30 @@ pub fn check_project_with_language(
             )?;
         }
         return Ok(Vec::new());
-    };
-    // The crate is checked in the build's work folder, which a build of the project does not
+    }
+    // The crates are checked in the build's work folder, which a build of the project does not
     // write meanwhile (specification 11 §6.8.1d).
-    let _lock = super::lock_project_build(project).map_err(|error| {
-        NativeError::Compile(format!("lock the build of {}: {error}", project.display()))
-    })?;
-    let front = front_of(sources, &[], language, Some(&crate_build.krate))?;
-    let mut prepared = prepare::generate(
-        &front,
-        &[],
-        prepare::Generation::for_target(options.target),
-        options.hooks,
-    )?;
-    write_layer_one(
-        &front,
-        &[],
-        options,
-        &prepared.generated,
-        Some(&crate_build.project),
-    )?;
+    let _build = super::ProjectBuild::lock(project)?;
+    let krate = crate_build.as_ref().map(|found| &found.krate);
+    let front = front_of(sources, &[], language, krate)?;
+    let mut prepared = prepare::generate(&front, &[], generation, options.hooks)?;
+    let (families, _) = library_families::of_program(&libraries, &front, &mut prepared.model)?;
+    library_layer::add(
+        &mut prepared.generated,
+        &libraries,
+        &families,
+        generation.entry_abi,
+    );
+    write_layer_one(&front, &[], options, &prepared.generated, crates.project)?;
     let toolchain = toolchain().map_err(|error| {
         NativeError::Toolchain(format!(
-            "the project's Rust crate is checked with the toolchain's cargo (specification 11 \
+            "the Rust crates of a project are checked with the toolchain's cargo (specification 11 \
              §6.8.1c): {error}"
         ))
     })?;
-    let warnings = cargo_build::check(
-        &toolchain,
-        &prepared.generated.source,
-        options.target,
-        work,
-        &crate_build.project,
-    )?;
-    // The services' paths after the crate, as the build checks them once the module is compiled.
+    let source = &prepared.generated.source;
+    let warnings = cargo_build::check(&toolchain, source, options.target, work, crates)?;
+    // The services' paths after the crates, as the build checks them once the module is compiled.
     service_table::check_against_program(
         prepared.front,
         &mut prepared.model,

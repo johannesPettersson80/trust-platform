@@ -100,6 +100,48 @@ fn power_on_counts_logical_time_from_the_program_start_not_from_the_chip_reset()
 }
 
 #[test]
+fn a_programs_time_begins_with_its_first_scan() {
+    // Specification 10 §4.3: the program is started at 0 ms, and its first scan runs only at 37 ms, as
+    // on a device that starts its network first. The program's time, its 10 ms task's timing and the
+    // grid begin with that scan: it is at the program's 0 ms, the next is due at 47 ms, its 10 ms, and
+    // the task has missed no activation. Catches a time that begins with the start: the first scan is
+    // then at 37 ms, and the task counts the deadlines before it as missed.
+    let fixture = Fixture::board_probe();
+    let mut runner = fixture.power_on(TestPlatform::default());
+    let _ = fixture.take_calls();
+    fixture.pass_at(&mut runner, 37);
+    assert_eq!(last_deadline(&fixture), 47);
+    fixture.pass_at(&mut runner, 47);
+    assert_eq!(fixture.take_scan_times(), [0, 10]);
+    let status = fixture.call(&mut runner, &request(1, "status"));
+    assert_eq!(status["result"]["metrics"]["overruns"], json!(0));
+    let events = fixture.call(&mut runner, &request(2, "events.tail"));
+    assert_eq!(events["result"]["events"], json!([]));
+}
+
+#[test]
+fn a_program_started_again_begins_its_time_with_its_first_scan() {
+    // Specification 10 §4.3: a start after a stop begins the program's time and its cycle grid with its
+    // first scan, as the start at power-on does. The program is stopped at 10 ms and started again at
+    // 360 ms, and its start takes 3 ms. The first scan at 363 ms is at the program's 0 ms, and the next is
+    // due at 373 ms, its 10 ms. Catches a time and a grid that begin with the start: the scans are then at
+    // 3 and 13 ms, and the next one is due at 370 ms.
+    let fixture = Fixture::board_probe();
+    let mut runner = fixture.runner();
+    fixture.pass_at(&mut runner, 0);
+    let _ = fixture.call_at(&mut runner, 5, &request(1, "shutdown"));
+    fixture.pass_at(&mut runner, 10);
+    assert_eq!(runner.resource_state(), ResourceState::Stopped);
+    let _ = fixture.take_calls();
+
+    fixture.script.borrow_mut().timing_reset_time = ms(3);
+    let _ = fixture.call_at(&mut runner, 360, &restart(2, "cold"));
+    assert_eq!(last_deadline(&fixture), 373);
+    fixture.pass_at(&mut runner, 373);
+    assert_eq!(fixture.take_scan_times(), [0, 10]);
+}
+
+#[test]
 fn the_faulted_wait_takes_a_restart_at_its_next_poll_and_keeps_the_records() {
     let fixture = Fixture::board_probe();
     fixture
@@ -209,12 +251,12 @@ fn at_a_poll_of_the_faulted_wait_a_restart_comes_before_a_stop() {
         fixture.take_calls(),
         [
             in_place(RestartMode::Cold),
-            CycleCall::TaskTiming(ms(10)),
             CycleCall::SafeOutputs,
             CycleCall::SaveRetain,
         ],
         "the restart recovers the program first; its boundary then takes the stop before a \
-         scan, as trust-runtime's scan loop checks the stop first when its faulted wait returns"
+         scan, as trust-runtime's scan loop checks the stop first when its faulted wait returns; \
+         no scan begins, and so no task's timing (specification 10 §4.3)"
     );
     assert_eq!(runner.resource_state(), ResourceState::Stopped);
 }

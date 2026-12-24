@@ -9,7 +9,7 @@ use trust_runtime_services::events::EnipRecord;
 
 use super::link_subsystem::{LinkReading, LinkState};
 use super::socket_subsystem::Written;
-use super::ProgramNames;
+use super::{GlobalPort, ProgramNames, UnfitVariable};
 use crate::enip::{Binding, Bridge, Link, Standing, Worker};
 use crate::error::RuntimeError;
 
@@ -58,10 +58,45 @@ impl EnipSubsystem {
             .collect()
     }
 
+    /// The points that [`Self::bindings_in`] refuses, each bound alone.
+    pub(super) fn unfit_in(&self, changed: &ProgramNames<'_>) -> Vec<UnfitVariable> {
+        let bridges = self.connections.iter().map(|connection| &connection.bridge);
+        bridges
+            .flat_map(|bridge| {
+                let unfit = bridge.unfit_in(changed);
+                unfit.into_iter().map(|variable| UnfitVariable {
+                    connection: bridge.name().into(),
+                    variable,
+                })
+            })
+            .collect()
+    }
+
     /// Goes on with `bindings`, each connection's to the changed program.
     pub(super) fn rebind(&mut self, bindings: Vec<Vec<Binding>>) {
         for (connection, bindings) in self.connections.iter_mut().zip(bindings) {
             connection.bridge.rebind(bindings);
+        }
+    }
+
+    /// The program has started, before the first scan takes any writes from a tool.
+    pub(super) fn program_started(&mut self, port: &mut (impl GlobalPort + ?Sized)) {
+        for connection in &mut self.connections {
+            connection.bridge.program_started(port);
+        }
+    }
+
+    /// The program stopped or faulted.
+    pub(super) fn program_stopped(&self) {
+        for connection in &self.connections {
+            connection.bridge.program_stopped();
+        }
+    }
+
+    /// The changed program's starting values for the shared globals that begin anew.
+    pub(super) fn program_changed(&mut self, port: &mut (impl GlobalPort + ?Sized)) {
+        for connection in &mut self.connections {
+            connection.bridge.program_changed(port);
         }
     }
 

@@ -8,6 +8,10 @@ use trust_runtime_core::error::RuntimeError;
 
 use crate::status::IoDriverStatus;
 
+/// Whether the outputs of a scan may still go to the next device: the fault that ends the scan once its
+/// deadline has passed, or a call of its library code hangs.
+pub type InTime<'a> = dyn Fn() -> Result<(), RuntimeError> + 'a;
+
 /// The drivers of the installed program's process image, as the program's cycle calls them.
 ///
 /// The images are the program's flat `%I` and `%Q` images. A driver never substitutes a value
@@ -25,13 +29,15 @@ pub trait ProcessIo {
     fn read_inputs(&mut self, image: &mut [u8]) -> Result<(), RuntimeError>;
 
     /// Drives the outputs from `image`, the output image of a scan, after the program has run and
-    /// the scan's deadline has been checked.
+    /// the scan's deadline has been checked. A driver can take so long that the deadline passes
+    /// before the next one takes the outputs, so `in_time` is asked before each driver (TIME-04).
     ///
     /// # Errors
     ///
-    /// The [`RuntimeError`] of an output that cannot be driven. The scan fails; an output driven
-    /// before the failure keeps its new value (§8.2).
-    fn write_outputs(&mut self, image: &[u8]) -> Result<(), RuntimeError>;
+    /// The [`RuntimeError`] of an output that cannot be driven, and that of `in_time` once the
+    /// deadline has passed. The scan fails; an output driven before the failure keeps its new value
+    /// (§8.2).
+    fn write_outputs(&mut self, image: &[u8], in_time: &InTime<'_>) -> Result<(), RuntimeError>;
 
     /// Drives the outputs from `image` after a stop or a fault, when the output image holds the
     /// safe values of `[[io.safe_state]]` (STATE-02). Every driver is attempted even when one

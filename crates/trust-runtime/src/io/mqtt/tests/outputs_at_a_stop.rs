@@ -17,9 +17,12 @@ use super::program_tags::{driver, mapped, mapping, program, Plc};
 use crate::config::IoConfig;
 use crate::error::RuntimeError;
 use crate::io::{IoAddress, IoDriver, IoSafeState};
-use crate::retain::RetainStore;
-use crate::runtime::{RestartMode, RetainSnapshot};
+use crate::retain::full_disk::FullDisk;
+use crate::runtime::RestartMode;
 use crate::value::{Duration as PlcTime, Value};
+
+const ALARM: &str = include_str!("../../../../../../libraries/alarm/src/alarm.st");
+const COMM: &str = include_str!("../../../../../../libraries/comm/src/comm.st");
 
 /// The mappings of the tests of a stop: the lamp first, so that every handoff publishes it before the
 /// valve and the gate.
@@ -111,20 +114,6 @@ fn no_safe_state_publishes_what_a_failed_cycle_wrote() {
     let given = given_with_the_safe_state(&broker);
     assert!(given.len() >= 2, "both stops published: {given:?}");
     assert!(given.iter().all(|given| *given == closed), "{given:?}");
-}
-
-/// A retain store on a full disk.
-#[derive(Debug)]
-struct FullDisk;
-
-impl RetainStore for FullDisk {
-    fn load(&self) -> Result<RetainSnapshot, RuntimeError> {
-        Ok(RetainSnapshot::default())
-    }
-
-    fn store(&self, _snapshot: &RetainSnapshot) -> Result<(), RuntimeError> {
-        Err(RuntimeError::RetainStore("the disk is full".into()))
-    }
 }
 
 /// Specification 11 §6.6 and 32 §5 for a cycle that fails after its program has run: a save of the
@@ -425,4 +414,146 @@ fn a_safe_state_of_an_output_the_program_does_not_have_moves_no_mapped_value() {
     let own = raw.record(|record| record.published("raw/out"));
     assert!(own.contains(&vec![0]), "the safe state's byte: {own:?}");
     assert!(own.iter().flatten().all(|byte| *byte == 0), "{own:?}");
+}
+
+/// Specification 42 §4 item 6 with 32 §5: a stop gives a driver whose link the program switched off the
+/// outputs that it took last with the safe values over them, also after an online change that moved the
+/// mappings' storage. The program switches the link off after the tenth of 20 scans, and from the
+/// fifteenth on `Valve` is FALSE and `Gate` TRUE in place of TRUE and FALSE. The stop turns the lamp off
+/// alone, so the broker gets `true` for the valve and `false` for the gate beside it, without a change and
+/// after one. Catches checklist G888: the stop that opened the gate and closed the valve, neither of which
+/// the program had told the switched-off driver.
+#[test]
+fn a_stop_gives_a_switched_off_driver_what_it_took_last() {
+    let source = |more: &str| {
+        let variables =
+            "Lamp AT %QX0.0 : BOOL; Valve, Gate : BOOL; Scans : INT; Field : Comm.Link;";
+        let body = "Scans := Scans + 1; Lamp := TRUE;
+            Valve := Scans < 15; Gate := Scans >= 15;
+            Field(Name := 'mqtt:0', Enable := Scans < 10);";
+        let main = program("", &format!("{variables} {more}"), body);
+        format!("{ALARM}\n{COMM}\n{main}")
+    };
+    for changed in [false, true] {
+        let broker = Broker::start();
+        let mut plc = Plc::start_with(
+            &source(""),
+            &[(&broker, &lamp_valve_and_gate())],
+            lamp_off(),
+        );
+        plc.scan_quietly();
+        assert_eq!(plc.get("Gate"), Value::Bool(true));
+        if changed {
+            plc.harness
+                .reload_source(&source("Lamps AT %QB3 : BYTE;"))
+                .expect("the change fits the mappings");
+        }
+        plc.stop();
+        // The drop returns once the worker sent what it holds, and DISCONNECT (specification 32 §8).
+        drop(plc);
+        broker.wait_for("DISCONNECT", |record| record.disconnects == 1);
+        let taken = (b"true".to_vec(), b"false".to_vec());
+        assert_eq!(given_with_the_safe_state(&broker), [taken], "{changed}");
+    }
+}
+
+/// Specification 42 §4 item 6 with 32 §5: each driver keeps its own last outputs, also where two publish
+/// the same variables. The program switches the link of the second driver off after the tenth of 20
+/// scans, and from the fifteenth on `Valve` is FALSE and `Gate` TRUE in place of TRUE and FALSE. Two
+/// online changes follow, each of which moves the mappings' storage, and then a stop, which turns the
+/// lamp off alone: the first broker gets `false` and `true` beside it, the second `true` and `false`.
+/// Catches the first driver's value taken for both from the second change on, since both name the same
+/// variable: the second broker's gate opened at the stop.
+#[test]
+fn a_stop_gives_each_of_two_drivers_of_a_variable_what_it_took_last() {
+    let source = |more: &str| {
+        let variables =
+            "Lamp AT %QX0.0 : BOOL; Valve, Gate : BOOL; Scans : INT; Field : Comm.Link;";
+        let body = "Scans := Scans + 1; Lamp := TRUE;
+            Valve := Scans < 15; Gate := Scans >= 15;
+            Field(Name := 'mqtt:1', Enable := Scans < 10);";
+        let main = program("", &format!("{variables} {more}"), body);
+        format!("{ALARM}\n{COMM}\n{main}")
+    };
+    let brokers = [Broker::start(), Broker::start()];
+    let mappings = lamp_valve_and_gate();
+    let mut plc = Plc::start_with(
+        &source(""),
+        &[(&brokers[0], &mappings), (&brokers[1], &mappings)],
+        lamp_off(),
+    );
+    plc.scan_quietly();
+    for more in ["Lamps AT %QB3 : BYTE;", "Lamps AT %QB5 : BYTE;"] {
+        plc.harness
+            .reload_source(&source(more))
+            .expect("the change fits the mappings");
+    }
+    plc.stop();
+    // The drop returns once the workers sent what they hold, and DISCONNECT (specification 32 §8).
+    drop(plc);
+    let (on, off) = (b"true".to_vec(), b"false".to_vec());
+    for (broker, taken) in brokers.iter().zip([(off.clone(), on.clone()), (on, off)]) {
+        broker.wait_for("DISCONNECT", |record| record.disconnects == 1);
+        assert_eq!(given_with_the_safe_state(broker), [taken]);
+    }
+}
+
+/// Specification 42 §4 item 6 with 32 §5: a driver whose link is off keeps what it took last for a
+/// variable that an online change declares anew. It took 0, -2, 1 and `Idle`, which is 3, and from the
+/// fifteenth scan on the program has 1500, 7, 2 and `Run`. The change makes `Speed` a DINT, which holds the
+/// 0, and `Level` a UINT, which holds 7 but not -2 and so gives 0; it puts `Gate` at `%QW1`, where the output
+/// image has the 9 of `Other`, and gives `Idle` the number 5 and `Run` the 3 that was `Idle`'s. The stop
+/// publishes `0`, `0`, `1` and `5`. Catches what the program set while the link was off, `1500`, `7` and `3`,
+/// and another output's bytes, `9`, given to the device by a stop after a change.
+#[test]
+fn a_stop_after_a_change_of_types_gives_a_switched_off_driver_what_it_took_last() {
+    let source = |mode: &str, variables: &str| {
+        let more = "Lamp AT %QX0.0 : BOOL; State : Mode; Scans : INT; Field : Comm.Link;";
+        let body = "Scans := Scans + 1; Lamp := TRUE;
+            IF Scans < 15 THEN Level := -2; Gate := 1; State := Mode#Idle;
+            ELSE Speed := 1500; Level := 7; Gate := 2; State := Mode#Run; END_IF;
+            Field(Name := 'mqtt:0', Enable := Scans < 10);";
+        // The changed program has no -2 for its UINT; it runs no cycle before the stop.
+        let body = if variables.contains("UINT") {
+            body.replace("-2", "2")
+        } else {
+            body.to_string()
+        };
+        let types = format!("TYPE Mode : ({mode}); END_TYPE");
+        let main = program(&types, &format!("{variables} {more}"), &body);
+        format!("{ALARM}\n{COMM}\n{main}")
+    };
+    let broker = Broker::start();
+    let topics = [
+        ("Speed", "line/speed"),
+        ("Level", "line/level"),
+        ("Gate", "line/gate"),
+        ("State", "line/state"),
+    ];
+    let mappings = topics.map(|(name, topic)| mapping(name, topic, "write"));
+    let mut plc = Plc::start_with(
+        &source(
+            "Idle := 3, Run := 4",
+            "Speed : INT; Level : INT; Gate : INT; Other AT %QW1 : INT := 9;",
+        ),
+        &[(&broker, &mapped("fault", &mappings))],
+        lamp_off(),
+    );
+    plc.scan_quietly();
+    assert_eq!(plc.get("Speed"), Value::Int(1500));
+    plc.harness
+        .reload_source(&source(
+            "Run := 3, Idle := 5",
+            "Speed : DINT; Level : UINT; Gate AT %QW1 : INT;",
+        ))
+        .expect("the change fits the mappings");
+    assert_eq!(plc.get("Level"), Value::UInt(7));
+    plc.stop();
+    // The drop returns once the worker sent what it holds, and DISCONNECT (specification 32 §8).
+    drop(plc);
+    broker.wait_for("DISCONNECT", |record| record.disconnects == 1);
+    for ((name, topic), last) in topics.iter().zip(["0", "0", "1", "5"]) {
+        let published = broker.record(|record| record.published(topic));
+        assert_eq!(published.last(), Some(&last.as_bytes().to_vec()), "{name}");
+    }
 }

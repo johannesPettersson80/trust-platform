@@ -691,6 +691,11 @@ package, or end-to-end evidence.
   use `.exe`. The bundled `trust-runtime` and `trust-dev` MUST come from the
   same target and release build so native Testing cannot fall back to a stale
   workbench binary from `PATH`.
+- The VSIX carries the node packages that the extension itself loads, with what
+  they need, and no others: they are the `dependencies` of
+  `editors/vscode/package.json`. A library that only the bundles of its pages
+  hold, such as React or ECharts, is one of its `devDependencies`. The VSIX
+  holds no source maps, as it holds no sources.
 - The acceptance-journey batch MUST remove helper-produced PNG files,
   including diagnostic `runner-output` copies, before validating the retained
   evidence tree.

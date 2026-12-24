@@ -21,6 +21,7 @@
 #![cfg_attr(not(feature = "host"), no_std)]
 #![warn(missing_docs)]
 
+mod any_place;
 mod fault;
 pub mod kernel;
 pub mod module;
@@ -28,13 +29,19 @@ mod open;
 mod plain;
 mod reference;
 mod st_call;
+mod state;
 mod strings;
 
+/// The core library for the macros, by a name that no crate that uses them can give another.
+#[doc(hidden)]
+pub use ::core as __core;
+pub use any_place::{Access, AnyPlace, Reach, REACH};
 pub use fault::{exception_code, Fault, FaultCode, FaultRecord};
 pub use open::{Open, OpenRef};
 pub use plain::Plain;
 pub use reference::RefValue;
 pub use st_call::StructuredTextCall;
+pub use state::State;
 pub use strings::{Str, StrView, WStr, WStrView};
 
 /// The version of this interface. A module carries the version it was built against in its image's
@@ -45,8 +52,9 @@ pub use strings::{Str, StrView, WStr, WStrView};
 /// (specification 48 RU-49); version 9 the layout of a reference, whose position says where a
 /// pointer's target lies in its object ([`RefValue::position`], specification 44 §7.3); version 10
 /// the numbers of a call's own variables, by which a reference names one ([`Cx::next_number`],
-/// [`AREA_CALL`], specification 44 §7.3).
-pub const INTERFACE_VERSION: u32 = 10;
+/// [`AREA_CALL`], specification 44 §7.3); version 11 library code: its entries, their context
+/// [`library::LibCx`] and the kernel's functions for them, [`library::LibApi`] (specification 44 §8.11).
+pub const INTERFACE_VERSION: u32 = 11;
 
 /// The id of the input area, `%I` (specification 44 §7.1).
 pub const AREA_INPUTS: u8 = 1;

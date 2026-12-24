@@ -11,7 +11,7 @@ use alloc::vec;
 use alloc::vec::Vec;
 
 use super::super::tests::{sample_with_library, AddedType};
-use super::super::{ImageWriter, StringPool, SymbolRecord};
+use super::super::{ImageWriter, NeedRecord, StringPool, SymbolRecord};
 use super::*;
 
 /// A type that the sample adds for library code.
@@ -25,7 +25,7 @@ pub(in crate::native) struct LibraryType {
     pub size: u32,
     /// The members of a structure, function block or class: each name, type, offset and flags.
     pub members: Vec<(&'static str, u32, u32, u32)>,
-    /// An array's dimensions.
+    /// An array's dimensions, a subrange's bounds or an enumeration's values.
     pub bounds: Vec<(i64, i64)>,
 }
 
@@ -40,10 +40,14 @@ pub(in crate::native) struct Library {
     pub variables: Vec<SymbolRecord>,
     /// Whether the sample writes the three tables; the entries are written in any case.
     pub tables: bool,
+    /// The needs of the library code (§5.15); none writes no table.
+    pub needs: Option<Vec<NeedRecord>>,
     /// The entry that the sample's task runs, its program body (0) unless a test changes it.
     pub task_program: u32,
     /// The bytes of the global area.
     pub globals: u64,
+    /// The image's strings, for a name that a test adds.
+    pub strings: StringPool,
 }
 
 impl Library {
@@ -63,12 +67,17 @@ impl Library {
         ];
         let names = names.map(|name| strings.add(name));
         let mut library = Self::sample(names, block);
+        library.strings = core::mem::take(strings);
         change(&mut library);
+        *strings = core::mem::take(&mut library.strings);
         library
     }
 
-    /// Writes the three tables, unless a test leaves them out.
+    /// Writes the three tables, unless a test leaves them out, and the needs when it gives some.
     pub(in crate::native::image) fn write(&self, writer: &mut ImageWriter) {
+        if let Some(needs) = &self.needs {
+            writer.table(needs, &[]);
+        }
         if self.tables {
             writer.table(&self.families, &[]);
             writer.table(&self.kinds, &[]);
@@ -84,9 +93,12 @@ impl Library {
                 words.extend([strings.add(name), type_index, offset, flags]);
             }
             match ty.kind {
-                type_kind::STRUCT => {}
+                // An enumeration's values are its `bounds`: each the place of its name in the strings
+                // and its number.
+                type_kind::STRUCT | type_kind::ENUM => {}
                 type_kind::ALIAS => words.push(ty.base),
-                // A block's base and its number of interfaces; an array's element and a word kept.
+                // A block's base and its number of interfaces; an array's element, or a subrange's
+                // elementary kind, and a word kept.
                 _ => words.extend([ty.base, 0]),
             }
             let mut detail: Vec<u8> = words.iter().flat_map(|word| word.to_le_bytes()).collect();
@@ -199,8 +211,10 @@ impl Library {
                 pou: NONE,
             }],
             tables: true,
+            needs: None,
             task_program: 0,
             globals: 32,
+            strings: StringPool::new(),
         }
     }
 }

@@ -107,13 +107,10 @@ pub fn stdio() -> Result<(), String> {
     } else {
         WorkerInput::Search(serde_json::from_value(envelope).map_err(|e| e.to_string())?)
     };
-    let mut output = match input
-        .plan()
-        .and_then(|(plan, build)| execute(&plan, &build))
-    {
-        Ok(value) => value,
-        Err(reason) => json!({"status":"failed","reason":reason}),
-    };
+    let mut output = worker_result(|| {
+        let (plan, build) = input.plan()?;
+        execute(&plan, &build)
+    });
     output["worker_memory_limit_bytes"] = json!(memory_limit);
     output["runtime_version"] = json!(env!("CARGO_PKG_VERSION"));
     println!(
@@ -121,6 +118,15 @@ pub fn stdio() -> Result<(), String> {
         serde_json::to_string(&output).map_err(|e| e.to_string())?
     );
     Ok(())
+}
+
+/// The kernel checks the stack after every entry, so the scans need the same mark as startup.
+fn worker_result(run: impl FnOnce() -> Result<JsonValue, String> + Send) -> JsonValue {
+    match crate::native::on_program_stack(run) {
+        Ok(Ok(value)) => value,
+        Ok(Err(reason)) => json!({"status":"failed","reason":reason}),
+        Err(error) => json!({"status":"failed","reason":error.to_string()}),
+    }
 }
 
 /// Keeps the run's parameter values through a scan (protocol annex E8.3). A program may set its own parameter record during
@@ -213,10 +219,11 @@ fn check_parameters(
     Ok(())
 }
 
-fn execute(
+/// Check the snapshot's bounds and revisions before preparing the program for its first scan.
+fn program_from_snapshot(
     input: &super::execution_plan::ExecutionPlan,
     build: &BuildSetting,
-) -> Result<JsonValue, String> {
+) -> Result<IsolatedProgram, String> {
     if input.snapshot.sources.is_empty()
         || input.snapshot.sources.len() > 64
         || input
@@ -235,8 +242,10 @@ fn execute(
     if input.snapshot.project_revision
         != super::snapshot::project_revision(
             &input.snapshot.project_identity,
+            &input.snapshot.project_in_workspace,
             &input.snapshot.sources,
             &input.snapshot.crate_files,
+            &input.snapshot.crates_in_place,
             &input.snapshot.simulation,
         )
     {
@@ -267,6 +276,14 @@ fn execute(
     // The first scan sees every bound input as the live plant had it; the run's plant then
     // writes only its own feedback targets.
     super::process_inputs::apply(program.runtime_mut(), &input.snapshot.process_inputs)?;
+    Ok(program)
+}
+
+fn execute(
+    input: &super::execution_plan::ExecutionPlan,
+    build: &BuildSetting,
+) -> Result<JsonValue, String> {
+    let mut program = program_from_snapshot(input, build)?;
     let mut config = crate::simulation::SimulationConfig::from_toml_text(
         &input.simulation,
         "isolated execution simulation",
@@ -461,11 +478,35 @@ fn execute(
 }
 
 /// The revision of the program a run executes: its sources, with the files of the project's Rust crate
-/// when it has one (protocol annex E8.2).
-fn program_revision(snapshot: &Snapshot) -> String {
-    if snapshot.crate_files.is_empty() {
-        digest(&snapshot.sources)
-    } else {
-        digest((&snapshot.sources, &snapshot.crate_files))
+/// and the crates of its libraries when there are any (protocol annex E8.2).
+pub(super) fn program_revision(snapshot: &Snapshot) -> String {
+    let (sources, files) = (&snapshot.sources, &snapshot.crate_files);
+    if !snapshot.project_in_workspace.is_empty() {
+        return digest((
+            &snapshot.project_in_workspace,
+            sources,
+            files,
+            &snapshot.crates_in_place,
+        ));
     }
+    match (files.as_slice(), snapshot.crates_in_place.as_slice()) {
+        ([], []) => digest(sources),
+        (_, []) => digest((sources, files)),
+        (_, libraries) => digest((sources, files, libraries)),
+    }
+}
+
+#[test]
+fn the_workers_scans_stay_on_a_marked_program_stack() {
+    // On an unmarked worker thread each nested call would have to start a new thread.
+    let result = worker_result(|| {
+        let worker = std::thread::current().id();
+        for _ in 0..2 {
+            let scan = crate::native::on_program_stack(|| std::thread::current().id())
+                .expect("the program stack");
+            assert_eq!(scan, worker);
+        }
+        Ok(json!({"status":"executed"}))
+    });
+    assert_eq!(result["status"], "executed");
 }

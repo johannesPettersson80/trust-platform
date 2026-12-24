@@ -155,6 +155,7 @@ fn apply(
     let ads = AdsSubsystem::new();
     let opcua = OpcUaClientSubsystem::new();
     harness.runtime_mut().with_program(|program| {
+        links.switch_links(&*program, drivers, now_ms);
         links.apply_link_states(
             program,
             LinkSources {

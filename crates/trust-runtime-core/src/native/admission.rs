@@ -10,6 +10,8 @@ use trust_plc_abi::INTERFACE_VERSION;
 use super::image::{Header, Image, ImageError, IoBindRecord, Target};
 use super::library::{library_hash, PROGRAM_LIBRARY};
 use super::signature::{self, Prehash, SignatureError, TrustedKey};
+use crate::components::{Component, Unmet};
+use crate::deployment::{AdmissionRefusal, DeploymentRecord};
 use crate::error::RuntimeError;
 
 /// What a device offers a program (specification 44 §10.2, steps 2 and 6).
@@ -26,6 +28,11 @@ pub struct Device {
     /// The keys the device trusts (§5.11): only an image one of them signed is admitted; with none,
     /// every image, its signature unchecked; with an entry the device cannot read, no image.
     pub trusted_keys: &'static [TrustedKey],
+    /// The components of the device's runtime (specification 34 Appendix H.3), each at its version of
+    /// this release: an image is admitted when they hold every system family that it needs.
+    pub components: &'static [Component],
+    /// Whether the device supplies the platform wall clock that `CURRENT_DT` reads (§8.2).
+    pub wall_clock: bool,
 }
 
 /// Why a device refuses an image; the first failed check names its reason (specification 44
@@ -55,6 +62,14 @@ pub enum Refusal {
     },
     /// The I/O binding of this index lies outside its process image (§10.2, step 5).
     Binding(u32),
+    /// The program's library code needs a system family that the device's runtime does not implement,
+    /// or implements only in an earlier version (§10.2, step 5).
+    Need(Unmet),
+    /// The deployment record that came with the image says something else than the image about what
+    /// the program needs of the runtime (§10.2, step 5).
+    Record(AdmissionRefusal),
+    /// The program reads the wall clock and the device has none (§10.2, step 5).
+    WallClock,
     /// The image's signature is malformed, does not verify, or is not by a key the device trusts
     /// (§10.2, step 4).
     Signature(SignatureError),
@@ -72,11 +87,23 @@ pub enum Refusal {
         /// The task stack.
         has: u64,
     },
+    /// A stack bound of the program's library code exceeds the task stack (§8.11 NX-33).
+    LibraryStack {
+        /// The largest bound.
+        needs: u64,
+        /// The task stack.
+        has: u64,
+    },
+    /// The program's stack bound and that of the operations which run on its stack while the debugger
+    /// holds it exceed the task stack together (§8.11 NX-33).
+    HeldStack {
+        /// The two bounds together.
+        needs: u64,
+        /// The task stack.
+        has: u64,
+    },
     /// An entry point the platform cannot reach.
     Entry(u32),
-    /// The image holds library code (specification 44 §8.11), which this kernel does not run yet:
-    /// the kernel interface version 11 brings it (§8.2).
-    LibraryCode,
 }
 
 impl fmt::Display for Refusal {
@@ -102,6 +129,11 @@ impl fmt::Display for Refusal {
                 f,
                 "I/O binding {index} lies outside its process image"
             ),
+            Self::Need(unmet) => unmet.fmt(f),
+            Self::Record(refusal) => refusal.fmt(f),
+            Self::WallClock => {
+                f.write_str("the program reads the wall clock, which this runtime does not have")
+            }
             Self::Signature(SignatureError::Malformed) => {
                 f.write_str("the program's signature section is malformed")
             }
@@ -123,31 +155,53 @@ impl fmt::Display for Refusal {
                 f,
                 "insufficient stack: the program needs {needs} bytes, the task stack has {has}"
             ),
-            Self::Entry(offset) => write!(f, "the entry point at code offset {offset} cannot be reached"),
-            Self::LibraryCode => write!(
+            Self::LibraryStack { needs, has } => write!(
                 f,
-                "the program holds library code, which this runtime does not run: rebuild the project with this release's toolchain"
+                "insufficient stack: the program's library code needs {needs} bytes, the task stack has {has}"
             ),
+            Self::HeldStack { needs, has } => write!(
+                f,
+                "insufficient stack: the program and its library's operations, which run on while a \
+                 debugger holds it, need {needs} bytes together, the task stack has {has}"
+            ),
+            Self::Entry(offset) => write!(f, "the entry point at code offset {offset} cannot be reached"),
         }
     }
 }
 
 impl From<Refusal> for RuntimeError {
     fn from(refusal: Refusal) -> Self {
-        RuntimeError::InvalidBundle(SmolStr::new(alloc::format!("{refusal}")))
+        match refusal {
+            Refusal::Record(refusal) => RuntimeError::DeploymentRefused(refusal),
+            other => RuntimeError::InvalidBundle(SmolStr::new(alloc::format!("{other}"))),
+        }
     }
 }
 
 /// Admits the image in `bytes` on `device`: its header and the program library it links, its section
-/// table, its signature against the device's trusted keys, its tables and I/O bindings, its memory
-/// figure and its stack bound (specification 44 §10.2, steps 2 to 6). The image is read where it
-/// lies and nothing is allocated.
+/// table, its signature against the device's trusted keys, its tables and I/O bindings, what it needs
+/// of the device's runtime, its memory figure and its stack bounds (specification 44 §10.2, steps 2 to
+/// 6). The image is read where it lies and nothing is allocated.
 ///
 /// # Errors
 ///
 /// The first [`Refusal`].
 pub fn admit<'i>(bytes: &'i [u8], device: &Device) -> Result<Image<'i>, Refusal> {
-    admit_with(bytes, device, None)
+    admit_with(bytes, device, None, None)
+}
+
+/// [`admit`] of the image that came with the deployment record `record`, which step 5 compares with it
+/// ([`DeploymentRecord::agrees_with`]).
+///
+/// # Errors
+///
+/// The first [`Refusal`].
+pub fn admit_recorded<'i>(
+    bytes: &'i [u8],
+    device: &Device,
+    record: &DeploymentRecord,
+) -> Result<Image<'i>, Refusal> {
+    admit_with(bytes, device, None, Some(record))
 }
 
 /// [`admit`] with `prehash`, which the device built of `bytes` as an upload's parts arrived, so that
@@ -163,14 +217,15 @@ pub fn admit_prehashed<'i>(
     device: &Device,
     prehash: Prehash,
 ) -> Result<Image<'i>, Refusal> {
-    admit_with(bytes, device, Some(prehash))
+    admit_with(bytes, device, Some(prehash), None)
 }
 
-/// [`admit`], with the signed bytes' hash when the caller has it.
-fn admit_with<'i>(
+/// [`admit`], with the signed bytes' hash and the image's record when the caller has them.
+pub(super) fn admit_with<'i>(
     bytes: &'i [u8],
     device: &Device,
     prehash: Option<Prehash>,
+    record: Option<&DeploymentRecord>,
 ) -> Result<Image<'i>, Refusal> {
     let image = read(bytes, device)?;
     match prehash {
@@ -180,21 +235,45 @@ fn admit_with<'i>(
     .map_err(Refusal::Signature)?;
     image.check_tables().map_err(Refusal::Image)?;
     check_bindings(&image)?;
-    // After step 5, whose checks name their own reasons first: a program whose block families never
-    // ran would run without the code it needs.
-    if image.has_library_code() {
-        return Err(Refusal::LibraryCode);
+    for need in image.needs() {
+        need.check(device.components).map_err(Refusal::Need)?;
+    }
+    if let Some(record) = record {
+        record.agrees_with(&image).map_err(Refusal::Record)?;
+    }
+    if image.header().reads_wall_clock() && !device.wall_clock {
+        return Err(Refusal::WallClock);
     }
     let figure = image.memory_figure();
-    if figure.total > device.program_memory {
+    // The kernel gives the program's library code an area of its own beside the figure's (§8.11 NX-34).
+    let library = image.library_area().map_err(Refusal::Image)?;
+    let needs = figure.total.saturating_add(library.into());
+    if needs > device.program_memory {
         return Err(Refusal::Memory {
-            needs: figure.total,
+            needs,
             has: device.program_memory,
         });
     }
     if figure.stack > device.task_stack {
         return Err(Refusal::Stack {
             needs: figure.stack,
+            has: device.task_stack,
+        });
+    }
+    // The operations' stack is as large: a computer's communication worker has the scan thread's, and a
+    // chip and a WebAssembly host run them in the loop, on the stack of the cycle (§8.11 NX-27).
+    let library = u64::from(image.library_stack().map_err(Refusal::Image)?);
+    if library > device.task_stack {
+        return Err(Refusal::LibraryStack {
+            needs: library,
+            has: device.task_stack,
+        });
+    }
+    let held = image.held_stack().map_err(Refusal::Image)?;
+    let together = figure.stack.saturating_add(held.into());
+    if held > 0 && together > device.task_stack {
+        return Err(Refusal::HeldStack {
+            needs: together,
             has: device.task_stack,
         });
     }

@@ -43,6 +43,7 @@ use super::program::Program;
 use super::{DeviceLiveValues, ResourceCycle, Runner, RunnerPlatform};
 use crate::events::RuntimeEvent;
 use crate::loading::reload::{self, ReloadImage, ReloadOutcome, TAKE_WAIT};
+use crate::protocol::refused::Refused;
 use crate::protocol::ControlResponse;
 
 /// The program that replaces the running one in an online change, prepared and checked
@@ -240,15 +241,22 @@ where
         // A recording ends when the program changes (specification 48 RU-59).
         self.end_trace(TraceEnd::ProgramChanged);
         self.shell.feed();
+        if self.cycle.faulted() {
+            // A fault that an operation of a faulted program ended with is an event, and does not refuse
+            // the change that recovers the resource (specification 44 NX-32).
+            let _ = self.settle_library(None);
+        }
         let candidate = self.prepare_change(program);
         self.shell.feed();
-        match candidate.and_then(|candidate| self.commit_change(candidate)) {
+        let changed =
+            candidate.and_then(|candidate| self.commit_change(candidate).map_err(Refused::from));
+        match changed {
             Ok(()) => {
                 self.shell.finish_change(ReloadOutcome::Applied(()));
                 true
             }
-            Err(reason) => {
-                self.shell.finish_change(ReloadOutcome::Failed(reason));
+            Err(refused) => {
+                self.shell.finish_change(ReloadOutcome::Failed(refused));
                 false
             }
         }
@@ -256,16 +264,17 @@ where
 
     /// Has the device prepare and check the candidate of `program`, while the running program stays
     /// as it is.
-    fn prepare_change(&mut self, program: ReloadImage) -> Result<Candidate<Y>, String> {
+    fn prepare_change(&mut self, program: ReloadImage) -> Result<Candidate<Y>, Refused> {
+        let refused = |why: &str| Refused::from(String::from(why));
         let Program::Installed(running) = &mut self.cycle else {
-            return Err(String::from("there is no installed program to change"));
+            return Err(refused("there is no installed program to change"));
         };
         let Some(loader) = self.loader.as_mut() else {
-            return Err(String::from("the loop has no program loader"));
+            return Err(refused("the loop has no program loader"));
         };
         self.shell
             .with_platform(|platform| loader.prepare_change(platform, running, program))
-            .unwrap_or_else(|| Err(String::from("the loop's platform is in use")))
+            .unwrap_or_else(|| Err(refused("the loop's platform is in use")))
     }
 
     /// The commit: the device hands the lines to the candidate, the candidate becomes the loop's
@@ -279,6 +288,9 @@ where
             _ => None,
         };
         if handed.is_none() {
+            if let Some(operations) = self.cycle.operations_mut() {
+                operations.refuse_change();
+            }
             return Err(String::from("the loop's platform is in use"));
         }
         let Candidate {

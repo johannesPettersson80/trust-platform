@@ -1,6 +1,6 @@
 # 44 — Native execution: compiled programs and the kernel
 
-- **Status:** 0.94 (0.1 approved by the owner on 22 October 2026, "implement the checklist"; 0.2 to
+- **Status:** 0.103 (0.1 approved by the owner on 22 October 2026, "implement the checklist"; 0.2 to
   0.9 make exact what the implementation of milestones M1 and M2 decided within that design,
   Appendix B; the kernel interface version 2 of 0.7 approved by the owner on 23 October 2026; the
   release images of 0.10 and the M5 request context chosen by the owner on 23 October 2026; the
@@ -298,8 +298,8 @@ program image is §5's with three differences. The header's target field holds t
 `WASM` in file order, outside the CPU numbers of the table above, and its addresses take 4 bytes.
 `CODE` holds one position-independent WebAssembly module: rust-lld links it as a shared module
 (`--experimental-pic`, `--shared`) that imports its linear memory and its function table
-(`--import-memory`, `--import-table`) and keeps its data segments apart
-(`--no-merge-data-segments`), so that the host places it in memory the host chooses. The entry at
+(`--import-memory`, `--import-table`), so that the host places it in memory the host chooses. All
+its data is one segment, placed at the address that the host gives. The entry at
 index `i` of `ENTRY` is the module's exported function `trust_entry_<i>`, of type `(i32) -> i32`,
 which takes the address of the kernel context (§8.3); its `code_offset` is `i`, never an address,
 and the image check refuses any other. The build takes the stack bound (§8.5) from the linked
@@ -310,8 +310,9 @@ that breaks a rule with `a WebAssembly host would refuse the program: <reason>`:
 accepts is never refused for its module at install. A project with Rust POUs builds for this
 target as for every other (specification 48 RU-82): the project's crate compiles into the module as
 a library a host instantiates, with the same flags, and the build checks the linked module by
-specification 48 §9.4, reading a `static` that changes from the module's named data segments. No
-computer or chip of the table above loads such an image.
+specification 48 §9.4, reading a `static` that changes from the linker's map (`--Map`), which names
+each piece of the module's one data segment. No computer or chip of the table above loads such an
+image.
 
 ### 4.5 Compiler flags
 
@@ -326,6 +327,9 @@ Fixed for every target, in the toolchain bundle's manifest, and recorded in the 
 --emit-relocs and a linker script that puts CODE at address 0 and RODATA after it
 -C relro-level=off (also for the libraries: a module has no dynamic linking)
 --cfg trust_module
+--emit=llvm-ir beside the link, for a project with Rust code (§8.5)
+-C jump-tables=no for a project with Rust code: the compiler would make a table of addresses of a
+`match` that chooses a text (specification 48 RU-13)
 ```
 
 No `-Z` flag is used: the build runs on stable rustc only. The module is linked as a static
@@ -641,8 +645,8 @@ its address's own name, `%IX0.1`, of the size's type, with one record as a globa
 has (specification 03 §5).
 A hierarchical address (`%IX1.2.3`, IEC §6.5.5.2) binds one elementary variable: its kind is 1 and
 the byte offset's place holds the offset in `STRINGS` of the address as the declaration spells it.
-Its value lies in a slot of the kernel's hierarchical image, 8 bytes per such binding, which no
-driver fills: Live Values and a test write and read it by its address, the scan samples and
+Its value lies in a slot of the kernel's hierarchical image, 8 bytes per such address, which the variables
+bound there share and no driver fills: Live Values and a test write and read it by its address, the scan samples and
 publishes it as it does an image's, and an online change carries the values at the addresses both
 programs bind. The kernel refuses, before a scan samples anything, an input or marker value that is
 no declared value of its variable's enumeration (`IoDriver`, specification 32 §5), and an input whose
@@ -684,8 +688,18 @@ name a member of a structure, union, function block, class or program instance (
 inherited members included, its hidden `__BASE` and `__CLASS` not), and each index list an element
 of an array in row-major order within its declared bounds; an index list of an open array's type
 (the sentinel bounds of §5.8) names nothing, as its elements and their bounds are the caller's
-array's (§7.3); a path outside the program is refused with its reason. A walk of the type table finds every function block and class instance where it is
-declared, the elements of an array of instances in row-major order. The private state of a library block, which no program
+array's (§7.3); a path outside the program is refused with its reason. A member marked `noinit`
+inside an array has a hidden symbol at each element's path (`Main.Meters[1].Count`) for the
+restart (§6.7). The lists of variables reach it through the array as usual, once. A walk of the type table finds
+every function block and class instance where it is declared, the elements of an array of instances in
+row-major order. A function block's and a class's instance also holds its methods' `VAR_STAT` variables
+(specification 01 §3), an inherited method's too: they are members of its type named
+`__STAT::<owner>::<method>::<name>`, and a function's are globals named `__STAT::<function>::<name>`, the
+owner with its namespace. A path and a walk lead into them under these names, and the lists of
+variables leave them out. (Until 23 December 2026, checklist G940, no walk led into a function block's:
+a TCP, UDP, S7, EtherNet/IP or link block in a method's `VAR_STAT` exchanged nothing and reported no
+error, and an alarm there was never shown.) A path has at most 32 steps after its variable's name, and a
+walk goes as deep. The private state of a library block, which no program
 declares (a timer's start time, the memory of `R_TRIG`, IEC §6.6.3.5.3), is in the type table's
 member list, for its layout, and has no symbol, as the runtime does not name it either. A program
 instance also holds what its program does not declare: each method's `VAR_STAT` variables
@@ -941,7 +955,10 @@ boundary takes, as a refused change that loads nothing shows. The change answere
 either way (a program whose scans take 0.13 ms, a change of 9,868 bytes signed with both; device
 run of 4 December 2026, checklist G450b). Its signature code is built at `opt-level = 3`
 in the firmware's profile (`sha2`, `curve25519-dalek` and `ed25519-dalek`), with the precomputed
-tables of the base point. Signing is for authenticity and integrity; it hides nothing, and the symbol table and the
+tables of the base point and `sha2`'s compact rounds: 1.1 KB of code for SHA-256 and 2.2 KB for
+SHA-512, where its unrolled rounds take 13 and 42 KB, SHA-512's alone more than the 32 KB cache
+through which the chip runs its flash. Both take the same time there: an upload of 17 KB 0.35 s, its
+online change 151 ms, and a reset 1.1 s until the program runs (device run of 23 December 2026). Signing is for authenticity and integrity; it hides nothing, and the symbol table and the
 optional sources keep the program readable on the device.
 
 ### 5.12 Crate table
@@ -992,16 +1009,16 @@ constant indices, whose type is elementary, an enumeration, a subrange or a stri
 the table lets no service write a variable.
 ### 5.15 Needs
 
-`NEEDS` lists the system families that the module's library code calls (specification 52 RC-42),
-as the block families that the program instantiates declare them, a declaration for one kind
-counting only when the program has an instance of that kind (specification 48 RU-93). One
-8-byte record per system family: the offset of its name in the string pool (4), its component's
-name in specification 34 Appendix H.3, such as `net`, and the lowest version of it that the program
-needs (4), the highest that any of those families declares. The records are ordered by the bytes of
-the name, each once. An image whose library code needs no system family has no `NEEDS`. The table
-lies before `SIGN`, so the signature covers it: a signed image says what it needs of the runtime.
-The deployment record's section 11 lists the same system families, and admission adds what the
-configuration needs (specification 34 §5.1.1).
+`NEEDS` lists the system families that the module's library code calls (specification 52 RC-42), as
+the block families that the program instantiates declare them, a declaration for one kind counting
+only when the program has an instance of that kind (specification 48 RU-93). One 8-byte record per
+system family: the offset of its name in the string pool (4), its component's name in specification
+34 Appendix H.3, such as `net`, and the lowest version of it that the program needs (4), the highest
+that any of those families declares. The records are ordered by the bytes of the name, each once,
+and the section ends with the last. An image whose library code needs no system family has no
+`NEEDS`. The table lies before `SIGN`, so the signature covers it: a signed image says what it needs
+of the runtime. The deployment record's section 11 lists the same system families, and admission
+adds what the configuration needs (specification 34 §5.1.1).
 
 ## 6. Code generation
 
@@ -1792,13 +1809,49 @@ compiler's `prolog-epilog` remarks (§4.5) give every function's frame, to which
 adds the 8 bytes of the return address it pushes; the call graph of the linked module (its call
 relocations, kept by `--emit-relocs`) gives the deepest chain of each task's programs, in which the
 functions of a cycle, the calls of a recursion (§6.4), count once, all their frames together; the
-bound is the deepest chain's sum over every entry point, plus 4 KiB for the kernel functions a
-statement may call on the same stack (§8.2), plus 25%. A call is a call relocation of the target
+bound is the deepest chain's sum over every entry point of the program's own code, plus 4 KiB for the
+kernel functions a statement may call on the same stack (§8.2), plus 25%; the entries of library code
+have bounds of their own, computed the same way (§8.11 NX-33). A call is a call relocation of the target
 (`R_X86_64_PLT32`, `R_RISCV_CALL`, `R_ARM_THM_CALL`, `R_ARM_CALL`, `R_AARCH64_CALL26` and their
 tail-call forms), or a function's direct call of itself, which the assembler resolves inside the
 function's own section without a relocation and the build reads from the call instruction
-(specification 48
-RU-18). A cycle of the call graph that passes through no `recurse` (§6.4) is a recursion whose depth
+(specification 48 RU-18). An x86-64 instruction that loads a function's address (`lea`, or `mov`
+from the global offset table) has a relocation that a call may have too. In a module whose LLVM code
+the build reads, as follows, that code says whether a function that it holds is called; the address
+of any other function, and every one in any other module, counts as a call.
+
+A call through a function pointer, which only Rust code makes, has no relocation that names its
+callee. The build reads these calls, and the direct ones with them, from the module's optimised LLVM
+code, which the compiler writes beside the link (§4.5). A call through a pointer counts as a call of
+every function whose address the module takes and whose result and parameter types are the call's;
+an address and a number of its size count as one type. So the chain through a pointer counts the
+deepest function that the call can reach, and a cycle through one is a cycle of the call graph. The
+compiler gives two functions with the same code one body, also when an address in one stands for a
+number of its size in the other. The body has the types of one of them, hence the rule on addresses,
+and the compiler's own list of what a call reaches (`!callees`) is that of one of them, so the build
+does not use it. A function may have second names (aliases), and the link may keep one of its names
+alone: each stands for the function, in the calls and in the compiler's remarks. The same rule holds
+for the functions of a trait object, though a module that keeps their table is refused for its
+addresses (§5.3). A call or a function that the build cannot read there refuses the module, and so
+does a function of the module that the LLVM code does not hold, other than the target's builtins and
+what the linker adds.
+
+- **The kernel's functions** (§8.2) are called through pointers too, and lie outside the module: the
+  4 KiB above are their stack. The interface crate calls each in a function of its own that is never
+  inlined, in `trust_plc_abi::module::kernel_calls`, by whose name the build leaves these calls out;
+  no other crate of the module has this crate's name (specification 48 RU-20).
+  Each reads the kernel function's address by a volatile read, which safe Rust has none of, so that
+  the compiler gives none of them one body with a function of the project.
+- **A Rust POU's in-outs and references** reach their variables through function pointers of the SDK
+  (specification 48 RU-29). These functions have one more parameter, three bytes that hold nothing
+  (`trust_plc_abi::Reach`), so that by its types such a call reaches a function of the project only
+  when that function takes these three bytes too.
+
+(Until 23 December 2026, checklist G903, no call through a pointer was in the call graph: a
+recursion through one was built and ended the runtime's process when it used up the stack, and the
+bound left out what the pointed-to function took.)
+
+A cycle of the call graph that passes through no `recurse` (§6.4) is a recursion whose depth
 no call depth bounds, so its stack has no bound: the build refuses the module, naming the cycle's
 functions;
 a function the compiler gives no remark for, one of the target's builtins linked outside the
@@ -1807,10 +1860,23 @@ until the next recursive call, so the bytes of one call level are the largest su
 frames, plus 25%, and 0 for a program without a cycle. The image's `MEMFIG` carries the bound and
 the call level; the kernel refuses an image whose bound exceeds its task stack (specification 34
 MEM-03: the C6's main stack window), with both numbers, and gives each activation the depth (task
-stack − bound) / call level, the recursive calls its task stack holds beyond the bound. A computer's
-kernel gives as its task stack no more than the stack of the thread it runs a module on. The kernel
-fills the stack with a pattern at start and checks the high-water mark after every scan; a mark
-inside the margin is the fault `StackOverflow`. §10.5 adds a hardware guard.
+stack − bound) / call level, the recursive calls its task stack holds beyond the bound. Where a
+debugger's hold runs the library's operations on the held program's stack (NX-33), their largest
+bound is taken off as well, so that a held recursion leaves them their bytes. A computer's
+kernel gives as its task stack no more than the stack of the thread it runs a module on.
+
+The kernel checks after every call of an entry point that the call kept clear of the end of the
+stack: 256 bytes there, which the platform painted, must be as they were. On a chip they are the
+lowest bytes of the main stack's window, inside the headroom that its deepest path keeps
+(specification 34 MEM-03); on a computer they lie 128 KiB above the last byte of the 2 MiB of the
+scan thread, and of the communication worker (§8.11 NX-27). A program that starts or restarts before
+its scan thread runs, or without one, does so on a thread with such a stack too, and so do the
+tests, the benches and the conformance cases of the tools. A call that wrote into them ends with the
+fault `StackOverflow`, whatever it returned, and the fault policy decides what follows. It names no
+statement, because the kernel finds it after the call. What the kernel itself ran there between two
+calls is no fault of the program, and a call inside another one, as an operation of a library while
+a debugger holds the program, is judged with the outer one. A browser's engine and a computer's
+guard page end a call that goes beyond the whole stack. §10.5 adds a hardware guard.
 
 ### 8.6 Faults
 
@@ -2173,12 +2239,12 @@ section names an instance by its number in the family that calls it.
 
 **The instances and their order.** The build lists for a family every instance of its kinds, and of
 the blocks derived from them, that the program's variables hold: a variable itself, or the part of
-one to which at most 32 steps lead, each into a member of a structure or a block or to an element of
-an array. An instance inside another of the family is not listed: the block that holds it runs it.
+one to which at most 32 steps lead, each into a member of a structure or a block, a method's `VAR_STAT`
+among them (§5.7), or to an element of an array. An instance inside another of the family is not listed: the block that holds it runs it.
 The build refuses an instance of the family that lies deeper, naming it; today's engines leave such a
 block without effect. A derived block may declare a variable with the name of a private one of its
 base (specification 09 §5.4): two instances then have one path, and their links one name, as with
-today's engines. The instances come in the order in which today's engines find their blocks:
+today's engines, and a replay gives what either received to the derived block's own, which the path names. The instances come in the order in which today's engines find their blocks:
 - those of the program instances in the order of their symbols (§5.7), and then those of the globals;
 - those of one program instance, and those of the globals, by area and then by offset.
 
@@ -2226,7 +2292,6 @@ pub struct LibCx {
 #[repr(C)] pub struct Buffer { pub instance: u32, pub member: u32, pub len: u32 }
 #[repr(C)]
 pub struct LibApi {
-    pub member: abi_fn!(*mut LibCx, u32, *const u8, u32, *mut u32 => u32),
     pub read: abi_fn!(*mut LibCx, u32, u32, *mut u8, u32 => u32),
     pub write: abi_fn!(*mut LibCx, u32, u32, *const u8, u32 => u32),
     pub buffer: abi_fn!(*mut LibCx, u32, u32, *mut Buffer => u32),
@@ -2240,7 +2305,6 @@ pub struct LibApi {
 
 | Function | Its arguments after the context | What it does | Who may call it |
 |---|---|---|---|
-| `member` | an instance; a name and its length; where to write the member | Finds a member of the instance's own type by its name, compared without case, among the members that the type table gives that type, those it inherits included, each once (§5.8), the first of two with one name, which is its base's. A name that begins with `__`, such as `__CLASS`, is the compiler's: it is not found, and its number is no member to the functions below, so that library code cannot make an object one of another class. A property's alias is no member. It writes the member's number, its place in that list from 0, which holds while the program is installed; 2, none, when there is no such member | the exchange |
 | `read` | an instance; a member; where to write and the length | Copies the member's bytes; the length is the member's size, as a trace records the member (specification 48 Appendix C.6) | the exchange |
 | `write` | an instance; a member; the bytes and their length | Writes a member that is neither an input, an in-out member nor a constant (NX-26) | the exchange |
 | `buffer` | an instance; an in-out member `ARRAY[*] OF BYTE`; where to write the `Buffer` | Checks the variable that the member's reference names (NX-26) | the exchange |
@@ -2249,8 +2313,15 @@ pub struct LibApi {
 | `continues` | an instance; where to write | Writes the number of the running program's instance that the instance continues after an online change (NX-29); 2, none, for an instance that continues none | the exchange; the lifecycle's Convert |
 | `answer` | the answer and its length | Kept for the diagnosis (NX-31) | no part |
 
+- **A member's number** is its place, from 0, in the list of the members that the type table gives
+  the instance's own type, those it inherits included, each once (§5.8), the first of two with one
+  name, which is its base's. A property's alias is no member, and the compiler's own members, whose
+  names begin with `__`, such as `__CLASS`, have no number that these functions take, so that library
+  code cannot make an object one of another class. The build finds the number of each member that a
+  family's code names, in every type that its instances have, and writes it into generated layer 3
+  (specification 48 RU-93), so that no scan searches for a name.
 - **What each part receives** (specification 52 RC-10): the system families go only to the
-  operation and to Stop at a stop, a restart or a removal (NX-29). `systems` lists the system
+  operation and to Stop at a stop or a restart (NX-29). `systems` lists the system
   families that the runtime implements, each with its id, its version and its table. The step that
   brings a system family gives them (specification 52 RC-12: `net` in step 3). No scan,
   initialization or tool entry receives a `LibCx`, and no part of library code receives a `Cx`.
@@ -2259,34 +2330,36 @@ pub struct LibApi {
   - 0: done;
   - 1, not yet: a system family's work is under way, and the operation asks again
     when the kernel calls it with the reason that its handle is ready (NX-27, NX-30);
-  - 2, none: no member of that name, or an instance that continues none;
+  - 2, none: an instance that continues none;
   - 8 to 12: the reference fails a check of `buffer` (NX-26);
   - 256 and above: a cause of a system family, as the step that brings the family lists them.
 - **Misuse:** `0xFFFF_FFFF` means misuse and nothing else. It answers a call that only faulty library
   code makes: one that names an instance, a member, a form, a `Buffer` or a handle that the calling
   family or call does not have (a record of form 4 excepted, NX-30); gives a length other than the member's, or bytes past a `Buffer`'s
-  end; writes an input, an in-out member or a constant; asks for the buffer of a member that is no
-  in-out `ARRAY[*] OF BYTE`; calls a function that its part may not call
+  end; writes an input, an in-out member or a constant, or a number that the member's type does not
+  take, outside a subrange or not declared by an enumeration (NX-26); asks for the buffer of a member
+  that is no in-out `ARRAY[*] OF BYTE`; calls a function that its part may not call
   (the table above); stages a record that its form refuses or that does not fit its
   queue (NX-28); or passes a null pointer, other than one with a length of 0. The kernel then ends the
   entry's call with the fault `ModuleInternal`, whatever the entry returns, its detail naming the
   function and the argument (NX-32). A call after the first misuse does nothing and is misuse too,
   so the first one is reported.
 - **The detail of a misuse** tells the library's author which call to correct, in three numbers:
-  1. the function: its place in `LibApi`, from 1 (`member` 1, `read` 2, `write` 3, `buffer` 4,
-     `buffer_read` 5, `buffer_write` 6, `stage` 7, `continues` 8, `answer` 9); for a function of a
-     system family, the family's id times 65,536 plus the function's place in the family's table,
-     from 1;
+  1. the function: its place in `LibApi`, from 1 (`read` 1, `write` 2, `buffer` 3, `buffer_read` 4,
+     `buffer_write` 5, `stage` 6, `continues` 7, `answer` 8); for a function of a system family, the
+     family's id times 65,536 plus the function's place in the family's table, from 1;
   2. the wrong argument: its place after the context, from 1; 0 when the part may not call the
      function;
   3. that argument's value when it is a number (an instance, a member, a form, an offset or a
-     length) or a `Buffer`, whose member's number it is; 0 for another pointer.
+     length) or a `Buffer`, whose member's number it is; for the bytes of a `write`, the first number
+     in them that the member's type does not take; 0 for another pointer.
 
   The kernel checks first whether the part may call the function, and then the arguments in their
   order, so the first wrong one is named. A null pointer is the pointer's argument. A length that is
   not the member's, that passes a `Buffer`'s end, that a record's form does not have, or for which
-  the queue has no room is the length's; a record whose bytes its form refuses is the record's. The
-  fault concerns the instance that the call names, when the family has it, and none otherwise
+  the queue has no room is the length's; a record whose bytes its form refuses is the record's, and
+  a number that the member's type does not take is the bytes', which the kernel reads once their
+  length is right. The fault concerns the instance that the call names, when the family has it, and none otherwise
   (NX-32).
 - **Pointers:** a pointer with a length of 0 may be null, and the kernel reads and writes nothing
   through it. What the kernel gives in `LibCx` (the context, `kinds`, `state`, `previous`, `request`
@@ -2323,7 +2396,9 @@ to close at the swap (NX-29). In that call every function of `LibApi` but `conti
 in form 4, is misuse. The exchange works on the blocks only through
 `LibApi`:
 - **Writes.** `write` writes an output or an internal variable of the instance, never an input, an
-  in-out member or a constant. When it changes the member's bytes, the kernel records the change
+  in-out member or a constant. A number outside the member's subrange, or one that its enumeration
+  does not declare, in an array one of any element, is misuse, and nothing of the value is written: no
+  other code of the program can give the member such a number (specification 10 §2.4). When it changes the member's bytes, the kernel records the change
   while a trace records (specification 48 RU-59): a change of kind 1 from source 8, with the
   member's path, its type's name and its bytes. A write that leaves the bytes as they were is not
   recorded (specification 49 §11). A `TIME` that the member's address cannot hold (§5.6) is not
@@ -2352,7 +2427,10 @@ in form 4, is misuse. The exchange works on the blocks only through
   connection's history (specification 49 §8 item 2).
 
 The exchange's time counts in the cycle, under the watchdog (NX-33). While the debugger holds the
-program, or while the program is faulted, no scan starts, so no exchange runs.
+program, or while the program is faulted, no scan starts, so no exchange runs. A stepped scan
+(`cycle.step`, specification 11 §6.8.1) has no exchange point: it runs a stopped program, whose run has
+ended (NX-29), and samples and drives nothing, so no library code runs in it. The blocks keep what the
+last exchange wrote, or their starting values after the step's restart.
 
 **NX-27. The operation.** The kernel's communication scheduler calls a family's operation outside
 the scans while its program is installed and started: its first call, with reason bit 3, comes after
@@ -2379,19 +2457,20 @@ engine keeps its connections through them (specification 49 §4 item 7).
   reads and writes only its family's state block and calls only the system families, never `LibApi`,
   so what it produces reaches the blocks and the tools through its exchange. It then writes
   `deadline_ns` and `more`.
-- **Quiescing:** at an exchange point, a stop, a restart, a removal and step 4 of an online change,
-  the kernel quiesces the program's operations: it starts no further call of them, waits until the
+- **Quiescing:** at an exchange point, a stop, a restart and step 4 of an online change, the kernel
+  quiesces the program's operations: it starts no further call of them, waits until the
   calls that run have returned or the supervisor has declared one hung (NX-33), and decides the faults of operations that it holds (NX-32) before
   it does anything else. Reasons that came meanwhile stay. The operations run again when the
-  exchange point ends or the change is refused, and never again after a stop, a restart or a
-  removal, nor, for the running program, after an online change's swap.
+  exchange point ends, or when the restart failed or the change is refused, and never again after a
+  stop, in the run that a restart ended, nor, for the running program, after an online change's swap.
 
 **NX-28. Staging and publication.**
 - **Forms:** a staged record has a form: 1 a link's state, for the link registry (specification 42;
   specification 52 RC-15); 2 an event, for the event store (specification 11; specification 52
   RC-16); 3 the removal of a link; 4, staged only by the renumbering call of an online change, a handle
   of the family's own that the kernel closes at the swap: its number, 4 bytes (NX-26, NX-29). The step that first stages a form writes its layout here before
-  its code: for Comm, step 3 of specification 52. The traffic is `net`'s, which queues it beside the
+  its code: for Comm, step 3 of specification 52. Until then no form of a link or an event has a layout, the runtime publishes none, and
+  the SDK offers no call that stages one (specification 48 RU-95), so that no library loses a record. The traffic is `net`'s, which queues it beside the
   records, with its pieces' own times and its order among the events, as that step specifies
   (specification 52 RC-14).
 - **The queue:** the kernel keeps a family's records in its staging queue in the order they were
@@ -2418,10 +2497,9 @@ engine keeps its connections through them (specification 49 §4 item 7).
   an online change, the kernel removes the links that families staged before and that none staged again, with their
   traffic, whether the program has library code or not. So another program's links do not outlive
   it.
-- **The drain:** at a stop, a restart and the removal of the program, once every family's Stop has
-  returned, the kernel publishes everything that the program's families still hold queued, in the
-  order of `FAMILIES`, with the traffic, at the resource's logical time at the stop, the restart or
-  the removal.
+- **The drain:** at a stop and a restart, once every family's Stop has returned, the kernel publishes
+  everything that the program's families still hold queued, in the order of `FAMILIES`, with the
+  traffic, at the resource's logical time at the stop or the restart.
 - **At an online change's swap** (NX-29), the kernel publishes the same way what the running program's families hold queued, with
   the traffic that those records cover, at the resource's logical time at the swap: an online change
   removes the running program, so its queues end with it (specification 52 RC-27). All traffic of a
@@ -2435,26 +2513,33 @@ engine keeps its connections through them (specification 49 §4 item 7).
 **NX-29. The lifecycle.** The kernel calls a family's lifecycle with its transition in `call`, by
 its number in this list. A program's start calls none: its library area is zero, every family's
 starting state, and the operations' first calls do what a start needs (NX-27).
-1. **Stop:** the resource stops, restarts the program or removes it, also a faulted program, or an
-   online change ends a family that the new program does not have (below). At a stop, the
-   kernel quiesces the operations (NX-27), and after the outputs took their safe state
-   (specification 11 §6.6) it calls the families' Stop in the order of `FAMILIES`. While S7's engine
-   is the runtime's (until step 6 of specification 52), the families stop after it learned of the
-   stop and before it closes its connections, as today's runtime does (specification 51 §5 item 7).
-   A restart stops them only once its own preparation has passed, since a restart that fails leaves
-   the program as it was; the library area is then zeroed. The family ends what its specification
-   says for a stop (for Comm, specification 49 §4 item 7, §5 item 6, §6 item 5 and §8 item 2). At a
-   stop, a restart or a removal of the program, after the last Stop the kernel closes every handle that the families still own (NX-30) and drains
-   (NX-28). A driver's handles follow the drivers' contract instead (specification 52 RC-31).
+1. **Stop:** the resource stops or restarts the program, also a faulted one, or an online change ends
+    a family that the new program does not have (below). A run of the program ends once: a program
+    that no exchange point has reached since it started gets no Stop, nor does one that has stopped
+    already, when it is restarted, replaced or removed.
+    - **At a stop,** the outputs take their safe state first (specification 11 §6.6), so that no wait
+      for an operation delays it. The kernel then quiesces the operations (NX-27), decides the faults
+      that it holds (NX-32) and calls the families' Stop in the order of `FAMILIES`.
+    - **At a restart,** the kernel quiesces the operations and decides the faults that it holds before
+      the restart changes anything, since they are the program's that ran. It stops the families only
+      once the program has started again, since a restart that fails leaves the program as it was, and
+      its operations then run on. The next exchange is the first since the start (NX-26).
+    - **What it ends:** the family ends what its specification says for a stop (for Comm,
+      specification 49 §4 item 7, §5 item 6, §6 item 5 and §8 item 2). While S7's engine is the
+      runtime's (until step 6 of specification 52), the families stop after it learned of the stop and
+      before it closes its connections, as today's runtime does (specification 51 §5 item 7).
+    - **After the last Stop** of a stop or a restart, the kernel closes every handle that the families
+      still own (NX-30), drains (NX-28) and zeroes the library area. A driver's handles follow the
+      drivers' contract instead (specification 52 RC-31).
 2. **Retire:** while an online change is prepared, once for each instance of the running program
-   that no instance of the new program continues, with `instance` naming it (below). It stages what
-   its specification says an instance that an online change removes ends with (specification 49 §8
-   item 2), and the removal of its link (form 3). For a connection that the swap closes, it stages
-   the connection's opening time and what its last record needs, and the kernel completes the
-   closing time and the duration at the swap, with one instant for the event and its traffic
-   (NX-28); step 3 of specification 52 writes that record's layout.
+    that no instance of the new program continues, with `instance` naming it (below). It stages what
+    its specification says an instance that an online change removes ends with (specification 49 §8
+    item 2), and the removal of its link (form 3). For a connection that the swap closes, it stages
+    the connection's opening time and what its last record needs, and the kernel completes the
+    closing time and the duration at the swap, with one instant for the event and its traffic
+    (NX-28); step 3 of specification 52 writes that record's layout.
 3. **Convert:** while an online change is prepared, for a family of the new program whose state has
-   another version than the running program's (below).
+    another version than the running program's (below).
 
 A fault of the program calls no lifecycle: its scans end, and the operations keep their connections
 until the resource stops or restarts, as today. Nor does the debugger's hold, during which the
@@ -2464,7 +2549,9 @@ connections stay open (specification 49 §4 item 7).
 prepared, and only to prepare it; the swap runs none. So a fault of library code refuses the change,
 and none can fail the swap.
 - **Which instance continues which:** an instance of the new program continues the running program's
-  instance of the same library, family, kind (NX-24) and path. The others start from zero. The
+  instance of the same library, family, kind (NX-24) and path. Where several instances of a program
+  have one path (NX-24), the first of the new program's continues the first of the running one's, in
+  the order of `INSTANCES`, and so on. The others start from zero. The
   endpoint then decides at the exchange, as specification 49 §4 item 6 says and today's engine does:
   the first exchange after the change acts on the inputs that the change carried into a continued
   block, its `Enable` and its endpoint (a client's `Host` and `Port`, a server's `LocalHost` and
@@ -2493,11 +2580,14 @@ and none can fail the swap.
      (NX-26); a handle that the running family does not own as its own is misuse, which refuses the change
      (NX-30);
   3. it calls the running program's Retire for each instance that nothing continues: first those
-     whose path the new program holds with another kind, in the order of the new program's
-     instances, then those whose path it does not hold, in the order of their paths compared byte by
-     byte, as today's runtime ends them;
+     whose path the new program holds, such as one with another kind, in the order of the new
+     program's instances, then those whose path it does not hold, in the order of their paths
+     compared byte by byte, as today's runtime ends them;
   4. it calls the running program's Stop for each family that the new program does not have, in the
      order of `FAMILIES`.
+
+  A program without a run to end, one that no exchange point has reached since it started or one that
+  has stopped, such as a resource whose stop failed (item 1 above), gets neither Retire nor Stop.
 
   These calls change nothing outside the new program's area and the running program's queues:
   Retire and Stop read `state` only, and none of them receives a system family. A refusal here, for
@@ -2507,7 +2597,9 @@ and none can fail the swap.
   calls staged, without changing the running program or its connections. A held operation fault
   belongs to the running program apart from the refusal: it takes effect before the program runs
   again, with the fault policy and the clearing rules of specification 11, and only the operations
-  that NX-32 still allows run again. A refusal without such a fault or a declared hang leaves the
+  that NX-32 still allows run again. In a program that has faulted already, such a fault is an event
+  (NX-32) and refuses nothing, since the change is what recovers the resource (specification 11
+  §6.6). A refusal without a held fault or a declared hang leaves the
   running program's fault and status as they were.
 - **At the swap** (§12.3 step 5), the kernel, without calling library code:
   1. publishes what the running program's queues hold, Retire's and Stop's records included, with
@@ -2520,13 +2612,16 @@ and none can fail the swap.
   4. retires the running program's code and library area with it (§12.3 step 5).
 
   The new program's operations then run at once, with reason bit 3, also while the debugger holds
-  the program. The new program's first exchange runs with `call` bit 1, and the running program's
+  the program; when the running program had no run to end, they wait for the first exchange, as at a
+  start. The new program's first exchange runs with `call` bit 1, and with bit 0 too when the running
+  program had no run to end. The running program's
   operations never run again. So an instance that a change removes ends at the change, a further
   change starts from the new program's numbering, and a refusal leaves the running installation and
   its connections as they were, but for the fault and hang rules above.
 
 **NX-30. Handles.** A system family that opens something for library code, such as a socket, gives
-it a handle: a number that no other open handle of the runtime has.
+it a handle: a number that no other open handle of the runtime has. 0 is no handle, so that a zeroed
+record (NX-23) holds none.
 - **The registry:** the kernel keeps, for each handle, its system family, its owner and the policy
   that it was opened under (specification 52 RC-13). The owner is the program's installation with the
   family and the instance, or with no instance for a family's own handle, such as a listener that
@@ -2559,10 +2654,14 @@ lifecycle call outside an online change is the program's fault (specification 11
   recorded, as a scan's stores stay.
 - **The operation's** is held by the kernel. It takes effect at the next quiescing (NX-27): at the
   program's next exchange point, which then calls no exchange, publishes nothing and runs no task,
-  or at an earlier stop, restart, removal or online change, which an online change then refuses. The
-  kernel calls that family's operation no more for the program.
+  or at an earlier stop, restart or online change, which an online change then refuses. At a stop,
+  whose safe state has been applied, it is the root fault that the stopped program keeps
+  (specification 34 STATE-08); at a restart it is applied by the fault policy, its safe state
+  included, and the restart that goes on is its recovery. The kernel calls that family's operation no
+  more for the program.
 - **The lifecycle's:** at Stop outside an online change, the stop goes on and the kernel closes the
-  family's handles; the fault is a failure of the stop (specification 34 STATE-08). At an online change, a fault of any of its
+  family's handles; the fault is a failure of the stop (specification 34 STATE-08). A restart goes on
+  too, as the recovery from it, and the fault is recorded as an event. At an online change, a fault of any of its
   library calls refuses the change: they all run while it is prepared, and the swap runs none
   (NX-29).
 - **The first fault is the program's.** A fault that comes after the program faulted, such as a second
@@ -2590,29 +2689,40 @@ lifecycle call outside an online change is the program's fault (specification 11
 
 **NX-33. Time and stacks.**
 - **The scan thread:** the exchange runs inside the cycle, under its watchdog (specification 11
-  §6.6), and the lifecycle and the exchange's renumbering call (NX-26) on the same thread outside the
-  cycles. For each such call the thread publishes a deadline, the call's start plus the watchdog's timeout, and withdraws it when the call
-  returns, as for a cycle; a debugger's hold does not suspend it. A call that does not return is that
-  thread's hang, which specification 11's hosted hang supervision detects and handles, its
-  `hang_action` included. Such a call that returns after its deadline, before the supervisor declares
-  the thread hung, is a watchdog fault of its part (NX-32). One that returns
-  after that declaration keeps the supervisor's fault, and the configured watchdog action applies
-  (specification 11); a Stop that had begun is completed, without rollback, and an online
-  change that was being prepared is refused. A late call while an online change is prepared
-  refuses it (NX-29).
+  §6.6), and the lifecycle and the exchange's renumbering call (NX-26) on the same thread outside
+  the cycles. For each such call the thread publishes a deadline, the call's start plus the
+  watchdog's timeout, and withdraws it when the call returns, as for a cycle; a debugger's hold does
+  not suspend it. A call that does not return is that thread's hang, which specification 11's hosted
+  hang supervision detects and handles, its `hang_action` included. Such a call that returns after
+  its deadline, before the supervisor declares the thread hung, is a watchdog fault of its part
+  (NX-32), after a fault of its own. One that returns after that declaration keeps the supervisor's
+  fault, and the configured watchdog action applies (specification 11); a Stop that had begun is
+  completed, without rollback: at a restart the action applies to the program that has started
+  again, and the action `restart` is that restart. The log names this fault once, with the part. An
+  online change that was being prepared is refused; when the resource had faulted before it, nothing
+  else follows, since its outputs are as that fault's action left them. A late call while an online
+  change is prepared refuses it (NX-29).
 - **The communication worker:** it publishes a deadline for each call it makes, the call's start plus
   the watchdog's timeout; a debugger's hold does not suspend it, since the operations run through the
-  hold. The same supervisor checks it as it checks the cycle's: a call still running one check
+  hold. A call that runs when the watchdog is enabled has the timeout from then on, and one that runs
+  when it is disabled has no deadline any more. The same supervisor checks it as it checks the
+  cycle's, also while the resource waits faulted: a call still running one check
   interval after its deadline is hung. The resource is then Faulted with `WatchdogTimeout`, whose
   detail names the library, the family and the part that did not return, and `hang_action` applies.
   The declaration ends every wait for that call: a quiescing stops waiting (NX-27), an online change
   that waits for it is refused, a restart that waits for it is abandoned with the program installed
-  and Faulted, and a stop goes on. From then on the kernel never reads, copies, converts, zeroes or
+  and Faulted, and a stop goes on. When the abandoned restart was one of a running program, or an
+  automatic one, the watchdog's action applies to the outputs, whatever fault the restart was to
+  recover from; its action `restart` drives the safe outputs, since no restart follows
+  (specification 11 §6.6). From then on the kernel never reads, copies, converts, zeroes or
   frees what the call can still reach, its family's state block and staging queue and the handles
   that the family owns, and it keeps the module, the context and the resources that the call can
   still use. The supervisor latches the condition apart from any cycle's deadline: no output image is
-  committed and no automatic restart runs, and the scan thread applies the fault's output policy
-  (specification 11 §6.6) at its first chance, also when no quiescing waits and while the debugger
+  committed (a scan that runs then ends where it checks its output-commit deadline, before its values
+  reach a link, and at the latest before its first driver)
+  and no automatic restart runs, and the scan thread applies the fault's output policy
+  (specification 11 §6.6) at its first chance, without waiting for its next cycle, also when no
+  quiescing waits and while the debugger
   holds the program. A later return of the call clears nothing. The worker serves every family, so
   no operation runs again in that runtime process: with `hang_action` `fault`, the requests that
   would run library code again (`start`, `restart`, an online change) are rejected with the stable
@@ -2629,8 +2739,10 @@ lifecycle call outside an online change is the program's fault (specification 11
   operation, as §8.5 computes a task's, and writes them in its record (NX-23). The
   kernel refuses an image whose exchange or lifecycle bound exceeds the stack of the thread that runs
   the cycle, or whose operation bound exceeds the communication worker's (on a chip,
-  the main stack: specification 34 MEM-03), naming both numbers. It checks each stack's high-water
-  mark after every call, as after a scan (§8.5).
+  the main stack: specification 34 MEM-03), naming both numbers. A chip and a WebAssembly host run
+  the operations through a debugger's hold (NX-27), and then on top of the held program: there the
+  kernel also refuses a debug image whose program's bound and largest operation bound exceed the
+  stack together. It checks the end of the stack after every call, as after a program's (§8.5).
 
 **NX-34. The checks.** Step 5 of §10.2 also checks:
 - **The tables:** `FAMILIES`, `KINDS` and `INSTANCES` are present together or absent together. With
@@ -2653,9 +2765,9 @@ lifecycle call outside an online change is the program's fault (specification 11
   that area; its reserved bytes are 0.
 - **Each instance's place:** its variable is a program instance's own variable or a global. Its path
   is that variable's name and then at most 32 steps, `.` and a member's name or `[i,j]` and an
-  element's indices in decimal, which lead through `TYPES` to the record's area, offset and type; a
-  hidden member (`__BASE`) and a property's alias are no steps, and of two members with one name the
-  step is the one whose bytes hold the instance. This check reads the types on the
+  element's indices in decimal, which lead through `TYPES` to the record's area, offset and type; the
+  compiler's own members (`__BASE`, `__CLASS`) and a property's alias are no steps, and of two members
+  with one name the step is the one whose bytes hold the instance. This check reads the types on the
   path and no other value of the program, so its work grows with the tables and not with the
   program's arrays (specification 34 LOAD-04).
 - **Their order:** an instance comes after the one before it in its family in NX-24's order, and when
@@ -2750,21 +2862,31 @@ Before an image runs, on every device, in this order, and the first failure name
    three process images as its `max_process_image_bytes`, which step 1 compares with the device's
    maximum. With library code, this step also checks §8.11's tables (NX-34). On every image, with
    library code or not, it checks:
-    - the needs (§5.15): an absent `NEEDS` is an empty list, and one that is present but empty, or
-      present without `FAMILIES`, is refused; each record's name is a string of the pool that names
-      a system family of specification 34 Appendix H.3, its version is above 0, and the records are
-      in their order, each once; the device implements each, at that version or a later one (`the
-      program needs <name> version <n>, this runtime implements version <m>`, or `the program needs
-      <name>, which this runtime does not implement`); and a deployment record that comes with the
-      image lists exactly these names and versions in its section 11, one of version 1 to 4 none
-      (specification 34 §5.1.1);
+    - the needs (§5.15): an absent `NEEDS` is an empty list, and one that is present but empty,
+      longer than its records, or present without `FAMILIES`, is refused; each record's name is a
+      string of the pool that names a system family of specification 34 Appendix H.3, its version is
+      above 0, and the records are in their order, each once; the device implements each, at that
+      version or a later one (`the program needs <name> version <n>, this runtime implements version
+      <m>`, or `the program needs <name>, which this runtime does not implement`); and a deployment
+      record that comes with the image lists exactly these names and versions in its section 11, one
+      of version 1 to 4 none (specification 34 §5.1.1; `the deployment record lists other needs than
+      the program image`);
     - the wall clock: when the header's flag bit 1 is set, the device supplies the wall clock
-      (`wall_clock`), and a deployment record that comes with the image requires it exactly when the
-      flag is set (its Contracts' bit 0, specification 34 §5.1.1), so that a path that admits an
-      image without its record, such as an online change, refuses a program that reads the clock on
-      a device without one.
+      (`wall_clock`; `the program reads the wall clock, which this runtime does not have`), and a
+      deployment record that comes with the image requires it exactly when the flag is set (its
+      Contracts' bit 0, specification 34 §5.1.1; `the deployment record and the program image disagree
+      about the wall clock`), so that a path that admits an image without its record, such as an online
+      change, refuses a program that reads the clock on a device without one.
 6. The memory figure (§10.4), with the library area (§8.11), against the device's program memory, and the stack bound (§8.5)
-   against the task stack.
+   against the task stack, with library code each family's two bounds (NX-33) too: a computer's
+   communication worker has a stack as large as the scan thread's, and a chip and a WebAssembly host
+   run the operations on the stack of the cycle (NX-27), for a debug image also on that of a program
+   that a debugger holds, so that there the program's bound and the largest operation bound fit
+   together. The refusals are `insufficient stack: the
+   program needs <n> bytes, the task stack has <m>`, `insufficient stack: the program's library
+   code needs <n> bytes, the task stack has <m>` and `insufficient stack: the program and its
+   library's operations, which run on while a debugger holds it, need <n> bytes together, the task
+   stack has <m>`.
 7. For an install while a program is held: the retained-value check of specification 34 §11.2
    (decision G13), which now compares the new image's retain map with the checkpoint's keys and
    types by name, without building the program.
@@ -2836,26 +2958,28 @@ arrives (specification 34 §5.1). The main stack keeps its 78 KiB window plus 4 
 The build computes what the program needs in RAM, replacing the device-side figure of specification
 34 MEM-12 (C1-21): the areas' lengths (§5.5), the stack bound (§8.5), the kernel's per-program
 bookkeeping, and the retain capture buffer. The bookkeeping is 64 bytes per task, a breakpoint bit
-per statement, an 8-byte slot of the hierarchical image per binding at a hierarchical address (§5.6)
-and 256 bytes for the program's own record; the cycle's copies of the process images, the last
-scan's inputs, outputs and markers and the outputs the drivers last took (specification 10 §4.7);
+per statement, an 8-byte slot of the hierarchical image per binding at a hierarchical address (§5.6;
+bindings at one address share a slot, which the figure counts for each) and 256 bytes for the
+program's own record; the cycle's copies of the process images, the last scan's inputs, outputs and
+markers with its hierarchical image and the outputs the drivers last took (specification 10 §4.7);
 and, for a debug image, the debugger's line table (§13.1), 28 bytes per statement and, per file, a
 label of 24 bytes and the label's text with 16 bytes beside it. The program's Live Values and the
 services a device keeps for it take the device's reserve beside the memory for programs
-(specification 34 D.2), not the figure. The retain capture buffer is twice the largest
-checkpoint payload of the retain map (§11), the payload a capture fills and the one a save leaves it
+(specification 34 D.2), not the figure. The retain capture buffer is twice the largest checkpoint
+payload of the retain map (§11), the payload a capture fills and the one a save leaves it
 (specification 34 MEM-09), computed by the kernel's own bound from the image's tables. The figure
 carries with them the bytes of one call level of a recursion (§8.5), which its total does not count:
 the depth the kernel gives an activation spends the task stack beyond the bound, not the memory for
 programs. It is written to `MEMFIG` and `build.json` (`call_level`), shown by the tools before
 deploy, and checked by the device against the program memory it measures at boot (specification 34
 Appendix D.2 and D.5 define that measurement; it changes only by no longer subtracting a prepared
-program). `status` and `capabilities` report it as today, in the parts they have: the areas as the
-persistent block, the stack bound as the activation stack, the bookkeeping as the engine and no
-program bytes. A module the device copies into RAM (§10.3) takes the device's program code region,
-not the memory it has for programs, so the figure does not hold it. With library code, the figure
-counts the library area (§8.11, NX-23): each family's state block, its staging queue and the
-kernel's records of it, as `FAMILIES` gives them. `MEMFIG` keeps its fields: the device adds the library area from `FAMILIES`, and
+program). `status` and `capabilities` report it as today, in the parts they have: the areas, the
+library area among them, as the persistent block, the stack bound as the activation stack, the
+bookkeeping as the engine and no program bytes. A module the device copies into RAM (§10.3) takes
+the device's program code region, not the memory it has for programs, so the figure does not hold
+it. With library code, a program needs the library area beside the figure (§8.11, NX-23): each
+family's state block, its staging queue and the kernel's records of it. `MEMFIG` keeps its fields:
+the device adds the area, whose size `FAMILIES` gives, to the total before it compares, and
 `build.json` gives it as `library_area`.
 
 ### 10.5 Hardware protection (milestone M5)
@@ -2952,6 +3076,15 @@ The rules are those of specification 11 §6.7.1, applied to the areas:
   `%M` from their images and writes those bound to `%Q` and `%M` into theirs (specification 11
   §6.4), and the change publishes each variable located at `%M` into the marker image before the
   first scan (specification 11 §6.7.1), so the variable, not the carried image, decides a marker.
+- **The drivers' images** of the inputs and the outputs get no shorter: they keep the bytes that the
+  running program's have past the end of the new program's. A driver of `io.toml` and a line of a chip
+  that is configured for such a byte so goes on, and an output that the new program no longer has keeps
+  its level there, as it does within the bytes that both programs have, until a safe state names it
+  (specification 11 §6.6), a tool writes or forces its address (§13.3), or the program is started
+  anew. (Until 23 December 2026, checklist G891, the
+  images were as long as the new program's: a change that removed the last input or output of a project
+  with GPIO, EtherCAT or a chip's lines faulted at its first scan, and a safe state switched such an
+  output off without naming it.)
 - **The variables** are carried by name, names compared without regard to case: each global of the
   new program (a symbol without a parent in the globals or retain area) from the running program's
   global of the same name, and each variable of a program instance (a symbol whose parent is a
@@ -3029,9 +3162,21 @@ program in its place. At the boundary the device:
       `FB_init` calls) and its change-init entries (kind 7) of the copied and the added variables, in
       the order of its entry table; then the carry; then its change-reinit entries (kind 8) of the
       copied variables;
-    - these calls run once the new module is placed and every check before them has passed, so that
-      no refusal follows them; a fault in one of them is recorded as an event of the new program
-      while the change goes on (specification 10 §4.8).
+    - these calls run once the new module is placed and every check before them has passed. A
+      fault in one of them is recorded as an event of the new program while the change goes on
+      (specification 10 §4.8).
+
+    The new program then publishes its variables located at `%M` into its marker image
+    (specification 11 §6.7). A binding that cannot hold its value, such as a `TIME` that does not
+    fit in unsigned whole milliseconds, refuses the change with the publication's error.
+
+    A change that is refused after the running program's change-exit entries ran, by that error or by
+    the fault of a cold-init entry, undoes what they wrote: the running program has the variables and
+    the process images from before the change, and goes on. Such a refusal can follow only when the
+    new program has a `TIME` at a `%M` address or an image without change entries. A device without
+    the memory for the copy that undoes them refuses such a change before the first entry runs, with
+    `the device has no memory left to undo the FB_exit calls if the online change is refused; download
+    the program instead`.
 
     A computer maps the new module
     beside the running one. The C6 runs it where it lies in the image, which the transfer uploaded
@@ -3118,7 +3263,10 @@ interpreter's device loop takes (`RunControl`), and whose control requests (`bre
   specification 34 STATE-07 inside `api.stop`: the link is served, the platform's idle work runs,
   the watchdog is fed, and a `resume`, a step or a stop request ends it. The queued Live Values
   writes and forces (§13.3) are applied when the hold ends, before the statement runs, as at a cycle
-  start.
+  start. Those at addresses give their value to the variables bound there at once, an input's too, and
+  the next scan samples an input's where it was written. Before a write at a flat or hierarchical
+  address changes anything, the checks of the sample (§5.6) apply to every binding it reaches.
+  A refusal reports the same error for that request alone and the held scan goes on.
 - **A debugger's write at a hold** (`debug.set`, specification 11 §6.13.4; specification 13,
   "setVariable and setExpression"; the owner, 26 October 2026: "did you run a program, simulate and
   force values etc? did you test all workflows?"). While the debugger holds the scan, a write goes
@@ -3189,7 +3337,8 @@ and then every active variable force; after the drivers read the inputs, before 
 them, the queued image writes, then every active variable force again, then the forces of the input
 and marker images, so that a forced input holds over the physical one; then, once the runtime's
 links have written what they received into the program (the MQTT tags, the ADS, OPC UA, S7 and
-EtherNet/IP clients, and the blocks of the Comm library), every active variable force and the forces
+EtherNet/IP clients, the blocks of the Comm library, and library code at its exchange point,
+§8.11 NX-26), every active variable force and the forces
 of the input and marker images once more, so that the program reads a forced value and not the
 link's; and after the scan, before the outputs reach the drivers and the snapshot, every active
 variable force again, which writes a forced variable bound to an output out to that output as well,
@@ -3198,7 +3347,8 @@ wrote to it during the scan, every leaf of it but a `TIME` that whole unsigned 3
 cannot hold, whose output keeps what the scan published, while the input image keeps what the inputs
 and their forces gave the scan; then the forces of the marker and output images, which hold over it
 and so that a forced marker reads its forced value between scans (specification 10 §4.7, step 6;
-specification 11 §6.9.2). A
+specification 11 §6.9.2). All of these take the set of forces that held when the cycle started, or
+when a hold ended in it, whatever is asked for meanwhile. A
 write between scans or while the program runs does not reach the output image before a scan
 publishes it. A variable that the program binds to an input or a marker address (§5.6;
 IEC 61131-3 §6.5.5.3: the declared name and the address name one location) takes that address's
@@ -3215,10 +3365,11 @@ replaces it, as an I/O update replaces a written input. A `TIME` bound in whole 
 or a marker that its address cannot hold is refused, after the scan as well, before any binding of
 the written variable is written out, and each such `TIME` of it takes back its address's value. A write at a hold
 reaches its variable for the rest of the held scan, which sampled its inputs before it stopped
-(§13.2). A write at an output address, a queued write or a force, also writes the program's
-output area there and every variable bound to the bytes or the bit it writes, through its binding's
-codec, so that the program reads it and each scan's publication carries it to the drivers until the
-program writes the variable itself, as CODESYS writes the variable of an output. The value a request
+(§13.2). A write at an output or a marker address, a queued write or a force, is the value of its
+variables at once: it also writes every variable bound to the bytes or the bit it writes, through its
+binding's codec, and at an output the program's output area there, so that the program and the
+runtime's links read it, and each scan's publication carries it on, an output's to the drivers, until
+the program writes the variable itself, as CODESYS writes the variable of an output. The value a request
 carries is an IEC 61131-3 literal of the declared type of its target, through aliases and
 subranges, or at a process-image address of the variable bound there, when the program resolves the
 target as the request arrives (specification 11, "Runtime control I/O and variable mutation
@@ -3271,6 +3422,8 @@ loop passes the call used. A computer's runtime makes the call at the program's 
 - A call that uses its allowance up is refused and undone: the kernel copies every area but the
   stack before the call and copies the copy back, so that nothing of an unfinished call stays. The
   allowance bounds a tool's work, and a tool that gives too small a one does not fault the program.
+  A device whose heap has no room for the copy refuses the call before the method runs (`the device
+  has no memory left to keep the program's variables while the method runs`).
 - A fault of `M` is the program's: the stores of the statements that ran stay, and the resource
   faults as at a faulted scan (§8.6; specification 11 §6.6): the fault is latched and reported,
   the fault policy's output action applies, and no scan and no call runs until a restart.
@@ -3412,8 +3565,10 @@ specification 10 §10.2 named after it: 1 `DivisionByZero`, 2 `ModuloByZero`, 3 
 `IndexOutOfBounds` (index, lower, upper), 5 `SubrangeViolation` (value, lower, upper), 6
 `NullReference`, 7 `ForStepZero`, 8 `TypeMismatch`, 9 `DateTimeRange`, 10
 `StringCapacityExceeded`, 11 `ReferenceLifetime`, 12 `NonFiniteValue`, 13 `InfiniteLoop` (reported
-as the work limit of TIME-08, `runtime_execution_timeout`), 14 `StackOverflow`, 15
-`MemoryProtection`, 16 `ModuleInternal` (the last three reported as an invalid execution state until
+as the work limit of TIME-08, `runtime_execution_timeout`), 14 `StackOverflow` (a call that reached the
+end of its stack, §8.5; `the program used more stack than the device gives it`, stable code
+`runtime_stack_overflow`), 15
+`MemoryProtection`, 16 `ModuleInternal` (the last two reported as an invalid execution state until
 the runtime has errors of their own), 17 `AssertionFailed` (a test's comparison or truth assertion:
 the operands' bytes, and the assertion with the type table's indexes of the operands' types; the
 kernel reads the operands through the type table and words the runtime's message; two texts compare
@@ -3508,6 +3663,20 @@ call of library code by a misuse is reported as the runtime error `LibraryMisuse
 | 0.92 | 22 December 2026 | §10.2: a path that reads an image before it admits it refuses one that it cannot read with the reason of steps 2 and 3, the header's first, so that a program of another release says to rebuild the project, and not that this runtime does not know a section; an install runs steps 2 to 7 in this order on every runtime, and so compares the retained values last. |
 | 0.93 | 22 December 2026 | §8.11 NX-25, NX-32: the detail of a misuse names the function, the argument and its value, and the first one is reported, as the runtime error `LibraryMisuse` with the stable code `runtime_library_misuse`. Before, the text said only that the detail names the function and the argument, and the fault would have reached the user as an invalid execution state. NX-26: `buffer` checks the area before the generation, as today's runtime does since interface version 10, so that a buffer in a call's own variable is not reported as another program's; a number of the compiler's own members, such as `__CLASS`, is no member; a `Buffer` names its instance and member instead of a number that the kernel would have to look up, and each use checks the reference again; it takes an in-out `ARRAY[*] OF BYTE` only. A `TIME` that a member's address cannot hold is not written. NX-28, NX-34: a staged record holds at most 28 bits of bytes (`0x0FFF_FFFF`), which leaves its form room beside its length. |
 | 0.94 | 23 December 2026 | §5.8: a subrange's detail names its base type by its kind, as the build always wrote it. The runtime read the number as an index into the type table, so that the I/O view, the simulated plants and the MQTT tags took a subrange's variable for one of another type of the program. §8.8: the variables that a computer's links bind by name through an online change (specification 11 §6.7.1). An MQTT tag's address was fixed at the start, so a change of the process image's size was refused; the change now resolves the mappings again. An MQTT tag's variable keeps its own value until a driver gives it one, and an OPC UA point is checked against its global's type, no longer against the value that the global holds at that moment. No image, record or interface changes. |
+| 0.95 | 23 December 2026 | §8.5: a call through a function pointer counts in the call graph as a call of each function that it can reach by its types, read from the module's LLVM code (§4.5), so that the stack bound and the refusal of recursions cover it. Before, neither did: a Rust POU's recursion through a pointer was built and ended the runtime's process. |
+| 0.96 | 22 December 2026 | §8.11 NX-33: the hang of an operation. A call that runs when the watchdog is enabled has its timeout from then on, and one that runs when it is disabled has no deadline any more; the supervisor checks the operations also while the resource waits faulted, so that a stop and a restart never wait for ever; the scan that runs when a hang is declared gives its values neither to a link nor to a driver; and the scan thread applies the output policy of a hang without waiting for its next cycle. |
+| 0.97 | 22 December 2026 | §8.11 NX-26: a stepped scan (`cycle.step`) has no exchange point, so no library code runs in it. NX-29: at a stop the outputs take their safe state before the kernel waits for an operation, where the text quiesced first, so that a slow call cannot delay the safe outputs; at a restart the kernel decides the faults that it holds before the restart changes anything; a run ends once, so a program that never exchanged and one that has stopped get no Stop, and the library area is zeroed at its end, also at a stop; a removal, which always follows a stop, needs none of its own. NX-32: a held fault at a restart is applied by the fault policy and the restart is its recovery; a Stop's fault at a restart is an event. NX-33: what the watchdog's action does when a Stop of a restart returns after the supervisor declared it hung, and when a restart is abandoned beside a hung operation. |
+| 0.98 | 22 December 2026 | §8.11 NX-29, as online changes carry library code now: of several instances with one path the first continues the first; Retire comes first for every instance whose path the new program holds and that nothing continues, not only for one of another kind; a program that no exchange point has reached, and one that has stopped, has no run to end, so an online change calls neither Retire nor Stop for it, and the new program's operations wait for the first exchange; and an operation's fault in a program that has faulted already is an event and does not refuse the change that recovers the resource. |
+| 0.99 | 22 December 2026 | §8.11 NX-25: the build finds the numbers of the members that library code names and writes them into generated layer 3 (specification 48 RU-93), so `LibApi` has no function `member` that searched for a name in every scan, and the functions' places move up by one. Interface version 11, which brings library code, is not released yet. |
+| 0.100 | 22 December 2026 | §4.4: a WebAssembly module's data is one segment, and the build reads a changing `static` from the linker's map, which names each piece of it. The linker joins the data of a position-independent module whatever `--no-merge-data-segments` says, so the build took the segment of two constant tables for a `static` that changes and refused the project |
+| 0.101 | 22 December 2026 | §8.5: the stack bound of `MEMFIG` counts the entries of the program's own code; those of library code have the bounds of their own that `FAMILIES` gives (NX-33), so that a program's figure does not grow by code that the kernel admits on its own. |
+| 0.102 | 23 December 2026 | §10.2 step 5: the words of the refusals of a program that reads the wall clock on a runtime without one, and of a deployment record that disagrees with its image about the needs or the wall clock (specification 52 RC-42, step 2). |
+| 0.103 | 23 December 2026 | §10.2 step 6: the stack bounds of library code are checked against the task stack, in words of their own. With it a kernel of interface version 11 (§8.2) admits and runs library code (specification 52 RC-10, step 2). |
+| 0.104 | 23 December 2026 | §8.5, §10.2 step 6, Appendix A: the kernel checks the end of the stack after every call of an entry point, and a call that reached it ends with the fault `StackOverflow` (code 14). The text had promised that fault for a pointer inside a margin, which no kernel checked. The bound of a held program and that of the operations that run on its stack are admitted together, and a computer gives a program a task stack no larger than its thread's. |
+| 0.105 | 23 December 2026 | §5.7, §8.11 NX-24, NX-34: the `VAR_STAT` variables of a function block's and a class's methods are members of the instance, which a path and every walk of the program reach, so that a communication block and an alarm there run as any other. §4.5: a project with Rust code is compiled without tables for its `match`es, which held addresses (specification 48 RU-13). |
+| 0.106 | 23 December 2026 | §12.2: the drivers' images of the inputs and outputs get no shorter by an online change. §13.3: one set of forces holds for a whole cycle, the one that held when it started, and a write at an output or a marker address is the value of its variables at once. |
+| 0.107 | 23 December 2026 | §8.11 NX-25, NX-26, NX-28, NX-33: a number that the member's type does not take, outside a subrange or not declared by an enumeration, is misuse and is not written; no form of a link or an event has a layout before step 3 of specification 52, and the SDK offers no call that stages one; the watchdog's action `restart` drives the safe outputs at a call that does not return, since no restart follows. |
+| 0.108 | 23 December 2026 | §5.6: the variables at one hierarchical address share its slot. §8.5: a program that starts or restarts without its scan thread, and one in a test, a bench or a conformance case, has a stack whose end is checked. §13.2: a write or a force at an address while a program is held reaches the variables bound there before the held statement runs. §13.3: a device without memory for the copy that undoes a tool's method call refuses the call. §8.11 NX-33: the log names the fault of a late Stop once. §5.11: the ESP32-C6's firmware hashes with SHA-2's compact rounds. |
 | 0.42 | 6 November 2026 | A recursive call that finds no depth left is reported as the runtime error `CallDepthExceeded`, `call depth exceeded`, with its stable code `vm_call_stack_overflow` (§6.4, Appendix A). Before, the kernel reported it through the bytecode engine's fault type, which the deletion of the engine (0.22) had left with this one fault and a text for the others, `invalid bytecode '<detail>'`, that nothing produced any more. The error's text and stable code are unchanged (checklist G61). |
 | 0.41 | 6 November 2026 | Round 2 of the CODESYS vendor conversions of specification 07 §2.10 (`docs/IEC_DEVIATIONS.md` DEV-045), which the type checker accepts under the CODESYS rules, compiled (§6.8): an integer (its low-order 32 bits) and a real to a `TIME` as a count of milliseconds, a `DWORD` to a time of day, and a text to an integer or a bit string by the vendor's parse. The build refused the first three, and parsed a text by the IEC rules. And a `TIME` or an `LTIME` as text, the vendor's text measured on a PFC200 (`T#1s500ms`), which the build refused (NX-09). |
 | 0.40 | 6 November 2026 | The CODESYS vendor conversions of specification 07 §2.4 and §2.7 (`docs/IEC_DEVIATIONS.md` DEV-036), which the type checker accepted under the CODESYS rules since 31 October 2026, compiled (§6.8): a duration to an integer, a time of day to a `DWORD`, a `BOOL` and an enumerated value as text. The build refused the first three, and spelled an enumerated value as its number. `TO_STRING` of a duration stays refused (NX-09) until the vendor's text is measured. |

@@ -2,7 +2,7 @@
 //! options a connection carries (§4 item 4, §8 item 6), its attempts while what it did waits for
 //! the scan (§8 item 3), and its attempts beside its block's diagnosis (§8 item 4).
 
-use std::io::{ErrorKind, Write};
+use std::io::ErrorKind;
 use std::net::{SocketAddr, SocketAddrV4, TcpListener, TcpStream};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::Arc;
@@ -11,6 +11,7 @@ use std::time::Duration;
 use tokio::sync::oneshot;
 use tokio::task::JoinHandle;
 use tokio::time::Instant;
+use trust_runtime_core::sockets::cause::{Cause, Failure};
 use trust_runtime_core::sockets::client::Event;
 use trust_runtime_core::sockets::{ConnectEntry, SocketAllowList};
 
@@ -265,8 +266,7 @@ fn a_write_hands_the_network_at_most_a_chunk_of_a_send() {
     }
 }
 
-/// A peer on this computer that sends each connection its reply and closes it, counting them,
-/// until it is dropped.
+/// A peer on this computer that closes each connection at once, counting them, until it is dropped.
 struct Peer {
     port: u16,
     served: Arc<AtomicUsize>,
@@ -274,7 +274,7 @@ struct Peer {
 }
 
 impl Peer {
-    fn replying(reply: Vec<u8>) -> Self {
+    fn closing() -> Self {
         let listener = std::net::TcpListener::bind("127.0.0.1:0").expect("a listener");
         listener
             .set_nonblocking(true)
@@ -286,9 +286,8 @@ impl Peer {
         std::thread::spawn(move || {
             while !stopped.load(Ordering::SeqCst) {
                 match listener.accept() {
-                    Ok((mut stream, _)) => {
-                        stream.set_nonblocking(false).expect("a blocking stream");
-                        stream.write_all(&reply).expect("the reply goes");
+                    Ok((stream, _)) => {
+                        drop(stream);
                         count.fetch_add(1, Ordering::SeqCst);
                     }
                     Err(_) => std::thread::sleep(Duration::from_millis(1)),
@@ -309,21 +308,20 @@ impl Drop for Peer {
     }
 }
 
-/// Specification 49 §8 item 3, worked by hand: a block's traffic keeps 64 KiB of bytes on a
-/// computer. A peer sends each connection 16 KiB and closes it, and the block tries again after
-/// 10 ms. While no scan takes what the connection did, as while the debugger holds the program, 4
-/// connections bring 64 KiB, so the connection makes no 5th attempt; what waits is the 4
-/// connections, each opened, its 16 KiB and its end, in order. Once the scan takes them, the
-/// connection makes its 5th attempt.
+/// Specification 49 §8 item 3, worked by hand: a block's traffic keeps 4,096 pieces on a computer. While
+/// no scan takes what the connection did, as while the debugger holds the program, 4,088 failed attempts
+/// wait. The peer then takes each connection and closes it at once, two pieces, and the block tries again
+/// after 10 ms: the 4th connection fills the 4,096, so the connection makes no 5th attempt. Once the scan
+/// takes what waits, it makes its 5th attempt.
 ///
-/// Catches a connection that goes on reconnecting while nothing takes what it did, so that what
-/// waits grows without end (each new connection drops what the block has not taken, not what
-/// waits for the scan); one that stops at more or fewer bytes than the traffic keeps; and one
-/// that makes no attempt again once the scan took them.
+/// Catches a connection that goes on reconnecting while nothing takes what it did, so that what waits
+/// grows without end; one that stops at more or fewer pieces than the traffic keeps; and one that makes
+/// no attempt again once the scan took them.
 #[test]
 fn a_connection_whose_waiting_traffic_is_full_makes_no_attempt_until_the_scan_takes_it() {
-    const REPLY: usize = 16 * 1024;
-    let peer = Peer::replying(vec![0x5a; REPLY]);
+    const KEEPS: usize = 4_096;
+    const FAILED: usize = KEEPS - 8;
+    let peer = Peer::closing();
     let entry: ConnectEntry = format!("127.0.0.1:{}", peer.port)
         .parse()
         .expect("an entry");
@@ -336,36 +334,39 @@ fn a_connection_whose_waiting_traffic_is_full_makes_no_attempt_until_the_scan_ta
         retry: Duration::from_millis(10),
         keep_alive: Some(Duration::from_secs(30)),
     };
-    let turn = Arc::default();
+    let turn = Arc::<Turn>::default();
+    // The first attempt waits while the block's diagnosis runs, until the failed attempts are there.
+    let diagnosis = turn.test();
     let connection = Connection::open(&mut network, "127.0.0.1", peer.port, timing, &allow, &turn);
+    for _ in 0..FAILED {
+        let refused = Failure::new(Cause::Refused, "refused");
+        connection.shared.push(Event::Failed(refused));
+    }
+    drop(diagnosis);
     let deadline = std::time::Instant::now() + Duration::from_secs(10);
-    while peer.served() < 4 {
+    while connection.waiting() < KEEPS {
         assert!(std::time::Instant::now() < deadline, "4 connections");
         std::thread::sleep(Duration::from_millis(5));
     }
     // 30 times the block's `RetryTime`, in which a connection that went on would connect again.
     std::thread::sleep(Duration::from_millis(300));
-    assert_eq!(peer.served(), 4, "no 5th connection while 64 KiB wait");
-
-    let happened = connection.take_happened(u64::MAX);
-    let mut shape = String::new();
-    for item in &happened {
-        let letter = match item {
-            Happened::Event(Event::Connected(_), _) => 'c',
-            Happened::Bytes(..) => 'b',
-            Happened::Event(Event::Ended(..), _) => 'e',
-            other => panic!("only openings, bytes and ends: {other:?}"),
-        };
-        // The 16 KiB of one connection may come in several reads.
-        if !(letter == 'b' && shape.ends_with('b')) {
-            shape.push(letter);
-        }
-    }
-    assert_eq!(shape, "cbecbecbecbe");
     assert_eq!(
-        happened.iter().map(Happened::byte_count).sum::<usize>(),
-        4 * REPLY
+        peer.served(),
+        4,
+        "no 5th connection while 4,096 pieces wait"
     );
+
+    let shape: String = connection
+        .take_happened(u64::MAX)
+        .iter()
+        .skip(FAILED)
+        .map(|item| match item {
+            Happened::Event(Event::Connected(_), _) => 'c',
+            Happened::Event(Event::Ended(..), _) => 'e',
+            other => panic!("only openings and ends: {other:?}"),
+        })
+        .collect();
+    assert_eq!(shape, "cececece");
     let deadline = std::time::Instant::now() + Duration::from_secs(10);
     while peer.served() < 5 {
         assert!(

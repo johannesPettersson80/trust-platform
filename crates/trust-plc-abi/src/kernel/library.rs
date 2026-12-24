@@ -10,13 +10,11 @@ use core::ptr::NonNull;
 
 use super::empty_base;
 use crate::library::{result, Buffer, ConstArea, LibApi, LibCx, LibEntryFn, NO_INSTANCE};
-use crate::{Area, FaultRecord, INTERFACE_VERSION};
+use crate::{Area, FaultCode, FaultRecord, INTERFACE_VERSION};
 
 /// The kernel's side of [`LibApi`]: each method is the function of its name, and gives its
 /// [`result`]. `None` stands for a null pointer that the call may not pass.
 pub trait LibrarySink {
-    /// Finds the member `name` of an instance's own type and writes its number to `out`.
-    fn member(&mut self, instance: u32, name: Option<&[u8]>, out: Option<&mut u32>) -> u32;
     /// Copies a member's bytes into `out`.
     fn read(&mut self, instance: u32, member: u32, out: Option<&mut [u8]>) -> u32;
     /// Writes a member's bytes.
@@ -60,15 +58,53 @@ impl LibEntry {
         Self(function)
     }
 
+    /// The entry of `S`, a kernel's own stand-in for library code in its tests, as safe code.
+    #[must_use]
+    pub fn standing_in<S: StandIn>() -> Self {
+        Self(standing_in::<S>)
+    }
+
     /// Calls the entry with `sink` behind `cx.kernel` for the length of the call, where the
-    /// functions of [`LIBRARY_API`] find it, and returns 0 or the code of the fault it ended with.
+    /// functions of [`LIBRARY_API`] find it, and returns 0 or the code of the fault it ended with, as
+    /// [`super::Entry::call`] does.
     pub fn call(self, cx: &mut LibCx, sink: &mut dyn LibrarySink) -> u32 {
         let mut sink: &mut dyn LibrarySink = sink;
         cx.kernel = (&raw mut sink).cast::<c_void>();
-        let code = (self.0)(cx);
+        let code = super::stack::watched(|| (self.0)(cx));
         cx.kernel = core::ptr::null_mut();
+        if code == FaultCode::StackOverflow as u32 {
+            // The kernel found it after the call: no instance raised it.
+            cx.fault = FaultRecord {
+                stmt: NO_INSTANCE,
+                ..FaultRecord::default()
+            };
+        }
         code
     }
+}
+
+/// Library code that a kernel stands in with in its tests ([`LibEntry::standing_in`]).
+pub trait StandIn {
+    /// One call: what the entry does with its context, and the code that it returns.
+    fn call(cx: &mut LibCx) -> u32;
+}
+
+/// The entry of `S`, in the calling convention of [`LibEntryFn`].
+#[cfg(target_arch = "x86_64")]
+#[allow(unsafe_code)]
+extern "sysv64" fn standing_in<S: StandIn>(cx: *mut LibCx) -> u32 {
+    // SAFETY: only `LibEntry::call` calls an entry, with its own context, which nothing else uses
+    // before the entry returns.
+    S::call(unsafe { &mut *cx })
+}
+
+/// The entry of `S`, in the calling convention of [`LibEntryFn`].
+#[cfg(not(target_arch = "x86_64"))]
+#[allow(unsafe_code)]
+extern "C" fn standing_in<S: StandIn>(cx: *mut LibCx) -> u32 {
+    // SAFETY: only `LibEntry::call` calls an entry, with its own context, which nothing else uses
+    // before the entry returns.
+    S::call(unsafe { &mut *cx })
 }
 
 impl LibCx {
@@ -113,7 +149,6 @@ impl LibCx {
 /// The kernel's functions for library code: each hands its call to the sink that
 /// [`LibEntry::call`] put behind the context. A call without one is misuse.
 pub static LIBRARY_API: LibApi = LibApi {
-    member,
     read,
     write,
     buffer,
@@ -199,8 +234,6 @@ macro_rules! library_function {
     };
 }
 
-library_function!(member(instance: u32, name: *const u8, len: u32, out: *mut u32),
-    sink => sink.member(instance, bytes_at(name, len), answer_to(out)));
 library_function!(read(instance: u32, member: u32, out: *mut u8, len: u32),
     sink => sink.read(instance, member, bytes_to(out, len)));
 library_function!(write(instance: u32, member: u32, bytes: *const u8, len: u32),

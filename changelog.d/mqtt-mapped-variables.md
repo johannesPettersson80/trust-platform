@@ -18,7 +18,8 @@
   project template, no longer changes what MQTT mappings publish. At a stop or a fault a mapped `INT` of
   100 went out as 25600 (specification 32 §5).
 - The safe state publishes for a mapped variable that it does not name the value of the last completed
-  cycle. After a cycle that failed once its programs had run, such as by a failed save of the retained
-  values, it published what that cycle had set (specification 11 §6.6, 32 §5).
+  cycle, also when an online change has given the variable another type since. After a cycle that failed once
+  its programs had run, such as by a failed save of the retained values, it published what that cycle had set
+  (specification 11 §6.6, 32 §5).
 - An MQTT mapping of a variable at a hierarchical address, such as `%IX1.2.3`, fills that variable. It
   filled the input at `%IX1.3` (specification 32 §5).

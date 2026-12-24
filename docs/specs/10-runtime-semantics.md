@@ -1339,18 +1339,17 @@ not yet due and still counted as a scan. A pause keeps the grid, as the tasks
 keep their deadlines through it: the first cycle after the resume is on the last
 nominal start at or before it. The grid begins where the tasks' timing begins: at
 the program's start, and again at a restart, a recovery from a fault by a restart
-included, and a start after a stop, which begin the tasks' timing at the moment
-their first cycle starts. That moment is the first cycle's own start, not the
-end of the restart or of the program's load: a computer's scan thread can wait
-between the two, for an automatic restart's backoff or while the operating
-system holds the thread, and the tasks count no deadline in that wait. A start
-after a stop also begins the program's time there, at zero (specification 34,
+included, and a start after a stop, each of which begins the tasks' timing at the
+moment its first cycle starts. That moment is the first cycle's own start, not the
+end of the restart or of the program's load: a cycle can wait between the two, for
+the services that a runtime opens before its program runs, for the `resume` of a
+program that starts paused (specification 11 §6.8), for an automatic restart's
+backoff or while the operating system holds a computer's scan thread, and the
+tasks count no deadline in that wait. A start, of the runtime or the device as
+after a stop, also begins the program's time there, at zero (specification 34,
 STATE-08). That first cycle runs the periodic tasks, due at their start, and
 the next cycle's nominal start is one interval later, at their next deadline,
-so that no cycle between finds them not yet due. A
-first cycle that starts later than the program's time began, after the start
-gate or a slow start, takes the last nominal start at or before it, so the
-grid's boundaries are still the tasks' deadlines. This holds on every runtime, a
+so that no cycle between finds them not yet due. This holds on every runtime, a
 computer's scheduler thread and a chip's resource loop alike (specification 34
 CYCLE-03).
 
@@ -1500,14 +1499,23 @@ One successful scan cycle has this transaction order:
 3. collect and deterministically sort ready tasks, then execute their programs
    and function-block references;
 4. execute each unscheduled program once in declaration order;
-5. stage retain persistence when configured;
+5. stage retain persistence when configured, a forced variable with the value
+   that step 6 gives it; the failure of an earlier save ends the cycle here, and
+   none of its outputs goes out, to a driver or over a protocol;
 6. reapply forced variable values, so that a forced variable holds its forced
    value between scans and a forced output variable reaches its output whatever
    the program wrote, then the forced output addresses; materialize
-   process/protocol outputs, enforce the output-commit deadline, and write every
-   registered driver;
+   process/protocol outputs, and write every registered driver, the output-commit
+   deadline enforced before either (specification 11 §6.6);
 7. publish OpenOT scan telemetry, refresh I/O health, record metrics and debug
    events, then saturating-increment the cycle number.
+
+One set of forces holds in the whole cycle, the one that held when it started. A
+force that is set, changed or released while a cycle runs counts from the next
+cycle on; in a program that a debugger holds, from the moment that it goes on.
+(Until 23 December 2026, checklist G889, it counted from the next of the steps 2
+and 6, so that a trace, which names it at the start of the next cycle, did not
+replay the outputs of the cycle in which it came.)
 
 A failure before completion records one runtime fault and does not increment
 the cycle number. Output commit is rollback-safe: if protocol capture, deadline
@@ -1519,7 +1527,9 @@ zero; non-negative milliseconds project exactly until the `u64` boundary.
 I/O health snapshots replace, rather than append to, the previous sink content
 and preserve driver registration order and names. Applying a non-empty safe
 state first updates the complete output image, then asks every driver to write
-that same image. The operation returns the first write or non-OK-health
+that same image; a driver whose link the program switched off writes the outputs
+that it took last, with the safe values over them, in its place (specification 42
+§4 item 6). The operation returns the first write or non-OK-health
 failure, but still attempts later drivers and refreshes the health snapshot.
 An empty safe state performs no output write and only refreshes health.
 
@@ -1547,6 +1557,13 @@ a variable marked `{attribute 'noinit'}`, which survives both restarts (below).
 dates, enums, and recursively retainable arrays/structures may be retained;
 runtime references and instance identities are never retained, including when
 nested in an aggregate.
+
+For retention, initialization and the implicit calls below, a function's
+`VAR_STAT` is a global. A method's `VAR_STAT` belongs to each instance of its
+program, function block or class (specification 44 §5.7). The instance's own
+variables come first, then its methods' statics in declaration order. Each
+static keeps its declaration's qualifiers, attributes, initial value and
+`FB_init` arguments.
 
 Function block and class instances follow IEC 61131-3 Ed.3 §6.5.6.2. The
 rules decide which variables of an instance keep their values over a warm
@@ -1644,6 +1661,9 @@ FB_Exit"):
   block's or class's variable counts; an element of an array of instances, and an
   instance in a structure, take their declaration's values before `FB_init`, as
   their starting values;
+- `TIME()` in `FB_init`, as in every initialization, is the logical time that the program goes on
+  with: the time of the restart when the program restarts in place, which keeps its logical time,
+  and zero when a stopped program or a new process starts;
 - a fault in `FB_init` fails the restart, like any fault of the initialization.
 
 In the same restarts, right after an instance's own `FB_init` (or where it would
@@ -1656,8 +1676,8 @@ function block and the method). Such a method takes no inputs, which the vendor
 refuses ("VAR_INPUT declarations ... lead to compile errors"), and gives a `BOOL`
 or no result, which is not read; any other is refused at build. A method marked
 alone, in a block that is not, is not called, as the vendor's attribute on the
-block is what enables it. The vendor's call at an online change is not made, as
-`FB_init`'s is not (§12).
+block is what enables it. At an online change such a method is called after each
+`FB_init` that the change calls (below).
 
 Under the same profiles the method `FB_exit` of every instance whose type
 declares it is called before the instance's memory is started again or replaced,
@@ -1710,7 +1730,7 @@ deleted instances"):
   returns a `BOOL` or nothing; the build refuses another signature, as it
   refuses an `FB_init` it cannot call (specification 44 NX-09).
 
-An instance that a function or a method declares, or the `VAR_TEMP` of a
+An instance in a function's or method's `VAR` or `VAR_TEMP`, or in the `VAR_TEMP` of a
 program or a function block, lives for one call: CODESYS starts it again at each
 call (CODESYS help, "Object: Method": the method's variables are "reinitialized
 each time the method is called"). Under the CODESYS profiles each call starts
@@ -1799,8 +1819,9 @@ block's or class's `VAR`, `VAR_STAT`, input or output:
   every variable does. An online change keeps its value, as it keeps every
   variable's;
 - the members of a marked variable are kept with it, and a marked variable of
-  a function block or class is kept in each of its instances;
-- a function's or a method's own variables and a `VAR_TEMP` are initialized at
+  a function block or class is kept in each of its instances, including those
+  in an array or a structure at any depth;
+- a function's or a method's `VAR` and every `VAR_TEMP` are initialized at
   each call whatever their attribute, as truST never leaves a value from an
   earlier call on the stack.
 
@@ -3309,7 +3330,8 @@ variants map to `runtime_<variant-name>` in lower snake case, including
 `runtime_index_out_of_bounds`, `runtime_subrange_violation`,
 `runtime_null_reference`, `runtime_for_step_zero`, `runtime_watchdog_timeout`, and
 `runtime_execution_timeout`. A call deeper than the kernel gives an activation keeps
-`vm_call_stack_overflow` (specification 44 §6.4). A Rust POU's own fault is `runtime_rust_fault`,
+`vm_call_stack_overflow` (specification 44 §6.4), and one that reached the end of its stack is
+`runtime_stack_overflow` (specification 44 §8.5). A Rust POU's own fault is `runtime_rust_fault`,
 with the number the POU chose and two numbers of detail (specification 48 RU-14). A call of the kernel
 that only faulty library code makes is `runtime_library_misuse`, with the function, the argument and
 its value (specification 44 NX-32). The codes of the bytecode container and its

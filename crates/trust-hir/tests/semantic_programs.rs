@@ -341,6 +341,50 @@ END_PROGRAM
     check_no_errors_in(Dialect::Codesys, source);
 }
 
+/// Specification 04 §4 and §7: a program's `PRIVATE` and `PROTECTED` methods are its own: its body, its
+/// action and its methods, each method itself among them, name them, and no other program does, also
+/// under the CODESYS profile, which lets another program call the `PUBLIC` one. Catches the call refused
+/// everywhere, the method's result refused in its own body, and the method open to every program.
+#[test]
+fn a_program_s_private_and_protected_methods_are_called_in_the_program_alone() {
+    for access in ["PRIVATE", "PROTECTED", "INTERNAL"] {
+        let source = |other: &str| {
+            format!(
+                "PROGRAM Owner
+VAR
+    total : INT;
+END_VAR
+METHOD {access} Own : INT
+    total := total + 1;
+    Own := total;
+END_METHOD
+METHOD PUBLIC Open : INT
+    Open := Own();
+END_METHOD
+ACTION Tick:
+    Own();
+END_ACTION
+Own();
+Tick();
+END_PROGRAM
+PROGRAM Main
+VAR
+    seen : INT;
+END_VAR
+seen := {other};
+END_PROGRAM
+"
+            )
+        };
+        check_no_errors(&source("1"));
+        check_no_errors_in(Dialect::Codesys, &source("Owner.Open()"));
+        if access != "INTERNAL" {
+            let outside = source("Owner.Own()");
+            check_has_error_in(Dialect::Codesys, &outside, DiagnosticCode::InvalidOperation);
+        }
+    }
+}
+
 #[test]
 fn test_program_method_call_checks_argument_type() {
     check_has_error(

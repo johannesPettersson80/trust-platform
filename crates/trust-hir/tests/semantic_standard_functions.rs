@@ -303,6 +303,35 @@ END_PROGRAM
     );
 }
 
+/// Specification 07, "Runtime Clock Sources": spaces and comments within or behind the parentheses are no
+/// arguments; whatever else stands between them is. Catches `TIME() > T#5s`, refused for the space behind its
+/// parentheses, and an argument that is let through.
+#[test]
+fn a_clock_call_takes_no_argument_wherever_it_stands_in_an_expression() {
+    let program = |statement: &str| {
+        format!(
+            "PROGRAM Test\nVAR\n    begun : TIME;\n    late : BOOL;\n    stamp : DT;\n    x : INT;\nEND_VAR\n\
+             {statement}\nEND_PROGRAM\n"
+        )
+    };
+    for statement in [
+        "IF TIME() > T#5s THEN late := TRUE; END_IF;",
+        "late := TIME() - begun >= T#5s AND NOT late;",
+        "begun := TIME( ) (* now *) + T#1s;",
+        "begun := TIME((* nothing *)) // now\n    + T#1s;",
+        "late := CURRENT_DT() > stamp;",
+    ] {
+        check_no_errors(&program(statement));
+    }
+    for statement in [
+        "late := TIME(1) > T#5s;",
+        "late := TIME(x) > T#5s;",
+        "late := CURRENT_DT( x ) > stamp;",
+    ] {
+        check_has_error(&program(statement), DiagnosticCode::WrongArgumentCount);
+    }
+}
+
 #[test]
 fn test_assert_equal_accepts_char_and_wchar() {
     check_no_errors(

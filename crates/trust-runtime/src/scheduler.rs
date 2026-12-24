@@ -22,7 +22,7 @@ use command_queue::{command_channel, try_queue};
 
 /// The stack of a resource's scan thread: 2 MiB, whatever `RUST_MIN_STACK` says, so that a compiled
 /// program's task stack of 1 MiB fits within it (specification 44 §8.5, NX-15).
-const SCAN_THREAD_STACK_BYTES: usize = 2 << 20;
+pub(crate) const SCAN_THREAD_STACK_BYTES: usize = 2 << 20;
 pub use command_queue::{CommandSendError, ReloadClaim, RESOURCE_COMMAND_CAPACITY};
 // The supervisor's decisions are shared runtime code (spec 34 ARCH-11); the threads, waits and
 // restarts below call them.
@@ -33,8 +33,7 @@ use trust_runtime_services::resource::commands::{
     running_command_effect, CommandClass, RunningCommandEffect,
 };
 use trust_runtime_services::resource::supervisor::{
-    automatic_restart_backoff, cycle_error_action, stop_outcome, watchdog_overrun_action,
-    AutomaticRestartLimiter, CycleErrorAction, OverrunAction,
+    automatic_restart_backoff, stop_outcome, watchdog_overrun, AutomaticRestartLimiter,
 };
 
 mod cycle_timing;
@@ -60,6 +59,7 @@ include!("scheduler/handle_shared.rs");
 
 mod command_queue;
 mod faulted;
+mod library_calls;
 mod stepped;
 mod stopped;
 mod stopping;
@@ -70,6 +70,12 @@ pub use self::trace_commands::{TraceStart, TraceStop};
 
 #[cfg(test)]
 mod tests;
+
+#[cfg(test)]
+mod library_calls_tests;
+
+#[cfg(test)]
+mod operation_hang_tests;
 
 #[cfg(test)]
 mod policy_update_tests;

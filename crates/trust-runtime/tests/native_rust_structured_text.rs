@@ -112,6 +112,40 @@ fn a_rust_function_calls_a_structured_text_function() {
 }
 
 #[test]
+fn a_rust_function_calls_structured_text_that_calls_itself() {
+    // RU-18, specification 44 §6.4: a recursion of Structured Text is Structured Text's own, also when a
+    // Rust POU calls the function. SUM_UP(x, n) is x + SUM_UP(x, n - 1) until n is 0, so the program's
+    // TWICE(x := 1.5), which calls it with n = 2.0, gives 1.5 + 1.5 = 3.0. Catches the recursion taken for one
+    // of Rust code, which refuses the project.
+    let declarations = "NAMESPACE Demo
+FUNCTION SUM_UP : LREAL
+VAR_INPUT
+    x : LREAL;
+    n : LREAL;
+END_VAR
+IF n > 0.0 THEN
+    SUM_UP := x + Demo.SUM_UP(x := x, n := n - 1.0);
+END_IF;
+END_FUNCTION
+END_NAMESPACE
+";
+    let root = project(
+        "rust-pous-structured-text-recursion",
+        "Demo::SUM_UP",
+        declarations,
+    );
+    let Some((built, device)) = built(&root) else {
+        return;
+    };
+    let mut program = load(&built.image, &device).expect("the image loads");
+    program.cold_start(Duration::ZERO).expect("the cold start");
+    program
+        .scan(Duration::ZERO, &mut NoHooks)
+        .expect("the scan runs");
+    assert_eq!(program.value("MAIN.DOUBLED"), Some(Value::LReal(3.0)));
+}
+
+#[test]
 fn structured_text_that_rust_calls_spends_the_scans_budget() {
     // RU-39, specification 44 §8.4: the statements of the Structured Text that a Rust POU calls
     // count against the scan's budget as any statement does: a loop of a million turns in SUM,

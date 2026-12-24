@@ -365,7 +365,8 @@ fn an_installed_bundle_builds_for_every_module_target() {
     }
     // Specification 44 §4.6: the installed bundle carries the WebAssembly target beside the CPU
     // targets, with its `core` and `compiler_builtins` from rust-std, the program library, its
-    // interface and the crates they link (`libm`, `ryu`), and its `LIBRARY` marker, but no
+    // interface and the crates they link (`libm`, `ryu`), its `LIBRARY` marker and the list of the
+    // components of the release's WebAssembly runtime (specification 34 §5.1.1), but no
     // `trust-plc-mem`, whose memory functions WebAssembly's built-ins hold. The paths name the
     // installed bundle, not the development folder. Catches a bundle that leaves the target out or
     // ships an incomplete one.
@@ -395,6 +396,11 @@ fn an_installed_bundle_builds_for_every_module_target() {
             .expect("the WebAssembly LIBRARY")
             .trim(),
         format!("trust-plc-lib {version}")
+    );
+    let components = std::fs::read_to_string(wasm_libraries.join("COMPONENTS"));
+    assert_eq!(
+        components.expect("the WebAssembly runtime's components"),
+        include_str!("../../trust-platform-wasm/COMPONENTS")
     );
     assert!(
         !wasm_names

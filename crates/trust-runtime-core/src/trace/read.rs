@@ -4,11 +4,13 @@ use alloc::string::String;
 use alloc::vec::Vec;
 
 use super::{
-    section, Activation, Change, ChangeKind, ChangeSource, Cycle, CycleFault, ImageTables, IoArea,
-    Located, Meta, StartState, Trace, TraceEnd, TraceError, TraceOrigin, FORMAT_VERSION,
-    HEADER_BYTES, MAGIC, SECTION_ENTRY_BYTES,
+    section, Activation, Change, ChangeKind, ChangeSource, Cycle, CycleFault, CycleFaultSite,
+    ImageTables, IoArea, LibraryTables, Located, Meta, StartState, Trace, TraceEnd, TraceError,
+    TraceOrigin, FORMAT_VERSION, HEADER_BYTES, LIBRARY_FORMAT_VERSION, MAGIC, SECTION_ENTRY_BYTES,
 };
 use crate::crc32;
+use crate::fault::LibraryPart;
+use crate::native::image::{FamilyRecord, InstanceRecord, Record, Table};
 
 /// A trace read from its file.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -24,10 +26,10 @@ pub struct Decoded {
 ///
 /// # Errors
 ///
-/// A file that is not a trace of format version 1, or whose header, section table or a required
+/// A file that is not a trace of format version 1 or 2, or whose header, section table or a required
 /// section is cut short, damaged or malformed.
 pub fn decode(bytes: &[u8]) -> Result<Decoded, TraceError> {
-    let entries = section_table(bytes)?;
+    let (version, entries) = section_table(bytes)?;
     let required = |id: u32| -> Result<&[u8], TraceError> {
         let mut found = entries.iter().filter(|entry| entry.id == id);
         let (Some(entry), None) = (found.next(), found.next()) else {
@@ -60,7 +62,17 @@ pub fn decode(bytes: &[u8]) -> Result<Decoded, TraceError> {
         symbols: required(section::IMAGE_SYMBOLS)?.to_vec(),
         types: required(section::IMAGE_TYPES)?.to_vec(),
         strings: required(section::IMAGE_STRINGS)?.to_vec(),
+        library: (version == LIBRARY_FORMAT_VERSION)
+            .then(|| {
+                Ok(LibraryTables {
+                    families: required(section::IMAGE_FAMILIES)?.to_vec(),
+                    kinds: required(section::IMAGE_KINDS)?.to_vec(),
+                    instances: required(section::IMAGE_INSTANCES)?.to_vec(),
+                })
+            })
+            .transpose()?,
     };
+    let library = image.library.as_ref().map(LibraryPlaces::of).transpose()?;
     let mut cycles = Vec::new();
     let mut damaged_cycle = None;
     for (index, entry) in entries
@@ -71,7 +83,8 @@ pub fn decode(bytes: &[u8]) -> Result<Decoded, TraceError> {
         let content = &bytes[entry.range()];
         let cycle = (crc32::checksum(content) == entry.crc)
             .then(|| read_cycle(content).ok())
-            .flatten();
+            .flatten()
+            .filter(|cycle| fault_is_the_programs(cycle, library.as_ref()));
         let Some(cycle) = cycle else {
             damaged_cycle = Some(index);
             break;
@@ -104,8 +117,60 @@ impl Entry {
     }
 }
 
-/// The header's checks and the section table (C.1, C.2).
-fn section_table(bytes: &[u8]) -> Result<Vec<Entry>, TraceError> {
+/// The tables of a trace of version 2 that say where its library code can raise a fault (C.6).
+struct LibraryPlaces<'t> {
+    families: Table<'t, FamilyRecord>,
+    instances: Table<'t, InstanceRecord>,
+}
+
+impl<'t> LibraryPlaces<'t> {
+    fn of(tables: &'t LibraryTables) -> Result<Self, TraceError> {
+        Ok(Self {
+            families: records(section::IMAGE_FAMILIES, &tables.families)?,
+            instances: records(section::IMAGE_INSTANCES, &tables.instances)?,
+        })
+    }
+
+    /// Whether `family` is one of the families and `instance` one of its instances, with a record of
+    /// its own, or none.
+    fn has(&self, family: u32, instance: u32) -> bool {
+        self.families.get(family).is_some_and(|family| {
+            let index = family.first_instance.checked_add(instance);
+            instance == u32::MAX
+                || instance < family.instances
+                    && index.is_some_and(|index| index < self.instances.len())
+        })
+    }
+}
+
+/// The records of the image table in the section `id`.
+fn records<'t, R: Record + 't>(id: u32, content: &'t [u8]) -> Result<Table<'t, R>, TraceError> {
+    Table::of_section(content).map_err(|_| malformed(id, "its records do not fit the section"))
+}
+
+/// Whether the fault that ended `cycle` lies where the program of a trace with the tables `library`,
+/// those of version 2, can raise it (C.6): a library fault, only in version 2, names one of the
+/// families and one of its instances or none, and its cycle ran no task, read no clock and sampled no
+/// image.
+fn fault_is_the_programs(cycle: &Cycle, library: Option<&LibraryPlaces<'_>>) -> bool {
+    let Some(CycleFault {
+        site: CycleFaultSite::Library {
+            family, instance, ..
+        },
+        ..
+    }) = cycle.fault
+    else {
+        return true;
+    };
+    library.is_some_and(|library| library.has(family, instance))
+        && cycle.activations.is_empty()
+        && cycle.wall_clock_ms.is_empty()
+        && cycle.inputs.is_empty()
+        && cycle.outputs.is_empty()
+}
+
+/// The header's checks, the format version and the section table (C.1, C.2).
+fn section_table(bytes: &[u8]) -> Result<(u16, Vec<Entry>), TraceError> {
     if bytes.len() < HEADER_BYTES {
         return Err(TraceError::Truncated("the header"));
     }
@@ -116,7 +181,7 @@ fn section_table(bytes: &[u8]) -> Result<Vec<Entry>, TraceError> {
     header.skip(8)?;
     let header_crc = header.u32()?;
     let version = header.u16()?;
-    if version != FORMAT_VERSION {
+    if ![FORMAT_VERSION, LIBRARY_FORMAT_VERSION].contains(&version) {
         return Err(TraceError::UnsupportedVersion(version));
     }
     header.skip(2)?;
@@ -166,7 +231,7 @@ fn section_table(bytes: &[u8]) -> Result<Vec<Entry>, TraceError> {
             crc,
         });
     }
-    Ok(entries)
+    Ok((version, entries))
 }
 
 /// `META` (C.3).
@@ -278,12 +343,22 @@ pub(super) fn read_cycle(bytes: &[u8]) -> Result<Cycle, TraceError> {
     cycle.inputs = at.block()?;
     cycle.outputs = at.block()?;
     if flags & 1 != 0 {
-        cycle.fault = Some(CycleFault {
-            code: at.u32()?,
-            pou: at.u32()?,
-            statement: at.u32()?,
-        });
-        at.skip(4)?;
+        let [code, first, second, site] = [at.u32()?, at.u32()?, at.u32()?, at.u32()?];
+        let library = |part| CycleFaultSite::Library {
+            part,
+            family: first,
+            instance: second,
+        };
+        let site = match site {
+            0 => CycleFaultSite::Scan {
+                pou: first,
+                statement: second,
+            },
+            1 => library(LibraryPart::Exchange),
+            2 => library(LibraryPart::Operation),
+            _ => return Err(malformed(section::CYCL, "unknown fault site")),
+        };
+        cycle.fault = Some(CycleFault { code, site });
     }
     if !at.at_end() {
         return Err(malformed(section::CYCL, "bytes follow the cycle's record"));
@@ -346,26 +421,38 @@ fn read_change(at: &mut Cursor<'_>) -> Result<Change, TraceError> {
         4..=6 => {
             let area = IoArea::from_code(data.u8()?).ok_or(bad(section, "unknown area"))?;
             let bit = bit(data.u8()?, section)?;
-            data.skip(2)?;
+            let components = data.u16()?;
             let offset = data.u32()?;
+            let bytes = if kind == 6 {
+                Vec::new()
+            } else {
+                data.bytes32()?
+            };
+            let size = if kind == 6 { data.u32()? } else { 0 };
+            let further = (0..components)
+                .map(|_| data.u32())
+                .collect::<Result<Vec<u32>, TraceError>>()?;
             match kind {
                 4 => ChangeKind::AddressWrite {
                     area,
                     bit,
                     offset,
-                    bytes: data.bytes32()?,
+                    further,
+                    bytes,
                 },
                 5 => ChangeKind::AddressForce {
                     area,
                     bit,
                     offset,
-                    bytes: data.bytes32()?,
+                    further,
+                    bytes,
                 },
                 _ => ChangeKind::AddressRelease {
                     area,
                     bit,
                     offset,
-                    size: data.u32()?,
+                    further,
+                    size,
                 },
             }
         }
@@ -461,6 +548,9 @@ const fn name(id: u32) -> &'static str {
         section::IMAGE_SYMBOLS => "ISYMBOLS",
         section::IMAGE_TYPES => "ITYPES",
         section::IMAGE_STRINGS => "ISTRINGS",
+        section::IMAGE_FAMILIES => "IFAMILIES",
+        section::IMAGE_KINDS => "IKINDS",
+        section::IMAGE_INSTANCES => "IINSTANCES",
         _ => "unknown",
     }
 }

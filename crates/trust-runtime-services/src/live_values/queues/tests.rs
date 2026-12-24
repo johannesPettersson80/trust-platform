@@ -678,3 +678,62 @@ fn a_queued_write_keeps_its_source_and_a_replacing_write_its_own() {
         ]
     );
 }
+
+/// Specification 10 §4.7 (checklist G889): a force that changes while a cycle runs counts from the next
+/// cycle on, where requests come while a cycle runs, and `last_force_ends_with_the_cycle` says when the
+/// cycle still holds what nobody forces any more, so that a set of parameters waits for its end. Worked by
+/// hand: `Speed` and `%QX0.0` are forced as the cycle starts; the release of the first leaves one, the
+/// release of the second none, and the next cycle has none either. A force that is set and released within
+/// one cycle was never the cycle's. Catches the parameters written beneath a force that the cycle holds,
+/// and a set that waits for ever.
+#[test]
+fn the_last_force_released_in_a_cycle_holds_until_its_end() {
+    let speed = ForcedVarTarget::Global("Speed".into());
+    let lamp = address("%QX0.0");
+    let mut queues = empty_queues();
+    let force = |queues: &mut LiveValueQueues| {
+        queues
+            .try_upsert_forced_var(speed.clone(), Value::Int(5))
+            .expect("the force is taken");
+    };
+    force(&mut queues);
+    queues
+        .try_upsert_forced_io(lamp.clone(), Value::Bool(true))
+        .expect("the force is taken");
+    queues.begin_cycle();
+    assert!(!queues.last_force_ends_with_the_cycle());
+    queues.clear_forced_vars(|target| *target == speed);
+    assert!(!queues.last_force_ends_with_the_cycle());
+    queues.release_io(&lamp);
+    assert!(queues.last_force_ends_with_the_cycle());
+    let (vars, io) = queues.cycle_forces();
+    assert_eq!((vars.len(), io.len()), (1, 1));
+
+    queues.begin_cycle();
+    assert!(!queues.last_force_ends_with_the_cycle());
+    force(&mut queues);
+    queues.clear_forced_vars(|target| *target == speed);
+    assert!(!queues.last_force_ends_with_the_cycle());
+    let (vars, io) = queues.cycle_forces();
+    assert_eq!((vars.len(), io.len()), (0, 0));
+}
+
+/// Specification 34 §4.3.1 with 10 §4.7: a chip takes its requests between two cycles, or while a debugger
+/// holds one, so a force counts for it at once, without a call at the start of a cycle and without a second
+/// copy of the forces in its memory. Catches a chip whose forces come one cycle late.
+#[test]
+fn a_force_counts_at_once_where_requests_come_between_two_cycles() {
+    let speed = ForcedVarTarget::Global("Speed".into());
+    let mut queues = empty_queues();
+    for value in [5, 8] {
+        queues
+            .try_upsert_forced_var(speed.clone(), Value::Int(value))
+            .expect("the force is taken");
+        let (vars, _) = queues.cycle_forces();
+        assert_eq!(vars.len(), 1);
+        assert_eq!(vars[0].value, Value::Int(value));
+    }
+    queues.clear_forced_vars(|target| *target == speed);
+    assert!(queues.cycle_forces().0.is_empty());
+    assert!(!queues.last_force_ends_with_the_cycle());
+}

@@ -488,8 +488,9 @@ that the runtime loads.
 - **What stays:** the Contracts section and its capability bits remain, so a program that needs the
   wall clock for `CURRENT_DT` is refused as it is today (specification 34 §5.1.1, specification 44
   §5.2).
-- **Where they are checked:** at an install, at boot, at a restart and at an online change
-  (specification 34 §5.1.1 admission step 5; specification 44 §10.2 step 5).
+- **Where they are checked:** at an install, at boot, at a restart that loads the program again and at
+  an online change (specification 34 §5.1.1 admission step 5; specification 44 §10.2 step 5). A
+  restart in place runs the program that was admitted, with the configuration it was loaded with.
 
 **RC-43. The checks.**
 - **The build** checks the needs against its target: a chip's file, the released runtime of a
@@ -542,21 +543,84 @@ network and sends nothing.
 from the linker's map: the flash and RAM of each component. A chip file gives a limit for each of
 its firmware's components, and CI refuses a firmware that passes one. A limit changes only in a
 reviewed pull request that says why.
+- **The parts of a report** are the components of RC-41 and these, for code that is no component's:
+  - `platform`: the chip's adapter, the firmware's start and its loop, and the libraries that drive
+    the chip;
+  - `network`: the chip's network with its manufacturer's radio code, until step 4 makes it `net`;
+  - `drivers`: the drivers of `io.toml` that are no board I/O, until step 7 moves the chips' into the
+    programs that use them;
+  - `shared`: the code of others that more than one part uses, such as Rust's library, the readers
+    of JSON and TOML, the checksums and the signatures;
+  - `unnamed`: the constants to which the compiler gives no name of their own, and the gaps between
+    the pieces;
+  - `memory`: the RAM that the firmware's layout sets aside, for the stack, the heap, the program and
+    its retained data, whether it is a section, the variable that is the heap, or a region that the
+    linker script names by its symbols alone. Specification 34 D.2 and D.6 hold its rules, so it has no
+    limit here.
+- **Whose a piece is.** The map names each piece of the firmware by its symbol. A piece belongs to
+  the part of the first crate in that name that is not Rust's own library, so a function that Rust's
+  library writes for a type of truST's counts for that type's part. A table beside the reader
+  assigns the crates and, within truST's, the modules. A module of truST that the table does not
+  assign fails the report: whoever adds code says which part it is.
+- **Flash and RAM.** Flash is what the image holds, RAM what a piece takes of the chip's RAM. Code
+  that runs in RAM and a variable's initial value lie in both and count in both.
+- **The limits** are `[firmware.sizes]` of the chip file (specification 34 Appendix H). Besides a
+  part that takes more than its limit, the build refuses one without limits, and limits of a part
+  that the firmware no longer has. It names all of them at once. A firmware built for a bench, with
+  its bench features, is reported and not held to them.
+- **Where the report is.** `xtask portability build-firmware` prints it and writes it into its
+  `build.json`, which CI keeps with the firmware.
 
-**RC-61. Every program's size by library.** The build reports an image's size by library and by
-driver. It refuses an image that does not fit its target's program slot, naming each one's share.
-CI reports these images, so a library's cost is seen on every change:
+**RC-61. Every program's size by library.** The build divides the bytes of its image among their
+owners, in `build/build.json` (specification 11 §6.8.1d) and in what `trust-runtime build` prints.
+The parts add up to the image's size:
+- **the project:** its Structured Text and its Rust crate;
+- **each library** by its name: its Structured Text and its Rust crate. A driver that is library code
+  (RC-31) is such a library;
+- **`trust`:** truST's standard functions and blocks, and the code that the build writes around the
+  program's own, such as its entry points;
+- **`crates`:** Rust's own library and the crates of others;
+- **`constants`:** the read-only data and the gaps between the functions, to which the compiler gives
+  no name of an owner;
+- **`starting_values`:** the values with which the program's variables start;
+- **`tables`:** what the image says of itself: the names and types of its variables, the places of its
+  statements, the texts of its sources when it holds them, and its signature.
+
+A function is the part of whoever wrote it: Structured Text goes by the file that declares it, Rust
+code by the first crate in its name that is not Rust's own. When the crates of two libraries, or of a
+library and the project, have one name in Rust, one line names both, such as `Comm and Radio`. The compiler may put a small function
+into its caller, and it counts for the caller then. So the exact cost of a library is the difference
+between two images. From step 3 on, CI reports these, and a library's cost is seen on every change:
 - a program without Comm;
 - a program with `Comm.Link` alone;
 - a program with a TCP client alone;
 - a program with SysSocket;
 - the examples.
 
+**A program that is too large.** A chip keeps the installed program, its image with its deployment
+record, in a program slot, whose size the chip file gives (specification 34 Appendix H). The build
+refuses a program that fits the slot of no chip of its target, with both sizes and the parts, the
+largest first. The device checks it again, as it checks the needs (RC-43). A computer has no slot.
+
 **RC-62. Where a module runs on a chip.** A module runs as specification 44 §10.3 says today: whole,
 in the program region, or from its slot when the region has no room for it. Splitting a module, its
 scan code in the region and its library code in the slot, is a separate decision. It would need its
 own specification of the separate code regions, the calls between them and online change, and the
 scans' times measured on the chip.
+
+**RC-64. What a program for a computer holds beside its code.** The programs that a release ships
+carry no more than they use:
+- **No symbol names.** The release profile strips them on Linux and macOS; a Windows program has them
+  in a file of its own, which is not shipped. A panic's message names its file and line without them;
+  only the function names of a backtrace need them, which `RUST_BACKTRACE` asks for.
+  Whoever needs those builds the release's tag with `CARGO_PROFILE_RELEASE_STRIP=none`.
+- **The web pages' scripts and style sheets compressed.** The build compresses each with gzip. The
+  web server sends it so, with `Content-Encoding: gzip`, to a client whose `Accept-Encoding` takes
+  gzip (RFC 9110 §12.5.3), and sends the text itself to one whose does not, or that sends no such
+  field. Fonts are compressed already.
+
+With both, 0.48.0's `trust-runtime` for 64-bit ARM Linux takes about 65 MB in place of 82 MB: its
+symbol names took 11.7 MB, and its scripts and style sheets take 1.7 MB in place of 6.7 MB.
 
 **RC-63. The starting point**, measured on 18 December 2026 from the ESP32-C6 linker maps:
 - on `main`'s firmware: the MQTT driver about 43 KB, the Modbus driver about 25 KB, the CAN driver
@@ -607,7 +671,8 @@ and that step, so that no specification contradicts this one until the step land
 - **44:** §5, §5.4 and §8.2, interface version 11 (step 2); §5.15 and §10.2 step 5, the needs
   (step 2, written).
 - **48:** RU-06, RU-41 to RU-44, RU-79 and RU-90 to RU-92, the libraries' crates, their sources and
-  their lock; RU-93 to RU-97, library code in Rust (step 2, written).
+  their lock; RU-93 to RU-97, library code in Rust (step 2, written), of which `stage` (RU-95) and the
+  test kernel (RU-97) come with step 3.
 - **49:**
   - the status's "The runtime" bullet, §2 item 2 and §10 items 1 and 2 (steps 3 and 4);
   - §14, SysSocket's mapping (step 3).

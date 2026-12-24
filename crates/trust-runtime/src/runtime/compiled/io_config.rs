@@ -29,6 +29,8 @@ struct PlannedDriver {
 
 /// An MQTT driver's configuration (specification 32 §5).
 struct PlannedMqtt {
+    /// Its place among the drivers of `io.toml`.
+    place: usize,
     /// Its parameters of `io.toml`, with its tag mappings, which an online change resolves again.
     configured: toml::Value,
     /// Its typed points, with the values that the variables of its tags can hold (§6).
@@ -42,7 +44,8 @@ impl CompiledRuntime {
     ///
     /// # Errors
     ///
-    /// The error of a tag mapping or a driver that does not build.
+    /// The error of a tag mapping or a driver that does not build, and that of a safe state which the
+    /// program's outputs cannot take (specification 34 STATE-02).
     pub fn add_io_config(&mut self, io: &IoConfig) -> Result<(), RuntimeError> {
         self.set_io_safe_state(io.safe_state.clone());
         let registry = IoDriverRegistry::default_registry();
@@ -64,7 +67,7 @@ impl CompiledRuntime {
                 None => self.add_io_driver(name, started),
             }
         }
-        Ok(())
+        self.reserve_safe_state()
     }
 
     /// The MQTT driver of `mqtt`, its worker started. An online change gives a driver with tag
@@ -74,6 +77,7 @@ impl CompiledRuntime {
         let driver = MqttIoDriver::from_typed(mqtt.typed)?;
         if maps {
             self.mqtt.push(MqttTagDriver {
+                place: mqtt.place,
                 params: mqtt.configured,
                 points: driver.points(),
             });
@@ -132,7 +136,7 @@ impl CompiledRuntime {
     fn plan_io_drivers(&mut self, io: &IoConfig) -> Result<Vec<PlannedDriver>, RuntimeError> {
         let mut planned = Vec::new();
         // Each driver's tags lie past those of the drivers before it (specification 32 §5).
-        let outputs = self.output_tags_start(&self.names());
+        let outputs = self.tags_start(&self.names(), IoArea::Output);
         let mut storage = TagStorage::past(
             self.driver_input_len().whole,
             self.driver_output_len().max(outputs),
@@ -151,8 +155,9 @@ impl CompiledRuntime {
                     &driver.params,
                     &mut storage,
                 )?;
-                self.link_mqtt_tags(&tags.links)?;
+                self.link_mqtt_tags(position, &tags.links)?;
                 let mqtt = PlannedMqtt {
+                    place: position,
                     configured: driver.params.clone(),
                     typed: tags.typed,
                 };

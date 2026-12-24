@@ -111,13 +111,24 @@ impl Failure {
     /// anything else the operating system's own reason.
     #[must_use]
     pub fn lost(error: &io::Error, host: &str, port: u16, doing: Doing, silence: Duration) -> Self {
+        Self::from_socket(&Self::socket_error(error, host, port, doing, silence))
+    }
+
+    /// The socket's cause, before the driver gives it its own number.
+    pub(super) fn socket_error(
+        error: &io::Error,
+        host: &str,
+        port: u16,
+        doing: Doing,
+        silence: Duration,
+    ) -> SocketFailure {
         if error.kind() == io::ErrorKind::TimedOut
             || (cfg!(windows) && error.raw_os_error() == Some(KEEP_ALIVE_RESET))
         {
-            return Self::from_socket(&with_code(
+            return with_code(
                 SocketFailure::peer_silent(host, port, silence.as_secs()),
                 error,
-            ));
+            );
         }
         let failure = match error.kind() {
             io::ErrorKind::ConnectionReset
@@ -133,7 +144,7 @@ impl Failure {
                 SocketFailure::other(&format!("{what} {}", peer(host, port)), &reason(error))
             }
         };
-        Self::from_socket(&with_code(failure, error))
+        with_code(failure, error)
     }
 
     /// The CPU closed the connection: the end of the stream came while the runtime waited for a

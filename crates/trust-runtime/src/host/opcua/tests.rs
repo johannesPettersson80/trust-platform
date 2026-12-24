@@ -4,8 +4,55 @@ use crate::value::{EnumValue, Value};
 use smol_str::SmolStr;
 
 mod client_contracts;
+#[cfg(feature = "opcua-wire")]
+mod one_byte_nodes;
+mod read_and_written;
+#[cfg(feature = "opcua-wire")]
+mod refused_nodes;
 mod subscription_freshness;
 mod worker_integrity;
+
+/// Specification 11, OPC UA client points: a value of one byte keeps its type in both directions. A
+/// client that reads it as a 16-bit integer marks every such point faulted, and one that writes it
+/// so is refused by the server, as controllers with `BYTE` and `SINT` variables showed.
+#[test]
+fn a_client_reads_and_writes_values_of_one_byte() {
+    for (data_type, sent, value) in [
+        (
+            OpcUaDataType::SByte,
+            OpcUaVariant::SByte(-128),
+            Value::SInt(-128),
+        ),
+        (
+            OpcUaDataType::Byte,
+            OpcUaVariant::Byte(255),
+            Value::USInt(255),
+        ),
+    ] {
+        assert_eq!(
+            value_from_opcua_variant(data_type, sent.clone()).expect("the node's own type"),
+            value
+        );
+        assert_eq!(
+            map_point_value(data_type, &value),
+            Some(OpcUaValue {
+                data_type,
+                value: sent,
+            })
+        );
+    }
+    // A project that names the next wider type reads the node too.
+    assert_eq!(
+        value_from_opcua_variant(OpcUaDataType::Int16, OpcUaVariant::SByte(-128)).expect("INT"),
+        Value::Int(-128)
+    );
+    assert_eq!(
+        value_from_opcua_variant(OpcUaDataType::UInt16, OpcUaVariant::Byte(255)).expect("UINT"),
+        Value::UInt(255)
+    );
+    // The sign would get lost.
+    assert!(value_from_opcua_variant(OpcUaDataType::UInt16, OpcUaVariant::SByte(-1)).is_err());
+}
 
 #[test]
 fn maps_scalar_numeric_and_string_types() {
@@ -435,7 +482,11 @@ fn persistent_worker_rejected_write_marks_point_without_reconnecting() {
     let (mut bridge, mut worker) =
         OpcUaClientBridge::with_transport(connection, transport, bindings).expect("bridge");
 
+    bridge.program_started(&mut storage);
     worker.tick(0).expect("connect");
+    bridge
+        .apply_inputs_compiled(&mut storage, 11)
+        .expect("the scan begins");
     write_global(&mut storage, "line1_setpoint", Value::Real(31.0));
     bridge
         .capture_outputs_compiled(&mut storage, 12)
@@ -731,6 +782,13 @@ struct MockOpcUaClientTransport {
     disconnect_count: usize,
     write_batches: Vec<Vec<(SmolStr, Value)>>,
     write_error: Option<OpcUaClientBridgeError>,
+    #[cfg(feature = "opcua-wire")]
+    write_status: Option<::opcua::types::StatusCode>,
+    /// The variable of the point whose values the server refuses.
+    refused: Option<&'static str>,
+    unmonitored: std::collections::BTreeMap<SmolStr, String>,
+    /// How often the server samples its nodes.
+    sampling_interval_ms: u64,
     sink: Option<OpcUaClientEventSink>,
 }
 
@@ -770,6 +828,7 @@ impl MockOpcUaClientTransport {
                 status: Some(::opcua::client::prelude::StatusCode::Good),
                 ..Default::default()
             },
+            opcua_client_now_ms(),
         );
         assert!(sink.publish_sample(sample));
     }
@@ -811,10 +870,14 @@ impl OpcUaClientTransport for MockOpcUaClientTransport {
         Ok(())
     }
 
+    fn take_subscription_refusals(&mut self) -> std::collections::BTreeMap<SmolStr, String> {
+        std::mem::take(&mut self.unmonitored)
+    }
+
     fn write_values(
         &mut self,
         values: &[(OpcUaClientPointConfig, Value)],
-    ) -> Result<(), OpcUaClientBridgeError> {
+    ) -> Result<OpcUaWriteAnswers, OpcUaClientBridgeError> {
         if let Some(error) = self.write_error.clone() {
             return Err(error);
         }
@@ -824,7 +887,23 @@ impl OpcUaClientTransport for MockOpcUaClientTransport {
                 .map(|(point, value)| (point.var.clone(), value.clone()))
                 .collect(),
         );
-        Ok(())
+        #[cfg(feature = "opcua-wire")]
+        if let Some(status) = self.write_status {
+            return opcua_write_answers(values, &vec![status; values.len()]);
+        }
+        let answers = values.iter().map(|(point, _)| {
+            if self.refused != Some(point.var.as_str()) {
+                return Ok(());
+            }
+            let node = &point.node_id;
+            let why = format!("OPC UA node '{node}' write returned BadUserAccessDenied");
+            Err(OpcUaClientBridgeError::validation(why))
+        });
+        Ok(answers.collect())
+    }
+
+    fn sampling_interval_ms(&self) -> u64 {
+        self.sampling_interval_ms
     }
 
     fn recover_after_disconnect(
@@ -903,6 +982,8 @@ fn opcua_bindings(
             OpcUaClientBinding {
                 point: point.clone(),
                 target: crate::runtime::BoundGlobal(point.var.clone()),
+                shape: trust_runtime_core::native::memory::TypeShape::Other,
+                enumeration: None,
             }
         })
         .collect()

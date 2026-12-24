@@ -11,7 +11,7 @@ use smol_str::SmolStr;
 use trust_runtime_core::error::RuntimeError;
 use trust_runtime_core::scheduler::ResourceState;
 use trust_runtime_core::value::Duration;
-use trust_runtime_core::watchdog::{FaultPolicy, WatchdogAction, WatchdogPolicy};
+use trust_runtime_core::watchdog::{FaultAction, FaultDecision, FaultPolicy, WatchdogPolicy};
 
 /// Automatic restarts in a row before the fault escalates to `RestartLimitExceeded`.
 pub const AUTOMATIC_RESTART_MAX_ATTEMPTS: u32 = 3;
@@ -73,73 +73,61 @@ pub fn automatic_restart_backoff(cycle_interval: Duration, attempt: u32) -> Dura
     )
 }
 
-/// What follows a scan cycle that returned an error.
+/// The fault of a cycle that ended with an error, as the resource latches it, and what follows it.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub enum CycleErrorAction {
-    /// Try an automatic warm restart for this reason; when the budget is spent or the restart
-    /// fails, the resource faults and waits for recovery.
-    Restart(RuntimeError),
-    /// Record this watchdog fault through the watchdog's fault action, then halt.
-    WatchdogHalt(RuntimeError),
-    /// Halt with this fault.
-    Halt(RuntimeError),
+pub struct JudgedFault {
+    /// The error to latch and to report.
+    pub error: RuntimeError,
+    /// What becomes of the outputs, and with [`FaultAction::Restart`] an automatic warm restart; when
+    /// the budget is spent or the restart fails, the resource faults and waits for recovery.
+    pub decision: FaultDecision,
 }
 
-/// What follows a cycle that returned `error`.
+impl JudgedFault {
+    /// Whether an automatic restart follows. The fault then left the outputs as they were.
+    #[must_use]
+    pub fn restarts(&self) -> bool {
+        self.decision.action == FaultAction::Restart
+    }
+}
+
+/// Judges the `error` that ended a cycle, once, before an output is made safe (specification 11 §6.6).
 ///
-/// With the watchdog enabled, a timeout or an execution limit follows the watchdog action: a
-/// limit keeps its own error, a timeout becomes `WatchdogTimeout`. Any other error follows the
-/// fault policy's automatic restart, never for a contained panic, and otherwise halts.
+/// With the watchdog enabled, a timeout or an execution limit follows the watchdog's action alone,
+/// whatever the fault policy is: a limit keeps its own error, a timeout becomes `WatchdogTimeout`. Any
+/// other error follows the fault policy, a contained panic without its automatic restart.
 #[must_use]
-pub fn cycle_error_action(
+pub fn judge_fault(
     watchdog: WatchdogPolicy,
     fault_policy: FaultPolicy,
     error: RuntimeError,
-) -> CycleErrorAction {
-    if watchdog.enabled
-        && matches!(
-            error,
-            RuntimeError::WatchdogTimeout
-                | RuntimeError::ExecutionTimeout
-                | RuntimeError::ExecutionLimit { .. }
-        )
-    {
-        let watchdog_error = match error {
-            RuntimeError::ExecutionLimit { .. } => error,
-            _ => RuntimeError::WatchdogTimeout,
+) -> JudgedFault {
+    let expired = matches!(
+        error,
+        RuntimeError::WatchdogTimeout | RuntimeError::ExecutionTimeout
+    );
+    if watchdog.enabled && (expired || matches!(error, RuntimeError::ExecutionLimit { .. })) {
+        return JudgedFault {
+            error: if expired {
+                RuntimeError::WatchdogTimeout
+            } else {
+                error
+            },
+            decision: FaultDecision::from_watchdog(watchdog.action),
         };
-        if matches!(watchdog.action, WatchdogAction::Restart) {
-            return CycleErrorAction::Restart(watchdog_error);
-        }
-        return CycleErrorAction::WatchdogHalt(watchdog_error);
     }
-    if matches!(fault_policy, FaultPolicy::Restart)
-        && !matches!(error, RuntimeError::ResourcePanic(_))
-    {
-        return CycleErrorAction::Restart(error);
-    }
-    CycleErrorAction::Halt(error)
+    let decision = FaultDecision::from_fault_policy(fault_policy);
+    let decision = match error {
+        RuntimeError::ResourcePanic(_) => decision.without_restart(),
+        _ => decision,
+    };
+    JudgedFault { error, decision }
 }
 
-/// What follows a cycle that returned but overran its active-execution budget.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum OverrunAction {
-    /// Try an automatic warm restart for `WatchdogTimeout`.
-    Restart,
-    /// Record the watchdog timeout and halt.
-    Halt,
-}
-
-/// The watchdog action for a cycle that was active for `active_elapsed`, or `None` when the
-/// watchdog is disabled or the cycle stayed within its timeout.
+/// Whether a cycle that returned after it was active for `active_elapsed` overran the timeout of an
+/// enabled watchdog: it then faults with `WatchdogTimeout`, as [`judge_fault`] judges it.
 #[must_use]
-pub fn watchdog_overrun_action(
-    watchdog: WatchdogPolicy,
-    active_elapsed: core::time::Duration,
-) -> Option<OverrunAction> {
-    if !watchdog.enabled {
-        return None;
-    }
+pub fn watchdog_overrun(watchdog: WatchdogPolicy, active_elapsed: core::time::Duration) -> bool {
     // The nanoseconds in 64 bits, saturating beyond `i64` as the 128-bit count did: a chip
     // multiplies 128 bits in software at every scan (checklist P1-6).
     let elapsed = active_elapsed
@@ -148,14 +136,7 @@ pub fn watchdog_overrun_action(
         .and_then(|nanos| nanos.checked_add(u64::from(active_elapsed.subsec_nanos())))
         .and_then(|nanos| i64::try_from(nanos).ok())
         .unwrap_or(i64::MAX);
-    if elapsed <= watchdog.timeout.as_nanos() {
-        return None;
-    }
-    if matches!(watchdog.action, WatchdogAction::Restart) {
-        Some(OverrunAction::Restart)
-    } else {
-        Some(OverrunAction::Halt)
-    }
+    watchdog.enabled && elapsed > watchdog.timeout.as_nanos()
 }
 
 /// The state a stop request leaves after the safe state and the retain save both ran: `Stopped`,

@@ -116,9 +116,26 @@ The Comm library (`libraries/comm`) holds the block:
    change).
 6. **Switching a link off** (decided on 3 October 2026 while the user was away, approved by the user on 3 October 2026): while
    any block naming an `io.toml` driver's link has `Enable` FALSE, the runtime neither reads nor
-   writes that driver, from the next scan on: the program keeps the last input values, the device
-   the last outputs. The link reads `Disabled` and raises no alarm. ADS and OPC UA client
-   connections are switched in their configuration; `Enable` does not reach them.
+   writes that driver from the next scan on, except for the one read that `Test` requests (item 7).
+   The program keeps the last input values, the device the last outputs. The link reads
+   `Disabled` and raises no alarm. ADS and OPC UA client connections are switched in their
+   configuration; `Enable` does not reach them.
+   The switch counts as a scan starts, before the drivers read their inputs: the first scan of a link
+   that is off skips the driver's normal exchange, and the first scan of a link that is on again
+   reads the device's inputs before the program runs and its outputs go out. (Until 23 December 2026 it
+   counted after the inputs, so that the first scan of a link that was on again wrote outputs that the
+   program had worked out from the old inputs.)
+   A stop or a fault still gives the device its safe state (specification 11 §6.6): the outputs that
+   the driver took last, with the values of `[[io.safe_state]]` over them. An output that the safe
+   state does not name keeps the level that the device has, whatever the program gave it while the link
+   was off; one that the driver never took is FALSE, or 0. `identify` leaves the device alone
+   (specification 11, "Identify"). (Until 23 December 2026, checklist G888, the device got the program's
+   present outputs then: a program that had started a pump behind a link that was off started it at the
+   stop.)
+   The outputs that the driver took last count for each driver on its own, until the driver has taken
+   the outputs of a whole cycle again: also in a cycle that fails after the link is on again, and after
+   an online change, which gives an output of another type the driver's value converted
+   (specification 32 §5).
 7. **Testing a link:** on a rising edge of `Test`, the runtime reads the driver once into a spare
    image, which the process image does not take, and writes the outcome to `TestResult`. A
    client connection is not tested this way, nor is a TCP or UDP block (specification 49 §9);

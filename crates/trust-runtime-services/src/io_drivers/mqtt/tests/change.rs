@@ -175,10 +175,8 @@ fn a_changed_programs_points_take_over_in_the_running_session() {
     assert_eq!(image, [22, 0, 0, 0, 0x55, 0x55]);
 }
 
-/// Under `fault`, the reason of a message that did not convert outlives a change of the program that
-/// leaves its point as it is, wherever the point lies, and ends with a change of what the point accepts:
-/// the count 7 was out of 0 to 5, and is no fault of a program that takes 0 to 10. Catches an unrelated
-/// change that hides a fault, and a reason that speaks of a range which the program no longer has.
+/// Changing the range cannot make the refused 7 a new message. Only a later 7 converts under
+/// the new limits. Removing the point must remove its next fault too (specification 32 §8).
 #[test]
 fn the_reason_of_a_refused_message_stands_while_its_point_does() {
     let mut exchange = exchange_of(COUNT_AND_TEMPERATURE);
@@ -200,9 +198,26 @@ fn the_reason_of_a_refused_message_stands_while_its_point_does() {
     assert_eq!(exchange.read_inputs(5, &mut image), refused);
 
     points[0].accepted = range(0, 10);
-    exchange.change_points(points, Vec::new());
-    assert_eq!(exchange.read_inputs(7, &mut image), Ok(()));
+    exchange.change_points(points.clone(), Vec::new());
+    assert_eq!(exchange.read_inputs(7, &mut image), refused);
     assert_eq!(image, [0x55; 6]);
+    deliver(&mut exchange, 8, &[("line/count", b"7")]);
+    assert_eq!(exchange.read_inputs(9, &mut image), Ok(()));
+    assert_eq!(image, [0x55, 0x55, 0x55, 0x55, 7, 0]);
+    assert_eq!(exchange.health(), IoDriverHealth::Ok);
+
+    deliver(&mut exchange, 10, &[("line/temp", b"11")]);
+    points[1].accepted = range(0, 10);
+    exchange.change_points(points.clone(), Vec::new());
+    assert_eq!(
+        exchange.read_inputs(11, &mut image),
+        Err(RuntimeError::IoDriver(
+            r#"mqtt value 11 is outside the variable's range 0..10; topic "line/temp""#.into()
+        ))
+    );
+    points.pop();
+    exchange.change_points(points, Vec::new());
+    assert_eq!(exchange.read_inputs(12, &mut image), Ok(()));
     assert_eq!(exchange.health(), IoDriverHealth::Ok);
 }
 

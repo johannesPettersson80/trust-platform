@@ -55,22 +55,16 @@ fn write(root: &std::path::Path, path: &str, text: &str) {
     std::fs::write(path, text).expect("the file");
 }
 
-#[test]
-fn an_isolated_run_builds_the_projects_rust_crate() {
-    // E8.2 and E8.3: the run of a project with a Rust crate is built with the crate's files of its
-    // snapshot, the crate's path dependency `helper` among them, and the generated declarations
-    // that the build checks against the crate where they lie in the project. Main's task runs one
-    // interval after the start, and its call of the Rust function PLUS_ONE(41) gives 42. Catches a
-    // run built from the Structured Text alone, which knows no PLUS_ONE, and one whose copy lacks
-    // the path crate or the declarations.
+fn project() -> std::path::PathBuf {
     let root = trust_test_support::unique_temp_path("isolated-rust-project");
     write(
         &root,
         "rust/Cargo.toml",
         &format!(
             "[package]\nname = \"rules\"\nversion = \"0.1.0\"\nedition = \"2024\"\n\n\
-             [dependencies]\ntrust-plc = \"={}\"\nhelper = {{ path = \"helper\" }}\n",
-            env!("CARGO_PKG_VERSION")
+             [dependencies]\ntrust-plc = \"={}\"\nhelper = {{ path = {:?} }}\n",
+            env!("CARGO_PKG_VERSION"),
+            root.join("rust/helper")
         ),
     );
     write(&root, "rust/src/lib.rs", CRATE);
@@ -82,12 +76,14 @@ fn an_isolated_run_builds_the_projects_rust_crate() {
     write(&root, "rust/helper/src/lib.rs", HELPER);
     write(&root, "src/main.st", PROGRAM);
     crate::native::rust_pous::write_declarations(&root).expect("the declarations are written");
-    let toolchain =
-        Toolchain::find().expect("TRUST_TOOLCHAIN names the toolchain of specification 44 §4.6");
-    if toolchain.cargo.is_none() || toolchain.sdk.is_none() {
-        return;
-    }
-    let layout = crate::native::rust_pous::layout(&root).expect("the layout");
+    root
+}
+
+/// The project at `root` as a request takes it: a running program has the folder and its sources where they
+/// lie, however the project was opened.
+fn snapshot(root: &std::path::Path) -> (Snapshot, Vec<SourceFile>, BuildSetting) {
+    let root = &root.canonicalize().expect("the project's folder");
+    let layout = crate::native::rust_pous::layout(root).expect("the layout");
     let sources: Vec<Source> = ["src/main.st".to_string(), layout.declarations]
         .iter()
         .map(|path| Source {
@@ -95,6 +91,7 @@ fn an_isolated_run_builds_the_projects_rust_crate() {
             text: std::fs::read_to_string(root.join(path)).expect("the source"),
         })
         .collect();
+    let (project_in_workspace, crate_files) = crate_files::read(root).expect("the crate's files");
     let snapshot = Snapshot {
         project_revision: String::new(),
         project_identity: root.to_string_lossy().into_owned(),
@@ -103,7 +100,9 @@ fn an_isolated_run_builds_the_projects_rust_crate() {
         process_inputs: Vec::new(),
         process_inputs_revision: String::new(),
         conversion_profile: String::new(),
-        crate_files: crate_files::read(&root).expect("the crate's files"),
+        crate_files,
+        project_in_workspace,
+        crates_in_place: Vec::new(),
     };
     let files: Vec<SourceFile> = sources
         .iter()
@@ -113,6 +112,72 @@ fn an_isolated_run_builds_the_projects_rust_crate() {
         toolchain: None,
         temporary_folder: Some(trust_test_support::unique_temp_path("isolated-rust-work")),
     };
+    (snapshot, files, build)
+}
+
+fn builds_crates() -> bool {
+    let toolchain =
+        Toolchain::find().expect("TRUST_TOOLCHAIN names the toolchain of specification 44 §4.6");
+    toolchain.cargo.is_some() && toolchain.sdk.is_some()
+}
+
+#[test]
+fn a_run_checks_the_copied_code_against_the_copied_measurements() {
+    // E8.2 and RU-48 use the measurements and code at the request. Neither a later edit nor
+    // rebasing the helper's absolute path may invalidate a current measurement in the copy.
+    use crate::native::rust_pous::measured;
+    use crate::native::{triple, Target};
+
+    if !builds_crates() {
+        return;
+    }
+    let root = project();
+    let target = triple(Target::this_cpu().expect("the host"));
+    let settings = "[timing]\nprofile = 'production'\n";
+    write(&root, "trust.toml", settings);
+    write(
+        &root,
+        ".cargo/config.toml",
+        "# original\n[build]\njobs = 1\n",
+    );
+    let record = measured::Measured {
+        pou: "PLUS_ONE".into(),
+        longest_ns: 500,
+        code: measured::code(&root, target).expect("the measurement"),
+        device: "computer".into(),
+    };
+    measured::write(&root, target, &[record]).expect("the record");
+    let (current, files, build) = snapshot(&root);
+    write(&root, "rust/helper/src/lib.rs", &format!("{HELPER}\n"));
+    let (stale, _, _) = snapshot(&root);
+    write(&root, "rust/helper/src/lib.rs", HELPER);
+    let Err(error) = IsolatedProgram::compile(&files, &stale, Dialect::Iec, &build) else {
+        panic!("the copied code is newer than its measurement");
+    };
+    assert!(
+        error.contains("PLUS_ONE (measured on an older image)"),
+        "{error}"
+    );
+    write(&root, "trust.toml", settings);
+    write(&root, "rust/helper/src/lib.rs", &format!("{HELPER}\n"));
+    IsolatedProgram::compile(&files, &current, Dialect::Iec, &build)
+        .unwrap_or_else(|error| panic!("the measured copy still builds: {error}"));
+}
+
+#[test]
+fn an_isolated_run_builds_the_projects_rust_crate() {
+    // E8.2 and E8.3 require the copied helper even for an absolute path. Building the live
+    // helper after the edit would give 43 instead of PLUS_ONE(41) = 42 at the first interval.
+    if !builds_crates() {
+        return;
+    }
+    let root = project();
+    let (snapshot, files, build) = snapshot(&root);
+    write(
+        &root,
+        "rust/helper/src/lib.rs",
+        &HELPER.replace("wrapping_add(1)", "wrapping_add(2)"),
+    );
     let mut program = IsolatedProgram::compile(&files, &snapshot, Dialect::Iec, &build)
         .unwrap_or_else(|error| panic!("the crate's project builds isolated: {error}"));
     for ms in [0, 10] {

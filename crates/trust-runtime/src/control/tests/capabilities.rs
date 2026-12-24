@@ -13,7 +13,8 @@ fn capabilities_answers_the_hosted_descriptor() {
     // computer of those CPUs that does not offer program images, or still offers bytecode; a
     // maximum left from the bytecode engine or a missing wall-clock capability; an unbounded limit
     // written as a number; a last reset, firmware slots or a network reported on a computer; and a
-    // reply that leaves a member out, which a client reading the one shape of every runtime needs.
+    // reply that leaves a member out, which a client reading the one shape of every runtime needs. The
+    // components are those of the test below.
     let state = control_test_state(
         r#"
 PROGRAM Main
@@ -39,6 +40,7 @@ END_PROGRAM
             "numeric_contracts": ["1"],
             "timing_evidence": "unqualified",
             "capabilities": ["wall_clock"],
+            "components": components(),
             "maxima": {
                 "max_artifact_bytes": null,
                 "max_preparation_bytes": null,
@@ -63,4 +65,42 @@ END_PROGRAM
         })),
         "a computer answers the hosted descriptor with no last reset"
     );
+}
+
+/// Specification 34 Appendix H.3 and specification 52 RC-41, RC-43 and RC-44: the components that a
+/// computer's runtime reports, by their names in order, each at version 1. A computer holds every
+/// component that has landed, `analog`, `counter` and `pwm` on Linux alone, since their drivers use its
+/// device files, and `openot` on Linux and macOS, whose programs share a memory; the OPC UA server and the ADS server are in a runtime that was built with them; and
+/// the five system families (`net`, `serial`, `can`, `ethernet-frames`, `opcua-stack`) join with the
+/// steps that bring them. Every reply to `capabilities` holds this list: a runtime that claimed a
+/// system family too early would take a program whose library code it cannot run.
+fn components() -> serde_json::Value {
+    let linux = cfg!(target_os = "linux");
+    let held = [
+        ("access", true),
+        ("ads-server", cfg!(feature = "ads-server")),
+        ("analog", linux),
+        ("cloud", true),
+        ("control", true),
+        ("counter", linux),
+        ("debug", true),
+        ("deploy", true),
+        ("discovery", true),
+        ("engine", true),
+        ("gpio", true),
+        ("identify", true),
+        ("live-values", true),
+        ("mesh", true),
+        ("observability", true),
+        ("opcua-server", cfg!(feature = "opcua-wire")),
+        ("openot", cfg!(unix)),
+        ("pwm", linux),
+        ("simulation", true),
+        ("traces", true),
+        ("web-hmi", true),
+    ];
+    let named = held.iter().filter(|(_, held)| *held);
+    named
+        .map(|(name, _)| json!({"name": name, "version": 1}))
+        .collect()
 }

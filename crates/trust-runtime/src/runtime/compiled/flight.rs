@@ -123,12 +123,16 @@ impl CompiledRuntime {
     /// After a scan: the start state of a recording that took over at the scan's end, the memory
     /// and the forces as the scan left them, taken before any change between the scans; then the
     /// fault's trace when the scan faulted the flight recorder.
-    pub(super) fn after_scan_flight(&mut self) {
+    pub(super) fn after_scan_flight(&mut self, failed: bool) {
         let Some(session) = &mut self.flight else {
             return;
         };
         if session.rearm_pending {
-            self.arm_flight();
+            session.rearm_pending = false;
+            session.recorder.restart_after_hold(failed, utc_ms());
+            if failed && let Some(settings) = &self.flight_settings {
+                lock(&settings.traces).clear_fault();
+            }
             return;
         }
         if session.handover_pending {
@@ -136,11 +140,7 @@ impl CompiledRuntime {
             session.recorder.began(utc_ms());
             let program = self.cycle.program();
             let recorder = session.recorder.recorder();
-            for id in 1..=6 {
-                if let Some(area) = recorder.start_area(id) {
-                    program.read_area_bytes(id, 0, area);
-                }
-            }
+            recorder.start_memory(program);
             if let Some(debug) = &self.debug {
                 debug.with_forces(&mut |vars, io| {
                     recorder.start_forces(ChangeSource::ControlLink, vars, io, program);

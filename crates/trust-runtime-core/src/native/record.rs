@@ -12,9 +12,9 @@ use super::image::{
     BACKGROUND_PRIORITY, NONE,
 };
 use crate::deployment::{
-    sha256, ApplicationIdentity, Capabilities, Configuration, Contracts, DeploymentRecord,
-    NumericContract, ProcessImageSummary, ProgramVersion, RequestedLimits, RustCrate,
-    SchedulingProfile, TaskSummary, TimingEvidence,
+    sha256, AdmissionRefusal, ApplicationIdentity, Capabilities, Configuration, Contracts,
+    DeploymentRecord, NumericContract, ProcessImageSummary, ProgramVersion, RequestedLimits,
+    RustCrate, SchedulingProfile, TaskSummary, TimingEvidence,
 };
 use crate::error::RuntimeError;
 
@@ -32,8 +32,9 @@ impl DeploymentRecord {
     /// `FLAG_WALL_CLOCK`), the platform wall clock; it requests no preparation limit, since an
     /// image is not prepared; it calls no built-in import, since the program library is linked into
     /// the module; its crates are those of the image's crate table, in its order, none for an image
-    /// without one (specification 44 §5.12); and its configuration section is empty for the caller
-    /// to fill.
+    /// without one (specification 44 §5.12); its needs are those of the image's `NEEDS`, none for an
+    /// image without library code (§5.15); and its configuration section is empty for the caller to
+    /// fill.
     ///
     /// # Errors
     ///
@@ -98,7 +99,29 @@ impl DeploymentRecord {
             imports: Vec::new(),
             configuration: Configuration::default(),
             crates: crates(&parsed).map_err(invalid)?,
+            needs: parsed.needs().collect(),
         })
+    }
+
+    /// Checks the record against `image`, the program that it came with (specification 44 §10.2, step
+    /// 5): it lists exactly the system families that the image needs, at the same versions, and it
+    /// requires the wall clock exactly when the image reads it. So neither can say less than the other
+    /// about what the program needs of the runtime.
+    ///
+    /// # Errors
+    ///
+    /// [`AdmissionRefusal::OtherNeeds`] or [`AdmissionRefusal::OtherClock`].
+    pub fn agrees_with(&self, image: &Image<'_>) -> Result<(), AdmissionRefusal> {
+        if !image.needs().eq(self.needs.iter().copied()) {
+            return Err(AdmissionRefusal::OtherNeeds);
+        }
+        let requires_clock = Capabilities::WALL_CLOCK
+            .missing_from(self.contracts.capabilities)
+            .is_empty();
+        if requires_clock != image.header().reads_wall_clock() {
+            return Err(AdmissionRefusal::OtherClock);
+        }
+        Ok(())
     }
 }
 

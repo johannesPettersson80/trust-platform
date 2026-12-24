@@ -72,7 +72,7 @@ fn build_test_image(
     toolchain: &trust_runtime::native::Toolchain,
 ) -> anyhow::Result<trust_runtime::native::Build> {
     use trust_runtime::harness::SourceFile;
-    use trust_runtime::native::{build_project_with_language, language_profile, debug_hooks, Options};
+    use trust_runtime::native::{build_project_for_tests, debug_hooks, language_profile, Options};
 
     let hooks = debug_hooks(project_root)?;
     // A `vendor_profile` that names no language rules refuses the run before anything builds.
@@ -105,7 +105,7 @@ fn build_test_image(
         .collect();
     let work = work_folder("test", project_root);
     // With the project's Rust crate when it declares Rust POUs (specification 48 RU-57).
-    let built = build_project_with_language(
+    let built = build_project_for_tests(
         project_root,
         &sources,
         &programs,

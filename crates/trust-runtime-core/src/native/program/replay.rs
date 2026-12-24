@@ -1,11 +1,30 @@
 //! A replay's scan (specification 48 RU-60): the tasks a recorded cycle ran, at the times it ran
 //! them, not the tasks due at the scan's time.
 
+use alloc::vec::Vec;
+
 use super::{ModuleCode, NativeProgram, ScanHooks};
 use crate::error::RuntimeError;
+use crate::native::change::{carry, CarriedValueEvent};
+use crate::native::memory::ProgramMemory;
 use crate::value::Duration;
 
 impl<C: ModuleCode> NativeProgram<'_, C> {
+    /// Carries a trace's start into a changed build. The first sample must see the converted
+    /// marker variables at their new addresses (specification 44 §12.2, specification 48 RU-60).
+    ///
+    /// # Errors
+    ///
+    /// The error of the copy plan or of a marker that its address cannot hold.
+    pub fn carry_replay_start(
+        &mut self,
+        recorded: &dyn ProgramMemory,
+    ) -> Result<Vec<CarriedValueEvent>, RuntimeError> {
+        let events = carry(recorded, self)?;
+        self.publish_markers()?;
+        Ok(events)
+    }
+
     /// Runs one scan of a replay (specification 48 RU-60): the inputs sampled, then exactly the
     /// task activations of a recorded cycle, in their order, each at the logical time it ran at
     /// (`TIME()`, specification 44 §8.2), and the outputs published. The tasks due at those times

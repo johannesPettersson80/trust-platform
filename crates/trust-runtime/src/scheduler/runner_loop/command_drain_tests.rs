@@ -51,7 +51,15 @@ fn a_boundary_serves_only_the_commands_queued_when_it_begins() {
     };
     started.wait();
     let state = Arc::new(Mutex::new(ResourceState::Running));
-    drain_commands(&mut runner, &state, &mut false);
+    let last_error = Arc::new(Mutex::new(None));
+    let supervision = supervisor::ScanSupervision::new(state.clone(), last_error.clone());
+    let shared = LoopShared {
+        stop: &AtomicBool::new(false),
+        state: &state,
+        last_error: &last_error,
+        supervision: &Arc::new(supervision),
+    };
+    drain_commands(&mut runner, &shared, &mut false);
     ended.store(true, Ordering::Release);
     client.join().expect("the client ends");
     assert_eq!(
@@ -63,5 +71,46 @@ fn a_boundary_serves_only_the_commands_queued_when_it_begins() {
         later_answers.try_iter().count(),
         0,
         "a command queued while the boundary serves waits for the next boundary"
+    );
+}
+
+// Specification 11 §6.9. Catches a pause that `resume` finds in neither place, the queue or the state,
+// and one that waits for good once it was taken, so that every debug-mode resume asks the scheduler.
+#[test]
+fn a_pause_waits_until_a_boundary_shows_it_in_the_state() {
+    let clock = StdClock::new();
+    let (control, commands) =
+        ResourceControl::stub_with_state(clock.clone(), ResourceState::Running, None);
+    let interval = Duration::from_millis(10);
+    let mut runner = ResourceRunner::new(crate::runtime::empty_runtime(), clock, interval);
+    runner.command_rx = Some(commands);
+    let shared = LoopShared {
+        stop: &control.stop,
+        state: &control.state,
+        last_error: &control.last_error,
+        supervision: &control.supervision,
+    };
+    let mut paused = false;
+    assert!(!control.pause_waits());
+
+    control.pause().expect("the queue takes the pause");
+    assert_eq!(
+        (control.pause_waits(), control.state()),
+        (true, ResourceState::Running)
+    );
+    drain_commands(&mut runner, &shared, &mut paused);
+    assert_eq!(
+        (control.pause_waits(), control.state()),
+        (false, ResourceState::Paused)
+    );
+
+    // A pause that a resume follows in one boundary leaves the program running, and nothing waits.
+    control.pause().expect("the queue takes the pause");
+    control.resume().expect("the queue takes the resume");
+    assert!(control.pause_waits());
+    drain_commands(&mut runner, &shared, &mut paused);
+    assert_eq!(
+        (control.pause_waits(), control.state()),
+        (false, ResourceState::Running)
     );
 }

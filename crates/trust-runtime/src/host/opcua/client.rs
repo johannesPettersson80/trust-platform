@@ -550,7 +550,7 @@ pub fn write_opcua_client_point_values(
     let write_values = values
         .iter()
         .map(|(point, value)| {
-            let mapped = map_iec_value(value).ok_or_else(|| {
+            let mapped = map_point_value(point.data_type, value).ok_or_else(|| {
                 RuntimeError::ControlError(
                     format!(
                         "OPC UA point '{}' has unsupported value {value:?}",
@@ -592,11 +592,8 @@ pub fn write_opcua_client_point_values(
     session.read().disconnect();
     validate_opcua_result_cardinality("write", values.len(), statuses.len())?;
     for (point, status) in values.iter().map(|(point, _)| point).zip(statuses) {
-        if !status.is_good() {
-            return Err(RuntimeError::ControlError(
-                format!("OPC UA node '{}' write returned {status}", point.node_id).into(),
-            ));
-        }
+        opcua_write_answer(point, status)
+            .map_err(|why| RuntimeError::ControlError(why.message.into()))?;
     }
     Ok(())
 }
@@ -769,13 +766,18 @@ fn parse_node_id(text: &str) -> Result<::opcua::types::NodeId, RuntimeError> {
         .map_err(|_| RuntimeError::ControlError(format!("invalid OPC UA node id '{text}'").into()))
 }
 
-#[cfg(feature = "opcua-wire")]
-fn value_from_opcua_variant(
+/// The value of a node, `variant`, as a point of `data_type` takes it.
+pub(crate) fn value_from_opcua_variant(
     data_type: OpcUaDataType,
     variant: OpcUaVariant,
 ) -> Result<Value, RuntimeError> {
     match (data_type, variant) {
         (OpcUaDataType::Boolean, OpcUaVariant::Boolean(value)) => Ok(Value::Bool(value)),
+        (OpcUaDataType::SByte, OpcUaVariant::SByte(value)) => Ok(Value::SInt(value)),
+        (OpcUaDataType::Byte, OpcUaVariant::Byte(value)) => Ok(Value::USInt(value)),
+        // A wider variable takes the whole range of an 8-bit node.
+        (OpcUaDataType::Int16, OpcUaVariant::SByte(value)) => Ok(Value::Int(value.into())),
+        (OpcUaDataType::UInt16, OpcUaVariant::Byte(value)) => Ok(Value::UInt(value.into())),
         (OpcUaDataType::Int16, OpcUaVariant::Int16(value)) => Ok(Value::Int(value)),
         (OpcUaDataType::Int32, OpcUaVariant::Int32(value)) => Ok(Value::DInt(value)),
         (OpcUaDataType::Int64, OpcUaVariant::Int64(value)) => Ok(Value::LInt(value)),

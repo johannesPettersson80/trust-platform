@@ -86,10 +86,11 @@ pub enum FaultDetail {
 
 /// The detail of a misuse, which tells a library's author which call to correct (specification 44
 /// NX-25).
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
 pub struct Misuse {
     /// The function: its place in the kernel's functions for library code, from 1; for a function of
-    /// a system family, the family's id times 65,536 plus its place in the family's table, from 1.
+    /// a system family, the family's id times 65,536 plus its place in the family's table, from 1. 0
+    /// for a misuse whose detail nobody kept, as a cycle trace keeps none.
     pub function: u32,
     /// The wrong argument, by its place after the context, from 1; 0 when the part may not call the
     /// function.
@@ -100,8 +101,7 @@ pub struct Misuse {
 
 impl Misuse {
     /// The kernel's functions for library code, by their places (specification 44 NX-25).
-    const FUNCTIONS: [&'static str; 9] = [
-        "member",
+    const FUNCTIONS: [&'static str; 8] = [
         "read",
         "write",
         "buffer",
@@ -114,13 +114,16 @@ impl Misuse {
 }
 
 impl fmt::Display for Misuse {
-    /// NX-32's text.
+    /// NX-32's text, and without a detail specification 48 RU-60's.
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         let Self {
             function,
             argument,
             value,
         } = *self;
+        if function == 0 {
+            return formatter.write_str("library code misused a function of the kernel");
+        }
         let verb = if argument == 0 { "called" } else { "misused" };
         write!(formatter, "library code {verb} ")?;
         match Self::FUNCTIONS.get((function as usize).wrapping_sub(1)) {
@@ -193,30 +196,72 @@ impl fmt::Display for FaultDetail {
     }
 }
 
-/// Where the program raised a fault (specification 34 MEM-05): the statement that the kernel's
-/// fault record names and the POU that holds it, from the image's statement table (specification
-/// 44 §8.6, §5.9), and the generation of the program whose image numbers them. A runtime names its
-/// POU, file and line when it reports the fault, while that generation runs
-/// ([`crate::native::fault_place`]; specification 11, the fault entry).
+/// Where a fault was raised (specification 34 MEM-05), by the numbers of the image of the program
+/// that raised it. A runtime names them when it reports the fault, while that program's generation
+/// (specification 34 §11.3) runs ([`crate::native::fault_place`]; specification 11, the fault
+/// entry).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct FaultSite {
-    /// The POU that holds the statement, as the statement table numbers it.
-    pub pou: u32,
-    /// The statement, its index in the image's statement table.
-    pub statement: u32,
-    /// The generation of the program that raised the fault (specification 34 §11.3).
-    pub generation: Generation,
+pub enum FaultSite {
+    /// Outside the program, as an adapter, deadline, retain or output failure is, or a statement of
+    /// an image without a statement table.
+    None,
+    /// A statement of the program (specification 44 §8.6).
+    Statement {
+        /// The POU that holds the statement, as the statement table numbers it.
+        pou: u16,
+        /// The statement, its index in the image's statement table (specification 44 §5.9).
+        statement: u32,
+        /// The program's generation.
+        generation: Generation,
+    },
+    /// Library code of the program (specification 44 NX-32).
+    Library {
+        /// The part that ended with the fault.
+        part: LibraryPart,
+        /// The family, its index in the image's family table.
+        family: u16,
+        /// The instance that the fault concerns, its number in its family, or `u32::MAX` for none.
+        instance: u32,
+        /// The program's generation.
+        generation: Generation,
+    },
 }
 
 impl FaultSite {
-    /// The site of a fault that the program did not raise, such as an adapter, deadline,
-    /// retain or output failure, or of a fault in an image without a statement table
-    /// (specification 34 MEM-05). No statement has this index.
-    pub const NONE: Self = Self {
-        pou: u32::MAX,
-        statement: u32::MAX,
-        generation: Generation::FIRST,
-    };
+    /// The generation of the program that raised the fault; `None` for [`Self::None`].
+    #[must_use]
+    pub const fn generation(self) -> Option<Generation> {
+        match self {
+            Self::None => None,
+            Self::Statement { generation, .. } | Self::Library { generation, .. } => {
+                Some(generation)
+            }
+        }
+    }
+}
+
+/// A part of library code (specification 44 NX-25), by the number that the kernel gives it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[repr(u8)]
+pub enum LibraryPart {
+    /// The exchange with the program's blocks, in a cycle.
+    Exchange = 1,
+    /// The operation, outside the cycles.
+    Operation = 2,
+    /// The lifecycle: a stop, a retirement or a conversion.
+    Lifecycle = 3,
+}
+
+impl LibraryPart {
+    /// The part as a report names it (specification 11, the fault entry).
+    #[must_use]
+    pub const fn name(self) -> &'static str {
+        match self {
+            Self::Exchange => "exchange",
+            Self::Operation => "operation",
+            Self::Lifecycle => "lifecycle",
+        }
+    }
 }
 
 /// A fixed-size fault record (specification 34 MEM-05, STATE-04).
@@ -229,7 +274,7 @@ pub struct FaultRecord {
     pub code: StableErrorCode,
     /// Bounded fault context.
     pub detail: FaultDetail,
-    /// Where the program raised the fault, [`FaultSite::NONE`] for a fault from outside it.
+    /// Where the fault was raised.
     pub site: FaultSite,
     /// Task that was running when the fault was raised, [`NO_TASK`] when none was.
     pub task: u16,
@@ -508,6 +553,9 @@ fn fixed_message(code: StableErrorCode) -> &'static str {
         StableErrorCode::RuntimeWatchdogTimeout => "watchdog timeout",
         StableErrorCode::RuntimeExecutionTimeout => "execution timed out",
         StableErrorCode::VmCallStackOverflow => "call depth exceeded",
+        StableErrorCode::RuntimeStackOverflow => {
+            "the program used more stack than the device gives it"
+        }
         StableErrorCode::RuntimeStringCapacityExceeded => {
             "string result longer than the maximum of 65535"
         }

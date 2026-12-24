@@ -68,6 +68,10 @@ Ubuntu: from 0.35.0 its `trust-runtime` and `trust-dev` needed glibc 2.43
 (`asinf`) and did not start on Ubuntu 24.04 or Debian 13, and its `trust-lsp`
 needed glibc 2.38.
 
+The released programs carry no symbol names (`strip = "symbols"` in the release
+profile; specification 52, RC-64); the same check refuses a Linux program that
+does.
+
 A Linux package's build fits its runner, 16 GB with four cores. The release
 profile links each binary with fat LTO in one codegen unit (`lto = true`,
 `codegen-units = 1`), which takes up to 11 GB, and four build jobs let those

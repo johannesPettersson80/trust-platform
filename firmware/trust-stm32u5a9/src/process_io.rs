@@ -37,9 +37,9 @@ impl GpioPins for Pins {
 pub type GpioIo = ProcessImage<Pins>;
 
 /// Claims the record's `gpio` driver lines on `io`, in `io.toml` order. An output is latched to its safe
-/// level (the logical `[[io.safe_state]]` value, false without one) before it becomes an output, and then
-/// driven to its `initial` level, so the pin never shows a level other than its safe one before the
-/// program runs.
+/// level (the logical `[[io.safe_state]]` value, false without one) before it becomes an output, and once
+/// every line is claimed each is driven to its `initial` level: a record with a line that the chip cannot
+/// use leaves no output at another level than its safe one.
 ///
 /// # Errors
 ///
@@ -64,10 +64,21 @@ pub fn claim(mut io: DigitalIo, config: &Configuration) -> Result<GpioIo, String
         let handle = io
             .claim_output(&output.line, bit.level(safe))
             .map_err(|error| format!("GPIO line {} cannot be claimed: {error}", output.line))?;
-        io.drive(handle, bit.level(output.initial));
         claimed_outputs.push((handle, bit));
     }
+    for (output, &(handle, bit)) in outputs.iter().zip(&claimed_outputs) {
+        io.drive(handle, bit.level(output.initial));
+    }
     Ok(ProcessImage::new(Pins(io), claimed_inputs, claimed_outputs))
+}
+
+/// The bytes of the heap that [`claim`] keeps for the lines of `config`, which the boot leaves out of the
+/// memory for the program that it admits before it claims them.
+pub fn claimed_bytes(config: &Configuration) -> usize {
+    let (inputs, outputs) = record_lines(config);
+    let inputs = inputs.len().saturating_mul(size_of::<(Input, ImageBit)>());
+    let outputs = outputs.len().saturating_mul(size_of::<(Output, ImageBit)>());
+    inputs.saturating_add(outputs)
 }
 
 /// The line's place in the flat process image: the byte and bit its `io.toml` address names, and its

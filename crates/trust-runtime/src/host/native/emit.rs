@@ -29,6 +29,7 @@ use crate::program_model::{FunctionBlockBase, FunctionDef, MethodDef, Param};
 use bodies::{body, BodyContext};
 pub(super) use bodies::{find_pou, method_body};
 use smol_str::SmolStr;
+pub(super) use st_bindings::elementary;
 
 use super::prepare::Generation;
 
@@ -118,7 +119,7 @@ pub(super) fn generate<'a>(
     let mut frame_types = String::new();
     let mut done_blocks: Vec<Ty> = Vec::new();
     let mut work: Vec<Work<'a>> = (0..model.program_types.len()).map(Work::Program).collect();
-    let (fb_init, fb_exit, fb_reinit) = lifecycle_calls(front, model, &mut queued, &mut work)?;
+    let (fb_init, fb_exit, fb_reinit) = lifecycle_calls(model, &mut queued, &mut work)?;
     // The Structured Text functions that the crate calls, whether a program calls them or not
     // (specification 48 RU-40).
     let mut named = structured_text_calls(front, model, &mut queued, &mut work, &mut dispatchers)?;
@@ -256,7 +257,7 @@ pub(super) fn generate<'a>(
         None
     };
     source.push_str(&functions);
-    let references = reference_initializers(front, model)?;
+    let references = reference_initializers(model)?;
     let lifecycle = super::entries::Lifecycle {
         inits: &fb_init.variables,
         exits: &fb_exit.variables,
@@ -453,7 +454,6 @@ fn structured_text_calls<'a>(
 /// (specification 10 §4.8), the exit before a restart or a download `FB_exit`, in the reverse
 /// order, and an online change `FB_reinit` of every instance it copied.
 fn lifecycle_calls<'a>(
-    front: &Front,
     model: &mut Model<'a>,
     queued: &mut Vec<Need>,
     work: &mut Vec<Work<'a>>,
@@ -465,8 +465,8 @@ fn lifecycle_calls<'a>(
     ),
     NativeError,
 > {
-    let mut fb_init = super::fb_init::calls(front, model)?;
-    let mut fb_exit = super::fb_exit::calls(front, model)?;
+    let mut fb_init = super::fb_init::calls(model)?;
+    let mut fb_exit = super::fb_exit::calls(model)?;
     let mut fb_reinit = super::fb_reinit::calls(model)?;
     let needs = std::mem::take(&mut fb_init.needs)
         .into_iter()

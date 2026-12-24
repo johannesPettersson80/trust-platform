@@ -26,6 +26,7 @@ use super::deployment_hold;
 use super::hmi_bindings::{self, Change};
 use crate::dispatch::transfers::{take_complete, transfer_member};
 use crate::ports::{BrokenBinding, ControlHost, ProgramIdentity};
+use crate::protocol::refused::Refused;
 use crate::protocol::ControlResponse;
 use crate::resource::replies::{hung_refusal, resource_not_running, RESOURCE_NOT_RUNNING};
 use crate::status::{check_number_members, invalid_params, MemberKind};
@@ -115,7 +116,7 @@ pub fn admit<H: ControlHost>(
     // §11.3): another client's deployment refuses it before the resource is checked.
     deployment_hold::admit(id, hold.as_deref(), host)?;
     if host.is_hung() {
-        return Err(hung_refusal(id));
+        return Err(hung_refusal(id, host));
     }
     // A stopped resource has no scan thread to apply the change, so the request is refused instead
     // of waiting for a reply that cannot come.
@@ -178,8 +179,8 @@ fn decode_bytes(id: u64, params: serde_json::Value) -> Result<Vec<u8>, ControlRe
 pub enum ReloadOutcome<M> {
     /// The scan thread applied the reload. `M` is the metadata of the program it now runs.
     Applied(M),
-    /// The scan thread refused the reload. The text is its error.
-    Failed(String),
+    /// The scan thread refused the reload.
+    Failed(Refused),
     /// The reload was withdrawn before the scan thread took it, so it was never applied.
     Withdrawn,
     /// The scan thread stopped before it applied the reload.
@@ -251,7 +252,7 @@ pub fn reply<M>(
             Ok(kept) => reloaded(id, broken, &kept),
             Err(error) => ControlResponse::error(id, error),
         },
-        ReloadOutcome::Failed(error) => ControlResponse::error(id, error),
+        ReloadOutcome::Failed(refused) => refused.reply(id),
         ReloadOutcome::Withdrawn => ControlResponse::error(id, "reload timeout".to_string()),
         ReloadOutcome::Stopped => ControlResponse::error_with_code(
             id,

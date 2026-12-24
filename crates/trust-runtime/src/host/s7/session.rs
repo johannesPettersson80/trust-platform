@@ -106,6 +106,8 @@ pub(crate) struct Session {
     pdu_size: u16,
     /// The number of the next request (§10 item 4).
     reference: u16,
+    /// Whether a block or a point sent a request in this turn of the worker.
+    pub(super) exchanged: bool,
     pieces: Vec<Piece>,
     local: SocketAddrV4,
     peer: SocketAddrV4,
@@ -142,6 +144,7 @@ impl Session {
             timeout: connection.timeout(),
             pdu_size: connection.pdu_size,
             reference: 1,
+            exchanged: false,
             pieces: Vec::new(),
             local,
             peer,
@@ -167,6 +170,15 @@ impl Session {
     /// The packets that crossed the connection since the last call, oldest first.
     pub(crate) fn take_pieces(&mut self) -> Vec<Piece> {
         std::mem::take(&mut self.pieces)
+    }
+
+    /// A turn without a request still notices a CPU that closed the connection (§5 item 1).
+    pub(super) fn check_idle(&self) -> Result<(), Interrupt> {
+        if !self.exchanged {
+            peek_idle(&self.stream, &self.host, self.port)
+                .map_err(|error| Failure::from_socket(&error))?;
+        }
+        Ok(())
     }
 
     /// Reads the items `items` in one request (§10 item 6): each item's bytes, or its return code.
@@ -220,6 +232,7 @@ impl Session {
     fn exchange(&mut self, request: &[u8], reference: u16) -> Result<Vec<u8>, SessionError> {
         let deadline = Instant::now() + self.timeout;
         self.send(request)?;
+        self.exchanged = true;
         Ok(self.receive(deadline, Some(reference))?)
     }
 
@@ -550,7 +563,7 @@ fn open_stream(
 /// Sets `stream`'s keep-alive: probes after 30 s idle, every 5 s, 3 times, and, where the system
 /// has the setting, a limit of 45 s for bytes the peer does not acknowledge, so that a dead
 /// connection shows within 45 s (§5 item 1, specification 49 §8 item 6).
-fn keep_alive(stream: &TcpStream) -> io::Result<()> {
+pub(crate) fn keep_alive(stream: &TcpStream) -> io::Result<()> {
     let socket = SockRef::from(stream);
     let probes = TcpKeepalive::new()
         .with_time(KEEP_ALIVE)
@@ -564,6 +577,25 @@ fn keep_alive(stream: &TcpStream) -> io::Result<()> {
     #[cfg(target_os = "linux")]
     socket.set_tcp_user_timeout(Some(SILENCE))?;
     Ok(())
+}
+
+/// S7 and EtherNet/IP only answer requests. A byte waiting on an idle connection could be
+/// mistaken for the next answer (specifications 50 and 51 §5).
+pub(crate) fn peek_idle(stream: &TcpStream, host: &str, port: u16) -> Result<(), SocketFailure> {
+    let lost = |error| Failure::socket_error(&error, host, port, Doing::Receiving, SILENCE);
+    stream.set_nonblocking(true).map_err(lost)?;
+    let peeked = stream.peek(&mut [0]);
+    let restored = stream.set_nonblocking(false);
+    match peeked {
+        Ok(0) => Err(SocketFailure::closed_by_peer(host, port)),
+        Ok(_) => Err(SocketFailure::connection_lost(
+            host,
+            port,
+            "data arrived without a request",
+        )),
+        Err(error) if error.kind() == io::ErrorKind::WouldBlock => restored.map_err(lost),
+        Err(error) => Err(lost(error)),
+    }
 }
 
 /// The addresses the connection may reach for its host and port (§3 items 1 and 2): the IPv4

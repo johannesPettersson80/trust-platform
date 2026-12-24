@@ -1,8 +1,8 @@
 //! A `production` build needs a current measurement of each Rust POU its tasks run (specification
 //! 48 RU-48): it refuses the image without one, or with one of an older image, naming the POUs and
 //! the command that measures them, and RU-47's admission sums the larger of each budget and its
-//! measured time; the images that `trust-dev test` and `trust-dev rust bench` build, which hold test
-//! programs, need none. Every expected value is worked out by hand from RU-46 to RU-48.
+//! measured time. The images that `trust-dev test` and `trust-dev rust bench` build need none.
+//! Every expected value is worked out by hand from RU-46 to RU-48.
 //!
 //! The tests build Rust crates with the toolchain of specification 44 §4.6 at `TRUST_TOOLCHAIN`.
 
@@ -156,6 +156,28 @@ fn a_measurement_of_an_older_image_is_refused_and_a_current_one_admits_the_build
 }
 
 #[test]
+fn a_production_build_refuses_a_crate_input_changed_during_compilation() {
+    // The build writes its linker script after checking the measurements. Including its first
+    // byte makes the compiler see a different input without racing another thread.
+    let root = production_project("rust-measured-edit");
+    let script = root.join("build/native/module.x");
+    std::fs::create_dir_all(root.join("build/native")).expect("the work folder");
+    std::fs::write(&script, b"0").expect("the original byte");
+    let lib = CRATE.replace(
+        "a.wrapping_add(1)",
+        "a.wrapping_add(i32::from(include_bytes!(\"../../build/native/module.x\")[0]))",
+    );
+    std::fs::write(root.join("rust/src/lib.rs"), lib).expect("the crate");
+    let current = code(&root, host()).expect("the inputs before the build");
+    measure(&root, &[("SLOW", 1_000_000), ("QUICK", 300)], &current);
+    let error = build(&root, &[]).expect_err("the compiler saw another byte");
+    assert_eq!(
+        error,
+        "the project's code changed while it was built. Please build again."
+    );
+}
+
+#[test]
 fn the_admission_sums_the_larger_of_each_budget_and_its_measured_time() {
     // RU-48 with RU-47: SLOW measured at 6 ms, above its 2 ms budget, makes the task's Rust work 2 ×
     // 6 ms + 1 µs, more than its 10 ms interval, which a production build refuses; the declared
@@ -171,15 +193,28 @@ fn the_admission_sums_the_larger_of_each_budget_and_its_measured_time() {
 }
 
 #[test]
-fn an_image_with_test_programs_needs_no_measurement() {
-    // RU-48: the images that `trust-dev test` and `trust-dev rust bench` build hold test programs
-    // and are never deployed; they need no measurement, or no bench could measure a production
-    // project. Catches a test build refused for the measurements it is about to take.
+fn only_the_test_build_can_omit_measurements_with_the_same_test_programs() {
+    // A test program cannot exempt a production build from RU-48.
     let root = production_project("rust-measured-tests");
     std::fs::write(
         root.join("src/probe.st"),
         "TEST_PROGRAM Probe\nVAR\n    n : DINT;\nEND_VAR\nn := QUICK(a := n);\nEND_TEST_PROGRAM\n",
     )
     .expect("the test program");
-    build(&root, &["Probe".into()]).expect("the test image builds without a measurement");
+    let programs = ["Probe".into()];
+    let error = build(&root, &programs).expect_err("production needs measurements");
+    assert!(error.contains("needs a current measurement"), "{error}");
+    trust_runtime::native::build_project_for_tests(
+        &root,
+        &project_sources(&root),
+        &programs,
+        &Options {
+            target: Target::this_cpu().expect("a computer target"),
+            hooks: true,
+        },
+        trust_hir::Dialect::Iec,
+        &Toolchain::find().expect("the toolchain"),
+        &root.join("build/native"),
+    )
+    .expect("the test image builds without a measurement");
 }

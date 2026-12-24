@@ -2,8 +2,11 @@
 //! the format does not define, and every closed list of words is an enum.
 
 use core::fmt;
+use std::collections::BTreeMap;
 
-use serde::Deserialize;
+use serde::de::Error as _;
+use serde::{Deserialize, Deserializer};
+use trust_runtime_core::components::Component;
 
 /// One chip description file, `chips/<chip>.toml`.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
@@ -416,95 +419,92 @@ pub struct Firmware {
     /// The firmware binary.
     pub bin: String,
     /// The runtime components the firmware holds.
+    #[serde(deserialize_with = "components")]
     pub components: Vec<Component>,
+    /// The most that each part of the firmware may take.
+    #[serde(deserialize_with = "sizes")]
+    pub sizes: BTreeMap<Part, Size>,
 }
 
-/// A runtime component (specification 34, ARCH-14 and Appendix H.3): the engine, or one runtime
-/// service of ARCH-11 above it.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
-#[serde(rename_all = "kebab-case")]
-pub enum Component {
-    /// The engine, `trust-runtime-core`: bytecode execution, tasks and cycles, the process image.
-    Engine,
-    /// The control connection and its protocol.
-    Control,
-    /// Live Values: read, write, force and release.
-    LiveValues,
-    /// Debugging.
-    Debug,
-    /// Program loading, including online change.
-    Deploy,
-    /// Access rights: tokens and roles, TLS and signed deployment.
-    Access,
-    /// Discovery and the mesh.
-    Discovery,
-    /// The communication services: the `io.toml` drivers and Bluetooth devices.
-    Communication,
-    /// The web pages and the HMI.
-    WebHmi,
-    /// The `modbus-rtu` driver.
-    ModbusRtu,
-    /// The `ethercat` driver.
-    Ethercat,
-    /// The OPC UA server and client.
-    Opcua,
-    /// The Beckhoff ADS client and server.
-    Ads,
-    /// The runtime cloud, the fleet and pairing.
-    Cloud,
-    /// The historian with its alerts, and the Prometheus metrics.
-    Observability,
-    /// The `OpenOT` telemetry.
-    Openot,
-    /// Simulation.
-    Simulation,
+/// Reads the runtime components of a chip file by their names in the catalogue (specification 34,
+/// Appendix H.3), which the core keeps for every runtime and tool.
+fn components<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Vec<Component>, D::Error> {
+    Vec::<String>::deserialize(deserializer)?
+        .iter()
+        .map(|name| {
+            Component::from_name(name)
+                .ok_or_else(|| D::Error::custom(format!("`{name}` is no component of a runtime")))
+        })
+        .collect()
 }
 
-impl Component {
-    /// Every component, in the order of the format.
-    pub const ALL: [Self; 17] = [
-        Self::Engine,
-        Self::Control,
-        Self::LiveValues,
-        Self::Debug,
-        Self::Deploy,
-        Self::Access,
-        Self::Discovery,
-        Self::Communication,
-        Self::WebHmi,
-        Self::ModbusRtu,
-        Self::Ethercat,
-        Self::Opcua,
-        Self::Ads,
-        Self::Cloud,
-        Self::Observability,
-        Self::Openot,
-        Self::Simulation,
-    ];
+/// A part of a firmware in the report of its sizes (specification 52 RC-60): a component of the
+/// runtime, or code that is no component's.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Part {
+    /// A component of the runtime.
+    Component(Component),
+    /// The chip's adapter, the firmware's start and loop, and the libraries that drive the chip.
+    Platform,
+    /// The chip's network with its manufacturer's radio code.
+    Network,
+    /// The drivers of `io.toml` that are no board I/O.
+    Drivers,
+    /// The code of others that more than one part uses.
+    Shared,
+    /// What the compiler gives no name of its own, and the gaps between the pieces.
+    Unnamed,
+}
 
-    /// The component's word in a chip file.
+impl Part {
+    /// The part's name, as a chip file and the report write it.
     #[must_use]
     pub const fn name(self) -> &'static str {
         match self {
-            Self::Engine => "engine",
-            Self::Control => "control",
-            Self::LiveValues => "live-values",
-            Self::Debug => "debug",
-            Self::Deploy => "deploy",
-            Self::Access => "access",
-            Self::Discovery => "discovery",
-            Self::Communication => "communication",
-            Self::WebHmi => "web-hmi",
-            Self::ModbusRtu => "modbus-rtu",
-            Self::Ethercat => "ethercat",
-            Self::Opcua => "opcua",
-            Self::Ads => "ads",
-            Self::Cloud => "cloud",
-            Self::Observability => "observability",
-            Self::Openot => "openot",
-            Self::Simulation => "simulation",
+            Self::Component(component) => component.name(),
+            Self::Platform => "platform",
+            Self::Network => "network",
+            Self::Drivers => "drivers",
+            Self::Shared => "shared",
+            Self::Unnamed => "unnamed",
         }
     }
+
+    /// The part with the name `name`.
+    #[must_use]
+    pub fn from_name(name: &str) -> Option<Self> {
+        let others = [
+            Self::Platform,
+            Self::Network,
+            Self::Drivers,
+            Self::Shared,
+            Self::Unnamed,
+        ];
+        let other = others.into_iter().find(|part| part.name() == name);
+        other.or_else(|| Component::from_name(name).map(Self::Component))
+    }
+}
+
+/// The most that a part of the firmware may take.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Size {
+    /// Of the flash, in KiB.
+    pub flash_kib: u32,
+    /// Of the RAM, in KiB.
+    pub ram_kib: u32,
+}
+
+/// Reads `[firmware.sizes]`, whose keys are the names of parts.
+fn sizes<'de, D: Deserializer<'de>>(deserializer: D) -> Result<BTreeMap<Part, Size>, D::Error> {
+    BTreeMap::<String, Size>::deserialize(deserializer)?
+        .into_iter()
+        .map(|(name, size)| {
+            let part = Part::from_name(&name)
+                .ok_or_else(|| D::Error::custom(format!("`{name}` is no part of a firmware")))?;
+            Ok((part, size))
+        })
+        .collect()
 }
 
 /// `[sources]`: where the values come from (specification 34, Appendix H.4).

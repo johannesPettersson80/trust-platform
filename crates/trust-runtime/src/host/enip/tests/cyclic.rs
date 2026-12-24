@@ -12,7 +12,6 @@ use trust_runtime_core::native::memory::TypeShape;
 use trust_runtime_services::events::{EnipEvent, EnipRecord};
 
 use super::super::fake::Controller;
-use super::super::layout::Layout;
 use super::super::{start, Access, Binding, Bridge, EnipConnection, EnipPoint, Standing, Worker};
 use super::tags::{dints, wait_until};
 use crate::runtime::NamedGlobals;
@@ -96,24 +95,20 @@ impl Rig {
         };
         let bindings = points
             .iter()
-            .map(|point| {
-                Binding::of(
-                    point.var,
-                    Some(point.quality),
-                    Layout::of(&point.shape).expect("a type a point takes"),
-                )
-            })
+            .map(|point| Binding::of(point.var, Some(point.quality), &point.shape))
             .collect();
         let mut globals = BTreeMap::new();
         for point in points {
             globals.insert(point.var, point.initial.clone());
             globals.insert(point.quality, stale());
         }
-        let (bridge, worker) = start(connection, bindings).expect("the worker starts");
+        let (mut bridge, worker) = start(connection, bindings).expect("the worker starts");
+        let mut globals = NamedGlobals(globals);
+        bridge.program_started(&mut globals);
         Self {
             bridge,
             worker,
-            globals: NamedGlobals(globals),
+            globals,
             controller,
         }
     }
@@ -274,6 +269,83 @@ fn a_write_point_is_written_after_the_connection_and_then_when_the_global_change
     assert_eq!(rig.get("setpoint"), Value::DInt(9));
 }
 
+/// A controller that restarts at 0 after taking 7 must get 7 again even if the program runs no
+/// further scan (specification 50 §5 item 4).
+#[test]
+fn an_idle_write_point_sends_its_value_again_after_the_controller_closes() {
+    let controller = Controller::start(0);
+    controller.add("Mode", DataType::Atomic(code::DINT), 4, vec![0; 4], true);
+    controller.settings(|settings| settings.close_after = Some(2));
+    let mut point = dint_point("mode", "mode_quality", "Mode", Access::Write);
+    point.initial = Value::DInt(7);
+    let mut rig = Rig::new(controller, NORMAL, &[point]);
+    rig.outputs();
+    wait_until("the write after reconnecting", || {
+        rig.controller.count("write_tag Mode") >= 2
+    });
+    assert_eq!(rig.controller.count("register"), 2);
+    assert_eq!(rig.controller.count("write_tag Mode"), 2);
+    assert_eq!(rig.controller.bytes("Mode"), Some(vec![7, 0, 0, 0]));
+    let events = records(&rig);
+    let closed = events.iter().find(|event| event.event == EnipEvent::Closed);
+    assert_eq!(
+        closed.and_then(|event| event.error.as_deref()),
+        Some("ConnectionLost")
+    );
+}
+
+/// The controller connects again while the program is faulted (§5 item 4). Catches a worker that gives it the 7
+/// of before the fault at once, and one that keeps the 7 back once the program runs again. After its session
+/// opened, the worker reads both tags once and then `Speed` in every cycle: the fifth request comes in the
+/// third cycle, and a write would have come before the first one's read.
+#[test]
+fn a_controller_that_connects_while_the_program_stands_still_waits_for_a_scan() {
+    let controller = Controller::start(0);
+    controller.add("Speed", DataType::Atomic(code::DINT), 4, dints(&[1]), true);
+    controller.add("Mode", DataType::Atomic(code::DINT), 4, dints(&[0]), true);
+    let speed = dint_point("speed", "speed_quality", "Speed", Access::Read);
+    let mut mode = dint_point("mode", "mode_quality", "Mode", Access::Write);
+    mode.initial = Value::DInt(7);
+    let mut rig = Rig::new(controller, NORMAL, &[speed, mode]);
+    rig.until("the first write", |rig| {
+        rig.controller.bytes("Mode").unwrap() == dints(&[7])
+    });
+
+    rig.bridge.program_stopped();
+    rig.controller.set_bytes("Mode", dints(&[0]));
+    rig.controller.hang_up_next();
+    wait_until("three cycles of the second session", || {
+        let log = rig.controller.log();
+        let session = log.iter().rposition(|entry| entry == "register").unwrap();
+        rig.controller.count("register") == 2 && log.len() - session > 5
+    });
+    assert_eq!(rig.controller.bytes("Mode").unwrap(), dints(&[0]));
+    assert_eq!(rig.controller.count("write_tag Mode"), 1);
+
+    rig.outputs();
+    wait_until("the value of the next scan", || {
+        rig.controller.bytes("Mode").unwrap() == dints(&[7])
+    });
+}
+
+/// Catches an answer that counts for nothing once the program has given a newer value: a program that changes
+/// the global in every scan would see its point `Stale` for ever, though the controller takes value after
+/// value (§5 items 4 and 5). The controller answers after 50 ms, and a scan runs every few milliseconds.
+#[test]
+fn a_write_point_that_changes_in_every_scan_is_good() {
+    let controller = Controller::start(0);
+    controller.add("Count", DataType::Atomic(code::DINT), 4, dints(&[0]), true);
+    controller.settings(|settings| settings.delay = Duration::from_millis(50));
+    let point = dint_point("count", "count_quality", "Count", Access::Write);
+    let mut rig = Rig::new(controller, NORMAL, &[point]);
+    let mut count = 0;
+    rig.until("a good quality", |rig| {
+        count += 1;
+        rig.set("count", Value::DInt(count));
+        rig.quality("count_quality") == 1
+    });
+}
+
 /// Catches a global that flickers back: the program changes a `read_write` point's global from 1,
 /// which the controller holds, to 2. Until the write is done the reads do not overwrite the
 /// global, so it never shows 1 again; then the controller holds 2 (§5 item 4). The cycle of
@@ -311,6 +383,167 @@ fn a_read_write_point_is_not_overwritten_while_the_programs_write_waits() {
     rig.inputs();
     assert_eq!(rig.get("mode"), Value::DInt(2));
     assert_eq!(rig.controller.count("write_tag Mode"), 1);
+}
+
+/// A `read_write` point at a controller whose tag holds 1. A session that the controller refuses at
+/// first puts the first scan before the first reading.
+fn unread_mode() -> Rig {
+    let controller = Controller::start(0);
+    controller.add("Mode", DataType::Atomic(code::DINT), 4, dints(&[1]), true);
+    controller.settings(|settings| settings.refuse_session = Some(1));
+    let point = dint_point("mode", "mode_quality", "Mode", Access::ReadWrite);
+    Rig::new(controller, NORMAL, &[point])
+}
+
+/// The global starts at -1, which the controller never gets: its 1 comes, also after a restart, which
+/// drops the 2 that waits (specification 11, "Points that are read and written" items 1 and 4). Catches
+/// checklist G917's initial value at the controller, and a command of before the restart that goes out
+/// after it.
+#[test]
+fn the_start_of_the_program_writes_nothing_into_a_read_write_point() {
+    let mut rig = unread_mode();
+    rig.inputs();
+    rig.outputs();
+    rig.set("mode", Value::DInt(2));
+    rig.outputs();
+    rig.set("mode", Value::DInt(-1));
+    rig.bridge.program_started(&mut rig.globals);
+    rig.inputs();
+    rig.outputs();
+    rig.controller
+        .settings(|settings| settings.refuse_session = None);
+    rig.until("the controller's value", |rig| {
+        rig.get("mode") == Value::DInt(1)
+    });
+    std::thread::sleep(Duration::from_millis(100));
+    rig.inputs();
+    rig.outputs();
+    assert_eq!(rig.get("mode"), Value::DInt(1));
+    assert_eq!(rig.controller.count("write_tag Mode"), 0);
+}
+
+/// What the program sets in its first scan, 7, goes to the controller once it is connected, and the
+/// controller's 1 does not come over it before that (items 1 and 2). Catches a first assignment that is
+/// taken for the value of the start.
+#[test]
+fn what_the_program_sets_in_its_first_scan_goes_to_the_controller() {
+    let mut rig = unread_mode();
+    rig.inputs();
+    rig.set("mode", Value::DInt(7));
+    rig.outputs();
+    rig.controller
+        .settings(|settings| settings.refuse_session = None);
+    rig.until("the program's value at the controller", |rig| {
+        assert_eq!(rig.get("mode"), Value::DInt(7));
+        rig.controller.bytes("Mode").unwrap() == dints(&[7])
+    });
+    assert_eq!(rig.controller.count("write_tag Mode"), 1);
+}
+
+/// A tool or the HMI writes 2 into the global between two scans. The inputs leave it, so the program
+/// runs with it and the controller gets it (item 2). Catches checklist G929: the controller's 1 put over
+/// it before the program ran.
+#[test]
+fn a_tools_change_of_a_read_write_point_goes_to_the_controller() {
+    let mut rig = unread_mode();
+    rig.controller
+        .settings(|settings| settings.refuse_session = None);
+    rig.until("the controller's value", |rig| {
+        rig.get("mode") == Value::DInt(1)
+    });
+    rig.set("mode", Value::DInt(2));
+    rig.until("the tool's value at the controller", |rig| {
+        assert_eq!(rig.get("mode"), Value::DInt(2));
+        rig.controller.bytes("Mode").unwrap() == dints(&[2])
+    });
+    assert_eq!(rig.controller.count("write_tag Mode"), 1);
+}
+
+/// Specification 11 counts a tool's edit before the first scan as a change from the starting 5.
+/// Catches the controller's 40 replacing the tool's 7, or the worker never getting the 7.
+#[test]
+fn a_tools_write_before_the_first_scan_reaches_the_controller() {
+    let controller = Controller::start(0);
+    controller.add(
+        "Mode",
+        DataType::Atomic(code::DINT),
+        4,
+        vec![40, 0, 0, 0],
+        true,
+    );
+    let mut harness = crate::harness::TestHarness::from_source(
+        "VAR_GLOBAL mode : DINT := 5; END_VAR\nPROGRAM Main\nEND_PROGRAM\n",
+    )
+    .expect("a running program");
+    let config = crate::enip::parse_enip_toml(&format!(
+        "[[connections]]\nname = 'line'\nhost = '127.0.0.1'\nport = {}\ncycle_ms = 10\n\
+         [[connections.points]]\nvar = 'mode'\ntag = 'Mode'\naccess = 'read_write'\n",
+        controller.port()
+    ))
+    .expect("one shared point");
+    let runtime = harness.runtime_mut();
+    let tools = crate::debug::DebugControl::new();
+    runtime.set_debug_control(tools.clone());
+    assert_eq!(runtime.read_global("mode"), Ok(Value::DInt(5)));
+    runtime
+        .start_enip_connection(&config.connections[0])
+        .expect("the point binds");
+    wait_until("the first reading", || controller.count("multi 1") > 0);
+    tools
+        .try_enqueue_global_write("mode", Value::DInt(7))
+        .expect("the tool's write");
+    runtime.execute_cycle().expect("the first scan");
+    assert_eq!(runtime.read_global("mode"), Ok(Value::DInt(7)));
+    wait_until("the tool's write", || {
+        controller.count("write_tag Mode") > 0
+    });
+    assert_eq!(controller.bytes("Mode"), Some(vec![7, 0, 0, 0]));
+    assert_eq!(controller.count("write_tag Mode"), 1);
+}
+
+/// Specification 50 §5 only writes a local change. Catches the "A" that fits in STRING[2]
+/// being written back over the controller's "Aé" (41 E9).
+#[test]
+fn a_string_cut_to_fit_the_global_is_not_written_back() {
+    let controller = Controller::start(0);
+    let mut bytes = vec![0; 88];
+    bytes[..6].copy_from_slice(&[2, 0, 0, 0, 0x41, 0xE9]);
+    controller.add(
+        "Label",
+        DataType::Structure(code::STRING_HANDLE),
+        88,
+        bytes,
+        true,
+    );
+    let mut harness = crate::harness::TestHarness::from_source(
+        "VAR_GLOBAL label : STRING[2]; END_VAR\nPROGRAM Main\nEND_PROGRAM\n",
+    )
+    .expect("a program with a short string");
+    let config = crate::enip::parse_enip_toml(&format!(
+        "[[connections]]\nname = 'line'\nhost = '127.0.0.1'\nport = {}\ncycle_ms = 10\n\
+         [[connections.points]]\nvar = 'label'\ntag = 'Label'\naccess = 'read_write'\n",
+        controller.port()
+    ))
+    .expect("one shared string");
+    harness
+        .runtime_mut()
+        .start_enip_connection(&config.connections[0])
+        .expect("the point binds");
+    wait_until("the shortened text", || {
+        harness.advance_time(crate::value::Duration::from_millis(10));
+        assert_eq!(harness.cycle().errors, []);
+        harness.runtime().read_global("label").expect("label") == Value::String("A".into())
+    });
+    // A write precedes the next read. Allow for one read already in flight at the scan boundary.
+    let reads = controller.count("multi 1");
+    wait_until("two more reads", || {
+        controller.count("multi 1") >= reads + 2
+    });
+    assert_eq!(controller.count("write_tag Label"), 0);
+    assert_eq!(
+        &controller.bytes("Label").expect("the tag")[..6],
+        &[2, 0, 0, 0, 0x41, 0xE9]
+    );
 }
 
 /// Catches a `NaN` being written to the controller: a `REAL` that is not finite is not written, the

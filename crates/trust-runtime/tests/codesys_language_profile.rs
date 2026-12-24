@@ -98,6 +98,66 @@ fn the_iec_rules_refuse_a_block_that_assigns_its_own_input() {
     );
 }
 
+// Specifications 07 §2.10 and 10 §4.8. Both benchmarks need the project's CODESYS rules.
+// Without the implicit FB_init the first scan divides by zero, including after a warm restart.
+#[test]
+fn both_benchmarks_run_the_projects_codesys_initialization() {
+    let project = trust_test_support::unique_temp_path("trust-bench-codesys");
+    std::fs::create_dir_all(project.join("src")).expect("create the project");
+    std::fs::write(
+        project.join("runtime.toml"),
+        include_str!("fixtures/init_bench/runtime.toml"),
+    )
+    .expect("write runtime.toml");
+    std::fs::write(
+        project.join("trust-lsp.toml"),
+        "[project]\nvendor_profile = 'codesys'\n",
+    )
+    .expect("select CODESYS");
+    std::fs::write(
+        project.join("src/main.st"),
+        "
+FUNCTION_BLOCK FB_Setup
+VAR_OUTPUT Divisor : INT; END_VAR
+METHOD FB_init : BOOL
+VAR_INPUT bInitRetains : BOOL; bInCopyCode : BOOL; Seed : INT; END_VAR
+Divisor := Seed;
+FB_init := TRUE;
+END_METHOD
+END_FUNCTION_BLOCK
+
+PROGRAM Main
+VAR
+    Setup : FB_Setup(Seed := 7);
+    Quotient : INT;
+END_VAR
+Quotient := 42 / Setup.Divisor;
+END_PROGRAM
+",
+    )
+    .expect("write the program");
+    let binary = std::env::var_os("CARGO_BIN_EXE_trust-runtime").expect("trust-runtime binary");
+    for kind in ["init", "project"] {
+        let mut command = std::process::Command::new(&binary);
+        command.args(["bench", kind, "--project"]).arg(&project);
+        command.args(["--samples", "1", "--warmup-cycles", "0", "--output", "json"]);
+        if kind == "project" {
+            command.args(["--watch", "Main.Quotient"]);
+        }
+        let output = command.output().expect("run the benchmark");
+        assert!(
+            output.status.success(),
+            "{kind}: {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        if kind == "project" {
+            let report: serde_json::Value = serde_json::from_slice(&output.stdout).expect("JSON");
+            assert_eq!(report["report"]["watched_globals"]["Main.Quotient"], 6);
+        }
+    }
+    let _ = std::fs::remove_dir_all(project);
+}
+
 /// The program of `source` built under the CODESYS profile and run for `cycles` cycles.
 // CG-A1: the dotted form `E_Mode.AUTO` of an enumeration value, which CODESYS writes everywhere and
 // requires for a `qualified_only` type, compiles wherever a value does: an initializer, a

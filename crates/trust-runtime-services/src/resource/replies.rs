@@ -15,9 +15,6 @@ pub const RESOURCE_BUSY: &str = "resource_busy";
 /// Stable code of a pause, resume, restart or reload that the resource cannot take.
 pub const RESOURCE_NOT_RUNNING: &str = "resource_not_running";
 
-const HUNG_MESSAGE: &str =
-    "resource scan thread did not return; the runtime process must be restarted";
-
 /// The refusal of a request that found the resource command queue full; nothing was queued.
 #[must_use]
 pub fn busy_refusal(id: u64) -> ControlResponse {
@@ -69,9 +66,13 @@ pub fn queue_refusal<H: ResourcePort>(
     }
 }
 
-/// Refuses a request that needs the scan while the scan is inside a call that did not return;
-/// only a new runtime process recovers it.
+/// Refuses a request that needs the scan, or would run library code again, while the call that
+/// `host` names has not returned; only a new runtime process recovers it.
 #[must_use]
-pub fn hung_refusal(id: u64) -> ControlResponse {
-    ControlResponse::error_with_code(id, HUNG_MESSAGE.to_string(), RESOURCE_NOT_RUNNING)
+pub fn hung_refusal<H: ResourcePort>(id: u64, host: &H) -> ControlResponse {
+    let message = format!(
+        "{} did not return; the runtime process must be restarted",
+        host.hung_call()
+    );
+    ControlResponse::error_with_code(id, message, RESOURCE_NOT_RUNNING)
 }

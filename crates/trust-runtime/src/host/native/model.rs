@@ -5,6 +5,8 @@
 //! every retained variable, global or of a program, in `R` (§7.1): a program type is laid out as two
 //! structures, its variables and its retained variables, and each instance has one of each.
 
+use std::collections::HashMap;
+
 use smol_str::SmolStr;
 use trust_hir::TypeId;
 
@@ -12,6 +14,7 @@ use super::types::{lay_out, mangle, Kind, Member, Span, StdFb, Ty, Types};
 use super::NativeError;
 use crate::harness::{AccessPart, AccessPath, ConfigModel, ConnectionEnd, LoweredApplication};
 use crate::io::{IoAddress, IoSize};
+use crate::program_model::{Expr, InitArg, VarDef};
 use crate::task::ProgramDef;
 use crate::RetainPolicy;
 use trust_runtime_core::memory::IoArea;
@@ -23,9 +26,14 @@ pub(super) fn retained(policy: RetainPolicy) -> bool {
 }
 
 /// A global variable.
-pub(super) struct Global {
+pub(super) struct Global<'a> {
     pub(super) name: SmolStr,
     pub(super) ty: Ty,
+    /// A directly represented variable has no declaration to initialize.
+    pub(super) type_id: Option<TypeId>,
+    pub(super) initializer: Option<&'a Expr>,
+    pub(super) init_args: &'a [InitArg],
+    pub(super) no_exit: bool,
     pub(super) retained: bool,
     pub(super) constant: bool,
     /// The process-image address the global is declared `AT`, when it is directly addressed.
@@ -180,7 +188,7 @@ pub(super) struct Model<'a> {
     pub(super) builder: &'a crate::RuntimeBuilder,
     /// The project's functions.
     pub(super) functions: &'a indexmap::IndexMap<SmolStr, crate::program_model::FunctionDef>,
-    pub(super) globals: Vec<Global>,
+    pub(super) globals: Vec<Global<'a>>,
     pub(super) program_types: Vec<ProgramType<'a>>,
     pub(super) instances: Vec<ProgramInstance>,
     pub(super) tasks: Vec<Task>,
@@ -217,6 +225,9 @@ pub(super) struct Model<'a> {
     /// The structures of the project's crate that a Rust POU's value reaches, each the place of its
     /// Rust struct (`trust_plc::Place`, specification 48 RU-29) that the generated code writes.
     pub(super) rust_places: std::collections::BTreeSet<Ty>,
+    /// The source file of each function that the generator wrote from Structured Text, its number in
+    /// the build's front, by the function's name in the generated code.
+    pub(super) function_files: HashMap<String, usize>,
 }
 
 impl<'a> Model<'a> {
@@ -316,6 +327,7 @@ impl<'a> Model<'a> {
             program_access: lowered.program_access.clone(),
             refused: Vec::new(),
             rust_places: std::collections::BTreeSet::new(),
+            function_files: HashMap::new(),
         })
     }
 
@@ -345,7 +357,7 @@ impl<'a> Model<'a> {
     }
 
     /// The global named `name`, compared without case.
-    pub(super) fn global(&self, name: &str) -> Option<&Global> {
+    pub(super) fn global(&self, name: &str) -> Option<&Global<'a>> {
         self.globals
             .iter()
             .find(|global| global.name.eq_ignore_ascii_case(name))
@@ -381,6 +393,12 @@ fn area_part(types: &Types<'_>, name: SmolStr, ty: Ty) -> (SmolStr, String, u32,
     (name, info.rust.clone(), info.size, info.align)
 }
 
+pub(super) fn program_variables(
+    def: &ProgramDef,
+) -> impl DoubleEndedIterator<Item = (SmolStr, &VarDef)> {
+    super::classes::declared_variables(&def.name, &def.vars, &def.methods)
+}
+
 /// The layout of a program type: its variables and its retained variables, `VAR_EXTERNAL`
 /// excluded (they name globals) and `VAR_TEMP` excluded (they live on the stack).
 fn program_type<'a>(
@@ -391,10 +409,7 @@ fn program_type<'a>(
     let mut plain = Vec::new();
     let mut kept = Vec::new();
     let edges = types.defs.edge_inputs(&def.name);
-    for var in &def.vars {
-        if var.external {
-            continue;
-        }
+    for (name, var) in program_variables(def) {
         if var.in_out {
             return Err(NativeError::unsupported(format!(
                 "VAR_IN_OUT {} of program {}",
@@ -413,39 +428,19 @@ fn program_type<'a>(
         // An edge-qualified input's trigger lies beside it, retained as it is (IEC §6.5.2.2).
         let trigger = edges
             .iter()
-            .find(|edge| edge.name.eq_ignore_ascii_case(&var.name))
+            .find(|edge| edge.name.eq_ignore_ascii_case(&name))
             .map(|edge| {
                 (
-                    super::types::edge_trigger_name(&var.name),
+                    super::types::edge_trigger_name(&name),
                     types.edge_trigger(edge),
                 )
             });
         if retained(var.retain) || qualified {
-            kept.push((var.name.clone(), ty, flags | SYMBOL_RETAINED));
+            kept.push((name, ty, flags | SYMBOL_RETAINED));
             kept.extend(trigger.map(|(name, ty)| (name, ty, SYMBOL_RETAINED)));
         } else {
-            plain.push((var.name.clone(), ty, flags));
+            plain.push((name, ty, flags));
             plain.extend(trigger.map(|(name, ty)| (name, ty, 0)));
-        }
-    }
-    // Its methods' `VAR_STAT` variables live in the instance, one of each per instance and method
-    // (specification 01 §3), under their hidden names, retained as a variable of the program is.
-    for method in &def.methods {
-        for local in &method.static_locals {
-            let ty = types.of(local.type_id)?;
-            let mut flags = if local.constant { SYMBOL_CONSTANT } else { 0 };
-            if matches!(types.info(ty).kind, Kind::Fb { .. } | Kind::StdFb(_)) {
-                flags |= SYMBOL_INSTANCE;
-            }
-            let hidden = super::types::method_static_name(&def.name, &method.name, &local.name);
-            let qualified = retain_all
-                && local.retain == RetainPolicy::Unspecified
-                && flags & SYMBOL_INSTANCE == 0;
-            if retained(local.retain) || qualified {
-                kept.push((hidden, ty, flags | SYMBOL_RETAINED));
-            } else {
-                plain.push((hidden, ty, flags));
-            }
         }
     }
     let (members, size, align) = lay_out(plain, types);
@@ -471,13 +466,13 @@ fn program_type<'a>(
 }
 
 /// The globals of the files and of the configuration, each once.
-fn globals(
-    lowered: &LoweredApplication,
-    configuration: &ConfigModel,
+fn globals<'a>(
+    lowered: &'a LoweredApplication,
+    configuration: &'a ConfigModel,
     direct: &[IoAddress],
     types: &mut Types<'_>,
-) -> Result<Vec<Global>, NativeError> {
-    let mut globals: Vec<Global> = Vec::new();
+) -> Result<Vec<Global<'a>>, NativeError> {
+    let mut globals: Vec<Global<'_>> = Vec::new();
     for global in lowered.globals.iter().chain(&configuration.globals) {
         if globals
             .iter()
@@ -500,6 +495,10 @@ fn globals(
         globals.push(Global {
             name: global.name.clone(),
             ty: types.of(global.type_id)?,
+            type_id: Some(global.type_id),
+            initializer: global.initializer.as_ref(),
+            init_args: &global.init_args,
+            no_exit: global.no_exit,
             retained: retained(global.retain),
             constant: global.constant,
             address,
@@ -522,6 +521,10 @@ fn globals(
         globals.push(Global {
             name: SmolStr::new(address.to_string()),
             ty: types.of(type_id)?,
+            type_id: None,
+            initializer: None,
+            init_args: &[],
+            no_exit: false,
             retained: false,
             constant: false,
             address: Some(address.clone()),
@@ -536,11 +539,15 @@ fn globals(
             globals.push(Global {
                 name: crate::program_model::static_storage_name(&function.name, &local.name),
                 ty: types.of(local.type_id)?,
+                type_id: Some(local.type_id),
+                initializer: local.initializer.as_ref(),
+                init_args: &local.init_args,
+                no_exit: local.no_exit,
                 retained: retained(local.retain),
                 constant: local.constant,
                 address: None,
                 noinit: local.noinit,
-                hidden: local.hidden,
+                hidden: true,
             });
         }
     }
@@ -675,7 +682,7 @@ fn tasks(configuration: &ConfigModel, tests: &[SmolStr], block_tasks: &[BlockTas
 #[allow(clippy::type_complexity)]
 fn bindings(
     configuration: &ConfigModel,
-    globals: &[Global],
+    globals: &[Global<'_>],
     instances: &[ProgramInstance],
     program_types: &[ProgramType<'_>],
 ) -> Result<Vec<(Vec<SmolStr>, IoAddress)>, NativeError> {

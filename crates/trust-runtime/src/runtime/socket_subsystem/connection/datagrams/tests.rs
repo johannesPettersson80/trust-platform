@@ -247,6 +247,30 @@ fn a_socket_forgets_its_senders_when_it_closes() {
     );
 }
 
+/// Specification 49 §6 item 2 keeps unread datagrams only until the socket opens again.
+/// Catches dropping one on close and keeping it on reopening.
+#[test]
+fn an_unread_datagram_waits_until_the_socket_opens_again() {
+    let peer = UdpSocket::bind(("127.0.0.1", 0)).expect("a sender");
+    let allow = Arc::new(AllowList::default());
+    let mut network = Network::default();
+    let (connection, port) = socket_on_a_listed_port(&mut network, &allow);
+    peer.send_to(b"old", ("127.0.0.1", port))
+        .expect("a datagram");
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while held(&connection) != (1, 3) {
+        assert!(Instant::now() < deadline, "the datagram arrives");
+        std::thread::yield_now();
+    }
+    allow.set(SocketAllowList::default());
+    assert_eq!(ended(&connection), Cause::NotAllowed);
+    assert_eq!(held(&connection), (1, 3));
+    allow.set(listening(port));
+    assert_eq!(opened_at(&connection), port);
+    assert_eq!(held(&connection), (0, 0));
+    assert!(!connection.receive_datagram(|_| true));
+}
+
 /// Specification 49 §6 item 1 with §4 items 2 to 4: a list that no longer allows the socket's port
 /// closes it, and once the list allows the port again the socket opens again and takes the datagram
 /// `hi`, before a scan has seen any of it. A send that the scan then hands over was for the socket

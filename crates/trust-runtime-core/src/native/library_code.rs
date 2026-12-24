@@ -1,23 +1,128 @@
 //! Library code in the kernel (specification 44 §8.11): the memory of a program's block families
-//! ([`LibraryArea`], NX-23), a call of a part of a family ([`Family::call`], NX-25) and the kernel's
-//! functions that the part may call while it runs.
+//! ([`FamilyMemory`], NX-23), a call of a part of a family ([`Family::call`], NX-25) with the
+//! kernel's functions that the part may call while it runs, and an installed program's families
+//! ([`LibraryCode`]): their exchange with the program (NX-26), their operations (NX-27), the end of a
+//! run and an online change (NX-29).
 
 use alloc::vec::Vec;
 
-use smol_str::SmolStr;
 use trust_plc_abi::kernel::LibEntry;
-use trust_plc_abi::library::{LibCx, NO_INSTANCE};
+use trust_plc_abi::library::exchange::FIRST_SINCE_START;
+use trust_plc_abi::library::{ConstArea, LibCx, NO_INSTANCE};
 use trust_plc_abi::Area;
 
+use super::image::{EntryKind, FamilyRecord, Image, ImageError, SectionId};
 use super::memory::ProgramMemory;
-use super::program::fault_error;
+use super::program::{fault_error, ModuleCode, Refusal};
+use crate::cycle::CycleHooks;
 use crate::error::RuntimeError;
 
 mod area;
 mod calls;
+mod change;
+mod exchange;
+mod lifecycle;
+mod names;
+mod operation;
 
-pub use area::{Family, LibraryArea, Staged};
+pub use area::{Family, FamilyMemory, Staged};
 use calls::Calls;
+pub use exchange::{FamilyFault, Nowhere, Publication};
+pub use lifecycle::{CallWatch, Unwatched};
+pub use names::Names;
+#[cfg(any(test, feature = "test-support"))]
+pub use operation::Idle;
+pub use operation::{OperationCall, OperationEnd};
+
+/// The library code of an installed program: its families, each with its entries and its memory.
+#[derive(Default)]
+pub struct LibraryCode {
+    /// In the order of `FAMILIES`.
+    families: Vec<FamilyCode>,
+    names: Names,
+    /// Whether the next exchange point is the first since the start or since an online change: the
+    /// exchange's bits 0 and 1 ([`exchange`](trust_plc_abi::library::exchange)).
+    first: u32,
+    /// The family whose operation the kernel looks at first (NX-27).
+    turn: usize,
+    /// The faults of operations that the next quiescing decides, in the order they came (NX-32).
+    held: Vec<FamilyFault>,
+    /// The faults that came after the program's, for the runtime's events, in the order they came.
+    later: Vec<FamilyFault>,
+    /// Whether an exchange point has reached the families since the program started, which is what a
+    /// stop or a restart then ends (NX-29).
+    running: bool,
+}
+
+/// One family of an installed program.
+struct FamilyCode {
+    /// Its memory: `None` while its operation runs with it.
+    memory: Option<FamilyMemory>,
+    exchange: LibEntry,
+    operation: LibEntry,
+    lifecycle: LibEntry,
+    /// Why its operation is to run, one bit each ([`reason`](trust_plc_abi::library::reason)): it
+    /// stays until the kernel calls the operation (NX-27).
+    reasons: u32,
+    /// The deadline that its operation wrote last.
+    deadline_ns: Option<i64>,
+    /// Whether the kernel calls its operation no more: a fault ended it (NX-32), a call of it did not
+    /// return and that is decided (NX-33), or the program's run has ended (NX-29).
+    ended: bool,
+}
+
+impl LibraryCode {
+    /// The library code of `image`, an admitted one, with its module at `code`, as it is before the
+    /// program's first cycle; without a family for a program that uses none.
+    ///
+    /// # Errors
+    ///
+    /// [`Refusal::Entry`] for an entry that the platform cannot reach; [`Refusal::Image`] for a
+    /// table that does not read.
+    pub fn new(image: &Image<'_>, code: &impl ModuleCode) -> Result<Self, Refusal> {
+        if !image.has_library_code() {
+            return Ok(Self {
+                first: FIRST_SINCE_START,
+                ..Self::default()
+            });
+        }
+        let unread = |_| Refusal::Image(ImageError::Table(SectionId::Families));
+        let count = image.table::<FamilyRecord>().map_err(Refusal::Image)?.len();
+        let family = |index| {
+            let entry = |kind| {
+                let offset = image.library_entry(index, kind).map_err(Refusal::Image)?;
+                code.library_entry(offset).ok_or(Refusal::Entry(offset))
+            };
+            Ok(FamilyCode {
+                memory: Some(FamilyMemory::new(image, index).map_err(unread)?),
+                exchange: entry(EntryKind::LibraryExchange)?,
+                operation: entry(EntryKind::LibraryOperation)?,
+                lifecycle: entry(EntryKind::LibraryLifecycle)?,
+                reasons: 0,
+                deadline_ns: None,
+                ended: false,
+            })
+        };
+        let families = (0..count).map(family).collect::<Result<Vec<_>, _>>()?;
+        Ok(Self {
+            // Each family's operation can fault once in a run, so a scan's exchange point allocates
+            // nothing for them.
+            held: Vec::with_capacity(families.len()),
+            later: Vec::with_capacity(families.len()),
+            families,
+            names: Names::new(image).map_err(unread)?,
+            first: FIRST_SINCE_START,
+            turn: 0,
+            running: false,
+        })
+    }
+
+    /// The number of the program's families; 0 for one that uses no library code.
+    #[must_use]
+    pub fn families(&self) -> usize {
+        self.families.len()
+    }
+}
 
 /// A call of a part of a family: which part, why and when (NX-25).
 #[derive(Clone, Copy, Debug)]
@@ -39,22 +144,10 @@ pub struct Invocation {
 pub struct Program<'a> {
     /// Its memory, between two scans.
     pub memory: &'a mut dyn ProgramMemory,
-    /// The changes that the exchange makes there, in their order, while a cycle trace records.
-    pub changes: Option<&'a mut Vec<Change>>,
-}
-
-/// A change that an exchange made in the program (NX-26), for the cycle trace.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Change {
-    /// The path of the member written, or of the variable that a buffer's reference names.
-    pub path: SmolStr,
-    /// Its type's name.
-    pub type_name: SmolStr,
-    /// The offset in a buffer of the first byte written: a change of kind 8. `None` for a member, a
-    /// change of kind 1.
-    pub offset: Option<u32>,
-    /// The bytes written.
-    pub bytes: Vec<u8>,
+    /// Room for the names of what the exchange changes there.
+    pub names: &'a mut Names,
+    /// The cycle's observer, which gets each change while a cycle trace records.
+    pub hooks: &'a mut dyn CycleHooks,
 }
 
 /// What a part gave back.
@@ -74,6 +167,8 @@ pub struct Returned {
 pub struct LibraryFault {
     /// The number in its family of the instance that the fault concerns; `None` for the family.
     pub instance: Option<u32>,
+    /// Its code (specification 44 §8.6): `ModuleInternal` for a misuse.
+    pub code: u32,
     /// What happened: [`RuntimeError::LibraryMisuse`] for a misuse of the kernel's functions.
     pub error: RuntimeError,
 }
@@ -115,6 +210,13 @@ impl Family<'_> {
             base: self.state.as_mut_ptr(),
             len: self.state.len() as u32,
         };
+        if let Some((state, version)) = self.previous {
+            cx.previous = ConstArea {
+                base: state.as_ptr(),
+                len: state.len() as u32,
+            };
+            cx.previous_version = version;
+        }
         cx
     }
 }
@@ -125,6 +227,7 @@ fn returned(cx: &LibCx, code: u32, instances: u32) -> Result<Returned, LibraryFa
     if code != 0 {
         return Err(LibraryFault {
             instance: Some(cx.fault.stmt).filter(|&number| number < instances),
+            code,
             error: fault_error(&cx.fault, code, 0),
         });
     }
@@ -135,5 +238,7 @@ fn returned(cx: &LibCx, code: u32, instances: u32) -> Result<Returned, LibraryFa
     })
 }
 
+#[cfg(test)]
+mod misuse_tests;
 #[cfg(test)]
 mod tests;

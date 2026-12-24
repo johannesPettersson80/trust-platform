@@ -9,11 +9,10 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use smol_str::SmolStr;
-use trust_plc_abi::FaultRecord;
 use trust_runtime_core::io_address::IoAddress;
 use trust_runtime_core::native::image::Image;
 use trust_runtime_core::native::variables::CompiledVariables;
-use trust_runtime_core::trace::{readings, ChangeRef, ChangeSource, CycleFault, TraceEnd};
+use trust_runtime_core::trace::{readings, ChangeRef, ChangeSource, TraceEnd};
 use trust_runtime_core::value::{st_literal, Value};
 use trust_runtime_services::method_call::MethodCall;
 use trust_runtime_services::trace::requests::{
@@ -265,12 +264,6 @@ impl CompiledRuntime {
             self.trace = None;
         }
     }
-}
-
-/// The fault record a trace keeps of a faulted scan of the program of `image`: the kernel's record
-/// `record` of the fault the program raised ([`session::cycle_fault`]).
-pub(super) fn cycle_fault(image: &Image<'_>, record: &FaultRecord) -> CycleFault {
-    session::cycle_fault(image, record.code, record.stmt)
 }
 
 /// The name of a trace's file written at the UTC time `utc_secs`: `<prefix>-<UTC date and

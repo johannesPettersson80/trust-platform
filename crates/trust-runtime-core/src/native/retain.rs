@@ -20,10 +20,9 @@
 //! nothing declares reported as an orphan. Each entry's new bytes are worked out and checked before
 //! any area changes, so one value the program refuses leaves every retained variable as it was.
 
-use alloc::collections::BTreeMap;
+use alloc::collections::{BTreeMap, TryReserveError};
 use alloc::format;
 use alloc::string::String;
-use alloc::vec;
 use alloc::vec::Vec;
 
 use smol_str::SmolStr;
@@ -43,8 +42,7 @@ use crate::retain::codec::{
 use crate::retain::RetainApplyEvent;
 use crate::retain::RetainSnapshot;
 
-/// The bytes of a retained variable: its area, its offset in the area and its bytes. A restore
-/// works them out; a warm start keeps them across the start.
+/// The bytes of a variable staged for a restore or kept for a restart.
 #[derive(Debug, PartialEq, Eq)]
 pub struct Kept {
     /// The area: globals, retain or instances.
@@ -126,10 +124,10 @@ pub fn payload_bound(image: &Image<'_>) -> Result<usize, RuntimeError> {
 /// [`RuntimeError::RetainMigration`] for any other value the variable's type refuses or two
 /// retained variables with one key, and [`RuntimeError::InvalidBundle`] for tables that do not
 /// read. Nothing is returned then, so the caller's areas keep their values.
-pub fn stage<'a>(
+pub(crate) fn stage<'a, A: AreaBytes + ?Sized + 'a>(
     image: &Image<'_>,
     snapshot: &RetainSnapshot,
-    current: impl Fn(u8) -> Option<&'a [u8]>,
+    current: impl Fn(u8) -> Option<&'a A>,
 ) -> Result<(Vec<Kept>, Vec<RetainApplyEvent>), RuntimeError> {
     let types = Types::of(image)?;
     let mut destinations = BTreeMap::new();
@@ -146,7 +144,6 @@ pub fn stage<'a>(
         variables.push((retained.area, retained.offset, retained.type_index));
         Ok(())
     })?;
-    let mut starting: BTreeMap<u8, Vec<u8>> = BTreeMap::new();
     let mut staged = Vec::new();
     let mut events = Vec::new();
     for (key, value) in snapshot.values() {
@@ -163,22 +160,16 @@ pub fn stage<'a>(
         }
         let size =
             usize::try_from(types.get(type_index)?.size).map_err(|_| RuntimeError::Overflow)?;
-        let end = offset.checked_add(size).ok_or(RuntimeError::Overflow)?;
-        let present = current(area)
-            .and_then(|bytes| bytes.get(offset..end))
-            .ok_or_else(|| damaged("retain map"))?;
-        if let alloc::collections::btree_map::Entry::Vacant(entry) = starting.entry(area) {
-            entry.insert(starting_bytes(image, area)?);
+        let mut bytes = zeroed(size)?;
+        let mut start = zeroed(size)?;
+        let held = current(area).is_some_and(|held| held.read(offset, &mut bytes));
+        if !held || !starting(image, area)?.read(offset, &mut start) {
+            return Err(damaged("retain map"));
         }
-        let start = starting
-            .get(&area)
-            .and_then(|bytes| bytes.get(offset..end))
-            .ok_or_else(|| damaged("retain map"))?;
-        let mut bytes = present.to_vec();
         let mut writer = Writer {
             types: &types,
             staged: &mut bytes,
-            starting: start,
+            starting: &start,
         };
         writer
             .write(type_index, 0, value, 0)
@@ -192,6 +183,7 @@ pub fn stage<'a>(
                 after,
             });
         }
+        staged.try_reserve(1).map_err(no_room)?;
         staged.push(Kept {
             area,
             offset,
@@ -207,56 +199,62 @@ pub fn stage<'a>(
 ///
 /// # Errors
 ///
-/// As [`stage`].
+/// [`RuntimeError::RetainSubrangeViolation`] or [`RuntimeError::RetainMigration`] for a value that its
+/// variable does not take, and [`RuntimeError::InvalidBundle`] for tables that do not read.
 pub fn check(
     image: &Image<'_>,
     snapshot: &RetainSnapshot,
 ) -> Result<Vec<RetainApplyEvent>, RuntimeError> {
-    let mut starting: BTreeMap<u8, Vec<u8>> = BTreeMap::new();
+    let mut areas = BTreeMap::new();
     for area in [AREA_GLOBALS, AREA_RETAIN, AREA_INSTANCES] {
-        starting.insert(area, starting_bytes(image, area)?);
+        areas.insert(area, starting(image, area)?);
     }
-    stage(image, snapshot, |area| {
-        starting.get(&area).map(Vec::as_slice)
-    })
-    .map(|(_, events)| events)
+    stage(image, snapshot, |area| areas.get(&area)).map(|(_, events)| events)
 }
 
-/// The bytes of every retained variable the retain map names whose type a checkpoint holds, read
-/// from what `area` gives of each area: what a warm start keeps while every other variable, an
-/// instance or a reference in the retain area too, takes its starting value (specification 44
-/// §6.7, §11).
+/// A restart needs room for the places as well as the bytes it keeps.
+pub(super) fn no_room(_: TryReserveError) -> RuntimeError {
+    RuntimeError::InvalidConfig(SmolStr::new_static(
+        "the device has no memory left to keep the retained values while the program restarts",
+    ))
+}
+
+/// `size` bytes of zero, for what a restart keeps of the program's memory.
 ///
 /// # Errors
 ///
-/// [`RuntimeError::InvalidBundle`] for a retain map or a type table that does not read.
-pub(crate) fn retained_bytes<'a, A: AreaBytes + ?Sized + 'a>(
-    image: &Image<'_>,
-    area: impl Fn(u8) -> Option<&'a A>,
-) -> Result<Vec<Kept>, RuntimeError> {
+/// [`RuntimeError::InvalidConfig`] when the device has no memory for them.
+pub(super) fn zeroed(size: usize) -> Result<Vec<u8>, RuntimeError> {
+    let mut bytes = Vec::new();
+    bytes.try_reserve_exact(size).map_err(no_room)?;
+    bytes.resize(size, 0);
+    Ok(bytes)
+}
+
+/// The area, offset and length of each variable a warm restart leaves in place, in memory order.
+/// An instance or a reference in the retain area takes its starting value (specification 44 §6.7).
+pub(super) fn places(image: &Image<'_>) -> Result<Vec<(u8, usize, usize)>, RuntimeError> {
     let types = Types::of(image)?;
-    let mut kept = Vec::new();
+    let mut places = Vec::new();
     each_retained(image, |retained| {
         if !retainable(&types, retained.type_index, 0)? {
             return Ok(());
         }
         let size = usize::try_from(types.get(retained.type_index)?.size)
             .map_err(|_| RuntimeError::Overflow)?;
-        let mut bytes = vec![0u8; size];
-        if !area(retained.area)
-            .ok_or_else(|| damaged("retain map"))?
-            .read(retained.offset, &mut bytes)
+        if retained
+            .offset
+            .checked_add(size)
+            .is_none_or(|end| end as u64 > image.area_length(retained.area).unwrap_or(0))
         {
             return Err(damaged("retain map"));
         }
-        kept.push(Kept {
-            area: retained.area,
-            offset: retained.offset,
-            bytes,
-        });
+        places.try_reserve(1).map_err(no_room)?;
+        places.push((retained.area, retained.offset, size));
         Ok(())
     })?;
-    Ok(kept)
+    places.sort_unstable();
+    Ok(places)
 }
 
 /// The error of a value the variable `key` refuses, as the interpreter reports it: a subrange
@@ -281,26 +279,51 @@ fn migration_error(key: &SmolStr, error: RuntimeError) -> RuntimeError {
     }
 }
 
-/// The starting bytes of the area `id` of `image`, zero where `INIT` gives none; none for an area
+/// The starting memory of the area `id` of `image`, zero where `INIT` gives none; none for an area
 /// the image does not have.
-fn starting_bytes(image: &Image<'_>, id: u8) -> Result<Vec<u8>, RuntimeError> {
+fn starting<'i>(image: &Image<'i>, id: u8) -> Result<Starting<'i>, RuntimeError> {
     let areas = image
         .table::<AreaRecord>()
         .map_err(|_| damaged("area table"))?;
     let Some(area) = areas.iter().find(|area| area.id == u32::from(id)) else {
-        return Ok(Vec::new());
+        return Ok(Starting {
+            length: 0,
+            init: None,
+        });
     };
     let length = usize::try_from(area.length).map_err(|_| RuntimeError::Overflow)?;
-    let mut bytes = vec![0u8; length];
-    if area.flags & AREA_HAS_INIT != 0 {
+    let init = if area.flags & AREA_HAS_INIT == 0 {
+        None
+    } else {
         let start = usize::try_from(area.init_offset).map_err(|_| RuntimeError::Overflow)?;
         let init = start
             .checked_add(length)
-            .and_then(|end| image.section_bytes(SectionId::Init).get(start..end))
-            .ok_or_else(|| damaged("starting memory"))?;
-        bytes.copy_from_slice(init);
+            .and_then(|end| image.section_bytes(SectionId::Init).get(start..end));
+        Some(init.ok_or_else(|| damaged("starting memory"))?)
+    };
+    Ok(Starting { length, init })
+}
+
+/// An area's starting memory where the image holds it.
+struct Starting<'i> {
+    length: usize,
+    init: Option<&'i [u8]>,
+}
+
+impl AreaBytes for Starting<'_> {
+    fn len(&self) -> usize {
+        self.length
     }
-    Ok(bytes)
+
+    fn read(&self, offset: usize, out: &mut [u8]) -> bool {
+        let Some(init) = self.init else {
+            out.fill(0);
+            return offset
+                .checked_add(out.len())
+                .is_some_and(|end| end <= self.length);
+        };
+        init.read(offset, out)
+    }
 }
 
 /// Whether `key` names a variable that `image` declares, retained or not: a global by its name, a

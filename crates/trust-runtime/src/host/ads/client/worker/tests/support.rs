@@ -8,6 +8,9 @@ use trust_ads_core::{
 
 use std::collections::BTreeMap;
 
+use trust_runtime_core::native::image::type_kind;
+use trust_runtime_core::native::memory::TypeShape;
+
 use crate::runtime::{BoundGlobal, NamedGlobals};
 use crate::value::Value;
 
@@ -68,6 +71,7 @@ pub(super) struct ScriptedAdsTransport {
     handle_batches: VecDeque<ScriptStep<Vec<AdsResolvedHandle>>>,
     read_batches: VecDeque<ScriptStep<Vec<AdsReadResult>>>,
     write_batches: VecDeque<ScriptStep<Vec<PointQuality>>>,
+    pub(super) sent: Vec<Value>,
     subscription_results: VecDeque<ScriptStep<AdsSubscription>>,
     notification_batches: VecDeque<ScriptStep<Vec<AdsNotificationSample>>>,
     symbol_versions: VecDeque<ScriptStep<u32>>,
@@ -86,6 +90,7 @@ impl ScriptedAdsTransport {
             handle_batches: VecDeque::new(),
             read_batches: VecDeque::new(),
             write_batches: VecDeque::new(),
+            sent: Vec::new(),
             subscription_results: VecDeque::new(),
             notification_batches: VecDeque::new(),
             symbol_versions: VecDeque::new(),
@@ -237,6 +242,8 @@ impl AdsTransport for ScriptedAdsTransport {
         writes: &[AdsWriteRequest],
     ) -> Result<Vec<PointQuality>, AdsTransportError> {
         self.require_connected()?;
+        self.sent
+            .extend(writes.iter().map(|write| write.value.clone()));
         if let Some(hook) = self.write_hook.as_mut() {
             hook();
         }
@@ -309,13 +316,15 @@ pub(super) fn point(
 pub(super) fn binding(point: AdsPointConfig) -> AdsBinding {
     AdsBinding {
         target: BoundGlobal(point.point_name.as_str().into()),
+        shape: TypeShape::Elementary(type_kind::REAL),
         point,
+        enumeration: None,
         quality_target: None,
         retain: false,
     }
 }
 
-fn symbol_for_binding(binding: &AdsBinding, index: usize) -> Option<SymbolDescriptor> {
+pub(super) fn symbol_for_binding(binding: &AdsBinding, index: usize) -> Option<SymbolDescriptor> {
     let AdsPointAddress::Symbol(symbol_name) = &binding.point.address else {
         return None;
     };

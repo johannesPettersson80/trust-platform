@@ -156,6 +156,199 @@ fn the_code_is_the_hash_of_what_the_image_is_built_from() {
     );
 }
 
+/// RU-48: a measurement becomes older with each file that the image's Rust code comes from, wherever it lies: a
+/// Rust file and a table outside `src/` that the crate names, a crate in a folder and one that a cargo
+/// configuration takes, the configuration itself, and a library's crate. What the image is not built from
+/// changes nothing: the crate's tests, a build's outputs, a note, and the measurements in `trust.toml`. A copy
+/// of the project elsewhere has the same code. Catches checklist G930, a measured time of other code that still
+/// counts as current, and a measurement that no `trust-dev rust bench` could make current.
+#[test]
+fn a_measurement_is_of_every_file_that_the_rust_code_comes_from() {
+    let manifest = format!("{MANIFEST}gain = {{ path = \"gain\" }}\n");
+    let lib = "#[path = \"../shared/limits.rs\"]\nmod limits;\n\
+               const TABLE: &str = include_str!(\"../tables/steps.csv\");\n";
+    let files = [
+        ("src/main.st", "PROGRAM Main\nEND_PROGRAM\n"),
+        (
+            "trust-lsp.toml",
+            "[dependencies]\nComm = { path = \"comm\" }\n",
+        ),
+        ("trust.toml", "[rust]\ncrate = \"rust\"\n"),
+        (".cargo/config.toml", "paths = [\"patched\"]\n"),
+        ("patched/Cargo.toml", "[package]\nname = \"patched\"\n"),
+        ("patched/src/lib.rs", "pub fn patched() {}\n"),
+        ("rust/Cargo.toml", manifest.as_str()),
+        ("rust/Cargo.lock", "version = 4\n"),
+        ("rust/src/lib.rs", lib),
+        ("rust/shared/limits.rs", "pub const HIGH: i32 = 5;\n"),
+        ("rust/tables/steps.csv", "1,2\n"),
+        ("rust/tables/README.md", "The steps.\n"),
+        ("rust/tests/line.rs", "#[test]\nfn line() {}\n"),
+        ("rust/target/debug/out.rs", "built\n"),
+        ("rust/gain/Cargo.toml", "[package]\nname = \"gain\"\n"),
+        ("rust/gain/src/lib.rs", "pub const GAIN: i32 = 2;\n"),
+        ("comm/trust-lsp.toml", "[native]\ncrate = \"native\"\n"),
+        ("comm/src/comm.st", ""),
+        ("comm/native/Cargo.toml", "[package]\nname = \"comm\"\n"),
+        ("comm/native/src/lib.rs", "pub fn comm() {}\n"),
+    ];
+    let host = "x86_64-unknown-linux-gnu";
+    let first = code(&project(&files), host).expect("the code");
+    let changed = |path: &str, text: &str| {
+        let files = files.map(|file| if file.0 == path { (path, text) } else { file });
+        code(&project(&files), host).unwrap_or_else(|error| panic!("{path}: {error}"))
+    };
+    for (path, text) in files {
+        let is_code = ![
+            "trust.toml",
+            "rust/tables/README.md",
+            "rust/tests/line.rs",
+            "rust/target/debug/out.rs",
+            "comm/trust-lsp.toml",
+            "trust-lsp.toml",
+        ]
+        .contains(&path);
+        // A line more, which means nothing in any of these files.
+        let again = changed(path, &format!("{text}\n"));
+        assert_eq!(again != first, is_code, "{path}");
+    }
+    assert_eq!(
+        changed("none", ""),
+        first,
+        "a copy of the project elsewhere"
+    );
+}
+
+#[test]
+fn a_measurement_joins_the_literals_of_an_included_path() {
+    // RU-48 counts the table named by the whole path, even without a file extension.
+    let root = project(&[
+        ("src/main.st", "PROGRAM Main\nEND_PROGRAM\n"),
+        ("rust/Cargo.toml", MANIFEST),
+        (
+            "rust/src/lib.rs",
+            r#"
+            include!(concat!("../tables/", "items"));
+            const DATA: &[u8] = include_bytes!(concat!("../tables/", "gain"));
+            const TEXT: &str = include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/tables/", "words"));
+        "#,
+        ),
+        ("rust/tables/items", "const N: u8 = 1;"),
+        ("rust/tables/gain", "1"),
+        ("rust/tables/words", "start"),
+    ]);
+    let identity = || code(&root, "host").expect("the inputs");
+    let before = identity();
+    for part in ["gain", "CARGO_MANIFEST_DIR"] {
+        std::fs::write(root.join("rust").join(part), "unrelated").expect("a path fragment");
+    }
+    assert_eq!(identity(), before);
+    for file in ["items", "gain", "words"] {
+        let before = identity();
+        std::fs::write(root.join("rust/tables").join(file), "// changed").expect("the edit");
+        assert_ne!(identity(), before, "{file}");
+    }
+}
+
+#[test]
+fn a_path_crate_named_like_a_bundled_crate_counts_towards_the_measurement() {
+    // RU-48 counts local namesakes of both a bundled crate and the generated bindings.
+    let manifest = format!(
+        "{MANIFEST}gain = {{ package = 'libm', path = '../gain' }}\n\
+         helper = {{ package = 'trust_st', path = '../helper' }}\n\
+         trust_st = {{ path = '../build/trust_st' }}\n"
+    );
+    let root = project(&[
+        ("src/main.st", "PROGRAM Main\nEND_PROGRAM\n"),
+        ("rust/Cargo.toml", &manifest),
+        (
+            "rust/src/lib.rs",
+            "pub use gain::GAIN; pub use helper::STEP;",
+        ),
+        (
+            "gain/Cargo.toml",
+            "[package]\nname = 'libm'\nversion = '1.0.0'\n",
+        ),
+        ("gain/src/lib.rs", "pub const GAIN: i32 = 1;"),
+        (
+            "helper/Cargo.toml",
+            "[package]\nname = 'trust_st'\nversion = '1.0.0'\n",
+        ),
+        ("helper/src/lib.rs", "pub const STEP: i32 = 1;"),
+        (
+            "build/trust_st/Cargo.toml",
+            "[package]\nname = 'trust_st'\nversion = '0.0.0'\n",
+        ),
+    ]);
+    let before = code(&root, "host").expect("the inputs");
+    std::fs::write(root.join("build/trust_st/Cargo.toml"), "# generated").expect("the bindings");
+    assert_eq!(code(&root, "host").expect("unchanged"), before);
+    for (folder, name) in [("gain", "GAIN"), ("helper", "STEP")] {
+        let before = code(&root, "host").expect("before the edit");
+        let file = root.join(folder).join("src/lib.rs");
+        std::fs::write(file, format!("pub const {name}: i32 = 2;")).expect("the edit");
+        assert_ne!(code(&root, "host").expect("changed"), before, "{folder}");
+    }
+}
+
+#[test]
+fn a_measurement_counts_includes_without_extensions() {
+    // RU-48 includes every named file. Catches a search for dots that misses extensionless
+    // modules and the tables they include outside src, including raw string literals.
+    let root = coded_project();
+    let lib = root.join("rust/src/lib.rs");
+    std::fs::write(lib, "#[path = \"../module\"] mod data;\n").expect("the module path");
+    let module = "include!(\"items\");\nconst TEXT: &str = include_str!(r#\"words\"#);\n\
+                  const LABEL: &str = \"notes\";\n\
+                  const DATA: &[u8] = include_bytes!(\"lookup\");\n";
+    std::fs::write(root.join("rust/module"), module).expect("the module");
+    let identity = || code(&root, "wasm32-unknown-unknown").expect("the inputs");
+    for path in ["items", "words", "lookup"] {
+        let file = root.join("rust").join(path);
+        std::fs::write(&file, "// one").expect("the first table");
+        let before = identity();
+        std::fs::write(&file, "// two").expect("another table");
+        assert_ne!(identity(), before, "{path}");
+    }
+    let before = identity();
+    std::fs::write(root.join("rust/notes"), "a note").expect("an unrelated file");
+    assert_eq!(identity(), before);
+    std::fs::write(root.join("rust/module"), "").expect("empty the module");
+    assert_ne!(identity(), before);
+}
+
+#[cfg(unix)]
+#[test]
+fn a_measurement_follows_a_module_link_but_stops_at_a_cycle() {
+    // RU-48 follows module folders. Catches a stale measurement after a linked source
+    // changes and a walk that re-enters the crate through that source's folder.
+    let root = coded_project();
+    let shared = root.join("shared");
+    std::fs::create_dir(&shared).expect("the module");
+    let file = shared.join("mod.rs");
+    std::fs::write(&file, "pub const N: i32 = 1;").expect("the original");
+    std::os::unix::fs::symlink(&shared, root.join("rust/src/shared")).expect("the module link");
+    std::os::unix::fs::symlink(root.join("rust"), shared.join("back")).expect("the cycle");
+    let before = code(&root, "host").expect("the inputs");
+    std::fs::write(&file, "pub const N: i32 = 2;").expect("the edit");
+    assert_ne!(code(&root, "host").expect("the new inputs"), before);
+}
+
+#[test]
+fn a_measurement_ignores_a_workspace_members_unused_lock() {
+    // RU-10 and RU-48 count the lock Cargo reads. Catches a member's stray lock making an
+    // unchanged image stale, or a workspace lock change leaving its measurements current.
+    let root = coded_project();
+    std::fs::write(root.join("Cargo.toml"), "[workspace]\nmembers = ['rust']\n")
+        .expect("the workspace");
+    std::fs::write(root.join("Cargo.lock"), "version = 4\n").expect("the workspace lock");
+    let before = code(&root, "host").expect("the inputs");
+    std::fs::write(root.join("rust/Cargo.lock"), "version = 3\n").expect("a stray lock");
+    assert_eq!(code(&root, "host").expect("unchanged"), before);
+    std::fs::write(root.join("Cargo.lock"), "version = 3\n").expect("a different lock");
+    assert_ne!(code(&root, "host").expect("changed"), before);
+}
+
 #[test]
 fn the_record_replaces_a_targets_entries_and_keeps_the_rest_of_trust_toml() {
     // RU-48: the command writes each measured POU's entry of its target into [timing.measured],

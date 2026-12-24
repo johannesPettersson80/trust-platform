@@ -95,6 +95,8 @@ fn the_pasteurizer_runs_in_real_time() {
         task_stack: 1 << 20,
         max_statements: 1_000_000,
         trusted_keys: &[],
+        components: &trust_runtime_core::components::Component::ALL,
+        wall_clock: true,
     };
     let mut program = load(&built.image, &device).expect("the image loads");
     let mut tasks: Vec<TaskRecord> = program

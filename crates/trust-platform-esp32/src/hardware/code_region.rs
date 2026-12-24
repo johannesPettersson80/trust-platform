@@ -19,7 +19,7 @@ use alloc::format;
 use alloc::string::String;
 use alloc::vec::Vec;
 
-use trust_plc_abi::kernel::{Entry, InPlace};
+use trust_plc_abi::kernel::{Entry, InPlace, LibEntry};
 use trust_runtime_core::native::program::ModuleCode;
 
 use crate::compiled_loader::{ChangedImage, ModuleMemory};
@@ -163,19 +163,37 @@ pub enum C6Code {
     Flash(InPlace),
 }
 
-impl ModuleCode for C6Code {
-    fn entry(&self, offset: u32) -> Option<Entry> {
+impl C6Code {
+    /// The instruction `offset` bytes into the module in the program region.
+    fn address(&self, offset: u32) -> Option<*const u8> {
         let (base, len): (*const u8, usize) = match self {
             Self::Ram { copy, len, .. } => (copy.as_ptr().cast(), *len),
             Self::Image { module, .. } => (module.as_ptr(), module.len()),
-            Self::Flash(code) => return code.entry(offset),
+            Self::Flash(_) => return None,
         };
-        let offset = usize::try_from(offset)
-            .ok()
-            .filter(|offset| *offset < len)?;
-        // SAFETY: the module lies at `base` in the program region, which the CPU executes, in a
-        // block this code owns (the copy, or the image), unchanged since `fetch_written`, for as
-        // long as the program lives; `offset` is the offset of one of its entry points, inside it.
-        Some(unsafe { Entry::from_address(base.wrapping_add(offset)) })
+        let offset = usize::try_from(offset).ok()?;
+        (offset < len).then(|| base.wrapping_add(offset))
+    }
+}
+
+impl ModuleCode for C6Code {
+    fn entry(&self, offset: u32) -> Option<Entry> {
+        if let Self::Flash(code) = self {
+            return code.entry(offset);
+        }
+        // SAFETY: the module lies in the program region, which the CPU executes, in a block this
+        // code owns (the copy, or the image), unchanged since `fetch_written`, for as long as the
+        // program lives; `offset` is the offset of one of its entry points, inside it.
+        self.address(offset)
+            .map(|address| unsafe { Entry::from_address(address) })
+    }
+
+    fn library_entry(&self, offset: u32) -> Option<LibEntry> {
+        if let Self::Flash(code) = self {
+            return code.library_entry(offset);
+        }
+        // SAFETY: as for `entry`, and `offset` is the offset of an entry of library code.
+        self.address(offset)
+            .map(|address| unsafe { LibEntry::from_address(address) })
     }
 }

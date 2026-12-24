@@ -10,6 +10,8 @@ use verification_cases::{
 
 use super::*;
 use crate::runtime::NamedGlobals;
+use trust_runtime_core::native::image::type_kind;
+use trust_runtime_core::native::memory::TypeShape;
 use trust_runtime_core::native::variables::CompiledVariables;
 
 const TEST_ID: &str = "TEST_OPCUA_CLIENT_LIFECYCLE_TRACE_001";
@@ -99,7 +101,7 @@ struct LifecycleFixture {
 impl LifecycleFixture {
     fn new(scenario: &str) -> Result<Self, String> {
         // The program declares `line1_value : REAL := 0.0`.
-        let globals = NamedGlobals(BTreeMap::from([("line1_value", Value::Real(0.0))]));
+        let mut globals = NamedGlobals(BTreeMap::from([("line1_value", Value::Real(0.0))]));
         let point = OpcUaClientPointConfig {
             var: SmolStr::new("line1_value"),
             node_id: "ns=2;i=2".to_string(),
@@ -109,6 +111,8 @@ impl LifecycleFixture {
         let binding = OpcUaClientBinding {
             point: point.clone(),
             target: crate::runtime::BoundGlobal(point.var.clone()),
+            shape: TypeShape::Elementary(type_kind::REAL),
+            enumeration: None,
         };
         let transport = LifecycleTransport {
             recover_succeeds: scenario == "SUBSCRIPTION_TRANSFER_RECOVERY",
@@ -133,9 +137,10 @@ impl LifecycleFixture {
             timeout_ms: 50,
             points: vec![point.clone()],
         };
-        let (bridge, worker) =
+        let (mut bridge, worker) =
             OpcUaClientBridge::with_transport(connection, transport, vec![binding])
                 .map_err(|error| error.to_string())?;
+        bridge.program_started(&mut globals);
         Ok(Self {
             globals,
             point,
@@ -180,7 +185,11 @@ impl LifecycleFixture {
             }
             "write" => {
                 let value_milli = trace_i64(&step.stimulus, "value_milli")?;
-                // The program writes the value, and its scan captures it at the output boundary.
+                // The scan begins with the inputs, the program writes the value, and the scan captures it
+                // at the output boundary.
+                self.bridge
+                    .apply_inputs_compiled(&mut self.globals, now_ms)
+                    .map_err(|error| error.to_string())?;
                 self.globals
                     .write_named("line1_value", &Value::Real(value_milli as f32 / 1_000.0))
                     .map_err(|error| format!("line1_value write failed: {error}"))?;
@@ -306,7 +315,7 @@ impl OpcUaClientTransport for LifecycleTransport {
     fn write_values(
         &mut self,
         values: &[(OpcUaClientPointConfig, Value)],
-    ) -> Result<(), OpcUaClientBridgeError> {
+    ) -> Result<OpcUaWriteAnswers, OpcUaClientBridgeError> {
         if let Some(error) = self.write_error.clone() {
             return Err(error);
         }
@@ -316,7 +325,7 @@ impl OpcUaClientTransport for LifecycleTransport {
                 .map(|(point, value)| (point.var.clone(), value.clone()))
                 .collect(),
         );
-        Ok(())
+        Ok(vec![Ok(()); values.len()])
     }
 
     fn recover_after_disconnect(

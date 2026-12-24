@@ -217,7 +217,7 @@ pub fn request<H: ResourcePort>(id: u64, params: Option<&JsonValue>, host: &H) -
         Err(reason) => return invalid_params(id, &reason),
     };
     if host.is_hung() {
-        return hung_refusal(id);
+        return hung_refusal(id, host);
     }
     let resource = host.resource_state();
     if !matches!(resource, ResourceState::Stopped) {

@@ -99,13 +99,16 @@ fn a_compiled_programs_point_reaches_its_global_by_name() {
             notification_mode: AdsNotificationMode::OnChange,
             allow_retain_read: false,
         },
+        enumeration: None,
         target: BoundGlobal("Speed".into()),
+        shape: TypeShape::Elementary(type_kind::INT),
         quality_target: Some(BoundGlobal("Speed_quality".into())),
         retain: false,
     };
     let mut bridge = AdsConnectionBridge::new(vec![binding]).unwrap();
-    bridge.shared.set_value("Speed", Value::Int(2));
-    bridge.shared.set_quality("Speed", PointQuality::good(10));
+    bridge
+        .shared
+        .take_reading("Speed", Some(Value::Int(2)), PointQuality::good(10));
     let mut globals = NamedGlobals(BTreeMap::from([
         ("Speed", Value::Int(0)),
         ("Speed_quality", quality_value(QualityState::Stale)),

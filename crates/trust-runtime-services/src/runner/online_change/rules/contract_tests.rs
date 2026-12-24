@@ -50,6 +50,8 @@ fn probe_bindings() -> Vec<PreparedIoBinding> {
         task_stack: 1 << 20,
         max_statements: 1_000_000,
         trusted_keys: &[],
+        components: &trust_runtime_core::components::Component::ALL,
+        wall_clock: true,
     };
     let admitted = admit(&image, &device).expect("the board probe is admitted");
     io_bindings(&admitted)
@@ -122,6 +124,21 @@ fn a_binding_without_a_line_is_found() {
     assert_eq!(other_bit, Some(address("%IX0.0")));
     let other_byte = unwired_binding(&bindings, &[input("%IX0.0")], &[output("%QX1.0")], &[]);
     assert_eq!(other_byte, Some(address("%QX0.0")));
+}
+
+/// Specification 34 §11.3 with specification 44 §5.6: the value at a hierarchical address lies in a slot of the
+/// program's own, so the binding needs neither a line nor a driver's entry. Catches an online change that is
+/// refused for an address which no record could ever wire.
+#[test]
+fn a_binding_at_a_hierarchical_address_needs_no_line() {
+    let mut bindings = probe_bindings();
+    for binding in &mut bindings {
+        binding.address = address(match binding.address.area {
+            IoArea::Input => "%IX1.2.3",
+            _ => "%QX1.2.4",
+        });
+    }
+    assert_eq!(unwired_binding(&bindings, &[], &[], &[]), None);
 }
 
 #[test]

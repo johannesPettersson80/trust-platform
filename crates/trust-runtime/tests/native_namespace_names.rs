@@ -33,6 +33,8 @@ fn assert_after_one_scan(source: &str, name: &str, expected: &[(&str, i32)]) {
             task_stack: 1 << 20,
             max_statements: 10_000,
             trusted_keys: &[],
+            components: &trust_runtime_core::components::Component::ALL,
+            wall_clock: true,
         };
         let mut program = load(&built.image, &device).expect("the image loads");
         program.cold_start(Duration::ZERO).expect("the cold start");

@@ -1,6 +1,7 @@
 //! Why a deployment record is unreadable or a deployment is refused (specification 34 §5.1.1).
 
 use super::{Capabilities, NumericContract, SchedulingProfile, TimingEvidence, RECORD_MAX_BYTES};
+use crate::components::Unmet;
 use core::fmt;
 
 /// Why a byte sequence is not a readable deployment record. The stable code is
@@ -168,6 +169,15 @@ pub enum AdmissionRefusal {
     },
     /// The device lacks these required capabilities.
     Capability(Capabilities),
+    /// The program's code or its configuration needs a component that the device's runtime does not
+    /// implement, or implements only in an earlier version (specification 52 RC-42).
+    Component(Unmet),
+    /// The record lists other needs than the program image that it came with (specification 44
+    /// §10.2, step 5).
+    OtherNeeds,
+    /// The record requires the wall clock and its program image does not read it, or the image reads
+    /// it and the record does not require it (specification 44 §10.2, step 5).
+    OtherClock,
     /// The record requests more than the device's maximum for a limit.
     Limit {
         /// The limit.
@@ -232,6 +242,26 @@ impl fmt::Display for AdmissionRefusal {
                 "the record requires {required} timing evidence, the device has {available}"
             ),
             Self::Capability(missing) => write!(formatter, "the device lacks {missing}"),
+            Self::Component(Unmet { need, implemented }) => {
+                let name = need.component.name();
+                match implemented {
+                    Some(implemented) => write!(
+                        formatter,
+                        "the program needs {name} version {}, the device implements {name} version \
+                         {implemented}",
+                        need.version
+                    ),
+                    None => write!(
+                        formatter,
+                        "the program needs {name}, which the device does not implement"
+                    ),
+                }
+            }
+            Self::OtherNeeds => formatter
+                .write_str("the deployment record lists other needs than the program image"),
+            Self::OtherClock => formatter.write_str(
+                "the deployment record and the program image disagree about the wall clock",
+            ),
             Self::Limit {
                 limit,
                 requested,

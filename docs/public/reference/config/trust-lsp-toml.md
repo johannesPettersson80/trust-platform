@@ -114,6 +114,25 @@ docs = ["docs/vendor.md"]
 | `dependencies` | array of tables | no | Index-only dependency metadata. |
 | `docs` | string array | no | Attached docs paths. |
 
+## `[native]`
+
+A library may hold Rust code beside its Structured Text, for work that Structured Text cannot do, such as
+the connections of its communication blocks. The library's own `trust-lsp.toml` names the crate:
+
+```toml
+[native]
+crate = "native"
+```
+
+| Key | Type | Required | Notes |
+| --- | --- | --- | --- |
+| `crate` | string | no | The folder of the library's Rust crate, inside the library's folder. Without it, the library has no Rust code. |
+
+A project needs no setting of its own: a build of a project that selects the library under
+`[dependencies]` compiles the crate into the program, with the code of the blocks that the program uses
+and of no others. A project's own Rust code is set up in its `trust.toml` instead; see
+[Rust POUs](../../develop/rust-pous.md).
+
 ## Library files
 
 A library is judged in its own project, as CODESYS and TwinCAT judge it: an

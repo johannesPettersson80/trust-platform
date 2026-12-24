@@ -132,7 +132,8 @@ impl Bridge {
                 changed = true;
             }
         }
-        if changed {
+        let kept_back = self.shared.lock().standstill.ends();
+        if changed || kept_back {
             self.shared.notify();
         }
     }

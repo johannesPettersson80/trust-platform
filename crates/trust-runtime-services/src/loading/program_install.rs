@@ -24,6 +24,7 @@ use super::install::{self, InstallError};
 use crate::dispatch::transfers::{take_upload, transfer_member};
 use crate::installation::{Admitted, ContainerBytes};
 use crate::ports::{BrokenBinding, ControlHost, ProgramIdentity};
+use crate::protocol::refused::Refused;
 use crate::protocol::ControlResponse;
 use crate::resource::replies::{hung_refusal, resource_not_running};
 use crate::transfer::{wire, Complete};
@@ -71,7 +72,7 @@ pub fn request<H: ControlHost>(id: u64, params: Option<&Value>, host: &H) -> Con
         Err(refusal) => return refusal,
     };
     if host.is_hung() {
-        return hung_refusal(id);
+        return hung_refusal(id, host);
     }
     let resource = host.resource_state();
     if !matches!(resource, ResourceState::Stopped) {
@@ -153,7 +154,7 @@ fn passed<T>(
     bindings: Result<Vec<BrokenBinding>, String>,
     accept_broken_bindings: bool,
 ) -> Result<(T, Vec<BrokenBinding>), ControlResponse> {
-    let checked = checked.map_err(|error| ControlResponse::error(id, error.to_string()))?;
+    let checked = checked.map_err(|error| Refused::from(&error).reply(id))?;
     let broken = hmi_bindings::judged(id, Change::Install, bindings, accept_broken_bindings)?;
     Ok((checked, broken))
 }

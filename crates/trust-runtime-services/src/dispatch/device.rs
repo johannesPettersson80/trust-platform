@@ -58,7 +58,7 @@ pub(super) fn set<H: ControlHost>(id: u64, params: Option<&Value>, host: &H) -> 
         Err(error) => return invalid_params(id, &error),
     };
     if host.is_hung() {
-        return hung_refusal(id);
+        return hung_refusal(id, host);
     }
     let state = host.resource_state();
     if !matches!(state, ResourceState::Stopped) {
@@ -94,7 +94,7 @@ pub(super) fn reset<H: ControlHost>(id: u64, params: Option<&Value>, host: &H) -
         return refusal;
     }
     if host.is_hung() {
-        return hung_refusal(id);
+        return hung_refusal(id, host);
     }
     let state = host.resource_state();
     if !matches!(state, ResourceState::Stopped) {

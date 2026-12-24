@@ -15,6 +15,7 @@ mod bench;
 mod budget;
 mod dates;
 mod enumeration;
+pub mod family;
 mod literal;
 mod method;
 pub mod names;

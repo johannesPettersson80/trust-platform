@@ -2,8 +2,9 @@
 //! the last reset its reply renders, and the role that may read it (specification 11, the runtime
 //! device capabilities contract; specification 34 §5.1.1).
 
-use serde_json::json;
+use serde_json::{json, Value};
 use smol_str::SmolStr;
+use trust_runtime_core::components::Component;
 use trust_runtime_core::deployment::{
     Capabilities, DeviceDescriptor, NumericContract, ProgramVersion, RequestedLimits,
     SchedulingProfile, TimingEvidence,
@@ -11,7 +12,7 @@ use trust_runtime_core::deployment::{
 
 use trust_runtime_core::retain::checkpoint::Slot;
 
-use super::{LastReset, ResetCauseName};
+use super::{capabilities_json, reported_capabilities, LastReset, ResetCauseName};
 use crate::access::AccessRole;
 use crate::chip::network::NetworkFacts;
 use crate::dispatch::dispatch_value;
@@ -35,6 +36,8 @@ fn chip_descriptor() -> DeviceDescriptor {
         numeric_contracts: &[NumericContract::V1],
         timing_evidence: TimingEvidence::UNQUALIFIED,
         capabilities: Capabilities::NONE,
+        components: &[Component::Engine, Component::Pwm, Component::Control],
+        configured_by_record: true,
         maxima: RequestedLimits {
             max_artifact_bytes: 1_001,
             max_preparation_bytes: u64::MAX,
@@ -57,6 +60,21 @@ fn chip_descriptor() -> DeviceDescriptor {
     }
 }
 
+/// Specification 11, the runtime device capabilities contract: a device lists each capability by its wire
+/// name, `wall_clock` for bit 0 and `capability_bit_<n>` for a bit without a name, and a tool reads the same
+/// set from the list. Here bits 0, 5 and 15. Catches a tool that refuses a program for a capability that the
+/// device has, and one that takes a name that it does not know for a capability.
+#[test]
+fn a_tool_reads_the_capabilities_that_a_device_lists() {
+    let set = Capabilities(0b1000_0000_0010_0001);
+    let names = json!(["wall_clock", "capability_bit_5", "capability_bit_15"]);
+    assert_eq!(capabilities_json(set), names);
+    assert_eq!(reported_capabilities(&names), set);
+    let unknown = json!(["telepathy", "capability_bit_16", 5]);
+    assert_eq!(reported_capabilities(&unknown), Capabilities::NONE);
+    assert_eq!(reported_capabilities(&Value::Null), Capabilities::NONE);
+}
+
 #[test]
 fn capabilities_answers_the_chips_descriptor_and_its_last_reset() {
     // Specification 11, the runtime device capabilities contract: a device without an operating
@@ -70,8 +88,10 @@ fn capabilities_answers_the_chips_descriptor_and_its_last_reset() {
     // computer's descriptor instead of the platform's; the last reset is dropped or read as null
     // on a chip; a cause is renamed on the way (a watchdog reported as `panic`); the text or the
     // boot count is lost; a limit is rendered under another name or in another field (the bounded
-    // maxima are distinct); an unbounded limit is written as a number instead of `null`; and the
-    // firmware or the network that the platform reports lost on the runner's way to the reply.
+    // maxima are distinct); an unbounded limit is written as a number instead of `null`; the
+    // components left in the catalogue's order instead of that of their names, or without their
+    // versions; and the firmware or the network that the platform reports lost on the runner's way to
+    // the reply.
     let platform = TestPlatform {
         device_descriptor: chip_descriptor(),
         last_reset: Some(LastReset {
@@ -110,6 +130,11 @@ fn capabilities_answers_the_chips_descriptor_and_its_last_reset() {
             "numeric_contracts": ["1"],
             "timing_evidence": "unqualified",
             "capabilities": [],
+            "components": [
+                {"name": "control", "version": 1},
+                {"name": "engine", "version": 1},
+                {"name": "pwm", "version": 1},
+            ],
             "maxima": {
                 "max_artifact_bytes": 1_001,
                 "max_preparation_bytes": null,

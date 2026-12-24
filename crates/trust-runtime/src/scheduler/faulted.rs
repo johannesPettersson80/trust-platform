@@ -15,11 +15,11 @@ use std::time::Duration as StdDuration;
 
 use trust_runtime_services::resource::commands::{faulted_command_effect, FaultedCommandEffect};
 
-use super::supervisor::ScanSupervision;
+use super::supervisor::{sync_hang_supervisor, ScanSupervision};
 use super::{
-    apply_runner_command, command_class, recover_mutex_lock, set_last_error, set_resource_state,
-    AutomaticRestartLimiter, Clock, ResourceCommand, ResourceRunner, ResourceState, RuntimeError,
-    StepRefusal,
+    apply_runner_command, command_class, failed_restart, recover_mutex_lock, set_last_error,
+    set_resource_state, AutomaticRestartLimiter, Clock, ResourceCommand, ResourceRunner,
+    ResourceState, RuntimeError, StepRefusal,
 };
 
 /// Poll period of the faulted wait, the shared one. A command wakes the wait at once. A restart
@@ -47,7 +47,7 @@ pub(super) fn halt_and_wait<C: Clock + Clone>(
     stop: &AtomicBool,
     state: &Arc<Mutex<ResourceState>>,
     last_error: &Arc<Mutex<Option<RuntimeError>>>,
-    supervision: &ScanSupervision,
+    supervision: &Arc<ScanSupervision>,
     automatic_restarts: &mut AutomaticRestartLimiter,
     fault: RuntimeError,
 ) -> FaultedWait {
@@ -70,7 +70,7 @@ pub(super) fn wait_while_faulted<C: Clock + Clone>(
     stop: &AtomicBool,
     state: &Arc<Mutex<ResourceState>>,
     last_error: &Arc<Mutex<Option<RuntimeError>>>,
-    supervision: &ScanSupervision,
+    supervision: &Arc<ScanSupervision>,
     automatic_restarts: &mut AutomaticRestartLimiter,
 ) -> FaultedWait {
     loop {
@@ -100,6 +100,10 @@ pub(super) fn wait_while_faulted<C: Clock + Clone>(
             runner.reload_required = false;
             return finish_recovery(state, last_error, supervision, automatic_restarts);
         }
+        // The operations run on, and a stop and a restart wait for the one that runs, so a watchdog that
+        // the command enabled gets its supervisor now (specification 44 NX-33). One that does not start
+        // is tried again in the next pass.
+        let _ = sync_hang_supervisor(runner, supervision);
         if let Some(mode) = queued_restart(runner) {
             let recovered = match runner.restart_or_reload(mode) {
                 Ok(()) => Some(finish_recovery(
@@ -108,8 +112,15 @@ pub(super) fn wait_while_faulted<C: Clock + Clone>(
                     supervision,
                     automatic_restarts,
                 )),
-                // The resource stays faulted, and the new error replaces the root fault.
+                // The resource stays faulted, and the new fault replaces the root fault. It is recorded as
+                // the fault of a running program's restart is; a program that did not start after a stop
+                // has none.
                 Err(err) => {
+                    let err = if runner.reload_required {
+                        err
+                    } else {
+                        failed_restart(runner, err, false)
+                    };
                     set_last_error(last_error, err);
                     None
                 }
@@ -252,7 +263,8 @@ fn apply_recovery_reload<C: Clock + Clone>(
     if !claim.take() {
         return false;
     }
-    let result = runner.runtime.apply_online_change_bytes(&bytes);
+    // A hang in the change leaves the resource faulted, as it is.
+    let (result, _) = runner.change_program(&bytes);
     let applied = result.is_ok();
     let _ = respond_to.send(result);
     applied

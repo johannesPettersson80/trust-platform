@@ -175,7 +175,7 @@ fn erased_store() -> (Shared, ProgramStore) {
 /// The deployment record of `program` as an image's record (specification 44 §10.1): the program's
 /// SHA-256 and length, the version 44.1, no limit, and no capability, import or task
 /// (specification 34 §5.1.1).
-fn record_of(program: &[u8]) -> DeploymentRecord {
+pub(super) fn record_of(program: &[u8]) -> DeploymentRecord {
     DeploymentRecord {
         application: ApplicationIdentity {
             program_sha256: sha256(program),
@@ -209,6 +209,7 @@ fn record_of(program: &[u8]) -> DeploymentRecord {
         imports: Vec::new(),
         configuration: Configuration::default(),
         crates: Vec::new(),
+        needs: Vec::new(),
     }
 }
 
@@ -225,7 +226,7 @@ fn device() -> DeviceDescriptor {
     DeviceDescriptor {
         program_versions: &[ProgramVersion::NATIVE_IMAGE],
         application_slot_bytes: Some(u64::from(SLOT_BYTES)),
-        ..DeviceDescriptor::hosted()
+        ..DeviceDescriptor::hosted(&trust_runtime_core::components::Component::ALL)
     }
 }
 
@@ -481,9 +482,9 @@ fn an_erased_store_selects_no_program() {
 #[test]
 fn an_install_refused_by_admission_writes_no_byte() {
     // Specification 34 §5.1.1 and DEPLOY-04: a program the device's application slot cannot hold is
-    // refused before any write. The program and its record need 6,792 bytes (6,412 + 380, the
-    // record of version 4 without crates) and the device has 100. Catches a write that starts
-    // before admission.
+    // refused before any write. The program and its record need 6,804 bytes (6,412 + 392, the
+    // record of version 5 without crates and needs) and the device has 100. Catches a write that
+    // starts before admission.
     let (flash, mut store) = erased_store();
     let small = DeviceDescriptor {
         application_slot_bytes: Some(100),
@@ -494,7 +495,7 @@ fn an_install_refused_by_admission_writes_no_byte() {
         refused.err(),
         Some(InstallError::Admission(AdmissionError::Deployment(
             RuntimeError::DeploymentRefused(AdmissionRefusal::ApplicationSlot {
-                needed: 6792,
+                needed: 6804,
                 available: 100,
             })
         )))

@@ -15,6 +15,10 @@ pub struct ResourceRunner<C: Clock + Clone> {
     simulation: LiveSimulation,
     thread_init_hook: Option<Arc<dyn Fn() -> Result<(), RuntimeError> + Send + Sync>>,
     hang_action: crate::watchdog::HangAction,
+    /// The supervision of the thread that the runner runs in, once it is spawned.
+    supervision: Option<Arc<supervisor::ScanSupervision>>,
+    /// The thread that checks the supervision, while the watchdog is enabled.
+    hang_supervisor: Option<supervisor::HangSupervisor>,
     program_loader: Option<ProgramLoader>,
     /// Whether the next restart loads the installed program instead of restarting the one in the
     /// runtime: the program stopped, or the last load did not end in a started program.
@@ -22,8 +26,8 @@ pub struct ResourceRunner<C: Clock + Clone> {
     /// Why the resource holds no program, until the first `restart` loads the installed one
     /// ([`Self::without_program`]).
     missing_program: Option<MissingProgram>,
-    /// The scheduler clock's reading when the program started. The program's logical time counts
-    /// from it (specification 34, STATE-08), so a program started again begins at zero.
+    /// The scheduler clock's reading when the program's first cycle started. The program's logical
+    /// time counts from it (specification 10 §4.3), so a program started again begins at zero.
     program_origin: Duration,
     /// The program time at which the tasks' timing last began: the program's start or its last
     /// restart (specification 10 §4.3).
@@ -31,12 +35,16 @@ pub struct ResourceRunner<C: Clock + Clone> {
     /// Whether the tasks' timing begins again when the next cycle starts: a restart begins it at
     /// its first cycle's start, not when the restart ends (specification 10 §4.3).
     timing_restarts: bool,
-    /// Whether the program's time begins again at zero when the next cycle starts: a program
-    /// loaded again starts at its first cycle, as a new process starts it (specification 34,
-    /// STATE-08).
+    /// Whether the program's time begins at zero when the next cycle starts: a program's time
+    /// begins with its first cycle, in a new process as when it is loaded again after a stop
+    /// (specification 10 §4.3; specification 34, STATE-08). On a clock that holds its time, the
+    /// clock's own time, which begins at 0, is the program's.
     time_restarts: bool,
     /// Whether the tasks' timing began again since the scan loop last took the grid's origin.
     grid_restarted: bool,
+    /// Whether the last [`Self::restart`] started the program again and the watchdog halted it then, whose
+    /// fault the program has already.
+    halted_by_restart: bool,
     /// Whether a `MeshCatalogue` request is refused, as a debug session's program publishes no
     /// runtime mesh catalogue (specification 43, "Debug-session boundary").
     refuse_mesh_catalogue: bool,
@@ -48,6 +56,7 @@ impl<C: Clock + Clone> ResourceRunner<C> {
     #[must_use]
     pub fn new(mut runtime: CompiledRuntime, clock: C, cycle_interval: Duration) -> Self {
         runtime.set_cycle_interval(cycle_interval);
+        let time_restarts = !clock.holds_time();
         Self {
             runtime,
             clock,
@@ -60,14 +69,17 @@ impl<C: Clock + Clone> ResourceRunner<C> {
             simulation: LiveSimulation::default(),
             thread_init_hook: None,
             hang_action: crate::watchdog::HangAction::default(),
+            supervision: None,
+            hang_supervisor: None,
             program_loader: None,
             reload_required: false,
             missing_program: None,
             program_origin: Duration::ZERO,
             task_origin: Duration::ZERO,
             timing_restarts: false,
-            time_restarts: false,
+            time_restarts,
             grid_restarted: true,
+            halted_by_restart: false,
             refuse_mesh_catalogue: false,
         }
     }
@@ -200,11 +212,37 @@ impl<C: Clock + Clone> ResourceRunner<C> {
         )
     }
 
+    /// The program time at which a restart in place goes on, which `TIME()` gives its initialization
+    /// (specification 10 §4.8): the last simulation time in simulation (specification 46, §6.1 item 4), and
+    /// the time now otherwise; zero before the program's first cycle.
+    fn restart_time(&self) -> Duration {
+        let now = if self.time_restarts {
+            Duration::ZERO
+        } else {
+            self.program_time(self.clock.now())
+        };
+        self.timing.restart_time(now)
+    }
+
     /// Restart the runtime while preserving the runner's live clock baseline.
     pub fn restart(&mut self, mode: crate::RestartMode) -> Result<(), RuntimeError> {
-        self.runtime.restart(mode)?;
+        self.halted_by_restart = false;
+        let calls = self.library_calls();
+        let at = self.restart_time();
+        self.runtime.restart_watched(mode, at, &calls)?;
         self.recreate_plants();
         self.continue_after_restart();
+        // A Stop of library code that returned only after the supervisor had declared the thread hung:
+        // the watchdog acts on the program that has started again, and its action `restart` is this
+        // restart (specification 44 NX-33).
+        if calls.declared_hung() {
+            let action = self.runtime.watchdog_policy().action;
+            if action != crate::watchdog::WatchdogAction::Restart {
+                self.halted_by_restart = true;
+                return Err(self.runtime.halted_by_a_late_stop());
+            }
+            self.runtime.count_a_late_stop();
+        }
         Ok(())
     }
 
@@ -225,9 +263,7 @@ impl<C: Clock + Clone> ResourceRunner<C> {
     /// before the restart.
     fn recreate_plants(&mut self) {
         if self.simulation.is_attached() {
-            let origin = self
-                .timing
-                .restart_time(self.program_time(self.clock.now()));
+            let origin = self.restart_time();
             self.simulation
                 .with(|simulation| *simulation = simulation.recreated_at(origin));
         }
@@ -245,15 +281,13 @@ impl<C: Clock + Clone> ResourceRunner<C> {
     /// moment the timing began, so that the grid's boundaries are the tasks' deadlines and no
     /// cycle finds a task of the cycle interval not yet due (specification 10 §4.3).
     ///
-    /// A restart, a recovery from a fault by a restart and a start after a stop begin the tasks'
-    /// timing here, at `cycle_start`, not when they end: the scan thread can wait between the two,
-    /// for an automatic restart's backoff or while the operating system holds it, and the tasks
-    /// count no deadline in that wait. Process time goes on from the last simulation time in
-    /// simulation (specification 46, §6.1 item 4) and from the program's time on the scheduler
-    /// clock otherwise (specification 34, STATE-08), which a program loaded again begins at zero
-    /// here. The program's start begins the timing at the program's time zero instead, and a first
-    /// scan that starts later, after the start gate or a slow start, takes the last of the grid's
-    /// boundaries at or before it.
+    /// A start, a restart and a recovery from a fault by a restart begin the tasks' timing here, at
+    /// `cycle_start`, not when they end: the scan thread can wait between the two, for the start
+    /// gate, for the `resume` of a program started paused, for an automatic restart's backoff or
+    /// while the operating system holds it, and the tasks count no deadline in that wait. Process
+    /// time goes on from the last simulation time in simulation (specification 46, §6.1 item 4) and
+    /// from the program's time on the scheduler clock otherwise, which a start, in a new process as
+    /// after a stop, begins at zero here (specification 34, STATE-08).
     fn take_grid_origin(&mut self, cycle_start: Duration) -> Option<Duration> {
         if std::mem::take(&mut self.time_restarts) {
             self.program_origin = cycle_start;
@@ -288,14 +322,38 @@ impl<C: Clock + Clone> ResourceRunner<C> {
         if !self.reload_required {
             return self.restart(mode);
         }
+        // No program starts beside a call that did not return (specification 44 NX-33).
+        self.runtime.refuse_beside_a_hung_operation()?;
         // A failed load leaves `reload_required` set, so the next restart loads again.
         if !self.load_installed(mode)? {
-            self.restart_with_retain_store(mode)?;
+            self.start_held(mode)?;
         }
         if let Some(debug) = self.runtime.debug_control() {
             debug.rearm_after_stop();
         }
         self.reload_required = false;
+        Ok(())
+    }
+
+    /// Starts the program that a runner without a loader holds in `mode`, as a new process starts it: its
+    /// logical time begins at zero when its first cycle starts (`take_grid_origin`), the simulation's too
+    /// (specification 46, §6.1 item 4). A start that fails leaves the time as it was, with the program.
+    fn start_held(&mut self, mode: crate::RestartMode) -> Result<(), RuntimeError> {
+        let before = self.runtime.current_time();
+        self.runtime.set_current_time(Duration::ZERO);
+        if let Err(error) = self.runtime.restart_with_retain_store(mode) {
+            self.runtime.set_current_time(before);
+            return Err(error);
+        }
+        let simulates = self.timing.simulation_speed().is_some();
+        self.timing = self.timing_of_loaded(simulates, self.timing.scale());
+        self.time_restarts = true;
+        self.recreate_plants();
+        self.continue_after_restart();
+        // Its reads have no scan yet, as those of a new process.
+        if let Some(debug) = self.runtime.debug_control() {
+            debug.forget_io_snapshot();
+        }
         Ok(())
     }
 
@@ -312,10 +370,13 @@ impl<C: Clock + Clone> ResourceRunner<C> {
         // the new program fails to start after the slot changed, so that the next load finds it.
         // Sharing it withdraws the method commands queued for the program that stopped (§21.2).
         let exchange = self.runtime.hmi_exchange();
+        // The resource keeps its communication worker, which its supervisor checks.
+        let worker = self.runtime.communication_worker().clone();
         let loaded = loader(&mut self.runtime, mode);
         if let Some(exchange) = exchange {
             self.runtime.set_hmi_exchange(exchange);
         }
+        self.runtime.set_communication_worker(worker)?;
         let started = loaded?;
         self.cycle_interval = started.cycle_interval;
         self.runtime.set_cycle_interval(self.cycle_interval);
@@ -349,7 +410,13 @@ impl<C: Clock + Clone> ResourceRunner<C> {
 
     /// Execute one cycle using the current clock time.
     pub fn tick(&mut self) -> Result<(), RuntimeError> {
+        // The clock's reading is the program's time here, so a restart goes on from it, and the tasks'
+        // timing begins again with the first cycle after one, as `take_grid_origin` begins it.
+        self.time_restarts = false;
         let now = self.clock.now();
+        if std::mem::take(&mut self.timing_restarts) {
+            self.runtime.reset_task_timing(now);
+        }
         self.runtime.set_current_time(now);
         self.runtime.execute_cycle()
     }
@@ -359,15 +426,15 @@ impl<C: Clock + Clone> ResourceRunner<C> {
         let stop = Arc::new(AtomicBool::new(false));
         let state = Arc::new(Mutex::new(ResourceState::Boot));
         let last_error = Arc::new(Mutex::new(None));
-        let supervision = Arc::new(supervisor::ScanSupervision::new(
-            state.clone(),
-            last_error.clone(),
-        ));
+        let supervision = supervisor::ScanSupervision::new(state.clone(), last_error.clone())
+            .with_worker(self.runtime.communication_worker().clone());
+        let supervision = Arc::new(supervision);
         let clock = self.clock.clone();
         let simulation_speed = self.timing.simulation_speed();
         let (cmd_tx, cmd_rx) = command_channel();
         let mut runner = self;
         runner.command_rx = Some(cmd_rx);
+        runner.supervision = Some(supervision.clone());
         // The exchange the program's `Hmi.Display` calls serve (specification 39, §18 Phase 5): the
         // runtime's own, or a new one that the runtime and the handle share.
         let hmi = runner.runtime.hmi_exchange().unwrap_or_else(|| {
@@ -385,28 +452,25 @@ impl<C: Clock + Clone> ResourceRunner<C> {
         let supervision_thread = supervision.clone();
 
         let (id_tx, id_rx) = std::sync::mpsc::channel();
-        let builder = thread::Builder::new()
-            .name(name.into())
-            .stack_size(SCAN_THREAD_STACK_BYTES);
         let thread_init_hook = runner.thread_init_hook.clone();
-        let join = builder
-            .spawn(move || {
-                run_guarded_resource_thread(
-                    thread_init_hook,
-                    id_tx,
-                    state_thread.clone(),
-                    last_error_thread.clone(),
-                    move || {
-                        run_resource_loop(
-                            runner,
-                            stop_thread,
-                            state_thread,
-                            last_error_thread,
-                            supervision_thread,
-                        );
-                    },
-                );
-            })
+        let scan = move || {
+            run_guarded_resource_thread(
+                thread_init_hook,
+                id_tx,
+                state_thread.clone(),
+                last_error_thread.clone(),
+                move || {
+                    run_resource_loop(
+                        runner,
+                        stop_thread,
+                        state_thread,
+                        last_error_thread,
+                        supervision_thread,
+                    );
+                },
+            );
+        };
+        let join = trust_plc_abi::kernel::spawn_marked(name.into(), SCAN_THREAD_STACK_BYTES, scan)
             .map_err(|err| RuntimeError::ThreadSpawn(err.to_string().into()))?;
 
         let thread_id = match id_rx.recv() {

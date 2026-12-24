@@ -84,7 +84,7 @@ pub mod result {
     /// Not yet: a system family's work is under way, and the operation asks again when the kernel
     /// calls it with the reason that its handle is ready.
     pub const NOT_YET: u32 = 1;
-    /// None: no member of that name, or an instance that continues none.
+    /// None: an instance that continues none.
     pub const NONE: u32 = 2;
     /// The buffer's reference is `NULL` (NX-26).
     pub const BUFFER_NULL: u32 = 8;
@@ -99,8 +99,8 @@ pub mod result {
     pub const BUFFER_OUTSIDE: u32 = 12;
     /// The first cause of a system family; the step that brings the family lists its causes.
     pub const FIRST_CAUSE: u32 = 256;
-    /// Misuse, which only faulty library code makes: the kernel ends the call with
-    /// `ModuleInternal`, whatever the entry returns.
+    /// Misuse, which only faulty library code makes: the kernel ends the call with the fault
+    /// `LibraryMisuse`, whatever the entry returns (NX-32).
     pub const MISUSE: u32 = 0xFFFF_FFFF;
 }
 
@@ -132,6 +132,18 @@ pub struct System {
     pub table: *const c_void,
 }
 
+/// Something that a system family opened for library code, such as a socket (specification 44 NX-30):
+/// a number that no other open handle of the runtime has. 0 is no handle, so that a zeroed record
+/// holds none.
+#[repr(transparent)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Handle(pub u32);
+
+impl Handle {
+    /// No handle.
+    pub const NONE: Self = Self(0);
+}
+
 /// A buffer that [`LibApi::buffer`] checked, valid during the call that received it only
 /// (specification 44 NX-26).
 #[repr(C)]
@@ -147,13 +159,9 @@ pub struct Buffer {
 
 /// The kernel's functions for library code (specification 44 NX-25). Each takes the call's context
 /// first and returns at once with a [`result`] code; who may call which is NX-25's table, and
-/// any other call is misuse.
+/// any other call is misuse. A member is named by its number, which the build finds.
 #[repr(C)]
 pub struct LibApi {
-    /// Finds a member of an instance's own type by its name, compared without case: the instance,
-    /// the name and its length, and where to write the member's number; [`result::NONE`] when the
-    /// type has no such member. The exchange's.
-    pub member: abi_fn!(*mut LibCx, u32, *const u8, u32, *mut u32 => u32),
     /// Copies a member's bytes: the instance, the member, where to write them and the length,
     /// which is the member's size. The exchange's.
     pub read: abi_fn!(*mut LibCx, u32, u32, *mut u8, u32 => u32),

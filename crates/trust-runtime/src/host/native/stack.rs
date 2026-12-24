@@ -8,7 +8,6 @@
 
 use std::collections::HashMap;
 
-use object::{Object, ObjectSymbol};
 use trust_runtime_core::native::image::Target;
 
 use super::call_graph::CallGraph;
@@ -45,117 +44,131 @@ pub(super) fn calls(target: Target) -> (&'static [u32], i64) {
     }
 }
 
-/// The stack a module takes (specification 44 §8.5).
+/// The stack a program takes (specification 44 §8.5).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(super) struct StackFigure {
-    /// The bound of the stack every entry point may take, a recursion's cycle counted once.
+    /// The bound of the stack that every entry point of the program may take, a recursion's cycle
+    /// counted once.
     pub(super) bound: u64,
     /// The most one recursive call adds until the next: the frames of the largest cycle, and a
     /// quarter more; 0 for a module without a cycle.
     pub(super) call_level: u64,
 }
 
-/// The stack every entry point named in `entries` may take, from the linked module `elf` built for
-/// `target` and the compiler's frames `frames`: the deepest chain over all of them, with the kernel's
-/// functions, and a quarter more. A chain that comes back to a function it passed is a recursion
-/// (§6.4), whose cycle counts once in the bound, all its frames together; each further turn takes a
-/// call level of the call depth.
-///
-/// # Errors
-///
-/// [`NativeError::Module`] for a module the bound cannot be read from.
-pub(super) fn bound(
-    elf: &[u8],
-    target: Target,
-    frames: &[(String, u64)],
-    entries: &[String],
-) -> Result<StackFigure, NativeError> {
-    let refuse = |reason: String| NativeError::Module(reason);
-    // The functions and their calls, each function's call of itself among them. Functions the
-    // linker folded into one, such as two entry points of the same code, share one start: the first
-    // name stays in the graph, and every name keeps its start in `starts`.
-    let graph = super::call_graph::read(elf, target)?;
-    let file = object::File::parse(elf).map_err(|error| refuse(format!("{error}")))?;
-    let starts: HashMap<String, u64> = file
-        .symbols()
-        .filter(|symbol| symbol.kind() == object::SymbolKind::Text)
-        .filter_map(|symbol| Some((symbol.name().ok()?.to_string(), symbol.address() & !1)))
-        .collect();
-    graph_bound(&graph, &starts, target, frames, entries)
+/// The deepest chain of calls from each function of a linked module, from which the bound of the
+/// stack that its entry points take is read. A chain that comes back to a function it passed is a
+/// recursion (§6.4), whose cycle counts once, all its frames together; each further turn takes a call
+/// level of the call depth.
+#[derive(Debug)]
+pub(super) struct Chains {
+    /// The deepest chain from each function.
+    deepest: Vec<u64>,
+    /// The position in `deepest` of each name that a function has.
+    names: HashMap<String, usize>,
+    /// The frames of the largest cycle; 0 for a module without one.
+    cycle: u64,
 }
 
-/// The bounds depend on the linked calls and frame sizes, irrespective of object format.
-pub(super) fn graph_bound(
-    graph: &CallGraph,
-    starts: &HashMap<String, u64>,
-    target: Target,
-    frames: &[(String, u64)],
-    entries: &[String],
-) -> Result<StackFigure, NativeError> {
-    let refuse = NativeError::Module;
-    if graph.functions.is_empty() {
-        return Err(refuse("the module has no code".into()));
-    }
-    let unbounded = unbounded_cycles(graph);
-    if !unbounded.is_empty() {
-        let cycles: Vec<String> = unbounded
-            .iter()
-            .map(|cycle| match cycle.as_slice() {
-                [one] => format!("{one} calls itself"),
-                many => format!("{} call each other", many.join(", ")),
-            })
-            .collect();
-        return Err(refuse(format!(
-            "{}: no call depth of a Structured Text recursion bounds it, so the stack has no bound \
-             (specification 44 §6.4, §8.5)",
-            cycles.join("; ")
-        )));
-    }
-    let functions = &graph.functions;
-    let containing = |address: u64| {
-        let index = functions.partition_point(|function| function.start <= address);
-        index
-            .checked_sub(1)
-            .filter(|index| address < functions[*index].end)
-    };
-    let mut callees: Vec<Vec<usize>> = vec![Vec::new(); functions.len()];
-    for &(caller, callee) in &graph.edges {
-        callees[caller].push(callee);
-    }
-    // A function's frame by its start, the largest of the names folded there.
-    let mut frame_at: HashMap<u64, u64> = HashMap::new();
-    for (name, bytes) in frames {
-        if let Some(start) = starts.get(name) {
-            let frame = frame_at.entry(*start).or_insert(0);
-            *frame = (*frame).max(*bytes);
+impl Chains {
+    /// The chains of the calls `graph` of a module built for `target`, whose frames the compiler gives as
+    /// `frames`.
+    ///
+    /// # Errors
+    ///
+    /// [`NativeError::Module`] for a module without code and for one with a cycle that no call depth
+    /// bounds.
+    pub(super) fn of_graph(
+        graph: CallGraph,
+        target: Target,
+        frames: &[(String, u64)],
+    ) -> Result<Self, NativeError> {
+        let refuse = NativeError::Module;
+        if graph.functions.is_empty() {
+            return Err(refuse("the module has no code".into()));
         }
-    }
-    // A call on x86-64 pushes its return address outside the frame the compiler reports; the
-    // other targets keep it in a register or in the frame.
-    let return_address = if target == Target::X86_64 { 8 } else { 0 };
-    let frames: Vec<u64> = functions
-        .iter()
-        .map(|function| {
-            frame_at
-                .get(&function.start)
-                .copied()
-                .unwrap_or(UNKNOWN_FRAME)
-                + return_address
+        let unbounded = unbounded_cycles(&graph);
+        if !unbounded.is_empty() {
+            let cycles: Vec<String> = unbounded
+                .iter()
+                .map(|cycle| match cycle.as_slice() {
+                    [one] => format!("{one} calls itself"),
+                    many => format!("{} call each other", many.join(", ")),
+                })
+                .collect();
+            return Err(refuse(format!(
+                "{}: no call depth of a Structured Text recursion bounds it, so the stack has no bound \
+                 (specification 44 §6.4, §8.5)",
+                cycles.join("; ")
+            )));
+        }
+        let mut callees: Vec<Vec<usize>> = vec![Vec::new(); graph.functions.len()];
+        for &(caller, callee) in &graph.edges {
+            callees[caller].push(callee);
+        }
+        // Each function's frame, the largest of those that the remarks give its names.
+        let mut known: Vec<Option<u64>> = vec![None; graph.functions.len()];
+        for (name, bytes) in frames {
+            if let Some(&function) = graph.names.get(name) {
+                known[function] = known[function].max(Some(*bytes));
+            }
+        }
+        // A call on x86-64 pushes its return address outside the frame the compiler reports; the
+        // other targets keep it in a register or in the frame.
+        let return_address = if target == Target::X86_64 { 8 } else { 0 };
+        let frames: Vec<u64> = known
+            .into_iter()
+            .map(|frame| frame.unwrap_or(UNKNOWN_FRAME) + return_address)
+            .collect();
+        let (deepest, cycle) = deepest_chains(&callees, &frames);
+        Ok(Self {
+            deepest,
+            names: graph.names,
+            cycle,
         })
-        .collect();
-    let (deepest, cycle) = deepest_chains(&callees, &frames);
-    let mut worst = 0u64;
-    for entry in entries {
-        let Some(index) = starts.get(entry).copied().and_then(containing) else {
-            return Err(refuse(format!("the module has no entry point {entry}")));
-        };
-        worst = worst.max(deepest[index]);
     }
-    let total = worst.saturating_add(KERNEL_FUNCTIONS);
-    Ok(StackFigure {
-        bound: total.saturating_add(total.div_ceil(4)),
-        call_level: cycle.saturating_add(cycle.div_ceil(4)),
-    })
+
+    /// Has the function at the position `function` of the calls bear the name `entry` too.
+    pub(super) fn name(&mut self, entry: &str, function: usize) {
+        self.names.insert(entry.to_string(), function);
+    }
+
+    /// The stack that each of the entry points `entries` may take: the deepest chain over all of them,
+    /// with the kernel's functions, and a quarter more.
+    ///
+    /// # Errors
+    ///
+    /// [`NativeError::Module`] for an entry point that the module does not have.
+    pub(super) fn bound<'e>(
+        &self,
+        entries: impl IntoIterator<Item = &'e str>,
+    ) -> Result<u64, NativeError> {
+        let mut worst = 0u64;
+        for entry in entries {
+            let function = self.names.get(entry);
+            let chain = function.and_then(|function| self.deepest.get(*function));
+            let chain = chain.ok_or_else(|| {
+                NativeError::Module(format!("the module has no entry point {entry}"))
+            })?;
+            worst = worst.max(*chain);
+        }
+        let total = worst.saturating_add(KERNEL_FUNCTIONS);
+        Ok(total.saturating_add(total.div_ceil(4)))
+    }
+
+    /// The stack of a program whose entry points are `entries`.
+    ///
+    /// # Errors
+    ///
+    /// As [`Self::bound`].
+    pub(super) fn figure<'e>(
+        &self,
+        entries: impl IntoIterator<Item = &'e str>,
+    ) -> Result<StackFigure, NativeError> {
+        Ok(StackFigure {
+            bound: self.bound(entries)?,
+            call_level: self.cycle.saturating_add(self.cycle.div_ceil(4)),
+        })
+    }
 }
 
 /// The cycles of `graph` that pass through no `recurse` of the program library's interface
@@ -166,11 +179,9 @@ pub(super) fn unbounded_cycles(graph: &CallGraph) -> Vec<Vec<String>> {
     super::call_graph::cycles(graph)
         .into_iter()
         .filter(|cycle| {
-            !cycle.iter().any(|function| {
-                graph.functions[*function]
-                    .name
-                    .starts_with("trust_plc_abi::module::recurse")
-            })
+            !cycle
+                .iter()
+                .any(|function| graph.functions[*function].takes_call_depth())
         })
         .map(|cycle| {
             cycle
@@ -350,6 +361,7 @@ mod tests {
                 function(4, "lib::odd"),
             ],
             edges: vec![(0, 1), (1, 0), (2, 2), (3, 4), (4, 3)],
+            ..CallGraph::default()
         };
         assert_eq!(
             super::unbounded_cycles(&graph),

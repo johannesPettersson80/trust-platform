@@ -2,7 +2,7 @@
 //! 44 NX-18): the memory the instance keeps for the module's data and stack, and its entries' table
 //! slots, which live exactly as long as the program.
 
-use trust_plc_abi::kernel::Entry;
+use trust_plc_abi::kernel::{Entry, LibEntry};
 use trust_runtime_core::native::image::{EntryRecord, Image, SectionId};
 use trust_runtime_core::native::program::ModuleCode;
 use trust_runtime_core::native::wasm_module::inspect;
@@ -78,5 +78,9 @@ impl Drop for Code {
 impl ModuleCode for Code {
     fn entry(&self, offset: u32) -> Option<Entry> {
         (offset < self.count).then(|| abi::table_entry(self.first + offset))
+    }
+
+    fn library_entry(&self, offset: u32) -> Option<LibEntry> {
+        (offset < self.count).then(|| abi::library_table_entry(self.first + offset))
     }
 }

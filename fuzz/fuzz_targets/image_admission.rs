@@ -30,6 +30,8 @@ fuzz_target!(|data: &[u8]| {
         task_stack: 64 * KIB,
         max_statements: 1_000,
         trusted_keys: &[],
+        components: &trust_runtime_core::components::Component::ALL,
+        wall_clock: true,
     };
     if let Ok(image) = admit(&bytes, &device) {
         // An admitted image's figure is what the device reports; reading it must not fail.

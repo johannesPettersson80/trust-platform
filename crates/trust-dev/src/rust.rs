@@ -6,7 +6,7 @@ use anyhow::{bail, Context};
 use trust_runtime::bundle::detect_bundle_path;
 use trust_runtime::bundle_builder::collect_project_sources_labelled;
 use trust_runtime::native::rust_pous::{layout, read, write_generated, Written, BINDINGS_FOLDER};
-use trust_runtime::native::{language_profile, write_bindings_with_language};
+use trust_runtime::native::{language_profile, ProjectBuild};
 
 /// `trust-dev rust declarations`: writes the generated declarations of the project's crate
 /// (specification 48 RU-24), a Rust-first project's configuration (RU-67) and, for a crate that
@@ -20,6 +20,8 @@ pub fn run_declarations(project: Option<PathBuf>) -> anyhow::Result<()> {
             Err(_) => std::env::current_dir().context("failed to resolve current directory")?,
         },
     };
+    let build = ProjectBuild::for_writing(&project)
+        .with_context(|| format!("lock the build of {}", project.display()))?;
     let layout = layout(&project).map_err(|message| anyhow::anyhow!("trust.toml: {message}"))?;
     let declarations = &layout.declarations;
     match write_generated(&project) {
@@ -66,7 +68,7 @@ pub fn run_declarations(project: Option<PathBuf>) -> anyhow::Result<()> {
     if matches!(read(&project), Ok(Some(krate)) if !krate.structured_text.is_empty()) {
         let sources = collect_project_sources_labelled(&project, &[])?;
         let language = language_profile(&project)?;
-        if let Err(error) = write_bindings_with_language(&project, &sources, language) {
+        if let Err(error) = build.write_bindings(&sources, language) {
             bail!("{BINDINGS_FOLDER} is not written: {error}");
         }
         outln!("Wrote {BINDINGS_FOLDER}: the bindings of the Structured Text the crate calls.");

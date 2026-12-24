@@ -3,9 +3,10 @@
 
 use alloc::vec::Vec;
 
-use super::{Link, MqttExchange, Snapshot};
+use super::{MqttExchange, Snapshot};
 use crate::io_drivers::mqtt::payload::{self, ImageValue};
 use crate::io_drivers::mqtt::points::{InputPoint, OutputPoint};
+use crate::status::IoDriverHealth;
 
 impl MqttExchange {
     /// Takes `inputs` and `outputs` in place of the driver's typed points, whose topics they have in
@@ -35,12 +36,16 @@ impl MqttExchange {
                 }
             }
         }
-        if let Link::Connected(session) = &mut self.link
-            && let Some((topic, _)) = session.input_failure
-            && let (Some(old), Some(new)) = (before.get(topic), inputs.get(topic))
-            && (old.data_type, &old.accepted) != (new.data_type, &new.accepted)
-        {
-            session.input_failure = None;
+        if let Some((index, reason)) = self.input_failure.take() {
+            // Only a later message can convert, even if the new range would take the old value.
+            let kept = before
+                .get(index)
+                .and_then(|old| inputs.iter().position(|new| new.topic == old.topic));
+            if let Some(index) = kept {
+                self.input_failure = Some((index, reason));
+            } else if self.paths.input == self.policy_health(&reason) {
+                self.paths.input = IoDriverHealth::Ok;
+            }
         }
         let types = |points: &[OutputPoint]| -> Vec<_> {
             points.iter().map(|point| point.data_type).collect()

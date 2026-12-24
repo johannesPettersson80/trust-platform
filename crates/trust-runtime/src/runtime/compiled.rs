@@ -9,12 +9,14 @@ mod clients;
 mod debugger;
 mod enip;
 pub(crate) mod flight;
+mod halt;
 mod identify;
 mod io_config;
 mod link_change;
 mod methods;
 mod named;
 mod observer;
+mod operations;
 mod placeholder;
 mod process_io;
 mod replay;
@@ -27,9 +29,9 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration as PhysicalDuration, Instant};
 
 use smol_str::SmolStr;
-use trust_runtime_core::fault::FaultSite;
+use trust_runtime_core::deployment::AdmissionRefusal;
 use trust_runtime_core::io_image::PreparedIoBinding;
-use trust_runtime_core::native::fault_place::fault_site;
+use trust_runtime_core::native::library_code::{CallWatch, Unwatched};
 use trust_runtime_core::native::live::io_bindings;
 use trust_runtime_core::native::program::AdmittedImage;
 use trust_runtime_core::native::variables::{CompiledVariables, NameError};
@@ -38,8 +40,10 @@ use trust_runtime_services::cycle_step::{StepOutcome, StepRefusal, StepRequest};
 use trust_runtime_services::runner::{
     CompiledCycle, CycleSettings, ResourceCycle, RetainSource, TaskDescriptor,
 };
+use trust_runtime_services::trace::session;
 
 use super::ads_subsystem::AdsSubsystem;
+use super::communication_worker::CommunicationWorker;
 use super::metrics_subsystem::MetricsSubsystem;
 use super::opcua_client_subsystem::OpcUaClientSubsystem;
 use super::openot_telemetry::OpenOtTelemetrySubsystem;
@@ -50,15 +54,16 @@ use crate::error::RuntimeError;
 use crate::io::{IoAddress, IoDriver, IoDriverStatus, IoSafeState};
 use crate::memory::IoArea;
 use crate::metrics::{HostMonotonicClock, RuntimeMetrics};
-use crate::native::HostCode;
+use crate::native::{HostCode, NativeError};
 use crate::retain::{RetainManager, RetainStore};
 use crate::runtime::program_access::{Access, View};
 use crate::value::{Duration, Value};
-use crate::watchdog::{FaultAction, FaultDecision, FaultPolicy, WatchdogPolicy};
+use crate::watchdog::{FaultDecision, FaultPolicy, WatchdogPolicy};
 use crate::RestartMode;
 
 pub use debugger::CompiledDebugger;
 use debugger::HostHold;
+pub(super) use link_change::UnfitVariable;
 pub use named::{NamedVariable, ProgramNames};
 pub(crate) use process_io::HostIo;
 pub use state::{CompiledState, CompiledVariable};
@@ -82,9 +87,15 @@ pub struct CompiledRuntime {
     binding_names: Vec<Option<SmolStr>>,
     /// The cycle's clock, on which a deadline is given to it.
     clock: HostMonotonicClock,
+    /// The thread that runs the operations of the program's library code (specification 44 NX-27).
+    worker: CommunicationWorker,
     metrics: MetricsSubsystem,
     watchdog: WatchdogSubsystem,
     fault_policy: FaultPolicy,
+    /// Whether an automatic restart follows the latched fault, as it was judged.
+    restarts_after_fault: bool,
+    /// What was reported for the operation whose call did not return, once its fault is recorded.
+    reported_hang: Option<RuntimeError>,
     /// The ADS and OPC UA clients of the configuration, whose points bind the program's globals.
     ads: AdsSubsystem,
     opcua_client: OpcUaClientSubsystem,
@@ -158,6 +169,17 @@ fn computer(
     device.max_statements = budget;
     device.trusted_keys = trusted_keys;
     Ok(device)
+}
+
+/// The refusal of a program image, `error`: a program that needs a component which this computer's runtime
+/// does not implement is refused as an installation of it is.
+fn image_refusal(error: NativeError) -> RuntimeError {
+    match error {
+        NativeError::Component(unmet) => {
+            RuntimeError::DeploymentRefused(AdmissionRefusal::Component(unmet))
+        }
+        error => RuntimeError::InvalidBundle(error.to_string().into()),
+    }
 }
 
 impl std::fmt::Debug for CompiledRuntime {
@@ -258,11 +280,10 @@ impl CompiledRuntime {
         trusted_keys: &'static [crate::native::TrustedKey],
     ) -> Result<Self, RuntimeError> {
         let device = computer(budget, trusted_keys)?;
-        let mut program = crate::native::load_kept(bytes, &device)
-            .map_err(|error| RuntimeError::InvalidBundle(error.to_string().into()))?;
+        let mut program = crate::native::load_kept(bytes, &device).map_err(image_refusal)?;
         // The program runs on its starting values until a restart chooses otherwise, as power-on
         // starts it; the first generation stays (specification 44 §6.7).
-        program.cold_start(Duration::ZERO)?;
+        crate::native::on_program_stack(|| program.cold_start(Duration::ZERO))??;
         let (bindings, binding_names) = io_bindings(&program.image())
             .map_err(|error| RuntimeError::InvalidBundle(error.to_string().into()))?;
         let image = program
@@ -284,7 +305,7 @@ impl CompiledRuntime {
         let cycle = HostCycle::unstarted(program, io, settings, clock);
         let tasks = cycle.tasks();
         let programs = cycle.programs();
-        let runtime = Self {
+        let mut runtime = Self {
             cycle,
             image,
             resource_name: resource_name.into(),
@@ -293,9 +314,12 @@ impl CompiledRuntime {
             bindings,
             binding_names,
             clock,
+            worker: CommunicationWorker::default(),
             metrics: MetricsSubsystem::new(),
             watchdog: WatchdogSubsystem::default(),
             fault_policy: FaultPolicy::Halt,
+            restarts_after_fault: false,
+            reported_hang: None,
             ads: AdsSubsystem::new(),
             opcua_client: OpcUaClientSubsystem::new(),
             enip: super::enip_subsystem::EnipSubsystem::default(),
@@ -326,6 +350,7 @@ impl CompiledRuntime {
             flight_settings: None,
             flight: None,
         };
+        runtime.set_communication_worker(CommunicationWorker::default())?;
         runtime.publish_program_memory();
         Ok(runtime)
     }
@@ -374,7 +399,8 @@ impl CompiledRuntime {
     /// Runs one scan at the program's logical time: the compiled cycle with the computer's
     /// observer, then the OpenOT telemetry and the output commit deadline, the drivers' health, the
     /// cycle's end event and its metrics. A failed scan latches its fault and applies the fault
-    /// policy's output action (specification 11 §6.6).
+    /// policy's output action (specification 11 §6.6). It runs on its caller's stack, which must have
+    /// room for the program's, as the resource thread's has (specification 44 §8.5).
     ///
     /// # Errors
     ///
@@ -437,28 +463,23 @@ impl CompiledRuntime {
             flight: self.flight.as_mut(),
         };
         let mut result = match replay {
-            Some(replayed) => {
-                self.cycle
-                    .replay_scan(now, replayed.activations, replayed.inputs, &mut observer)
-            }
+            Some(replayed) => self.cycle.replay_scan(
+                now,
+                replayed.activations,
+                replayed.inputs,
+                replayed.fault,
+                &mut observer,
+            ),
             None => self.cycle.run_scan(now, deadline, &mut observer),
         };
         let task_runs = std::mem::take(&mut observer.task_runs);
-        // A failed scan is a recording's last cycle, with its fault, the flight recorder's too
-        // (specification 48 RU-59).
-        if result.is_err() && (self.trace.is_some() || self.flight.is_some()) {
-            observer::take_readings(trace::recordings(&mut self.trace, &mut self.flight));
-            let fault = self.cycle.program().last_fault();
-            let fault = trace::cycle_fault(&self.image.image(), &fault);
-            if let Some(session) = self.trace.as_mut() {
-                session.shared.recorder().end_cycle(Some(fault));
-            }
-            if let Some(session) = self.flight.as_mut() {
-                session.recorder.end_cycle(Some(fault));
-            }
+        // A failed scan misses CycleEnd, but a debugger hold still ends the recording paused.
+        if result.is_err() && (observer.trace.is_some() || observer.flight.is_some()) {
+            let fault = session::cycle_fault(&self.image.image(), self.cycle.raised_fault());
+            observer.end_recorded_cycle(Some(fault));
         }
         self.publish_trace();
-        self.after_scan_flight();
+        self.after_scan_flight(result.is_err());
         // The state the reads between scans answer from (specification 11 §6.13.1): the state the
         // scan left, a faulted scan's too (decision O2), published before a fault's safe-state
         // action; a failure after the scan ended does not replace it.
@@ -502,7 +523,7 @@ impl CompiledRuntime {
         // the alarms; then it calls the methods the commands asked for (§21.2) and publishes the alarm
         // records (specification 40 §5.2). A faulted scan does no HMI work.
         if result.is_ok() {
-            let outputs = self.process_image_bytes(IoArea::Output);
+            let outputs = self.cycle.program().outputs.len();
             let drivers = process_io::lock_drivers(&self.io_drivers);
             let links: Vec<_> = super::io_subsystem::link_ios(&drivers, outputs).collect();
             let scan = super::hmi_subsystem::HmiScan {
@@ -548,10 +569,17 @@ impl CompiledRuntime {
                 self.sockets.set_cycle(self.cycle_counter);
                 Ok(())
             }
+            // The method that a screen called and that faulted has faulted the program already.
+            Err(error) if self.faulted() => Err(error),
             Err(error) => {
-                let site = self.program_fault_site();
-                let decision = FaultDecision::from_fault_policy(self.fault_policy);
-                Err(self.apply_fault_at(error, site, decision))
+                // The watchdog's fault of an operation has its place wherever the scan found it.
+                let hung = (error == RuntimeError::WatchdogTimeout)
+                    .then(|| self.hung_operation_site())
+                    .flatten();
+                let site = hung.unwrap_or_else(|| self.program_fault_site());
+                let reported = self.fault_in_cycle(error, site);
+                self.record_later_library_faults();
+                Err(reported)
             }
         }
     }
@@ -580,20 +608,43 @@ impl CompiledRuntime {
                 .now()
                 .saturating_add(TimeSpan::new(PhysicalDuration::from_nanos(timeout)))
         });
-        let outcome = self.cycle.step(request, restart_at, deadline)?;
-        self.current_time = request.time;
-        Ok(outcome)
+        // Its restart runs the program's initialization, and its scan the program (specification 44 §8.5).
+        let step = || self.step_clients_anew(request, restart_at, deadline);
+        let outcome = match crate::native::on_program_stack(step) {
+            Ok(outcome) => outcome,
+            Err(error) => return Err(StepRefusal::Restart(error)),
+        };
+        // The scan has run too when a watched value could not be read after it.
+        if matches!(outcome, Ok(_) | Err(StepRefusal::Read { .. })) {
+            self.current_time = request.time;
+        }
+        outcome
     }
 
-    /// Restarts the program in place: cold with its starting memory, warm with the retained values
-    /// it holds (IEC 61131-3 §6.5.6.1).
+    /// Restarts the program in place at its current time: cold with its starting memory, warm with
+    /// the retained values it holds (IEC 61131-3 §6.5.6.1).
     ///
     /// # Errors
     ///
     /// The fault of the restart; the program is then as it was.
     pub fn restart(&mut self, mode: RestartMode) -> Result<(), RuntimeError> {
+        self.restart_watched(mode, self.current_time, &Unwatched)
+    }
+
+    /// [`Self::restart`] at the program time `at`, whose calls of library code `watch` times
+    /// (specification 44 NX-33).
+    ///
+    /// # Errors
+    ///
+    /// As [`Self::restart`].
+    pub(crate) fn restart_watched(
+        &mut self,
+        mode: RestartMode,
+        at: Duration,
+        watch: &dyn CallWatch,
+    ) -> Result<(), RuntimeError> {
         self.end_trace(trust_runtime_core::trace::TraceEnd::Restarted);
-        self.restart_from(mode, RetainSource::Memory)
+        self.restart_from(mode, RetainSource::Memory, at, watch)
     }
 
     /// Restarts the program, warm with the values of its retain file, cold with its starting
@@ -604,18 +655,31 @@ impl CompiledRuntime {
     /// The fault of the restart or the error of a retain file that does not read; the program is
     /// then as it was.
     pub fn restart_with_retain_store(&mut self, mode: RestartMode) -> Result<(), RuntimeError> {
-        self.restart_from(mode, RetainSource::Checkpoint)
+        self.restart_from(
+            mode,
+            RetainSource::Checkpoint,
+            self.current_time,
+            &Unwatched,
+        )
     }
 
     fn restart_from(
         &mut self,
         mode: RestartMode,
         source: RetainSource,
+        at: Duration,
+        watch: &dyn CallWatch,
     ) -> Result<(), RuntimeError> {
-        let events = self.cycle.restart(mode, source)?;
-        // An in-process restart keeps the logical time and starts the task timing again at it
-        // (specification 11 §6.3; specification 10 §4.8).
-        self.cycle.reset_task_timing(self.current_time);
+        // A fault that its library code holds is the program's that ran, so it comes first
+        // (specification 44 NX-29).
+        let _ = self.settle_library(None);
+        self.refuse_beside_a_hung_operation()?;
+        let events = crate::native::on_program_stack(|| self.cycle.restart(mode, source, at))??;
+        self.clients_started();
+        // An in-process restart goes on with the logical time, also with what passed since the last
+        // scan, and starts the task timing again at it (specification 11 §6.3; specification 10 §4.8).
+        self.current_time = at;
+        self.cycle.reset_task_timing(at);
         self.cycle_counter = 0;
         self.sockets.set_cycle(0);
         self.openot_telemetry.reset_scan_state();
@@ -623,8 +687,13 @@ impl CompiledRuntime {
         // block connects or listens anew once the program calls it again (specification 49, §4
         // item 7 and §5 item 6). Their links record it (§8 item 2). The S7 connections end with
         // the program's run, and open again with its next scan (specification 51 §5 item 7), as
-        // the sessions of the EtherNet/IP message blocks do: as a stop closes them.
-        self.close_sockets();
+        // the sessions of the EtherNet/IP message blocks do: as a stop closes them. A fault of a
+        // library family's Stop is an event: the restart is the recovery from it (specification 44
+        // NX-32).
+        let _ = self.end_run(watch);
+        if let Some(operations) = self.cycle.operations_mut() {
+            operations.start_again();
+        }
         // The HMI finds the restarted program's blocks again and withdraws the method commands
         // queued for it before the restart (specification 39 §21.2).
         self.hmi.program_changed();
@@ -656,9 +725,23 @@ impl CompiledRuntime {
     /// [`RuntimeError::InvalidBundle`] for an image the computer refuses, and the error of a change
     /// that cannot start.
     pub fn apply_online_change_bytes(&mut self, bytes: &[u8]) -> Result<(), RuntimeError> {
+        self.apply_online_change_watched(bytes, &Unwatched)
+    }
+
+    /// [`Self::apply_online_change_bytes`] whose calls of library code `watch` times (specification 44
+    /// NX-33).
+    ///
+    /// # Errors
+    ///
+    /// As [`Self::apply_online_change_bytes`].
+    pub(crate) fn apply_online_change_watched(
+        &mut self,
+        bytes: &[u8],
+        watch: &dyn CallWatch,
+    ) -> Result<(), RuntimeError> {
+        self.refuse_beside_a_hung_operation()?;
         let device = computer(self.statement_budget, self.trusted_keys)?;
-        let program = crate::native::load_kept(bytes.to_vec(), &device)
-            .map_err(|error| RuntimeError::InvalidBundle(error.to_string().into()))?;
+        let program = crate::native::load_kept(bytes.to_vec(), &device).map_err(image_refusal)?;
         let (bindings, binding_names) = io_bindings(&program.image())
             .map_err(|error| RuntimeError::InvalidBundle(error.to_string().into()))?;
         let image = program
@@ -676,10 +759,20 @@ impl CompiledRuntime {
         if let Some(debugger) = &self.debugger {
             candidate.attach_compiled_hold(debugger.hold());
         }
-        candidate.check_safe_outputs()?;
+        let own = candidate.reserve_safe_outputs()?;
+        let own = own.max(self.cycle.committed_outputs().len());
+        self.reserve_outputs_of(&ProgramNames::new(image.image(), &bindings), &links, own)?;
+        operations::operate(&mut candidate, &self.worker, self.clock)?;
         let payload = candidate.program().retain_payload_bound()?;
         self.cycle.reserve_retain(payload)?;
-        let report = candidate.take_values(&mut self.cycle)?;
+        if self.faulted() {
+            // A fault that an operation of a faulted program ended with is an event, and does not refuse
+            // the change that recovers the resource (specification 44 NX-32).
+            let _ = self.settle_library(None);
+            // One can be declared hung while this waits for it.
+            self.refuse_beside_a_hung_operation()?;
+        }
+        let report = candidate.take_values(&mut self.cycle, watch)?;
         self.cycle.hand_over_to(&mut candidate);
         self.cycle = candidate;
         self.image = image;
@@ -744,142 +837,12 @@ impl CompiledRuntime {
         self.cycle.fault().cloned()
     }
 
-    /// Latches `error`, applies `decision`'s output action and records the fault.
-    fn apply_fault(&mut self, error: RuntimeError, decision: FaultDecision) -> RuntimeError {
-        self.apply_fault_at(error, FaultSite::NONE, decision)
-    }
-
-    /// Where the program raised the fault that ended its last call: the statement of the kernel's
-    /// record and its POU (specification 34 MEM-05), none for a fault from outside the program.
-    fn program_fault_site(&self) -> FaultSite {
-        let fault = self.cycle.program().last_fault();
-        fault_site(
-            &self.image.image(),
-            fault.code,
-            fault.stmt,
-            self.cycle.generation(),
-        )
-    }
-
-    /// [`Self::apply_fault`] for a fault that the program raised at `site`, which the fault's
-    /// event keeps (specification 11, the fault entry).
-    fn apply_fault_at(
-        &mut self,
-        error: RuntimeError,
-        site: FaultSite,
-        decision: FaultDecision,
-    ) -> RuntimeError {
-        if let Some(debug) = &self.debug {
-            debug.clear_runtime_mutations();
-        }
-        self.cycle.latch_fault(error.clone());
-        let mut reported = error.clone();
-        if decision.apply_safe_state
-            && let Err(safe_error) = self.apply_io_safe_state()
-        {
-            reported = RuntimeError::SafeStateFailed {
-                root: error.to_string().into(),
-                error: safe_error.to_string().into(),
-            };
-            if let Some(debug) = &self.debug {
-                debug.push_runtime_event(RuntimeEvent::SafeStateFailed {
-                    root: error.to_string(),
-                    error: safe_error.to_string(),
-                    time: self.current_time,
-                });
-            }
-        }
-        self.metrics.record_fault();
-        if let Some(debug) = &self.debug {
-            debug.push_runtime_event(RuntimeEvent::program_fault(&error, site, self.current_time));
-        }
-        reported
-    }
-
-    /// Reports a physical watchdog expiration through the common fault path.
-    pub fn watchdog_timeout(&mut self) -> RuntimeError {
-        self.watchdog_fault(RuntimeError::WatchdogTimeout)
-    }
-
-    /// Applies the watchdog's action for `error`.
-    pub(crate) fn watchdog_fault(&mut self, error: RuntimeError) -> RuntimeError {
-        self.apply_fault(error, self.watchdog.decision())
-    }
-
-    /// Reports a panic of the scan thread, halting with the safe outputs.
-    pub fn resource_panic(&mut self, message: impl Into<SmolStr>) -> RuntimeError {
-        self.apply_fault(
-            RuntimeError::ResourcePanic(message.into()),
-            FaultDecision {
-                action: FaultAction::Halt,
-                apply_safe_state: true,
-            },
-        )
-    }
-
-    /// Reports a simulation fault with the fault policy.
-    pub fn simulation_fault(&mut self, message: impl Into<SmolStr>) -> RuntimeError {
-        self.apply_fault(
-            RuntimeError::SimulationFault(message.into()),
-            FaultDecision::from_fault_policy(self.fault_policy),
-        )
-    }
-
-    /// Drives the safe outputs of `[[io.safe_state]]`: each safe value into the output image, and
-    /// every driver from it (specification 34 STATE-02).
-    ///
-    /// # Errors
-    ///
-    /// The first failure among the drivers.
-    pub fn apply_io_safe_state(&mut self) -> Result<(), RuntimeError> {
-        if let Some(debug) = &self.debug {
-            debug.clear_runtime_mutations();
-        }
-        let result = self.cycle.apply_safe_outputs();
-        // The safe image has no identify bit. Identify goes on (specification 11, "Identify"): the
-        // waits of a stopped or faulted resource tick it, and an output with a safe value keeps it.
-        self.note_safe_state_delivered();
-        let outputs = result?;
-        self.publish_safe_state(outputs);
-        Ok(())
-    }
-
-    /// The safe state drove `outputs`: Live Values and `io.read` answer with the outputs as
-    /// driven, marked as the safe state, with the last scan's number, and the event records them
-    /// (specification 11, "Safe state in the reads"). A safe state without outputs drove nothing.
-    fn publish_safe_state(&mut self, outputs: Vec<(IoAddress, Value)>) {
-        if outputs.is_empty() {
-            return;
-        }
-        let Some(debug) = self.debug.clone() else {
-            return;
-        };
-        // The number of the last scan that completed, which published the snapshot before.
-        let scan = debug
-            .latest_io_snapshot()
-            .and_then(|snapshot| snapshot.scan)
-            .unwrap_or(self.cycle_counter);
-        let mut snapshot = observer::io_snapshot(
-            &self.bindings,
-            &self.binding_names,
-            scan,
-            self.cycle.images(),
-            &debug,
-        );
-        snapshot.safe_state = true;
-        debug.push_io_snapshot(snapshot);
-        debug.push_runtime_event(RuntimeEvent::SafeStateApplied {
-            outputs: outputs
-                .into_iter()
-                .map(|(address, value)| (address, smol_str::format_smolstr!("{value:?}")))
-                .collect(),
-            time: self.current_time,
-        });
-    }
-
     /// Takes the safe outputs of `[[io.safe_state]]`, before the MQTT mappings are bound: their
     /// storage begins after these outputs (specification 32 §5).
     pub fn set_io_safe_state(&mut self, state: IoSafeState) {
+        self.cycle
+            .process_io_mut()
+            .set_safe_state(state.outputs.clone());
         self.cycle.settings_mut().safe_outputs = state.outputs;
     }
 
@@ -934,6 +897,7 @@ impl CompiledRuntime {
     pub fn set_watchdog_policy(&mut self, policy: WatchdogPolicy) {
         self.watchdog.set_policy(policy);
         self.cycle.settings_mut().watchdog = policy;
+        self.supervise_operations();
     }
 
     /// The fault policy.
@@ -1001,6 +965,8 @@ impl CompiledRuntime {
     /// Takes the debugger's control, and with it the debugger of compiled programs, which holds
     /// the program's scans from now on (specification 44 §13.2, §8.8).
     pub fn set_debug_control(&mut self, debug: DebugControl) {
+        // It shows no scan of the program that it served before.
+        debug.forget_io_snapshot();
         debug.set_generation(self.cycle.generation());
         let debugger = debug.compiled_debugger();
         debugger.set_program(Arc::clone(&self.image));

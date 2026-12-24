@@ -546,14 +546,13 @@ impl trust_runtime::opcua::OpcUaClientTransport for SampleServer {
     fn write_values(
         &mut self,
         values: &[(trust_runtime::opcua::OpcUaClientPointConfig, Value)],
-    ) -> Result<(), trust_runtime::opcua::OpcUaClientBridgeError> {
+    ) -> Result<trust_runtime::opcua::OpcUaWriteAnswers, trust_runtime::opcua::OpcUaClientBridgeError>
+    {
         let mut written = self.written.lock().expect("the record");
-        written.extend(
-            values
-                .iter()
-                .map(|(point, value)| (point.var.clone(), value.clone())),
-        );
-        Ok(())
+        for (point, value) in values {
+            written.push((point.var.clone(), value.clone()));
+        }
+        Ok(vec![Ok(()); values.len()])
     }
 
     fn disconnect(&mut self) -> Result<(), trust_runtime::opcua::OpcUaClientBridgeError> {
@@ -764,7 +763,7 @@ output_points = [
     let linked: Vec<&str> = links.iter().map(|link| link.name.as_str()).collect();
     assert_eq!(linked, vec!["P.level", "P.doubled", "P.lamp"]);
 
-    runtime.link_mqtt_tags(&links).expect("the tags link");
+    runtime.link_mqtt_tags(0, &links).expect("the tags link");
     let driven = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
     runtime.add_io_driver(
         "tags",
@@ -824,7 +823,7 @@ mappings = [{ tag = "P.level", topic = "plant/level", direction = "read" }]
         let links = resolved_tags(&runtime, &params)
             .map(|tags| tags.links)
             .expect("the tag resolves");
-        runtime.link_mqtt_tags(&links).expect("the tag links");
+        runtime.link_mqtt_tags(0, &links).expect("the tag links");
         runtime.add_io_driver(
             "tags",
             Box::new(TagDriver {

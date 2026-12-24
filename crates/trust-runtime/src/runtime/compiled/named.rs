@@ -5,16 +5,19 @@
 //! one that an online change would start (specification 11 §6.7.1).
 
 use smol_str::SmolStr;
-use trust_runtime_core::io_image::{IoValueCodec, PreparedIoBinding};
+use trust_runtime_core::io_image::{IoEnumBinding, IoValueCodec, PreparedIoBinding};
+use trust_runtime_core::native::change::kept_value;
 use trust_runtime_core::native::image::{
     Image, SymbolRecord, NONE, SYMBOL_CONSTANT, SYMBOL_PROGRAM, SYMBOL_RETAINED,
 };
-use trust_runtime_core::native::live::symbol_codec;
-use trust_runtime_core::native::memory::{subrange_bounds, type_name, type_shape, TypeShape};
+use trust_runtime_core::native::live::{symbol_codec, symbol_enumeration};
+use trust_runtime_core::native::memory::{type_name, type_shape, TypeShape};
 
+use super::super::bound_global::point_bounds;
 use super::{tags, CompiledRuntime};
 use crate::io::IoAddress;
 use crate::memory::IoArea;
+use crate::value::Value;
 
 /// A variable of a compiled program, as a protocol binds to it by name.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -27,7 +30,7 @@ pub struct NamedVariable {
     pub type_name: SmolStr,
     /// The type's shape.
     pub shape: TypeShape,
-    /// A subrange's declared bounds, lower first; none for any other type.
+    /// The bounds of a subrange or of an array's subrange elements, lower first.
     pub bounds: Option<(i64, i64)>,
     /// Whether the variable is retained.
     pub retained: bool,
@@ -106,10 +109,35 @@ impl<'a> ProgramNames<'a> {
         symbol_codec(&self.image, symbol)
     }
 
+    /// The declared name and values of the enumeration that the variable whose symbol is `symbol`
+    /// has as its type, or as its elements' type; none for any other variable.
+    #[must_use]
+    pub fn enumeration(&self, symbol: u32) -> Option<IoEnumBinding> {
+        symbol_enumeration(&self.image, symbol)
+    }
+
     /// The bytes of the program's own process image of `area`.
     #[must_use]
     pub fn process_image_bytes(&self, area: IoArea) -> usize {
         tags::image_bytes(&self.image, area)
+    }
+
+    /// `value` of the variable `old` of the program `running`, by its symbol, as this program's
+    /// variable `new` takes it in an online change (specification 44 §12.2); none when the type of
+    /// `new` does not hold it.
+    pub(super) fn kept_value(
+        &self,
+        new: u32,
+        running: &ProgramNames<'_>,
+        old: u32,
+        value: &Value,
+    ) -> Option<Value> {
+        let type_of = |image: &Image<'_>, symbol: u32| {
+            let symbols = image.table::<SymbolRecord>().ok()?;
+            Some(symbols.get(symbol)?.type_index)
+        };
+        let (old, new) = (type_of(&running.image, old)?, type_of(&self.image, new)?);
+        kept_value(&running.image, old, &self.image, new, value).ok()?
     }
 }
 
@@ -164,7 +192,7 @@ fn named(
         name: SmolStr::new(image.string(symbol.display)?),
         type_name: type_name(image, symbol.type_index),
         shape: type_shape(image, symbol.type_index).ok()?,
-        bounds: subrange_bounds(image, symbol.type_index).ok()?,
+        bounds: point_bounds(image, symbol.type_index).ok()?,
         retained: symbol.flags & SYMBOL_RETAINED != 0,
         constant: symbol.flags & SYMBOL_CONSTANT != 0,
     })

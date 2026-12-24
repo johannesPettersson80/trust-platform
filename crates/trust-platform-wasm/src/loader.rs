@@ -15,10 +15,11 @@
 
 use std::sync::Arc;
 
-use trust_runtime_core::deployment::Configuration;
+use trust_runtime_core::deployment::{Configuration, DeploymentRecord};
 use trust_runtime_core::error::RuntimeError;
+use trust_runtime_core::native::library_code::Unwatched;
 use trust_runtime_core::native::live::io_bindings;
-use trust_runtime_core::native::program::{AdmittedImage, Device, NativeProgram};
+use trust_runtime_core::native::program::{AdmittedImage, Device, NativeProgram, Refusal};
 use trust_runtime_core::ports::{CheckpointStore, HardwareWatchdog};
 use trust_runtime_core::retain::checkpoint::{CheckpointFlash, CheckpointIdentity};
 use trust_runtime_core::retain::RestartMode;
@@ -30,6 +31,7 @@ use trust_runtime_services::installation::ProgramFormat;
 use trust_runtime_services::loading::reload::ReloadImage;
 use trust_runtime_services::loading::select::Booted;
 use trust_runtime_services::ports::StatusPort;
+use trust_runtime_services::protocol::refused::Refused;
 use trust_runtime_services::runner::{
     Candidate, CompiledCycle, CycleSettings, DeviceLiveValues, Loaded, ProgramLoader,
     ResourceCycle, RetainConfig, RetainSource,
@@ -89,28 +91,29 @@ fn device(platform: &Platform) -> Result<Device, String> {
     let target = descriptor
         .native
         .ok_or_else(|| String::from("the instance runs no compiled program"))?;
-    Ok(target.device(descriptor.program_memory_bytes, descriptor.trusted_keys))
+    Ok(target.device(descriptor.program_memory_bytes, &descriptor))
 }
 
-/// The program of the image `bytes` on `device`, its module bound, with the Live Values of its
-/// bindings. The signature of an uploaded image is checked here again, over the image the instance
-/// keeps: the hash a transfer built as the parts arrived serves an image read where it lies.
+/// The program of the image `bytes`, which came with `record` unless an online change gave it, on
+/// `device`, its module bound, with the Live Values of its bindings. The signature of an uploaded image
+/// is checked here again, over the image the instance keeps: the hash a transfer built as the parts
+/// arrived serves an image read where it lies.
 fn prepare(
     bytes: Vec<u8>,
     device: &Device,
-) -> Result<(NativeProgram<'static, Code>, DeviceLiveValues), String> {
-    let admitted = Arc::new(
-        AdmittedImage::admit(bytes.into_boxed_slice(), device)
-            .map_err(|refusal| refusal.to_string())?,
-    );
+    record: Option<&DeploymentRecord>,
+) -> Result<(NativeProgram<'static, Code>, DeviceLiveValues), Refused> {
+    let refused = |refusal: Refusal| Refused::of_image(refusal.to_string(), &refusal);
+    let admitted =
+        Arc::new(AdmittedImage::admit(bytes.into_boxed_slice(), device, record).map_err(refused)?);
     let stack = usize::try_from(device.task_stack).map_err(|error| error.to_string())?;
     let code = Code::bind(&admitted.image(), stack)?;
     let (bindings, names) = io_bindings(&admitted.image())
         .map_err(|error| format!("the Live Values cannot be bound: {error}"))?;
     let live = DeviceLiveValues::for_compiled(bindings, names)
         .map_err(|error| format!("the Live Values cannot be bound: {error}"))?;
-    let program = NativeProgram::keeping(admitted, code, device, &KERNEL_FUNCTIONS)
-        .map_err(|refusal| refusal.to_string())?;
+    let program =
+        NativeProgram::keeping(admitted, code, device, &KERNEL_FUNCTIONS).map_err(refused)?;
     Ok((program, live))
 }
 
@@ -160,7 +163,7 @@ impl ProgramLoader<Platform, Cycle> for Loader {
             ..
         } = booted;
         let identity = record.checkpoint_identity();
-        let config = record.configuration;
+        let config = &record.configuration;
         if format != ProgramFormat::Image {
             return Err(String::from(
                 "the installed application is not a compiled program image: rebuild the project",
@@ -168,7 +171,7 @@ impl ProgramLoader<Platform, Cycle> for Loader {
         }
         crate::drivers::check(&config.io_drivers)?;
         let device = device(platform)?;
-        let (program, live) = prepare(program.into_owned(), &device)
+        let (program, live) = prepare(program.into_owned(), &device, Some(&record))
             .map_err(|why| format!("the installed application cannot be loaded: {why}"))?;
         platform.feed();
         if !platform
@@ -180,10 +183,8 @@ impl ProgramLoader<Platform, Cycle> for Loader {
             ));
         }
         let retains = config.retain_mode == RetainMode::File;
-        let retain = retains
-            .then(|| self.retain(&config, identity))
-            .transpose()?;
-        let mut cycle = CompiledCycle::start(program, HostIo, settings(&config), HostClock)
+        let retain = retains.then(|| self.retain(config, identity)).transpose()?;
+        let mut cycle = CompiledCycle::start(program, HostIo, settings(config), HostClock)
             .map_err(|error| start_failure(false, &error))?;
         if let Some(retain) = retain {
             cycle = cycle
@@ -194,7 +195,7 @@ impl ProgramLoader<Platform, Cycle> for Loader {
         // boot's warm start does. A program that keeps no retained values has nothing to restore.
         let events = if retains && mode == RestartMode::Warm {
             cycle
-                .restart(RestartMode::Warm, RetainSource::Checkpoint)
+                .restart(RestartMode::Warm, RetainSource::Checkpoint, Duration::ZERO)
                 .map_err(|error| {
                     format!("the retained values cannot be restored from the checkpoint: {error}")
                 })?
@@ -209,8 +210,8 @@ impl ProgramLoader<Platform, Cycle> for Loader {
         };
         let flight_recorder = config.flight_recorder;
         platform.set_program(ProgramValues {
-            settings: RuntimeSettings::from_record(&config),
-            resource_name: config.resource_name,
+            settings: RuntimeSettings::from_record(config),
+            resource_name: config.resource_name.clone(),
             live,
         });
         Ok(Loaded {
@@ -226,15 +227,15 @@ impl ProgramLoader<Platform, Cycle> for Loader {
         platform: &mut Platform,
         running: &mut Cycle,
         program: ReloadImage,
-    ) -> Result<Candidate<Cycle>, String> {
+    ) -> Result<Candidate<Cycle>, Refused> {
         let device = device(platform)?;
-        let (program, live) = prepare(program.bytes, &device)
-            .map_err(|why| format!("the change cannot be loaded: {why}"))?;
+        let (program, live) = prepare(program.bytes, &device, None)
+            .map_err(|refused| refused.after("the change cannot be loaded: "))?;
         platform.feed();
         // The candidate's process image is the host's, as the running program's is.
         let mut cycle = CompiledCycle::candidate(program, HostIo, running);
         cycle
-            .check_safe_outputs()
+            .reserve_safe_outputs()
             .map_err(|error| error.to_string())?;
         let payload = cycle
             .program()
@@ -244,7 +245,7 @@ impl ProgramLoader<Platform, Cycle> for Loader {
             .reserve_retain(payload)
             .map_err(|error| error.to_string())?;
         let report = cycle
-            .take_values(running)
+            .take_values(running, &Unwatched)
             .map_err(|error| format!("the change cannot start: {error}"))?;
         platform.feed();
         // A client that names an instance by its identity after the change names the generation

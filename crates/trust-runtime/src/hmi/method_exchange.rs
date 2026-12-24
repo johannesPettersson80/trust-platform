@@ -332,4 +332,60 @@ END_PROGRAM
             other => panic!("a refusal with the instance's reason: {other:?}"),
         }
     }
+
+    /// Specification 11 §6.6: a fault is latched, logged and counted once. A screen's `Divide` divides by
+    /// zero after a scan that called `Hmi.Display`, and the scan reports it. Catches a fault that the call
+    /// latches and that the scan which served the call latches again.
+    #[test]
+    fn a_method_that_faults_is_one_fault_of_the_program() {
+        use crate::debug::{DebugControl, RuntimeEvent};
+        const HMI: &str = include_str!("../../../../libraries/hmi/src/hmi.st");
+        const PROGRAM: &str = r#"
+INTERFACE IDivide
+METHOD Divide : DINT
+VAR_INPUT Divisor : DINT; END_VAR
+END_METHOD
+END_INTERFACE
+FUNCTION_BLOCK Counter IMPLEMENTS IDivide
+METHOD PUBLIC Divide : DINT
+VAR_INPUT Divisor : DINT; END_VAR
+    Divide := DINT#100 / Divisor;
+END_METHOD
+END_FUNCTION_BLOCK
+PROGRAM Main
+VAR
+    Display : Hmi.Display;
+    Item : Counter;
+END_VAR
+    Display();
+END_PROGRAM
+"#;
+        let mut harness = crate::harness::TestHarness::from_sources(&[HMI, PROGRAM]).unwrap();
+        let debug = DebugControl::new();
+        let exchange = std::sync::Arc::new(super::super::exchange::HmiExchange::default());
+        let runtime = harness.runtime_mut();
+        runtime.set_debug_control(debug.clone());
+        runtime.set_hmi_exchange(exchange.clone());
+        let divide = Invocation {
+            path: MemberPath::parse("Main.Item").unwrap(),
+            interface: "IDivide".into(),
+            method: "Divide".into(),
+            inputs: vec![("Divisor".into(), Value::DInt(0))],
+            reason: None,
+        };
+        let methods = &exchange.methods;
+        let reply = methods
+            .enqueue(divide, methods.generation(), deadline())
+            .unwrap();
+
+        let scanned = harness.runtime_mut().execute_cycle();
+
+        assert_eq!(scanned, Err(RuntimeError::DivisionByZero));
+        assert!(matches!(reply.try_recv(), Ok(Reply::Fault(_))));
+        let faults = debug.drain_runtime_events();
+        let faults = faults
+            .iter()
+            .filter(|event| matches!(event, RuntimeEvent::Fault { .. }));
+        assert_eq!(faults.count(), 1);
+    }
 }

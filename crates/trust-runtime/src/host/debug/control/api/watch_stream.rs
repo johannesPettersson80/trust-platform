@@ -55,10 +55,31 @@ impl DebugControl {
         self.lock().io_delivery = Some(IoDelivery::Stream(sender));
     }
 
-    /// Publish directly to the simulator's read slot before a scan completes
-    /// (specification 11 §6.8.1). Replaces any previous stream subscription.
-    pub fn set_local_io_slot(&self, slot: Arc<Mutex<Option<IoSnapshot>>>) {
-        self.lock().io_delivery = Some(IoDelivery::Local(slot));
+    /// Publish directly to the read slot `snapshot` of the control requests before a scan or a safe
+    /// state completes (specification 11 §6.8.1 and "Safe state in the reads"), with the time in
+    /// `seen_ms`, in milliseconds since 1970. Replaces any previous stream subscription.
+    pub fn set_local_io_slot(
+        &self,
+        snapshot: Arc<Mutex<Option<IoSnapshot>>>,
+        seen_ms: Arc<std::sync::atomic::AtomicU64>,
+    ) {
+        self.lock().io_delivery = Some(IoDelivery::Local(LocalIoSlot { snapshot, seen_ms }));
+    }
+
+    /// Forget the latest I/O snapshot, in the read slot too: a program that starts has none before its
+    /// first scan completed (specification 11, "Safe state in the reads").
+    pub(crate) fn forget_io_snapshot(&self) {
+        let slot = {
+            let mut state = self.lock();
+            state.latest_io_snapshot = None;
+            match &state.io_delivery {
+                Some(IoDelivery::Local(slot)) => Some(slot.clone()),
+                Some(IoDelivery::Stream(_)) | None => None,
+            }
+        };
+        if let Some(slot) = slot {
+            slot.put(None);
+        }
     }
 
     /// Stop streaming I/O snapshots.
@@ -124,7 +145,7 @@ impl DebugControl {
             let mut state = self.lock();
             if let Some(scan) = &scan {
                 let state = &mut *state;
-                let forced = &state.live_values.forced_vars;
+                let (forced, _) = state.live_values.cycle_forces();
                 state
                     .signals
                     .capture(&snapshot, scan.time, scan.program, forced, state.generation);
@@ -142,7 +163,7 @@ impl DebugControl {
             }
             state.latest_io_snapshot = Some(snapshot.clone());
             let local = match &state.io_delivery {
-                Some(IoDelivery::Local(slot)) => Some(Arc::clone(slot)),
+                Some(IoDelivery::Local(slot)) => Some(slot.clone()),
                 Some(IoDelivery::Stream(sender)) => {
                     if sender.send(snapshot.clone()).is_err() {
                         tracing::debug!("debug I/O snapshot sender closed");
@@ -153,12 +174,9 @@ impl DebugControl {
             };
             (state.scan_observer.clone(), local)
         };
-        // Never nest the read slot lock inside the debug state lock. On
-        // poison, readers report the existing snapshot-unavailable error.
-        if let Some(slot) = local
-            && let Ok(mut current) = slot.lock()
-        {
-            *current = Some(snapshot.clone());
+        // Never nest the read slot lock inside the debug state lock.
+        if let Some(slot) = local {
+            slot.put(Some(snapshot.clone()));
         }
         // The observer may call back into this handle, which takes the state lock again: it runs
         // only after the lock is free.

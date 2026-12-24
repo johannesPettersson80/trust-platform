@@ -6,14 +6,37 @@
 use alloc::vec::Vec;
 use core::time::Duration;
 
+/// What becomes of a new client (§5 item 1).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum NewClient<B> {
+    /// The block serves it from now on.
+    Served(B),
+    /// No block is free, but the client of one has left: the new client waits until that block has
+    /// taken the last bytes of the one before.
+    Waits,
+    /// The clients of all blocks are connected still: the port turns the new one away.
+    TurnedAway,
+}
+
+/// The place that a block has for its client (§5 items 1 and 2).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Place {
+    /// The next client is the block's.
+    Free,
+    /// The block's client is connected.
+    Serving,
+    /// The block's client has left, and the block has yet to take the last of its bytes.
+    Left,
+}
+
 /// A block enabled on the port.
 #[derive(Debug, Clone)]
 struct Member<B> {
     block: B,
     /// The block's `RetryTime`.
     retry: Duration,
-    /// Whether the block serves a client.
-    serving: bool,
+    /// The block's place for its client.
+    place: Place,
     /// Whether the block has had a client since it was enabled on the port.
     served: bool,
     /// Whether the block serves one client only (specification 49 §14 item 8).
@@ -52,14 +75,14 @@ impl<B: PartialEq> Port<B> {
         self.members = blocks
             .into_iter()
             .map(|(block, retry, once)| {
-                let (serving, served) = before
+                let (place, served) = before
                     .iter()
                     .find(|member| member.block == block)
-                    .map_or((false, false), |member| (member.serving, member.served));
+                    .map_or((Place::Free, false), |member| (member.place, member.served));
                 Member {
                     block,
                     retry,
-                    serving,
+                    place,
                     served,
                     once,
                 }
@@ -67,30 +90,52 @@ impl<B: PartialEq> Port<B> {
             .collect();
     }
 
-    /// Gives a new client to the first block, in the order of the walk, that waits for one, which
-    /// serves it from now on: none when no block does, so that the client is closed at once and
-    /// turned away.
-    pub fn hand_over(&mut self) -> Option<&B> {
-        let member = self
+    /// Gives a new client to the first block, in the order of the walk, that is free, which serves it
+    /// from now on. With no such block the client waits when another's has left, and is turned away
+    /// when all of them are connected still.
+    pub fn hand_over(&mut self) -> NewClient<&B> {
+        let waits = self
+            .members
+            .iter()
+            .any(|member| member.place == Place::Left && member.follows());
+        let free = self
             .members
             .iter_mut()
-            .find(|member| !member.serving && member.follows())?;
-        member.serving = true;
-        member.served = true;
-        Some(&member.block)
+            .find(|member| member.place == Place::Free && member.follows());
+        match free {
+            Some(member) => {
+                member.place = Place::Serving;
+                member.served = true;
+                NewClient::Served(&member.block)
+            }
+            None if waits => NewClient::Waits,
+            None => NewClient::TurnedAway,
+        }
     }
 
-    /// The block's client is gone: whether the block follows the port again and is free for the
-    /// next client (§5 item 2). A block that serves one client only does not, until it leaves the
-    /// port and comes back, so that the next client goes to another block (§14 item 8).
-    pub fn free(&mut self, block: &B) -> bool {
+    /// The block's client has left: whether the block follows the port again, which gives it the
+    /// next client once it is [free](Self::free) (§5 items 1 and 2). A block that serves one client
+    /// only does not, until it leaves the port and comes back, so that the next client goes to
+    /// another block (§14 item 8).
+    pub fn left(&mut self, block: &B) -> bool {
+        self.member(block).is_some_and(|member| {
+            member.place = Place::Left;
+            member.follows()
+        })
+    }
+
+    /// The block has taken the last bytes of the client that left: the next client is its (§5 item
+    /// 1).
+    pub fn free(&mut self, block: &B) {
+        if let Some(member) = self.member(block) {
+            member.place = Place::Free;
+        }
+    }
+
+    fn member(&mut self, block: &B) -> Option<&mut Member<B>> {
         self.members
             .iter_mut()
             .find(|member| member.block == *block)
-            .is_some_and(|member| {
-                member.serving = false;
-                member.follows()
-            })
     }
 
     /// The blocks enabled on the port, in the order of the walk.

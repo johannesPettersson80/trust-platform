@@ -27,7 +27,9 @@ impl History {
     /// off. A failing block gives its `Host` and `Port`, the attempts that failed since the link
     /// was last up, left out before the first, and the time until the next attempt, or `trying
     /// again` once it is due. A server gives where it listens in their place, and without a
-    /// client `listening on` it (§5 item 3). A UDP socket gives where it receives in their place,
+    /// client `listening on` it (§5 item 3). While the next connection waits for the program to take
+    /// the `left` bytes of the last one (§4 item 3), it says so, in place of `trying again` for one
+    /// that connects. A UDP socket gives where it receives in their place,
     /// and while it is open how long, the bytes of its datagrams and the datagrams the link
     /// dropped (§6 item 2).
     #[must_use]
@@ -37,8 +39,13 @@ impl History {
         now: u64,
         carried: Carried,
         next: Option<u64>,
+        left: usize,
     ) -> String {
         let target = self.place();
+        let left = (left > 0).then(|| {
+            let left = bytes(u64::try_from(left).unwrap_or(u64::MAX));
+            format!(", {left} of the last connection wait for the program")
+        });
         match (state, &self.open) {
             (LinkState::Disabled, _) => String::new(),
             (LinkState::Connected, Some((ends, since, _))) if self.kind == BlockKind::UdpSocket => {
@@ -63,7 +70,7 @@ impl History {
                 bytes(carried.bytes_out),
             ),
             (LinkState::Connected | LinkState::Connecting, _) if self.listens() => {
-                format!("listening on {target}")
+                format!("listening on {target}{}", left.unwrap_or_default())
             }
             (LinkState::Connected | LinkState::Connecting, _) => target,
             (LinkState::Failed, _) => {
@@ -79,7 +86,9 @@ impl History {
                             time((next - now).div_ceil(1_000).saturating_mul(1_000))
                         )
                     }
-                    _ => String::from(", trying again"),
+                    _ => left
+                        .filter(|_| !self.listens())
+                        .unwrap_or_else(|| String::from(", trying again")),
                 };
                 format!("{target}{attempts}{next}")
             }

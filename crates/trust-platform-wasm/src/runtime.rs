@@ -17,6 +17,7 @@ use trust_runtime_services::runner::{check_image_retained_values, DeviceLiveValu
 use trust_runtime_services::transfer::TransferSession;
 
 use crate::abi;
+use crate::components::COMPONENTS;
 use crate::interface::{
     last_reset, runtime_id, slot_geometry, state_code, CHECKPOINT_AREAS, PAIRING_AREAS, PLATFORM,
     PROGRAM_AREAS, SECTOR_BYTES, SETTINGS_AREAS,
@@ -72,7 +73,8 @@ impl ChipProfile for Profile {
                 task_stack_bytes: TASK_STACK_BYTES,
                 max_statements: HOSTED_MAX_STATEMENTS,
             }),
-            ..DeviceDescriptor::hosted()
+            configured_by_record: true,
+            ..DeviceDescriptor::hosted(COMPONENTS)
         }
     }
 

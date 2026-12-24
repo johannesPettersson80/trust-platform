@@ -25,12 +25,21 @@ const SNAPSHOT_UNAVAILABLE: &str = "mqtt input snapshot unavailable";
 /// The publish condition of a handoff that waits for an earlier one.
 const HANDOFF_PENDING: &str = "mqtt output handoff pending";
 
+/// What became of the messages of one read.
+#[derive(Default)]
+struct Taken {
+    /// Whether one was accepted.
+    accepted: bool,
+    /// The reason of the first that did not convert.
+    refused: Option<String>,
+}
+
 impl MqttExchange {
     /// Reads the inputs into `image`, the input image, at `now_ms`, without waiting
-    /// (specification 32 §4 and §8). Every message since the last read is one batch: in raw mode
-    /// the newest payload of `topic_in` fills the image, zero past its end; with typed points each
-    /// message converts to its point, and a batch with one failure changes neither the snapshot
-    /// nor the image. Bytes of the image that no point uses are left as they are. A read without a
+    /// (specification 32 §4 and §8). It takes every message since the last read, in their order: in
+    /// raw mode the newest payload of `topic_in` fills the image, zero past its end; with typed points
+    /// each message converts to its point, and one that does not changes nothing and takes no other
+    /// with it. Bytes of the image that no point uses are left as they are. A read without a
     /// new message on a connected session copies the last accepted snapshot, or leaves the image
     /// as it is before the first message. A driver without inputs leaves the image as it is.
     ///
@@ -47,7 +56,14 @@ impl MqttExchange {
         if !self.params.input_enabled() {
             return Ok(());
         }
-        let Link::Connected(session) = &self.link else {
+        // Take whole messages into the snapshot before the link decides whether to copy it.
+        let taken = (!self.queue.is_empty()).then(|| {
+            let batch = self.queue.drain(..).collect();
+            self.queued_bytes = 0;
+            self.batches_read = self.batches_read.saturating_add(1);
+            self.accept(batch, image.len())
+        });
+        let Link::Connected(session) = &mut self.link else {
             let text = self.link_text(now_ms);
             let condition = self.policy_health(&text);
             if self.params.output_enabled() {
@@ -56,56 +72,39 @@ impl MqttExchange {
             self.paths.input = condition;
             return self.held_inputs(RuntimeError::IoFreshness(SmolStr::from(text)), image);
         };
-        let refused = session.refused.clone();
-        let since_ms = session.input_since_ms;
-        let failure = session.input_failure.as_ref();
-        let failure = failure.map(|(_, reason)| reason.clone());
         if self.params.output_enabled() {
             self.paths.link = IoDriverHealth::Ok;
         }
-        let batch: Vec<Message> = self.queue.drain(..).collect();
-        self.queued_bytes = 0;
-        if batch.is_empty() {
-            if let Some(reason) = failure {
+        if let Some(taken) = taken {
+            if taken.accepted {
+                session.input_since_ms = now_ms;
+            }
+            if let Some(reason) = taken.refused {
                 return self.failed_inputs(reason, image);
+            }
+        } else {
+            if let Some((_, reason)) = &self.input_failure {
+                return self.failed_inputs(reason.clone(), image);
             }
             let too_old = self
                 .params
                 .stale_after_ms
-                .is_some_and(|limit| now_ms.saturating_sub(since_ms) > limit);
-            if refused.is_some() || too_old {
-                let text = match refused {
+                .is_some_and(|limit| now_ms.saturating_sub(session.input_since_ms) > limit);
+            if session.refused.is_some() || too_old {
+                let text = match &session.refused {
                     Some(topic) => format!(
                         "{NOT_FRESH}; the broker refused the subscription to {}",
-                        quoted(&topic)
+                        quoted(topic)
                     ),
                     None => String::from(NOT_FRESH),
                 };
                 self.paths.input = self.policy_health(&text);
                 return self.held_inputs(RuntimeError::IoFreshness(SmolStr::from(text)), image);
             }
-            // The last accepted message's values hold until a new message replaces them; before
-            // the first message the image stays as it is.
-            self.paths.input = IoDriverHealth::Ok;
-            self.copy_snapshot(image);
-            return Ok(());
         }
-        self.batches_read = self.batches_read.saturating_add(1);
-        let accepted = self.accept(batch, image.len());
-        if let Link::Connected(session) = &mut self.link {
-            if accepted.is_ok() {
-                session.input_since_ms = now_ms;
-            }
-            session.input_failure = accepted.as_ref().err().cloned();
-        }
-        match accepted {
-            Ok(()) => {
-                self.paths.input = IoDriverHealth::Ok;
-                self.copy_snapshot(image);
-                Ok(())
-            }
-            Err((_, reason)) => self.failed_inputs(reason, image),
-        }
+        self.paths.input = IoDriverHealth::Ok;
+        self.copy_snapshot(image);
+        Ok(())
     }
 
     /// Hands `image`, the output image, off at `now_ms`, without waiting (specification 32 §4 and
@@ -301,46 +300,48 @@ impl MqttExchange {
         Ok(())
     }
 
-    /// Accepts the batch `batch` into the snapshot for an input image of `image_len` bytes: the
-    /// newest payload in raw mode; each message converted to its point otherwise, none taken when
-    /// one fails, which gives the topic of that message and the reason.
-    fn accept(&mut self, mut batch: Vec<Message>, image_len: usize) -> Result<(), (usize, String)> {
-        match &mut self.snapshot {
+    /// Accepts the messages of `batch`, in their order, into the snapshot for an input image of
+    /// `image_len` bytes: the newest payload in raw mode; each message converted to its point
+    /// otherwise, as if each had come in a read of its own (specification 32 §7).
+    fn accept(&mut self, mut batch: Vec<Message>, image_len: usize) -> Taken {
+        let mut taken = Taken::default();
+        let values = match &mut self.snapshot {
             Snapshot::Raw(newest) => {
-                if let Some(message) = batch.pop() {
-                    *newest = Some(message.payload);
-                }
-                Ok(())
+                *newest = batch.pop().map(|message| message.payload);
+                taken.accepted = true;
+                return taken;
             }
-            Snapshot::Points(values) => {
-                let mut candidate = values.clone();
-                for message in &batch {
-                    let Some(point) = self.params.input_points.get(message.topic) else {
-                        continue;
-                    };
-                    let value = payload::decode_input(point, &message.payload)
-                        .and_then(|value| {
-                            payload::check_input_fits(point, image_len).map(|()| value)
-                        })
-                        .map_err(|reason| {
-                            let reason = format!("{reason}; topic {}", quoted(&point.topic));
-                            (message.topic, reason)
-                        })?;
+            Snapshot::Points(values) => values,
+        };
+        for message in &batch {
+            let Some(point) = self.params.input_points.get(message.topic) else {
+                continue;
+            };
+            let value = payload::decode_input(point, &message.payload)
+                .and_then(|value| payload::check_input_fits(point, image_len).map(|()| value));
+            match value {
+                Ok(value) => {
                     // Of the topics that fill one variable the newest message counts
                     // (specification 32 §5).
-                    for (held, other) in candidate.iter_mut().zip(&self.params.input_points) {
+                    for (held, other) in values.iter_mut().zip(&self.params.input_points) {
                         if other.place() == point.place() {
                             *held = None;
                         }
                     }
-                    if let Some(slot) = candidate.get_mut(message.topic) {
+                    if let Some(slot) = values.get_mut(message.topic) {
                         *slot = Some(value);
                     }
+                    taken.accepted = true;
+                    self.input_failure = None;
                 }
-                *values = candidate;
-                Ok(())
+                Err(reason) => {
+                    let reason = format!("{reason}; topic {}", quoted(&point.topic));
+                    taken.refused.get_or_insert_with(|| reason.clone());
+                    self.input_failure = Some((message.topic, reason));
+                }
             }
         }
+        taken
     }
 
     /// Copies the last accepted snapshot into `image`; false when there is none, or when a point

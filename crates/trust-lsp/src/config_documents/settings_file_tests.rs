@@ -39,6 +39,7 @@ fn the_runtimes_settings_join_the_language_servers() {
             "diagnostics",
             "indexing",
             "libraries",
+            "native",
             "package",
             "project",
             "runtime",
@@ -74,7 +75,7 @@ fn the_runtimes_settings_join_the_language_servers() {
     }
 }
 
-/// Each of the 77 settings of the hover's schema has a description, and none points into truST's
+/// Each of the 79 settings of the hover's schema has a description, and none points into truST's
 /// own documents: the language server's 73 and the runtime's `[signing]`, its `key`, and `[build]`
 /// `debug` and `embed_source`. Wrong behaviour caught: a runtime setting without hover text, or one
 /// that names a specification that the user does not have.
@@ -104,5 +105,5 @@ fn every_setting_of_the_settings_file_has_a_description_for_the_user() {
             }
         }
     }
-    assert_eq!(count, 77);
+    assert_eq!(count, 79);
 }

@@ -20,8 +20,8 @@ use trust_runtime::harness::SourceFile;
 use trust_runtime::native::rust_pous::bench::{self, Bench};
 use trust_runtime::native::rust_pous::{measured, read};
 use trust_runtime::native::{
-    build_project_with_language, language_profile, load, target_named, this_computer, triple,
-    Build, Device, HostCode, NativeProgram, Options, Target, Toolchain,
+    build_project_for_tests, language_profile, load, target_named, this_computer, triple, Build,
+    Device, HostCode, NativeProgram, Options, ProjectBuild, Target, Toolchain,
 };
 use trust_runtime::value::Duration;
 
@@ -49,6 +49,7 @@ pub struct OnDevice {
 /// target it ran on.
 pub fn run_bench(
     project: Option<PathBuf>,
+    folders: &[PathBuf],
     scans: u32,
     device: Option<OnDevice>,
 ) -> anyhow::Result<()> {
@@ -75,33 +76,39 @@ pub fn run_bench(
     };
     let plan = bench::programs(&krate);
     let toolchain = Toolchain::find()?;
-    let (target, found, measured_on) = match &device {
+    let target = match &device {
+        None => Target::this_cpu().context("this computer's CPU has no native target")?,
+        Some(device) => target_named(&device.target)
+            .ok_or_else(|| anyhow::anyhow!("unknown target '{}'", device.target))?,
+    };
+    let sources = collect_project_sources_labelled(&project, folders)?;
+    let code = measured::code_for_sources(&project, triple(target), &sources)
+        .map_err(anyhow::Error::msg)?;
+    let mut built = build_bench(&project, &plan, target, &toolchain, sources)?;
+    let (found, measured_on) = match &device {
         None => {
-            let host = Target::this_cpu().context("this computer's CPU has no native target")?;
-            let built = build_bench(&project, &plan, host, &toolchain)?;
-            (
-                host,
-                bench_here(&plan, &built, scans)?,
-                "computer".to_string(),
-            )
+            let bench = || bench_here(&plan, &built, scans);
+            let found = trust_runtime::native::on_program_stack(bench)??;
+            (found, "computer".to_string())
         }
         Some(device) => {
-            let target = target_named(&device.target)
-                .ok_or_else(|| anyhow::anyhow!("unknown target '{}'", device.target))?;
-            let mut built = build_bench(&project, &plan, target, &toolchain)?;
             // The device admits what a key it trusts signed: the project's (specification 44 §5.11).
             trust_runtime::native::sign(
                 &mut built.image,
                 &trust_runtime::native::project_key(&project)?,
             )?;
-            let (found, identity) =
-                bench_on(&project, &plan, &built, target, &toolchain, scans, device)?;
-            (target, found, identity)
+            bench_on(&project, &plan, &built, target, &toolchain, scans, device)?
         }
     };
-    let code =
-        measured::code(&project, triple(target)).map_err(|message| anyhow::anyhow!(message))?;
-    report(&project, target, &measured_on, scans, &found, &code)
+    report(
+        &project,
+        folders,
+        target,
+        &measured_on,
+        scans,
+        &found,
+        &code,
+    )
 }
 
 /// The bench's debug image of the project for `target`: the program with the test programs of
@@ -111,17 +118,19 @@ fn build_bench(
     plan: &Bench,
     target: Target,
     toolchain: &Toolchain,
+    mut sources: Vec<SourceFile>,
 ) -> anyhow::Result<Build> {
     let language = language_profile(project)?;
-    let mut sources = collect_project_sources_labelled(project, &[])?;
-    sources.push(SourceFile::with_path("trust-bench.st", plan.source.clone()));
+    if !plan.source.is_empty() {
+        sources.push(SourceFile::with_path("trust-bench.st", plan.source.clone()));
+    }
     let programs: Vec<SmolStr> = plan
         .programs
         .iter()
         .map(|program| program.program.clone())
         .collect();
     let work = std::env::temp_dir().join(format!("trust-dev-bench-{}", std::process::id()));
-    let built = build_project_with_language(
+    let built = build_project_for_tests(
         project,
         &sources,
         &programs,
@@ -406,6 +415,7 @@ fn scan(
 /// device `measured_on`, into `trust.toml`; fails when a case faulted.
 fn report(
     project: &Path,
+    folders: &[PathBuf],
     target: Target,
     measured_on: &str,
     scans: u32,
@@ -448,8 +458,18 @@ fn report(
     for pou in &found.unconfigured {
         outln!("  {pou}: the program image has no instance of it; not measured");
     }
+    // A second bench must see the first one's entries before it replaces trust.toml.
+    let build = ProjectBuild::for_writing(project)
+        .with_context(|| format!("lock the build of {}", project.display()))?;
+    let sources = collect_project_sources_labelled(project, folders)?;
+    let current = measured::code_for_sources(project, triple(target), &sources)
+        .map_err(anyhow::Error::msg)?;
+    if current != code {
+        bail!("the project's code changed while it was measured. Please measure again.");
+    }
     measured::write(project, triple(target), &records)
         .map_err(|message| anyhow::anyhow!(message))?;
+    drop(build);
     outln!(
         "Wrote {} measurement(s) into trust.toml [timing.measured].",
         records.len()

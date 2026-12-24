@@ -364,7 +364,7 @@ impl OpcUaClientPointSection {
         point_names: &mut std::collections::BTreeSet<String>,
     ) -> Result<OpcUaClientPointConfig, RuntimeError> {
         let var = non_empty_opcua_client("connections.points.var", self.var)?;
-        if !point_names.insert(var.clone()) {
+        if !point_names.insert(opcua_client_global_storage_name(&var).to_ascii_lowercase()) {
             return invalid_opcua_client(format!(
                 "OPC UA point '{var}' is bound more than once; one binding per declared variable is required"
             ));
@@ -458,6 +458,8 @@ fn validate_client_security_profile(
 fn parse_opcua_client_data_type(value: &str) -> Result<OpcUaDataType, RuntimeError> {
     match value.trim().to_ascii_lowercase().as_str() {
         "bool" | "boolean" => Ok(OpcUaDataType::Boolean),
+        "sint" | "sbyte" | "int8" => Ok(OpcUaDataType::SByte),
+        "usint" | "byte" | "uint8" => Ok(OpcUaDataType::Byte),
         "int" | "int16" => Ok(OpcUaDataType::Int16),
         "dint" | "int32" => Ok(OpcUaDataType::Int32),
         "lint" | "int64" => Ok(OpcUaDataType::Int64),
@@ -533,6 +535,8 @@ fn invalid_opcua_client<T>(message: impl Into<String>) -> Result<T, RuntimeError
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum OpcUaDataType {
     Boolean,
+    SByte,
+    Byte,
     Int16,
     Int32,
     Int64,
@@ -549,6 +553,8 @@ impl OpcUaDataType {
     pub fn as_config_value(self) -> &'static str {
         match self {
             Self::Boolean => "BOOL",
+            Self::SByte => "SINT",
+            Self::Byte => "USINT",
             Self::Int16 => "INT",
             Self::Int32 => "DINT",
             Self::Int64 => "LINT",
@@ -565,6 +571,8 @@ impl OpcUaDataType {
 #[derive(Debug, Clone, PartialEq)]
 pub enum OpcUaVariant {
     Boolean(bool),
+    SByte(i8),
+    Byte(u8),
     Int16(i16),
     Int32(i32),
     Int64(i64),

@@ -7,6 +7,8 @@
 //! choosing its process-image address, the values that its variable can hold (§6), and the links that
 //! copy an unbound variable at the scan's boundaries.
 
+use std::collections::BTreeSet;
+
 use smol_str::SmolStr;
 use toml::Value as TomlValue;
 use trust_runtime_core::io_image::IoValueCodec;
@@ -127,6 +129,9 @@ pub struct MqttTags {
     /// The variables that the program declares at an input address and a `read` mapping fills, by
     /// their full names, each with the number of its point among the driver's input points.
     pub(crate) direct_inputs: Vec<(usize, SmolStr)>,
+    /// The variables that the program declares at an output address and a `write` mapping publishes, as
+    /// they lie in the program's own output image.
+    pub(crate) direct_outputs: Vec<MqttTagLink>,
 }
 
 /// An MQTT tag bound to a compiled program's variable at a process-image address that the program
@@ -136,10 +141,28 @@ pub struct MqttTags {
 pub struct MqttTagLink {
     /// The variable's declared full name.
     pub name: SmolStr,
-    /// The address, past the program's own process image.
+    /// The address, past the program's own process image; a direct output's is its own.
     pub address: IoAddress,
     /// The variable's representation in the image.
     pub codec: IoValueCodec,
+}
+
+/// Bind the changed program once. On refusal keep every unfit mapping in configuration order,
+/// including separate mappings of the same variable (specification 11 §6.7.1).
+pub(crate) fn unfit_mqtt_tags(
+    program: &ProgramNames<'_>,
+    params: &TomlValue,
+    storage: &mut TagStorage,
+) -> Result<MqttTags, (RuntimeError, Vec<SmolStr>)> {
+    let mut unfit = BTreeSet::new();
+    resolve(program, params, storage, &mut unfit).map_err(|why| {
+        let mappings = params.get("mappings").and_then(TomlValue::as_array);
+        let tags = unfit
+            .into_iter()
+            .filter_map(|index| mappings?.get(index)?.get("tag")?.as_str().map(SmolStr::new))
+            .collect();
+        (why, tags)
+    })
 }
 
 /// Resolves the tag mappings of an `mqtt` driver's `params` into typed point maps (specification 44
@@ -161,12 +184,18 @@ pub fn resolve_compiled_mqtt_tag_mappings(
     params: &TomlValue,
     storage: &mut TagStorage,
 ) -> Result<MqttTags, RuntimeError> {
-    let mappings = MqttIoDriver::read_params(params)?
-        .mappings
-        .unwrap_or_default();
-    let mut planned = Vec::with_capacity(mappings.len());
-    let mut links = Vec::new();
-    for (index, mapping) in mappings.into_iter().enumerate() {
+    resolve(program, params, storage, &mut BTreeSet::new())
+}
+
+impl PlannedMapping {
+    fn new(
+        program: &ProgramNames<'_>,
+        index: usize,
+        mapping: Mapping,
+        storage: &mut TagStorage,
+        links: &mut Vec<MqttTagLink>,
+        direct_outputs: &mut Vec<MqttTagLink>,
+    ) -> Result<Self, RuntimeError> {
         let variable = program
             .program_variable(mapping.tag.as_str())
             .ok_or_else(|| unresolved_tag(program, index, mapping.tag.as_str()))?;
@@ -220,43 +249,85 @@ pub fn resolve_compiled_mqtt_tag_mappings(
                 next_address(next, area, &layout)?
             }
         };
+        let link = || MqttTagLink {
+            name: variable.name.clone(),
+            address: address.clone(),
+            codec: program.io_codec(variable.symbol),
+        };
         if !is_direct && shared.is_none() {
-            links.push(MqttTagLink {
-                name: variable.name.clone(),
-                address: address.clone(),
-                codec: program.io_codec(variable.symbol),
-            });
+            links.push(link());
+        } else if !reads {
+            direct_outputs.push(link());
         }
         if reads && shared.is_none() {
             storage.filled.push((variable.symbol, address.clone()));
         }
-        planned.push(PlannedMapping {
+        Ok(Self {
             accepted: accepted_values(program, &variable),
             direct_input: (reads && is_direct).then_some(variable.name),
             mapping,
             layout,
             address,
             shared,
-        });
+        })
     }
+}
+
+fn resolve(
+    program: &ProgramNames<'_>,
+    params: &TomlValue,
+    storage: &mut TagStorage,
+    unfit: &mut BTreeSet<usize>,
+) -> Result<MqttTags, RuntimeError> {
+    let mappings = MqttIoDriver::read_params(params)?
+        .mappings
+        .unwrap_or_default();
+    let mut planned = Vec::with_capacity(mappings.len());
+    let (mut links, mut direct_outputs) = (Vec::new(), Vec::new());
     let mut lowered = params.clone();
-    for plan in &planned {
-        append_point(&mut lowered, plan)?;
+    let mut first = None;
+    for (index, mapping) in mappings.into_iter().enumerate() {
+        match PlannedMapping::new(
+            program,
+            index,
+            mapping,
+            storage,
+            &mut links,
+            &mut direct_outputs,
+        ) {
+            Ok(plan) => {
+                let point = append_point(&mut lowered, &plan)?;
+                planned.push((index, point, plan));
+            }
+            Err(error) => {
+                unfit.insert(index);
+                first.get_or_insert((index, error));
+            }
+        }
     }
-    // The points are checked as the driver checks its parameters.
-    let mut typed = MqttIoDriver::read_params(&lowered)?;
-    let reads = planned
-        .into_iter()
-        .filter(|plan| plan.mapping.direction == MappingDirection::Read);
+    // A mapping can fit alone but overlap another mapping or a driver's own point.
+    let refused = |why: String| RuntimeError::InvalidConfig(format!("mqtt: {why}").into());
+    let text = super::params_text(&lowered).map_err(refused)?;
+    let mut overlaps = BTreeSet::new();
+    let typed = MqttParams::from_json_with_overlaps(&text, &mut overlaps);
+    for (index, point, plan) in &planned {
+        if overlaps.contains(&(plan.mapping.direction, *point)) {
+            unfit.insert(*index);
+        }
+    }
+    let typed = typed.map_err(|why| refused(why.to_string()));
+    let mut typed = match (first, typed) {
+        // The refusal names the first mapping that does not fit, also when that one only overlaps.
+        (Some((index, _)), Err(overlap)) if unfit.first() < Some(&index) => return Err(overlap),
+        (Some((_, error)), _) => return Err(error),
+        (None, typed) => typed?,
+    };
     let mut direct_inputs = Vec::new();
-    // The mappings' points stand last, in the mappings' order.
-    for ((index, point), plan) in typed
-        .input_points
-        .iter_mut()
-        .enumerate()
-        .rev()
-        .zip(reads.rev())
-    {
+    for (_, index, plan) in planned {
+        if plan.mapping.direction != MappingDirection::Read {
+            continue;
+        }
+        let point = &mut typed.input_points[index];
         point.accepted = plan.accepted;
         if let Some(shared) = plan.shared {
             point.image_offset = shared.byte;
@@ -269,6 +340,7 @@ pub fn resolve_compiled_mqtt_tag_mappings(
         typed,
         links,
         direct_inputs,
+        direct_outputs,
     })
 }
 
@@ -313,8 +385,8 @@ fn next_address(
     })
 }
 
-/// Adds the point of `plan` to the driver's `params`.
-fn append_point(params: &mut TomlValue, plan: &PlannedMapping) -> Result<(), RuntimeError> {
+/// Adds the point of `plan` after the driver's own points and gives its index in that list.
+fn append_point(params: &mut TomlValue, plan: &PlannedMapping) -> Result<usize, RuntimeError> {
     let table = params
         .as_table_mut()
         .ok_or_else(|| RuntimeError::InvalidConfig("io.params must be a table".into()))?;
@@ -345,8 +417,9 @@ fn append_point(params: &mut TomlValue, plan: &PlannedMapping) -> Result<(), Run
         "data_type".to_string(),
         TomlValue::String(plan.layout.data_type.to_string()),
     );
+    let index = points.len();
     points.push(TomlValue::Table(point));
-    Ok(())
+    Ok(index)
 }
 
 /// The layout of a compiled program's variable of `shape`: an elementary type's own, a subrange's

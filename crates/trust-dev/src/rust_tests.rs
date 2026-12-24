@@ -48,6 +48,26 @@ fn the_command_line_names_the_project_and_writes_its_declarations() {
 }
 
 #[test]
+fn declarations_take_the_lock_before_writing_even_without_bindings() {
+    // RU-24 and RU-39 keep the previous declarations intact if the command cannot lock the project.
+    let root = project(
+        "#[trust_function(name = \"GAIN\")]\n#[budget(\"1us\")]\n\
+         pub fn gain(_cx: &mut Cx) -> Result<i32, Fault> { Ok(2) }\n",
+    );
+    std::fs::create_dir_all(root.join(trust_runtime::native::BUILD_LOCK_FILE))
+        .expect("block the lock");
+    std::fs::create_dir_all(root.join("src/generated")).expect("the generated folder");
+    let file = root.join("src/generated/rust_pous.st");
+    std::fs::write(&file, "previous declarations").expect("the declarations");
+    let error = run_declarations(Some(root)).expect_err("the lock failed");
+    assert!(error.to_string().contains("lock the build"), "{error}");
+    assert_eq!(
+        std::fs::read_to_string(file).expect("the file"),
+        "previous declarations"
+    );
+}
+
+#[test]
 fn a_crate_with_an_error_fails_and_writes_nothing() {
     // RU-24: declarations that do not match the crate are never written.
     let root = project(

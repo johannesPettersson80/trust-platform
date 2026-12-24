@@ -9,7 +9,8 @@
 //! shows, within a deadline. The tests build programs, so they need the toolchain of specification
 //! 44 §4.6 at `TRUST_TOOLCHAIN`.
 
-use std::sync::atomic::{AtomicI32, Ordering};
+use std::collections::BTreeMap;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::{Duration, Instant};
@@ -19,24 +20,32 @@ use trust_ads_core::{
 };
 use trust_enip::logix::{code, DataType};
 use trust_runtime_core::sockets::{ConnectEntry, SocketAllowList};
-use trust_runtime_core::trace::{encode, Change, ChangeKind, ChangeSource, Trace};
+use trust_runtime_core::trace::{encode, Change, ChangeKind, ChangeSource, IoArea, Trace};
 
 use crate::ads::{
     parse_ads_toml, AdsDeviceState, AdsHandleRequest, AdsNotificationSample, AdsReadResult,
     AdsResolvedHandle, AdsSubscribeRequest, AdsSubscription, AdsTransport, AdsTransportError,
     AdsWriteRequest, MockAdsTransport,
 };
+use crate::debug::DebugControl;
 use crate::enip::{fake::Controller, parse_enip_toml};
 use crate::harness::TestHarness;
+use crate::io::IoAddress;
 use crate::opcua::{
-    opcua_client_now_ms, parse_opcua_client_toml, OpcUaClientBridgeError,
-    OpcUaClientConnectionConfig, OpcUaClientConnectionState, OpcUaClientEventSink,
-    OpcUaClientPointConfig, OpcUaClientSample, OpcUaClientSessionInfo, OpcUaClientTransport,
+    map_point_value, opcua_client_now_ms, parse_opcua_client_toml, value_from_opcua_variant,
+    OpcUaClientBridgeError, OpcUaClientConnectionConfig, OpcUaClientConnectionState,
+    OpcUaClientEventSink, OpcUaClientPointConfig, OpcUaClientSample, OpcUaClientSessionInfo,
+    OpcUaClientTransport, OpcUaVariant, OpcUaWriteAnswers,
 };
 use crate::runtime::{ended_trace, record_cycles, RestartMode};
 use crate::s7::fake::{Behaviour, FakeCpu, DATA_BLOCK};
 use crate::s7::parse_s7_toml;
 use crate::value::{Duration as PlcTime, Value};
+
+mod failed_save;
+mod points_by_type;
+mod read_and_written;
+mod unfit_points;
 
 const ALARM: &str = include_str!("../../../../../../libraries/alarm/src/alarm.st");
 const COMM: &str = include_str!("../../../../../../libraries/comm/src/comm.st");
@@ -295,11 +304,27 @@ fn enip() -> Linked {
     )
 }
 
-/// The ADS mock with the speed that the device holds now, and the setpoint that it was given last.
+/// Values by the names of their points.
+type Values = Arc<Mutex<BTreeMap<String, Value>>>;
+
+/// The ADS mock with the values that the device holds now, those that it was given last, and how many
+/// it was given.
 struct AdsDevice {
     mock: MockAdsTransport,
-    speed: Arc<AtomicI32>,
-    setpoint: Arc<AtomicI32>,
+    values: Values,
+    given: Values,
+    writes: Arc<AtomicUsize>,
+}
+
+impl AdsDevice {
+    fn new(symbols: Vec<SymbolDescriptor>) -> Self {
+        Self {
+            mock: MockAdsTransport::new(symbols),
+            values: Values::default(),
+            given: Values::default(),
+            writes: Arc::default(),
+        }
+    }
 }
 
 impl AdsTransport for AdsDevice {
@@ -330,8 +355,10 @@ impl AdsTransport for AdsDevice {
         &mut self,
         handles: &[AdsResolvedHandle],
     ) -> Result<Vec<AdsReadResult>, AdsTransportError> {
-        let speed = Value::DInt(self.speed.load(Ordering::SeqCst));
-        self.mock.set_value("speed", speed, PointQuality::good(10));
+        for (point, value) in &*self.values.lock().expect("the values") {
+            self.mock
+                .set_value(point, value.clone(), PointQuality::good(10));
+        }
         self.mock.sumup_read(handles)
     }
 
@@ -340,9 +367,11 @@ impl AdsTransport for AdsDevice {
         writes: &[AdsWriteRequest],
     ) -> Result<Vec<PointQuality>, AdsTransportError> {
         for write in writes {
-            if let Value::DInt(value) = write.value {
-                self.setpoint.store(value, Ordering::SeqCst);
+            for values in [&self.values, &self.given] {
+                let (point, value) = (write.handle.point_name.clone(), write.value.clone());
+                values.lock().expect("the values").insert(point, value);
             }
+            self.writes.fetch_add(1, Ordering::SeqCst);
         }
         self.mock.sumup_write(writes)
     }
@@ -363,25 +392,27 @@ impl AdsTransport for AdsDevice {
     }
 }
 
-/// An ADS connection `line1` to a device whose symbols `MAIN.Speed` and `MAIN.Setpoint` are DINTs.
-fn ads() -> Linked {
-    let (speed, setpoint) = (Arc::new(AtomicI32::new(0)), Arc::new(AtomicI32::new(0)));
-    let symbol = |name: &str, offset| {
-        SymbolDescriptor::new(
-            name,
-            AdsDataTypeDescriptor::scalar("DINT", IecDataType::Dint),
-            0x4020,
-            offset,
-            4,
-        )
+/// The device's symbol `name`, a DINT that every client may read and write.
+fn dint_symbol(name: &str, offset: u32) -> SymbolDescriptor {
+    let dint = AdsDataTypeDescriptor::scalar("DINT", IecDataType::Dint);
+    SymbolDescriptor::new(name, dint, 0x4020, offset, 4)
         .with_flag(SymbolFlag::Read)
         .with_flag(SymbolFlag::Write)
+}
+
+/// An ADS connection `line1` to a device whose symbols `MAIN.Speed` and `MAIN.Setpoint` are DINTs.
+fn ads() -> Linked {
+    let give = move |values: &Values, speed| {
+        let speed = Value::DInt(speed);
+        values
+            .lock()
+            .expect("the values")
+            .insert("speed".into(), speed);
     };
-    let device = AdsDevice {
-        mock: MockAdsTransport::new(vec![symbol("MAIN.Speed", 0), symbol("MAIN.Setpoint", 4)]),
-        speed: Arc::clone(&speed),
-        setpoint: Arc::clone(&setpoint),
-    };
+    let symbols = [("MAIN.Speed", 0), ("MAIN.Setpoint", 4)];
+    let device = AdsDevice::new(symbols.map(|(name, at)| dint_symbol(name, at)).to_vec());
+    let (values, given) = (Arc::clone(&device.values), Arc::clone(&device.given));
+    give(&values, 0);
     Linked::start(
         &[],
         |harness| {
@@ -399,22 +430,37 @@ fn ads() -> Linked {
                 .start_ads_connection(&config.connections[0], device, Duration::from_millis(1))
                 .expect("the points bind the globals");
         },
-        move |value| speed.store(value, Ordering::SeqCst),
-        move || Some(setpoint.load(Ordering::SeqCst)),
+        move |speed| give(&values, speed),
+        move || dint(&given, "setpoint"),
     )
 }
 
-/// An OPC UA server with one client: the subscription to which it reports, the speed that it has to
-/// report, and the setpoint that it was given.
+/// The DINT that `values` holds for `point`.
+fn dint(values: &Values, point: &str) -> Option<i32> {
+    match values.lock().expect("the values").get(point) {
+        Some(Value::DInt(value)) => Some(*value),
+        _ => None,
+    }
+}
+
+/// How long after a write the server samples and reports the written node.
+const REPORTED_AFTER: Duration = Duration::from_millis(30);
+
+/// An OPC UA server with one client: the subscription to which it reports, the values that it has to
+/// report, those that it was given last, also as its nodes hold them, and when it reports each value
+/// that it was given.
 #[derive(Default)]
 struct OpcUaNodes {
-    subscription: Option<OpcUaClientEventSink>,
-    speed: Option<i32>,
-    setpoint: Option<i32>,
+    subscription: Mutex<Option<OpcUaClientEventSink>>,
+    samples: Values,
+    given: Values,
+    held: Mutex<BTreeMap<String, OpcUaVariant>>,
+    written: Mutex<Vec<(Instant, String, Value)>>,
+    writes: AtomicUsize,
 }
 
 /// The client's connection to an [`OpcUaNodes`].
-struct OpcUaServer(Arc<Mutex<OpcUaNodes>>);
+struct OpcUaServer(Arc<OpcUaNodes>);
 
 impl OpcUaClientTransport for OpcUaServer {
     fn connect(
@@ -434,20 +480,35 @@ impl OpcUaClientTransport for OpcUaServer {
         _points: &[OpcUaClientPointConfig],
         sink: OpcUaClientEventSink,
     ) -> Result<(), OpcUaClientBridgeError> {
-        self.0.lock().expect("the nodes").subscription = Some(sink);
+        *self.0.subscription.lock().expect("the subscription") = Some(sink);
         Ok(())
     }
 
     fn write_values(
         &mut self,
         values: &[(OpcUaClientPointConfig, Value)],
-    ) -> Result<(), OpcUaClientBridgeError> {
+    ) -> Result<OpcUaWriteAnswers, OpcUaClientBridgeError> {
+        let mut given = self.0.given.lock().expect("the values");
         for (point, value) in values {
-            if let ("setpoint", Value::DInt(value)) = (point.var.as_str(), value) {
-                self.0.lock().expect("the nodes").setpoint = Some(*value);
-            }
+            given.insert(point.var.to_string(), value.clone());
+            let node = map_point_value(point.data_type, value).expect("a value of a node");
+            let sample = value_from_opcua_variant(point.data_type, node.value.clone());
+            let sample = sample.expect("a node's value is one of its point's type");
+            self.0.written.lock().expect("the values").push((
+                Instant::now() + REPORTED_AFTER,
+                point.var.to_string(),
+                sample,
+            ));
+            self.0.writes.fetch_add(1, Ordering::SeqCst);
+            let mut held = self.0.held.lock().expect("the nodes");
+            held.insert(point.var.to_string(), node.value);
         }
-        Ok(())
+        Ok(vec![Ok(()); values.len()])
+    }
+
+    fn sampling_interval_ms(&self) -> u64 {
+        // The server's thread may be late by as much again.
+        2 * u64::try_from(REPORTED_AFTER.as_millis()).expect("milliseconds")
     }
 
     fn disconnect(&mut self) -> Result<(), OpcUaClientBridgeError> {
@@ -455,22 +516,33 @@ impl OpcUaClientTransport for OpcUaServer {
     }
 }
 
-/// Reports the subscription's heartbeat and each new speed every 5 ms, as a server does, until
-/// nothing holds the server any more.
-fn report(server: &Arc<Mutex<OpcUaNodes>>, point: OpcUaClientPointConfig) {
+/// Reports the subscription's heartbeat and each new value of a point of `points` every 5 ms, as a
+/// server does, until nothing holds the server any more.
+fn report(server: &Arc<OpcUaNodes>, points: Vec<OpcUaClientPointConfig>) {
     let server = Arc::downgrade(server);
-    let turn = move |nodes: &mut OpcUaNodes| {
-        let Some(subscription) = &nodes.subscription else {
+    let turn = move |nodes: &OpcUaNodes| {
+        let subscription = nodes.subscription.lock().expect("the subscription");
+        let Some(subscription) = &*subscription else {
             return;
         };
+        let mut samples = std::mem::take(&mut *nodes.samples.lock().expect("the values"));
+        let mut written = nodes.written.lock().expect("the values");
+        for (_, var, value) in written.extract_if(.., |(due, ..)| *due <= Instant::now()) {
+            samples.insert(var, value);
+        }
+        drop(written);
         let _ = subscription.publish_heartbeat(opcua_client_now_ms());
-        if let Some(speed) = nodes.speed.take() {
+        for (var, value) in samples {
+            let point = points
+                .iter()
+                .find(|point| point.var == var)
+                .expect("the value's point");
             assert!(subscription.publish_sample(OpcUaClientSample {
                 var: point.var.clone(),
                 node_id: point.node_id.clone(),
                 data_type: point.data_type,
                 access: point.access,
-                value: Some(Value::DInt(speed)),
+                value: Some(value),
                 state: OpcUaClientConnectionState::Connected,
                 // Without a time of its own the sample is as new as the session.
                 last_seen_ms: None,
@@ -480,51 +552,77 @@ fn report(server: &Arc<Mutex<OpcUaNodes>>, point: OpcUaClientPointConfig) {
     };
     thread::spawn(move || {
         while let Some(server) = server.upgrade() {
-            turn(&mut server.lock().expect("the nodes"));
+            turn(&server);
             drop(server);
             thread::sleep(Duration::from_millis(5));
         }
     });
 }
 
-/// An OPC UA client connection `line1`, already subscribed, to a server with the nodes 2 and 3, each
-/// a DINT.
-fn opcua() -> Linked {
-    let config = parse_opcua_client_toml(
-        "[[connections]]\nname = \"line1\"\nendpoint_url = \"opc.tcp://127.0.0.1:4840/trust\"\n\
-         security_policy = \"none\"\nsecurity_mode = \"none\"\nauth = \"anonymous\"\n\
-         trust_server_certificate = true\n\
-         [[connections.points]]\nvar = \"speed\"\nnode_id = \"ns=2;i=2\"\ntype = \"dint\"\n\
-         access = \"read\"\n\
-         [[connections.points]]\nvar = \"setpoint\"\nnode_id = \"ns=2;i=3\"\ntype = \"dint\"\n\
-         access = \"read_write\"\n",
-    )
-    .expect("an opcua_client.toml");
-    let connection = config.connections[0].clone();
-    let server = Arc::new(Mutex::new(OpcUaNodes::default()));
-    report(&server, connection.points[0].clone());
-    let (transport, giving, taking) = (
-        OpcUaServer(Arc::clone(&server)),
-        Arc::clone(&server),
-        Arc::clone(&server),
-    );
-    let linked = Linked::start(
-        &[],
-        |harness| {
-            harness
-                .runtime_mut()
-                .start_opcua_client_connection(&connection, transport, Duration::from_millis(1))
-                .expect("the points bind the globals");
-        },
-        move |speed| giving.lock().expect("the nodes").speed = Some(speed),
-        move || taking.lock().expect("the nodes").setpoint,
-    );
+/// Starts an OPC UA client connection `line1` of `harness`'s program to `server` and waits until it
+/// has subscribed. Each of `points` names its global, its node, its type and its access.
+fn connect_opcua(
+    harness: &mut TestHarness,
+    server: &Arc<OpcUaNodes>,
+    points: &[(&str, u32, &str, &str)],
+) {
+    let config = parse_opcua_client_toml(&opcua_config(points)).expect("an opcua_client.toml");
+    let connection = &config.connections[0];
+    report(server, connection.points.clone());
+    let transport = OpcUaServer(Arc::clone(server));
+    harness
+        .runtime_mut()
+        .start_opcua_client_connection(connection, transport, Duration::from_millis(1))
+        .expect("the points bind the globals");
     let deadline = Instant::now() + WAIT;
-    while server.lock().expect("the nodes").subscription.is_none() {
+    while server
+        .subscription
+        .lock()
+        .expect("the subscription")
+        .is_none()
+    {
         assert!(Instant::now() < deadline, "no subscription in {WAIT:?}");
         thread::sleep(Duration::from_millis(1));
     }
-    linked
+}
+
+/// The `opcua_client.toml` of the connection `line1` with `points`: each point's variable, the number of its
+/// node, its type and its access.
+fn opcua_config(points: &[(&str, u32, &str, &str)]) -> String {
+    let mut config = "[[connections]]\nname = \"line1\"\n\
+         endpoint_url = \"opc.tcp://127.0.0.1:4840/trust\"\n\
+         security_policy = \"none\"\nsecurity_mode = \"none\"\nauth = \"anonymous\"\n\
+         trust_server_certificate = true\n"
+        .to_owned();
+    for (var, node, data_type, access) in points {
+        config += &format!(
+            "[[connections.points]]\nvar = \"{var}\"\nnode_id = \"ns=2;i={node}\"\n\
+             type = \"{data_type}\"\naccess = \"{access}\"\n"
+        );
+    }
+    config
+}
+
+/// An OPC UA client connection `line1`, already subscribed, to a server with the nodes 2 and 3, each
+/// a DINT.
+fn opcua() -> Linked {
+    let server = Arc::new(OpcUaNodes::default());
+    let (giving, taking) = (Arc::clone(&server), Arc::clone(&server));
+    Linked::start(
+        &[],
+        |harness| {
+            let points = [
+                ("speed", 2, "dint", "read"),
+                ("setpoint", 3, "dint", "read_write"),
+            ];
+            connect_opcua(harness, &server, &points);
+        },
+        move |speed| {
+            let mut samples = giving.samples.lock().expect("the values");
+            samples.insert("speed".into(), Value::DInt(speed));
+        },
+        move || dint(&taking.given, "setpoint"),
+    )
 }
 
 /// The program without the global `speed`, and without the global `setpoint`.
@@ -750,12 +848,59 @@ fn a_trace_holds_what_the_ads_points_write() {
 
 /// Specification 48 RU-59 for the points of an OPC UA client connection: the sample 10 is one change
 /// from a link, and a replay without the server shows it from the same cycle on. The point that is
-/// read and written gives nothing while the server publishes nothing for it. Catches checklist
-/// G886, as for ADS.
+/// read and written gives nothing: the server reports the setpoint that the program wrote, which its
+/// global holds. Catches checklist G886, as for ADS.
 #[test]
 fn a_trace_holds_what_the_opc_ua_points_write() {
     let mut rig = opcua();
     let trace = rig.recorded();
     assert_eq!(changes(&trace), [written("speed", "DINT", &[10, 0, 0, 0])]);
     replays(GLOBALS, &trace);
+}
+
+/// Specification 48 RU-59 with specification 44 §13.3: a tool's write at the address of a variable that a link
+/// fills is the variable's value until the link writes it again, which it does before the program runs. Worked
+/// by hand: the device's speed is 10 and `speed` lies at `%MD0`; a tool writes 99 there before the 6th recorded
+/// scan. The program shows 10 in every scan, and the trace holds in that one the tool's 99, 0, 0, 0 and then the
+/// link's 10, 0, 0, 0, with which a replay without the device shows 10 there too. Catches checklist G910: the
+/// link's write left out of the trace, as the variable did not show the tool's value yet.
+#[test]
+fn a_trace_holds_a_links_write_over_a_tools_at_the_variables_address() {
+    let globals = "speed AT %MD0 : DINT; setpoint : DINT;";
+    let mut rig = s7();
+    rig.change(globals, &times(2)).expect("the change fits");
+    rig.exchanges(10, 20);
+    let debug = DebugControl::new();
+    let runtime = rig.harness.runtime_mut();
+    runtime.set_debug_control(debug.clone());
+    let traces = record_cycles(runtime, 10);
+    for scan in 0..10 {
+        if scan == 5 {
+            let address = IoAddress::parse("%MD0").expect("the address");
+            debug
+                .try_enqueue_io_write(address, Value::DWord(99))
+                .expect("the write is queued");
+        }
+        rig.scan();
+        assert_eq!(
+            rig.harness.get_output("P1.shown"),
+            Some(Value::DInt(10)),
+            "scan {scan}"
+        );
+    }
+    let trace = ended_trace(&traces);
+    let of_the_tool = Change {
+        source: ChangeSource::ControlLink,
+        kind: ChangeKind::AddressWrite {
+            area: IoArea::Memory,
+            bit: None,
+            offset: 0,
+            further: vec![],
+            bytes: vec![99, 0, 0, 0],
+        },
+    };
+    let expected = [of_the_tool, written("speed", "DINT", &[10, 0, 0, 0])];
+    assert_eq!(trace.cycles[5].changes, expected);
+    assert_eq!(changes(&trace), expected, "in the other scans none");
+    replays(globals, &trace);
 }

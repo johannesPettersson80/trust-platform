@@ -46,6 +46,8 @@ fn built(source: &str, name: &str, dialect: Dialect, hooks: bool) -> (Build, Dev
         task_stack: 1 << 20,
         max_statements: 10_000,
         trusted_keys: &[],
+        components: &trust_runtime_core::components::Component::ALL,
+        wall_clock: true,
     };
     (built, device)
 }

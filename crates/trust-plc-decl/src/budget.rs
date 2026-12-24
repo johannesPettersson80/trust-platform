@@ -19,7 +19,11 @@ pub(crate) fn of(attributes: &[Attribute], item: Span) -> Result<u64, Error> {
     if let Some(second) = budgets.next() {
         return Err(Error::new(second.span(), "a Rust POU declares one budget"));
     }
-    let text: LitStr = budget.parse_args()?;
+    duration(&budget.parse_args()?)
+}
+
+/// The nanoseconds of the duration that `text` writes.
+pub(crate) fn duration(text: &LitStr) -> Result<u64, Error> {
     nanoseconds(&text.value()).ok_or_else(|| {
         Error::new(
             text.span(),

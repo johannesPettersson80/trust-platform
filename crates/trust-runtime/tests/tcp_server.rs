@@ -11,6 +11,8 @@ mod config_set;
 mod last_records;
 #[path = "support/runtime_process.rs"]
 mod runtime_process;
+#[path = "tcp_server/telegrams.rs"]
+mod telegrams;
 #[path = "tcp_server/traffic.rs"]
 mod traffic;
 

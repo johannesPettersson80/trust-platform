@@ -115,6 +115,91 @@ END_CONFIGURATION
 ";
 
 #[test]
+fn a_production_bench_measures_a_program_alone_with_the_selected_sources() {
+    // CELL has a configured instance and no generated test program. RU-48 lets the bench take
+    // its first measurement and requires the same selection for the image and the record.
+    let toolchain = Toolchain::find().expect("TRUST_TOOLCHAIN names the toolchain");
+    if toolchain.cargo.is_none() || toolchain.sdk.is_none() {
+        return;
+    }
+    let root = trust_test_support::unique_temp_path("trust-dev-program-bench");
+    write(
+        &root.join("rust/Cargo.toml"),
+        &format!(
+            "[package]\nname = 'line'\nversion = '0.1.0'\nedition = '2024'\n\
+             [dependencies]\ntrust-plc = '={}'\n",
+            env!("CARGO_PKG_VERSION")
+        ),
+    );
+    write(
+        &root.join("trust.toml"),
+        "[timing]\nprofile = 'production'\n",
+    );
+    write(
+        &root.join("rust/src/lib.rs"),
+        r#"#![cfg_attr(not(test), no_std)]
+#![forbid(unsafe_code)]
+use trust_plc::prelude::*;
+
+#[trust_program(name = "CELL")]
+#[budget("50us")]
+pub struct Cell {
+    #[output] pub count: i32,
+}
+
+impl Body for Cell {
+    fn body(&mut self, _cx: &mut Cx) -> Result<(), Fault> {
+        self.count = self.count.wrapping_add(1);
+        Ok(())
+    }
+}
+"#,
+    );
+    write(&root.join("src/unused.st"), "This source must not compile.");
+    write(&root.join("alternate/line.st"), CONFIGURATION);
+    let declarations = trust_dev()
+        .args(["rust", "declarations", "--project"])
+        .arg(&root)
+        .output()
+        .expect("run declarations");
+    assert!(
+        declarations.status.success(),
+        "{}",
+        String::from_utf8_lossy(&declarations.stderr)
+    );
+    let bench = trust_dev()
+        .args(["rust", "bench", "--project"])
+        .arg(&root)
+        .args([
+            "--sources",
+            "alternate",
+            "--sources",
+            "src/generated",
+            "--scans",
+            "3",
+        ])
+        .output()
+        .expect("run the bench");
+    assert!(
+        bench.status.success(),
+        "{}",
+        String::from_utf8_lossy(&bench.stderr)
+    );
+    let host = triple(Target::this_cpu().expect("this computer's target"));
+    let files = trust_runtime::bundle_builder::collect_project_sources_labelled(
+        &root,
+        &["alternate".into(), "src/generated".into()],
+    )
+    .expect("the selected files");
+    let expected =
+        trust_runtime::native::rust_pous::measured::code_for_sources(&root, host, &files)
+            .expect("the selected program");
+    let recorded = trust_runtime::native::rust_pous::measured::read(&root).expect("the record");
+    assert_eq!(recorded["CELL"][host].code, expected);
+    assert_ne!(expected, code(&root, host).expect("the default sources"));
+}
+
+#[test]
 fn the_bench_records_each_measured_pou_with_the_code_of_the_image_and_names_a_faulted_case() {
     // RU-48: the bench runs each case 50 scans on this computer and records, for its target, the
     // longest call of FILTER_EMA (two cases), its public method reset (its declared initial

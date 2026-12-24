@@ -160,6 +160,48 @@ END_PROGRAM
     )
 }
 
+/// A program of one client connecting to the port of `ports`, which lies with its buffers in the
+/// `VAR_STAT` of a method of the block `P1.c1`, whose type is in a namespace.
+fn in_a_method(ports: &[u16]) -> String {
+    let [port] = ports else {
+        panic!("1 port, not {ports:?}");
+    };
+    format!(
+        "
+NAMESPACE Cell
+FUNCTION_BLOCK Station
+VAR_OUTPUT
+    Connected : BOOL;
+    Count : UDINT;
+    Bytes : ARRAY[0..3] OF BYTE;
+END_VAR
+METHOD PUBLIC Run
+VAR_STAT
+    Line : Comm.TcpClient;
+    Rx : ARRAY[0..3] OF BYTE;
+    Tx : ARRAY[0..3] OF BYTE;
+END_VAR
+    Line(Enable := TRUE, Host := '127.0.0.1', Port := {port}, RxBuffer := Rx, TxBuffer := Tx);
+    Connected := Line.Connected;
+    Count := Count + Line.Received;
+    Bytes := Rx;
+END_METHOD
+END_FUNCTION_BLOCK
+END_NAMESPACE
+PROGRAM Main
+VAR
+    c1 : Cell.Station;
+    seen AT %QD0 : UDINT;
+    mix AT %QB4 : ARRAY[0..3] OF BYTE;
+END_VAR
+    c1.Run();
+    seen := c1.Count;
+    mix := c1.Bytes;
+END_PROGRAM
+{CONFIG}"
+    )
+}
+
 /// `count` listeners on loopback ports the system chose, and their ports.
 fn listeners(count: usize) -> (Vec<TcpListener>, Vec<u16>) {
     let listeners: Vec<TcpListener> = (0..count)
@@ -422,6 +464,45 @@ fn a_buffer_the_program_binds_anew_is_recorded_by_its_new_variable() {
             ("P1.B".to_string(), SECOND.to_vec())
         ]
     );
+
+    let report = replayed(&source, &trace);
+    assert_eq!(report.cycles, RECORDED);
+    assert_eq!(report.first_difference, None, "{report:?}");
+    assert_eq!(report.notes, Vec::<String>::new());
+}
+
+#[test]
+fn a_block_in_a_methods_static_variables_is_served_and_its_buffer_recorded() {
+    // Specification 44 §5.7: a method's `VAR_STAT` lies in each instance of its block, so a client there is
+    // one of the program's blocks, and specification 49 §11: its buffer's bytes are recorded by the
+    // variable's path. Worked by hand: the client connects, its 4 bytes are recorded once, by the path
+    // that holds the method's name in the image, and the replay finds that path again, so its outputs are
+    // the recording's in every cycle. Catches a client that never connects because no walk of the program
+    // finds it, and bytes that the trace leaves out or that a replay cannot place (checklist G884).
+    const PAYLOAD: [u8; 4] = [0x71, 0x72, 0x73, 0x74];
+    let (listeners, ports) = listeners(1);
+    let source = in_a_method(&ports);
+    let (mut harness, mut peers) = connected(&source, &listeners, &ports);
+    let trace = recording(&mut harness, |harness, index| {
+        if index == 0 {
+            peers[0].write_all(&PAYLOAD).expect("the peer sends");
+        }
+        seen(harness) < 4
+    });
+    assert_eq!(
+        seen(&harness),
+        4,
+        "the 4 bytes arrived within the recording"
+    );
+    let written: Vec<Change> = changes(&trace)
+        .into_iter()
+        .map(|(_, change)| change)
+        .filter(|change| matches!(change.kind, ChangeKind::PartWrite { .. }))
+        .collect();
+    let buffer = "P1.c1.__STAT::Cell.Station::Run::Rx";
+    assert_eq!(written, [part_write(buffer, &PAYLOAD)]);
+    let last = trace.cycles.last().expect("recorded cycles");
+    assert_eq!(last.outputs[..8], [4, 0, 0, 0, 0x71, 0x72, 0x73, 0x74]);
 
     let report = replayed(&source, &trace);
     assert_eq!(report.cycles, RECORDED);

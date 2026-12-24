@@ -507,6 +507,40 @@ fn a_restart_continues_a_free_running_resource_from_its_last_time() {
     assert_eq!(free_run_cycle(&mut timing, 5_000), 8_000 * NANOS_PER_MS);
 }
 
+/// Specification 46 §6.1 item 4: a start of the stopped program begins simulation time at zero, also in a resource
+/// without a program loader, as VS Code's simulator, which starts the program that it holds. Three cycles of 10 ms at
+/// speed 10 run before the stop. Catches a start that goes on with the time of the program that stopped (30 ms), whose
+/// plants and scheduled events then begin in the middle of their run, and one that forgets the speed.
+#[test]
+fn a_start_after_a_stop_begins_simulation_time_at_zero_without_a_loader() {
+    let interval = Duration::from_millis(10);
+    let runtime = TestHarness::from_source(RESTART_SOURCE)
+        .expect("restart fixture")
+        .into_runtime();
+    let mut runner = ResourceRunner::new(runtime, HostClock::with_late_ms(0), interval)
+        .with_simulation_speed(SimulationSpeed::new(10), None);
+    let run = |runner: &mut ResourceRunner<HostClock>| {
+        [0, 1, 2].map(|wall| {
+            let slot = runner
+                .timing
+                .begin_cycle(Duration::from_millis(wall), interval);
+            runner.runtime.set_current_time(slot.process_time);
+            let _ = runner.timing.finish_cycle(slot);
+            slot.process_time.as_millis()
+        })
+    };
+    assert_eq!(run(&mut runner), [0, 10, 20]);
+
+    runner.reload_required = true;
+    runner
+        .restart_or_reload(RestartMode::Cold)
+        .expect("the program starts");
+
+    assert_eq!(runner.runtime.current_time(), Duration::ZERO);
+    assert_eq!(run(&mut runner), [0, 10, 20]);
+    assert_eq!(runner.timing.scale(), 10);
+}
+
 /// Specification 46 §6.1 items 3 and 6: the achieved speed of a free-running resource is measured as for any other,
 /// once one second of wall time is measured. Worked by hand at speed 3: cycles every 250 ms of wall time see 750 ms more
 /// simulation time each; at 750 ms nothing is reported yet, and at 1 s, 3 s of simulation time in 1 s is speed 3.
