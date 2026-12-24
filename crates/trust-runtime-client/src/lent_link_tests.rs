@@ -4,7 +4,7 @@
 use std::cell::Cell;
 use std::io::{BufRead, BufReader, ErrorKind, Read, Write};
 use std::net::{TcpListener, TcpStream};
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
@@ -299,7 +299,7 @@ fn the_file_is_its_users_alone_and_goes_with_the_lender() {
     assert_eq!(files.len(), 1, "{files:?}");
     #[cfg(unix)]
     {
-        use std::os::unix::fs::PermissionsExt;
+        use std::{os::unix::fs::PermissionsExt, path::Path};
         let mode = |path: &Path| std::fs::metadata(path).expect("there").permissions().mode();
         assert_eq!(mode(&files[0]) & 0o777, 0o600);
         assert_eq!(mode(&links.0) & 0o777, 0o700);

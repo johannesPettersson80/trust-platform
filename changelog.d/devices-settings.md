@@ -120,7 +120,7 @@
 - A chip whose program stopped on a fault says why, in the panel and in the toolbar.
 - A chip stays connected while the debugger is attached to it: Devices & Connections, the toolbar and `trust-runtime ctl` on
   the same computer go on, and the card says **Paused** at a breakpoint. A chip serves one program at a time, and it was
-  **Not reachable** as soon as **Debug** was pressed.
+  **Not reachable** as soon as **Debug** was pressed. While a **Download** keeps the chip busy, the debugger's buttons say so.
 - Two programs that ask a chip on its USB port at the same moment wait for each other. The second one failed at once.
 - Several runtimes behind forwarded ports stay with their own computer.
 - A runtime that was installed over the network keeps the name that you gave it. After its first program it could be called like

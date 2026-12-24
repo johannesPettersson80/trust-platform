@@ -462,6 +462,51 @@ fn an_adapter_that_detaches_does_not_wait_for_another_programs_install() {
     assert_eq!((&answer["id"], &answer["ok"]), (&json!(1), &json!(true)));
 }
 
+#[test]
+fn a_click_in_the_debugger_gives_up_while_another_program_installs() {
+    // Specification 34 PORT-05, "The lender": a request of the debugger itself waits for the
+    // connection as long as for a reply, 5 seconds. Wrong behaviour: `Pause` that says nothing for the
+    // 190 seconds of another program's install, and `End Debug` after it that the adapter has not
+    // read yet; or a `Pause` that is sent after it was reported as failed.
+    let (begun, begins) = mpsc::channel();
+    let (end, ends) = mpsc::channel();
+    let runtime = TlsControlRuntime::serve(1, move |request| {
+        if request["type"] == "program.install" {
+            begun.send(()).expect("the test waits for this request");
+            let _ = ends.recv_timeout(Duration::from_secs(20));
+        }
+        json!({"paused": false, "stops": [], "logs": []})
+    });
+    let mut lending = Lending::attach(&runtime, "click");
+    let mut program = lending.borrow();
+    writeln!(program, r#"{{"id":1,"type":"program.install"}}"#).expect("a request");
+    begins
+        .recv_timeout(Duration::from_secs(10))
+        .expect("the runtime has the install");
+
+    let began = Instant::now();
+    let refused = lending.session.pause().expect_err("the connection is busy");
+    let waited = began.elapsed();
+
+    assert_eq!(
+        refused,
+        "Another part of truST is using the connection to this runtime, for example for a \
+         Download. Try again in a moment."
+    );
+    let expected = Duration::from_secs(5)..Duration::from_secs(15);
+    assert!(expected.contains(&waited), "it waited {waited:?}");
+    end.send(()).expect("the install ends");
+    let mut answer = String::new();
+    BufReader::new(program)
+        .read_line(&mut answer)
+        .expect("the answer to the install");
+    lending.session.pause().expect("the connection is free");
+    drop(lending);
+    let requests = runtime.requests();
+    let pauses = requests.iter().filter(|sent| sent["type"] == "pause");
+    assert_eq!(pauses.count(), 1, "{requests:?}");
+}
+
 /// A session that is attached to a runtime and lends its connection.
 struct Lending {
     session: RemoteSession,

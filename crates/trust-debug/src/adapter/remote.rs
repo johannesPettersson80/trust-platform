@@ -3,7 +3,7 @@
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, TryLockError};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use serde::Deserialize;
 use serde_json::{json, Value};
@@ -26,6 +26,11 @@ type RemoteResult<T> = std::result::Result<T, String>;
 
 /// How often an exchange that waits for the connection looks whether it is free.
 const LOOK: Duration = Duration::from_millis(1);
+
+/// What a request of the debugger says that gave up waiting for the connection.
+const BUSY: &str =
+    "Another part of truST is using the connection to this runtime, for example for a \
+     Download. Try again in a moment.";
 
 /// The endpoint of a session: the one control client's, any kind that the client reaches
 /// (specification 11, 6.8.0b "One control client").
@@ -77,6 +82,9 @@ pub struct RemoteSession {
     /// runtime that serves one client at a time, as a chip does on its serial port or its network
     /// link, answers them on it (specification 11, 6.8.0b).
     connection: Arc<Connection>,
+    /// How long a request waits for a connection that is lent, which another program's install can
+    /// keep for minutes (specification 34 PORT-05); none for one that only this session uses.
+    patience: Option<Duration>,
 }
 
 impl RemoteSession {
@@ -97,6 +105,7 @@ impl RemoteSession {
         Ok(Self {
             connection: Arc::new(connection),
             _lender: None,
+            patience: None,
         })
     }
 
@@ -121,7 +130,7 @@ impl RemoteSession {
             .and_then(|links| {
                 Lender::start(links, &target.endpoint, move |request, still_waits| {
                     let connection = lent.upgrade()?;
-                    let relayed = connection.exchange(|client| {
+                    let relayed = connection.exchange(None, |client| {
                         still_waits().then(|| client.relay(request)).transpose()
                     });
                     relayed.ok().flatten()
@@ -130,6 +139,7 @@ impl RemoteSession {
             });
         Ok(Self {
             connection,
+            patience: lender.as_ref().map(|_| target.endpoint.waits().1),
             _lender: lender,
         })
     }
@@ -142,6 +152,7 @@ impl RemoteSession {
         Self {
             connection: Arc::clone(&self.connection),
             _lender: None,
+            patience: self.patience,
         }
     }
 
@@ -425,7 +436,9 @@ impl RemoteSession {
     /// as long as the endpoint's wait (specification 11, 6.8.1).
     fn exchange(&mut self, kind: &str, params: Option<Value>) -> RemoteResult<ControlResponse> {
         let request = json!({"type": kind, "params": params});
-        let response = self.connection.exchange(|client| client.send(&request))?;
+        let response = self
+            .connection
+            .exchange(self.patience, |client| client.send(&request))?;
         serde_json::from_value(response).map_err(|error| error.to_string())
     }
 }
@@ -473,29 +486,42 @@ impl Connection {
         )
     }
 
-    /// The connection, once no other exchange is on it; none when the session ends before that.
-    fn held(&self) -> Option<MutexGuard<'_, Option<ControlClient>>> {
+    /// The connection, once no other exchange is on it. An error when the session ends before that, or
+    /// when the wait is longer than `patience`.
+    fn held(
+        &self,
+        patience: Option<Duration>,
+    ) -> RemoteResult<MutexGuard<'_, Option<ControlClient>>> {
+        let began = Instant::now();
         loop {
             match self.client.try_lock() {
-                Ok(held) => return Some(held),
+                Ok(held) => return Ok(held),
                 // A thread that panicked leaves the connection to the others as it is.
-                Err(TryLockError::Poisoned(held)) => return Some(held.into_inner()),
-                Err(TryLockError::WouldBlock) if self.ended.load(Ordering::Relaxed) => return None,
-                Err(TryLockError::WouldBlock) => std::thread::sleep(LOOK),
+                Err(TryLockError::Poisoned(held)) => return Ok(held.into_inner()),
+                Err(TryLockError::WouldBlock) => {}
             }
+            if self.ended.load(Ordering::Relaxed) {
+                return Err("the session has ended".to_string());
+            }
+            if patience.is_some_and(|patience| began.elapsed() >= patience) {
+                return Err(BUSY.to_string());
+            }
+            std::thread::sleep(LOOK);
         }
     }
 
-    /// Does `exchange` on the connection, one at a time.
+    /// Does `exchange` on the connection, one at a time, once it is free, for which it waits at most
+    /// `patience`.
     ///
     /// After an exchange that failed, the next one opens a new connection, since a reply that came
     /// too late may still wait on the old one; the failed request is not sent again (specification
     /// 11, 6.8.1).
     fn exchange<T>(
         &self,
+        patience: Option<Duration>,
         exchange: impl FnOnce(&mut ControlClient) -> Result<T, ControlError>,
     ) -> RemoteResult<T> {
-        let mut held = self.held().ok_or("the session has ended")?;
+        let mut held = self.held(patience)?;
         let mut client = match held.take() {
             Some(client) => client,
             None => self.new_client().map_err(|failed| failed.to_string())?,
