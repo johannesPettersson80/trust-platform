@@ -117,6 +117,10 @@ saves the connection, because others on the network can read its values and its 
 without encryption**, or turn on **Encrypt** when the broker offers it. In `io.toml` the answer is
 `allow_insecure_remote = true`.
 
+**Encrypt** needs the certificate that proves who the broker is: copy the broker's CA certificate, a PEM file,
+to the runtime's computer and enter its path as **CA certificate**. In `io.toml` these are `tls = true` and
+`tls_ca_path`.
+
 ## Common MQTT gotchas
 
 - using the same topic for `topic_in` and `topic_out`

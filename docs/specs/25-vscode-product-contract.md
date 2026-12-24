@@ -1996,9 +1996,9 @@ the firmware of a chip (specification 34 ARCH-11 and ARCH-14).
   attention, and never removes an issue. It is there once the picture shows two kinds.
 - **What is chosen is always seen.** Choosing something in the search, the list or the issues brings it into view: a
   folded group opens, and a card that the filter hides is there for as long as it is chosen.
-- The issues list holds every fault and warning, grouped by the item they belong to. The item's name is the heading of
-  its group; `Show` chooses the item on the canvas and opens its panel, and beside it stands the step that helps. What
-  only follows from another problem is not a second issue.
+- The issues list holds every fault and warning, also an installation of truST that failed, grouped by the item they
+  belong to. The item's name is the heading of its group; `Show` chooses the item on the canvas and opens its panel,
+  and beside it stands the step that helps. What only follows from another problem is not a second issue.
 - The strip at the bottom counts the runtimes that run and the problems; a click on the problems opens the list.
 - A new fault or a changed state never moves an item, and neither does the choice of another run target: everything
   keeps its place. This computer comes first, then the others in the order in which they were added; on each, the

@@ -106,12 +106,12 @@ pub fn check_text(text: &str) -> Result<(), RuntimeError> {
     check_drivers(&config.drivers)
 }
 
-/// Checks `text` as [`check_text`] does, for a save in which each value of a Modbus device gets a place
+/// Checks `text` as `check_text` does, for a save in which each value of a Modbus device gets a place
 /// of its own (specification 11, "Values by name"), so that a missing one is no mistake.
 ///
 /// # Errors
 ///
-/// As [`check_text`].
+/// As `check_text`.
 pub fn check_text_to_place(text: &str) -> Result<(), RuntimeError> {
     let mut config = crate::config::io_config_from_text(text)
         .map_err(|_| super::io_secrets::invalid_io_config())?;

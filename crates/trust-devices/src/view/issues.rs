@@ -152,30 +152,10 @@ pub(crate) fn issues(
 ) -> Issues {
     let mut reports = Reports::new(&topology.issues);
     let mut raised_issues = Vec::new();
-    for card in computers.iter().flat_map(|computer| &computer.runtimes) {
-        reports.take(&card.id, &card.name, &mut raised_issues);
-        let own = card.inspector.problem.as_ref();
-        let own = own.filter(|_| story_of::stopped_by(card).is_none());
-        raised_issues.extend(problem_of(&card.id, &card.name, own));
-        for connection in &card.connections {
-            reports.take(&connection.id, &connection.name, &mut raised_issues);
-            let name = &connection.inspector.title;
-            raised_issues.extend(problem_of(
-                &connection.id,
-                name,
-                connection.inspector.problem.as_ref(),
-            ));
-            raised_issues.extend(
-                devices
-                    .iter()
-                    // What is wrong with the bus is no problem of each terminal.
-                    .filter(|device| {
-                        device.kind == DeviceKind::SubDevice
-                            && connection.subdevices.contains(&device.id)
-                            && device.inspector.problem != connection.inspector.problem
-                    })
-                    .filter_map(device_issue),
-            );
+    for computer in computers {
+        raised_issues.extend(own_issue(computer));
+        for card in &computer.runtimes {
+            of_runtime(card, devices, &mut reports, &mut raised_issues);
         }
     }
     for device in devices
@@ -194,6 +174,51 @@ pub(crate) fn issues(
     );
     general.extend(raised_issues);
     grouped(general)
+}
+
+/// What is wrong on a computer itself: truST could not be installed there. The card of a chip's runtime says that too,
+/// and then the issue is the card's.
+fn own_issue(computer: &Computer) -> Option<Raised> {
+    let problem = computer.inspector.problem.as_ref();
+    let told = |card: &Runtime| card.inspector.problem.as_ref() == problem;
+    problem_of(
+        &computer.id,
+        &computer.heading,
+        problem.filter(|_| !computer.runtimes.iter().any(told)),
+    )
+}
+
+/// What is wrong with a runtime and with everything that it reaches.
+fn of_runtime(
+    card: &Runtime,
+    devices: &[Device],
+    reports: &mut Reports<'_>,
+    into: &mut Vec<Raised>,
+) {
+    reports.take(&card.id, &card.name, into);
+    let own = card.inspector.problem.as_ref();
+    let own = own.filter(|_| story_of::stopped_by(card).is_none());
+    into.extend(problem_of(&card.id, &card.name, own));
+    for connection in &card.connections {
+        reports.take(&connection.id, &connection.name, into);
+        let name = &connection.inspector.title;
+        into.extend(problem_of(
+            &connection.id,
+            name,
+            connection.inspector.problem.as_ref(),
+        ));
+        into.extend(
+            devices
+                .iter()
+                // What is wrong with the bus is no problem of each terminal.
+                .filter(|device| {
+                    device.kind == DeviceKind::SubDevice
+                        && connection.subdevices.contains(&device.id)
+                        && device.inspector.problem != connection.inspector.problem
+                })
+                .filter_map(device_issue),
+        );
+    }
 }
 
 /// The issue of an item with a problem of its own, in the words of its panel.

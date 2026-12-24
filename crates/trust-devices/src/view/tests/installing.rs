@@ -137,6 +137,10 @@ fn a_chip_with_a_runtime_is_not_drawn_twice() {
     );
     let problem = card.inspector.problem.as_ref().expect("the reason");
     assert_eq!(problem.text.as_deref(), Some("it did not answer"));
+    assert_eq!(
+        failed.summary.problems.word, "1 fault",
+        "the chip and its runtime have one problem together"
+    );
 }
 
 /// A failure stays with its reason, and the next try knows what was typed. Catches a reason that only

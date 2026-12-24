@@ -2,7 +2,7 @@
 //! "A computer takes the project's clients").
 //!
 //! The tool that sends a program reads them from the project folder ([`of_project`]). The computer
-//! that takes the program adds their files to those of its deployment ([`add_to`]), so that one
+//! that takes the program adds their files to those of its deployment (`add_to`), so that one
 //! commit writes them with the program and a rollback brings the earlier ones back.
 
 use std::fs;

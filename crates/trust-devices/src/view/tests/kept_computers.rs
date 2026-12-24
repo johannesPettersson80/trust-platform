@@ -331,6 +331,20 @@ fn an_installation_shows_on_its_computer() {
         "the computer stays when the message goes"
     );
     assert!(line.add.enabled && line.add.emphasis == Emphasis::Secondary);
+    let [group] = &view.issues.groups[..] else {
+        panic!("one item has a problem: {:?}", view.issues.groups);
+    };
+    let issue = &group.issues[0];
+    assert_eq!(
+        (group.item.as_ref(), group.item_name.as_str()),
+        (Some(&line.id), "Filling line")
+    );
+    assert_eq!(
+        (issue.text.as_str(), issue.detail.as_deref()),
+        ("truST was not installed", Some(why))
+    );
+    assert_eq!(issue.recovery.as_ref(), Some(again));
+    assert_eq!(view.summary.problems.word, "1 fault");
 
     // Trying again changes nothing on a Mac: its user installs truST on it.
     let mac = "This is a Mac, and truST can install itself from here only on Linux. Install truST on that \
